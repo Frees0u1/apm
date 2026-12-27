@@ -8,6 +8,8 @@ import { EPIC_ITEM_LABEL, INTAKE_STATES, REQUEST_ID, appendRequestMarker, marker
 import { sameName } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { fileChildren, filedChildren } from "./children.mjs";
+import YAML from "yaml";
+import { applyRenamedKeys, validateHomeFile } from "../../shared/config-schema.mjs";
 import { EXAMPLE_PATH, loadConfig, parseConfig } from "./config.mjs";
 import { pickRepoConfig, readRepoConfigText, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W1 } from "../../shared/repo-config.mjs";
 
@@ -41,6 +43,16 @@ export function withEnvironment(body, lines) {
   return [String(body ?? "").trim(), section].filter(Boolean).join("\n\n");
 }
 
+// parseConfig, plus the home check that the loader runs for a file of the new layout (section P7): a key outside the
+// home `repo` is an error there. The old file keeps its current checks.
+function parseRepoConfigText(text, rel, legacy) {
+  const parsed = parseConfig(text);
+  if (!parsed.config || legacy) return parsed;
+  const raw = applyRenamedKeys(YAML.parse(text) ?? {}).raw;
+  const home = validateHomeFile(raw, { home: "repo", label: rel });
+  return home.errors.length ? { ...parsed, config: null, errors: [...parsed.errors, ...home.errors] } : parsed;
+}
+
 // The kit repository's own shared config, read through gh: its labels and issue types decide the check, not the
 // local repository's. Throws before any write when the file cannot be read or parsed.
 export function loadUpstreamConfig(gh, repo, root) {
@@ -61,7 +73,7 @@ export function loadUpstreamConfig(gh, repo, root) {
     throw new Error(`cannot read ${at} of ${repo}: ${e.message}`);
   }
   if (!found) throw new Error(`cannot read ${REPO_CONFIG_PATHS.join(" or ")} of ${repo}: neither exists`);
-  const { config, errors, warnings } = parseConfig(found.text);
+  const { config, errors, warnings } = parseRepoConfigText(found.text, found.path, found.legacy);
   if (!config || errors.length) throw new Error(`invalid ${found.path} of ${repo}: ${errors.join("; ") || "no config"}`);
   return withWarnings({ ...config, root }, [...(found.legacy ? [`${repo}: ${W1}`] : []), ...warnings.map((w) => `${repo}: ${w}`)]);
 }
@@ -549,7 +561,7 @@ export function loadRequestConfig(root, env = process.env) {
   } catch {
     const pick = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel)));
     if (!pick.path) throw new Error(`missing ${REPO_CONFIG_PATH} (or the old ${EXAMPLE_PATH})`);
-    const { config, errors, warnings } = parseConfig(fs.readFileSync(path.join(root, pick.path), "utf8"));
+    const { config, errors, warnings } = parseRepoConfigText(fs.readFileSync(path.join(root, pick.path), "utf8"), pick.path, pick.legacy);
     if (!config || errors.length) throw new Error(errors.join("; ") || `invalid ${pick.path}`);
     return withWarnings({ ...config, root }, [...pick.warnings, ...warnings.map((w) => `${pick.path}: ${w}`)]);
   }

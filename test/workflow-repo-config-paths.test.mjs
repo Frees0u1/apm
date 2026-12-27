@@ -225,6 +225,24 @@ test("loadRequestConfig falls back to the working tree in the same order", () =>
   assert.throws(() => loadRequestConfig(dir, { HOME: dir, APM_CONFIG_HOME: path.join(dir, "cfg") }), /missing \.github\/apm\/config\.yml/);
 });
 
+test("a key outside its home in a new file is an error for loadUpstreamConfig and loadRequestConfig; the old file keeps its checks", () => {
+  const outside = `${cfg("x")}notify: [x]\n`;
+  const gh = (files) => (args) => {
+    const rel = args[1].replace(/^repos\/acme\/kit\/contents\//, "");
+    if (files[rel] === undefined) throw Object.assign(new Error("gh: Not Found (HTTP 404)"), { stderr: "HTTP 404" });
+    return files[rel];
+  };
+  assert.throws(() => loadUpstreamConfig(gh({ [NEW]: outside }), "acme/kit", "/x"), /invalid \.github\/apm\/config\.yml of acme\/kit: .*notify has its home in settings\.yml/);
+  assert.equal(loadUpstreamConfig(gh({ [OLD]: outside }), "acme/kit", "/x").commands.test, "x", "the old file is not home-checked");
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-request-home-")));
+  const env = { HOME: dir, APM_CONFIG_HOME: path.join(dir, "cfg") };
+  write(dir, NEW, outside);
+  assert.throws(() => loadRequestConfig(dir, env), /notify has its home in settings\.yml/);
+  fs.rmSync(path.join(dir, NEW));
+  write(dir, OLD, outside);
+  assert.equal(loadRequestConfig(dir, env).commands.test, "x");
+});
+
 test("loadUpstreamConfig asks the API for the new path first and the old path only on a 404", () => {
   const asked = [];
   const notFound = () => Object.assign(new Error("gh: Not Found (HTTP 404)"), { stderr: "HTTP 404" });
