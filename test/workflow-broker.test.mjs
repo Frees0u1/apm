@@ -2189,6 +2189,22 @@ test("broker: no command behind xargs gets a class from its visible words (#2101
   assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer").decision, "approve");
 });
 
+test("broker: unattended-allow does not settle a command behind xargs: its stdin operands are unseen (#2150)", () => {
+  const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
+  const d = (cmd, role, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, ...extra } });
+  for (const role of ["implementer", "setup", "supervisor"]) {
+    for (const cmd of ["echo -o /path/x | xargs sort", "echo /etc/hosts | xargs cat", "cat paths.txt | xargs rm", "echo x | env xargs cat",
+      "echo /etc/hosts | eval 'xargs cat'", "echo /etc/hosts | env -S 'xargs cat'", "echo /etc/hosts | env --split-string='xargs cat'",
+      "echo /etc/hosts | env -u FOO -S 'xargs cat'", "echo /etc/hosts | env -C . -S 'xargs cat'", "echo /etc/hosts | env --unset FOO FOO2=1 -S 'xargs cat'"]) {
+      const r = d(cmd, role, { unattended: true });
+      assert.equal(r.decision, "pending", `${role}: ${cmd}`);
+      assert.equal(r.held, "escapes-worktree", `${role}: ${cmd}`);
+    }
+  }
+  // The xargs sh -c form over worktree paths stays approved for a writer, unattended or not.
+  for (const extra of [{}, { unattended: true }]) assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer", extra).decision, "approve");
+});
+
 test("broker: xargs sh -c over worktree paths with an all-read script is a local command for a writer; [ and test are reads (#509)", () => {
   const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
   const d = (cmd, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: c });

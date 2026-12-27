@@ -5,7 +5,7 @@ import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, 
 import { sedScripts } from "./broker-sed.mjs";
 import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
-import { symbolicLn, withoutWrappers } from "./rules.mjs";
+import { symbolicLn, throughXargs, withoutWrappers, wrapsCodeString } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
 
 // A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
@@ -197,9 +197,10 @@ const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
 // target, a program with an implicit target, and, for a command that is not a plain read, a path word (also an option's
 // or `key=`'s value, quoted or not) that is not inside the worktree or that expands. A plain read may name any readable
 // path and keeps its `$VAR` paths; one that names a path outside every readable directory escapes too (the role's
-// `read-outside` rule denies it, but setup and the supervisor have none).
+// `read-outside` rule denies it, but setup and the supervisor have none). A part behind `xargs` escapes too: xargs adds
+// operands from stdin that no visible word shows. So does a wrapper's code string (`eval '…'`, `env -S '…'`).
 function escapes(part, ctx) {
-  if (partEscapes(part, ctx)) return true;
+  if (partEscapes(part, ctx) || throughXargs(part.words) || wrapsCodeString(part.words)) return true;
   const words = withoutWrappers(part.words);
   if (!words.length) return false;
   // A shell's `-c` string, also behind a wrapper (`xargs sh -c '…'`), is code this check does not read.
