@@ -79,6 +79,27 @@ const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved",
 const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
 const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications", ...PERMISSIONS]);
 
+async function openSettings(page, view, scenario) {
+  if (PERMISSIONS.has(view)) await page.reload();
+  const settingsTitle = await tr(page, "settings.board.title", "Settings");
+  // A previous About view left its page open; Back shows the Settings form again.
+  await page.getByLabel(await tr(page, "settings.about.backA11y", "Back to Settings")).first().click({ timeout: 1000 }).catch(optionalStep);
+  // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
+  if (!(await page.getByRole("heading", { name: settingsTitle, exact: true }).first().isVisible().catch(() => false))) {
+    await page.getByLabel(settingsTitle, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(300);
+  }
+  if (view === "settings-live") { await page.getByLabel(await tr(page, "settings.live.actionSetUpA11y", "Set up live updates")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+  // A base without the notifications page keeps showing Settings, so Before and After share the entry point.
+  if (view === "settings-notifications") {
+    const notifRe = patternFromTemplate(await tr(page, "settings.board.openNotifications", "Open the notifications of __REPO__", { repo: "__REPO__" }), { __REPO__: ".+" });
+    await page.getByLabel(notifRe).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(600);
+  }
+  if (PERMISSIONS.has(view)) await openPermissions(page, view, scenario);
+  if (view === "settings-about") { await page.getByLabel(await tr(page, "settings.board.aboutA11y", "Open About")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+}
+
 async function openPermissions(page, view, scenario) {
   const click = (name) => page.getByRole("button", { name, exact: true }).first().click({ timeout: 3000 });
   await click(await tr(page, "settings.apm.group.permissions", "Permissions"));
@@ -375,24 +396,7 @@ try {
         }
         await page.waitForTimeout(400);
       } else if (SETTINGS.has(view)) {
-        if (PERMISSIONS.has(view)) await page.reload();
-        const settingsTitle = await tr(page, "settings.board.title", "Settings");
-        // A previous About view left its page open; Back shows the Settings form again.
-        await page.getByLabel(await tr(page, "settings.about.backA11y", "Back to Settings")).first().click({ timeout: 1000 }).catch(optionalStep);
-        // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
-        if (!(await page.getByRole("heading", { name: settingsTitle, exact: true }).first().isVisible().catch(() => false))) {
-          await page.getByLabel(settingsTitle, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.waitForTimeout(300);
-        }
-        if (view === "settings-live") { await page.getByLabel(await tr(page, "settings.live.actionSetUpA11y", "Set up live updates")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
-        // A base without the notifications page keeps showing Settings, so Before and After share the entry point.
-        if (view === "settings-notifications") {
-          const notifRe = patternFromTemplate(await tr(page, "settings.board.openNotifications", "Open the notifications of __REPO__", { repo: "__REPO__" }), { __REPO__: ".+" });
-          await page.getByLabel(notifRe).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.waitForTimeout(600);
-        }
-        if (PERMISSIONS.has(view)) await openPermissions(page, view, scenario);
-        if (view === "settings-about") { await page.getByLabel(await tr(page, "settings.board.aboutA11y", "Open About")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+        await openSettings(page, view, scenario);
       } else await page.getByText(await tr(page, LABEL_KEY[view], LABEL[view]), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
       for (const text of openText ? openText.split(">") : []) {
         // The label keeps its 3 s wait for a control that renders late; only then does the exact text count.
