@@ -159,6 +159,34 @@ test("config schema: worktreeSeeds validates string and object entries and rejec
   }
 });
 
+test("config schema: engine.hostLoad.testRunner is host or container, default host, policy scope, home settings (#2271)", () => {
+  assert.equal((kitDefaults().engine as { hostLoad: { testRunner: string } }).hostLoad.testRunner, "host");
+  assert.equal(scopeOf("engine.hostLoad.testRunner"), "policy");
+  assert.equal(homeOf("engine.hostLoad.testRunner"), "settings");
+  for (const ok of ["host", "container"]) assert.deepEqual(validateValue({ engine: { hostLoad: { testRunner: ok } } }).errors, [], ok);
+  for (const bad of ["docker", "", 1, true]) assert.notDeepEqual(validateValue({ engine: { hostLoad: { testRunner: bad } } }).errors, [], String(bad));
+  assert.deepEqual(validateValue({ engine: { hostLoad: { testSlots: 2 } } }).errors, [], "a config without the key stays valid");
+});
+
+test("config schema: testContainer is a repo key; image and dockerfile exclude each other; paths stay inside the repository (#2271)", () => {
+  assert.equal(scopeOf("testContainer"), "repo");
+  assert.equal(homeOf("testContainer.outputs"), "repo");
+  const good = { testContainer: { image: "node:22", setup: "npm ci", outputs: ["coverage", "out/report.xml"] } };
+  assert.deepEqual(validateValue(good), { errors: [], warnings: [] });
+  assert.deepEqual(coherence(good), []);
+  assert.deepEqual(coherence({ testContainer: { dockerfile: "ci/Dockerfile" } }), []);
+  assert.deepEqual(coherence({}), []);
+  assert.ok(coherence({ testContainer: { image: "node:22", dockerfile: "Dockerfile" } }).some((e) => e.includes("image or dockerfile")));
+  for (const bad of ["/abs", "../up", "a/../b", ".git/config"]) {
+    assert.ok(coherence({ testContainer: { outputs: [bad] } }).length > 0, `outputs ${bad}`);
+    assert.ok(coherence({ testContainer: { dockerfile: bad } }).length > 0, `dockerfile ${bad}`);
+  }
+  for (const bad of ["--privileged", "--volume=/:/host", "-v", "node 22", "a\tb"]) assert.ok(coherence({ testContainer: { image: bad } }).length > 0, `image ${bad}`);
+  for (const ok of ["node:22", "ghcr.io/org/img@sha256:abc", "localhost:5000/x/y:1"]) assert.deepEqual(coherence({ testContainer: { image: ok } }), [], `image ${ok}`);
+  assert.ok(validateValue({ testContainer: { other: 1 } }).warnings.length, "an unknown key is a warning, as elsewhere");
+  assert.ok(validateValue({ testContainer: { image: "" } }).errors.length, "an empty image is an error");
+});
+
 test("config schema: supervisor rotation keys default to 20 briefs and 12 hours, accept 0, reject non-numbers (#1064)", () => {
   const supervisor = kitDefaults().supervisor as { rotateAfterBriefs: number; rotateAfterHours: number };
   assert.deepEqual([supervisor.rotateAfterBriefs, supervisor.rotateAfterHours], [20, 12]);
@@ -204,7 +232,7 @@ test("config schema: workflow/spec/config.schema.json is generated from the sche
 const P2: Record<string, Home> = {
   maintainers: "repo", labels: "repo", issueTypes: "repo", commands: "repo", checks: "repo", verification: "repo",
   docSkills: "repo", designSkills: "repo", selfReview: "repo", submit: "repo", intake: "repo",
-  branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", dependsPattern: "repo", nativeStatus: "repo",
+  branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
   approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo",
   handoverPreflight: "repo", skillPreflight: "repo", promptLayoutExperiment: "repo",
   "review.domains": "repo", "review.criticalPaths": "repo", "review.providers": "profile", "review.maxReviewers": "profile",

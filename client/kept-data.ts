@@ -11,6 +11,8 @@ import {
 } from "../shared/contracts.ts";
 
 export const KEPT_PREFIX = "apm.kept.v1:";
+// The last gh login seen for each repository; outside KEPT_PREFIX, so the size index and the sweep leave it alone.
+const KEPT_LOGIN_PREFIX = "apm.kept.login:";
 const KEPT_ENTRY_MAX_BYTES = 256 * 1024;
 const KEPT_TOTAL_MAX_BYTES = 2 * 1024 * 1024;
 const KEPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -72,26 +74,33 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   const keyOf = (repo: string, name: string) => `${KEPT_PREFIX}${repo}:${name}`;
   // Every storage call is guarded: a storage that throws (private mode, a revoked permission) behaves as an empty one.
   const safe = <T>(run: () => T, fallback: T): T => { try { return run(); } catch { return fallback; } };
-  // The size and the save time of each kept entry, built once on the first put and kept up to date by this store's own puts and
-  // removes, so a put reads no entry and parses none to find out whether the total cap is reached. Another tab's write is not
-  // in it until this store next touches that key.
+  // The size and the save time of each kept entry. The first access of the store builds it and deletes every entry that is
+  // expired, dated in the future or not valid JSON. A put reads the key list again (`syncIndex`) before it decides on room: it
+  // drops the keys that are gone and measures only the keys that another tab wrote, so the total cap holds over all tabs of the
+  // origin and a put still parses no entry that the index already knows.
   let index: Map<string, { at: number; size: number }> | null = null;
   const remove = (key: string) => { index?.delete(key); safe(() => storage.removeItem(key), undefined); };
   const raw = (key: string) => safe(() => storage.getItem(key), null);
-  function ensureIndex() {
-    if (index) return index;
-    const built = new Map<string, { at: number; size: number }>();
-    for (const k of safe(() => storage.keys(), [] as string[])) {
-      if (!k.startsWith(KEPT_PREFIX)) continue;
+  function syncIndex() {
+    const rows = index ?? (index = new Map());
+    const present = new Set(safe(() => storage.keys(), [] as string[]).filter((k) => k.startsWith(KEPT_PREFIX)));
+    for (const k of rows.keys()) if (!present.has(k)) rows.delete(k);
+    for (const k of present) {
+      if (rows.has(k)) continue;
       const text = raw(k);
       if (text === null) continue;
-      let at = 0;
-      try { at = Number((JSON.parse(text) as Partial<Stored> | null)?.savedAt) || 0; } catch (e) { ignore("an entry that is not JSON counts as the oldest and goes first", e); }
-      built.set(k, { at, size: text.length });
+      let at: number | null = null;
+      try {
+        const saved = (JSON.parse(text) as Partial<Stored> | null)?.savedAt;
+        if (typeof saved === "number") at = saved;
+      } catch (e) { ignore("an entry that is not JSON is deleted below", e); }
+      const age = at === null ? 0 : now() - at;
+      if (at === null || age > limits.maxAgeMs || age < 0) { remove(k); continue; }
+      rows.set(k, { at, size: text.length });
     }
-    index = built;
-    return built;
+    return rows;
   }
+  const ensureIndex = () => index ?? syncIndex();
 
   function parse(key: string): Stored | null {
     const text = raw(key);
@@ -107,6 +116,7 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   // The entry when it is fresh and valid, else null; a stale or invalid entry is deleted.
   function load(repo: string, name: string, schema?: ZodType): Stored | null {
     if (!isKeptName(name)) return null;
+    ensureIndex();
     const key = keyOf(repo, name);
     const entry = parse(key);
     if (!entry) return null;
@@ -122,7 +132,7 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
 
   // Frees room for `need` more bytes: the oldest entries go first. It returns at once when the new entry fits.
   function makeRoom(need: number, keep: string) {
-    const rows = [...ensureIndex()].filter(([k]) => k !== keep);
+    const rows = [...syncIndex()].filter(([k]) => k !== keep);
     let total = rows.reduce((n, [, r]) => n + r.size, 0) + need;
     if (total <= limits.totalBytes) return;
     for (const [k, r] of rows.sort((a, b) => a[1].at - b[1].at)) {
@@ -132,7 +142,22 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
     }
   }
 
+  // A live whoami answer with a login that differs from the one kept for the repository (or with none kept) deletes every
+  // entry of that repository, so data of the old gh account is never shown to the new one. Repositories are compared in
+  // lower case, as the feeds and the reads name the same repository in both cases.
+  // The board shell calls it with each live whoami answer (client/Screen.tsx), so the check does not depend on a view that
+  // stores the answer; storing a whoami answer calls it too.
+  function keptLogin(repo: string, user: unknown) {
+    if (typeof user !== "string" || user === "") return;
+    const marker = `${KEPT_LOGIN_PREFIX}${repo.toLowerCase()}`;
+    if (raw(marker) === user) return;
+    const own = `${KEPT_PREFIX}${repo.toLowerCase()}:`;
+    for (const k of safe(() => storage.keys(), [] as string[])) if (k.startsWith(KEPT_PREFIX) && k.toLowerCase().startsWith(own)) remove(k);
+    safe(() => storage.setItem(marker, user), undefined);
+  }
+
   return {
+    keptLogin,
     keptGet<T>(repo: string, name: string, schema: ZodType<T>): { value: T; savedAt: number } | null {
       const entry = load(repo, name, schema);
       return entry ? { value: entry.value as T, savedAt: entry.savedAt } : null;
@@ -141,6 +166,7 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
     // and a value over the entry cap are refused; a refused value also deletes an older entry under its key.
     keptPut(repo: string, name: string, value: unknown): boolean {
       if (!isKeptName(name)) return false;
+      if (name === "whoami") keptLogin(repo, (value as { user?: unknown } | null)?.user);
       const key = keyOf(repo, name);
       const at = now();
       let text: string | undefined;
@@ -161,4 +187,4 @@ export function createKeptData(deps: { storage?: KeptStorage; now?(): number; li
   };
 }
 
-export const { keptGet, keptPut, keptAge } = createKeptData();
+export const { keptGet, keptPut, keptAge, keptLogin } = createKeptData();

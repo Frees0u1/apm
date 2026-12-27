@@ -155,7 +155,7 @@ export async function doctor(cli) {
 export async function test(cli) {
   const { kit, fail, positional } = cli;
   if (positional(1).length) fail("test (no arguments: it runs commands.test)");
-  const [{ loadConfig, repoRoot, primaryRoot }, { runTest }] = await Promise.all([kit(), lib("test-slot")]);
+  const [{ loadConfig, repoRoot, primaryRoot }, { runTest, containerSettings }] = await Promise.all([kit(), lib("test-slot")]);
   const root = repoRoot();
   const config = loadConfig(root, { fromBase: true });
   for (const w of config.v2.warnings) cli.errPrint(`warning: ${w}`);
@@ -163,7 +163,10 @@ export async function test(cli) {
   // commit is recorded or the recorded one cannot be read: the command then could be one the branch chose.
   const example = config.files.example;
   if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
-  return runTest({ command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr });
+  return runTest({
+    command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
+    ...containerSettings(config),
+  });
 }
 
 export async function cleanup(cli) {
@@ -250,6 +253,13 @@ export async function stats(cli) {
   if (!runStats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${runStats.GROUP_BY.join(", ")}`);
   let since;
   try { since = runStats.parseSince(option("--since", "30d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+  // --tabs reads only the board's tab open log in the state directory (no GitHub, no write); the default window is 14 days.
+  if (flag("--tabs")) {
+    let tabsSince;
+    try { tabsSince = runStats.parseSince(option("--since", "14d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+    const [{ stateOf }, { tabsReport }] = await Promise.all([lib("engine/state/index"), lib("tab-stats")]);
+    return print(tabsReport(stateOf(statePath(primaryRoot(config.root))), { since: tabsSince, json: flag("--json") }));
+  }
   // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
   if (flag("--flow")) return print(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
   const runs = runStats.collect(config, { root: primaryRoot(config.root), since });

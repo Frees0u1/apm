@@ -110,7 +110,10 @@ Setup
   test                                      run commands.test of the default branch in the checkout root, inside a
                                             host-wide test slot (engine.hostLoad.testSlots); prints one wait line
                                             while it waits; exits with the command's code. With an empty
-                                            commands.test it prints the skip line, takes no slot and exits 0
+                                            commands.test it prints the skip line, takes no slot and exits 0.
+                                            With engine.hostLoad.testRunner: container it runs in a Linux container
+                                            on a copy of the checkout (testContainer sets the image); no runtime
+                                            that answers falls back to the host with one warning line
   cleanup --orphans [--force] [--json]      list and remove what APM made here that no open issue, running run or
                                             live request claims (worktrees, branches, agents, Paseo workspaces and
                                             projects, run checkouts, request folders); keeps anything with
@@ -423,7 +426,7 @@ Work
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   state export                              print every state record kind and the runtime entries as one JSON document
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--json]
+  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
                                             transcripts on this machine; nothing is recorded. --json lists every run.
@@ -432,6 +435,9 @@ Work
                                             --flow instead reports, from the run registry only, implementer turns
                                             per PR by kind, first handover to first verifier start (p50, p90) and the
                                             share of handovers no verifier ran on
+                                            --tabs instead prints the board's tab open log (state directory, no GitHub):
+                                            p50 and p90 of the total time per tab, and the cold, warm, kept and live
+                                            counts (default --since 14d)
 
 Maintenance
   lint                                      lint the kit's own skills and agents
