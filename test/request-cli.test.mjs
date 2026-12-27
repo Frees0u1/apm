@@ -748,10 +748,11 @@ describe("kit facts moved into request.mjs", () => {
     const calls = [];
     const text = fs.readFileSync(path.join(ROOT, ".github/apm.example.yml"), "utf8");
     const config = loadUpstreamConfig((args) => (calls.push(args), text), "acme/widgets", "/somewhere");
-    assert.equal(calls[0][1], "repos/acme/widgets/contents/.github/apm.example.yml");
+    assert.equal(calls[0][1], "repos/acme/widgets/contents/.github/apm/config.yml");
     assert.ok(config.labels.some((l) => l.name === "Triage"));
     assert.equal(config.root, "/somewhere");
-    assert.throws(() => loadUpstreamConfig(() => { throw new Error("HTTP 404"); }, "acme/widgets", "/x"), /cannot read .*HTTP 404/);
+    assert.throws(() => loadUpstreamConfig(() => { throw new Error("HTTP 404"); }, "acme/widgets", "/x"), /cannot read .*neither exists/);
+    assert.throws(() => loadUpstreamConfig(() => { throw new Error("HTTP 500"); }, "acme/widgets", "/x"), /cannot read .*HTTP 500/);
     assert.throws(() => loadUpstreamConfig(() => "labels: [", "acme/widgets", "/x"), /invalid/);
   });
 });
@@ -790,7 +791,7 @@ else if (args[1] === "-X" && args[2] === "POST") {
     assert.equal(r.status, 0, r.stdout + r.stderr);
     assert.match(r.stdout, /^#5: created/);
     const paths = r.calls.map((c) => c.find((a) => a.startsWith("repos/")) ?? "").filter(Boolean);
-    assert.ok(paths.includes("repos/acme/widgets/contents/.github/apm.example.yml"));
+    assert.ok(paths.includes("repos/acme/widgets/contents/.github/apm/config.yml"));
     assert.ok(paths.includes("repos/acme/widgets/issues"));
     assert.ok(paths.every((p) => p.startsWith("repos/acme/widgets/")), paths.join(", "));
     assert.match(issueBody(), /^it hangs\n\n### Environment\n\n- apm-flow /);
