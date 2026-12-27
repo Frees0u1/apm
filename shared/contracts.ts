@@ -8,7 +8,7 @@ import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
 import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
-import { permissionEntryInput, replayPreviewSchema } from "./permission-panel.ts";
+import { permissionAnswerEntryShape, permissionEntryInput, permissionMatchShape, permissionMatchSchema, replayPreviewSchema } from "./permission-panel.ts";
 import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 
@@ -291,9 +291,11 @@ export const permissionRespond = defineRpc({
     note: z.string().optional(),
     draft: intakeDraftEditSchema.optional(),
     shown: askDraftSchema.optional(),
+    ...permissionAnswerEntryShape,
   }),
   output: ok,
 });
+export const permissionMatch = defineRpc({ name: "apm.permissions.match", input: repoIn.extend(permissionMatchShape), output: permissionMatchSchema });
 export const runRetry = defineRpc({ name: "apm.run.retry", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runCancel = defineRpc({ name: "apm.run.cancel", input: repoIn.extend({ run: z.string() }), output: ok });
 export const runHandoff = defineRpc({ name: "apm.run.handoff", input: repoIn.extend({ run: z.string(), to: z.string().optional() }), output: ok });
