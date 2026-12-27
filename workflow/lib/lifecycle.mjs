@@ -47,6 +47,7 @@ export const ENGINE_MOVES = {
   "work-close-pr": { pr: true, note: "apm-flow work close clears the PR's label" },
   "tracker-close": { from: [ANY], to: [START], note: "a tracker whose children are closed" },
   "merge-close": { from: [ANY], to: [START], note: "after the engine's merge" },
+  "merge-stage": { from: ["PendingReview"], to: ["Ready"], note: "after the engine's merge of a PR that refers to its issue without closing it: a planner plans what is left" },
   "merge-close-pr": { pr: true, note: "the merged PR's label is cleared" },
   "merge-refused-pr": { pr: true, note: "a refused merge of a PR outside APM is labeled Blocked" },
 };

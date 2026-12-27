@@ -20,8 +20,7 @@ import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
 import { CHECKS_GRACE_MS, ciState, markHeadsSeen } from "../workflow/lib/engine/snapshot.mjs";
 import { appendEvent, readEvents } from "../workflow/lib/engine/store.mjs";
 import { ciRedEvents } from "../workflow/lib/engine/tick.mjs";
-import { compile } from "../workflow/lib/policy.mjs";
-import { userSignal } from "../workflow/lib/protocol.mjs";
+import { compile } from "../workflow/lib/policy.mjs";import { userSignal } from "../workflow/lib/protocol.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import { invariant } from "../workflow/lib/rules.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -44,7 +43,7 @@ const prOf = (extra = {}) => ({
 const snapOf = (prs, issues = [{ number: 12, labels: [{ name: "PendingReview" }] }]) => ({ at: "2026-12-06T10:05:00Z", defaultBranch: "main", issues, prs });
 
 // A gh layer that records every call; `fail` makes `gh pr merge` throw the given error.
-function fakeGh({ fail = null, merged = true } = {}) {
+function fakeGh({ fail = null, merged = true, body = "Closes #12", closes = [12] } = {}) {
   const calls = [];
   const states = [];
   const comments = [];
@@ -59,12 +58,12 @@ function fakeGh({ fail = null, merged = true } = {}) {
     json: (...args) => {
       if (args[0] === "api" && /issues\/\d+$/.test(args[1])) return issue;
       if (args[0] === "api" && /compare\/main\.\.\.\w+$/.test(args[1])) return { behind_by: 0 };
-      if (args[0] === "pr" && args[1] === "view") return { state: !fail && merged ? "MERGED" : "OPEN", title: "Add export", mergeCommit: { oid: "c".repeat(40) }, baseRefName: "main", files: [{ path: "a.js" }], changedFiles: 1 };
+      if (args[0] === "pr" && args[1] === "view") return { state: !fail && merged ? "MERGED" : "OPEN", title: "Add export", body, closingIssuesReferences: closes.map((number) => ({ number })), mergeCommit: { oid: "c".repeat(40) }, baseRefName: "main", files: [{ path: "a.js" }], changedFiles: 1 };
       return null;
     },
-    comment: (n, body) => comments.push([n, body]),
+    comment: (n, text) => comments.push([n, text]),
     setState: (n, _states, to) => states.push([n, to]),
-    issueItems: () => [],
+    issueItems: (n) => comments.filter(([i]) => i === n).map(([, text]) => ({ body: text })),
   };
 }
 
@@ -162,6 +161,43 @@ test("merge step: merges the approved green head pinned to it, cleans up, retire
   // Nothing again: the PR is gone from the next snapshot.
   assert.deepEqual(await mergeStep(engine, snapOf([])), []);
   assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
+});
+
+test("merge step: a PR with Refs and no closing reference keeps its issue open in Ready with one stage-accepted comment", async (t) => {
+  const gh = fakeGh({ body: "Design.\n\nRefs #12", closes: [] });
+  const { dir, engine, archived } = engineFor(t, gh);
+  impl.bindAgent(filesState(dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", engine.now());
+  const out = await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(out[0].state, "merged");
+  assert.ok(!gh.calls.includes("issue close 12"), "the issue stays open");
+  const posted = gh.comments.filter(([n]) => n === 12).map(([, b]) => b);
+  assert.equal(posted.length, 1);
+  assert.match(posted[0], /^<!-- apm:stage-accepted -->\nMerged stage PR #30 at c{40} /);
+  assert.ok(!posted.some((b) => b.includes("apm:done")), "no done comment");
+  assert.deepEqual(gh.states, [[12, "Ready"], [30, null]]);
+  assert.equal(impl.readBinding(filesState(dir), 12), null, "the binding is retired");
+  assert.deepEqual(archived, ["impl-12"]);
+  assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
+});
+
+test("merge step: a cleanup retry posts the stage comment once", async (t) => {
+  const gh = fakeGh({ body: "Refs #12", closes: [] });
+  gh.comments.push([12, "<!-- apm:stage-accepted -->\nMerged stage PR #30 at x by the APM engine."]);
+  const { engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.equal(gh.comments.filter(([n]) => n === 12).length, 1);
+  assert.deepEqual(gh.states, [[12, "Ready"], [30, null]]);
+});
+
+test("merge step: a PR with Closes, or with no reference to the issue, still closes it", async (t) => {
+  for (const [body, closes] of [["Closes #12", [12]], ["Refs #12\n\nCloses #12", [12]], ["Does a thing.", []]]) {
+    const gh = fakeGh({ body, closes });
+    const { engine } = engineFor(t, gh);
+    await mergeStep(engine, snapOf([prOf()]));
+    assert.ok(gh.calls.includes("issue close 12"), body);
+    assert.match(gh.comments.find(([n]) => n === 12)[1], /^<!-- apm:done -->/);
+    assert.deepEqual(gh.states, [[12, null], [30, null]]);
+  }
 });
 
 test("merge step: the merged event carries the origin, size and domain of the closed issue", async (t) => {

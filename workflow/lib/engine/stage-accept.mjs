@@ -12,6 +12,7 @@ import { workFacts } from "./blocked.mjs";
 import { filedChildren } from "./publisher.mjs";
 import { readStalls } from "./stalls.mjs";
 import { engineState } from "./state/index.mjs";
+import { refersTo } from "./link.mjs";
 import { mergerOf, retireBinding } from "./merge.mjs";
 import { closeFinishedTracker } from "./trackers.mjs";
 
@@ -23,13 +24,7 @@ export const WAIT_MS = 7 * 24 * 60 * 60 * 1000;
 
 const SEEN = "stage-seen";
 
-// Whether a PR's title or body refers to the issue without closing it: `Refs #n`, `References #n`, `Part of #n`,
-// `Follow-up to #n` in either, or `(#n)` in the title.
-export function refersTo(text, n, { title = "" } = {}) {
-  const num = String(n);
-  const ref = new RegExp(`\\b(?:refs?|references?|part of|follow[- ]?up to)\\s*:?\\s+(?:#\\d+\\s*(?:,|and|&)\\s*)*#${num}\\b`, "i");
-  return ref.test(`${title}\n${text ?? ""}`) || new RegExp(`\\(#${num}\\)`).test(title);
-}
+export { refersTo };
 
 // The open issues that can be waiting on a stage: PendingReview, not Manual, held, paused or a split parent; no open PR
 // that links or refers to them; nothing running, queued or stalled; no other open decision. The own stage card does not count.
