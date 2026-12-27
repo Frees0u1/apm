@@ -1063,7 +1063,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 12
+      "count": 11
     }
   },
   "workflow/lib/engine/post-merge.mjs": {

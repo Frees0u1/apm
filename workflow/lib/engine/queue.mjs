@@ -13,6 +13,7 @@ import { discardClosedSyncMainTurn } from "./post-merge.mjs";
 import { answeredAt, readyFromSnapshot, readySplit, waitingIssues } from "./planning.mjs";
 import { jobKey } from "./reviews.mjs";
 import { planState } from "../plan.mjs";
+import { parkedWork } from "../parked.mjs";
 import { handbackHold, isHandbackCard, postQueuedEvent } from "./asks.mjs";
 import { loopCardOpen } from "./verifier-loop.mjs";
 import { backlogBudget, readUsage } from "./quota.mjs";
@@ -70,7 +71,8 @@ export function openTarget(job, snap, config) {
 // (planning.mjs); the plan gate would refuse it anyway.
 function readyWork(engine, snap, runs) {
   const out = { bound: [], fresh: [] };
-  for (const i of readyFromSnapshot(snap, engine.config, runs, { waiting: waitingIssues(engine, runs) })) {
+  const bound = new Set(listBindings(engine.state).map((b) => b.issue));
+  for (const i of readyFromSnapshot(snap, engine.config, runs, { waiting: waitingIssues(engine, runs), bound })) {
     const binding = readBinding(engine.state, i.number);
     if (binding) out.bound.push({ issue: i, binding });
     else if (planState(i, engine.config).ok) out.fresh.push(i);
@@ -116,7 +118,7 @@ function backlogList(engine, snap, skip, { labeler = () => null } = {}) {
   const open = new Set(snap.issues.map((i) => i.number));
   const linked = new Set(snap.prs.map((p) => issueFromBranch(engine.config.branchPrefix, p.headRefName)).filter(Boolean));
   const eligible = backlogCandidates(snap.issues, {
-    open, skip, linked, dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
+    open, skip, linked, parked: parkedWork(snap.issues), dependsPattern: engine.config.dependsPattern, catalog: engine.config.labels,
     issueTypes: engine.config.issueTypes, exclude: engine.config.dispatch.backlog.exclude, trust: engine.config, labeler });
   return { eligible, candidates: eligible.filter((c) => !c.plan) };
 }
@@ -174,6 +176,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
   });
   const why = new Map();
   const open = snap ? new Set(snap.issues.map((i) => i.number)) : undefined;
+  const parked = snap ? parkedWork(snap.issues) : undefined;
   const extra = {};
   const extraRuns = [];
   const fillRuns = listRuns(engineState(engine));
@@ -244,7 +247,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     }
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, providerStatus, skillsDrift });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, parked, providerStatus, skillsDrift });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     if (hostStarts) ctx.hostStarts = { ...hostStarts, left: hostStarts.left - newStarts };
     const d = admit(job, ctx);
