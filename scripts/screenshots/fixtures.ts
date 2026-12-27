@@ -3,6 +3,7 @@
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, prSchema, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 // The shared classifier, not server/for-you.ts: a --ref run copies only client/ and shared/ of the base.
 import { classifyForYou } from "../../shared/for-you.mjs";
+import * as placement from "../../shared/review-placement.mjs";
 // The GitHub group of Settings. Method names are strings, so a --ref run still builds against a base without the RPC.
 const GH_ACCOUNTS = "apm.gh.accounts";
 import { lineBriefSchema } from "../../shared/agents-line.ts";
@@ -273,7 +274,25 @@ const minute = 60_000;
 // Open the list with `--open "Open the follow-up list"`, then for the removal confirmation `--open "Open the follow-up list > Remove"`.
 const followUpScenario = scenario.startsWith("follow-ups");
 const hour = 3600_000;
+// A report of format v1 (summary, changes, action) and of format v2 (the parts of workflow/spec/follow-up-report.schema.json). The shared
+// schema defaults the v2 parts of a v1 entry, so this file stays valid for `--ref` trees from before v2.
 const followUpReport = (status: string, hoursAgo: number, summary: string, changes: string[], action: string | null) => ({ at: ago(hoursAgo * hour), run: null, status, summary, changes, action });
+const prRef = (number: number) => ({ kind: "pr", number });
+const issueRef = (number: number) => ({ kind: "issue", number });
+// Long text on purpose: the report must wrap at 320 and 390 pixels and never scroll sideways.
+const v2Latest = {
+  ...followUpReport("needs-attention", 2, "Two PRs wait on you; one queued PR is still missing from the board.", ["Two of three PRs came back.", "PR 61 merged after its verifier pass."], "Check the issue link of #211."),
+  v: 2,
+  needsYou: [
+    { ref: prRef(72), reason: "Approval waits on the current head for two hours.", action: "Approve the head or ask for a change." },
+    { ref: null, reason: "The permission asks rise: nine new asks since Tuesday.", action: "Decide which rule to keep in the Permissions view." },
+  ],
+  items: [
+    { ref: issueRef(211), title: "Queued PR missing from the board after a long queue wait", stage: "Working", blocker: "No issue link on the PR; the queue skips it.", next: "Add the issue link." },
+    { ref: prRef(203), title: "Board: queue rows", stage: "PendingReview", blocker: null, next: "Verifier pass, then merge." },
+  ],
+  metrics: [{ label: "Permission asks since Tuesday", value: "9 new, up 4 vs last wk" }, { label: "Open PRs waiting on a verifier", value: "3, oldest 2 days" }, { label: "Merged today", value: "2" }],
+};
 const stillWaiting = scenario === "follow-ups-paused" || scenario === "follow-ups-resumed";
 const nextAt = (hoursAhead: number) => new Date(Date.now() + (stillWaiting ? -3 : hoursAhead) * hour).toISOString();
 const followUpRows = followUpScenario ? [
@@ -282,7 +301,7 @@ const followUpRows = followUpScenario ? [
     reports: [
       followUpReport("on-track", 50, "All eight queued PRs appear on the board.", ["No change since the last report."], null),
       followUpReport("needs-attention", 26, "Three queued PRs are missing from the board.", ["Two PRs left the queue.", "One PR has no issue link."], "Check the issue links of #203, #207 and #211."),
-      followUpReport("needs-attention", 2, "One queued PR is still missing from the board.", ["Two of three PRs came back."], "Check the issue link of #211."),
+      v2Latest,
     ],
   },
   {
@@ -644,7 +663,9 @@ const forYouEvent = () => {
     const states = p.state ? [p.state] : [];
     return {
       repo: p.repo, pr: p.number, title: p.title, headSha: p.headSha, isDraft: p.draft, states, blocked: p.blocked, manual: p.manual,
-      managed: !p.manual && (states.length > 0 || p.issues.length > 0 || p.verdict !== null), checks: p.checks, conflicting: p.conflicting,
+      // A --ref build can use a base that predates boardPrManaged.
+      managed: placement.boardPrManaged?.({ ...p, states }) ?? (!p.manual && (states.length > 0 || p.issues.length > 0)),
+      checks: p.checks, conflicting: p.conflicting,
       verdict: p.verdict, approved: p.approved, changesRequested: p.changes, issues: p.issues, updatedAt: p.updatedAt,
     };
   });

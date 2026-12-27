@@ -4,6 +4,7 @@
 import { classifyForYou, type ForYouBindingLike, type ForYouInput, type ForYouPrInput, type ForYouReviewLike } from "../shared/for-you.mjs";
 import { forYouSchema, type ForYou, type FollowUpRow, type ForYouItem, type InFlightMerge, type Panel } from "../shared/panel.ts";
 import type { Pr } from "../shared/contracts.ts";
+import { boardPrManaged } from "../shared/review-placement.mjs";
 
 // The engine records the classifier reads per PR: the implementer bindings by issue, the review records by PR.
 export type ForYouRecords = {
@@ -27,7 +28,7 @@ export function forYouPr(p: Pr): ForYouPrInput {
     states,
     blocked: p.blocked,
     manual: p.manual,
-    managed: !p.manual && (states.length > 0 || p.issues.length > 0 || p.verdict !== null),
+    managed: boardPrManaged({ ...p, states }),
     checks: p.checks,
     conflicting: p.conflicting,
     verdict: p.verdict,
@@ -68,14 +69,18 @@ function compactMerge(stage: string, m: InFlightMerge | null): InFlightMerge | n
   return Object.keys(out).length ? (out as InFlightMerge) : null;
 }
 
-// A follow-up row without its null fields and without the report fields no view reads (`run`, `error`, an empty change list
-// and a null action). Every report stays: the report view lists the history.
+// A follow-up row without its null fields and without the report fields no view reads (`run`, `error`, `v`, each empty list
+// and a null action). Every report stays: the report view lists the history, and each report keeps all its v2 parts.
 function compactFollowUp(f: FollowUpRow): Obj {
   const { reports, ...rest } = f;
   const row = Object.fromEntries(Object.entries(rest).filter(([k, v]) => v !== null && !(k === "scheduleOn" && v === false)));
   return {
     ...row,
-    reports: reports.map((r) => ({ at: r.at, status: r.status, summary: r.summary, ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action !== null ? { action: r.action } : {}) })),
+    reports: reports.map((r) => ({
+      at: r.at, status: r.status, summary: r.summary, ...(r.v ? { v: r.v } : {}),
+      ...(r.needsYou.length ? { needsYou: r.needsYou } : {}), ...(r.items.length ? { items: r.items } : {}), ...(r.metrics.length ? { metrics: r.metrics } : {}),
+      ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action !== null ? { action: r.action } : {}),
+    })),
   };
 }
 

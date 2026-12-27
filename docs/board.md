@@ -251,6 +251,22 @@ Survey of button-click flows:
 
 In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **Request changes** review on the head you saw; the PR moves to **In flight** as **Changes requested** at once.
 
+### PR images in the review sheet
+
+The review sheet shows the first 1,500 characters of the PR body. The description
+starts at a maximum height of 240 pixels. Expand it to read more of the excerpt.
+The local preview gives you links to GitHub.
+
+**Viewer proposal for #2226.** On a phone or desktop, show thumbnails in body
+order below the description. Read the full body to find images beyond the excerpt.
+Select a thumbnail to open the image. Use **Fit**, **100%**, zoom and **Next**
+to inspect details. On a phone, pinch to zoom and drag to pan. Keep the controls
+within reach. Close the viewer to return to the same place in the sheet.
+
+The proposed server would use your GitHub login to read images from the PR's
+own folder on `pr-assets`. For attachments, open the GitHub link. If a load
+fails, offer **Retry** for that image and keep the other images available.
+
 ### New request
 
 Open the **Requests** inbox icon in the top-right header (it shows on phone and wide screens, also with no requests) and tap **New request** in the sheet. Or use **New request** in the command center, `/request [words]` in an agent composer, or **New request** in the rich sidebar panel. In the compose form, check the **Repository** (it starts as the one the board shows; change it to file elsewhere), describe what you need, and tap **Draft**. On web and desktop you can attach up to 5 images (PNG, JPEG, WebP, or GIF, 3 MB each) for the drafting agent only (never uploaded to GitHub).
@@ -348,9 +364,10 @@ A follow-up is a question that the engine answers again and again (`apm-flow fol
 
 - **Add follow-up.** The sheet (**Add follow-up sheet**) asks for **Title**, **Issue or PR** (optional number, so closed issues work), **Question**, and an optional schedule (**Schedule** switch, seven **Days** toggles, **Daily** and **Weekdays** shortcuts, and **Local time** as `HH:MM`). **Add** runs one `apm-flow follow-up add --json` command and selects the new item in the list. When **Schedule** is off, the command omits `--at` and `--days` and creates a **Manual** item.
 - **Row.** The row shows the subject link (**Open subject**, the issue or PR on GitHub), the title (**Open report**), the status of the latest report, and a meta line with the time of the last report, the next time and the schedule state. The schedule state is **Manual** (no schedule), **On** or **Off** (a schedule that the switch keeps). A row with no report shows **No reports**.
-- **Report.** On a wide screen, the report shows beside the list. On a phone, it shows in a sheet with **Close**. It has the title, **Report now**, the **Latest report** (summary, changes and action), **History**, the schedule section (**Schedule** switch when a schedule exists and **Edit schedule**), and **Remove**. **History** lists up to 20 reports, newest first. Select a date to read that report. **Latest report** goes back to the newest one.
+- **Report.** On a wide screen, the report shows beside the list. On a phone, it shows in a sheet with **Close**. It has the title, **Report now**, the **Latest report** (see **Report parts**), **History**, the schedule section (**Schedule** switch when a schedule exists and **Edit schedule**), and **Remove**. **History** lists up to 20 reports, newest first. Select a date to read that report. **Latest report** goes back to the newest one.
 - **Schedule switch and Edit schedule.** Toggling **Report › Schedule** runs `apm-flow follow-up schedule <id> --on` or `--off` and keeps the stored days and time. **Report › Edit schedule** opens **Edit schedule sheet** with the item's days and local time (or defaults for a **Manual** item). The seven **Days** toggles show any set that the engine stores (for example `mon,thu`), and **Save** runs `apm-flow follow-up schedule <id> --at <HH:MM> --days <set>` while keeping that set. Saving an edited schedule turns the schedule on. When the schedule is off or Manual, the sheet states this before you save. On a phone, opening **Add follow-up** or **Edit schedule** hides the **Report** sheet so two sheets never stack. Closing **Edit schedule** returns to the **Report** sheet.
 - **Report now** runs `apm-flow follow-up report <id>`. While a run for the item is live, the button shows **Running…** and is disabled. While a job waits in the queue, it shows **Queued** and is disabled. The board reads both from the live runs (`ref.followUp` of a run of the role `follow-up`) and the queue (`followUp` of a queued job). When the engine refuses a second job for the item (`queued: false`), the button shows **Queued** and no error. A panel from an older engine has neither field: no item shows Running or Queued, and the engine refusal still shows Queued.
+- **Report parts.** A report of format v2 shows its parts in this order: the headline with the status, **Needs you**, **Changes**, **Items**, **Metrics** and **Action**. **Needs you** comes before the details, also in the phone sheet. A part with no entry shows no row. Each issue or PR number is a link (**Report › Open issue or PR**) to the issue or the PR in the selected repository. Long text wraps, so no part scrolls sideways at 320 pixels. A report of format v1, or an entry saved before v2, shows its summary, **Changes** and **Action**, with **None** for an empty part.
 - **Skip line.** After a skipped scheduled report, the row shows the skip time and a label: **No quota**, **Paused**, **Already queued** or **No provider**. The label comes from the category of `lastSkip.reason`. When the reason joins several targets with `; `, the first part decides. The next due time shows apart, in the meta line.
 - **Pause all** and **Resume all** write `followUps.schedule` (`false` or `true`) to the active profile with the profile save. During a pause, each active next time shows **Paused**. After **Resume all**, an enabled item whose stored next time has passed shows **Due now**. The engine then gives it one catch-up report. Without an active profile, both buttons are off and a line says why.
 - **Remove** asks first. **Yes, remove** runs `apm-flow follow-up remove <id>`. **Keep** cancels. The confirmation fades in place. While a write for the item runs, **Remove**, **Yes, remove**, **Keep**, **Report now**, **Schedule** and **Edit schedule** are off. A failed write shows its error inside the phone sheet. The sheet closes when its item leaves the list.

@@ -119,4 +119,8 @@ export declare const BLOCKED_STATE: "Blocked";
 export declare const DESIGN_STATE: "PendingDesign";
 export declare const WORKING_STATE: "Working";
 
+export declare function boardPrManaged(
+  pr: { manual?: boolean; managed?: boolean; states: readonly string[]; issues: readonly number[] },
+  stateLabels?: readonly string[],
+): boolean;
 export declare function placePrReview(input: PrPlacementInput): PrPlacementResult;

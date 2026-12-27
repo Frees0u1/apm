@@ -5,6 +5,7 @@ import { labelNames } from "../shared/queue-order.mjs";
 import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, DEFAULT_WORKFLOW, type Issue, type IssuePreview, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { EPIC_PARKED_LABEL } from "../shared/epic-park.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
+import { boardPrManaged } from "../shared/review-placement.mjs";
 import { BLOCKED_STATE, hasCurrentPlan, requestChangesPayload, requestChangesRefusal, acceptRefusal, blockerOf, bodyExcerpt, changesRequested, designMayWait, designSinceOf, type Check, checksOf, REVIEW_STATE, labelEdits, mergeRepos, orderQueueColumns, parseRepos, placePr, type PrDetail, prLinkedIssues, WORKING_STATE, renderTemplate, result, cardVerdict, trustedLogins, verdictComment } from "./logic.ts";
 import { cachedLogin, checkRepo, gh, ghJson, reposOf, whoami } from "./gh.ts";
 import { clearWorkflowCache, forgetWorkflow, listWorkflow, peekWorkflow, repoWorkflow } from "./workflow.ts";
@@ -365,6 +366,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       review: engine.reviews.get(p.number) ?? null,
       issues,
     };
+    const managed = boardPrManaged({ manual: isManual, states, issues }, stateLabels);
     const { column, approved } = await placePr(
       {
         ...p,
@@ -373,7 +375,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
         checks,
         conflicting: sp?.mergeable === "CONFLICTING",
         manual: isManual,
-        managed: stateLabels.includes(REVIEW_STATE) && (issues.length > 0 || states.length > 0),
+        managed,
         blocked: isBlocked,
         engine: prEngine,
       },
@@ -424,6 +426,7 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
       issues,
       agents: [],
       manual: isManual,
+      managed,
       conflicting: sp?.mergeable === "CONFLICTING",
       designSince,
     };

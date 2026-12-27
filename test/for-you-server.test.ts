@@ -4,7 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, PR_LIST_MS, PUSH_MS, type ApmDeps } from "../server/apm.ts";
-import { forYouPr } from "../server/for-you.ts";
+import { forYouOf, forYouPr } from "../server/for-you.ts";
+import { cardVerdict } from "../server/logic.ts";
+import { reconcileReviews } from "../client/format.ts";
+import { boardPrManaged, placePrReview } from "../shared/review-placement.mjs";
 import { HEARTBEAT_MS, isHeartbeat } from "../shared/heartbeat.ts";
 import { sidebarSummarySchema, forYouFeed, prSchema, type Decision, type ForYouFeed, type Pr, type RunRow } from "../shared/contracts.ts";
 
@@ -15,6 +18,42 @@ const pr = (over: Partial<Pr> = {}): Pr => prSchema.parse({
   repo: REPO, number: 10, title: "Add widgets", url: `https://github.com/${REPO}/pull/10`, author: "bot", column: "review",
   draft: false, changes: false, verdict: "pass", checks: "pass", state: "PendingReview", blocked: false, headSha: "h1",
   updatedAt: AT, mine: false, selfApprove: null, issues: [5], ...over,
+});
+
+test("A standalone PR with no verdict stays available for review", () => {
+  const verdict = cardVerdict([{ group: "verdict" }], []);
+  assert.equal(verdict, "none");
+  const standalone = pr({ verdict, state: null, issues: [], conflicting: false });
+  assert.equal(reconcileReviews([standalone], new Map())[0].column, "review");
+  assert.equal(placePrReview(forYouPr(standalone)).readyForReview, true);
+  const feed = forYouOf([standalone], null, null, { bindings: new Map(), reviews: new Map() });
+  assert.deepEqual(feed.needsYou.items.map((item) => item.key), ["pr:10"]);
+  assert.deepEqual(feed.inFlight, []);
+});
+
+test("Both board readers respect workflow management and the Manual override", () => {
+  const verdict = cardVerdict([{ group: "verdict" }], []);
+  for (const facts of [{ states: ["PendingReview"], issues: [] }, { states: [], issues: [5] }]) {
+    assert.equal(verdict, "none");
+    const fields: Partial<Pr> = { state: facts.states[0] ?? null, issues: facts.issues, verdict };
+    const managed = boardPrManaged(facts, ["PendingReview"]);
+    assert.equal(managed, true);
+    for (const record of [pr(fields), pr({ ...fields, managed })]) {
+      assert.equal(reconcileReviews([record], new Map())[0].column, "working");
+      assert.equal(placePrReview(forYouPr(record)).reason, "Awaiting verification");
+    }
+    const custom = boardPrManaged(facts, ["Ready"]);
+    assert.equal(custom, false);
+    assert.equal(boardPrManaged({ ...facts, manual: true }, ["PendingReview"]), false);
+    for (const record of [
+      pr({ ...fields, managed: custom }),
+      pr({ ...fields, managed, manual: true }),
+      pr({ ...fields, managed, verdict: cardVerdict([], []) }),
+    ]) {
+      assert.equal(reconcileReviews([record], new Map())[0].column, "review");
+      assert.equal(placePrReview(forYouPr(record)).readyForReview, true);
+    }
+  }
 });
 
 const run = (over: Partial<RunRow> = {}): RunRow => ({
@@ -186,7 +225,6 @@ test("for-you server: an approved PR with a live ci-fix run is In flight, then g
 test("for-you server: the placement input takes the approval from the PR's fact, not from its column (AC-3)", () => {
   assert.equal(forYouPr(pr({ column: "merge", approved: false })).approved, false);
   assert.equal(forYouPr(pr({ column: "revise", approved: true })).approved, true);
-  // A Manual PR is outside the engine's management; a PR with a state label, an issue or a verdict is inside.
   assert.equal(forYouPr(pr({ manual: true })).managed, false);
   assert.equal(forYouPr(pr({ state: null, issues: [], verdict: null })).managed, false);
   assert.equal(forYouPr(pr()).managed, true);

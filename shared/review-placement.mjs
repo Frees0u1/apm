@@ -3,6 +3,13 @@
 // client/ReviewBoard.tsx), engine panel (workflow/lib/engine/panel.mjs), and CLI status (workflow/lib/status.mjs).
 
 export const REVIEW_STATE = "PendingReview";
+
+// Only the server knows the workflow. Older board records have no managed flag.
+export function boardPrManaged({ manual, managed, states, issues }, stateLabels) {
+  if (manual) return false;
+  if (stateLabels) return stateLabels.includes(REVIEW_STATE) && (states.length > 0 || issues.length > 0);
+  return managed ?? (states.length > 0 || issues.length > 0);
+}
 export const BLOCKED_STATE = "Blocked";
 export const DESIGN_STATE = "PendingDesign";
 export const WORKING_STATE = "Working";

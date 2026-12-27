@@ -2,7 +2,7 @@ import { type RepoEngineSnapshot } from "../shared/cards.ts";
 import type { Pr } from "../shared/contracts";
 import type { PrActKind } from "./applied.ts";
 import type { Translate } from "./i18n/index.ts";
-import { placePrReview } from "../shared/review-placement.mjs";
+import { boardPrManaged, placePrReview } from "../shared/review-placement.mjs";
 import { shortSha } from "../shared/helpers.mjs";
 
 // Compact relative age for card metadata: 12m, 5h, 6d, 2w.
@@ -74,13 +74,13 @@ export const stageOf = (pr: Pick<Pr, "column" | "draft" | "state" | "blocked"> &
 // and its actions) and for the PR a user just acted on; it assigns no For you group (the server's For you model does).
 // Live engine work or red CI can move a review or merge column row to revise or working, while missing client-side
 // binding/review facts never promote an already-revising row back into review or the merge column.
-export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues" | "conflicting">> & { optimistic?: PrActKind }>(
+export function reconcileReviews<T extends Pick<Pr, "repo" | "number" | "column" | "draft" | "verdict" | "manual"> & Partial<Pick<Pr, "headSha" | "checks" | "blocked" | "state" | "changes" | "issues" | "conflicting" | "managed">> & { optimistic?: PrActKind }>(
   prs: readonly T[], engines: ReadonlyMap<string, Pick<RepoEngineSnapshot, "inbox" | "runs" | "queued">>,
 ): (T & { verifying?: boolean; reason?: string })[] {
   return prs.map((pr) => {
     const engine = engines.get(pr.repo.toLowerCase());
     const states = pr.state ? [pr.state] : [];
-    const managed = !pr.manual && (states.length > 0 || (pr.issues?.length ?? 0) > 0 || pr.verdict !== null);
+    const managed = boardPrManaged({ ...pr, states, issues: pr.issues ?? [] });
     const placed = placePrReview({
       repo: pr.repo,
       pr: pr.number,

@@ -104,6 +104,10 @@ An entry whose hold is `verifier-needs-user` or `refused` and that has an open `
 
 ## 3b. The For you model
 
+For Reviews and For you, the board server marks a PR as managed if the workflow includes `PendingReview` and the PR has a state label or a linked issue. `Manual` on the PR or its issue takes precedence. Both readers use the server's result, including `false`. For older records, they use the state or issue links and respect `Manual`.
+
+When verdicts are enabled, a managed PR with green CI and no other hold waits for verification until it has a verdict. A standalone PR with green CI, no conflict and no approval can appear in **Needs you**. The review sheet warns about a missing verdict when the maintainer selects **Approve**. A failed verdict still sends the PR to revision.
+
 The board server serves the For you model of one repository on the `apm.for-you` subscription (`server/for-you.ts`). The shared classifier `classifyForYou` (`shared/for-you.mjs`) builds the model, and the server checks it with `forYouSchema` (`shared/panel.ts`) before each push. The model is `{ needsYou: { items, handled, counts, total }, inFlight, recentlyMerged }`:
 
 - **Needs you** holds what waits on the maintainer, in five categories, in this order:

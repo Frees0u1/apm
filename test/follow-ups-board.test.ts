@@ -8,7 +8,7 @@ import { forYouOf } from "../server/for-you.ts";
 import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
-  applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, latestReport, nextShown, normalizeLocalTime, parseSubjectNumber,
+  applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, normalizeLocalTime, parseSubjectNumber,
   reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpAdd, followUpRemove, followUpReport, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
@@ -22,7 +22,7 @@ const { normalizeQueued } = (await import(cliModule)) as { normalizeQueued: (ent
 
 const REPO = "acme/widgets";
 const AT = "2026-12-27T10:00:00.000Z";
-const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, changes: ["c"], action: "act" });
+const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, needsYou: [], items: [], metrics: [], changes: ["c"], action: "act" });
 const row = (over: Partial<FollowUpRow> = {}): FollowUpRow => ({
   id: "fu-1", title: "Does #12 land?", subject: 12, schedule: { time: "09:00", days: ["daily"] }, scheduleOn: true, nextReportAt: "2026-12-28T09:00:00.000Z",
   lastSkip: null, seenAt: null, reports: [rep("needs-attention", "2026-12-27T09:00:00.000Z")], ...over,
@@ -298,4 +298,25 @@ test("AC-2 (#2148): day-set helpers cover Daily, Weekdays, toggles, custom set r
   assert.equal(isCliFlagText("- bullet"), false);
   assert.equal(editScheduleTurnsOn({ scheduleOn: false }), true);
   assert.equal(editScheduleTurnsOn({ scheduleOn: true }), false);
+});
+
+test("report parts: reference links point at the selected repository, labels exist in both languages, v1 and unversioned entries stay legacy", () => {
+  assert.equal(refUrl(REPO, { kind: "issue", number: 12 }), "https://github.com/acme/widgets/issues/12");
+  assert.equal(refUrl(REPO, { kind: "pr", number: 7 }), "https://github.com/acme/widgets/pull/7");
+  const en = createI18n(CATALOGS);
+  const zh = createI18n(CATALOGS);
+  zh.setLanguage("zh-CN");
+  assert.equal(en.t(REF_LABEL.issue, { n: 12 }), "Open issue #12 on GitHub");
+  assert.equal(en.t(REF_LABEL.pr, { n: 7 }), "Open pull request #7 on GitHub");
+  assert.equal(zh.t(REF_LABEL.pr, { n: 7 }), "在 GitHub 打开 PR #7");
+  for (const key of ["followUp.needsYou", "followUp.items", "followUp.metrics", "followUp.blocker", "followUp.nextStep"] as const) {
+    assert.notEqual(en.t(key), key, key);
+    assert.notEqual(zh.t(key), en.t(key), key);
+  }
+  // Only a report with `v: 2` hides its empty groups. A stored entry with no `v` reads as v1 and shows summary, changes and action.
+  const [legacy] = forYouSchema.parse({ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, followUps: [{ id: "fu-1", title: "t", reports: [{ at: AT, status: "done", summary: "s" }] }] }).followUps!.map((f) => f.reports[0]);
+  assert.deepEqual([legacy.needsYou, legacy.items, legacy.metrics, legacy.changes, legacy.action], [[], [], [], [], null]);
+  assert.equal(isV2Report(legacy), false);
+  assert.equal(isV2Report({ ...legacy, v: 1 }), false);
+  assert.equal(isV2Report({ ...legacy, v: 2 }), true);
 });
