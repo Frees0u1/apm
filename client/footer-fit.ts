@@ -2,7 +2,7 @@
 //   labels:  one row. The left group (Take over, Open on GitHub) has icons and labels, the decision group is at the right edge.
 //   icons:   one row. The left group shows icons only.
 //   stacked: the left group on its own line above the decision row, which gets the full width.
-export type FooterMode = "labels" | "icons" | "stacked";
+type FooterMode = "labels" | "icons" | "stacked";
 
 // All widths are in px. `labels`, `icons` and `decision` are the natural widths of the groups, measured on hidden copies, so
 // they do not depend on the mode that is drawn: the mode cannot flip back and forth. `decision` is 0 when no decision shows.
