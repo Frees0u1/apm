@@ -820,8 +820,8 @@ export const aboutView = defineRpc({ name: "apm.about", input: z.object({ fresh:
 // Nothing is stored: the settings panel puts it in the Secret field and it applies on Save.
 export const webhookNewSecret = defineRpc({ name: "apm.webhook.new-secret", input: z.object({}), output: z.object({ secret: z.string() }) });
 
-// The host preferences file (preferences.json in the config home): the board language, which also sets report.language
-// for every repository on the host (the `host` config layer). `language` is null when the file has no valid tag.
+// The board language: report.language in settings.yml of the config home (preferences.json is the fallback), which also
+// sets report.language for every repository on the host. `language` is null when neither file has a valid tag.
 export const preferencesGet = defineRpc({ name: "apm.preferences.get", input: z.object({}), output: z.object({ language: z.string().nullable() }) });
 export const preferencesSet = defineRpc({ name: "apm.preferences.set", input: z.object({ language: z.string() }), output: z.object({ ok: z.literal(true) }) });
 

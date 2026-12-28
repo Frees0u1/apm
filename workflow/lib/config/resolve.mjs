@@ -12,7 +12,7 @@ import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keys
 import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { machineProfilesDir, preferencesPath, PROFILE_NAME, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
-import { isLanguageTag, readPreferences } from "../../../server/preferences.mjs";
+import { isLanguageTag, readPreferencesFile } from "../../../server/preferences.mjs";
 import { checkSettings, readSettings, repoSettings, settingsValues } from "./settings.mjs";
 import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
@@ -212,7 +212,7 @@ export const clearResolvedConfig = () => resolved.clear();
 // W4 names the old location. When preferences.json does not exist, report.language of settings.yml is the fallback
 // (P7); a problem in settings.yml is only a warning in this layout.
 function hostLayer(store, warnings) {
-  const { language, file, error } = readPreferences(store.env);
+  const { language, file, error } = readPreferencesFile(store.env);
   if (error) warnings.push(`preferences.json: not valid JSON (${error}); ignored`);
   if (language) {
     warnings.push(`${file}: old location of report.language. Run apm-flow migrate to move it to settings.yml. The old location loads until the next formal release.`);

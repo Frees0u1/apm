@@ -1,7 +1,9 @@
-// The host preferences file (preferences.json in the config home): the one store of the board language.
-// The board's Settings write it. The config resolver reads it as the `host` layer (report.language). One parser serves both.
+// The board language. Its store is `report.language` in settings.yml of the config home (P9 of workflow/spec/config.md).
+// The board's Settings write it. While the old preferences.json exists, it is read as a fallback and kept in step: the
+// config resolver reads it as the `host` layer (report.language), and an older apm-flow reads only that file.
 import fs from "node:fs";
 import path from "node:path";
+import { editSettings, parseSettings, withSettingsLock } from "./settings.mjs";
 import { firstLine } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { preferencesPath } from "./apm-paths.mjs";
@@ -23,8 +25,9 @@ export function parsePreferences(text) {
   return { language: isLanguageTag(object?.language) ? object.language : null, data: object, error: null };
 }
 
-// { language, file, error }: a missing or invalid file gives language null. `error` is set for invalid JSON only.
-export function readPreferences(env = process.env) {
+// The old file alone: { language, file, error }. A missing or invalid file gives language null. `error` is set for invalid JSON only.
+// The config resolver uses this for its `host` layer.
+export function readPreferencesFile(env = process.env) {
   const file = preferencesPath(env);
   let text;
   try {
@@ -36,26 +39,42 @@ export function readPreferences(env = process.env) {
   return { language, file, error };
 }
 
-// Writes `language`, keeps the other keys, and replaces the file in one rename so a reader never sees half of it.
+// The board language: { language, file, error }. report.language of settings.yml first, then `language` of preferences.json.
+// Invalid YAML or JSON gives null and never throws. `file` and `error` describe preferences.json.
+export function readPreferences(env = process.env) {
+  const old = readPreferencesFile(env);
+  const { raw } = parseSettings(env);
+  const language = raw?.report?.language;
+  return isLanguageTag(language) ? { ...old, language } : old;
+}
+
+// Writes `language` to report.language of settings.yml (keeps comments and other keys, one atomic rename, under the
+// settings lock). While preferences.json exists, it also sets its `language`, keeps its other keys and replaces it in one
+// rename. A missing preferences.json is not created. Nothing is written when the tag, the YAML or the old file is refused.
 export function writePreferences(env = process.env, { language }) {
   if (!isLanguageTag(language)) throw new Error(`not a language tag: ${JSON.stringify(language)}`);
   const file = preferencesPath(env);
-  let kept = {};
-  try {
-    kept = parsePreferences(fs.readFileSync(file, "utf8")).data ?? {};
-  } catch (e) {
-    // Only a missing file starts empty. Any other read error fails the write, so the other keys are never dropped.
-    if (e?.code !== "ENOENT") throw e;
-    ignore("no preferences file yet: start with an empty object", e);
-  }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  try {
-    fs.writeFileSync(temp, `${JSON.stringify({ ...kept, language }, null, 2)}\n`);
-    fs.renameSync(temp, file);
-  } catch (e) {
-    fs.rmSync(temp, { force: true });
-    throw e;
-  }
-  return { language, file };
+  return withSettingsLock(env, () => {
+    let kept = null;
+    try {
+      kept = parsePreferences(fs.readFileSync(file, "utf8")).data ?? {};
+    } catch (e) {
+      // Only a missing file is skipped. Any other read error fails the write, so the other keys are never dropped.
+      if (e?.code !== "ENOENT") throw e;
+      ignore("no preferences file: settings.yml alone holds the language", e);
+    }
+    const { file: store } = editSettings({ "report.language": language }, { env, locked: true });
+    if (kept) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const temp = `${file}.${process.pid}.tmp`;
+      try {
+        fs.writeFileSync(temp, `${JSON.stringify({ ...kept, language }, null, 2)}\n`);
+        fs.renameSync(temp, file);
+      } catch (e) {
+        fs.rmSync(temp, { force: true });
+        throw e;
+      }
+    }
+    return { language, file: store };
+  });
 }

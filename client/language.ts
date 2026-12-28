@@ -1,4 +1,4 @@
-// The board language comes from the host preferences file (preferences.json), the same store that sets report.language.
+// The board language comes from report.language in settings.yml (preferences.json is the fallback), the same store that sets report.language.
 // Read once at start: no file, a failed read or a tag with no catalog leaves English (the i18n lookup falls back).
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery } from "@tanstack/react-query";
