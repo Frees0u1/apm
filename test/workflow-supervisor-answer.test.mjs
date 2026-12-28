@@ -13,7 +13,9 @@ import { brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { askSchema } from "../shared/panel.ts";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
 import { createRun, readRun } from "../workflow/lib/engine/runs.mjs";
-import { brokerSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { answerSupervisorPermission, brokerSupervisor } from "../workflow/lib/engine/supervisor-agent.mjs";
+import { editSession, readSession } from "../workflow/lib/supervisor-session.mjs";
+import { pendingPermissions } from "../workflow/lib/engine/panel.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { permissionStats } from "../workflow/lib/stats.mjs";
@@ -189,6 +191,101 @@ test("AC-5: the broker approves `supervisor answer` only for the authorized agen
   assert.notEqual(await run(other.agentId, cmd), "allow");
   setMode(s.dir, "copilot", { by: "alice", now: T0 + 1 });
   assert.notEqual(await run(auth.agentId, cmd), "allow");
+});
+
+test("held answers give a brief and at most one exact retry", async (t) => {
+  const s = setup(t);
+  let now = T0;
+  const engine = { ...s, now: () => now };
+  const run = (q, agentId = AUTH, backend = s.backend) => brokerSupervisor(engine, {
+    handle: { agentId }, view: { labels: { "apm.role": "supervisor" }, requests: [q] },
+  }, backend);
+  const answer = (id, word, answers) => answerSupervisorPermission(engine, id, word, { by: "alice", answers });
+  const retry = (id, command = HOOK.input.command) => ({ ...HOOK, id, input: { command } });
+  await run(HOOK);
+  assert.equal(pendingPermissions([], readSession(s.dir))[0].request, HOOK.id);
+  await answer(HOOK.id, "always");
+  await assert.rejects(answer(HOOK.id, "once"), { code: "NOT_PENDING" });
+  assert.equal(readSession(s.dir).briefQueue[0].text, `The maintainer allowed ${HOOK.input.command}. Run it again now if you still need it.`);
+  await run(retry("space", HOOK.input.command + " "));
+  await run(retry("wrapper", `sh -c '${HOOK.input.command}'`));
+  await run(retry("other"), "other");
+  assert.ok(s.responses.every((r) => r.response.behavior === "deny"));
+  await run(retry("failure"), AUTH, { async respondToPermission() { throw new Error("offline"); } });
+  await Promise.all([run(retry("first")), run(retry("second"))]);
+  await run(retry("third"));
+  assert.equal(s.responses.filter((r) => r.response.behavior === "allow").length, 1);
+  await answer("third", "once");
+  now += 86400000;
+  await run(retry("expired"));
+  assert.equal(s.responses.at(-1).response.behavior, "deny");
+  await answer("expired", "deny");
+  await answer("space", "once");
+  engine.config.permissions = { rules: { supervisor: [{ match: "command curl *", decision: "deny" }] } };
+  await run(retry("blocked", HOOK.input.command + " "));
+  assert.equal(s.responses.at(-1).response.behavior, "deny");
+});
+
+test("a repeated request keeps its allow and a later deny cancels an unused grant", async (t) => {
+  const s = setup(t);
+  const engine = { ...s, now: () => T0 };
+  const run = (id, backend = s.backend) => brokerSupervisor(engine, {
+    handle: { agentId: AUTH }, view: { labels: { "apm.role": "supervisor" }, requests: [{ ...HOOK, id }] },
+  }, backend);
+  const answer = (id, word) => answerSupervisorPermission(engine, id, word, { by: "alice" });
+  await run("a");
+  await answer("a", "once");
+  await Promise.all([run("retry"), run("retry")]);
+  assert.ok(s.responses.slice(1).every((r) => r.response.behavior === "allow"));
+  assert.equal(readSession(s.dir).asyncCards.retry, undefined);
+  editSession(s.dir, (cur) => ({ ...cur, permissions: null }), T0);
+  await run("retry");
+  assert.equal(s.responses.at(-1).response.behavior, "allow");
+  await run("b");
+  await run("c");
+  await answer("b", "always");
+  await answer("c", "deny");
+  await run("d");
+  assert.equal(s.responses.at(-1).response.behavior, "deny");
+});
+
+test("a busy lock after delivery keeps the reservation and does not abort the pass", async (t) => {
+  const s = setup(t);
+  const engine = { ...s, now: () => T0 };
+  const run = (id, backend) => brokerSupervisor(engine, {
+    handle: { agentId: AUTH }, view: { labels: { "apm.role": "supervisor" }, requests: [{ ...HOOK, id }] },
+  }, backend);
+  await run("a", s.backend);
+  await answerSupervisorPermission(engine, "a", "once", {});
+  const mutex = path.join(s.dir, "supervisor.claiming");
+  assert.equal(await run("retry", { async respondToPermission() {
+    fs.writeFileSync(mutex, `${T0} 1 busy`);
+  } }), 0);
+  fs.rmSync(mutex);
+  await run("retry", s.backend);
+  await run("another", s.backend);
+  assert.deepEqual(s.responses.map((r) => r.response.behavior), ["deny", "allow", "deny"]);
+});
+
+test("held questions and tools give answers without shell grants", async (t) => {
+  const s = setup(t);
+  const engine = { ...s, now: () => T0 };
+  const requests = [
+    { id: "question", name: "AskUserQuestion", input: { questions: [{ question: "Which?", options: [] }] } },
+    { id: "tool", name: "mcp__example__send", input: {} },
+    { id: "array", name: "Bash", input: { command: ["curl", "https://example.com"] } },
+  ];
+  assert.equal(await brokerSupervisor(engine, { handle: { agentId: AUTH }, view: { labels: { "apm.role": "supervisor" }, requests } }, s.backend), 0);
+  assert.deepEqual(s.responses.map((r) => r.response.behavior), ["deny", "deny", "deny"]);
+  await assert.rejects(answerSupervisorPermission(engine, "question", "once", {}), { code: "INVALID_ANSWER" });
+  await answerSupervisorPermission(engine, "question", "answer", { answers: { "Which?": "Blue" } });
+  await answerSupervisorPermission(engine, "tool", "always", {});
+  await answerSupervisorPermission(engine, "array", "once", {});
+  const lock = readSession(s.dir);
+  assert.match(lock.briefQueue[0].text, /Blue/);
+  assert.match(lock.briefQueue[1].text, /example.*send.*no retry permission/);
+  assert.match(lock.briefQueue[2].text, /no retry permission/);
+  assert.ok(Object.values(lock.asyncCards).every((card) => !card.expires));
 });
 
 test("AC-6: engine asks carry the cwd of a run and of a bound implementer", async (t) => {

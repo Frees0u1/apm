@@ -8,6 +8,7 @@ import { VERSION } from "../skills.mjs";
 import { cancelRun, handOffIssues, handOffQueued, handOffRun, pickHandoffTarget, pinnedHandoffs, queuedHandoffs } from "./control.mjs";
 import { DEFAULT_BACKEND_KIND, isBackendKind, withBackend } from "./backends/factory.mjs";
 import { answerSupervisorPermission } from "./supervisor-agent.mjs";
+import { readSession } from "../supervisor-session.mjs";
 import { answerPermission, formatPermissionAnswer, parseAnswersOption, parseDraftOption, resolvePermissionTarget } from "./permissions.mjs";
 import { readFiling } from "./filings.mjs";
 import { allDecisions, decisionTarget, describeDecision, openDecisions } from "./decisions.mjs";
@@ -396,15 +397,18 @@ async function answerHeldFiling({ engine, filingRun, request, answer, by, option
 }
 
 async function answerSupervisorAsk({ openBackend, backendOpts, engineOf, request, answer, by, option, fail }) {
-  return openBackend(backendOpts(), async (backend) => {
+  const engine = engineOf();
+  const send = async (backend) => {
     try {
-      const res = await answerSupervisorPermission(engineOf(), request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
+      const res = await answerSupervisorPermission(engine, request, answer, { by, backend, answers: parseAnswersOption(answer, option("--answers", "")), note: option("--note", null) });
       return formatPermissionAnswer(res, "the supervisor");
     } catch (e) {
       if (SUPERVISOR_ERRORS.has(e.code)) fail(e.message);
       throw e;
     }
-  });
+  };
+  if (Object.hasOwn(readSession(engine.dir)?.asyncCards ?? {}, request)) return send(null);
+  return openBackend(backendOpts(), send);
 }
 
 // `engine cancel|permission|handoff <run>`: acts on the run's agent through the backend factory, which disposes the
