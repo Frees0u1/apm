@@ -159,8 +159,9 @@ test("config schema: worktreeSeeds validates string and object entries and rejec
   }
 });
 
-test("config schema: engine.hostLoad.testRunner is host or container, default host, policy scope, home settings (#2271)", () => {
-  assert.equal((kitDefaults().engine as { hostLoad: { testRunner: string } }).hostLoad.testRunner, "host");
+test("config schema: engine.hostLoad.testRunner is host or container, deprecated with no default, policy scope, home settings (#2271, #2375)", () => {
+  assert.equal((kitDefaults().engine as { hostLoad: { testRunner?: string } }).hostLoad.testRunner, undefined);
+  assert.equal((kitDefaults() as { testContainer?: unknown }).testContainer, undefined, "testContainer is absent unless the repository sets it");
   assert.equal(scopeOf("engine.hostLoad.testRunner"), "policy");
   assert.equal(homeOf("engine.hostLoad.testRunner"), "settings");
   for (const ok of ["host", "container"]) assert.deepEqual(validateValue({ engine: { hostLoad: { testRunner: ok } } }).errors, [], ok);
