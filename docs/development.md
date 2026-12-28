@@ -131,6 +131,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Decision | 处理方式 | Allow, ask or deny of a permission entry |
 
    The keys `settings.apm.*` and `settings.perm.*` follow this table.
+
    A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
