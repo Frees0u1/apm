@@ -63,7 +63,7 @@ function followUpMissing(cli, { fm, engine, id, by, json }) {
   try {
     if (!allow.length && !ignore.length) {
       const items = fm.currentMissingItems(engine, id);
-      const lines = items.map((i) => `${i.key}  ${i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable"}${i.sandboxNote ? `  (${i.sandboxNote})` : ""}`);
+      const lines = items.map((i) => `${i.key}  ${i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable"}${i.sandboxNote ? `  (${i.sandboxNote})` : ""}${i.reason ? `  reason: ${i.reason}` : ""}`);
       return json ? { json: { followUp: id, items } } : { out: lines.join("\n") || `no unresolved missing items on ${id}` };
     }
     const res = fm.answerMissingItems(engine, id, { allow, ignore, by });

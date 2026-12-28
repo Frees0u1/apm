@@ -105,6 +105,8 @@ export default {
     "kit.decision.ruleGap.allow.effect": "Add this permission grant",
     "kit.decision.ruleGap.ignore.label": "Ignore",
     "kit.decision.ruleGap.ignore.effect": "Close; do not ask again for this shape",
+    "kit.decision.followUpMissing.title.permissions": "{id}: missing permissions",
+    "kit.decision.followUpMissing.title.unread": "{id}: the run could not read some items",
     "kit.decision.followUpMissing.question": "Follow-up {id} could not use {count} item(s). {allowable} item(s) can be allowed as read-only entries for the role follow-up.",
     "kit.decision.followUpMissing.allow.label": "Allow",
     "kit.decision.followUpMissing.allow.effect": "Add one allow entry for the role follow-up for each read-only item",

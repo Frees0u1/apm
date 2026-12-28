@@ -16,6 +16,28 @@ export function FollowUpMissingCard({ p, decision }: { p: CardEnv; decision: Dec
   return <MissingRequest key={key} p={p} decision={decision} />;
 }
 
+type MissingItem = { grantable: boolean; count7d: number; reason?: string | null; sandboxNote?: string };
+
+function ItemText({ item, label }: { item: MissingItem; label: string }) {
+  const t = useT();
+  const { c } = useUi();
+  return (
+    <View style={{ flex: 1, gap: space[1] }}>
+      <Text style={{ fontFamily: MONO, color: c.foreground }}>{label}</Text>
+      {item.reason ? <Text style={{ color: c.foregroundMuted }}>{item.reason}</Text> : null}
+      {item.grantable ? <Text style={{ color: c.foregroundMuted }}>{t("needsYou.missing.count", { count: item.count7d })}</Text> : null}
+      {item.sandboxNote ? <Text style={{ color: c.statusWarning }}>{item.sandboxNote}</Text> : null}
+    </View>
+  );
+}
+
+// Only a card with an item that can be allowed has the button.
+function AllowButton({ show, disabled, onPress }: { show: boolean; disabled: boolean; onPress: () => void }) {
+  const t = useT();
+  if (!show) return null;
+  return <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")} disabled={disabled} onPress={onPress} />;
+}
+
 function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const t = useT();
   const { c } = useUi();
@@ -66,13 +88,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
             {items.map((item) => {
               const checked = selected.includes(item.key);
               const label = item.pattern ?? item.shape;
-              const description = (
-                <View style={{ flex: 1, gap: space[1] }}>
-                  <Text style={{ fontFamily: MONO, color: c.foreground }}>{label}</Text>
-                  <Text style={{ color: c.foregroundMuted }}>{t("needsYou.missing.count", { count: item.count7d })}</Text>
-                  {item.sandboxNote ? <Text style={{ color: c.statusWarning }}>{item.sandboxNote}</Text> : null}
-                </View>
-              );
+              const description = <ItemText item={item} label={label} />;
               return (
                 <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                   {item.grantable ? (
@@ -90,8 +106,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
             })}
             {failure ? <InlineError text={failure} /> : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-              <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")}
-                disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
+              <AllowButton show={items.some((item) => item.grantable)} disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
               <Btn kind="secondary" label={t("needsYou.missing.edit")} a11y={t("needsYou.missing.edit")}
                 disabled={disabled} onPress={() => setEditing(true)} />
             </View>

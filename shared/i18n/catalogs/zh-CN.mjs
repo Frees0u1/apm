@@ -104,6 +104,8 @@ export default {
     "kit.decision.ruleGap.allow.effect": "添加此权限授权",
     "kit.decision.ruleGap.ignore.label": "忽略",
     "kit.decision.ruleGap.ignore.effect": "关闭；不再针对此类命令询问",
+    "kit.decision.followUpMissing.title.permissions": "{id}：缺少权限",
+    "kit.decision.followUpMissing.title.unread": "{id}：运行无法读取部分项目",
     "kit.decision.followUpMissing.question": "跟进 {id} 有 {count} 项无法使用。其中 {allowable} 项可作为只读条目允许给 follow-up 角色。",
     "kit.decision.followUpMissing.allow.label": "允许",
     "kit.decision.followUpMissing.allow.effect": "为每个只读项给 follow-up 角色添加一条允许条目",

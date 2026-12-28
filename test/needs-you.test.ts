@@ -16,6 +16,14 @@ test("A refused permission answer clears the selection and reads the current ite
   assert.match(source, /disabled = .*list.isFetching/);
 });
 
+test("The missing card shows the reason, and the count and Allow only for a grantable item", () => {
+  const source = readFileSync(new URL("../client/FollowUpMissingCard.tsx", import.meta.url), "utf8");
+  assert.match(source, /item\.reason \? <Text[^>]*>\{item\.reason\}<\/Text> : null/);
+  assert.match(source, /item\.grantable \? <Text[^>]*>\{t\("needsYou\.missing\.count"/);
+  assert.match(source, /<AllowButton show=\{items\.some\(\(item\) => item\.grantable\)\}/);
+  assert.match(source, /if \(!show\) return null;\s*return <Btn kind="accent"/);
+});
+
 test("Missing permissions require the panel ID and never use a generic answer", () => {
   const d = { id: "d-1", at: "now", kind: "follow-up-missing", ref: null };
   for (const followUp of [undefined, "--allow", "fu-1"]) {

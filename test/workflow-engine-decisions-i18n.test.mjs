@@ -455,11 +455,11 @@ function openRuleGapCard(t) {
   return ids.map((id) => readDecision(engine.state, id));
 }
 
-function openFollowUpMissingFixture(t) {
+function openFollowUpMissingFixture(t, source = "broker") {
   const dir = makeDir(t);
   const engine = makeEngine(dir, { config: { root: dir, maintainers: ["alice"], branchPrefix: "agent/issue-" } });
   const f = addFollowUp(engine.state, { title: "T", question: "Q" }, { by: "alice", now: T0 });
-  const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [{ what: "head", reason: "no rule", provider: "claude", source: "broker" }], denials: [] }, T0);
+  const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [{ what: "head", reason: "no rule", provider: "claude", source }], denials: [] }, T0);
   return readDecision(engine.state, id);
 }
 
@@ -685,6 +685,7 @@ test("AC-2 (#1974): exhaustive guard covers every DECISION_KINDS entry, every fi
   fixedEngineCards.push({ source: "rule-gaps.mjs", card: openRuleGapCard(t)[0] });
   fixedEngineCards.push({ source: "host-health.mjs", card: openHostFaultCard(t) });
   fixedEngineCards.push({ source: "follow-up-missing.mjs", card: openFollowUpMissingFixture(t) });
+  fixedEngineCards.push({ source: "follow-up-missing.mjs (neutral title)", card: openFollowUpMissingFixture(t, "other") });
 
   // Every kind in DECISION_KINDS must be exercised.
   const seenKinds = new Set(fixedEngineCards.map((x) => x.card.kind));
