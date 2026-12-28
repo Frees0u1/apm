@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { HOMES, cli, config, ok, profile, repo } from "./config-v2-cli-helper.mjs";
+import { HOMES, cli, config, ok, profile, legacyRepo } from "./config-v2-cli-helper.mjs";
 
 test("cli v2: profile drop-provider removes a provider everywhere in one write, refuses the last one, and prints a restore command", () => {
-  const root = repo("dropprovider");
+  const root = legacyRepo("dropprovider");
   ok(profile(root, "new", ["mixed"], { from: "repo:claude-only" }));
   ok(profile(root, "use", ["mixed"]));
   ok(profile(root, "edit", ["mixed"], { changes: JSON.stringify({ "dispatch.provider": "agy", "dispatch.providers": ["agy:gemini", "claude", "codex"], "dispatch.roles.implementer": ["agy:gemini", "claude"], "dispatch.roles.planner": "agy:gemini", "dispatch.roles.verifier": ["agy"], "review.providers": ["agy", "claude"] }) }));
@@ -42,7 +42,7 @@ test("cli v2: profile drop-provider removes a provider everywhere in one write, 
 });
 
 test("cli v2: profile drop-provider refuses a role set by the repository config and a profile without dispatch.providers, and says why", () => {
-  const root = repo("dropprovider2");
+  const root = legacyRepo("dropprovider2");
   ok(profile(root, "new", ["p"], { from: "repo:claude-only" }));
   ok(profile(root, "use", ["p"]));
   ok(profile(root, "edit", ["p"], { changes: JSON.stringify({ "dispatch.provider": "claude", "dispatch.providers": ["claude", "codex"] }) }));

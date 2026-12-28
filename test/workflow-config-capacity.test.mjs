@@ -49,7 +49,7 @@ function loadConfig(store) {
 test("capacity: an old dispatch.maxImplementers in any layer is a warning that applies its value; writes still refuse it", () => {
   const { store } = setup({ example: withOldKey(3) });
   profile(store, "p", "dispatch:\n  maxImplementers: 2\n");
-  const r = resolveConfig(store, { profile: "p", runtime: false, includeKit: false });
+  const r = resolveConfig(store, { local: true, profile: "p", runtime: false, includeKit: false });
   assert.deepEqual(r.errors, []);
   assert.ok(r.warnings.some((w) => /^profile p: dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer; .*apm-flow migrate/.test(w)), r.warnings.join());
   assert.ok(r.warnings.some((w) => /apm\.example\.yml: dispatch\.maxImplementers: renamed to/.test(w)), "the repository layer warns too");
@@ -77,7 +77,7 @@ test("capacity: an old dispatch.maxImplementers in any layer is a warning that a
 test("capacity: both keys in one layer keep the new key and warn about the conflict", () => {
   const { store } = setup();
   profile(store, "p", "dispatch:\n  maxImplementers: 9\n  capacity:\n    implementer: 3\n");
-  const r = resolveConfig(store, { profile: "p", runtime: false, includeKit: false });
+  const r = resolveConfig(store, { local: true, profile: "p", runtime: false, includeKit: false });
   assert.deepEqual(r.errors, []);
   assert.equal(r.config.dispatch.capacity.implementer, 3);
   assert.ok(r.warnings.some((w) => /dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer, and dispatch\.capacity\.implementer is set too; .*apm-flow migrate/.test(w)));
@@ -86,7 +86,7 @@ test("capacity: both keys in one layer keep the new key and warn about the confl
 test("capacity: a bad value on the old key is still an error", () => {
   const { store } = setup();
   profile(store, "p", "dispatch:\n  maxImplementers: many\n");
-  const r = resolveConfig(store, { profile: "p", runtime: false });
+  const r = resolveConfig(store, { local: true, profile: "p", runtime: false });
   assert.ok(r.errors.some((e) => /dispatch\.capacity\.implementer: a whole number/.test(e)), r.errors.join());
 });
 

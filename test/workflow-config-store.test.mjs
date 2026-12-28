@@ -266,7 +266,7 @@ test("resolve: a profile with extends (from before v2) and an incoherent profile
   const { store } = setup();
   store.writeProfileText("a", "dispatch: {}\n", { by: "x" });
   fs.writeFileSync(store.profileFile("a"), "extends: b\n");
-  assert.match(resolveConfig(store, { profile: "a" }).errors.join(), /extends is not supported/);
+  assert.match(resolveConfig(store, { local: true, profile: "a" }).errors.join(), /extends is not supported/);
   assert.throws(() => store.editProfile("a", "extends", "b", { by: "x" }), /not a config key/);
   const { store: s2 } = setup();
   s2.writeProfileText("cb", "dispatch:\n  provider: codebuddy\n  providers: [codebuddy]\n", { by: "x" });

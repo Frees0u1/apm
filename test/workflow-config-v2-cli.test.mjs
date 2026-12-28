@@ -6,7 +6,7 @@ import test from "node:test";
 import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
 import { pauseResume } from "../workflow/lib/cli/config.mjs";
 import { CliExit } from "../workflow/lib/cli-exit.mjs";
-import { BY, HOMES, cli, config, identitySettings, lib, loadConfig, ok, profile, repo, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
+import { BY, HOMES, cli, config, identitySettings, lib, loadConfig, ok, profile, legacyRepo, repo, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
 
 test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; .github/apm.yml is never read again", () => {
   const root = repo("migrate");
@@ -70,7 +70,7 @@ test("cli v2: the new commands are known to the linter and documented in help", 
 });
 
 test("cli v2: quota set writes the active local profile, not .github/apm.yml", () => {
-  const root = repo("quotaset");
+  const root = legacyRepo("quotaset");
   ok(profile(root, "new", ["mine"]));
   ok(profile(root, "use", ["mine"]));
   ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "80"));
@@ -85,7 +85,7 @@ test("cli v2: quota set writes the active local profile, not .github/apm.yml", (
 });
 
 test("cli v2: a broken runtime.json leaves the config readable without its overrides, and every write refuses", () => {
-  const root = repo("brokenruntime");
+  const root = legacyRepo("brokenruntime");
   ok(profile(root, "new", ["default"]));
   ok(profile(root, "use", ["default"]));
   ok(lib(root, "overrideAdd", "dispatch.capacity.implementer", "1", { for: "2h", reason: "land one", by: BY }));
@@ -102,7 +102,7 @@ test("cli v2: a broken runtime.json leaves the config readable without its overr
 });
 
 test("cli v2: resume --provider refreshes usage, keeps pause when still over, warns when Paseo is unreachable, and leaves dispatch-wide resume unchanged (#2073)", async () => {
-  const root = repo("resume-refresh");
+  const root = legacyRepo("resume-refresh");
   ok(profile(root, "new", ["default"]));
   ok(profile(root, "use", ["default"]));
   ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "90"));
