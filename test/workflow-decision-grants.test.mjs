@@ -16,6 +16,8 @@ import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { config, issue, report, setup } from "./engine-tick-helper.mjs";
 
 const WATCH = "npm view puppeteer --registry https://example.dev version";
+// The command of the original bug report: a script of the worktree that watches the system temporary folder. The broker holds it as `escapes-worktree`.
+const WATCH_TMP = "node .apm/tmp/watch.mjs /var/tmp/apm-watch";
 const ctxBase = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test" }, checks: {}, verification: [], now: Date.parse("2026-12-06T10:00:00Z") };
 const bash = (command, id = "p1") => ({ id, provider: "claude", name: "Bash", kind: "tool", input: { command } });
 const grant = (over = {}) => ({ decision: "d-9", pattern: WATCH, until: ctxBase.now + 3600_000, ...over });
@@ -36,7 +38,7 @@ test("broker: a decision grant settles the wait for its command with the decisio
   assert.equal(ask("implementer", bash(WATCH), [grant({ until: "soon" })]).decision, "pending");
 });
 
-test("broker: a decision grant never overrides a deny at any tier, nor a held wait other than the user's own ask", () => {
+test("broker: a decision grant never overrides a deny at any tier, nor a held wait other than the user's own ask and a command that leaves the worktree", () => {
   const g = [grant({ pattern: "git push --force origin main" })];
   // Tier 0 and a kit rule deny; the grant is not consulted.
   assert.equal(ask("implementer", bash("git push --force origin main"), g).decision, "deny");
@@ -44,7 +46,13 @@ test("broker: a decision grant never overrides a deny at any tier, nor a held wa
   // A deny entry of the user (tier 1) wins; an allow entry is the user's, not the grant's.
   const denyEntry = { id: "e1", role: "*", pattern: WATCH, decision: "deny", source: "entries", by: "alice", at: "T" };
   assert.deepEqual([ask("implementer", bash(WATCH), [grant()], {}, [denyEntry]).decision, ask("implementer", bash(WATCH), [grant()], {}, [denyEntry]).rule], ["deny", "entry:e1"]);
-  // A held wait stays held: leaving the worktree, spawning an agent.
+  // The watch command leaves the worktree and is held as `escapes-worktree`; its own grant settles it, another grant does not.
+  const held = ask("implementer", bash(WATCH_TMP), []);
+  assert.deepEqual([held.decision, held.held], ["pending", "escapes-worktree"]);
+  const settled = ask("implementer", bash(WATCH_TMP), [grant({ pattern: WATCH_TMP })]);
+  assert.deepEqual([settled.decision, settled.rule], ["approve", "decision:d-9"]);
+  assert.equal(ask("implementer", bash("node .apm/tmp/watch.mjs /var/tmp/other"), [grant({ pattern: WATCH_TMP })]).decision, "pending");
+  // Another held wait stays held: spawning an agent; a read outside the worktree is a deny.
   assert.equal(ask("implementer", bash("cat /etc/hosts"), [grant({ pattern: "cat /etc/hosts" })]).rule === "decision:d-9", false);
   assert.equal(ask("implementer", bash("codex exec hi"), [grant({ pattern: "codex exec hi" })]).rule === "decision:d-9", false);
   // The user's own `ask` entry is the one wait the maintainer's newer answer for this run settles.
@@ -91,20 +99,21 @@ const resumed = async (engine, first) => {
 };
 
 test("the answer binds its grant to the run it starts: the resumed run gets approve with the decision rule and no card opens (AC-3, AC-4)", async (t) => {
-  const { dir, engine, first, d } = await answered(t);
-  assert.equal(decisions.readDecision(dir, d.id).options.find((o) => o.id === "A").allows.pattern, WATCH);
+  const { dir, engine, first, d } = await answered(t, { allows: { pattern: WATCH_TMP, run: "resume" } });
+  assert.equal(decisions.readDecision(dir, d.id).options.find((o) => o.id === "A").allows.pattern, WATCH_TMP);
   const second = await resumed(engine, first);
   assert.ok(second, "the answer started a run");
   const rec = runs.readRun(dir, second);
-  assert.deepEqual(rec.decisionGrants.map((g) => [g.decision, g.pattern]), [[d.id, WATCH]]);
+  assert.deepEqual(rec.decisionGrants.map((g) => [g.decision, g.pattern]), [[d.id, WATCH_TMP]]);
   assert.equal(decisions.readDecision(dir, d.id).grant.run, second);
-  const res = onPermission(engine, { run: second }, bash(WATCH, "permission-1"), ctxBase);
+  // The same command, sent again by the resumed run: held as `escapes-worktree` before, approved by the decision now.
+  const res = onPermission(engine, { run: second }, bash(WATCH_TMP, "permission-1"), ctxBase);
   assert.deepEqual([res.decision, res.rule], ["approve", `decision:${d.id}`]);
   const ev = readEvents(dir).filter((e) => e.kind === "permission" && e.run === second);
   assert.deepEqual(ev.map((e) => [e.decision, e.rule]), [["approve", `decision:${d.id}`]]);
   assert.equal(decisions.openDecisions(dir).filter((x) => x.kind !== "ask").length, 0);
   // The asking run, which ended, has no grant; another command waits as before.
-  assert.equal(onPermission(engine, { run: first }, bash(WATCH, "permission-2"), ctxBase).decision, "pending");
+  assert.equal(onPermission(engine, { run: first }, bash(WATCH_TMP, "permission-2"), ctxBase).decision, "pending");
   assert.equal(onPermission(engine, { run: second }, bash("npm view react --registry https://example.dev version", "permission-3"), ctxBase).decision, "pending");
 });
 

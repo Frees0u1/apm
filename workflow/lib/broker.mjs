@@ -464,13 +464,14 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
 
 // Tier 1b, after every deny: a decision grant (a maintainer's answer that allows one command for this run, engine/decision-grants.mjs)
 // settles a wait, never a deny. Tier 0, a deny entry or rule, the kit's and the manifest's denies, and every held wait
-// except the user's own `ask` (the answer is the maintainer's newer decision for this run) stay as they are. It covers
+// except two stay as they are: the user's own `ask`, and `escapes-worktree` (a plain command that names a path outside
+// the worktree). The maintainer's answer names that command and is newer than the wait. It covers
 // one plain command only: a line that joins commands, redirects or hides one (`$(...)`, a backtick), an edit, a read,
 // a fetch or another tool matches nothing. The pattern is matched against the request as the agent sent it.
 function viaDecisionGrant(res, { run, req, units, ctx }, out) {
   const grants = ctx.decisionGrants ?? [];
   // `deniedBy`: the wait stands in for a kit deny (the `loopback-curl no-q` hint under a user `ask`); a deny is never settled.
-  if (res.decision !== "pending" || res.deniedBy || !grants.length || (res.held && res.held !== "user-ask")) return null;
+  if (res.decision !== "pending" || res.deniedBy || !grants.length || (res.held && res.held !== "user-ask" && res.held !== "escapes-worktree")) return null;
   if (req.kind !== "command" || !isPlain(req.command) || units.length !== 1 || units[0].kind !== "command") return null;
   const g = grants.find((x) => typeof x.until === "number" && now(ctx) < x.until && covers({ pattern: x.pattern, role: "*" }, run, req));
   return g ? out("approve", `decision:${g.decision}`, { tier: 1, cap: res.cap ?? null }) : null;
