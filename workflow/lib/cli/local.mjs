@@ -57,7 +57,7 @@ async function followUpAdd(cli, { fu, state, trial, by }) {
 
 // `apm-flow follow-up`: the follow-up records in the engine state. Nothing here calls GitHub.
 export async function followUp(cli) {
-  const { sub, flag, option, arg, fail, emit, kit, env } = cli;
+  const { sub, flag, option, options, arg, fail, emit, kit, env } = cli;
   const [{ stateDir, primaryRoot, repoRoot, ctx, configStore }, fu, { stateOf }] = await Promise.all([kit(), lib("engine/follow-ups"), lib("engine/state/index")]);
   const dir = stateDir(primaryRoot(repoRoot()));
   const state = stateOf(dir);
