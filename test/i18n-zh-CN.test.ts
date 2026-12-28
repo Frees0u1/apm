@@ -85,6 +85,19 @@ test("ordinary ready, design and epic text can use Chinese", () => {
   });
 });
 
+// The Live updates flow: no value names a workflow label (the label checks above have no entry for it),
+// a webhook delivery is always 投递, and the Advanced switch is 高级选项.
+test("settings.live values use one term for a webhook delivery and for Advanced", () => {
+  const live = Object.entries(settings).filter(([key]) => key.startsWith("settings.live."));
+  assert.ok(live.length >= 61, "the flow has 61 keys");
+  for (const [key, value] of live) {
+    assert.doesNotMatch(String(value), /递送|交付|发送|推送/, `${key}: use 投递 for a delivery`);
+    if (/Advanced/.test(String(en.messages[key as keyof typeof en.messages]))) {
+      if (key !== "settings.live.advanced") assert.match(String(value), /高级选项/, `${key}: use 高级选项`);
+    }
+  }
+});
+
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
 const sharedKeys = new Set(Object.keys(sharedEn.messages));
 const clientKeys = Object.keys(en.messages).filter((k) => !sharedKeys.has(k));
