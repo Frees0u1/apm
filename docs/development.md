@@ -139,6 +139,7 @@ Covered batches:
 - `needsYou.*` in `client/i18n/zh-CN/for-you.ts` follows these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
+  The test also fails when any zh-CN value uses the old name 待你处理 for the view. That includes the three `review.act.*` failure messages and `supervisor.outbox.needs`.
 
 #### Catalogs and lookup
 
