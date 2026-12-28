@@ -2,8 +2,10 @@
 // (broker.mjs decide, then settle). It reads the constants the broker reads (TIER0_INVARIANTS and KIT_RULES in rules.mjs,
 // the role policy, the grants, the configured rules and the runtime entries), so the list cannot disagree with `decide`.
 // Spec: workflow/spec/permissions.md section 4.
+import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import { getIn,resolveConfig, setIn } from "./config/resolve.mjs";
+import { parseYamlFile } from "./config/store.mjs";
 import { CAPABILITY_NAMES, FORBIDDEN_UNLESS_GRANTED, rolePolicy } from "./policy.mjs";
 import { KIT_RULES, TIER0_INVARIANTS } from "./rules.mjs";
 import { roleRules } from "./config/permission-entries.mjs";
@@ -13,7 +15,7 @@ const KIT_POLICY_FILE = "workflow/lib/policy.mjs";
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 // The layers that can hold `permissions.*` keys, lowest first (the merge order of config/resolve.mjs):
-// [{ source: "repo"|"profile"|"runtime", file, raw, id?, until?, by? }]. Each `raw` is what that layer wrote, not the merge.
+// [{ source: "repo"|"profile"|"local-rules"|"runtime", file, raw, id?, until?, by? }]. Each `raw` is what that layer wrote, not the merge.
 export function ruleLayers(store) {
   const layers = [];
   const repo = resolveConfig(store, { includeKit: false, profile: null, runtime: false });
@@ -26,6 +28,15 @@ export function ruleLayers(store) {
       layers.push({ source: "profile", file: p.file, raw: p.raw ?? {} });
     } catch (e) {
       ignore("a profile that cannot be read adds no layer; `apm-flow config check` reports it", e);
+    }
+  }
+  // The `rules` list of permissions.yml: a layer in the machine layout only (P10).
+  if (store.layout() === "machine" && fs.existsSync(store.permissionsFile)) {
+    try {
+      const rules = parseYamlFile(store.permissionsFile, "permissions.yml").rules;
+      if (rules && typeof rules === "object" && !Array.isArray(rules)) layers.push({ source: "local-rules", file: store.permissionsFile, raw: { permissions: { rules } } });
+    } catch (e) {
+      ignore("an unreadable permissions.yml adds no layer; `apm-flow config check` reports it", e);
     }
   }
   for (const e of store.runtime({ kind: "override" })) {

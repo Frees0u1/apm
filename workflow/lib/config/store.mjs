@@ -567,7 +567,9 @@ export class ConfigStore {
     const name = this.active();
     const profile = name && this.hasProfile(name) ? { name, raw: parseYamlFile(this.profileFile(name), `profile ${name}`) } : null;
     const perm = fs.existsSync(this.permissionsFile) ? parseYamlFile(this.permissionsFile, "permissions.yml") : {};
-    const list = normalizeEntries({ repoRules: repoRaw?.permissions?.rules, profileRules: profile?.raw.permissions?.rules, profile: profile?.name, grants: perm.grants, entries: perm.entries, slug: this.slug });
+    // permissions.yml `rules` count only in the machine layout (P10): the old layout keeps its rules in the active profile.
+    const localRules = this.layout() === "machine" ? perm.rules : undefined;
+    const list = normalizeEntries({ repoRules: repoRaw?.permissions?.rules, profileRules: profile?.raw.permissions?.rules, profile: profile?.name, localRules, grants: perm.grants, entries: perm.entries, slug: this.slug });
     return activeEntries(list, { now: this.now(), includeExpired });
   }
   // A write selects from the working tree's repository file, the file it edits.
@@ -590,6 +592,11 @@ export class ConfigStore {
       return { file: this.profileFile(name), label: `profile ${name}`, kind: "profile" };
     }
     return { file: this.permissionsFile, label: "permissions.yml", kind: "permissions" };
+  }
+  // The limits of ruleEntryLimits bind a rule of a shared repository file. A profile rule keeps them as before; a
+  // local-rules item is a local record that roleRules applies with its `until` and its `*` role.
+  #ruleLimits(entry, until) {
+    return entry.source === "local-rules" ? [] : ruleEntryLimits(entry.role, until);
   }
   // Writes the edited document when it has no error that the file did not already have, so an unrelated old problem never
   // blocks a write and a bad entry never reaches the file.
@@ -668,7 +675,7 @@ export class ConfigStore {
       }
       const errors = validateEntry(next);
       if (cur.source === "grants" && next.decision !== "allow") errors.push("decision: a grant is allow-only; remove it and add an entry");
-      if (cur.grammar === "rule" && changes.until) errors.push(...ruleEntryLimits(cur.role, changes.until));
+      if (cur.grammar === "rule" && changes.until) errors.push(...this.#ruleLimits(cur, changes.until));
       if (errors.length) throw new Error(`not edited:\n- ${errors.join("\n- ")}`);
       const target = this.#entryTarget(cur.source);
       const doc = this.#entryDoc(target);
@@ -799,6 +806,8 @@ function entryFileErrors({ kind, label }, raw) {
     }
   }
   for (const id of new Set(ids.filter((x, i) => ids.indexOf(x) !== i))) errors.push(`${label}: id ${id} is used twice`);
+  // `rules` (P10) has the shape of `permissions.rules` in the config schema: roles, decisions and ISO `until`.
+  if (raw.rules !== undefined) errors.push(...validateValue({ permissions: { rules: raw.rules } }).errors.map((e) => `${label}: ${e}`));
   return errors;
 }
 
