@@ -353,6 +353,7 @@ const mergeQueue = {
   merged: [
     { pr: 58, issue: 580, title: "Board: show merge queue rows", sha: "5b7c129aa", at: ago(3 * minute) },
     { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute) },
+    { pr: 56, issue: 560, title: "Board: keep the queue order after a refresh", sha: "c3a07d5e1", at: ago(25 * minute) },
   ],
 };
 // Usage history (5-minute samples, newest last): the claude session fills fast, agy's Gemini session sits idle, and the

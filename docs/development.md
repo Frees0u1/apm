@@ -254,6 +254,22 @@ npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
 
 Use `--lang <tag>` (a canonical BCP 47 tag such as `zh-CN`) to render the board in another language. The script rejects a non-canonical tag and exits with code 1. The tag sets the board language before the first render in both `harness.tsx` (views, sidebar, frames and `apm.preferences.get`) and `agents-harness.tsx`. Without `--lang`, the shots stay in English.
 
+Three views show parts of For you that the default `reviews` shot does not show. Each view opens For you on a fresh page. A phone and a wide window both use the same steps. If the section is collapsed, the view expands it. Then the view scrolls the section header to the top. A section that is not on the page makes the run exit with code 1.
+
+| View | Shot | Feature-map names in the caption |
+|---|---|---|
+| `in-flight` | `in-flight-<size>-<theme>.png` shows the stage chip of each row. | `In flight`, `In flight row` |
+| `recently-merged` | `recently-merged-<size>-<theme>.png` shows the Follow-up action and the pager. | `Recently merged`, `Recently merged row`, `Recently merged pager` |
+| `review-sheet` | `review-sheet-<size>-<theme>.png` shows the sheet actions Open PR, Revise and Approve. | `Review sheet` |
+
+Make the three shots with this command. Add `--lang zh-CN` for the Chinese shots and `--ref origin/main --out .apm/tmp/before` for the Before shots:
+
+```sh
+npm run screenshots -- --views in-flight,recently-merged,review-sheet
+```
+
+The default fixture has In flight rows in several stages and three merged rows, so the pager has an older page.
+
 `--frames exit-ship` and `--frames exit-plan` film the two lane exits of the Agents line as numbered frames. The page moves the line one step after the first frame: crate 223 ships, or crate 214 finishes Plan (the page states `live` and `planned-shut`). Add `--motion reduce` to film the plain state change.
 
 An Agents shot waits until the line has settled: it reads every labelled element every 150 ms and takes the shot after three equal readings in a row (`scripts/screenshots/settle.mjs`). Two runs of the same tree thus give the same crate places. Only the bob of a robot can differ. A line that does not settle in 8 seconds stops the run with an error that names the entries that still change.
