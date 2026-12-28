@@ -340,9 +340,15 @@ function useFollowUpActions(repo: string, profile: string | null, stillLocked: (
   };
   const reportNow = (f: FollowUpRow) => stillLocked() ? Promise.resolve() : runWrite(f.id, async () => {
     // An item with no report yet is a trial: the engine also applies the quota rules, and a refusal gives its reason.
-    const r = await report({ repo, id: f.id, ...(f.reports.length === 0 ? { try: true } : {}) });
+    const trial = f.reports.length === 0;
+    const r = await report({ repo, id: f.id, ...(trial ? { try: true } : {}) });
+    // A refused trial queued nothing, so the button must not show Queued: the toast gives the reason.
+    if (trial && !r.queued) {
+      toast.show(t("followUp.trialRefused", { why: r.why ?? "" }), { variant: "success" });
+      return;
+    }
     setAsked((a) => ({ ...a, [f.id]: Date.now() }));
-    toast.show(r.queued || !r.why ? t(r.queued ? "followUp.reportQueued" : "followUp.reportBusy", { title: f.title }) : t("followUp.trialRefused", { why: r.why }), { variant: "success" });
+    toast.show(t(r.queued ? "followUp.reportQueued" : "followUp.reportBusy", { title: f.title }), { variant: "success" });
   });
   const removeRow = (f: FollowUpRow) => stillLocked() ? Promise.resolve() : runWrite(f.id, async () => {
     await remove({ repo, id: f.id });
