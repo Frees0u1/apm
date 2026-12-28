@@ -129,6 +129,7 @@ const COMMAND_TABLE = {
   mcp: async (cli) => (await lib("cli/local")).mcp(cli),
   permissions: async (cli) => (await lib("cli/config")).permissions(cli),
   profile: async (cli) => (await lib("cli/config")).profile(cli),
+  settings: async (cli) => (await lib("cli/config")).settings(cli),
   override: async (cli) => (await lib("cli/config")).override(cli),
   pause: async (cli) => (await lib("cli/config")).pauseResume(cli),
   resume: async (cli) => (await lib("cli/config")).pauseResume(cli),

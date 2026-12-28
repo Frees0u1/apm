@@ -60,5 +60,31 @@ export function loadKit({ option, fail, env, cwd }) {
     const store = configStore(root);
     for (const [k, v] of Object.entries(values)) store.editProfile(profile, k, v, { by: actor({ env }) });
   };
-  return { ...cfg, ...state, repos, makeGh: boundGh, actor: (opts = {}) => actor({ env, ...opts }), ignore, env, cwd, repoRoot, primaryRoot, configStore, activeProfile, identitySettings, loadConfig, statePath, stateDir, loadRepoConfig, ctx, v2ctx, byLogin, setPersonal };
+  // Sets machine settings (identity, quota: the home `settings`). Where this repository reads the new layout they go to
+  // settings.yml, under its lock. In the old layout (an `active` file) the loader does not read settings.yml for them, so
+  // they stay in the active profile until apm-flow migrate. Returns the file written.
+  const setSettings = (root, values) => {
+    const store = configStore(root);
+    if (store.layout() === "legacy") {
+      setPersonal(root, values);
+      return { file: store.profileFile(activeProfile(root)), layout: "legacy" };
+    }
+    try {
+      return { file: store.editSettings(values, { by: actor({ env }) }).file, layout: "machine" };
+    } catch (e) {
+      return fail(e.message);
+    }
+  };
+  // Sets keys of the profile this repository runs (P3): the active local profile, or the machine profile that
+  // settings.yml selects. Used for the keys whose home is a profile (dispatch.backlog.quotaPercent).
+  const setSelectedProfile = (root, values) => {
+    const store = configStore(root);
+    if (store.layout() === "legacy" && !activeProfile(root)) fail(NO_PROFILE);
+    try {
+      return { file: store.editSelectedProfile(values, { by: actor({ env }) }), name: store.selection().name };
+    } catch (e) {
+      return fail(e.message);
+    }
+  };
+  return { ...cfg, ...state, repos, makeGh: boundGh, actor: (opts = {}) => actor({ env, ...opts }), ignore, env, cwd, repoRoot, primaryRoot, configStore, activeProfile, identitySettings, loadConfig, statePath, stateDir, loadRepoConfig, ctx, v2ctx, byLogin, setPersonal, setSettings, setSelectedProfile };
 }

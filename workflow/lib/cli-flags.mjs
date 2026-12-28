@@ -20,6 +20,8 @@ export const FLAGS = {
   "profile use": { "--drain": false, "--by": true },
   "profile drain": { "--yes": false, "--by": true },
   "profile drop-provider": { "--by": true },
+  settings: { "--json": false, "--repo": true, "--by": true },
+  "settings edit": { "--changes": true, "--repo": true, "--by": true },
   override: { "--for": true, "--until": true, "--reason": true, "--by": true, "--json": false },
   pause: { "--now": false, "--no-new": false, "--auto-resume": false, "--no-auto-resume": false, "--provider": true, "--for": true, "--until": true, "--reason": true, "--by": true },
   resume: { "--provider": true, "--all": false, "--restart-stopped": false, "--drop-stopped": false, "--drop": true, "--by": true },

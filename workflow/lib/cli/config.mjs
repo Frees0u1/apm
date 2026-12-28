@@ -195,6 +195,13 @@ export async function profile(cli) {
   return cli.emit(cli.cmd, () => v2.profileCommand(store, cli.sub, cli.positional(2), opts));
 }
 
+export async function settings(cli) {
+  const [{ v2ctx, byLogin }, v2] = await Promise.all([cli.kit(), lib("config/commands")]);
+  const { store, root } = v2ctx();
+  const opts = { json: cli.flag("--json"), repo: cli.option("--repo"), changes: cli.option("--changes"), by: byLogin(root) };
+  return cli.emit(cli.cmd, () => v2.settingsCommand(store, cli.sub, cli.positional(2), opts));
+}
+
 export async function override(cli) {
   const { cmd, sub } = cli;
   const [{ v2ctx, byLogin }, v2] = await Promise.all([cli.kit(), lib("config/commands")]);
@@ -396,12 +403,24 @@ function quotaUpdates(cli, repoConfig, resolveProvider) {
   return { updates, prov };
 }
 
-function quotaSet(cli, { loadConfig, setPersonal }, { repoConfig, resolveProvider, json }) {
+// In the old layout both kinds of key go to the active profile. In the new layout quota.* goes to settings.yml and the
+// backlog share (home: a profile) to the profile that settings.yml selects for this repository.
+function quotaSet(cli, { loadConfig, configStore, setSettings, setSelectedProfile }, { repoConfig, resolveProvider, json }) {
   const { updates, prov } = quotaUpdates(cli, repoConfig, resolveProvider);
-  setPersonal(repoConfig.root, updates);
-  const next = loadConfig(repoConfig.root);
+  const { root } = repoConfig;
+  const backlogKey = "dispatch.backlog.quotaPercent";
+  const legacy = configStore(root).layout() === "legacy";
+  const files = [];
+  if (legacy) files.push(setSettings(root, updates).file);
+  else {
+    const { [backlogKey]: backlog, ...quotaKeys } = updates;
+    if (Object.keys(quotaKeys).length) files.push(setSettings(root, quotaKeys).file);
+    if (backlog !== undefined) files.push(setSelectedProfile(root, { [backlogKey]: backlog }).file);
+  }
+  const next = loadConfig(root);
   const out = { quota: next.quota, backlogQuotaPercent: next.dispatch.backlog.quotaPercent };
-  return cli.print(json ? JSON.stringify(out, null, 2) : `updated your local profile ${next.v2.profile.name}: quota.enabled=${next.quota.enabled}, pausePercent=${next.quota.pausePercent}%, backlog=${next.dispatch.backlog.quotaPercent}%${prov ? `, provider ${prov}=${JSON.stringify(next.quota.providers?.[prov] ?? {})}` : ""}`);
+  const where = legacy ? `your local profile ${next.v2.profile.name}` : files.join(" and ");
+  return cli.print(json ? JSON.stringify(out, null, 2) : `updated ${where}: quota.enabled=${next.quota.enabled}, pausePercent=${next.quota.pausePercent}%, backlog=${next.dispatch.backlog.quotaPercent}%${prov ? `, provider ${prov}=${JSON.stringify(next.quota.providers?.[prov] ?? {})}` : ""}`);
 }
 
 export async function quota(cli) {

@@ -6,11 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
-import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, STALE_KEYS, splitKey, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, STALE_KEYS, splitKey, validateHomeFile, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, machineProfilesDir, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with settings.mjs (it uses parseYamlFile), used only at call time.
-import { parseSettings, selectProfile } from "./settings.mjs";
+import { editSettings as editSettingsFile, parseSettings, selectProfile } from "./settings.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -21,6 +21,7 @@ import { appendEventLine } from "../engine/store.mjs";
 import { withFileLock } from "../mutex.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const NO_PROFILE_TEXT = "no active local profile for this repository: run apm-flow migrate (dry run first, then --apply), or apm-flow profile new <name> and apm-flow profile use <name>";
 
 // A lock file next to the config files; stale locks (including legacy .lock directories) are reclaimed atomically.
 export function withLock(dir, fn, { retries = 100, waitMs = 20, staleMs = 10_000 } = {}) {
@@ -245,11 +246,13 @@ export class ConfigStore {
   // Errors the effective config with this profile would have that it does not have now (coherence across layers,
   // e.g. a role's provider that the repository's dispatch.providers does not allow), so an unrelated old problem never
   // blocks a write.
-  #newEffectiveErrors(name, raw) {
-    const before = this.hasProfile(name) ? safeErrors(() => resolveConfig(this, { profile: name, runtime: false })) : [];
+  // machine: the profile is the selected machine profile, so the check runs on the selection and not on a local profile.
+  #newEffectiveErrors(name, raw, { machine = false } = {}) {
+    const opts = machine ? { runtime: false } : { profile: name, runtime: false };
+    const before = machine || this.hasProfile(name) ? safeErrors(() => resolveConfig(this, opts)) : [];
     this.pending = { name, raw };
     try {
-      const after = safeErrors(() => resolveConfig(this, { profile: name, runtime: false }));
+      const after = safeErrors(() => resolveConfig(this, opts));
       return after.filter((e) => !before.includes(e));
     } finally {
       this.pending = null;
@@ -267,6 +270,61 @@ export class ConfigStore {
       if (value === undefined) doc.deleteIn(splitKey(key));
       else doc.setIn(splitKey(key), value);
       return this.#writeProfileLocked(name, String(doc), { by, replace: true, event: value === undefined ? "profile.unset" : "profile.set" });
+    });
+  }
+
+  // Sets or removes keys of settings.yml (or of repos.<repo>) under the settings lock, in one validated, atomic write.
+  // Where this repository reads the new layout, the effective config must also get no error it did not have. In the old
+  // layout the loader reads only report.language from the file, so the schema check of the file is all there is.
+  editSettings(changes, { repo, by } = {}) {
+    const check = this.layout() === "machine" ? (raw) => this.#newSettingsErrors(raw) : undefined;
+    const result = editSettingsFile(changes, { repo, env: this.env, check });
+    const keys = Object.keys(changes);
+    let type = "settings.edit";
+    if (keys.length === 1) type = changes[keys[0]] === null ? "settings.unset" : "settings.set";
+    this.event(type, { file: result.file, repo, changes, by });
+    return result;
+  }
+
+  #newSettingsErrors(raw) {
+    const before = safeErrors(() => resolveConfig(this, { runtime: false }));
+    this.pendingSettings = raw;
+    try {
+      return safeErrors(() => resolveConfig(this, { runtime: false })).filter((e) => !before.includes(e));
+    } finally {
+      this.pendingSettings = null;
+    }
+  }
+
+  // Sets or removes keys of the profile that this repository runs (P3): the active local profile in the old layout, the
+  // machine profile that settings.yml selects in the new one. It writes only the keys its callers give. Returns the file.
+  editSelectedProfile(changes, { by } = {}) {
+    const { name, layout } = this.selection();
+    if (!name) throw new Error(layout === "legacy" ? NO_PROFILE_TEXT : `no profile is selected for ${this.slug}: set profiles.repos.${this.slug} or profiles.default in settings.yml`);
+    if (layout === "legacy") return this.editProfileMany(name, changes, { by });
+    const keys = Object.keys(changes || {});
+    if (!keys.length) throw new Error("no changes");
+    for (const k of keys) if (!nodeAt(k)) throw new Error(notAKey(k, " (apm-flow config schema lists them)"));
+    const file = this.machineProfileFile(name);
+    if (!fs.existsSync(file)) throw new Error(`profile "${name}" has no file in ${machineProfilesDir(this.env)}: create ${name}.yml there`);
+    const label = `profile ${name}`;
+    return withLock(machineProfilesDir(this.env), () => {
+      const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
+      if (doc.errors.length) throw new Error(`not written: ${label}: not valid YAML: ${firstLine(doc.errors[0])}`);
+      const old = doc.toJS() ?? {};
+      for (const k of keys) {
+        if (changes[k] === null) doc.deleteIn(splitKey(k));
+        else doc.setIn(splitKey(k), changes[k]);
+      }
+      const raw = doc.toJS() ?? {};
+      const known = new Set(validateHomeFile(old, { home: "profile", label }).errors);
+      const errors = validateHomeFile(raw, { home: "profile", label }).errors.filter((e) => !known.has(e));
+      if (!errors.length) errors.push(...this.#newEffectiveErrors(name, raw, { machine: true }));
+      if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
+      const text = String(doc);
+      atomicWrite(file, text.endsWith("\n") ? text : `${text}\n`);
+      this.event("profile.edit", { profile: name, by });
+      return file;
     });
   }
 
