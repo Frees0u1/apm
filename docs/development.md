@@ -114,6 +114,10 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | English | zh-CN | Context |
    |---|---|---|
    | Workspace | 工作区 | Paseo checkout source |
+   | For you | 需要你 | Tab, sidebar and profile back link |
+   | Push | 推送 | Notification channel |
+   | Inbox | 收件箱 | Notification channel |
+   | Off | 关闭 | Notification channel |
    | Pipeline | 流水线 | The Agents view calls this a line in English |
    | Token | Token | Usage count in Stats |
    | Draft | 草稿 | A request or PR in draft form |
@@ -133,6 +137,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+
+The review in #2290 covers `shell.*`, `sidebar.*`, `board.*`, `docs.*` and `kept.*` in `client/i18n/zh-CN/shell.ts`.
+It also covers the client keys `kit.more`, `kit.ghSignedOut`, `kit.checkAgain`, `kit.copyCommand`, `kit.loadFailed` and `kit.closeA11y`.
 
 #### Catalogs and lookup
 

@@ -23,6 +23,8 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];
 
 const labelNames = {
+  "board.manual.label": ["Manual"],
+  "board.manual.a11y": ["Manual"],
   "engine.pause.intro.noNew": ["Ready", "Backlog"],
   "review.epic.chip": ["Epic"],
   "review.epic.summary": ["Epic"],
