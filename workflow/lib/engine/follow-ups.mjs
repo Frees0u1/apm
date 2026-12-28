@@ -85,8 +85,23 @@ export function addFollowUp(state, input, { by, now = Date.now() } = {}) {
 // Older records can omit these fields.
 const withDefaults = (f) => ({
   ...f, seenAt: f.seenAt ?? null, lastSkip: f.lastSkip ?? null,
-  updatedBy: f.updatedBy ?? null, updatedAt: f.updatedAt ?? null,
+  updatedBy: f.updatedBy ?? null, updatedAt: f.updatedAt ?? null, ignoredMissing: f.ignoredMissing ?? [],
 });
+
+// Adds the keys of missing-permission items to `ignoredMissing`, inside the document's lock. Returns the record.
+export function ignoreMissing(state, id, keys) {
+  let out;
+  edit(state, (doc) => {
+    const index = doc.followUps.findIndex((f) => f.id === id);
+    if (index < 0) throw missing(id);
+    const cur = withDefaults(doc.followUps[index]);
+    const ignoredMissing = [...new Set([...cur.ignoredMissing, ...keys.map((k) => text(k, "key"))])];
+    out = { ...cur, ignoredMissing };
+    doc.followUps[index] = out;
+    return doc;
+  });
+  return out;
+}
 
 export const listFollowUps = (state) => read(state).followUps.map(withDefaults);
 export const getFollowUp = (state, id) => listFollowUps(state).find((f) => f.id === id) ?? null;

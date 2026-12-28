@@ -20,7 +20,7 @@ test("edit preserves old records and skips writes for equal values", () => {
   };
   doc.set({ v: 1, seq: 1, followUps: [old] });
   const before = getFollowUp(st, old.id);
-  assert.deepEqual(before, { ...old, updatedAt: null, updatedBy: null });
+  assert.deepEqual(before, { ...old, updatedAt: null, updatedBy: null, ignoredMissing: [] });
   assert.doesNotMatch(formatFollowUp(before), /updated:/);
   let writes = 0;
   const counted = { ...st, doc: () => ({
@@ -32,7 +32,7 @@ test("edit preserves old records and skips writes for equal values", () => {
   }) };
   const fields = { title: "New", question: "When?", subject: 4, until: null, hints: ["a", "b"] };
   const changed = editFollowUp(counted, old.id, fields, { by: "editor", now: NOW });
-  assert.deepEqual(changed, { ...old, ...fields, updatedBy: "editor", updatedAt: new Date(NOW).toISOString() });
+  assert.deepEqual(changed, { ...old, ...fields, ignoredMissing: [], updatedBy: "editor", updatedAt: new Date(NOW).toISOString() });
   assert.match(formatFollowUp(changed), /updated: .* by editor/);
   for (const change of [{}, { hints: [" a ", "b"], subject: "4" }]) {
     assert.deepEqual(editFollowUp(counted, old.id, change, { by: "other" }), changed);
@@ -48,7 +48,7 @@ test("add stores the epic fields and returns ids in sequence", () => {
   const a = addFollowUp(st, input, { by: "maintainer", now: NOW });
   const b = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
   assert.deepEqual([a.id, b.id], ["fu-1", "fu-2"]);
-  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, lastSkip: null, reports: [], seenAt: null, updatedBy: null, updatedAt: null });
+  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, lastSkip: null, reports: [], seenAt: null, updatedBy: null, updatedAt: null, ignoredMissing: [] });
   assert.equal(listFollowUps(st).length, 2);
   assert.ok("follow-ups" in exportAll(st));
 });
@@ -108,7 +108,8 @@ test("the handler accepts only sub-commands the manifest scopes: writes are the 
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
   const subs = [...body.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(subs.sort(), ["add", "edit", "list", "remove", "report", "schedule", "seen", "show", "try"]);
+  assert.deepEqual(subs.sort(), ["add", "edit", "list", "missing", "remove", "report", "schedule", "seen", "show", "try"]);
+  assert.deepEqual(lookup("follow-up", "missing").caps, lookup("permissions", "entry").caps);
   for (const sub of ["add", "edit", "schedule", "remove", "report", "try"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
   assert.deepEqual(lookup("follow-up", "edit").caps, lookup("follow-up", "schedule").caps);
   for (const sub of ["list", "show"]) assert.ok(lookup("follow-up", sub).roles.includes("implementer"), sub);
