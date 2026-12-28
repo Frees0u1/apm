@@ -40,7 +40,9 @@ export function checkSettings(raw, file = settingsPath()) {
 
 // Every write of settings.yml holds this lock: the board and the CLI never lose each other's change. The lock file is
 // settings.yml.lock in the config home, apart from the `.lock` of a repository folder and the one of repositories.json.
-function withSettingsLock(env, fn) {
+// A machine profile write takes this lock first and the profiles-directory lock second, so a selection check and a
+// profile write never interleave.
+export function withSettingsLock(env, fn) {
   return withFileLock(configHome(env), "settings.yml.lock", fn, {
     tries: 101,
     waitMs: 20,
@@ -89,6 +91,15 @@ export function editSettings(changes, { repo, env = process.env, check } = {}) {
   if (!keys.length) throw new Error("no changes");
   if (repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(repo)) throw new Error(`--repo: owner/repo, not ${JSON.stringify(repo)}`);
   const targets = keys.map((k) => ({ key: k, value: changes[k], at: settingsPathOf(k, changes[k], repo) }));
+  return writeSettings(env, targets, changes, check);
+}
+
+export function selectMachineProfile(env, repo, name, check) {
+  const at = repo ? ["profiles", "repos", repo] : ["profiles", "default"];
+  return writeSettings(env, [{ at, value: name }], {}, check);
+}
+
+function writeSettings(env, targets, changes, check) {
   return withSettingsLock(env, () => {
     const file = settingsPath(env);
     const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
@@ -105,7 +116,7 @@ export function editSettings(changes, { repo, env = process.env, check } = {}) {
     const raw = doc.toJS() ?? {};
     const known = new Set(checkSettings(old, file).errors);
     const errors = checkSettings(raw, file).errors.filter((e) => !known.has(e));
-    if (!errors.length && check) errors.push(...check(raw));
+    if (!errors.length && check) errors.push(...check(raw, old));
     if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
     const text = String(doc);
     const next = text.trim() ? `${text.trimEnd()}\n` : "";

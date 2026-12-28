@@ -28,29 +28,30 @@ Setup
   config check [--json]                     schema and coherence check of every layer (settings.yml and each machine
                                             profile by home); exit 1 on an error
   config schema                             the config's JSON Schema
-  profile ls|list [--json]                  local profiles (* active; the old layout, until apm-flow migrate) and the
-                                            repository's templates
+  profile ls|list [--json]                  profiles (* active), the default, repositories and templates
   profile show [<name>|repo:<name>] [--json]
                                             a profile's or template's file (default: the active profile)
-  profile use <name> [--drain] [--by <login>]
-                                            switch the active profile in one step (recorded); only its providers run:
+  profile use <name> [--repo <owner/repo>] [--drain] [--by <login>]
+                                            set the default or select for one repository. With active, switch locally
                                             pinned work on a dropped provider waits, unless --drain lets it finish
+  profile use --repo <owner/repo> --clear [--drain]
+                                            remove the selection for one repository and use the default
   profile drain <provider> [--yes]          let a provider outside the profile finish its remaining work (no new
                                             work); without --yes it only says what it would do
   profile drop-provider <provider> [<profile>]
                                             remove a provider from a profile everywhere (dispatch.provider,
                                             dispatch.providers, dispatch.roles, review.providers) in one validated
                                             write; prints the command that restores the old values
-  profile new <name> [--from repo:<template>|<local>] [--force]
-                                            create a local profile: empty, or a copy of a template or another profile
+  profile new <name> [--from repo:<template>|<profile>] [--force]
+                                            create a shared profile (local with active), empty or from a copy
   profile set <name> <key> <value> | unset <name> <key>
-                                            edit a local profile, validated before writing, comments kept
+                                            edit a profile, validated before writing, comments kept
   profile edit <name> --changes <json>      several keys in one validated write ({"key": value, "other": null};
                                             null removes a key)
   profile diff <a> [<b>] [--json]           compare two profiles (repo:<template> too), or one with the effective
                                             config now
-  profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
-  profile export <name>                     print a profile as a template file, for a PR
+  profile save <name> [--force]             save the profile with its overrides
+  profile export <name>                     print profile YAML and its storage location
   settings get [<key>] [--repo <owner/repo>] [--json]
                                             what settings.yml holds (the file, not the effective value; config get
                                             shows that)

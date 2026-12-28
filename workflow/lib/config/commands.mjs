@@ -3,7 +3,7 @@
 // { out, json?, exit? }; bin/apm-flow.mjs parses the arguments and prints.
 import fs from "node:fs";
 import YAML from "yaml";
-import { applyRenamedKeys, joinKey, nodeAt, splitKey, toJsonSchema } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { firstLine, utcDay } from "../../../shared/helpers.mjs";
 import { applyMigration, formatMigration, planMigration } from "./migrate.mjs";
 import { makeGh } from "../github.mjs";
@@ -16,7 +16,8 @@ import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
 import { badge, checkAll, explainHome, getIn, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
-import { parseSettings } from "./settings.mjs";
+import { parseSettings, selectMachineProfile, selectProfile } from "./settings.mjs";
+import { machineProfilesDir } from "./paths.mjs";
 import { ConfigStore, parseUntil } from "./store.mjs";
 import { isActive, legacyEntries } from "./permission-entries.mjs";
 import { effectiveRules, ruleLayers } from "../rule-list.mjs";
@@ -133,20 +134,29 @@ export const configSchema = () => ({ json: toJsonSchema() });
 
 // --- profiles
 export function profileList(store, { json = false } = {}) {
-  const active = store.active();
-  const local = store.localProfiles().map((name) => ({ name, kind: "local", active: name === active, file: store.profileFile(name) }));
+  const { name: active, layout } = store.selection();
+  const machine = layout === "machine";
+  const dir = machineProfilesDir(store.env);
+  const files = machine && fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  const names = machine ? files.filter((f) => f.endsWith(".yml")).map((f) => f.slice(0, -4)).sort() : store.localProfiles();
+  const settings = machine ? parseSettings(store.env).raw : {};
+  const users = machine ? [...store.repositories().values()].filter((t) => t.layout() === "machine") : [];
+  const local = names.map((name) => ({
+    name, kind: "local", active: name === active, file: machine ? store.machineProfileFile(name) : store.profileFile(name),
+    ...(machine ? { default: settings.profiles?.default === name, repos: users.filter((t) => selectProfile(settings, t.slug)?.name === name).map((t) => t.slug).sort() } : {}),
+  }));
   const templates = store.templates().map((p) => ({ name: `repo:${p.name}`, kind: "template", active: false, file: p.file }));
   if (json) return { json: { active, profiles: [...local, ...templates] } };
   const lines = [];
-  if (!local.length) lines.push("no local profiles (apm-flow migrate imports .github/apm.yml; or apm-flow profile new <name> [--from repo:<template>])");
-  for (const p of local) lines.push(`${p.active ? "*" : " "} ${p.name}`);
+  if (!local.length) lines.push(`no ${machine ? "machine" : "local"} profiles (apm-flow migrate imports .github/apm.yml; or apm-flow profile new <name> [--from repo:<template>])`);
+  for (const p of local) lines.push(`${p.active ? "*" : " "} ${p.name}${p.default ? " (default)" : ""}${p.repos?.length ? `: ${p.repos.join(", ")}` : ""}`);
   if (active && !local.some((p) => p.active)) lines.push(`! active profile "${active}" does not exist`);
   if (templates.length) lines.push("templates (built into the kit, or from .github/apm/profiles/; profile new <name> --from <template> copies one):", ...templates.map((p) => `  ${p.name}`));
   return { out: lines.join("\n") };
 }
 
 export function profileShow(store, name, { json = false, primary } = {}) {
-  const ref = name || store.active();
+  const ref = name || store.selection().name;
   if (!ref) throw new Error("no active profile; name one (apm-flow profile ls)");
   const p = store.readRef(ref);
   if (json) {
@@ -157,7 +167,7 @@ export function profileShow(store, name, { json = false, primary } = {}) {
 }
 
 // `apm-flow profile <sub> [args]`: routes a subcommand to its function.
-export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary, pinned } = {}) {
+export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary, pinned, repo, clear } = {}) {
   switch (sub) {
     case "ls":
     case "list":
@@ -165,7 +175,8 @@ export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, 
     case "show":
       return profileShow(store, a, { json, primary });
     case "use":
-      return profileUse(store, a, { by, drain, pinned });
+      if (b !== undefined) throw usage("profile use <name> [--repo <owner/repo>] [--drain]");
+      return profileUse(store, a, { by, drain, pinned, repo, clear });
     case "drain":
       return profileDrain(store, a, { by, yes });
     case "drop-provider":
@@ -194,37 +205,84 @@ export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, 
 // With drain, each dropped provider gets a drain entry instead, so it finishes its remaining work and takes no new work.
 // pinned(providers) (read-only, injected by the CLI) returns [{ issue, provider }]: the issues whose implementer is
 // pinned to one of the dropped providers. They are named with the commands that move them or let them finish.
-export function profileUse(store, name, { by, drain = false, pinned = null } = {}) {
-  if (!name) throw usage("profile use <name> [--drain]");
-  if (name.startsWith("repo:") || !store.hasProfile(name)) {
+export function profileUse(store, name, { by, drain = false, pinned = null, repo, clear = false } = {}) {
+  if (clear ? !repo || name !== undefined : !name) throw usage("profile use <name> [--repo <owner/repo>] [--drain] or profile use --repo <owner/repo> --clear");
+  const targets = store.repositories();
+  const target = repo === undefined ? store : targets.get(repo);
+  if (!target || (repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(repo))) throw new Error(`--repo: expected a registered owner/repo, got ${repo}`);
+  const legacy = target.layout() === "legacy";
+  if (clear && legacy) throw new Error("Run apm-flow migrate before --clear.");
+  if (name && (name.startsWith("repo:") || !(legacy ? target.hasProfile(name) : fs.existsSync(target.machineProfileFile(name))))) {
     const bare = name.replace(/^repo:/, "");
-    const hint = store.templateFile(bare) ? `; copy the template first: apm-flow profile new ${bare} --from repo:${bare}` : " (apm-flow profile ls)";
-    throw new Error(`no local profile "${bare}"${hint}`);
+    const hint = target.templateFile(bare) ? `; copy the template first: apm-flow profile new ${bare} --from repo:${bare}` : " (apm-flow profile ls)";
+    throw new Error(`no ${legacy ? "local" : "machine"} profile "${bare}"${hint}`);
   }
-  const r = resolveConfig(store, { profile: name, runtime: false });
-  if (r.errors.length) throw new Error(`profile ${name} is invalid, not switched:\n- ${r.errors.join("\n- ")}`);
-  const before = store.active() ? providersOf(store, store.active()) : [];
-  const after = providersOf(store, name);
-  const { from, to } = store.use(name, by);
-  if (from === to) return { out: `profile ${to} is already active` };
+  const switches = [];
+  function prepare(t, from, to) {
+    const r = resolveConfig(t, { profile: to, runtime: false });
+    if (to && r.errors.length) throw new Error(`${t.slug}: profile ${to} is invalid, not switched:\n- ${r.errors.join("\n- ")}`);
+    if (from !== to) switches.push({ store: t, from, to, before: from ? providersOf(t, from) : [], after: to ? allParticipatingProviders(r.config) : [] });
+  }
+  if (legacy) {
+    prepare(target, target.active(), name);
+    const warning = resolveConfig(target, { profile: name, runtime: false }).warnings.find((w) => w.includes("old location of the profiles"));
+    target.use(name, by);
+    return { out: [switches.length ? finishSwitch(switches[0], { by, drain, pinned }) : `profile ${name} is already active`, warning].join("\n") };
+  }
+  let ownSelection = null;
+  selectMachineProfile(store.env, repo, clear ? null : name, (raw, old) => {
+    const own = selectProfile(raw, store.slug);
+    if (!repo && store.layout() === "machine" && own?.selectedBy === `profiles.repos.${store.slug}`) ownSelection = own.name;
+    if (name && !repo) {
+      const errors = validateHomeFile(store.readRef(name).raw, { home: "profile", label: store.machineProfileFile(name) }).errors;
+      if (errors.length) throw new Error(errors.join("\n"));
+    }
+    for (const t of repo ? [target] : targets.values()) {
+      if (t.layout() !== "machine") continue;
+      const from = selectProfile(old, t.slug)?.name ?? null;
+      const to = selectProfile(raw, t.slug)?.name ?? null;
+      if (repo || from !== to) prepare(t, from, to);
+    }
+    return [];
+  });
+  const lines = [repo ? `${repo}: ${clear ? "removed selection" : name}` : `default profile: ${name}`];
+  if (ownSelection) lines.push(`${store.slug} keeps its own selection ${ownSelection} and does not change; to switch it: apm-flow profile use ${name} --repo ${store.slug}`);
+  const errors = [];
+  for (const change of switches) {
+    const { store: t, from, to } = change;
+    t.event("profile.use", { profile: to, from, by });
+    try {
+      lines.push(finishSwitch(change, { by, drain, pinned, current: store }));
+    } catch (e) {
+      errors.push(`${t.slug}: ${e.message}`);
+    }
+  }
+  if (errors.length) throw new Error([...lines, ...errors].join("\n"));
+  return { out: lines.join("\n") };
+}
+
+// The commands that finish a switch act on the repository of the current checkout. For another repository, a line
+// names its checkout, so the maintainer does not drain or hand off the wrong repository.
+function finishSwitch({ store, from, to, before, after }, { by, drain, pinned, current = store }) {
   const dropped = before.filter((p) => !after.includes(p));
-  const lines = [`active profile: ${to}${from ? ` (was ${from})` : ""}; takes effect at the next command or tick`];
+  const run = (command) => (store.slug === current.slug ? command : `in the checkout of ${store.slug}: ${command}`);
+  const lines = [`active profile: ${to ?? "none"}${from ? ` (was ${from})` : ""}; takes effect at the next command or tick`];
   // A provider the new profile uses again needs no drain entry.
   store.removeRuntime((e) => e.kind === "drain" && after.includes(e.provider), { by, reason: `profile ${to} uses it` });
   if (dropped.length && drain) {
     for (const provider of dropped) store.addRuntime({ kind: "drain", provider, reason: `profile switched from ${from} to ${to}`, by }, { replace: (x) => x.kind === "drain" && x.provider === provider });
-    lines.push(`${dropped.join(", ")} finish${dropped.length === 1 ? "es" : ""} the remaining work and take${dropped.length === 1 ? "s" : ""} no new work (apm-flow runtime rm <id> stops it)`);
-  } else if (dropped.length) lines.push(`${dropped.join(", ")} turned off: its remaining work waits until a profile uses it again (apm-flow profile drain <provider> lets it finish)`);
+    lines.push(`${dropped.join(", ")} finish${dropped.length === 1 ? "es" : ""} the remaining work and take${dropped.length === 1 ? "s" : ""} no new work (${run("apm-flow runtime rm <id>")} stops it)`);
+  } else if (dropped.length) lines.push(`${dropped.join(", ")} turned off: its remaining work waits until a profile uses it again (${run("apm-flow profile drain <provider>")} lets it finish)`);
   if (dropped.length && pinned) {
-    const rows = pinned(dropped) ?? [];
+    const rows = pinned(dropped, store) ?? [];
     for (const provider of dropped) {
       const issues = rows.filter((x) => x.provider === provider).map((x) => `#${x.issue}`);
       if (!issues.length) continue;
-      const finish = drain ? "" : `; apm-flow profile drain ${provider} --yes lets it finish them`;
-      lines.push(`${provider}: ${issues.join(", ")} stay pinned to it (apm-flow engine handoff --from ${provider} moves them${finish})`);
+      const finish = drain ? "" : `; ${run(`apm-flow profile drain ${provider} --yes`)} lets it finish them`;
+      lines.push(`${provider}: ${issues.join(", ")} stay pinned to it (${run(`apm-flow engine handoff --from ${provider}`)} moves them${finish})`);
     }
   }
-  return { out: lines.join("\n") };
+  return lines.map((line) => `${store.slug}: ${line}`).join("\n");
 }
 
 // The base providers a profile uses for any role.
@@ -241,7 +299,7 @@ const providersOf = (store, name) => {
 export function profileDrain(store, provider, { by, yes = false } = {}) {
   if (!provider) throw usage("profile drain <provider> [--yes]");
   const base = provider.split(":")[0];
-  const active = store.active();
+  const active = store.selection().name;
   if (active && providersOf(store, active).includes(base)) return { out: `${base} is in the active profile ${active}: it already runs` };
   const effect = `${base} only finishes its remaining work (bound implementers and suspended runs pinned to it); it takes no new work`;
   if (!yes) return { out: `${effect}.\nRun again with --yes to confirm.` };
@@ -254,9 +312,9 @@ export function profileDrain(store, provider, { by, yes = false } = {}) {
 // providers.<name> and quota.providers.<name> blocks stay, so the restore command is one profile edit.
 export function profileDropProvider(store, provider, name, { by } = {}) {
   if (!provider) throw usage("profile drop-provider <provider> [<profile>]");
-  const target = name || store.active();
+  const target = name || store.selection().name;
   if (!target) throw new Error("no active profile; name one (apm-flow profile ls)");
-  if (target.startsWith("repo:") || !store.hasProfile(target)) throw new Error(`no local profile "${target.replace(/^repo:/, "")}" (apm-flow profile ls)`);
+  if (target.startsWith("repo:") || !(store.layout() === "machine" ? fs.existsSync(store.machineProfileFile(target)) : store.hasProfile(target))) throw new Error(`no local profile "${target.replace(/^repo:/, "")}" (apm-flow profile ls)`);
   const base = (t) => String(t).split(":")[0];
   const drop = base(provider);
   const keep = (t) => typeof t !== "string" || base(t) !== drop;
@@ -287,7 +345,7 @@ export function profileDropProvider(store, provider, name, { by } = {}) {
   const inherited = Object.keys(next).filter((k) => next[k] === null && getIn(own, k) === undefined);
   if (inherited.length) throw new Error(`${inherited.join(", ")}: set by the repository config, not by profile ${target}, so ${drop} cannot be dropped from a profile; change it in the repository config by PR; not dropped`);
   const restore = Object.fromEntries(Object.keys(next).map((k) => [k, getIn(own, k) ?? null]));
-  store.editProfileMany(target, next, { by });
+  editNamed(store, target, next, by);
   const lines = Object.entries(next).map(([k, v]) => `profile ${target}: ${k} ${v === null ? "removed" : `= ${show(v)}`}`);
   lines.push(`restore: apm-flow profile edit ${target} --changes '${JSON.stringify(restore)}'`);
   return { out: lines.join("\n") };
@@ -306,13 +364,24 @@ export function profileNew(store, name, { from, force = false, by } = {}) {
     text = src.kind === "template" ? `# Local profile ${name}, copied from the template ${from} on ${utcDay(store.now())}.\n${body}` : body;
     keep = applyRenamedKeys(src.raw).found;
   }
+  if (store.layout() === "machine") {
+    if (from?.startsWith("repo:")) text = YAML.stringify(profileValues(store.readRef(from).raw));
+    const file = store.writeMachineProfile(name, text, { by, replace: force, event: "profile.new" });
+    return { out: `wrote ${file}` };
+  }
   const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new", keep });
-  return { out: `wrote ${file}${store.active() ? "" : `\nactivate it with apm-flow profile use ${name}`}` };
+  return { out: `wrote ${file}${store.selection().name ? "" : `\nactivate it with apm-flow profile use ${name}`}` };
+}
+
+function editNamed(store, name, changes, by) {
+  if (store.layout() === "machine") return store.editMachineProfile(name, changes, { by });
+  return store.editProfileMany(name, changes, { by });
 }
 
 export function profileSet(store, name, key, value, { by } = {}) {
   if (!name || !key || value === undefined) throw usage("profile set <name> <key> <value>");
-  store.editProfile(name, key, parseValue(value), { by });
+  if (store.layout() === "machine") editNamed(store, name, { [key]: parseValue(value) }, by);
+  else store.editProfile(name, key, parseValue(value), { by });
   return { out: `profile ${name}: ${key} = ${show(parseValue(value))}` };
 }
 
@@ -326,13 +395,14 @@ export function profileEdit(store, name, changesText, { by } = {}) {
     throw new Error(`--changes: not JSON (${e.message})`);
   }
   if (!isObj(changes)) throw new Error("--changes: a JSON object of key -> value (null removes the key)");
-  store.editProfileMany(name, changes, { by });
+  editNamed(store, name, changes, by);
   return { out: Object.entries(changes).map(([k, v]) => `profile ${name}: ${k} ${v === null ? "removed" : `= ${show(v)}`}`).join("\n") };
 }
 
 export function profileUnset(store, name, key, { by } = {}) {
   if (!name || !key) throw usage("profile unset <name> <key>");
-  store.editProfile(name, key, undefined, { by });
+  if (store.layout() === "machine") editNamed(store, name, { [key]: null }, by);
+  else store.editProfile(name, key, undefined, { by });
   return { out: `profile ${name}: ${key} removed` };
 }
 
@@ -414,10 +484,20 @@ function personalValues(resolved, layers = ["profile", "runtime"]) {
 }
 
 // Saves what is in effect now (the active profile with its runtime overrides) as a local profile.
+function profileValues(raw) {
+  const out = {};
+  for (const key of keysOfHome(raw, "profile")) setIn(out, key, getIn(raw, key));
+  return out;
+}
+
 export function profileSave(store, name, { force = false, by, primary } = {}) {
   if (!name) throw usage("profile save <name>");
   const r = resolveConfig(store, { primary });
   const values = personalValues(r);
+  if (store.layout() === "machine") {
+    const file = store.writeMachineProfile(name, YAML.stringify(profileValues(values)), { by, replace: force, event: "profile.save" });
+    return { out: `wrote ${file}` };
+  }
   const header = `# Local profile ${name}, saved by apm-flow profile save from ${r.profile ? `profile ${r.profile.name}` : "the repository config"}${store.runtime({ kind: "override" }).length ? " with its runtime overrides" : ""}.\n`;
   const file = store.writeProfileText(name, header + YAML.stringify(values), { by, replace: force, event: "profile.save" });
   return { out: `wrote ${file}` };
@@ -429,6 +509,7 @@ export function profileExport(store, name, { primary } = {}) {
   const r = resolveConfig(store, { profile: name, runtime: false, primary });
   if (r.errors.length) throw new Error(`profile ${name} is invalid:\n- ${r.errors.join("\n- ")}`);
   const values = personalValues(r, ["profile"]);
+  if (store.layout() === "machine") return { out: `# Save in ${machineProfilesDir(store.env)}/<name>.yml\n${YAML.stringify(profileValues(values))}`.trimEnd() };
   return { out: `# Profile template ${name.replace(/^repo:/, "")}: save as .github/apm/profiles/${name.replace(/^repo:/, "")}.yml and propose it by PR.\n${YAML.stringify(values)}`.trimEnd() };
 }
 
@@ -477,17 +558,20 @@ export function pause(store, { provider, by, reason, now = false, noNew = false,
     by,
     autoResumeOnQuota: Boolean(autoResumeOnQuota),
     ...(armed ? { quotaArmed: true, quotaTargets: targets } : {}),
-    ...(provider
-      ? {}
-      : now
-        ? { drain: false, hard: true, stopped: prevStopped }
-        : noNew
-          ? { drain: false, noNew: true, ...(prevStopped.length ? { stopped: prevStopped } : {}) }
-          : { drain: true, ...(prevStopped.length ? { stopped: prevStopped } : {}) }),
   };
+  if (!provider) {
+    fields.drain = !now && !noNew;
+    if (now) fields.hard = true;
+    if (noNew) fields.noNew = true;
+    if (now || prevStopped.length) fields.stopped = prevStopped;
+  }
   const e = store.addRuntime(fields, { replace: same });
-  const label = provider ? `${provider} paused` : now ? "dispatch stopped (hard off)" : noNew ? "dispatch paused (no new work)" : "dispatch paused";
-  const tail = !provider && !now ? (noNew ? " (finishing in-flight)" : " (draining)") : "";
+  let label = "dispatch paused";
+  if (provider) label = `${provider} paused`;
+  else if (now) label = "dispatch stopped (hard off)";
+  else if (noNew) label = "dispatch paused (no new work)";
+  const mode = noNew ? " (finishing in-flight)" : " (draining)";
+  const tail = !provider && !now ? mode : "";
   return { entry: e, out: `${label} (${e.id})${e.until ? ` until ${e.until}` : " until apm-flow resume"}${tail}` };
 }
 

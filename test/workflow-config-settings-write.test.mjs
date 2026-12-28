@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
-import { BY, HOMES, cli, identitySettings, lib, loadConfig, ok, profile, repo, storeFor } from "./config-v2-cli-helper.mjs";
+import { BY, HOMES, cli, identitySettings, lib, loadConfig, ok, profile, legacyRepo, repo, storeFor } from "./config-v2-cli-helper.mjs";
 import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
 import { loadKit } from "../workflow/lib/cli-kit.mjs";
 import { machineProfilesDir, settingsPath } from "../workflow/lib/config/paths.mjs";
@@ -157,7 +157,14 @@ test("settings: writes from several processes at the same time all land", async 
       p.stderr.on("data", (d) => (err += d));
       p.on("exit", (c) => (c === 0 ? resolve() : reject(new Error(err))));
     });
-  await Promise.all(edits.map(run));
+  const root = repo("sw-concurrent");
+  ok(profile(root, "new", ["shared"]));
+  const select = new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [path.resolve("bin/apm-flow.mjs"), "profile", "use", "shared"], { cwd: root, env: { ...process.env, ...HOMES }, stdio: "ignore" });
+    child.on("exit", (code) => code === 0 ? resolve() : reject(new Error("profile use failed")));
+  });
+  await Promise.all([...edits.map(run), select]);
+  assert.equal(storeFor(root).selection().name, "shared");
   const text = read(SETTINGS);
   assert.match(text, /^# mine\n/);
   assert.match(text, /language: en/);
@@ -201,7 +208,7 @@ test("quota set: the new layout writes quota.* to settings.yml and the backlog s
 
 test("quota set: the old layout still writes the active profile, backlog share included, and leaves settings.yml alone", () => {
   fresh();
-  const root = repo("sw-quota-old");
+  const root = legacyRepo("sw-quota-old");
   ok(profile(root, "new", ["mine"]));
   ok(profile(root, "use", ["mine"]));
   assert.match(ok(cli(root, "quota", "set", "--pause", "80", "--backlog", "40")), /updated your local profile mine:/);
@@ -235,7 +242,7 @@ test("identity and appSlug go below repos.<owner/repo> in the new layout and to 
   assert.deepEqual(repoSettings(readSettings(ENV).raw, "acme/sw-ident-x"), { appSlug: "new-bot", identity: "app" });
   // The old layout: the loader does not read settings.yml for these keys, so the active profile keeps them.
   fresh();
-  const old = repo("sw-ident-old");
+  const old = legacyRepo("sw-ident-old");
   ok(profile(old, "new", ["mine"]));
   ok(profile(old, "use", ["mine"]));
   const legacy = kitOf(old).setSettings(old, { identity: "app", appSlug: "my-bot" }, { perRepo: true });
@@ -250,7 +257,7 @@ test("identity and appSlug go below repos.<owner/repo> in the new layout and to 
 
 test("settings set in the old layout writes the file and says this repository reads it only for report.language", () => {
   fresh();
-  const root = repo("sw-note");
+  const root = legacyRepo("sw-note");
   ok(profile(root, "new", ["mine"]));
   ok(profile(root, "use", ["mine"]));
   assert.match(ok(settings(root, "set", ["quota.pausePercent", "80"])), /note: this repository is in the old layout .*only for report\.language/);

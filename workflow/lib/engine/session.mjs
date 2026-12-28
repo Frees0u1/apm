@@ -27,7 +27,7 @@ export function supervisorStart({ config, dir, state = filesState(dir), store, c
   const out = [];
   out.push(`supervisor ${claim.lock.id} online${claim.resumed ? " (claim refreshed)" : ""}${claim.other ? `; took over from ${describeClaim(claim.other, now)}` : ""}. Refresh with apm-flow supervisor claim --id ${claim.lock.id}; release with apm-flow supervisor release ${claim.lock.id}.`);
   const v2 = config.v2 || {};
-  out.push(`Profile      ${v2.profile?.name ?? "(none)"}${v2.revision ? `, revision ${v2.revision}` : ""} (apm-flow profile ls; switch with apm-flow profile use <name>)`);
+  out.push(`Profile      ${v2.profile?.name ?? "(none)"}${v2.revision ? `, revision ${v2.revision}` : ""} (apm-flow profile ls; switch this repository with apm-flow profile use <name> --repo <owner/repo>; without --repo it sets the default profile)`);
   const runs = listRuns(stateOf(dir));
   out.push(formatEngineStatus(dir, runs, now));
   const lock = readSession(dir);

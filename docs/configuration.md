@@ -15,7 +15,11 @@ Both layouts give W7 for each key of `.github/apm.example.yml` whose home is ano
 
 The read-only commands explain both layouts. `apm-flow config explain <key>` names the home file of the key, the layer that sets it and any runtime override. `apm-flow config --sources` names each layer and the key that selects the profile. `apm-flow config check` checks `settings.yml` and each machine profile by home. `apm-flow doctor` names the files that it read. It gives the warning `config.layout` that lists each old location in use (W1 to W4 and W6) and names `apm-flow migrate`.
 
-`apm-flow profile new` and `apm-flow profile use` still write the old files, and `profile use` creates the `active` file. So a repository that runs them loads in the old layout.
+In the new layout, `profile use` sets the default in `settings.yml`. Use `--repo` to select a profile for one registered repository. Use `--clear` with `--repo` to remove that choice. Without a default, that repository has no run policy. Without `--repo`, the command changes only the default. A repository with its own selection does not change, and the output names `--repo` for it. For a repository other than the current checkout, the follow-up lines name its checkout, because `profile drain` and `engine handoff` act on the current checkout.
+
+Each edit to a machine profile affects all its users. Check `profile ls` for the default and the repositories that use each profile. A template copy keeps only profile keys. Use `profile export <name>` to print YAML for the machine profiles folder.
+
+In the old layout, `profile use` writes the target's `active` file and gives W3 with the command `apm-flow migrate`. Edits use the local profile.
 
 `apm-flow settings` reads and writes `settings.yml`:
 
@@ -106,7 +110,7 @@ On macOS APFS and Linux reflink filesystems, the engine clones each directory wi
 
 ### Migrating from v1
 
-`.github/apm.yml` is no longer read. Without an active local profile, every command stops and reports it.
+`.github/apm.yml` is no longer read. A repository without a selection cannot load its run policy.
 
 Run `apm-flow migrate` to import v1 state once:
 
@@ -218,13 +222,15 @@ A Ready issue that waits for the budget shows the reason, for example `host: CPU
 
 ## Profiles, overrides and the runtime layer
 
-Exactly one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships eight built-in **templates** (`agy-only`, `claude-only`, `codebuddy-only`, `codex-only`, `frugal`, `muse-only`, `opencode-only`, `top3`) available in every repository without copying. Each `<provider>-only` template sends no work to another provider. `top3` is the Codex, Claude and Antigravity profile that the maintainers run. `frugal` runs one agent per role and stops early for quota. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
+In the old layout, one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships eight built-in **templates** (`agy-only`, `claude-only`, `codebuddy-only`, `codex-only`, `frugal`, `muse-only`, `opencode-only`, `top3`) available in every repository without copying. Each `<provider>-only` template sends no work to another provider. `top3` is the Codex, Claude and Antigravity profile that the maintainers run. `frugal` runs one agent per role and stops early for quota. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
 
 ```sh
-apm-flow profile ls                         # local profiles (* active) and the repository's templates
-apm-flow profile new claude-only --from repo:claude-only   # copy a template into a local profile
-apm-flow profile use claude-only            # switch in one step; providers it drops are turned off
-apm-flow profile use claude-only --drain    # ... or let them finish their remaining work (no new work)
+apm-flow profile ls                         # profiles (* active), default, users and templates
+apm-flow profile new claude-only --from repo:claude-only
+apm-flow profile use claude-only            # set the default in the new layout
+apm-flow profile use claude-only --repo owner/project
+apm-flow profile use --repo owner/project --clear
+apm-flow profile use claude-only --drain    # let dropped providers finish in each affected repository
                                             # both name the issues still pinned to a dropped provider
 apm-flow engine handoff --from codex        # move the issues pinned to codex to another provider
 apm-flow engine handoff --pr 30             # list the queued jobs of PR 30 that wait for a provider that cannot take work
@@ -233,7 +239,7 @@ apm-flow profile drain codex --yes          # later: let one finish (without --y
 apm-flow profile drop-provider codex        # remove codex from the active profile everywhere, in one checked write
 apm-flow profile set claude-only dispatch.capacity.implementer 3
 apm-flow profile diff claude-only repo:frugal
-apm-flow profile set claude-only 'notifications.events["pr.ready"].channel' inbox   # an event id has a dot: put it in brackets and quotes
+apm-flow settings set 'notifications.events["pr.ready"].channel' inbox
 apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
 apm-flow config explain dispatch.capacity.implementer   # the home file, the selected profile and any override, then the chain of layers with the winner marked
 apm-flow config --sources                   # every value with its layer (settings, settings:<owner/repo>, profile:<name>, host, override) and the profile selection

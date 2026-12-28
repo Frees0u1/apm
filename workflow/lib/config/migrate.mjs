@@ -32,7 +32,7 @@ function effectiveErrors(store, name, raw) {
   const pending = store.pending;
   store.pending = { name, raw };
   try {
-    const r = resolveConfig(store, { includeKit: false, profile: name, runtime: false });
+    const r = resolveConfig(store, { includeKit: false, local: true, profile: name, runtime: false });
     return [...r.errors, ...validateConfig(r.config).errors];
   } catch (e) {
     return [e.message];

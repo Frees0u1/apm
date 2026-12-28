@@ -174,7 +174,7 @@ test("check: a misplaced key in a machine profile, and a selected profile with n
   const r = configCheck(m.store);
   assert.equal(r.exit, 1);
   assert.match(r.out, /error: profile other: identity has its home in settings\.yml/);
-  assert.match(r.out, /error: profile "gone" has no file in .*profiles: create gone\.yml there, or select another profile with profiles\.repos\.acme\/widgets or profiles\.default in settings\.yml/);
+  assert.match(r.out, /error: profile "gone" has no file at .*profiles\/gone\.yml.*profile use.* profiles\.repos\.acme\/widgets or profiles\.default in settings\.yml/);
   // A bad settings.yml is an error too, and the profiles that this repository does not select are still checked.
   m.settings("identity: robot\nprofiles:\n  default: other\n");
   assert.match(configCheck(m.store).out, /error: settings\.yml: .*identity/);

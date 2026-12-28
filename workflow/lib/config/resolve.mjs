@@ -190,8 +190,8 @@ export function resolveConfig(store, opts = {}) {
   if (store.pending || store.pendingSettings) return resolveFresh(store, opts);
   const selection = store.selection();
   const active = profile === undefined ? selection.name : profile;
-  const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy]);
-  const stamp = sourcesOf(store, active, profile === undefined ? selection.layout : "legacy", { runtime });
+  const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy, opts.local]);
+  const stamp = sourcesOf(store, active, opts.local ? "legacy" : selection.layout, { runtime });
   const now = store.now();
   const hit = resolved.get(key);
   if (hit && hit.stamp === stamp && now >= hit.at && now < hit.until) return structuredClone(hit.value);
@@ -290,7 +290,7 @@ function addProfileLayer({ store, add, warnings, errors }, ref, from, selected =
 
 // repoOnly: the kit and the repository layer, with no machine layer (settings.yml, preferences.json), so the caller
 // judges the repository file alone.
-function resolveFresh(store, { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = {}, note = {}) {
+function resolveFresh(store, { local, includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = {}, note = {}) {
   const config = {};
   const sources = new Map();
   const layers = [];
@@ -312,9 +312,7 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   // With no selection the layers hold no profile, as a repository with no active profile always did; loadConfig
   // refuses that case with NO_PROFILE, which names apm-flow profile use.
   const active = profile === undefined ? selection.name : profile;
-  // A name that a caller gives (a writer that checks a profile before `profile use`, a check of every local profile)
-  // is a local profile of the old layout, because the writers still write those.
-  if (active) addProfileLayer(ctx, active, profile === undefined ? selection.layout : "legacy", profile === undefined);
+  if (active) addProfileLayer(ctx, active, local ? "legacy" : selection.layout, profile === undefined);
   const profileInfo = active ? { name: active } : null;
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings });
