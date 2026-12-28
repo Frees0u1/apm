@@ -5,7 +5,7 @@ import { Text, View } from "react-native";
 import { useT } from "./i18n";
 import { Meta } from "./panel-kit";
 import { useUi } from "./kit";
-import { recAttribution, type Rec } from "./recommendation";
+import { allowsText, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 
 // The recommendation mark of one decision option: the attribution and the reason, shown one time under the marked
@@ -28,7 +28,7 @@ export function RecommendedMark({ rec, marked, option }: { rec: Rec; marked: boo
   );
 }
 
-type Choice = { id: string; pros?: string[]; cons?: string[] };
+type Choice = { id: string; pros?: string[]; cons?: string[]; allows?: { pattern: string; run: string } };
 
 // One bubble for each choice: the letter and label, the recommendation mark on the marked bubble, the effect, and the pros
 // and cons when the record has them. An old record shows its effect only. `labelOf` gives the heading ("A. label").
@@ -42,6 +42,7 @@ export function ChoiceBubbles<T extends Choice>({ choices, marked, labelOf, effe
           <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{labelOf(o)}</Text>
           {marked?.option === o.id ? <RecommendedMark rec={marked} marked /> : null}
           <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{effectOf(o)}</Text>
+          {o.allows ? <Meta text={allowsText(o.allows, t) ?? ""} /> : null}
           {o.pros?.map((pro) => <Meta key={pro} text={t("needsYou.decision.pro", { text: pro })} />)}
           {o.cons?.map((con) => <Meta key={con} text={t("needsYou.decision.con", { text: con })} />)}
         </View>
