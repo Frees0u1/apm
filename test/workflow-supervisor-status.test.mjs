@@ -210,6 +210,8 @@ test("review fix: a skip reason keeps no double full stop, and the ack's own rea
   const dotted = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "", skipApproval: "the verifier proof is stale.", at: iso(T0) }));
   assert.equal(dotted.note, "The supervisor did not approve: the verifier proof is stale. Review this PR.");
   assert.deepEqual(dotted.noteMsg.vars, { reason: "the verifier proof is stale" });
+  const money = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "", skipApproval: "costs $& and $1 extra", at: iso(T0) }));
+  assert.equal(money.note, "The supervisor did not approve: costs $& and $1 extra. Review this PR.", "a $ pattern in the reason is text");
   const only = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "", skipApproval: "...", at: iso(T0) }));
   assert.deepEqual(only.noteMsg.vars, { reason: "..." }, "a reason that is only punctuation stays as written");
 

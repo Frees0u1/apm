@@ -43,7 +43,8 @@ export const SUPERVISOR_FAILED_NOTES = {
 // own `reason`, when it has one, stays as the details.
 function skipStatus(skipApproval, ackReason, at) {
   const reason = skipApproval.replace(/[\s.,;:!?。]+$/u, "") || skipApproval;
-  const text = SUPERVISOR_SKIP_NOTE.text.replace("{reason}", reason);
+  // A replacer function: a string would read `$&` or `$1` in a free-text reason as a pattern.
+  const text = SUPERVISOR_SKIP_NOTE.text.replace("{reason}", () => reason);
   return statusOf("escalated", text, at, { noteMsg: { key: SUPERVISOR_SKIP_NOTE.key, vars: { reason } }, details: ackReason });
 }
 
