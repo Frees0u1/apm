@@ -97,7 +97,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.banner.copyFix": "复制修复方法",
   "engine.providers.title": "提供方",
   "engine.providers.what": "提供方",
-  "engine.providers.noActiveProfile": "没有生效的配置档",
+  "engine.providers.noActiveProfile": "没有活动配置档",
   "engine.providers.profileLinkA11y": "配置档 {profile}。打开 APM 配置",
   "engine.providers.resumeInheritedA11y": "为 {key} 恢复 {target}",
   "engine.providers.toggleA11y": "{verb} {key}",

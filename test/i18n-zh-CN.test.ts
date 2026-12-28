@@ -327,6 +327,12 @@ test("no zh-CN value on the board uses 搁置 or 配置档案", () => {
   }
 });
 
+test("no active profile reads 没有活动配置档 in every view", () => {
+  for (const key of ["engine.providers.noActiveProfile", "followUp.noProfile", "settings.apm.noProfile", "settings.apm.noProfileNote", "settings.notifications.noProfile"]) {
+    assert.match(String(zhMessages[key]), /^没有活动配置档/, key);
+  }
+});
+
 test("the sidebar engine tile uses the engine state words 已启用 and 已停用", () => {
   assert.equal(zhMessages["sidebar.engine.off"], "已停用");
   assert.equal(zhMessages["sidebar.engine.on"], "已启用");

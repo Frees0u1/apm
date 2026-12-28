@@ -74,7 +74,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "followUp.resumeAllA11y": "恢复全部长期追踪定时",
   "followUp.allPaused": "全部定时已暂停",
   "followUp.localTime": "当地时间",
-  "followUp.noProfile": "没有生效的配置档。“全部暂停”和“全部恢复”需要一个。",
+  "followUp.noProfile": "没有活动配置档。“全部暂停”和“全部恢复”需要一个。",
   "followUp.openSubject": "在 GitHub 打开 #{n}",
   "followUp.openReport": "打开“{title}”的报告",
   "followUp.latest": "最新报告",

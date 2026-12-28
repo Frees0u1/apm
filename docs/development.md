@@ -134,6 +134,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
    | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings. Also in the panel source badge (配置档：name) and in `kit.panel.status.provider.notInProfile` |
+   | Active profile | 活动配置档 | The profile that applies now. "No active profile" reads 没有活动配置档 in Settings, the APM panel and the Follow-up view |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
    | Kit | 套件 | The workflow kit, also in "Kit rules" (套件规则) |
