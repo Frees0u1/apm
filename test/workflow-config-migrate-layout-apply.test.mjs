@@ -221,6 +221,22 @@ test("AC-4: a run that stopped between the move of `active` and of profiles/ mov
   assert.equal(apply(w, y).status, "nothing");
 });
 
+test("AC-3: an existing settings.yml keeps its comments and its other keys, and a file with the planned content is not written", () => {
+  const w = world();
+  const x = w.legacy("acme/x", { profiles: { top3: PROF }, active: "top3" });
+  w.settings("# my machine\nquota:\n  enabled: false # off for now\n");
+  const r = apply(w, x);
+  assert.equal(r.status, "applied");
+  const text = fs.readFileSync(settingsPath(w.env), "utf8");
+  assert.match(text, /^# my machine/);
+  assert.match(text, /enabled: false # off for now/);
+  assert.equal(YAML.parse(text).profiles.default, "top3");
+  assert.ok(fs.existsSync(path.join(r.backup.home, "settings.yml")), "the old settings.yml is in the backup");
+  // A repository with the rules that the plan gives is not written again.
+  assert.equal(x.writeLocalRules({ implementer: [{ match: "a", decision: "allow" }] }, { by: "alice" }), true);
+  assert.equal(x.writeLocalRules({ implementer: [{ match: "a", decision: "allow" }] }, { by: "alice" }), false);
+});
+
 test("AC-5: after a full run a second run writes no file and reports nothing to do", () => {
   const { w, y } = twoRepos();
   assert.equal(apply(w, y).status, "applied");
