@@ -50,7 +50,7 @@ const cleanReason = (reason) => (typeof reason === "string" && reason.trim() ? c
 function rawItems(missing, denials) {
   return [
     ...(Array.isArray(missing) ? missing : []).map((m) => ({ text: m?.what, reason: m?.reason, provider: m?.provider ?? null, source: m?.source ?? "other" })),
-    ...(Array.isArray(denials) ? denials : []).map((d) => ({ text: d?.shape, reason: d?.reason, provider: null, source: "broker" })),
+    ...(Array.isArray(denials) ? denials : []).map((d) => ({ text: d?.shape, reason: d?.rule, provider: null, source: "broker" })),
   ].filter((m) => typeof m.text === "string" && m.text.trim());
 }
 

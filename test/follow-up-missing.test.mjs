@@ -128,6 +128,8 @@ describe("the card", () => {
     const card = readDecision(engine.state, id);
     assert.equal(card.context.items.length, 3);
     assert.equal(card.context.items.find((i) => i.key === "wc *").source, "broker");
+    // A broker denial has the rule that refused it, not a `reason`; the item shows the rule as its reason.
+    assert.equal(card.context.items.find((i) => i.key === "wc *").reason, "needs:wc");
     assert.equal(card.context.items.find((i) => i.key === "the board of the team").grantable, false);
     assert.deepEqual(card.options.map((o) => o.id), ["allow", "edit", "ignore"]);
     const none = withFollowUp(engine, []);

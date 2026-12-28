@@ -9,6 +9,7 @@ import type { CardEnv } from "./NeedsYou";
 import { useT } from "./i18n";
 import { Btn, InlineError, MONO, Press, Skeleton, msg, useUi } from "./kit";
 import { Row } from "./panel-kit";
+import { decisionTitleText } from "./recommendation";
 import { radius, space, type } from "./tokens";
 
 export function FollowUpMissingCard({ p, decision }: { p: CardEnv; decision: Decision }) {
@@ -31,7 +32,7 @@ function ItemText({ item, label }: { item: MissingItem; label: string }) {
   );
 }
 
-const titleOf = (decision: Decision, id?: string) => decision.title || id || decision.id;
+const titleOf = (decision: Decision, id: string | undefined, render: Parameters<typeof decisionTitleText>[1]) => decisionTitleText(decision, render) || id || decision.id;
 const labelOf = (item: { pattern: string | null; shape: string }) => item.pattern ?? item.shape;
 
 function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
@@ -52,7 +53,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const [failure, setFailure] = useState<string>();
   const items = list.data?.items ?? [];
   const disabled = p.locked || !!p.busy || editing || list.isFetching || !!list.error;
-  const title = titleOf(decision, id);
+  const title = titleOf(decision, id, t.message);
   const answer = (choice: { allow: string[] } | { ignore: string }) => {
     if (!id || disabled) return;
     setFailure(undefined);
