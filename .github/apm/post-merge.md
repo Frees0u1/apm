@@ -235,3 +235,57 @@ Use this checklist once, for the PR that renames the state. The new engine refus
    A dispatch-wide `resume` first fetches the default branch again and records its commit, so the example-file PRs merged since step 4 are read. A failed fetch prints a warning and the resume goes on; `resume --provider <p>` does not refresh.
 
 **Rollback.** An older engine refuses state version 5. To go back, restore the state directory from a copy made before step 4 and the old config files from the backups under the repository's config directory (`backup/`), then deploy the old version.
+
+## 4. One-time rollout: the one-home layout (#2188)
+
+Use this checklist once for each repository that APM runs. The rename PR of a repository removes the keys whose home is not `repo`, so it comes last. Run one command per shell call. The guide is in [docs/configuration.md](../../docs/configuration.md#migration-guide). The steps of `migrate` are in [section P7 of the spec](../../workflow/spec/config.md#p7-migration-and-compatibility).
+
+1. **Upgrade every machine and every CI job** of the repository to a kit that reads both `.github/apm/config.yml` and `.github/apm.example.yml`. Use section 1 or section 2 for each machine. Check each machine:
+
+   ```sh
+   apm-flow doctor
+   ```
+
+2. **Dry run on each machine.** Read the plan. It changes no file. Record the `layout` part for each registered repository without private paths:
+
+   ```sh
+   apm-flow migrate
+   ```
+
+3. **Answer each conflict.** Run the dry run again with `--pick`, `--per-repo`, `--rename` or `--default`, until the output shows no conflict and no error:
+
+   ```sh
+   apm-flow migrate --pick <key>=<source>
+   ```
+
+4. **Apply on each machine** with the same flags, after the approval of the maintainer:
+
+   ```sh
+   apm-flow migrate --apply
+   ```
+
+5. **Check each machine.** `doctor` must show no W3, W4 or W5 for a converted repository. A second run prints `layout: nothing to do`:
+
+   ```sh
+   apm-flow doctor
+   ```
+
+   ```sh
+   apm-flow migrate
+   ```
+
+6. **Send the other repositories to their migration issues.** Frees0u1/apm-community#79 and Frees0u1/job-manager#505 each ask for steps 1 to 5 and for their own rename PR. Do not rename their repository file before their issue is done.
+
+7. **Merge the rename PR of this repository last** (#2247). Merge it only when steps 1 to 5 are done on every machine of the repository. `--apply` leaves the rename uncommitted in the checkout where it ran. The rename PR commits it from one checkout. Before it pulls, each other checkout discards its uncommitted rename (`git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`). Without this, `git pull --ff-only` stops with an "untracked working tree files would be overwritten" error. Then check the machines again:
+
+   ```sh
+   apm-flow doctor
+   ```
+
+**Rollback.** `migrate --apply` copies or moves each old file into a `backup/<time>/` folder. `settings.yml`, the replaced machine profiles (under `profiles/`) and `preferences.json` are in `backup/<time>/` of the config home. `permissions.yml`, `active` and `profiles/` are in `backup/<time>/` of the repository folder. To go back for one repository, do these steps:
+
+1. Move `active` and `profiles/` back from the backup, and put back the changed files from the same backups.
+2. In the checkout where `--apply` ran, restore the old repository file and remove the new one (`git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`). The rename removed the keys whose home is not `repo` from the new file.
+3. Run `apm-flow doctor`.
+
+If the rename PR was merged, revert that PR.

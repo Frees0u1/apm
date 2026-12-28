@@ -1145,7 +1145,7 @@
               "type": "null"
             }
           ],
-          "description": "between from and to (HH:MM, machine local time, may cross midnight) a push goes to the inbox (null = no quiet hours)",
+          "description": "between from and to (HH:MM, local time in report.timeZone (default: host time zone), may cross midnight) a push goes to the inbox (null = no quiet hours)",
           "default": null
         },
         "mergeWindow": {
