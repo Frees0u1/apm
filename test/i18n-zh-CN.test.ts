@@ -106,6 +106,39 @@ test("zh-CN For you card terms match the rest of the board", () => {
   }
 });
 
+test("zh-CN cards, waiting, For you, notice and server text keep one term per meaning", () => {
+  const groups = /^kit\.(cards|waiting|forYou\.reason|notify|server)\./;
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (!groups.test(key)) continue;
+    const forms = typeof text === "string" ? [text] : Object.values(text);
+    for (const raw of forms) {
+      // A placeholder, a config key and a command stay as written.
+      const form = raw.replace(/\{[^}]*\}|engine\.hostLoad|apm-flow(?: [a-z-]+)+/g, "");
+      assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
+      assert.doesNotMatch(form, /您|检出副本|Supervisor|supervisor|\bengine\b|\btick\b|\bimplementer\b|\brun\b|provider/i, `${key}: use 你, 检出目录, 监督者, 引擎, 周期, 实现者, 运行 and 提供方`);
+    }
+  }
+  // The notice names the button as the zh-CN board shows it.
+  assert.match(String(sharedZh.messages["kit.notify.supervisor.reauth-needed.message"]), new RegExp(`“${zhMessages["engine.banner.createSupervisor"]}”`));
+  // Blocked names the state in words: the state label of a repository can have another name, so no labelNames entry applies.
+  assert.equal(sharedZh.messages["kit.forYou.reason.blocked"], zhMessages["tasks.blocked.title"]);
+  assert.equal(sharedZh.messages["kit.notify.issue.blocked.title"], zhMessages["tasks.blocked.title"]);
+});
+
+test("zh-CN decision cards use one term for hold, agent and provider", () => {
+  for (const [key, message] of Object.entries(sharedZh.messages)) {
+    if (!key.startsWith("kit.decision.")) continue;
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) assert.doesNotMatch(form.replace(/\{[^}]*\}/g, ""), /搁置|暂挂|代理|provider/, `${key}: use 挂起, agent and 提供方`);
+  }
+  assert.equal(sharedZh.messages["kit.decision.option.hold.label"], "挂起");
+  assert.equal(sharedZh.messages["kit.decision.verifierLoop.hold.label"], "挂起");
+  // Role words stay English on the cards; the close and new-agent buttons name their action.
+  assert.match(String(sharedZh.messages["kit.decision.stalled.retryReviewer.label"]), /reviewer/);
+  assert.match(String(sharedZh.messages["kit.decision.option.close.label"]), /关闭/);
+  assert.match(String(sharedZh.messages["kit.decision.quotaHandoff.fresh.label"]), /agent/);
+});
+
 test("label checks reject missing names, changed case and partial matches", () => {
   const key = "engine.pause.intro.noNew";
   for (const other of ["Backlog", "ready和Backlog", "NotReady和Backlog"]) {
@@ -121,6 +154,7 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     ...zhMessages,
     "requests.row.draftReady": "草稿已就绪",
     "kit.cards.action.reviewDesign": "评审设计",
+    "followUp.schedule.manual": "手动",
     "tasks.epic.switch": "史诗 #{n} 的派发",
     "tasks.epic.value": "史诗 #{n} 派发：{value}",
     "tasks.epic.parkedDone": "已暂停史诗 #{number}",

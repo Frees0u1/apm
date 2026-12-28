@@ -15,7 +15,16 @@ Both layouts give W7 for each key of `.github/apm.example.yml` whose home is ano
 
 The read-only commands explain both layouts. `apm-flow config explain <key>` names the home file of the key, the layer that sets it and any runtime override. `apm-flow config --sources` names each layer and the key that selects the profile. `apm-flow config check` checks `settings.yml` and each machine profile by home. `apm-flow doctor` names the files that it read. It gives the warning `config.layout` that lists each old location in use (W1 to W4 and W6) and names `apm-flow migrate`.
 
-The writers do not change yet. `apm-flow profile new` and `apm-flow profile use` still write the old files, and `profile use` creates the `active` file. So a repository that runs them loads in the old layout. No command writes `settings.yml` yet.
+`apm-flow profile new` and `apm-flow profile use` still write the old files, and `profile use` creates the `active` file. So a repository that runs them loads in the old layout.
+
+`apm-flow settings` reads and writes `settings.yml`:
+
+- `apm-flow settings get [<key>] [--repo <owner/repo>] [--json]` prints what the file holds. It does not print the effective value. `apm-flow config get` does that.
+- `apm-flow settings set <key> <value>` and `apm-flow settings unset <key>` change one key.
+- `apm-flow settings edit --changes '<json>'` changes several keys in one write. A `null` value removes the key.
+- `--repo <owner/repo>` writes below `repos.<owner/repo>`. It accepts only the keys of that section.
+
+Each write holds the lock file `settings.yml.lock` in the config home, so the board and the CLI do not lose each other's change. The command checks the result and refuses the write when the result has a new error. It refuses a key whose home is another file, and the message names the file and the command. It keeps the comments and the other keys, and it replaces the file in one step. In the new layout, `apm-flow quota set` writes `quota` to `settings.yml`, and `--backlog` writes `dispatch.backlog.quotaPercent` to the machine profile that `settings.yml` selects for the repository. `apm-flow identity keys` writes `identity` and `appSlug` to the section `repos.<owner/repo>` of `settings.yml`, because the App is installed on one repository. In the old layout, the loader does not read `settings.yml` for these keys. So both commands keep writing your active local profile until `apm-flow migrate`. In that layout, `apm-flow settings set` writes the file and prints a note that the repository reads it only for `report.language`. Each command prints the file that it wrote.
 
 ## Two-source configuration
 

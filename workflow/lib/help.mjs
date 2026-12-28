@@ -51,6 +51,13 @@ Setup
                                             config now
   profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
   profile export <name>                     print a profile as a template file, for a PR
+  settings get [<key>] [--repo <owner/repo>] [--json]
+                                            what settings.yml holds (the file, not the effective value; config get
+                                            shows that)
+  settings set <key> <value> | unset <key> [--repo <owner/repo>]
+                                            change one machine setting: validated, under one lock, comments kept
+  settings edit --changes <json> [--repo <owner/repo>]
+                                            several keys in one validated write ({"key": value, "other": null})
   override add <key> <value> [--for <dur>|--until <time>] --reason <text>
                                             change a run-policy value for a while (runtime layer)
   override ls [--json] | rm <id>            list or remove overrides
@@ -76,6 +83,7 @@ Setup
       [--hint <text>... | --clear-hints] [--add-hint <text>]... [--until <YYYY-MM-DD> | --no-until] [--by <who>] [--json]
       Replace hints with --hint or clear them with --clear-hints. Use --add-hint to append.
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
+  follow-up missing <id> [--allow <key>]... [--ignore <key>]... [--json]   list the items a run could not use, or allow or ignore some
   follow-up seen <id> [--at <report time>] [--by <who>]   mark the report as read (up to --at; default now)
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
   follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report

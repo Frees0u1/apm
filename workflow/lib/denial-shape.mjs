@@ -215,7 +215,7 @@ export function formatDenials(denials, options = undefined) {
 // each goes through the same privacy check as a denial (a path of a home folder or a token gives the placeholder).
 export function formatMissing(items, options = undefined) {
   const clean = (x) => sanitizeDenialText(String(x ?? ""), "(redacted)", options);
-  return (Array.isArray(items) ? items : []).map((m) => `  missing: ${clean(m?.what)} (${clean(m?.source)}, ${clean(m?.provider)}): ${clean(m?.reason)}`);
+  return (Array.isArray(items) ? items : []).map((m) => `  missing: ${clean(m?.what)} (${clean(m?.source)}, ${clean(m?.provider)}): ${clean(m?.reason)}${m?.allowed === true ? " (allowed)" : ""}`);
 }
 
 const NON_GRANTABLE_SHAPES =new Set([

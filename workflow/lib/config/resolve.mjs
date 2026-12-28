@@ -13,7 +13,7 @@ import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../.
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { machineProfilesDir, preferencesPath, PROFILE_NAME, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
 import { isLanguageTag, readPreferences } from "../../../server/preferences.mjs";
-import { readSettings, repoSettings, settingsValues } from "./settings.mjs";
+import { checkSettings, readSettings, repoSettings, settingsValues } from "./settings.mjs";
 import { MemoMap } from "../memo-map.mjs";
 import { readRepoBase } from "./repo-base.mjs";
 import { parseYamlFile, validateProfile } from "./store.mjs";
@@ -186,7 +186,8 @@ function sourcesOf(store, active, layout, { runtime }) {
 export function resolveConfig(store, opts = {}) {
   const { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = opts;
   // An unsaved profile under validation (store.pending) is in no file, so it is never cached.
-  if (store.pending) return resolveFresh(store, opts);
+  // The same holds for settings.yml content that a writer checks before it writes (store.pendingSettings).
+  if (store.pending || store.pendingSettings) return resolveFresh(store, opts);
   const selection = store.selection();
   const active = profile === undefined ? selection.name : profile;
   const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy]);
@@ -259,7 +260,7 @@ function addLegacyLayers({ store, add, warnings }) {
 
 // The new layout (P5): the settings, then the section of this repository.
 function addSettingsLayers({ store, add, warnings, errors }) {
-  const st = readSettings(store.env);
+  const st = store.pendingSettings ? checkSettings(store.pendingSettings, settingsPath(store.env)) : readSettings(store.env);
   errors.push(...st.errors);
   warnings.push(...st.warnings);
   if (!st.raw) return;

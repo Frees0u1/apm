@@ -125,6 +125,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Needs you | 需要你 | The view title, the sidebar tile, the back button of the Follow-up view and the Supervisor outbox tag |
+   | Pending | 待处理 | The Supervisor status. Do not use it for Needs you |
+   | Follow-up | 长期追踪 | A tracked question with a schedule and reports |
+   | Supervisor | 监督者 | The agent that watches the repository |
+   | Supervisor swap | Agent 交接 | The engine replaces the supervisor agent (`supervisor.handoff`). It is not the worker model change 换用其他模型 |
+   | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
    | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings |
@@ -142,9 +148,18 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
+   | Hold, held | 挂起 | A held item. Do not use 搁置 |
+   | Provider | 提供方 | Also 监督者提供方 and 实现者提供方 |
+   | Implementer | 实现者 | In the shared kit text (cards, waiting, server). Decision cards keep `implementer` in English |
+   | Supervisor | 监督者 | Also in notices and server messages. The notice names the button as the board shows it (“创建新监督者”) |
+   | Engine, tick | 引擎, 周期 | One engine cycle. Keep `engine.hostLoad` and `apm-flow` commands as written |
+   | Run | 运行 | A worker run. Keep the placeholder `{run}` |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
+   | Hold, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂 |
+   | Provider | 提供方 | A model provider such as claude. Not provider or 提供商 |
+   | Agent | agent | Kept in English, also in the decision cards. Not 代理 |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
@@ -165,7 +180,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 
-   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The `kit.decision.*` and `kit.forYou.reason.held*` keys now read 挂起. The held state still reads 已搁置 in `inFlight.stage.held` and `needsYou.item.held`, so the For you view shows both terms until the Needs you batch moves these two keys to 挂起.
+
+   The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
@@ -176,6 +193,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+   Add a plain word that looks like a label, such as the manual schedule `followUp.schedule.manual`, to the ordinary-word test in the same file.
 
    In Tasks, check `tasks.column.*` in the column, card and picker.
    In `tasks.blocked.title` and `tasks.blockedPreview.a11y`, describe the block. A repository can use a label such as `OnHold`.
@@ -183,6 +201,8 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
    Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
    Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
+5. **Covered prefixes.** The audit covers `followUp.*` and `supervisor.*` in `client/i18n/zh-CN/for-you.ts`.
+   No key of these prefixes names a GitHub label, so none has a `labelNames` entry.
 
 The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
 In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
@@ -196,6 +216,10 @@ Reviewed batches:
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
   The test also fails when any zh-CN value uses the old name 待你处理 for the view. That includes the three `review.act.*` failure messages and `supervisor.outbox.needs`.
+- **Shared actions and notices.** The `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`, `kit.server.*` and `kit.sample.*` keys follow these terms. A test in `test/i18n-zh-CN.test.ts` fails when a value of these groups uses 搁置, 您, 检出副本, or an English `engine`, `tick`, `implementer`, `run`, `supervisor` or `provider`.
+  - `kit.sample.*` has no board use. Only tests read it, and it does not change. `kit.cards.engineError` passes the CLI text through.
+  - `kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` describe the state in words (已阻塞), as `tasks.blocked.title` does, because a repository can rename the state label. No value of this batch names a workflow label, so `labelNames` does not change. `kit.cards.action.ready` already has its entry.
+  - The held state reads 挂起 in all kit keys. `needsYou.item.held` and `inFlight.stage.held` still read 已搁置 until the Needs you batch changes them.
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
@@ -523,7 +547,7 @@ Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover 
 - **Sweep.** Each test file process first removes the folders of dead runs, in the system temporary folder (`apm-test-XXXXXX`) and in `.apm/tmp` (`test-XXXXXX`). The sweep removes a folder only when all of these are true: the name has exactly that form (it does not match `apm-test-slots-<uid>`), the entry is a real folder of the same user, neither the owner pid nor the test pid is alive, and the start time is more than 60 seconds ago. A folder with no owner record comes from an older version of the code. The sweep removes it only when its modification time is more than 24 hours ago. A run killed with SIGKILL thus leaves its folder only until the next run. A direct run of one file (`node … --test test/<file>`) does the same. `APM_TEST_REPO_TMP` replaces the `.apm/tmp` base (the tests of the setup use it, so they never list the real folder of the checkout). Folders in the system temporary folder with other names, from versions before the setup moved `TMPDIR`, stay. Remove them by hand once.
 - **Compile cache.** Node can keep compiled code between runs (#1866). The folder is `apm-test-compile-cache-<uid>` in the system temporary folder. It has mode 0700. `test/setup.mjs` sets `NODE_COMPILE_CACHE` to this folder with `??=`, for the processes that a test file starts, and it turns the cache on for the modules that the test file process loads after the setup (`module.enableCompileCache`). `apm-flow test` does not set the variable, so the runner process itself starts without the cache. The setup reads the system temporary folder before it changes `TMPDIR`, so the folder is outside the repository and outside the run folder. A value that is already set stays. The cache is never test state: Node checks each entry against the source and the V8 flags, so an old entry gives only a miss. Node keys each entry by the absolute path of the source file, so each new checkout path adds a full set of entries (about 450 000 files a day on a busy host). The limit: after it chooses the folder, `test/setup.mjs` calls `pruneCompileCache` (`scripts/test-tmp.mjs`). It removes the entry files that are older than 24 hours (by mtime, because Node writes an entry once) and the version folders that become empty. It runs at most once in each hour for all test file processes together: a stamp file and an exclusive-create lock file in the folder decide which process prunes. It uses `lstat` only, never follows a link, and skips folders and files of another user. It ignores each error. It never prunes a `NODE_COMPILE_CACHE` that the caller set. A second run within a day in the same checkout still hits the cache. A checkout with no run for more than a day gets one cold run. A test that needs a cold start sets its own `NODE_COMPILE_CACHE`. When the folder cannot be made, is a link, or belongs to another user, no cache is set and the run goes on without it. The sweep never removes the folder, because its name does not match `apm-test-XXXXXX`. Delete it by hand to start cold.
 - **Container runner.** Set `engine.hostLoad.testRunner: container` in a local profile (policy scope) to run `commands.test` in a Linux container (`workflow/lib/test-container.mjs`). The slot, the active-test marker, the exit code and the signal behavior do not change.
-  - **Copy.** The container mounts the checkout read-only at `/src`. It copies the checkout to a folder inside the container, without `node_modules` and `.apm`. In a linked worktree it also mounts the git common dir and the worktree git dir read-only, and it makes the copy a git repository of its own, so git works there. It runs `testContainer.setup` (default `commands.setup`, else `npm ci`) and then `commands.test`, as the user `1000:1000`. A named volume `apm-test-cache` keeps the npm cache between runs.
+  - **Copy.** The container mounts the checkout read-only at `/src`. It copies the checkout to a folder inside the container, without `node_modules` and `.apm`. In a linked worktree the host resolves `HEAD`. The container mounts only the `objects` folder of the git common dir, read-only, and makes the copy a git repository of its own with that folder as alternate object store, so git works there. No git command in the container reads the host git config, hooks or worktree git dir. If this git step fails, the container prints one `test-slot:` line to stderr. The line names the step and the prerequisite: the container runtime shares the `objects` path, and user `1000` can read it. If the host cannot resolve `HEAD`, the run falls back to the host with one warning. It runs `testContainer.setup` (default `commands.setup`, else `npm ci`) and then `commands.test`, as the user `1000:1000`. A named volume `apm-test-cache` keeps the npm cache between runs.
   - **Outputs.** After the run, the kit copies only the `testContainer.outputs` paths back with `docker cp` and removes the container. The run writes nothing to the checkout through a mount.
   - **Image.** `testContainer.image` names an image. `testContainer.dockerfile` is built with no build context. It must be a regular file inside the checkout: a link or a device is refused, and the run goes on the host with a warning. `testContainer.image` must be an image reference with no leading `-` and no whitespace. With neither, the kit builds `node:<major>` with `git` and `python3`. The tag is a hash of the Dockerfile text. The build gets no `--build-arg` and no host environment.
   - **Build permissions.** If Docker uses Buildx to build the image, Buildx must be able to write its activity record on the host. If the build fails, check the warning for the path that Docker could not write. The kit then runs the tests on the host.
@@ -533,7 +557,7 @@ Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover 
   - **Tests.** Every test of this path injects a fake runtime. No test starts a container.
 - **Run log and host load experiment (#2322).** Use this procedure to compare the host runner with the container runner ([#2270](https://github.com/Frees0u1/apm/issues/2270)).
   - **Run log.** Each full run of `apm-flow test` adds one JSON line to `test-runs.jsonl` in the state directory of the primary checkout. The line holds `startedAt` (epoch ms, when the run holds its slot), `wallMs`, `runner` (`host` or `container`), `fallback` (the reason, only when a container run went to the host), `head` (the checkout `HEAD`, or null), `code` and `signal`. An empty `commands.test` writes no line. When the write fails, `apm-flow test` prints one `warning:` line. The exit code, the signal and the slot do not change.
-  - **Samples.** `npm run host-load-experiment -- sample` adds one line to `host-load-samples.jsonl` in the same folder: the time, the fseventsd memory (`rssMB`) and CPU time (`cpuSeconds`) from `ps`, `probeMs`, `load5`, `cores`, `capacity` (`dispatch.capacity`), `testSlots` and `testRunner`. `probeMs` is the time until a watcher sees the events of 3 files that the script writes in a new temporary folder. It is `null` after a timeout of 10 seconds. `--every <minutes>` repeats the sample until SIGINT or SIGTERM. The default is 5 minutes when `--every` has no value. Start it in a terminal that stays open for the whole experiment.
+  - **Samples.** `npm run host-load-experiment -- sample` adds one line to `host-load-samples.jsonl` in the same folder: the time, the fseventsd memory (`rssMB`) and CPU time (`cpuSeconds`) from `ps`, `probeMs`, `load5`, `cores`, `capacity` (`dispatch.capacity`), `testSlots` and `testRunner`. `probeMs` is the time until a watcher sees the events of 3 files that the script writes in a new temporary folder. It is `null` after a timeout of 10 seconds. Each sample reads the config at the time of the sample, so a runner switch in the procedure needs no restart of the sampler. If the config cannot be read for one sample, that line holds the last good values and the field `note` with the fixed text `config unreadable; last good values`. The sampler continues. `--every <minutes>` repeats the sample until SIGINT or SIGTERM. The default is 5 minutes when `--every` has no value. Start it in a terminal that stays open for the whole experiment.
   - **Procedure.** Do these steps for each window:
     1. Restart fseventsd (`sudo killall fseventsd`), so each window starts with the same daemon state.
     2. Keep `dispatch.capacity` and `engine.hostLoad.testSlots` the same in both windows.
