@@ -11,6 +11,7 @@ import {
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
+import { followUpEdit, followUpGet } from "./shared/follow-up-edit-rpc";
 import { readPreferences, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
@@ -381,7 +382,9 @@ export default function contribute(server: PluginServerContext) {
   handle(followUpReport, ({ repo, id, try: tryNow }) => apm.followUpReport(repo, id, tryNow));
   handle(followUpReports, ({ repo, id }) => apm.followUpReports(repo, id));
   handle(followUpRemove, ({ repo, id }) => apm.followUpRemove(repo, id));
-  handle(followUpSeen, ({ repo, id, at }) => apm.followUpSeen(repo, id, at));
+  handle(followUpGet, ({ repo, id }) => apm.followUpGet(repo, id));
+  handle(followUpEdit, ({ repo, id, title, question, subject, hints, until }) => apm.followUpEdit(repo, id, { title, question, subject, hints, until }));
+  handle(followUpSeen,({ repo, id, at }) => apm.followUpSeen(repo, id, at));
   handle(epicPark, ({ repo, number, parked }) => setEpicParked({
     checkRepo,
     checkoutOf: async (r) => stats.checkout(await paseoApi(), r),

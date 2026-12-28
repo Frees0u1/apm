@@ -31,7 +31,7 @@ export const MANIFEST = {
   defer: e(["state"], SUPERVISOR),
   undefer: e(["state"], SUPERVISOR),
   rules: e(["read"], ALL, { add: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), done: e(["state"], SUPERVISOR) }),
-  "follow-up": e(["read"], ALL, { add: e(["state"], SUPERVISOR), edit: e(["state"], SUPERVISOR), schedule: e(["state"], SUPERVISOR), remove: e(["state"], SUPERVISOR), report: e(["state"], SUPERVISOR), try: e(["state"], SUPERVISOR), seen: e(["state"], NONE) }),
+  "follow-up": e(["read"], ALL, { add: e(["state"], SUPERVISOR), edit: e(["state"], SUPERVISOR), missing: admin, schedule: e(["state"], SUPERVISOR), remove: e(["state"], SUPERVISOR), report: e(["state"], SUPERVISOR), try: e(["state"], SUPERVISOR), seen: e(["state"], NONE) }),
   runtime: e(["read"], ALL, { prune: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), extend: e(["state"], SUPERVISOR), allow: admin }),
   migrate: admin,
   model: read,
