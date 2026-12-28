@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { coverageProblems, issueOf, parseAcTable, parseDeviations, planAcIds, readPlanAcIds } from "../workflow/lib/plan-coverage.mjs";
 import { planBlock } from "../workflow/lib/plan.mjs";
 
@@ -89,4 +92,27 @@ test("readPlanAcIds reads the newest trusted plan, and every failure is a note",
   assert.match(readPlanAcIds({ body, gh: { issueItems: () => [item("<!-- apm:plan -->\nno block")] }, loadConfig: () => config }).note, /invalid/);
   assert.match(readPlanAcIds({ body, gh: { issueItems: () => { throw new Error("network down\nmore"); } }, loadConfig: () => config }).note, /reading #7 failed: network down$/);
   assert.match(readPlanAcIds({ body: "no issue", gh: {}, loadConfig: () => config }).note, /no `Closes/);
+});
+
+test("apm-flow artifacts --body-file: a partial row fails (exit 1), an old body warns on stderr and prints ok", () => {
+  const dir = path.join(process.cwd(), ".apm", "tmp", `plan-coverage-${process.pid}`);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    const bin = path.resolve("bin/apm-flow.mjs");
+    const cli = (text) => {
+      const file = path.join(dir, "body.md");
+      fs.writeFileSync(file, text);
+      return spawnSync(process.execPath, [bin, "artifacts", "--body-file", file, "--base", "HEAD"], { encoding: "utf8" });
+    };
+    const bad = cli(table("| AC-1 | a | partial |"));
+    assert.equal(bad.status, 1, bad.stderr);
+    assert.match(bad.stdout, /AC-1 is not fully done/);
+    assert.match(bad.stderr, /^warning: the AC ids of the plan are unknown/m);
+    const old = cli("No table here.\n");
+    assert.equal(old.status, 0, old.stderr);
+    assert.equal(old.stdout.trim(), "ok");
+    assert.match(old.stderr, /^warning: the PR body has no Acceptance criteria table/m);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
