@@ -35,6 +35,7 @@
     "eva:snapshot": "node scripts/eva/snapshot.mjs",
     "bench:tabs": "node --experimental-strip-types --no-warnings scripts/bench-tabs/run.mjs",
     "trace": "node --experimental-strip-types scripts/trace/run.mjs",
+    "host-load-experiment": "node scripts/host-load-experiment.mjs",
     "policy-diff": "node scripts/policy-diff.mjs",
     "state-chart": "node scripts/state-chart.mjs",
     "unused-exports": "node scripts/unused-exports.mjs"

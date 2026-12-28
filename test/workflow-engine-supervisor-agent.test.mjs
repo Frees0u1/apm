@@ -486,7 +486,7 @@ test("bound supervisor holds a read substitution before sending the deny and ret
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { authorize: true, now: T0 });
   bindAuthorizedAgent(dir, "sup", { now: T0 });
-  const q = { id: "q1", name: "Bash", input: { command: 'gh run list --branch "$(gh pr view 2275 --json headRefName -q .headRefName)"' }, actions: [{ id: "reject", behavior: "deny" }] };
+  const q = { id: "q1", name: "Bash", input: { command: 'gh api "repos/o/r/pulls/$(gh pr view 2275 --json number -q .number)"' }, actions: [{ id: "reject", behavior: "deny" }] };
   const found = { handle: { agentId: "sup" }, view: { labels: { "apm.role": "supervisor" }, requests: [q] } };
   const backend = { async respondToPermission(_handle, id, response) {
     assert.ok(readSession(dir).asyncCards[id]);
