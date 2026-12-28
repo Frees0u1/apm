@@ -646,7 +646,7 @@ The maintainer answers each conflict in one of these ways:
 - **Old layout.** Every editable key saves to the active profile. The rows keep the rule of the scope, so `submit.language` stays editable.
 - **One draft, more than one write.** The confirm dialog shows the target of each key: the profile or `settings.yml`. The writes run one after the other. A failed write does not stop the next one. The keys of a write that succeeded leave the draft. The keys of a failed write stay in the draft with the error of their target.
 - **Reset to base.** It removes the key from the file of the winning layer.
-- **Switch and list.** `apm.profile.use` always sends `--repo <owner/repo>`, so a switch changes only the repository of the page. The picker marks the `default` profile and lists the repositories that use each profile (`profile ls --json`, fields `default` and `repos`).
+- **Switch and list.** `apm.profile.use` always sends `--repo <owner/repo>`, so a switch changes only the repository of the page. An apm-flow that refuses `--repo` (exit 2, "unknown flag") is older than the new layout. The board then runs the same switch once more without the flag. The picker marks the `default` profile and lists the repositories that use each profile (`profile ls --json`, fields `default` and `repos`).
 - **Compatibility.** The new fields of the config view are optional.
 
 ### P10. Permissions and #2114

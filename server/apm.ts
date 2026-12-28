@@ -817,7 +817,17 @@ export function createApm(deps: ApmDeps) {
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
     // `--repo` always names the repository on this page: the switch changes only that repository (the new layout writes
     // profiles.repos.<owner/repo>, the old one writes `active`), never the default profile of the others.
-    use: (repo: string, name: string, drain?: boolean) => write(repo, ["profile", "use", name, "--repo", repo, ...(drain ? ["--drain"] : [])]),
+    // An apm-flow older than `profile use --repo` refuses the flag (exit 2, "unknown flag --repo"). That CLI has only the old layout, where the
+    // switch writes `active` for the one repository of the checkout, so the same switch without the flag is the right one.
+    async use(repo: string, name: string, drain?: boolean) {
+      const tail = drain ? ["--drain"] : [];
+      try {
+        return await write(repo, ["profile", "use", name, "--repo", repo, ...tail]);
+      } catch (e) {
+        if (!/unknown flag[^\n]*--repo/.test(`${(e as Error).message}\n${(e as { stderr?: string }).stderr ?? ""}`)) throw e;
+        return write(repo, ["profile", "use", name, ...tail]);
+      }
+    },
     newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),
     async save(repo: string, name: string, changes: Record<string, unknown>) {
       if (!Object.keys(changes).length) throw fail("kit.server.nothing-to-save", undefined, "Nothing to save.");

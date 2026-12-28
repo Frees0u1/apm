@@ -1816,6 +1816,22 @@ test("apm server: the profile switch always names this repository, and settings 
   ]);
 });
 
+test("apm server: an apm-flow that does not know profile use --repo gets the switch once more without it; other errors stay", async () => {
+  const unknown = Object.assign(new Error("apm-flow profile: unknown flag --repo (put `--` before a value that starts with -)"), { stdout: "", stderr: "apm-flow profile: unknown flag --repo\n" });
+  const ran: string[][] = [];
+  const f = fakes({ cli: async (_checkout: string, args: string[]) => { ran.push(args); if (args.includes("--repo")) throw unknown; return "profile fast is active"; } });
+  const apm = createApm(f.deps);
+  assert.deepEqual(await apm.use("acme/widgets", "fast", true), { ok: true, message: "profile fast is active" });
+  assert.deepEqual(ran, [
+    ["profile", "use", "fast", "--repo", "acme/widgets", "--drain", "--by", "alice"],
+    ["profile", "use", "fast", "--drain", "--by", "alice"],
+  ]);
+  let attempts = 0;
+  const refused = fakes({ cli: async () => { attempts++; throw new Error("no machine profile \"fast\""); } });
+  await assert.rejects(createApm(refused.deps).use("acme/widgets", "fast"), /no machine profile/);
+  assert.equal(attempts, 1, "another error is not retried");
+});
+
 test("apm server: config() carries no permission lists, also when an older worker sends them (AC-4)", async () => {
   const base = {
     sources: { profile: { name: "fast" }, revision: "r1", config: {}, sources: {}, warnings: [], errors: [] },
