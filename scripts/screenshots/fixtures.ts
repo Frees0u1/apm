@@ -34,7 +34,8 @@ function statsFixture() {
   });
   const roles = [row("supervisor", 6, 20), row("implementer", 14, 89.9), row("verifier", 9, 31.5)];
   return {
-    status: "ok", checkout: "/work/widgets", computedAt: new Date().toISOString(), since: "2026-12-04T00:00:00Z",
+    status: "ok", checkout: "/work/widgets", computedAt: new Date(Date.now() - (scenario === "pr-agents-stale" ? 3 * 60_000 : 0)).toISOString(), since: "2026-12-04T00:00:00Z",
+    ...(scenario === "pr-agents-stale" ? { stale: true } : {}),
     totals: row("total", 29, 141.4), byRole: roles,
     byIssue: { rows: [{ ...row("#203", 5, 27.1), issue: 203, title: "Board: show merge queue rows" }], total: 1 }, unpriced: false,
     delivery: (() => {
@@ -144,7 +145,7 @@ const out = {
   // The Docs view. Method names are strings, so a --ref run still builds against a base without the RPC.
   "apm.docs.list": { status: "ok", files: ["README.md", "CONTRIBUTING.md", "docs/board.md", "docs/design.md", "docs/running-agents.md", "workflow/spec/states.md", "workflow/spec/merge.md"] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
-  [agentStats.name]: agentStatsOk.parse(scenario === "pr-agents-stale" ? { ...statsFixture(), stale: true, computedAt: new Date(Date.now() - 3 * 60_000).toISOString() } : scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
+  [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
     repo: REPO, profile: activeProfile, revision: "r1",
     ...(homesSelection ? { selection: homesSelection } : {}),
