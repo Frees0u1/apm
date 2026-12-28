@@ -24,6 +24,12 @@ In `brief.*` and `requests.*`, apply these rules to each label.
 For example, keep the runtime state name in `requests.preview.startState` and `requests.toast.filed`.
 The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
 
+In zh-CN, `tasks.column.ready`, `tasks.column.working` and `tasks.column.pendingreview` show the exact state names.
+Use `Manual` in `tasks.tags.manualA11y`.
+Use 已阻塞 in `tasks.blocked.title` and `tasks.blockedPreview.a11y`. Each repository can set its own blocked label.
+Translate the action in `tasks.block.*`. Use 无状态 for `tasks.state.none`.
+Keep the prior name in `tasks.move.failedBack` and the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved`.
+
 ## Groups
 
 Every label belongs to a `group`. The kit reads labels by group, not by name, except for the seven state names, the two verdict names, `Manual`, and `Epic`. The group determines how the kit uses the label and which rule `apm-flow labels check` enforces. Code: `KIT_GROUPS` in [`workflow/lib/config.mjs`](../lib/config.mjs); `planSync`, `checkIssues`, and `labelDrift` in [`workflow/lib/labels.mjs`](../lib/labels.mjs).

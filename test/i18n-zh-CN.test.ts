@@ -10,6 +10,9 @@ import forYou from "../client/i18n/zh-CN/for-you.ts";
 import settings from "../client/i18n/zh-CN/settings.ts";
 import shell from "../client/i18n/zh-CN/shell.ts";
 import tasks from "../client/i18n/zh-CN/tasks.ts";
+import zhCN from "../client/i18n/catalogs/zh-CN.ts";
+import { createI18n } from "../client/i18n/index.ts";
+import { columnTitle } from "../client/state-icon.ts";
 import { formProblems } from "./i18n-catalog-check.ts";
 
 const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
@@ -23,6 +26,10 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];
 
 const labelNames = {
+  "tasks.column.ready": ["Ready"],
+  "tasks.column.working": ["Working"],
+  "tasks.column.pendingreview": ["PendingReview"],
+  "tasks.tags.manualA11y": ["Manual"],
   "engine.pause.intro.noNew": ["Ready", "Backlog"],
   "review.epic.chip": ["Epic"],
   "review.epic.summary": ["Epic"],
@@ -39,6 +46,31 @@ const labelNames = {
   "kit.decision.stageAccept.accept.effect": ["Ready"],
   "kit.cards.action.ready": ["Ready"],
 };
+
+test("Blocked controls describe the issue regardless of the repository label", () => {
+  const { t, setLanguage } = createI18n([en, zhCN]);
+  setLanguage("zh-CN");
+  assert.equal(t("tasks.blocked.title"), "已阻塞");
+  assert.equal(t("tasks.blockedPreview.a11y", { ref: "#12" }), "#12 已阻塞：阅读并回复");
+});
+
+test("Tasks preserves state names and identifies the issue and result", () => {
+  const { t, setLanguage } = createI18n([en, zhCN]);
+  setLanguage("zh-CN");
+  for (const state of ["Ready", "Working", "PendingReview", "Blocked", "Needs QA"]) {
+    assert.equal(columnTitle(state, t), state);
+  }
+  const number = 42;
+  const error = "超时";
+  assert.equal(t("tasks.card.moveA11y", { number }), "变更 #42 的状态");
+  assert.equal(t("tasks.move.failed", { number, error }), "无法变更 #42 的状态。超时");
+  for (const from of ["Working", "Needs QA", t("tasks.state.none")]) {
+    assert.equal(t("tasks.move.failedBack", { number, error, from }), `无法变更 #42 的状态。已恢复为 ${from}。超时`);
+  }
+  const state = "Needs QA";
+  assert.equal(t("tasks.reply.unblockA11y", { number, state }), "回复 #42 并将其状态变更为 Needs QA");
+  assert.equal(t("tasks.reply.doneMoved", { state }), "已回复，状态已变更为 Needs QA");
+});
 
 function checkLabels(messages: Partial<Record<string, Message>>) {
   for (const [key, names] of Object.entries(labelNames)) {
