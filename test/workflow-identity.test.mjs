@@ -565,7 +565,7 @@ test("identity wrapper: a good quick token file gives the token with no Node pro
   assert.equal(fs.readFileSync(file, "utf8").split("\n")[0], String(Math.floor((now + 3 * 60_000) / 1000)));
 });
 
-// The wrappers find themselves, the kit and the real command with shell builtins only (#2339).
+// The wrappers find themselves, the kit and the real command with shell builtins only.
 const fakeReal = (dir, cmd, label) => {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, cmd), `#!/bin/sh\necho "${label}"\n`, { mode: 0o755 });

@@ -150,7 +150,7 @@ Object.assign(process.env, {
 });
 
 // No test process, and no child of one, goes through an identity wrapper: each wrapper call is a shell with extra work, and a
-// full run makes thousands of git calls (#2339). A test of the wrappers builds the PATH it needs (it names WRAPPER_DIR itself).
+// full run makes thousands of git calls. A test of the wrappers builds the PATH it needs (it names WRAPPER_DIR itself).
 process.env.PATH = (process.env.PATH ?? "")
   .split(path.delimiter)
   .filter((entry) => !/\/workflow\/identity\/bin\/*$/.test(entry))

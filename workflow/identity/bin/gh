@@ -3,7 +3,7 @@
 # installation token. In a human shell (or when APM_IDENTITY=human, or outside an `identity: app` repository), passes
 # straight through to the real gh with zero Node startup overhead.
 # Shell builtins and parameter expansion only: no command substitution and no external program before the identity check
-# (every extra process of a wrapper call is paid for each gh call of an agent; #2339).
+# (every extra process of a wrapper call is paid for each gh call of an agent).
 case $0 in */*) self=${0%/*} ;; *) self=. ;; esac
 case $self in /*) ;; *) self=$PWD/$self ;; esac
 # The kit root as a path: the kernel resolves each `..` after it follows a symlink, so a renamed or symlinked checkout
