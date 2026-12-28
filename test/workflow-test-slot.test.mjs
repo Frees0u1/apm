@@ -278,6 +278,39 @@ test("runTest onEnd: a signal while the command runs gives one record with the s
   assert.equal(endRecords(endLog).length, 1);
 });
 
+// A fake container whose command ends at once with code 0 and whose output copy never ends: a signal then arrives while
+// the run cleans up after its command.
+const COPY_HARNESS = `import fs from "node:fs";
+import { spawn } from "node:child_process";
+import { runTest } from ${JSON.stringify(SLOT_MODULE)};
+const { dir, endLog, note } = JSON.parse(process.env.HARNESS);
+const runtime = {
+  probe: async () => ({ ok: true }), list: async () => [], build: async () => ({ ok: true }), rm: async () => {}, stop: () => {}, started: async () => true,
+  cp: () => (fs.appendFileSync(note, "cp\\n"), new Promise(() => setInterval(() => {}, 1000))),
+  run: () => spawn(process.execPath, ["-e", ""], { detached: true, stdio: "ignore" }),
+};
+const onEnd = (r) => fs.appendFileSync(endLog, JSON.stringify(r) + "\\n");
+process.exit(await runTest({ command: "npm test", cwd: dir, testSlots: 1, cores: 12, runner: "container", container: { image: "i", outputs: ["out"] }, runtime, onEnd, env: { ...process.env, APM_TEST_SLOT_DIR: dir + "/slots" } }));
+`;
+
+test("runTest onEnd: a signal during the output copy of a container run gives one record with the signal and frees the slot", async () => {
+  const t = setup();
+  const endLog = path.join(t.dir, "ends.jsonl");
+  const note = path.join(t.dir, "note");
+  const harness = path.join(t.dir, "copy-harness.mjs");
+  fs.writeFileSync(harness, COPY_HARNESS);
+  const env = { ...process.env, HARNESS: JSON.stringify({ dir: t.dir, endLog, note }) };
+  delete env.CI;
+  const p = spawn(process.execPath, [harness], { env, stdio: "ignore" });
+  const done = new Promise((resolve) => p.on("exit", (code, signal) => resolve({ code, signal })));
+  await until(() => fs.existsSync(note));
+  p.kill("SIGTERM");
+  const r = await done;
+  assert.equal(r.signal, "SIGTERM");
+  assert.deepEqual(endRecords(endLog).map((x) => [x.runner, x.code, x.signal]), [["container", null, "SIGTERM"]]);
+  assert.deepEqual(fs.existsSync(path.join(t.dir, "slots")) ? slots(path.join(t.dir, "slots")) : [], []);
+});
+
 test("runTest onEnd: a container runtime that does not answer runs on the host and the record names the reason", async () => {
   const t = setup();
   const records = [];
@@ -492,6 +525,17 @@ test("apm-flow test: a full run appends one line to test-runs.jsonl in the prima
   assert.equal(bad.code, 3, bad.stderr);
   assert.equal(bad.stderr.split("\n").filter((l) => /^warning: the test run log was not written/.test(l)).length, 1);
   assert.deepEqual(fs.existsSync(bad.slotDir) ? slots(bad.slotDir) : [], [], "the slot is free again");
+});
+
+test("apm-flow test: a state directory that cannot be made gives one warning and the same exit code", async () => {
+  const { root, tree } = repo({ baseCmd: "node mark.mjs one 3" });
+  const dir = stateDirOf(`acme/${path.basename(root)}`);
+  fs.rmSync(path.join(dir, "logs"), { recursive: true, force: true });
+  fs.writeFileSync(path.join(dir, "logs"), "a file where stateDir makes a folder");
+  const r = await cliTest(tree);
+  assert.equal(r.code, 3, r.stderr);
+  assert.equal(r.stderr.split("\n").filter((l) => /^warning: the test run log was not written/.test(l)).length, 1, r.stderr);
+  assert.equal(fs.existsSync(path.join(dir, "test-runs.jsonl")), false);
 });
 
 test("apm-flow test: an empty commands.test on the default branch writes no run log line", async () => {

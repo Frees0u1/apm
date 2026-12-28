@@ -168,17 +168,19 @@ export async function test(cli) {
   return runTest({
     command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
     ...containerSettings(config),
-    onEnd: (record) => appendTestRun(path.join(stateDir(primaryRoot(root)), TEST_RUNS_FILE), { ...record, head: headOf(root) }, cli.stderr),
+    onEnd: (record) => appendTestRun(() => path.join(stateDir(primaryRoot(root)), TEST_RUNS_FILE), () => ({ ...record, head: headOf(root) }), cli.stderr),
   });
 }
 
 // The run log of `apm-flow test`: one JSON line for each full run in the state directory of the primary checkout. The
 // host-load experiment reads it (scripts/host-load-experiment.mjs). A failed write prints one warning line and nothing else.
 const TEST_RUNS_FILE = "test-runs.jsonl";
-function appendTestRun(file, record, stderr) {
+// `fileOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
+function appendTestRun(fileOf, recordOf, stderr) {
   try {
+    const file = fileOf();
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(record)}\n`);
+    fs.appendFileSync(file, `${JSON.stringify(recordOf())}\n`);
   } catch (e) {
     stderr.write(`warning: the test run log was not written (${e.code ?? e.message})\n`);
   }

@@ -316,6 +316,8 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     }
     abort.abort();
     release();
+    // The command already ended and the container clean-up (output copy) still runs: the run counts, with this signal.
+    if (child) record(null, pending ?? s);
     die(s);
   };
   const handlers = SIGNALS.map((s) => [s, () => onSignal(s)]);
