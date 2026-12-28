@@ -1,7 +1,14 @@
 // The follow-up actions of the board: each runs `apm-flow follow-up` in the repository's checkout. The board keeps no follow-up
 // record of its own. `add`, `schedule`, `edit` and `report` pass `--json` and return concise messages so raw CLI text never leaves
 // the server. A refusal of the command (for example an older kit with no `follow-up edit`) rejects, and the view shows it.
-import { followUpRecordSchema, type FollowUpEditInput } from "../shared/follow-up-panel.ts";
+import { followUpId, followUpRecordSchema, type FollowUpEditInput } from "../shared/follow-up-panel.ts";
+import { followUpMissingGet, followUpMissingAnswer, missingAnswer, type MissingAnswer } from "../shared/follow-up-missing-rpc.ts";
+
+export function followUpMissingArgs(input: MissingAnswer) {
+  const answer = missingAnswer.parse(input);
+  const flags = "allow" in answer ? answer.allow.flatMap((key) => ["--allow", key]) : ["--ignore", answer.ignore];
+  return ["follow-up", "missing", answer.id, ...flags, "--json"];
+}
 
 // The argument list of `follow-up edit`: every field of the sheet, so an empty one clears the stored value (the CLI keeps a field
 // that no flag names).
@@ -22,6 +29,7 @@ export function followUpEditArgs(id: string, f: FollowUpEditInput): string[] {
 const oldKitRefusal = (e: unknown): boolean => /^Usage:|unknown flag .*--(no-subject|clear-hints|no-until)/.test(e instanceof Error ? e.message : String(e));
 
 type Io = {
+  missing?(repo: string, args: string[]): Promise<unknown>;
   // `follow-up show <id> --json`, read only.
   show(repo: string, id: string): Promise<unknown>;
   // One write command in the repository's checkout; resolves with its stdout.
@@ -30,6 +38,16 @@ type Io = {
 
 export function followUpActions(io: Io) {
   return {
+    async followUpMissingGet(repo: string, id: string) {
+      const result = followUpMissingGet.output.parse(await io.missing?.(repo, ["follow-up", "missing", followUpId.parse(id), "--json"]));
+      if (result.followUp !== id) throw new Error("Wrong follow-up ID.");
+      return result;
+    },
+    async followUpMissingAnswer(input: MissingAnswer) {
+      const result = followUpMissingAnswer.output.parse(JSON.parse(await io.run(input.repo, followUpMissingArgs(input))));
+      if (result.followUp !== input.id) throw new Error("Wrong follow-up ID.");
+      return result;
+    },
     // With `try`, one trial run is queued after the add; a refusal (a pause, no quota) keeps the record and says why in `trial`.
     async followUpAdd(repo: string, input: { title: string; question: string; subject?: number; at?: string; days?: string; try?: boolean }) {
       const args = [

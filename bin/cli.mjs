@@ -30,6 +30,10 @@ const exit = (code) => {
 };
 
 // --help/-h prints the command's usage and exits 0; an unknown flag exits 2. Both before anything runs.
+function isLiteralIgnoreKey(cmd, sub, flag, value) {
+  return cmd === "follow-up" && sub === "missing" && flag === "--ignore" && value !== undefined;
+}
+
 async function checkArgs(cmd, args, print) {
   const { FLAGS } = await lib("cli-flags");
   const allowed = FLAGS[`${cmd} ${args[0]}`] || FLAGS[cmd] || {};
@@ -47,6 +51,10 @@ async function checkArgs(cmd, args, print) {
     else if (allowed[a]) {
       // An option's value never looks like a flag: `--title --dry-run` must not eat --dry-run (it once filed for real).
       const v = args[i + 1];
+      if (isLiteralIgnoreKey(cmd, args[0], a, v)) {
+        i++;
+        continue;
+      }
       if (v === undefined || v === "--" || /^--[a-z]|^-[a-zA-Z]$/.test(v)) invalidValue(`apm-flow ${cmd}: ${a} needs a value${v === undefined || v === "--" ? "" : `, not the flag ${v}`}\n${await usage(cmd)}`);
       i++;
     }

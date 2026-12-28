@@ -68,6 +68,21 @@ test("cli: try on an unknown id exits 1 and queues nothing (#2314 AC-1)", (t) =>
   assert.equal(jobs(dir).length, 0);
 });
 
+test("cli: Ignore accepts literal dash keys and keeps the JSON and actor flags", (t) => {
+  const { dir, run } = guarded(scratch(t));
+  run(...addArgs);
+  const keys = ["--", "--version check of gh"];
+  const missing = keys.map((what) => ({ what, reason: "no rule", provider: "claude", source: "broker" }));
+  const report = { v: 3, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], missing, changes: [], action: null };
+  recordFollowUpReport(filesState(dir), "fu-1", report, { run: "r1" });
+  for (const key of keys) {
+    const result = run("follow-up", "missing", "fu-1", "--ignore", key, "--json", "--by", "alice");
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).ignored, [key]);
+  }
+  assert.deepEqual(JSON.parse(run("follow-up", "show", "fu-1", "--json").stdout).ignoredMissing, keys);
+});
+
 test("cli: follow-up missing lists the items, --allow adds a follow-up entry that show marks, --ignore stores the key (#2315 AC-4)", (t) => {
   const { dir, run } = guarded(scratch(t));
   run(...addArgs);
