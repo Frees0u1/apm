@@ -185,6 +185,19 @@ const engineRun = (dir, id) => engineRead("run", dir, { flag: () => false, optio
 const MISSING = [{ what: "gh pr list", reason: "network is blocked", provider: "codex", source: "sandbox" }, { what: "git fetch", reason: "no permission rule", provider: "codex", source: "broker" }];
 const v3Body = (run) => ({ ...v2Body(run), v: 3, missing: MISSING });
 
+test("answer: a v4 report with `details` is stored whole through the run (AC-2, AC-3)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  const details = "# Full list\n\n- #1\n- #2";
+  s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify({ ...v3Body(r.run), v: 4, details })}\n\`\`\``);
+  for (let k = 0; k < 4; k++) { s.advance(31_000); await tick(s.engine); }
+  const [stored] = getFollowUp(s.engine.state, f.id).reports;
+  assert.deepEqual([stored.v, stored.details, stored.missing], [4, details, MISSING]);
+});
+
 test("answer: a v3 report is stored with `missing`, the run record holds it next to denials, and `engine run` and `follow-up show` print it (AC-1, AC-4, AC-5)", async (t) => {
   const s = setup(t);
   const f = add(s);
