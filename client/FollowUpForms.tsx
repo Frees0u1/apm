@@ -139,6 +139,12 @@ function buildAddPayload(f: AddFormFields) {
   };
 }
 
+// The toast after an add: plain, or with the outcome of the trial run.
+function addedKey(tryNow: boolean, queued: boolean): "followUp.added" | "followUp.addedTrialQueued" | "followUp.addedTrialRefused" {
+  if (!tryNow) return "followUp.added";
+  return queued ? "followUp.addedTrialQueued" : "followUp.addedTrialRefused";
+}
+
 export function AddFollowUpSheet({ repo, initialSubject, initialTitle, onAdded, onClose }: {
   repo: string;
   initialSubject?: number;
@@ -164,15 +170,17 @@ export function AddFollowUpSheet({ repo, initialSubject, initialTitle, onAdded, 
   const fields: AddFormFields = { title, subject, question, scheduleOn, days, time };
   const check = addFormErrors(fields, submitted, t);
 
-  const submit = async () => {
+  // `tryNow` also queues one trial report run. A refusal (a pause, no quota) keeps the new record and shows its reason.
+  const submit = async (tryNow: boolean) => {
     setSubmitted(true);
     setFailure(null);
     const payload = buildAddPayload(fields);
     if (!payload) return;
     setBusy(true);
     try {
-      const res = await add({ repo, ...payload });
-      toast.show(t("followUp.added", { title: payload.title }), { variant: "success" });
+      const res = await add({ repo, ...payload, ...(tryNow ? { try: true } : {}) });
+      const key = addedKey(tryNow, res.trial?.queued === true);
+      toast.show(t(key, { title: payload.title, why: res.trial?.why ?? "" }), { variant: "success" });
       onAdded(res.id);
     } catch (e) {
       setFailure(msg(e));
@@ -187,7 +195,8 @@ export function AddFollowUpSheet({ repo, initialSubject, initialTitle, onAdded, 
       footer={(
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
           <Btn kind="quiet" disabled={busy} label={t("common.cancel")} a11y={t("common.cancel")} onPress={onClose} />
-          <Btn kind="accent" disabled={busy} state={busy ? "busy" : undefined} label={t("followUp.add.submit")} a11y={t("followUp.add.submitA11y")} onPress={() => void submit()} />
+          <Btn kind="secondary" disabled={busy} label={t("followUp.add.tryNow")} a11y={t("followUp.add.tryNowA11y")} onPress={() => void submit(true)} />
+          <Btn kind="accent" disabled={busy} state={busy ? "busy" : undefined} label={t("followUp.add.submit")} a11y={t("followUp.add.submitA11y")} onPress={() => void submit(false)} />
         </View>
       )}>
       <Animated.View style={[enter.style, { gap: space[4] }]}>

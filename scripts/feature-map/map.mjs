@@ -64,9 +64,10 @@ export const GROUPS = [
   {
     view: "Report", file: "FollowUps.tsx", component: "ReportPane",
     controls: [
-      ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
+      ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
     ],
   },
+  { view: "Report", file: "FollowUps.tsx", component: "ReportButton", controls: [["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Try now", '{t("followUp.tryNowA11y", { title: f.title })}']] },
   { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}']] },
   {
     view: "Report", file: "FollowUps.tsx", component: "ScheduleRow",
@@ -83,7 +84,7 @@ export const GROUPS = [
     view: "Add follow-up", file: "FollowUpForms.tsx", component: "AddFollowUpSheet",
     sheets: [["Add follow-up sheet", '{t("followUp.add.title")}']],
     controls: [
-      ["Cancel", '{t("common.cancel")}'], ["Add", '{t("followUp.add.submitA11y")}'],
+      ["Cancel", '{t("common.cancel")}'], ["Add", '{t("followUp.add.submitA11y")}'], ["Add and try now", '{t("followUp.add.tryNowA11y")}'],
       ["Title", '{t("followUp.form.title")}'], ["Issue or PR", '{t("followUp.form.subject")}'], ["Question", '{t("followUp.form.question")}'],
     ],
   },
@@ -98,7 +99,7 @@ export const GROUPS = [
   { view: "Supervisor defects", file: "SupervisorDay.tsx", component: "DefectsSheet", sheets: [["Defects sheet", '{t("supervisor.day.defectsTitle")}']], controls: [["Open defect issue", '{t("supervisor.day.openIssue", { n: d.issue, title: d.title })}']] },
   { view: "For you", file: "QuotaMeters.tsx", component: "QuotaMeters", controls: [["Speed gauge", "{label}"]] },
   {
-    view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
+    view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", note: "The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons.", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
     controls: [
       ["Take over or hand back", '{pr.manual ? t("review.manual.handBackA11y", { n: pr.number }) : t("review.manual.takeOverA11y", { n: pr.number })}'],
       ["Cancel approval", '{t(design ? "review.sheet.cancelAccepting" : "review.sheet.cancelApproval")}'],
