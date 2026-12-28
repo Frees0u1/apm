@@ -12,7 +12,7 @@ import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
 import { allDecisions } from "./decisions.mjs";
-import { OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
+import { ALLOWS_ROLES, ALLOWS_RUN, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
@@ -185,6 +185,7 @@ function taskLines(job, config) {
       // The role brief: a follow-up run needs no skill. job.followUpRecord is the record the launcher read.
       const f = job.followUpRecord ?? {};
       const last = f.reports?.at(-1);
+      const missingProvider = parseTarget(job.provider ?? "").provider ? `"${parseTarget(job.provider).provider}"` : "the name of your provider";
       return [
         `You are a read-only follow-up run. Answer the question of follow-up ${job.followUp}${f.title ? ` "${f.title}"` : ""} once, and report.`,
         `Question: ${f.question ?? "(the record has no question)"}`,
@@ -193,9 +194,10 @@ function taskLines(job, config) {
         last ? lastReportLine(last) : "Last report: none, this is the first.",
         "You are in your own checkout of the default branch. Read only: write nothing to GitHub (no comment, label, review or issue), edit no file, run no `apm-flow request file`. Use `gh` and `git` to read.",
         "If you find a new problem, put it in `action`. Do not file it yourself.",
-        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v2. The maintainer reads it on a phone, so keep every line short and put the numbers in the parts, not in prose.`,
+        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v3. The maintainer reads it on a phone, so keep every line short and put the numbers in the parts, not in prose.`,
         `Parts: \`summary\` is one headline of one line (no line break) and at most ${L.summary} characters. \`needsYou\` lists at most ${L.needsYou} things that wait on the maintainer, each with a \`reason\` and an \`action\` (at most ${L.reason} and ${L.action} characters) and a \`ref\` (\`{ kind: "issue" or "pr", number }\`, or null).`,
         `\`items\` lists at most ${L.items} issues or PRs, each with \`ref\`, \`title\` (at most ${L.title}), \`stage\` (${L.stage}), \`blocker\` (${L.blocker}, or null) and \`next\` (${L.next}). Never repeat a full issue title: shorten it. \`metrics\` lists at most ${L.metrics} figures, each \`label\` (${L.label}) and \`value\` (${L.value}, with its unit or trend).`,
+        `\`missing\` lists at most ${L.missing} things you could not read. Put in it every command or read that was refused, also a refusal by the sandbox of your provider, not only in your text. Each item has \`what\` (at most ${L.what} characters), \`reason\` (${L.reason}), \`provider\` (${L.provider}; give ${missingProvider}) and \`source\`: \`sandbox\` for a refusal by the sandbox of your provider, \`broker\` for a denial by an APM permission, \`other\` for any other refusal. Give an empty list when nothing was refused.`,
         `\`changes\` lists at most ${L.changes} lines of ${L.change} characters: what changed since the last report, or empty. Each array can be empty. A limit counts characters. A report over a limit is refused.`,
       ];
     }
@@ -290,7 +292,7 @@ export function reportContract(job, run, stablePrefix = false) {
       "## Your answer",
       "",
       "Nothing you write goes to GitHub: the engine reads your answer and stores it. Use repository-relative paths; put no token or private machine detail in it.",
-      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; v is 2; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; give every field of the schema: summary, needsYou, items, metrics, changes and action (null when there is no new problem). Obey each length and count limit.`,
+      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; v is 3; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; give every field of the schema: summary, needsYou, items, metrics, missing, changes and action (null when there is no new problem). Obey each length and count limit.`,
       ...(job.continued ? [] : ["The block follows this JSON Schema:", "", "```json", JSON.stringify(FOLLOW_UP_SCHEMA), "```"]),
     ].join("\n");
   }
@@ -324,11 +326,13 @@ export function codexOutputSchema(job, run) {
   // Strict mode: every property required, no conditional keywords, run fixed. A follow-up's `action` is nullable already.
   if (job.role === "follow-up") {
     const { $schema, title, ...schema } = FOLLOW_UP_SCHEMA;
-    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [2] }, run: { type: "string", enum: [run] } } };
+    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [3] }, run: { type: "string", enum: [run] } } };
   }
   const routes = ROUTES[job.role];
   const nullable = (type) => ({ type: [type, "null"] });
   const subscribe = { type: ["object", "null"], additionalProperties: false, required: ["signal", "target"], properties: { signal: { type: "string", enum: SIGNALS }, target: nullable("integer") } };
+  // A planner's or implementer's option may name one command the resumed run may repeat (report.mjs, validAllows).
+  const allows = ALLOWS_ROLES.includes(job.role) ? { type: ["object", "null"], additionalProperties: false, required: ["pattern", "run"], properties: { pattern: { type: "string" }, run: { type: "string", enum: [ALLOWS_RUN] } } } : null;
   const properties = {
     v: { type: "integer", enum: [1] },
     role: { type: "string", enum: [job.role] },
@@ -341,9 +345,10 @@ export function codexOutputSchema(job, run) {
     run: job.role === "implementer" ? { type: "string" } : { type: "string", enum: [run] },
     ...(["verifier", "implementer", "reviewer"].includes(job.role) ? { head: nullable("string") } : {}),
     ...(OPTION_ROLES.includes(job.role) ? {
-      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", "pros", "cons", "subscribe"], properties: {
+      options: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "label", "does", "pros", "cons", "subscribe", ...(allows ? ["allows"] : [])], properties: {
         id: { type: "string", enum: OPTION_IDS }, label: { type: "string" }, does: { type: "string" },
         pros: { type: ["array", "null"], items: { type: "string" } }, cons: { type: ["array", "null"], items: { type: "string" } }, subscribe,
+        ...(allows ? { allows } : {}),
       } } },
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
       recommendWhy: nullable("string"),
