@@ -427,7 +427,11 @@ export function validateFollowUpReport(report, { run = null } = {}) {
 // { report, errors }.
 export function extractFollowUpReport(text) {
   const source = String(text ?? "").replace(/\r\n?/g, "\n");
-  const blocks = [...source.matchAll(new RegExp("```" + FOLLOW_UP_FENCE + "[ \\t]*\\n([\\s\\S]*?)\\n?```", "g"))];
+  // The closing fence starts a line first: JSON escapes each line break inside a string, so a triple backtick in `details`
+  // (a code block in the Markdown) never starts a line. A block whose closing fence follows the JSON on its line still reads.
+  const open = "```" + FOLLOW_UP_FENCE + "[ \\t]*\\n";
+  const lineStart = [...source.matchAll(new RegExp(open + "([\\s\\S]*?)\\n```", "g"))];
+  const blocks = lineStart.length ? lineStart : [...source.matchAll(new RegExp(open + "([\\s\\S]*?)\\n?```", "g"))];
   const bare = !blocks.length && /^\{[\s\S]*\}$/.test(source.trim()) ? source.trim() : null;
   if (!blocks.length && !bare) return { report: null, errors: [`no \`\`\`${FOLLOW_UP_FENCE} block`] };
   try {

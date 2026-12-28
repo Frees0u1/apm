@@ -214,6 +214,24 @@ test("format v4: `details` is required, null or 1 to 20000 characters; v1, v2 an
   assert.match(validateFollowUpReport({ ...v4, v: 5 })[0], /v must be 4/);
 });
 
+test("extract: a triple backtick inside a JSON string of `details` does not end the block (review finding 1)", async () => {
+  const { extractFollowUpReport, validateFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const base = { v: 4, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], missing: [], changes: [], action: null };
+  const details = "Check:\n\n```bash\ngh pr list\n```\n\nResult: 3 open";
+  const fence = (body) => `Text.\n\`\`\`apm-follow-up\n${body}\n\`\`\``;
+  const one = extractFollowUpReport(fence(JSON.stringify({ ...base, details })));
+  assert.deepEqual(one.errors, []);
+  assert.equal(one.report.details, details);
+  assert.deepEqual(validateFollowUpReport(one.report), []);
+  const pretty = extractFollowUpReport(fence(JSON.stringify({ ...base, details }, null, 2)));
+  assert.equal(pretty.report.details, details);
+  // Backward compatibility: a closing fence on the line of the JSON, and two blocks (the last one counts), still read.
+  assert.equal(extractFollowUpReport(`\`\`\`apm-follow-up\n${JSON.stringify({ ...base, details: null })}\`\`\``).report.v, 4);
+  const two = extractFollowUpReport(`${fence(JSON.stringify({ ...base, summary: "first" }))}\n${fence(JSON.stringify({ ...base, details }))}`);
+  assert.equal(two.report.details, details);
+  assert.match(extractFollowUpReport("no block here").errors[0], /no ```apm-follow-up block/);
+});
+
 test("record: a v4 report stores `v: 4` and `details`; only the newest 5 of 7 keep `details`, all 7 stay (AC-3)", async () => {
   const { recordFollowUpReport, DETAILS_KEPT } = await import("../workflow/lib/engine/follow-ups.mjs");
   assert.equal(DETAILS_KEPT, 5);
