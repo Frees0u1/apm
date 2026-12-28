@@ -12,7 +12,7 @@ import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
 import { allDecisions } from "./decisions.mjs";
-import { ALLOWS_ROLES, ALLOWS_RUN, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SUBSCRIBE_ROLES } from "../report.mjs";
+import { ALLOWS_ROLES, ALLOWS_RUN, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SAME_AS_ROLES, SUBSCRIBE_ROLES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
@@ -142,6 +142,7 @@ function taskLines(job, config) {
         `Use the apm-work-issue skill and run its "${(job.phase ?? "implement") === "implement" ? "implement" : "revise"}" phase for ${target(job)}.`,
         `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
+        ...(job.openAsks?.length ? ["", ...sameAsLines(job.openAsks)] : []),
         ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
         ...loopbackLines(config),
         ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true }) : []),
@@ -267,6 +268,7 @@ function verifyFacts(v, config = {}) {
     for (const d of ds) lines.push(`  - ${d.id} by ${d.by}${d.pr ? ` on PR #${d.pr}` : ""}${d.head ? ` on head ${shortSha(d.head)}` : ""} (the ${d.role} asked: ${d.question}): ${d.option}${d.note ? `; note: ${d.note}` : ""}`);
     lines.push("  These are maintainer input: quote them and check the PR respects them. Do not report `needs-user` for a question that one of them covers while the facts it answered are unchanged. Cite the decision instead. A decision answers the head it names. It is no waiver for a blocking issue on another head.");
   }
+  lines.push(...sameAsLines(v.asks));
   return lines;
 }
 
@@ -288,6 +290,26 @@ export function maintainerDecisions(all, job, maintainers) {
       note: d.answer.note ? flat(d.answer.note) : null,
       question: flat(d.question),
     }));
+}
+
+// The open ask cards of an implementer or a verifier on the job's PR or issue: what a worker may name in `sameAs`. A planner's
+// card, an engine card (merge, stage, verifier-loop, handback, grant) and a card of another PR or issue are left out.
+export function openWorkerAsks(all, job) {
+  const flat = (s) => String(s).replace(/\s+/g, " ");
+  return all
+    .filter((d) => d.kind === "ask" && d.status === "open" && SAME_AS_ROLES.includes(d.context?.role) && !d.context?.stage && !d.context?.grant
+      && ((job.pr && d.ref?.pr === job.pr) || (job.issue && d.ref?.issue === job.issue)))
+    .map((d) => ({ id: d.id, role: d.context.role, head: d.context.head ?? null, question: flat(d.question) }));
+}
+
+// The brief lines for those cards (none when there are none).
+export function sameAsLines(asks) {
+  if (!asks?.length) return [];
+  return [
+    "Open maintainer questions on this PR or issue:",
+    ...asks.map((a) => `- ${a.id} (the ${a.role} asked${a.head ? ` on head ${shortSha(a.head)}` : ""}): ${a.question}`),
+    "If you must report `needs-user` with the same question as one of them, set `sameAs` to its id (for example \"d-12\"). The engine then opens no second card, and one answer settles both. For a different question, leave `sameAs` out.",
+  ];
 }
 
 // The report contract: the schema in the prompt for every provider, the run id and the
@@ -362,6 +384,7 @@ export function codexOutputSchema(job, run) {
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
       recommendWhy: nullable("string"),
     } : {}),
+    ...(SAME_AS_ROLES.includes(job.role) ? { sameAs: nullable("string") } : {}),
     ...(SUBSCRIBE_ROLES.includes(job.role) ? { subscribe } : {}),
     ...(job.role === "reviewer" ? {
       focus: nullable("string"),
@@ -418,6 +441,13 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       return [];
     }
   };
+  const workerAsks = (job) => {
+    try {
+      return openWorkerAsks(allDecisions(state), job);
+    } catch {
+      return [];
+    }
+  };
   return {
     backend,
     build(job, decision, run) {
@@ -439,14 +469,14 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         wt = stored ? { key: stored.key, spec: stored.spec } : worktreeFor(job, config, { branchExists, findWorktree });
       }
       const issueLabels = labelNames((job.issue && snap?.issues?.find((i) => i.number === job.issue)) || item);
-      const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead), decisions: verifierDecisions(job) } : null;
+      const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead), decisions: verifierDecisions(job), asks: workerAsks(job) } : null;
       const isDesign = issueLabels.includes("Design");
       const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
       const preflightOn = config.handoverPreflight === true;
       const followUpRecord = job.role === "follow-up" ? getFollowUp(state, job.followUp) : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
+          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(job.role === "implementer" ? { openAsks: workerAsks(job) } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: preflightOn,
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
