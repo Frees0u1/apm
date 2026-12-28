@@ -401,15 +401,17 @@ function explainLeaf(store, resolved, key) {
   const chain = (resolved.sources.get(key) ?? []).filter((s) => !s.replaced);
   const winner = chain.filter((s) => s.layer !== "kit" && s.layer !== "runtime").at(-1) ?? null;
   const runtime = chain.at(-1)?.layer === "runtime" ? chain.at(-1) : null;
-  const own = chain.filter((s) => LAYER_HOME[s.layer] === home).at(-1);
-  const out = { layer: home, set: Boolean(own), value: own ? own.value : null, ...homeFileOf(store, resolved, home, own) };
-  const source = winner && LAYER_HOME[winner.layer] !== home ? { layer: badge(winner), file: fileName(store, winner.file) ?? null, ...(winner.profile ? { profile: winner.profile } : {}) } : null;
+  // The old layout reads report.language from settings.yml when preferences.json is absent: that host record is the settings home.
+  const inHome = (s) => LAYER_HOME[s.layer] === home || (s.layer === "host" && home === "settings" && s.file === settingsPath(store.env));
+  const own = chain.filter(inHome).at(-1);
+  const out = { layer: home, set: Boolean(own), value: own ? own.value : null, ...homeFileOf(store, resolved, home, own, key) };
+  const source = winner && !inHome(winner) ? { layer: badge(winner), file: fileName(store, winner.file) ?? null, ...(winner.profile ? { profile: winner.profile } : {}) } : null;
   const override = runtime ? { id: runtime.id, until: runtime.until ?? null, by: runtime.by ?? null, reason: runtime.reason ?? "", value: runtime.value } : null;
   return { home: out, source, override };
 }
 
 // The file of a home for this repository, and what names it: the section of settings.yml, the profile and its selection.
-function homeFileOf(store, resolved, home, own) {
+function homeFileOf(store, resolved, home, own, key) {
   const selection = store.selection();
   if (home === "repo") {
     const layer = resolved.layers.find((l) => l.layer === "repo");
@@ -417,7 +419,7 @@ function homeFileOf(store, resolved, home, own) {
   }
   if (home === "settings") {
     // The old layout does not read settings.yml for a key other than report.language.
-    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" ? { read: false } : {}) };
+    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" && key !== "report.language" ? { read: false } : {}) };
   }
   // A selected name that is no profile name has no file (the load reports it as an error); explain still answers.
   let file = null;

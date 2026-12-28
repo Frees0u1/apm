@@ -99,7 +99,7 @@ test("explain: the old layout names the layer that applies, with a source line",
   // W7: a key of the old repository file whose home is settings.yml. W5: a key of the old profile with another home.
   const lang = configExplain(m.store, "report.language", { json: true }).json;
   assert.equal(lang.home.layer, "settings");
-  assert.equal(lang.home.read, false);
+  assert.equal(lang.home.read, undefined, "the old layout reads report.language from settings.yml");
   assert.equal(lang.home.set, false);
   assert.deepEqual(lang.source, { layer: "repo", file: ".github/apm.example.yml" });
   assert.match(text(configExplain(m.store, "report.language")), /source: {3}repo \(\.github\/apm\.example\.yml\), not the home of this key/);
@@ -122,6 +122,24 @@ test("explain: the host layer is a source line, the old home of report.language"
   const lang = configExplain(m.store, "report.language", { json: true }).json;
   assert.equal(lang.value, "ja");
   assert.equal(lang.source.layer, "host");
+});
+
+test("explain: old layout, no preferences.json, report.language in settings.yml is the settings home", () => {
+  const m = setup({ repoPath: ".github/apm.example.yml" });
+  fs.mkdirSync(m.store.profilesDir, { recursive: true });
+  fs.writeFileSync(m.store.activeFile, "mine\n");
+  fs.writeFileSync(path.join(m.store.profilesDir, "mine.yml"), "{}\n");
+  m.settings("report:\n  language: ja\n");
+  const { json } = configExplain(m.store, "report.language", { json: true });
+  assert.equal(json.value, "ja");
+  assert.equal(json.home.set, true);
+  assert.equal(json.home.value, "ja");
+  assert.equal(json.home.read, undefined);
+  assert.equal(json.source, null);
+  const out = text(configExplain(m.store, "report.language"));
+  assert.doesNotMatch(out, /not read in the old layout|not the home|not set/);
+  // Another settings key is still not read in the old layout.
+  assert.equal(configExplain(m.store, "identity", { json: true }).json.home.read, false);
 });
 
 test("sources: badges for settings, settings:<repo> and profile, and the selection", () => {
