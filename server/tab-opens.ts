@@ -44,7 +44,7 @@ export function createTabOpenLog(deps: TabOpenDeps) {
     if (!state || !deps.fs.isDir(state)) return false;
     const now = deps.now();
     // The server time of each RPC part: the matched handler time, or null (docs/board.md "Tab opens"). Only the server sets it.
-    const served = deps.timings ? deps.timings.match(record.rpcs, tabOpenLags(raw), now) : record.rpcs.map(() => null);
+    const served = deps.timings ? deps.timings.match(record.rpcs, tabOpenLags(raw)) : record.rpcs.map(() => null);
     const stored = { ...record, rpcs: record.rpcs.map((p, i) => ({ ...p, serverMs: served[i] })) };
     const dir = path.join(state, TAB_OPENS_DIR);
     const name = dayFile(now);

@@ -140,10 +140,32 @@ test("server: a fast read matches although whole-ms clocks make the call 1 ms lo
   assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [5]);
 });
 
-test("server: a call matches one part at most, and an error part counts", () => {
+test("server: a call matches one part at most", () => {
   const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 400, end: T0 - 300 }]);
-  record(REPO, good({ rpcs: [part("apm.a", { status: "error" }), part("apm.a")] }));
+  record(REPO, good({ rpcs: [part("apm.a"), part("apm.a")] }));
   assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [100, null]);
+});
+
+test("server: an error part gets null, also when a call of another client with the same name fits", () => {
+  // The part failed before its handler ran (no own call in the ring). The one call in the window belongs to another board.
+  const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 400, end: T0 - 300 }]);
+  record(REPO, good({ rpcs: [part("apm.a", { status: "error", ms: 500 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null]);
+});
+
+test("server: a call that ends 1 ms past the estimated end of the part still matches; 3 ms past does not", () => {
+  const near = timedWriter([{ name: "apm.a", start: T0 - 150, end: T0 - 99 }]);
+  near.record(REPO, good({ rpcs: [part("apm.a", { ms: 60 })] }));
+  assert.deepEqual(near.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [51]);
+  const far = timedWriter([{ name: "apm.a", start: T0 - 150, end: T0 - 97 }]);
+  far.record(REPO, good({ rpcs: [part("apm.a", { ms: 60 })] }));
+  assert.deepEqual(far.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null]);
+});
+
+test("server: the window bounds the transport time, not a late send: a record sent 30 s after the answer still matches", () => {
+  const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 30_200, end: T0 - 30_100 }]);
+  record(REPO, good({ rpcs: [part("apm.a", { sinceEndMs: 30_000 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [100]);
 });
 
 test("sanitizer: sinceEndMs and a client serverMs never reach the record; tabOpenLags reads the lag in range only", () => {
@@ -155,6 +177,22 @@ test("sanitizer: sinceEndMs and a client serverMs never reach the record; tabOpe
   const { record, stored } = timedWriter([]);
   record(REPO, raw);
   assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null, null, null]);
+});
+
+test("rpc timings: the real clock is monotonic, so a time is never negative", () => {
+  const real = createRpcTimings();
+  const run = real.time("apm.x", () => 1);
+  for (let i = 0; i < 50; i++) run();
+  assert.deepEqual(real.match([{ name: "apm.x", ms: 1000, status: "ok" }], [0]).map((v) => v === null || v >= 0), [true]);
+  // The default clock is performance.now: a step of Date.now cannot move it.
+  const realDateNow = Date.now;
+  Date.now = () => realDateNow() - 3_600_000;
+  try {
+    for (let i = 0; i < 5; i++) run();
+    assert.ok(real.match([{ name: "apm.x", ms: 1000, status: "ok" }], [0]).every((v) => v === null || (v >= 0 && v < 1000)));
+  } finally {
+    Date.now = realDateNow;
+  }
 });
 
 test("rpc timings: a handler keeps its value, rejection and synchronous throw; the ring is bounded", async () => {

@@ -2,19 +2,24 @@
 // here: the ring keeps the last calls as { name, startedAt, endedAt } in server time. When a tab open record arrives, the log
 // writer (server/tab-opens.ts) matches each RPC part of the record to one call of the ring. The match needs no clock that the
 // client and the server share. A part with no match, or with more than one possible call, has no server time (`null`).
-// The clock is injected, so tests run with a fake one.
+// The clock is injected, so tests run with a fake one. The real clock is monotonic (performance.now), so a step of the wall
+// clock (NTP, sleep and wake) never gives a negative or a huge server time. The ring is also the clock of `match`: the
+// arrival time of a record is read from it, not from the caller.
 
 const RING_SIZE = 500;
-// The longest time between the end of a part and the arrival of its record that still gives a match, in ms.
+// How far before the client-estimated end of a part (the arrival of the record minus the client lag) a call may end, in ms.
+// It bounds the transport time of the answer and of the record. It does not bound how late the client sends the record:
+// the client lag is subtracted first, so a record that the client sends 30 s after an answer still matches.
 const MAX_LAG_MS = 10_000;
 
-// The server clock counts whole ms and the part time is rounded, so a call can read 1 or 2 ms longer than its round trip.
+// The part time is rounded to whole ms and the clocks of the client and the server differ in resolution, so a call can read
+// 1 or 2 ms longer than its round trip, and its end can fall 1 or 2 ms past the estimated end of the part.
 const ROUND_MS = 2;
 
 type RpcCall = { name: string; startedAt: number; endedAt: number };
 type RpcPart = { name: string; ms: number | null; status: string };
 
-export function createRpcTimings(deps: { now(): number; size?: number } = { now: () => Date.now() }) {
+export function createRpcTimings(deps: { now(): number; size?: number } = { now: () => performance.now() }) {
   const size = deps.size ?? RING_SIZE;
   const calls: RpcCall[] = [];
   const add = (name: string, startedAt: number) => {
@@ -43,16 +48,20 @@ export function createRpcTimings(deps: { now(): number; size?: number } = { now:
         return out;
       };
     },
-    // The server time of each RPC part. `lags[i]` is the time from the end of part i to the send of the record, as the client
-    // measured it (`undefined` for a part that did not end). A part gets a number only when exactly one call that no earlier
-    // part took fits it: same name, ended before the part ended on the client, within MAX_LAG_MS, and no longer than the round trip.
-    match(parts: readonly RpcPart[], lags: readonly (number | undefined)[], receivedAt: number): (number | null)[] {
+    // The server time of each RPC part, for a record that arrives now. `lags[i]` is the time from the end of part i to the send
+    // of the record, as the client measured it (`undefined` for a part that did not end). Only an `ok` part can match: an `error`
+    // part may have failed before or outside its handler (refused input, a dropped connection, a client timeout), and then its
+    // own call is not in the ring, so a call of another client would be the only fit. A part gets a number only when exactly
+    // one call that no earlier part took fits it: same name, ended at the client-estimated end of the part (within ROUND_MS)
+    // and not more than MAX_LAG_MS before it, and no longer than the round trip (plus ROUND_MS).
+    match(parts: readonly RpcPart[], lags: readonly (number | undefined)[]): (number | null)[] {
+      const receivedAt = deps.now();
       const taken = new Set<RpcCall>();
       return parts.map((p, i) => {
         const lag = lags[i];
-        if (lag === undefined || p.ms === null || (p.status !== "ok" && p.status !== "error")) return null;
+        if (lag === undefined || p.ms === null || p.status !== "ok") return null;
         const latest = receivedAt - lag;
-        const fits = calls.filter((c) => !taken.has(c) && c.name === p.name && c.endedAt <= latest && c.endedAt >= latest - MAX_LAG_MS && c.endedAt - c.startedAt <= p.ms! + ROUND_MS);
+        const fits = calls.filter((c) => !taken.has(c) && c.name === p.name && c.endedAt <= latest + ROUND_MS && c.endedAt >= latest - MAX_LAG_MS && c.endedAt - c.startedAt <= p.ms! + ROUND_MS);
         if (fits.length !== 1) return null;
         taken.add(fits[0]);
         return fits[0].endedAt - fits[0].startedAt;
