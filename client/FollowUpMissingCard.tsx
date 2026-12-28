@@ -9,12 +9,31 @@ import type { CardEnv } from "./NeedsYou";
 import { useT } from "./i18n";
 import { Btn, InlineError, MONO, Press, Skeleton, msg, useUi } from "./kit";
 import { Row } from "./panel-kit";
+import { decisionTitleText } from "./recommendation";
 import { radius, space, type } from "./tokens";
 
 export function FollowUpMissingCard({ p, decision }: { p: CardEnv; decision: Decision }) {
   const key = JSON.stringify([p.repo, decision.id, decision.at, decision.context?.followUp]);
   return <MissingRequest key={key} p={p} decision={decision} />;
 }
+
+type MissingItem = { grantable: boolean; count7d: number; reason?: string | null; sandboxNote?: string };
+
+function ItemText({ item, label }: { item: MissingItem; label: string }) {
+  const t = useT();
+  const { c } = useUi();
+  return (
+    <View style={{ flex: 1, gap: space[1] }}>
+      <Text style={{ fontFamily: MONO, color: c.foreground }}>{label}</Text>
+      {item.reason ? <Text style={{ color: c.foregroundMuted }}>{item.reason}</Text> : null}
+      {item.grantable ? <Text style={{ color: c.foregroundMuted }}>{t("needsYou.missing.count", { count: item.count7d })}</Text> : null}
+      {item.sandboxNote ? <Text style={{ color: c.statusWarning }}>{item.sandboxNote}</Text> : null}
+    </View>
+  );
+}
+
+const titleOf = (decision: Decision, id: string | undefined, render: Parameters<typeof decisionTitleText>[1]) => decisionTitleText(decision, render) || id || decision.id;
+const labelOf = (item: { pattern: string | null; shape: string }) => item.pattern ?? item.shape;
 
 function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const t = useT();
@@ -34,7 +53,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const [failure, setFailure] = useState<string>();
   const items = list.data?.items ?? [];
   const disabled = p.locked || !!p.busy || editing || list.isFetching || !!list.error;
-  const title = decision.title || id || decision.id;
+  const title = titleOf(decision, id, t.message);
   const answer = (choice: { allow: string[] } | { ignore: string }) => {
     if (!id || disabled) return;
     setFailure(undefined);
@@ -65,14 +84,8 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
           <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
             {items.map((item) => {
               const checked = selected.includes(item.key);
-              const label = item.pattern ?? item.shape;
-              const description = (
-                <View style={{ flex: 1, gap: space[1] }}>
-                  <Text style={{ fontFamily: MONO, color: c.foreground }}>{label}</Text>
-                  <Text style={{ color: c.foregroundMuted }}>{t("needsYou.missing.count", { count: item.count7d })}</Text>
-                  {item.sandboxNote ? <Text style={{ color: c.statusWarning }}>{item.sandboxNote}</Text> : null}
-                </View>
-              );
+              const label = labelOf(item);
+              const description = <ItemText item={item} label={label} />;
               return (
                 <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                   {item.grantable ? (
@@ -90,8 +103,10 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
             })}
             {failure ? <InlineError text={failure} /> : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-              <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")}
-                disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
+              {items.some((item) => item.grantable) ? (
+                <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")}
+                  disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
+              ) : null}
               <Btn kind="secondary" label={t("needsYou.missing.edit")} a11y={t("needsYou.missing.edit")}
                 disabled={disabled} onPress={() => setEditing(true)} />
             </View>

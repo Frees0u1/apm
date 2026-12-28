@@ -11,6 +11,8 @@ const item = z.object({
   grantable: z.boolean(),
   count7d: z.number().int().nonnegative(),
   sandboxNote: z.string().min(1).optional(),
+  // Absent on an older engine and on a card that opened before the reason was kept.
+  reason: z.string().nullable().optional(),
 }).refine((i) => i.grantable ? i.pattern === i.key : i.pattern === null && i.key === i.shape);
 
 const items = z.array(item).refine((list) => new Set(list.map((i) => i.key)).size === list.length);
