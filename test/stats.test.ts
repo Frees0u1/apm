@@ -615,6 +615,28 @@ test("stats server: a PR request and an All-window request share one background 
   assert.equal(calls.run.length, 1);
 });
 
+test("stats server: one failed background read gives its error once to the first request of either kind; the other kind starts one new read", async () => {
+  for (const order of ["pr-first", "all-first"] as const) {
+    const mem = memorySaved(new Map([[ALL_KEY, savedAll()]]));
+    let release!: () => void;
+    const gate = new Promise<void>((res) => { release = res; });
+    const { stats, api, calls } = fake({ saved: mem.saved, run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); await gate; throw new Error("apm-flow stats: boom"); } });
+    const ask = (kind: "pr" | "all") => stats.agentStats(api, { repo: "acme/widgets", window: "all", ...(kind === "pr" ? { pr: 8 } : {}) });
+    const [first, second] = order === "pr-first" ? (["pr", "all"] as const) : (["all", "pr"] as const);
+    // Both show the saved read and share one background read, which fails.
+    assert.equal((await ask(first)).status === "ok", true, order);
+    assert.equal((await ask(second)).status === "ok", true, order);
+    release();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.run.length, 1, `${order}: one read for both`);
+    // The first request after the failure gets the error; the other kind then finds an idle cache and starts one new read.
+    assert.deepEqual(await ask(first), { status: "error", message: "apm-flow stats: boom" }, order);
+    const other = await ask(second);
+    assert.equal(other.status === "ok" && other.stale, true, order);
+    assert.equal(calls.run.length, 2, `${order}: one new read`);
+  }
+});
+
 test("stats server: a failure of either call is the same error as before, and a late closing failure is not unhandled", async () => {
   const closingFails = fake({ closingIssues: async () => { throw new Error("gh: HTTP 502"); } });
   assert.deepEqual(await closingFails.stats.agentStats(closingFails.api, { repo: "acme/widgets", window: "all", pr: 8 }), { status: "error", message: "Couldn't read the issues PR #8 closes: gh: HTTP 502" });
