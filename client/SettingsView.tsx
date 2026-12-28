@@ -336,7 +336,7 @@ function LanguageSettings() {
 
 // Time zone (docs/design.md 2.4.2): the zone that report.timeZone sets for every repository on the host. Save and reset write at
 // once, outside the Save/Discard draft. An older server sends no host zone: the group is hidden then. The input keeps what the
-// user types while the preference query polls; it shows the new value only after a save or a reset.
+// user types while the preference query polls. Without a typed draft it follows the effective zone.
 function TimeZoneSettings() {
   const { c } = useUi();
   const t = useT();
@@ -365,6 +365,9 @@ function TimeZoneSettings() {
   });
   const host = prefs.data?.hostTimeZone;
   const zone = prefs.data?.timeZone;
+  // A zone that changes in the poll (a CLI set or unset) shows in the input at once, unless the user has typed a draft.
+  const [base, setBase] = useState(zone);
+  if (draft === null && base !== zone) setBase(zone);
   if (!host || !zone) return null;
   const stored = prefs.data?.timeZoneSource === "settings";
   const pending = save.isPending || reset.isPending;
@@ -373,7 +376,7 @@ function TimeZoneSettings() {
     <SettingGroup title={t("settings.timeZone.title")}>
       <SettingRow label={t("settings.timeZone.row")} error={error}
         note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{stored ? t("settings.timeZone.hostIs", { zone: host }) : t("settings.timeZone.hostDefault", { zone: host })}</Text>}>
-        <SettingInput label={t("settings.timeZone.row")} value={zone} resetKey={`tz${zoneKey}:${stored ? zone : ""}`} placeholder={host} mono
+        <SettingInput label={t("settings.timeZone.row")} value={zone} resetKey={`tz${zoneKey}:${base}`} placeholder={host} mono
           onChangeText={(v) => { setDraft(v); setError(null); }} />
         <View style={{ flexDirection: "row", gap: space[2], marginTop: space[2] }}>
           <Btn kind="secondary" label={t("common.save")} a11y={t("settings.timeZone.saveA11y")} disabled={pending || !typed || typed === zone}
