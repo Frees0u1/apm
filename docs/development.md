@@ -138,7 +138,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Quota | 额度 | Provider usage limit |
    | Broker denial | 权限拒绝 | Runs diagnostics. Do not use 代理, which reads as Agent |
    | Admitted | 已获准 | A job that starts at the next tick |
-   | Backing off | 后重试 | The engine waits, then retries |
+   | Backing off | {minutes} 分钟后重试 | The engine waits, then retries |
 
    The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
