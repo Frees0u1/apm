@@ -2,6 +2,7 @@
 // rows. No React and no Node imports, so test/follow-ups-board.test.ts runs it. The board keeps no follow-up record of its
 // own: every row, every time and every state comes from the For you feed, the live runs and the queue.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
+import { utcDay } from "../shared/helpers.mjs";
 import type { FollowUpRef, FollowUpRow } from "../shared/panel.ts";
 import type { MessageKey, Translate } from "./i18n/index.ts";
 
@@ -184,6 +185,17 @@ export function parseSubjectNumber(raw: string): { ok: true; value: number | und
 
 // Matches bin/cli.mjs checkArgs: option values starting with a CLI flag are rejected by the CLI parser.
 export const isCliFlagText = (raw: string): boolean => /^--[a-z]|^-[a-zA-Z]$/.test(raw.trim());
+
+// The Edit sheet: hints are one per line and blank lines are dropped; an empty end date means no end date.
+export const parseHintLines = (raw: string): string[] => raw.split("\n").map((l) => l.trim()).filter(Boolean);
+export function parseUntilDate(raw: string): { ok: true; value: string | null } | { ok: false } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (!m) return { ok: false };
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return utcDay(d) === trimmed ? { ok: true, value: trimmed } : { ok: false };
+}
 
 // Saving an edited schedule through `follow-up schedule <id> --at <HH:MM> --days <set>` always sets scheduleOn: true.
 export const editScheduleTurnsOn = (f: Pick<FollowUpRow, "scheduleOn">): boolean => !f.scheduleOn;

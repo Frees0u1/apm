@@ -8,9 +8,11 @@ import { forYouOf } from "../server/for-you.ts";
 import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
-  applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, normalizeLocalTime, parseSubjectNumber,
+  applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
   historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
+import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
+import { followUpEditArgs } from "../server/follow-up-actions.ts";
 import { followUpAdd, followUpRemove, followUpReport, followUpReports, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
 import { createI18n } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
@@ -430,4 +432,64 @@ test("AC-3 (#2255): the history view shows loading, then the loaded list, and on
   assert.deepEqual(historyState({ ...base, f: { id: "fu-1", reports: [a, b] } }), { reports: [a, b], loading: false, error: null });
   // A follow-up with no report shows no loading row and no error, also when the RPC would fail (an older server).
   assert.deepEqual(historyState({ ...base, f: { id: "fu-1", reports: [] }, failed: { key, error: "no such RPC" } }), { reports: [], loading: false, error: null });
+});
+
+test("AC-5 (#2310): the get and edit contracts parse the record, refuse flag-like text and a bad date, and load an older record", () => {
+  const edit = { repo: REPO, id: "fu-7", title: "T", question: "Q?", subject: 12, hints: ["look at x"], until: "2027-01-31" };
+  assert.equal(followUpEdit.input.safeParse(edit).success, true);
+  assert.equal(followUpEdit.input.safeParse({ ...edit, subject: null, hints: [], until: null }).success, true, "empty fields are null or []");
+  assert.equal(followUpEdit.input.safeParse({ ...edit, title: "--json" }).success, false);
+  assert.equal(followUpEdit.input.safeParse({ ...edit, question: "-x" }).success, false);
+  assert.equal(followUpEdit.input.safeParse({ ...edit, hints: ["ok", "--clear-hints"] }).success, false, "flag-like hint refused");
+  assert.equal(followUpEdit.input.safeParse({ ...edit, until: "31-01-2027" }).success, false, "bad date refused");
+  assert.equal(followUpEdit.input.safeParse({ ...edit, subject: 0 }).success, false);
+  assert.equal(followUpEdit.input.safeParse({ ...edit, id: "--on" }).success, false);
+  assert.equal(followUpGet.input.safeParse({ repo: REPO, id: "fu-7" }).success, true);
+  assert.equal(followUpGet.input.safeParse({ repo: REPO, id: "7" }).success, false);
+  assert.deepEqual(followUpGet.output.parse({ title: "T", question: "Q", subject: 3, hints: ["h"], until: "2027-01-31", schedule: null }), { title: "T", question: "Q", subject: 3, hints: ["h"], until: "2027-01-31" });
+  // A record from an older kit has no hints or until.
+  assert.deepEqual(followUpGet.output.parse({ title: "T", question: "Q" }), { title: "T", question: "Q", subject: null, hints: [], until: null });
+  assert.equal(followUpEdit.output.safeParse({ ok: true, message: "Updated fu-7." }).success, true);
+});
+
+test("AC-6 (#2310): followUpEditArgs sends every field, and an empty one maps to its clear flag", () => {
+  assert.deepEqual(followUpEditArgs("fu-7", { title: " T ", question: " Q? ", subject: 12, hints: ["a", " b "], until: "2027-01-31" }),
+    ["follow-up", "edit", "fu-7", "--title", "T", "--question", "Q?", "--subject", "12", "--hint", "a", "--hint", "b", "--until", "2027-01-31", "--json"]);
+  assert.deepEqual(followUpEditArgs("fu-7", { title: "T", question: "Q", subject: null, hints: [], until: null }),
+    ["follow-up", "edit", "fu-7", "--title", "T", "--question", "Q", "--no-subject", "--clear-hints", "--no-until", "--json"]);
+});
+
+test("AC-1, AC-2, AC-3 (#2310): followUpGet reads show --json and followUpEdit runs one edit command with a concise message", async () => {
+  const calls: string[][] = [];
+  let refuse = false;
+  const deps = {
+    checkoutOf: async () => "/src/widgets", host: () => null, nudge: () => {}, checkRepo: async (r: string) => r, login: async () => "alice",
+    cli: async (_c: string, args: string[]) => {
+      calls.push(args);
+      if (refuse) throw new Error("unknown follow-up subcommand edit");
+      if (args[1] === "show") return JSON.stringify({ id: "fu-7", title: "T", question: "secret question" });
+      return JSON.stringify({ id: "fu-7", question: "secret question" });
+    },
+    line: { forgetRepo: () => {} }, setTimer: () => 0, clearTimer: () => {}, now: () => 0,
+    records: () => ({ bindings: new Map(), reviews: new Map() }), language: () => null,
+  } as unknown as ApmDeps;
+  const apm = createApm(deps);
+  const rec = await apm.followUpGet(REPO, "fu-7");
+  assert.deepEqual(rec, { title: "T", question: "secret question", subject: null, hints: [], until: null });
+  assert.deepEqual(calls[0], ["follow-up", "show", "fu-7", "--json"]);
+  const saved = await apm.followUpEdit(REPO, "fu-7", { title: "T", question: "Q", subject: null, hints: [], until: null });
+  assert.deepEqual(saved, { ok: true, message: "Updated fu-7." });
+  assert.deepEqual(calls[1], ["follow-up", "edit", "fu-7", "--title", "T", "--question", "Q", "--no-subject", "--clear-hints", "--no-until", "--json", "--by", "alice"]);
+  refuse = true;
+  await assert.rejects(apm.followUpEdit(REPO, "fu-7", { title: "T", question: "Q", subject: null, hints: [], until: null }), /unknown follow-up subcommand/);
+});
+
+test("AC-5 (#2310): the sheet helpers drop blank hint lines and read an empty end date as none", () => {
+  assert.deepEqual(parseHintLines("a\n\n  b  \n \n"), ["a", "b"]);
+  assert.deepEqual(parseHintLines(""), []);
+  assert.deepEqual(parseUntilDate(""), { ok: true, value: null });
+  assert.deepEqual(parseUntilDate(" 2027-01-31 "), { ok: true, value: "2027-01-31" });
+  assert.deepEqual(parseUntilDate("2027-01-31"), { ok: true, value: "2027-01-31" });
+  assert.deepEqual(parseUntilDate("2027-02-30"), { ok: false }, "a date that does not exist is refused");
+  assert.deepEqual(parseUntilDate("27-1-31"), { ok: false });
 });
