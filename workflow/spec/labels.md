@@ -20,6 +20,8 @@ For example, show `Epic:Parked` and `Area:影视` in full.
 Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
+The board key `agents.lane.blocked` names the `Blocked` state label. It shows `Blocked` in every language.
+`test/i18n-zh-CN.test.ts` checks it in `labelNames`.
 The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
 The shared `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`, `kit.server.*` and `kit.sample.*` messages name no label either, except `kit.cards.action.ready`, which keeps `Ready` and has a `labelNames` entry.
 `kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` use 已阻塞 in zh-CN, as `tasks.blocked.title` does.

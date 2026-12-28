@@ -158,6 +158,19 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 
+   The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Slot | 名额 | A run place of a role |
+   | Quota | 额度 | Provider usage limit |
+   | Broker denial | 权限拒绝 | Runs diagnostics. Do not use 代理, which reads as Agent |
+   | Admitted | 待启动 | A job that starts at the next tick. Do not use 获准, which reads as approved (审批) |
+   | Suspended run | 等你处理 | A run that waits on you in Runs. Keep 挂起 for a hold (`agents.booth.holds`) |
+   | Backing off | {minutes} 分钟后重试 | The engine waits, then retries |
+
+   The key `agents.lane.blocked` shows the state label `Blocked` exactly.
+
    The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The `kit.forYou.reason.held*` keys now read 挂起. The held state still reads 已搁置 in `inFlight.stage.held` and `needsYou.item.held`, so the For you view shows both terms until the Needs you batch moves these two keys to 挂起.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
