@@ -152,9 +152,9 @@ test("a non-English catalog key that English lacks is a type error", () => {
   assert.equal(bad.meta.tag, "xx");
 });
 
-test("the glossary keeps AI, Agent, PR and Rebase and finds them as whole words", () => {
-  for (const term of ["AI", "Agent", "PR", "Rebase"]) assert.ok(KEPT_TERMS.includes(term), term);
-  assert.deepEqual(keptTermsIn("The Agent opens a PR after an AI review"), ["AI", "Agent", "PR"]);
+test("the glossary keeps AI, Agent, For you, PR and Rebase and finds them as whole words", () => {
+  for (const term of ["AI", "Agent", "For you", "PR", "Rebase"]) assert.ok(KEPT_TERMS.includes(term), term);
+  assert.deepEqual(keptTermsIn("The Agent opens a PR after an AI review For you"), ["AI", "Agent", "For you", "PR"]);
   assert.deepEqual(keptTermsIn("Said, PRAISE the AGENTS; no rebase here"), []);
   assert.deepEqual(keptTermsIn("Rebase."), ["Rebase"]);
   assert.deepEqual(keptTermsIn("打开PR"), ["PR"]);
