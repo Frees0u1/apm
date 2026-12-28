@@ -367,8 +367,13 @@ test("The report shows Next step only for text", () => {
   assert.match(view, /\{it.next \? <Text .*followUp.nextStep.*\{it.next\}<\/Text> : null\}/);
   for (const v of [2, 3]) {
     const item = { ref: { kind: "pr", number: 1 }, title: "Fix", stage: "Merged", blocker: null };
-    const items = [{ ...item, next: null }, { ...item, next: "Check" }];
-    assert.deepEqual(followUpReportSchema.parse({ ...rep("done", AT), v, items }).items, items);
+    const report = { ...rep("done", AT), v };
+    const limit = "x".repeat(99) + "🔴";
+    const items = [{ ...item, next: null }, { ...item, next: "Check" }, { ...item, next: limit }];
+    assert.deepEqual(followUpReportSchema.parse({ ...report, items }).items, items);
+    for (const next of ["", limit + "x"]) {
+      assert.equal(followUpReportSchema.safeParse({ ...report, items: [{ ...item, next }] }).success, false);
+    }
   }
 });
 
