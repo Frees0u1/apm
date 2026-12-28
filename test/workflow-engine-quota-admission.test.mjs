@@ -6,6 +6,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
 import {
   TURN_ESTIMATE_PCT,
+  learnedTurnEstimate,
   refreshBlockedUsage,
   runningTurnEstimate,
   sameQuotaPool,
@@ -122,6 +123,77 @@ test("Exact headroom waits and measured limits do not request a refresh", () => 
   assert.equal(check(90).available, false);
   assert.equal(check(30, 100).available, false);
   assert.equal(blocked.size, 0);
+});
+
+// 12 five-minute intervals ending 10 minutes ago: `perInterval` starts on `provider` in each, and the window rising
+// `riseEach` points in each interval. Returns { history, runs } (the runs started inside the intervals, ended).
+const learnFixture = ({ perInterval = 2, riseEach = 0.8, provider = "agy:gemini", base = 60, windowId = "gemini_5h" } = {}) => {
+  const t0 = NOW - 70 * MIN;
+  const list = [];
+  const rows = [];
+  for (let i = 0; i <= 12; i++) rows.push({ at: t0 + i * 5 * MIN, usedPercent: base + i * riseEach });
+  for (let i = 1; i <= 12; i++) for (let k = 0; k < perInterval; k++) list.push(makeRun(`l${provider}${i}-${k}`, provider, "ended", { startedAt: t0 + i * 5 * MIN - (k + 1) * MIN }));
+  return { history: { v: 1, providers: { antigravity: { windows: { [windowId]: rows } } } }, runs: list };
+};
+const learn = (history, list) => learnedTurnEstimate(agyCfg, agyUsage({ gemini5h: 73 }), "agy:gemini", list, { history, now: NOW });
+
+test("learnedTurnEstimate divides the rise by the starts, with a 1.5 factor", () => {
+  const { history, runs: list } = learnFixture();
+  const e = learn(history, list);
+  assert.equal(e.source, "learned");
+  assert.equal(e.starts, 24);
+  assert.ok(Math.abs(e.pct - 0.6) < 1e-9);
+  assert.ok(Math.abs(e.rise - 9.6) < 1e-9);
+});
+
+test("learnedTurnEstimate: a flat history gets the 0.5% floor, a steep one the 5% cap", () => {
+  const flat = learnFixture({ riseEach: 0 });
+  assert.equal(learn(flat.history, flat.runs).pct, 0.5);
+  const steep = learnFixture({ riseEach: 20, base: 0 });
+  const e = learn(steep.history, steep.runs);
+  assert.equal(e.pct, TURN_ESTIMATE_PCT);
+  assert.equal(e.source, "learned");
+});
+
+test("learnedTurnEstimate falls back to 5% for no history, few starts or a short span", () => {
+  assert.deepEqual(
+    { pct: learn(null, []).pct, source: learn(null, []).source },
+    { pct: TURN_ESTIMATE_PCT, source: "default" },
+  );
+  const few = learnFixture({ perInterval: 0 });
+  assert.equal(learn(few.history, few.runs).source, "default");
+  const one = learnFixture({ perInterval: 1 });
+  assert.equal(learn(one.history, one.runs.slice(0, 9)).source, "default");
+  const { history, runs: list } = learnFixture();
+  const rows = history.providers.antigravity.windows.gemini_5h;
+  history.providers.antigravity.windows.gemini_5h = rows.filter((s) => s.at >= NOW - 35 * MIN);
+  assert.equal(learn(history, list).source, "default");
+});
+
+test("learnedTurnEstimate counts only runs and windows of the same pool", () => {
+  const { history, runs: list } = learnFixture();
+  const other = learnFixture({ provider: "agy:claude-gpt", perInterval: 5 });
+  const mixed = learn(history, [...list, ...other.runs]);
+  assert.deepEqual(mixed, learn(history, list));
+  assert.equal(learn(history, other.runs).source, "default");
+  const gptWindow = learnFixture({ windowId: "claude_gpt_5h", riseEach: 2 });
+  assert.deepEqual(learn(gptWindow.history, gptWindow.runs), { pct: TURN_ESTIMATE_PCT, source: "default", starts: 0, rise: 0, hours: 0 });
+});
+
+test("Admission with a learned 0.4% turn is available where the fixed 5% refuses", () => {
+  const cfg = { ...agyCfg, quota: { ...agyCfg.quota, providers: { ...agyCfg.quota.providers, "agy:gemini": { enabled: true, pausePercent: 98 } } } };
+  const { history, runs: past } = learnFixture();
+  const running = [1, 2, 3, 4].map((n) => makeRun(`r${n}`, "agy:gemini"));
+  const usage = agyUsage({ gemini5h: 73 });
+  const learned = usageProviderStatus(cfg, usage, NOW, { runs: [...past, ...running], history })("agy:gemini", { admission: true });
+  assert.equal(learned.available, true);
+  const fixed = usageProviderStatus(cfg, usage, NOW, { runs: [...past, ...running] })("agy:gemini", { admission: true });
+  assert.equal(fixed.available, false);
+  assert.match(fixed.detail, /5%\/turn, default/);
+  const tight = { ...cfg, quota: { ...cfg.quota, providers: { ...cfg.quota.providers, "agy:gemini": { enabled: true, pausePercent: 75 } } } };
+  const refused = usageProviderStatus(tight, usage, NOW, { runs: [...past, ...running], history: () => history })("agy:gemini", { admission: true });
+  assert.equal(refused.available, false);
+  assert.match(refused.detail, /estimate 2\.4% \(0\.6%\/turn, learned: 24 starts \+9\.6% in 1h\) \+ next 0\.6% = 76% >= 75%/);
 });
 
 test("Failed requests have a persistent per-pool retry interval", async (t) => {
