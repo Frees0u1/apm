@@ -17,17 +17,18 @@
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { engineState } from "./state/index.mjs";
-import { isMaintainer, isSignalItem, marker, STATES } from "../protocol.mjs";
+import { isSignalItem, marker, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
-import { allDecisions, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, reopenDecision, requestDecision } from "./decisions.mjs";
+import { allDecisions, authorizedMaintainer, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { requestWork } from "./work.mjs";
 import { enqueueJobs } from "./queue.mjs";
 import { approvalOf, editMerge, issueNumberOf, mergerOf } from "./merge.mjs";
 import { postEvent, readBinding, setWait } from "./implementers.mjs";
 import { subscriptionText } from "./subscription.mjs";
-import { readRun, updateRun } from "./runs.mjs";
+import { isTerminal, readRun, updateRun } from "./runs.mjs";
+import { applyProposedGrant, isGrantCard } from "./decision-grants.mjs";
 import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
 import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
 import { applyVerifierLoopAnswer, isVerifierLoopCard } from "./verifier-loop.mjs";
@@ -46,12 +47,7 @@ const ENGINE_BLOCKED = /<!--\s*apm:engine-blocked\s*-->/;
 const MANUAL_BLOCKED = /<!--\s*apm:blocked\s*-->/;
 const isAsk = (d) => d.kind === "ask";
 
-// Whether a maintainer gave the answer: not an agent, and a login among the maintainers (else, with none configured, not the supervisor).
-export const authorizedMaintainer = (engine, answer) => {
-  if (!answer || answer.fromAgent === true) return false;
-  const maintainers = engine.config?.maintainers ?? [];
-  return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^(?:supervisor|overseer)(?::|$)/i.test(answer.by));
-};
+export { authorizedMaintainer };
 
 // Whether a worker's option means "close or drop this issue". Such an option has no effect of its own (only the built-in
 // `close` option runs `work close`), so openAsk() leaves it off the card. A wait option (`subscribe`), a negated or
@@ -103,7 +99,7 @@ export function openAsk(engine, run, res, now = engine.now()) {
   const removed = new Set((res.options ?? []).filter((o) => !workerOptions.includes(o)).map((o) => o.id));
   const options = workerOptions.length
     ? [
-      ...workerOptions.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}) })),
+      ...workerOptions.map((o) => ({ id: o.id, label: o.label, effect: o.does, ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}), ...(o.subscribe ? { subscribe: { signal: o.subscribe.signal, target: o.subscribe.target ?? null } } : {}), ...(o.allows && res.role !== "verifier" ? { allows: { pattern: o.allows.pattern, run: o.allows.run } } : {}) })),
       replyOption,
       ...(onIssue && !workerOptions.some((o) => o.id === BLOCK) ? [blockOption] : []),
       ...(closeOption ? [closeOption] : []),
@@ -171,7 +167,13 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     return items.some((i) => isSignalItem(i, opts) && Date.parse(i.at) > since);
   };
   const onPr = (d) => String(d.target).startsWith("pr-");
-  const closed = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !snap.issues.some((i) => i.number === d.ref?.issue), "the issue closed", now);
+  // A grant proposal lives while its run does: a plain reply or a closed issue says nothing about it.
+  const runOver = dismissDecisions(engineState(engine), (d) => {
+    if (!isGrantCard(d)) return false;
+    const run = readRun(engineState(engine), d.context.grant.run);
+    return !run || isTerminal(run);
+  }, "the run ended", now);
+  const closed = dismissDecisions(engineState(engine), (d) => isAsk(d) && !isGrantCard(d) && !onPr(d) && !snap.issues.some((i) => i.number === d.ref?.issue), "the issue closed", now);
   // A card on a PR lives while the PR is open at the head it asked about. A plain comment does not answer it:
   // nothing else would run the verifier again or retry the merge.
   const prGone = dismissDecisions(engineState(engine), (d) => {
@@ -179,8 +181,8 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     const pr = snap.prs.find((p) => p.number === d.ref?.pr);
     return !pr || Boolean(d.context?.head && pr.headRefOid && pr.headRefOid !== d.context.head);
   }, "the PR closed or its head moved", now);
-  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && !isHandbackCard(d) && replied(d), "the maintainer replied on GitHub", now);
-  return [...closed, ...prGone, ...spoke, ...dismissHandbackCards(engine, snap, now)];
+  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && !isHandbackCard(d) && !isGrantCard(d) && replied(d), "the maintainer replied on GitHub", now);
+  return [...runOver, ...closed, ...prGone, ...spoke, ...dismissHandbackCards(engine, snap, now)];
 }
 
 const wording = (d, o) => {
@@ -253,6 +255,12 @@ export async function askStep(engine, snap) {
     const onPr = String(d.target).startsWith("pr-");
     const where = onPr ? pr : issue;
     try {
+      if (isGrantCard(d)) {
+        // The supervisor's proposal of a command for one run: no GitHub comment and no worker wakes; the answer binds the grant.
+        applyProposedGrant(engine, d, now);
+        markApplied(engineState(engine), d.id, o.id, now);
+        continue;
+      }
       const gh = await mergerOf(engine);
       if (ctx.stage) {
         await applyStageAnswer(engine, snap, gh, d, o, now);

@@ -211,7 +211,14 @@ export function formatDenials(denials, options = undefined) {
   return sanitizeDenialText(rendered, "`unrecognized command (redacted)` (redacted)", options);
 }
 
-const NON_GRANTABLE_SHAPES = new Set([
+// The `missing:` lines of a follow-up report or run: one line for each item. `what` and `reason` come from an agent, so
+// each goes through the same privacy check as a denial (a path of a home folder or a token gives the placeholder).
+export function formatMissing(items, options = undefined) {
+  const clean = (x) => sanitizeDenialText(String(x ?? ""), "(redacted)", options);
+  return (Array.isArray(items) ? items : []).map((m) => `  missing: ${clean(m?.what)} (${clean(m?.source)}, ${clean(m?.provider)}): ${clean(m?.reason)}`);
+}
+
+const NON_GRANTABLE_SHAPES =new Set([
   "Read", "Edit", "Fetch", "sub_agent", "question", "other", "mcp", "shell redirect",
   "node", "node -e", "python", "python -c", "python3", "python3 -c", "ruby", "perl",
   "sh", "bash", "zsh", "sh -c", "bash -c", "zsh -c",

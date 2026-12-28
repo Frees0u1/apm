@@ -95,6 +95,7 @@ export function requestDecision(st, req, now = Date.now()) {
       ...(o.pros?.length ? { pros: o.pros } : {}), ...(o.cons?.length ? { cons: o.cons } : {}),
       ...(o.maintainerOnly ? { maintainerOnly: true } : {}), ...(o.subscribable ? { subscribable: true } : {}),
       ...(o.needsNote ? { needsNote: true } : {}), ...(o.subscribe ? { subscribe: o.subscribe } : {}),
+      ...(o.allows ? { allows: { pattern: o.allows.pattern, run: o.allows.run } } : {}),
     };
   });
   if (new Set(options.map((o) => o.id.toLowerCase())).size !== options.length) throw new Error("option ids must differ");
@@ -149,7 +150,9 @@ export function describeDecision(d) {
     `quota now: ${f.quota ?? "unknown"}`,
   ].join("; ")}.`;
   const failure = f.failure ? ` What failed: ${failureText(f.failure)}.` : "";
-  const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}`).join(" | ");
+  // An option that allows a command names it in full, so the answer from the CLI or the supervisor's brief never allows a command unseen.
+  const allows = (o) => (o.allows ? `; allows \`${o.allows.pattern}\` for ${o.allows.run === "resume" ? "the run this answer starts" : `run ${o.allows.run}`}, until it ends or 24 hours pass` : "");
+  const options = d.options.map((o) => `${o.id} (${o.label}${o.maintainerOnly && !d.maintainerOnly ? ", maintainer only" : ""}): ${o.effect}${allows(o)}`).join(" | ");
   const rec = d.recommendation ? ` The supervisor recommends ${d.recommendation.option}: ${d.recommendation.why}.` : "";
   const who = d.maintainerOnly ? " Maintainer only; the supervisor may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the supervisor may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
@@ -297,6 +300,43 @@ export function markStep(st, id, step, now = Date.now()) {
     state.decisions.put({ ...d, answer: { ...d.answer, steps } });
     state.events.append({ kind: "decision.step", id, step }, now);
     return steps;
+  });
+}
+
+// Whether a maintainer gave the answer: not an agent, and a login among the maintainers (else, with none configured, not the supervisor).
+export const authorizedMaintainer = (engine, answer) => {
+  if (!answer || answer.fromAgent === true) return false;
+  const maintainers = engine.config?.maintainers ?? [];
+  return maintainers.length ? isMaintainer(answer.by, maintainers) : Boolean(answer.by && !/^(?:supervisor|overseer)(?::|$)/i.test(answer.by));
+};
+
+// A decision grant (workflow/spec/permissions.md, "Decision grants"): the answered option's `allows` pattern, bound to
+// one run. `run` is the run the answer starts (a planner's or implementer's card) or, on a supervisor's proposal (context.grant),
+// the run it names. Binding happens once, under the decisions lock: the decision keeps `grant: { run, pattern, at, until }`,
+// so a replayed start, a later retry or a restart can never bind a second run. The grant ends 24 hours after the answer;
+// the broker also ends it with the run (engine/permissions.mjs). Returns the grant, or null when nothing binds:
+// not answered, answered by a non-maintainer (`authorized`), no `allows` on the chosen option, another run, already bound,
+// or past `until`.
+export const GRANT_TTL_MS = 24 * 3600_000;
+// A supervisor's proposal names its run; a worker's card matches the role and the issue of the run it started.
+const grantTarget = (d, run) => {
+  const ctx = d.context ?? {};
+  if (ctx.grant) return ctx.grant.run === run.run;
+  return ["planner", "implementer"].includes(ctx.role) && ctx.role === run.role && Boolean(run.ref?.issue) && (ctx.issue ?? d.ref?.issue) === run.ref.issue;
+};
+export function bindGrant(st, id, run, { authorized, now = Date.now() } = {}) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = state.decisions.get(id);
+    const answer = d?.answer;
+    if (!d || d.kind !== "ask" || !["answered", "applied"].includes(d.status) || !answer || d.grant) return null;
+    const allows = d.options.find((o) => o.id === answer.option)?.allows;
+    const until = Date.parse(answer.at) + GRANT_TTL_MS;
+    if (!allows || !Number.isFinite(until) || !authorized?.(answer) || !grantTarget(d, run) || now >= until) return null;
+    const grant = { run: run.run, pattern: allows.pattern, at: new Date(now).toISOString(), until };
+    state.decisions.put({ ...d, grant });
+    state.events.append({ kind: "decision.grant", id, run: run.run, pattern: allows.pattern, until: new Date(until).toISOString() }, now);
+    return { decision: id, pattern: grant.pattern, until };
   });
 }
 
