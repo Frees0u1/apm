@@ -77,7 +77,7 @@ const REMOVED_KEYS = ["maxImplementers"];
 // Keys the schema no longer has and that need no migration: reading one is a warning that names what replaced it, so
 // a machine file that still holds it keeps working. Writing it is refused (notAKey).
 export const RETIRED_KEYS = {
-  "engine.hostLoad.testRunner": "engine.hostLoad.testRunner: removed; it has no effect. The repository key testContainer selects the container runner of apm-flow test. Delete engine.hostLoad.testRunner from the machine settings and profiles.",
+  "engine.hostLoad.testRunner": "engine.hostLoad.testRunner: removed; it has no effect. The repository key testContainer selects the container runner of apm-flow test. Remove the key: apm-flow settings unset engine.hostLoad.testRunner, or apm-flow profile unset <profile> engine.hostLoad.testRunner.",
 };
 
 // A key the schema renamed: reading a config that still has it is a warning and its value goes to the new key
@@ -136,6 +136,8 @@ export function applyRenamedKeys(raw) {
   return { raw: out, warnings, found };
 }
 // The refusal for a key that is not in the schema: a removed key names its migration.
+// Whether a write may name the key: a key of the schema, or the removal of a retired key (the warning asks for it).
+export const writableKey = (key, removal) => Boolean(nodeAt(key)) || (removal && Object.hasOwn(RETIRED_KEYS, Array.isArray(key) ? key.join(".") : String(key)));
 export const notAKey = (key, hint = "") => {
   const k = Array.isArray(key) ? key.join(".") : String(key);
   return STALE_KEYS[k] ?? RETIRED_KEYS[k] ?? `${key}: not a config key${hint}`;

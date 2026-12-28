@@ -413,3 +413,17 @@ test("store: an unknown event id is refused and the profile stays as it was", ()
   assert.throws(() => store.editProfile("fast", 'notifications.events["pr.readyx"].channel', "off", { by: "alice" }), /pr\.ready/);
   assert.equal(fs.readFileSync(store.profileFile("fast"), "utf8"), before);
 });
+
+test("store: a local profile removes a retired key with unset or a null change, drops the empty mappings, and refuses a value (#2378)", () => {
+  const { store } = setup();
+  store.writeProfileText("old", "engine:\n  hostLoad:\n    testRunner: container\nquota:\n  enabled: true # mine\n", { by: "alice" });
+  assert.throws(() => store.editProfile("old", "engine.hostLoad.testRunner", "host", { by: "alice" }), /engine\.hostLoad\.testRunner: removed/);
+  store.editProfile("old", "engine.hostLoad.testRunner", undefined, { by: "alice" });
+  const text = fs.readFileSync(store.profileFile("old"), "utf8");
+  assert.doesNotMatch(text, /engine|testRunner/);
+  assert.match(text, /enabled: true # mine/);
+  store.writeProfileText("many", "engine:\n  hostLoad:\n    testRunner: container\n", { by: "alice" });
+  assert.throws(() => store.editProfileMany("many", { "engine.hostLoad.testRunner": "host" }, { by: "alice" }), /removed/);
+  store.editProfileMany("many", { "engine.hostLoad.testRunner": null, "quota.enabled": true }, { by: "alice" });
+  assert.doesNotMatch(fs.readFileSync(store.profileFile("many"), "utf8"), /testRunner|engine/);
+});
