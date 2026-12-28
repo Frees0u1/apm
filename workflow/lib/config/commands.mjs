@@ -13,7 +13,7 @@ import { applyReady, formatReady, planReady } from "./migrate-ready.mjs";
 import { applyCapacity, capacityIsEmpty, formatCapacity, planCapacity } from "./migrate-capacity.mjs";
 import { applyLanguage, formatLanguage, languageIsEmpty, planLanguage } from "./migrate-language.mjs";
 import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
-import { badge, checkAll, explain, getIn, resolveConfig, setIn } from "./resolve.mjs";
+import { badge, checkAll, explainHome, getIn, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
 import { ConfigStore, parseUntil } from "./store.mjs";
@@ -21,6 +21,7 @@ import { isActive, legacyEntries } from "./permission-entries.mjs";
 import { effectiveRules, ruleLayers } from "../rule-list.mjs";
 import { POLICY_ROLES } from "../policy.mjs";
 
+export { selectedByText };
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const usage = (text) => Object.assign(new Error(text), { usage: true });
 
@@ -52,9 +53,11 @@ const until = (opts, now) => (opts.untilLabel ? { labelled: opts.untilLabel } : 
 export function configSources(store, { json = false, primary } = {}) {
   const r = resolveConfig(store, { primary });
   const rows = Object.entries(Object.fromEntries(r.sources)).filter(([, c]) => !c.at(-1).replaced);
-  if (json) return { json: { profile: r.profile, revision: r.revision, config: r.config, sources: Object.fromEntries(rows.map(([k, c]) => [k, { ...c.at(-1), value: undefined }])), warnings: r.warnings, errors: r.errors } };
+  const selection = store.selection();
+  if (json) return { json: { profile: r.profile, selection, revision: r.revision, config: r.config, sources: Object.fromEntries(rows.map(([k, c]) => [k, { ...c.at(-1), value: undefined }])), warnings: r.warnings, errors: r.errors } };
   const width = Math.min(48, Math.max(...rows.map(([k]) => k.length)));
-  const lines = [`# profile: ${r.profile ? r.profile.name : "none (apm-flow migrate, or apm-flow profile new <name> and profile use <name>)"}; revision ${r.revision}`];
+  const none = selection.layout === "legacy" ? "none (apm-flow migrate, or apm-flow profile new <name> and profile use <name>)" : "none (set profiles.default or profiles.repos.<owner/repo> in settings.yml)";
+  const lines = [`# profile: ${r.profile ? `${r.profile.name}, selected by ${selectedByText(selection)}` : none}; layout ${selection.layout}; revision ${r.revision}`];
   for (const [k, c] of rows) lines.push(`${k.padEnd(width)}  ${show(getIn(r.config, k)).slice(0, 80).padEnd(40)}  ${badge(c.at(-1))}`);
   // Grants sit above the kit's and the repository's rules in the broker (Tier 1): listed so they are reviewed like config.
   for (const g of store.grants()) lines.push(`${`grant:${g.id}`.padEnd(width)}  ${`${g.role}: ${g.pattern}`.slice(0, 40).padEnd(40)}  grant (${g.by}${g.until ? `, until ${g.until}` : ""})`);
@@ -76,10 +79,13 @@ export function configExplain(store, key, { json = false, primary } = {}) {
   if (!key) throw usage("config explain <key>");
   if (!nodeAt(key)) throw new Error(`${key}: not a config key`);
   const r = resolveConfig(store, { primary });
-  const e = explain(r, key);
+  const e = explainHome(store, r, key);
   if (json) return { json: e };
-  const line = (s, win) => `  ${win ? "*" : " "} ${(s.layer + (s.profile ? `:${s.profile}` : "")).padEnd(22)} ${s.replaced ? `(replaced by ${s.replaced})` : show(s.value)}${s.file ? `  ${s.file}` : ""}${s.layer === "runtime" ? `  ${s.id} by ${s.by}${s.until ? ` until ${s.until}` : ""}${s.reason ? `: ${s.reason}` : ""}` : ""}`;
+  const line = (s, win) => `  ${win ? "*" : " "} ${(s.layer === "runtime" ? s.layer : badge(s)).padEnd(22)} ${s.replaced ? `(replaced by ${s.replaced})` : show(s.value)}${s.file ? `  ${s.file}` : ""}${s.layer === "runtime" ? `  ${s.id} by ${s.by}${s.until ? ` until ${s.until}` : ""}${s.reason ? `: ${s.reason}` : ""}` : ""}`;
+  const selection = store.selection();
   const lines = [`${e.key} = ${show(e.value)}`];
+  if (e.home) lines.push(...homeLines(e, selection));
+  else for (const [k, h] of Object.entries(e.homes ?? {})) lines.push(` ${k}`, ...homeLines(h, selection, "   "));
   if (e.chain) e.chain.forEach((s, i) => lines.push(line(s, i === e.chain.length - 1)));
   else if (e.leaves && Object.keys(e.leaves).length)
     for (const [k, chain] of Object.entries(e.leaves)) {
@@ -87,8 +93,21 @@ export function configExplain(store, key, { json = false, primary } = {}) {
       chain.forEach((s, i) => lines.push(line(s, i === chain.length - 1)));
     }
   else lines.push("  (no layer sets it; schema default none)");
-  lines.push("(* wins; layers: kit -> repo -> host -> profile -> runtime)");
+  lines.push(selection.layout === "legacy" ? "(* wins; layers: kit -> repo -> host -> profile -> runtime)" : "(* wins; layers: kit -> repo -> settings -> settings:<owner/repo> -> profile:<name> -> override)");
   return { out: lines.join("\n") };
+}
+
+// The `home:`, `source:` and `override:` lines of one key (P5).
+function homeLines({ home, source, override }, selection, pad = "  ") {
+  const where = [];
+  if (home.layer === "repo") where.push(`${home.file}`);
+  else if (home.layer === "settings") where.push(`settings.yml (${home.file})${home.section ? `, section ${home.section}` : ""}${home.read === false ? ", not read in the old layout" : ""}`);
+  else where.push(home.file ? `profile ${home.profile} (${home.file}), selected by ${selectedByText(selection)}` : "a machine profile, and none is selected");
+  where.push(home.set ? `set to ${show(home.value)}` : "not set: kit default");
+  const lines = [`${pad}home:     ${where.join(", ")}`];
+  if (source) lines.push(`${pad}source:   ${source.layer}${source.file ? ` (${source.file})` : ""}, not the home of this key`);
+  lines.push(`${pad}override: ${override ? `${override.id} = ${show(override.value)}${override.until ? ` until ${override.until}` : ""}, by ${override.by}${override.reason ? `: "${override.reason}"` : ""}` : "none"}`);
+  return lines;
 }
 
 // load: the caller's full config load; a failure of it is one more error.

@@ -5,7 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
-import { configFiles, EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { configFiles, configStore, EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { REPO_CONFIG_PATH } from "../../shared/repo-config.mjs";
 import { isPrimaryCheckout } from "./config/resolve.mjs";
 import { buildCommit, stampStatus } from "./devversion.mjs";
 import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir, LEVEL, appDir, missingPermissions, requiredPermissions } from "./identity.mjs";
@@ -365,6 +366,10 @@ function toolChecks(p, { offline }) {
   return results;
 }
 
+// The warnings of an old location in use (section P7: W1 and W2 the old repository file, W3 the old profiles folder,
+// W4 preferences.json, W6 the retired templates folder). W5, W7 and W8 name a key and stay in config.warn.
+const OLD_LOCATION = new RegExp(`${EXAMPLE_PATH.replaceAll(".", "\\.")}: (old location|ignored, because)|: old location of (the profiles|report\\.language)|repository profile templates are retired`);
+
 // { config, results }: config is null when it cannot be loaded, and results then holds the failing config check.
 export function configChecks(cwd) {
   const results = [];
@@ -378,18 +383,23 @@ export function configChecks(cwd) {
     const fromTree = src && path.isAbsolute(src);
     // The file that was read: the working-tree path, or the path inside the label `origin/<branch>@<sha>:<path>`.
     const srcPath = src && (fromTree ? path.relative(config.root, src) : src.slice(src.indexOf(":") + 1));
-    add(check("config", true, `${[src && `${srcPath} (${fromTree ? "working tree" : src})`, `profile ${config.v2.profile.name}`].filter(Boolean).join(" + ")} valid`));
+    const selection = configStore(config.root).selection();
+    const by = selection.layout === "legacy" ? "the active file" : `settings.yml ${selection.selectedBy}`;
+    add(check("config", true, `${[src && `${srcPath} (${fromTree ? "working tree" : src})`, config.files.settings && `settings.yml (${config.files.settings})`, `profile ${config.v2.profile.name} (${config.files.profile}, selected by ${by})`].filter(Boolean).join(" + ")} valid`));
     // The base was recorded but could not be read: doctor judged the tree, say so.
     for (const w of config.v2.warnings.filter((x) => /recorded commit/.test(x))) add(check("config.base", false, w, "apm-flow fetches the default branch again on the next planner, reviewer or verifier start", "warn"));
+    // Each old location in use (W1 to W4, W6) shows once, in config.layout, and never fails doctor.
+    const layout = config.v2.warnings.filter((x) => OLD_LOCATION.test(x));
+    if (layout.length) add(check("config.layout", false, layout.join("; "), "run apm-flow migrate (a dry run first, then --apply)", "warn"));
     // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
-    const other = config.v2.warnings.filter((x) => !/recorded commit/.test(x));
+    const other = config.v2.warnings.filter((x) => !/recorded commit/.test(x) && !OLD_LOCATION.test(x));
     if (other.length) add(check("config.warn", false, other.join("; "), other.some((x) => /apm-flow migrate/.test(x)) ? "run apm-flow migrate" : "edit the config to remove the warning", "warn"));
     if (isPrimaryCheckout(config.root) === false && !fromTree) {
       try {
         loadConfig(config.root);
       } catch (e) {
         const treeFile = configFiles(config.root).example;
-        add(check("config.tree", false, `this checkout's ${treeFile ? path.relative(config.root, treeFile) : EXAMPLE_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
+        add(check("config.tree", false, `this checkout's ${treeFile ? path.relative(config.root, treeFile) : REPO_CONFIG_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
       }
     }
   } catch (e) {

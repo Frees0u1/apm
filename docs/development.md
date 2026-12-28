@@ -121,6 +121,8 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Delivery | 投递 | A GitHub webhook delivery in Live updates |
+   | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
@@ -157,6 +159,13 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+
+   In Tasks, check `tasks.column.*` in the column, card and picker.
+   In `tasks.blocked.title` and `tasks.blockedPreview.a11y`, describe the block. A repository can use a label such as `OnHold`.
+   Use 变更状态 for `tasks.card.move` and `tasks.move.title`.
+   Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
+   Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
+   Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
 
 Reviewed batches:
 
