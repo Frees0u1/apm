@@ -474,16 +474,20 @@ const reauthEvents = (dir) => readEvents(dir).filter((e) => e.kind === "supervis
 
 test("autopilot rights: a closed bound agent keeps its binding and is briefed, an archived one is continued once", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
+  engine.config.report = { ...engine.config.report, timeZone: "Pacific/Chatham" };
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   const auto = await briefSupervisor(engine);
   assert.equal(auto.created, true);
+  const zone = "Resolved: `report.timeZone` = `Pacific/Chatham`.";
+  assert.ok(mem.agents.get(auto.agentId).spec.prompt.includes(zone));
   // closed means "not running": the same agent is woken by the next brief, the rights stay.
   mem.agents.get(auto.agentId).status = "closed";
   ask("stall:b");
   const woken = await briefSupervisor(engine);
   assert.equal(woken.agentId, auto.agentId);
   assert.equal(woken.created, false);
+  assert.ok(mem.sent.at(-1).text.includes(zone));
   assert.equal(readMode(dir).authorizedAgentId, auto.agentId);
   assert.equal(reauthEvents(dir).length, 0);
   // archived is gone: one successor takes the rights, also across later ticks with nothing to brief.

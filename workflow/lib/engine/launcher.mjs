@@ -188,7 +188,6 @@ function taskLines(job, config) {
       const clock = new Intl.DateTimeFormat("en-GB", {
         timeZone: zone, dateStyle: "short", timeStyle: "short", hourCycle: "h23",
       });
-
       const offset = new Intl.DateTimeFormat("en", { timeZone: zone, timeZoneName: "longOffset" })
         .formatToParts(now).find((part) => part.type === "timeZoneName").value.slice(3) || "+00:00";
       const timeRule = `Maintainer time zone (\`report.timeZone\`): ${zone} (UTC${offset}). Local time: ${clock.format(now)}. Use this zone for every day and time in the report. Include the end time for each partial day in the metric label.`;
