@@ -19,14 +19,14 @@ import { enqueueJobs, fill } from "../workflow/lib/engine/queue.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
-const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");
+const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm", "config.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {}, capacity: { implementer: 2 } } };
 const ok = () => ({ available: true, detail: "ok" });
 const ctxOf = (extra = {}) => ({ config, active: {}, activeRuns: [], providerStatus: ok, deferred: new Map(), held: [], issue: { labels: [], body: "" }, pr: null, openIssues: new Set(), ...extra });
 
 test("Manual label: defined in kit template, repo example and config-schema, synced by planSync", () => {
-  for (const [name, raw] of [["template", template], [".github/apm.example.yml", repoExample]]) {
+  for (const [name, raw] of [["template", template], [".github/apm/config.yml", repoExample]]) {
     const { config: c, errors } = parseConfig(raw.replace("[octocat]", "[alice]"));
     assert.deepEqual(errors, [], name);
     const manual = c.labels.find((l) => l.name === MANUAL_LABEL);

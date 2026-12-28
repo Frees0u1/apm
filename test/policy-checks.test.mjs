@@ -37,7 +37,7 @@ test("checks: a value that is not a map of non-empty commands is an error and co
 });
 
 test("checks: this repository's example config keeps commands.deploy and lists no empty check", () => {
-  const example = yaml(".github/apm.example.yml");
+  const example = yaml(".github/apm/config.yml");
   assert.equal(example.commands.deploy, "");
   assert.deepEqual(coherence(example), []);
   assert.ok(Object.values(example.checks).every((c) => typeof c === "string" && c.trim()));
@@ -59,7 +59,7 @@ test("checks: configured checks are the implementer's test rules on every provid
 
 test("checks: the main branch's allow and deny lists hold for this repository's config, except for the npm scripts it does not define", () => {
   const golden = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", "policy-golden-main.json"), "utf8"));
-  const example = yaml(".github/apm.example.yml");
+  const example = yaml(".github/apm/config.yml");
   assert.ok(Object.keys(example.checks).length > 0, "the repository lists its checks");
   const config = { commands: { test: example.commands.test, setup: example.commands.setup }, checks: example.checks };
   const v = { ...vars, worktree: "wt", repo: "repo", state: "state", skills: "skills", gitdir: "gd", gitcommon: "gc", test: config.commands.test, setup: config.commands.setup };

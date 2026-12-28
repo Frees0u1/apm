@@ -25,7 +25,7 @@ import { backlogCandidates, backlogTypeExclusions, isEpic } from "../workflow/li
 import { planned } from "./plan-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
-const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");
+const repoExample = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm", "config.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const config = { ...base, dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {}, capacity: { implementer: 2, planner: 2 } } };
 const issue = (number, labels = ["Ready"], extra = {}) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), created_at: "2025-12-01T00:00:00Z", updated_at: "2025-12-01T00:00:00Z", items: [], complete: true, user: { login: "alice", type: "User" }, type: { name: "Task" }, ...extra });
@@ -38,7 +38,7 @@ function engineFor(t, issues) {
 }
 
 test("AC-1: Epic is in the mode group of the template, the repo example and the schema; isEpic reads the label", () => {
-  for (const [name, raw] of [["template", template], [".github/apm.example.yml", repoExample]]) {
+  for (const [name, raw] of [["template", template], [".github/apm/config.yml", repoExample]]) {
     const { config: c, errors } = parseConfig(raw.replace("[octocat]", "[alice]"));
     assert.deepEqual(errors, [], name);
     assert.deepEqual(c.labels.find((l) => l.name === EPIC_LABEL), EPIC_LABEL_DEF, name);
@@ -102,7 +102,7 @@ const parkedTree = (epicLabels = ["Backlog", "Epic", "Epic:Parked"]) => [
 ];
 
 test("AC-1: Epic:Parked is a custom label in both catalogs; only an open epic with both labels parks items and split children", () => {
-  for (const [name, raw] of [["template", template], [".github/apm.example.yml", repoExample]]) {
+  for (const [name, raw] of [["template", template], [".github/apm/config.yml", repoExample]]) {
     const { config: c, errors } = parseConfig(raw.replace("[octocat]", "[alice]"));
     assert.deepEqual(errors, [], name);
     assert.equal(c.labels.find((l) => l.name === PARKED_LABEL)?.group, "custom", name);
