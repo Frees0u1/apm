@@ -17,6 +17,10 @@ export function parseArgs(argv, FLAGS = {}) {
   const values = new Map();
   const positional = [];
   let end = argv.indexOf("--");
+  // A literal ignored key can equal the separator. Keep the next separator intact.
+  while (end > 0 && cmd === "follow-up" && sub === "missing" && argv[end - 1] === "--ignore") {
+    end = argv.indexOf("--", end + 1);
+  }
   if (end < 0) end = argv.length;
   for (let i = 0; i < end; i++) {
     const a = argv[i];

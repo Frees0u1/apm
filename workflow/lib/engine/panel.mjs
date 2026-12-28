@@ -261,6 +261,15 @@ export function supervisorStale({ lock, supMode, quiet, now = Date.now() }) {
   return { pending: queue.length, oldestAt: new Date(oldest).toISOString(), lastDeliveredAt: Number.isFinite(delivered) ? new Date(delivered).toISOString() : null };
 }
 
+function decisionContext(d) {
+  const context = { role: d.context?.role ?? null };
+  for (const key of ["shape", "pattern", "count", "rule"]) {
+    if (d.context?.[key] !== undefined) context[key] = d.context[key];
+  }
+  if (d.kind === "follow-up-missing" && d.context?.followUp) context.followUp = d.context.followUp;
+  return context;
+}
+
 // The panel's read model. config: the effective config; dir: the state directory; store: the ConfigStore.
 export function panelState({ config, dir, state = filesState(dir), store = null, now = Date.now() }) {
   const health = readHealth(dir);
@@ -308,13 +317,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     id: d.id, kind: d.kind, title: decisionTitle(d), ...(d.titleMsg ? { titleMsg: d.titleMsg } : {}), question: refusedNote(d), ...(d.questionMsg ? { questionMsg: d.questionMsg } : {}), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
-    context: {
-      role: d.context?.role ?? null,
-      ...(d.context?.shape !== undefined ? { shape: d.context.shape } : {}),
-      ...(d.context?.pattern !== undefined ? { pattern: d.context.pattern } : {}),
-      ...(d.context?.count !== undefined ? { count: d.context.count } : {}),
-      ...(d.context?.rule !== undefined ? { rule: d.context.rule } : {}),
-    },
+    context: decisionContext(d),
   }));
 
   const bindings = listBindings(state);
@@ -590,13 +593,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       at: d.at,
       agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
       maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
-      context: {
-        role: d.context?.role ?? null,
-        ...(d.context?.shape !== undefined ? { shape: d.context.shape } : {}),
-        ...(d.context?.pattern !== undefined ? { pattern: d.context.pattern } : {}),
-        ...(d.context?.count !== undefined ? { count: d.context.count } : {}),
-        ...(d.context?.rule !== undefined ? { rule: d.context.rule } : {}),
-      },
+      context: decisionContext(d),
     }));
   });
   c.bindings = once(() => listBindings(st));
