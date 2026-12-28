@@ -36,7 +36,8 @@ function statsFixture() {
   });
   const roles = [row("supervisor", 6, 20), row("implementer", 14, 89.9), row("verifier", 9, 31.5)];
   return {
-    status: "ok", checkout: "/work/widgets", computedAt: new Date().toISOString(), since: "2026-12-04T00:00:00Z",
+    status: "ok", checkout: "/work/widgets", computedAt: new Date(Date.now() - (scenario === "pr-agents-stale" ? 3 * 60_000 : 0)).toISOString(), since: "2026-12-04T00:00:00Z",
+    ...(scenario === "pr-agents-stale" ? { stale: true } : {}),
     totals: row("total", 29, 141.4), byRole: roles,
     byIssue: { rows: [{ ...row("#203", 5, 27.1), issue: 203, title: "Board: show merge queue rows" }], total: 1 }, unpriced: false,
     delivery: (() => {
@@ -85,6 +86,7 @@ function statsFixture() {
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // queue-paused (the merge queue is paused with a long reason: its In flight rows say so), providers-none (no provider tile: the empty line),
 // supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers),
+// pr-agents-stale (the PR summary's Agents section shows a saved read with the old-data mark; use with --views reviews --open),
 // feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry),
 // homes-machine and homes-legacy (the APM configuration page in the new and the old layout; use with --views apm-config).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";

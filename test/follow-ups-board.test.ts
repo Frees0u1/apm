@@ -68,7 +68,7 @@ test("Missing permissions keep exact keys and return only the unresolved items",
   }
 });
 const AT = "2026-12-27T10:00:00.000Z";
-const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, needsYou: [], items: [], metrics: [], missing: [], changes: ["c"], action: "act" });
+const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, needsYou: [], items: [], metrics: [], missing: [], details: null, changes: ["c"], action: "act" });
 const row = (over: Partial<FollowUpRow> = {}): FollowUpRow => ({
   id: "fu-1", title: "Does #12 land?", subject: 12, schedule: { time: "09:00", days: ["daily"] }, scheduleOn: true, nextReportAt: "2026-12-28T09:00:00.000Z",
   lastSkip: null, seenAt: null, reports: [rep("needs-attention", "2026-12-27T09:00:00.000Z")], ...over,
