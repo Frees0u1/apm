@@ -121,13 +121,17 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Verify | 验证 | The verifier station and the first-pass tile in Stats |
+   | Review | 评审 | The reviewer station and the findings tile in Stats |
+   | Checkout | 检出目录 | The repository copy on the host |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
 
-   A hold that ends is a status change. Describe it as 挂起已解除.
+   Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
+   The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
 
-   The `engine.*` keys of `client/i18n/zh-CN/apm.ts` follow these rules. The APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status use them. Do not use slang such as 不接新活 or the word 排空 in these keys.
+   A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
@@ -138,6 +142,13 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+
+Reviewed batches:
+
+- **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
+  - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
+  - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
+- **Engine controls.** The `engine.*` keys of `client/i18n/zh-CN/apm.ts`: the APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status. Use 停用, 收尾 and 停止领取 as in the glossary. Do not use slang such as 不接新活 or the word 排空. `engine.pause.intro.noNew` is the only key that names workflow labels (`Ready`, `Backlog`), and `labelNames` checks it.
 
 #### Catalogs and lookup
 
