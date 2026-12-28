@@ -70,9 +70,10 @@ function checkGitHub({ ok, stop }, { repoRoot, repoSlug }, firstLine) {
 }
 
 // 4. Config and repository files. Returns whether the shared example was missing before this run.
-function writeConfig({ ok, stop }, { EXAMPLE_PATH, CONFIG_PATH, loadConfig, setPersonal }, { root, providers, dryRun, parseTarget, self }) {
-  const freshExample = !fs.existsSync(path.join(root, EXAMPLE_PATH));
-  if (dryRun) ok("config", freshExample ? `would run apm-flow init: writes ${EXAMPLE_PATH}, ${CONFIG_PATH}, issue forms and a PR template` : `${EXAMPLE_PATH} exists; would run apm-flow init for anything missing`);
+function writeConfig({ ok, stop }, { loadConfig, setSelectedProfile }, { root, providers, dryRun, parseTarget, self, repoConfig }) {
+  const have = repoConfig.pickRepoConfig((rel) => fs.existsSync(path.join(root, rel))).path;
+  const freshExample = !have;
+  if (dryRun) ok("config", freshExample ? `would run apm-flow init: writes ${repoConfig.REPO_CONFIG_PATH} (shared), settings.yml and the machine profile default in your config home (each only when missing), issue forms and a PR template` : `${have} exists; would run apm-flow init for anything missing (settings.yml and the machine profile default, each only when missing)`);
   else {
     const r = self(["init"]);
     if (r.status !== 0) stop("apm-flow init failed", r.stderr || r.stdout);
@@ -82,10 +83,11 @@ function writeConfig({ ok, stop }, { EXAMPLE_PATH, CONFIG_PATH, loadConfig, setP
   if (freshExample && dryRun) return freshExample;
   const config = loadConfig(root);
   if (providers.includes(parseTarget(config.dispatch.provider).provider)) return freshExample;
-  if (dryRun) ok("agent CLI for unattended work", `would set dispatch.provider: ${providers[0]} in your local profile (now ${config.dispatch.provider}, not installed)`);
+  // The profile this repository runs: the selected machine profile in the new layout, the active local profile in the old.
+  if (dryRun) ok("agent CLI for unattended work", `would set dispatch.provider: ${providers[0]} in your selected profile (now ${config.dispatch.provider}, not installed)`);
   else {
-    setPersonal(root, { "dispatch.provider": providers[0] });
-    ok("agent CLI for unattended work", `set dispatch.provider: ${providers[0]} in your local profile (${config.dispatch.provider} is not installed)`);
+    const { file } = setSelectedProfile(root, { "dispatch.provider": providers[0] });
+    ok("agent CLI for unattended work", `set dispatch.provider: ${providers[0]} in ${path.basename(file)} of your selected profile (${config.dispatch.provider} is not installed)`);
   }
   return freshExample;
 }
@@ -124,7 +126,7 @@ function whatIsLeft(config, { root, providers, deps, freshExample, keptLabels, w
   if (deps.left) left.push(deps.left);
   if (freshExample || (fs.existsSync(memory) && fs.readFileSync(memory, "utf8") === memoryTemplate))
     left.push(`In a new agent session, in this folder, say: "Run the apm-setup skill." It confirms this repository's settings with you (maintainers, test and setup commands) and fills the verifier memory from your AGENTS.md.`);
-  if (changed) left.push(`Commit the new and changed files (${changed.split("\n").map((l) => l.slice(3)).join(", ")}) on a branch and open a pull request; the apm-setup skill does this for you. Never commit ${CONFIG_PATH}: it is yours and git-ignored.`);
+  if (changed) left.push(`Commit the new and changed files (${changed.split("\n").map((l) => l.slice(3)).join(", ")}) on a branch and open a pull request; the apm-setup skill does this for you. Your settings.yml and machine profile are outside the checkout: do not commit them. Never commit ${CONFIG_PATH}: it is git-ignored.`);
   if (keptLabels.length)
     left.push(`Optional: ${keptLabels.length} unlisted GitHub label(s) were kept (${keptLabels.join(", ")}). Remove unused ones with: apm-flow labels sync --prune (or rerun apm-flow setup --prune-labels).`);
   if (config.identity !== "app") left.push("Strongly recommended: give your agents their own GitHub identity (a GitHub App), so their work is told apart from yours. Run apm-flow identity guide and do its Next line, again after each step (about five minutes).");
@@ -136,14 +138,14 @@ function whatIsLeft(config, { root, providers, deps, freshExample, keptLabels, w
 // first thing that needs a person, with the exact command, and ends with what is left (judgment for the apm-setup
 // skill, the bot identity). Each step runs the same apm-flow command a person would.
 export async function setup(cli) {
-  const [k, doctor, { discoverableProviders, parseTarget }, { TEMPLATE: memoryTemplate }, { firstLine }] = await Promise.all([cli.kit(), lib("doctor"), lib("providers"), lib("memory"), need("../../../shared/helpers.mjs")]);
+  const [k, doctor, { discoverableProviders, parseTarget }, { TEMPLATE: memoryTemplate }, { firstLine }, repoConfig] = await Promise.all([cli.kit(), lib("doctor"), lib("providers"), lib("memory"), need("../../../shared/helpers.mjs"), need("../../../shared/repo-config.mjs")]);
   const r = reporter(cli.print, cli.exit);
   const self = selfOf(cli);
   const dryRun = cli.flag("--dry-run");
   const pruneLabels = cli.flag("--prune-labels");
   const providers = checkTools(r, doctor, { discoverableProviders, wanted: cli.option("--provider", null) });
   const root = checkGitHub(r, k, firstLine);
-  const freshExample = writeConfig(r, k, { root, providers, dryRun, parseTarget, self });
+  const freshExample = writeConfig(r, k, { root, providers, dryRun, parseTarget, self, repoConfig });
   const deps = doctor.setupDependencies(root, { dryRun, run: (c) => spawnSync(c, { shell: true, cwd: root, encoding: "utf8" }) });
   if (deps.failed) r.stop(deps.failed.title, deps.failed.todo); else if (deps.print) r.ok("dependencies", deps.print);
   const keptLabels = !dryRun || !freshExample ? syncLabels(r, { dryRun, pruneLabels, self }) : [];
@@ -170,22 +172,24 @@ function walk(dir, rel = "") {
   return fs.readdirSync(path.join(dir, rel), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(dir, path.join(rel, e.name)) : [path.join(rel, e.name)]));
 }
 
-// Stack proposals are opt-in: each of --propose, --checks and --ci does only its own job.
-function initProposals(cli, { root, example, force, EXAMPLE_PATH }, { formatProposal, proposeBaseline, atomicWrite, YAML }) {
+// Stack proposals are opt-in: each of --propose, --checks and --ci does only its own job. --checks writes into the
+// repository file that the checkout has (p.repoConfig: the new path first, then the old path).
+function initProposals(cli, { root, force }, { formatProposal, proposeBaseline, atomicWrite, YAML }) {
   const p = proposeBaseline(root);
   if (cli.flag("--propose")) return cli.print(cli.flag("--json") ? JSON.stringify(p, null, 2) : formatProposal(p));
   // --checks and --ci write only stack proposals: a repository with a UI and no stack has nothing for them.
   if (!p.stacks.length) return cli.print(formatProposal({ ...p, verification: [] }));
   if (cli.flag("--checks")) {
-    if (!fs.existsSync(example)) cli.fail(`${EXAMPLE_PATH} is missing. Run apm-flow init first.`);
+    const example = path.join(root, p.repoConfig);
+    if (!fs.existsSync(example)) cli.fail(`${p.repoConfig} is missing. Run apm-flow init first.`);
     const doc = YAML.parseDocument(fs.readFileSync(example, "utf8"));
     const have = doc.toJS()?.checks;
-    if (have && typeof have === "object" && Object.keys(have).length) cli.print(`${EXAMPLE_PATH} already has checks, kept: ${Object.keys(have).join(", ")}`);
+    if (have && typeof have === "object" && Object.keys(have).length) cli.print(`${p.repoConfig} already has checks, kept: ${Object.keys(have).join(", ")}`);
     else if (!Object.keys(p.checks).length) cli.print("No checks to propose.");
     else {
       doc.set("checks", doc.createNode(p.checks));
       atomicWrite(example, doc.toString());
-      cli.print(`wrote checks to ${EXAMPLE_PATH}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
+      cli.print(`wrote checks to ${p.repoConfig}: ${Object.keys(p.checks).join(", ")} (commit it by PR)`);
     }
   }
   if (cli.flag("--ci")) {
@@ -215,13 +219,18 @@ function testCommandHint(baseline, example, YAML) {
   return `commands.test is empty in the example: set it to the repository's full test command (the found stack runs ${tests.map((t) => `\`${t}\``).join(" or ")}). apm-flow init writes no test command.`;
 }
 
-// The shared example from the kit's template. Returns whether the repository still commits a pre-split .github/apm.yml.
-function writeExample(cli, k, { root, example, force, atomicWrite }) {
+// The repository config from the kit's template, in the file the checkout has (new path first, then the old path), or
+// at the new path when it has none: never a second file (that is warning W2). Returns whether the repository still
+// commits a pre-split .github/apm.yml, and the repository-relative path of the config.
+function writeRepoConfig(cli, k, { root, force, atomicWrite, repoConfig }) {
   const { EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, isTracked } = k;
+  const have = repoConfig.pickRepoConfig((rel) => fs.existsSync(path.join(root, rel))).path;
+  const rel = have ?? repoConfig.REPO_CONFIG_PATH;
+  const example = path.join(root, rel);
   // Before the split a repository committed .github/apm.yml itself; it keeps working until it is moved.
-  const legacy = !fs.existsSync(example) && isTracked(root, CONFIG_PATH);
+  const legacy = !have && isTracked(root, CONFIG_PATH);
   if (legacy) cli.print(`${CONFIG_PATH} is committed. Share it as the example with \`git mv ${CONFIG_PATH} ${EXAMPLE_PATH}\` in a PR, then run init again for your own file.`);
-  else if (fs.existsSync(example) && !force) cli.print(`${EXAMPLE_PATH} exists, kept (use --force to replace)`);
+  else if (have && !force) cli.print(`${rel} exists, kept (use --force to replace)`);
   else {
     let maintainer = cli.option("--maintainer");
     if (!maintainer) {
@@ -233,12 +242,48 @@ function writeExample(cli, k, { root, example, force, atomicWrite }) {
     }
     const tpl = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
     atomicWrite(example, tpl.replace("maintainers: [octocat]", `maintainers: [${maintainer}]`));
-    cli.print(`wrote ${EXAMPLE_PATH} (shared: commit it)`);
+    cli.print(`wrote ${rel} (shared: commit it)`);
   }
-  return legacy;
+  return { legacy, rel };
 }
 
-// Your own run policy: a local profile outside the checkout, never replaced, not even with --force. A v1
+// The machine side in the new layout (workflow/spec/config.md, P7 and P8): settings.yml, the machine profile default and
+// the selection of it. Each file is written only when it is missing, and the selection only when the repository has none.
+// Nothing is replaced, not even with --force. Returns false in the old layout (an `active` file, or local profiles of
+// the repository): a writer never moves a repository to the other layout.
+function writeMachineFiles(cli, k, { root, atomicWrite, settings, paths, prefs }) {
+  const { KIT_ROOT, actor } = k;
+  const store = k.configStore(root);
+  // A v1 .github/apm.yml is imported by apm-flow migrate first: the old path names it.
+  if (store.layout() === "legacy" || store.localProfiles().length || fs.existsSync(path.join(root, k.CONFIG_PATH))) return false;
+  const env = k.env;
+  const file = paths.settingsPath(env);
+  // The board language stays: a first new-layout repository must not lose the language that preferences.json holds.
+  const created = settings.withSettingsLock(env, () => {
+    if (fs.existsSync(file)) return false;
+    atomicWrite(file, fs.readFileSync(path.join(KIT_ROOT, "templates", "settings.yml"), "utf8"));
+    const { language } = prefs.readPreferencesFile(env);
+    if (language) settings.editSettings({ "report.language": language }, { env, locked: true });
+    return true;
+  });
+  cli.print(created ? `wrote ${file} (machine settings: every key is commented; yours, outside the checkout)` : `${file} exists, kept`);
+  const profile = store.machineProfileFile("default");
+  if (fs.existsSync(profile)) cli.print(`${profile} exists, kept`);
+  else {
+    store.writeMachineProfile("default", fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), "utf8"), { by: actor(), event: "profile.new" });
+    cli.print(`wrote machine profile default (${profile}; yours, outside the checkout)`);
+  }
+  const { name } = store.selection();
+  if (name) cli.print(`profile ${name} is selected for ${store.slug}, kept`);
+  else {
+    settings.selectMachineProfile(env, undefined, "default");
+    store.event("profile.use", { profile: "default", by: actor() });
+    cli.print(`selected profile default (profiles.default in ${file})`);
+  }
+  return true;
+}
+
+// Your own run policy in the old layout: a local profile outside the checkout, never replaced, not even with --force. A v1
 // .github/apm.yml is imported by apm-flow migrate instead.
 function writeProfile(cli, { CONFIG_PATH, KIT_ROOT, configStore, actor }, root) {
   if (fs.existsSync(path.join(root, CONFIG_PATH))) return cli.print(`${CONFIG_PATH} found: import it into your local profile with apm-flow migrate (dry run first, then --apply)`);
@@ -282,13 +327,16 @@ function writeMemory(cli, { loadConfig, isTracked, ensureIgnored }, { root, memo
 }
 
 export async function init(cli) {
-  const [k, { TEMPLATE: memoryTemplate }, { formatProposal, proposeBaseline }, { atomicWrite }, { default: YAML }] = await Promise.all([cli.kit(), lib("memory"), lib("stack"), lib("atomic-write"), need("yaml")]);
+  const [k, { TEMPLATE: memoryTemplate }, { formatProposal, proposeBaseline }, { atomicWrite }, { default: YAML }, repoConfig, settings, paths, prefs] = await Promise.all([
+    cli.kit(), lib("memory"), lib("stack"), lib("atomic-write"), need("yaml"),
+    need("../../../shared/repo-config.mjs"), lib("config/settings"), lib("config/paths"), need("../../../server/preferences.mjs"),
+  ]);
   const root = k.repoRoot();
   const force = cli.flag("--force");
-  const example = path.join(root, k.EXAMPLE_PATH);
-  if (cli.flag("--propose") || cli.flag("--checks") || cli.flag("--ci")) return initProposals(cli, { root, example, force, EXAMPLE_PATH: k.EXAMPLE_PATH }, { formatProposal, proposeBaseline, atomicWrite, YAML });
-  const legacy = writeExample(cli, k, { root, example, force, atomicWrite });
-  if (!legacy && !k.activeProfile(root)) writeProfile(cli, k, root);
+  if (cli.flag("--propose") || cli.flag("--checks") || cli.flag("--ci")) return initProposals(cli, { root, force }, { formatProposal, proposeBaseline, atomicWrite, YAML });
+  const { legacy, rel } = writeRepoConfig(cli, k, { root, force, atomicWrite, repoConfig });
+  const example = path.join(root, rel);
+  if (!legacy && !writeMachineFiles(cli, k, { root, atomicWrite, settings, paths, prefs }) && !k.activeProfile(root)) writeProfile(cli, k, root);
   writeTemplates(cli, k.KIT_ROOT, { root, force });
   const baseline = proposeBaseline(root);
   const detected = baseline.stacks;

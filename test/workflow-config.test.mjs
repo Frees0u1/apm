@@ -28,9 +28,10 @@ test("config: every problem is listed, including protocol states and unquoted co
 });
 
 test("config: an unknown dispatch provider needs a command", () => {
-  const base = template.replace("provider: claude", "provider: future-agent");
+  // The template holds no dispatch.provider and no providers: this test adds them itself.
+  const base = template.replace("dispatch:\n", "dispatch:\n  provider: future-agent\n");
   assert.match(parseConfig(base).errors.join(), /providers.future-agent.command/);
-  assert.deepEqual(parseConfig(base.replace("providers: {}", 'providers: {future-agent: {command: [fa, run, "{prompt}"]}}')).errors, []);
+  assert.deepEqual(parseConfig(`${base}providers: {future-agent: {command: [fa, run, "{prompt}"]}}\n`).errors, []);
 });
 
 const catalog = [
@@ -196,7 +197,7 @@ test("config: selfReview.enabled toggles ponytail-review and doctor enforces it"
 });
 
 test("config: provider tiers, models and roles", () => {
-  const withProviders = (yaml) => parseConfig(template.replace("providers: {}", `providers: ${yaml}`)).errors.join();
+  const withProviders = (yaml) => parseConfig(`${template}providers: ${yaml}\n`).errors.join();
   assert.equal(withProviders("{claude: {tiers: {light: haiku, deep: opus}, models: {S: light, default: deep}, roles: {verifier: light, reviewer: deep}}}"), "");
   assert.match(withProviders("{claude: {tiers: {light: ''}}}"), /providers.claude.tiers/);
   assert.match(withProviders("{claude: {tiers: [haiku]}}"), /providers.claude.tiers/);

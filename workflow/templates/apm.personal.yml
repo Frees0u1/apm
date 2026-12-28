@@ -1,46 +1,27 @@
-# Your local profile: your run policy for this repository on this machine, layered over .github/apm.example.yml
-# (shared, committed). It lives outside the checkout (apm-flow profile ls). Put here only what you choose differently;
-# mappings merge key by key, a list or a value here replaces the example's. `apm-flow config` prints the result,
-# `apm-flow config check` checks it. Repository facts (maintainers, labels, ...) are refused here.
+# Your machine profile: your run policy on this machine, in <config home>/profiles/<name>.yml, outside the checkout.
+# settings.yml selects it for each repository (apm-flow profile use <name>). Put here only what you choose; a key that
+# you leave out keeps its kit default. `apm-flow config` prints the result, `apm-flow config check` checks it.
+# Repository facts (maintainers, labels, ...) belong in .github/apm/config.yml. Machine settings (report language,
+# identity, quota, notify, schedule, provider tiers and commands) belong in settings.yml, not here.
 #
-# report:
-#   language: zh-CN                 # the supervisor's reports to you
 # dispatch:
 #   provider: claude
 #   providers: [agy:gemini, agy:claude-gpt, claude]   # name an Antigravity pool, never the bare agy
 #   roles: { planner: [claude, agy:claude-gpt], implementer: [agy:gemini, claude], reviewer: [claude] }
-#   permissionMode: auto
 #   # Capacity 5 for each role raised host load and merge conflicts in our runs; the host guard (engine.host) and the
 #   # admission rule of #1930 also limit load. Kit defaults: 5/2/3/4/1.
 #   capacity: { implementer: 3, planner: 2, verifier: 3, reviewer: 4, setup: 1 }
 #   backlog: { quotaPercent: 70 }
-# quota:
-#   enabled: true
-#   pausePercent: 90
-#   weeklyAskPercent: 98
-#   providers: { claude: { pausePercent: 98 }, "agy:gemini": { pausePercent: 90 } }
 # balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }
-# providers:
+# review:
+#   providers: [claude, agy:gemini]
+#   maxReviewers: 2
+# providers:   # the tiers named below are in settings.yml (providers.<name>.tiers)
 #   claude:
-#     tiers: { light: haiku, standard: sonnet, deep: opus }
 #     models: { S: standard, M: [standard, deep], L: deep, default: M }
 #     roles: { verifier: standard, reviewer: standard, planner: deep, setup: light }
 #     efforts: { light: low, standard: medium, deep: high, M: medium, default: medium }
-#   agy:
-#     pools:
-#       gemini:
-#         tiers: { light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high }
-#         models: { S: [gemini-4-neon-medium, gemini-4-carbon-high], M: [gemini-4-neon-medium, gemini-4-neon-high], L: [gemini-4-neon-xhigh, gemini-4-neon-high], default: M }
-#         roles: { verifier: [gemini-4-neon-medium], reviewer: [gemini-4-neon-medium], planner: [gemini-4-neon-high], setup: [gemini-4-carbon-low] }
-#       claude-gpt:
-#         tiers: { light: claude-sonnet-5-5-low, standard: claude-sonnet-5-5-high, deep: claude-opus-5-5-high }
-#         models: { S: [claude-sonnet-5-5-medium, claude-sonnet-5-5-low], M: [claude-sonnet-5-5-medium, claude-sonnet-5-5-high], L: [claude-opus-5-5-high], default: M }
-#         roles: { verifier: [claude-sonnet-5-5-high], reviewer: [claude-sonnet-5-5-high], planner: [claude-opus-5-5-high], setup: [claude-sonnet-5-5-low] }
-# notify: [notify-send, "{title}", "{message}"]
-# schedule:
-#   jobs: [report]
-# identity: app
-# appSlug: my-apm-bot
+#   # The Antigravity pools (agy:gemini, agy:claude-gpt) name their models in settings.yml (providers.agy.pools).
 #
 # Optional starting point for one Claude subscription. Merge these keys into your
 # existing sections. If you use this example, check dispatch.roles for overrides
@@ -52,17 +33,14 @@
 # review:
 #   providers: [claude]
 #   maxReviewers: 1
-# quota:
-#   enabled: true
-#   pausePercent: 90
-#   startWorkPercent: 100   # no early stop; the quota hand-off and the engine-wide pause handle a wall (#1208, #1826, #1849, #1851)
 # providers:
 #   claude:
 #     models: {S: standard, M: standard, default: M}
 #     efforts: {S: low, M: medium}
 #     roles: {reviewer: standard, verifier: standard}
 #
-# Choose the supervisor's model with the supervisor.provider, supervisor.model and supervisor.effort keys, or in its launcher or Paseo session.
+# Choose the supervisor's model with the supervisor.provider, supervisor.model and supervisor.effort keys in settings.yml,
+# or in its launcher or Paseo session.
 #
 # Create per-repository worker permissions with `apm-flow permissions init agy` (or claude or codex).
 # The permission profile lives outside the checkout and is shared by linked worktrees.

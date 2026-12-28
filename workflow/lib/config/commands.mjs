@@ -373,7 +373,9 @@ export function profileNew(store, name, { from, force = false, by } = {}) {
     return { out: `wrote ${file}` };
   }
   const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new", keep });
-  return { out: `wrote ${file}${store.selection().name ? "" : `\nactivate it with apm-flow profile use ${name}`}` };
+  // The kit templates no longer carry the keys whose home is settings.yml: a copy in the old layout runs without them.
+  const moved = from?.startsWith("repo:") ? "\nnote: the template holds no quota and no providers.<name>.tiers: they have their home in settings.yml. Set them with apm-flow settings set <key> <value>; in the old layout the value goes to the active profile." : "";
+  return { out: `wrote ${file}${store.selection().name ? "" : `\nactivate it with apm-flow profile use ${name}`}${moved}` };
 }
 
 function editNamed(store, name, changes, by) {

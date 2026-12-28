@@ -67,26 +67,27 @@ test("config: the repository config with the active local profile; a worktree sh
   assert.ok(old.v2.warnings.some((w) => /^profile default: dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer; .*apm-flow migrate/.test(w)));
 });
 
-test("init: writes the shared example and creates and activates your local profile; never replaces it", () => {
+test("init: writes the shared config and the machine files of the new layout; never replaces them", () => {
   const root = repo();
   const r = cli(root, "init", "--maintainer", "alice");
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /wrote \.github\/apm\.example\.yml \(shared: commit it\)/);
-  assert.match(r.stdout, /wrote local profile default \(.*\) and made it active/);
+  assert.match(r.stdout, /wrote \.github\/apm\/config\.yml \(shared: commit it\)/);
+  assert.match(r.stdout, /wrote machine profile default \(.*\)/);
   assert.ok(!fs.existsSync(path.join(root, CONFIG_PATH)), "no .github/apm.yml");
-  assert.match(fs.readFileSync(path.join(root, EXAMPLE_PATH), "utf8"), /^maintainers: \[alice\]/m);
+  assert.ok(!fs.existsSync(path.join(root, EXAMPLE_PATH)), "no second repository file");
+  assert.match(fs.readFileSync(path.join(root, ".github", "apm", "config.yml"), "utf8"), /^maintainers: \[alice\]/m);
   assert.match(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), /^\/\.github\/apm\/verifier-memory\.md$/m);
   assert.match(fs.readFileSync(path.join(root, ".gitignore"), "utf8"), /^\/\.apm\/$/m, "the worker outbox is never committed");
 
-  assert.equal(cli(root, "profile", "set", "default", "report.language", "zh-CN").status, 0);
+  assert.equal(cli(root, "settings", "set", "report.language", "zh-CN").status, 0);
   const again = cli(root, "init", "--maintainer", "bob", "--force");
   assert.equal(again.status, 0, again.stderr);
-  assert.doesNotMatch(again.stdout, /local profile default/, "--force keeps your profile");
-  assert.match(fs.readFileSync(path.join(root, EXAMPLE_PATH), "utf8"), /^maintainers: \[bob\]/m);
+  assert.doesNotMatch(again.stdout, /wrote machine profile default|wrote .*settings\.yml/, "--force keeps your machine files");
+  assert.match(fs.readFileSync(path.join(root, ".github", "apm", "config.yml"), "utf8"), /^maintainers: \[bob\]/m);
 
   const shown = cli(root, "config");
   assert.equal(shown.status, 0, shown.stderr);
-  assert.match(shown.stdout, /^# example: {2}\.github\/apm\.example\.yml\n# profile: {2}default \(.*default\.yml\), selected by the active file, revision \w+\n/);
+  assert.match(shown.stdout, /^# example: {2}\.github\/apm\/config\.yml\n/);
   assert.match(shown.stdout, /language: zh-CN/);
   assert.equal(JSON.parse(cli(root, "config", "--json").stdout).config.report.language, "zh-CN");
 });
@@ -94,9 +95,13 @@ test("init: writes the shared example and creates and activates your local profi
 test("init: with a v1 .github/apm.yml it points to apm-flow migrate instead of creating a profile", () => {
   const root = repo();
   write(root, CONFIG_PATH, "report: {language: zh-CN}\n");
-  const r = cli(root, "init", "--maintainer", "alice");
+  // A config home of its own: a selection that an earlier test made would already give this repository a profile.
+  const env = { ...process.env, APM_CONFIG_HOME: fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-cfg-home-"))) };
+  const fresh = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: root, encoding: "utf8", env });
+  const r = fresh("init", "--maintainer", "alice");
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /\.github\/apm\.yml found: import it into your local profile with apm-flow migrate/);
   assert.match(r.stdout, /Next: apm-flow migrate/);
-  assert.match(cli(root, "migrate").stdout, /would write local profile default from \.github\/apm\.yml/);
+  assert.ok(!fs.existsSync(path.join(env.APM_CONFIG_HOME, "settings.yml")), "no machine file before the import");
+  assert.match(fresh("migrate").stdout, /would write local profile default from \.github\/apm\.yml/);
 });

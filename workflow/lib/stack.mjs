@@ -5,6 +5,7 @@
 // the root does not have gets path-scoped checks ({command, paths: ["<dir>/**"]}) that run from the root.
 import fs from "node:fs";
 import path from "node:path";
+import { pickRepoConfig, REPO_CONFIG_PATH } from "../../shared/repo-config.mjs";
 
 export const CI_PATH = ".github/workflows/apm-checks.yml";
 
@@ -166,8 +167,8 @@ function mergeChecks(parts) {
   return out;
 }
 
-export function ciTemplate(stacks, checks) {
-  const lines = ["# Runs the same commands as `checks` in .github/apm.example.yml. Proposed by `apm-flow init --ci`; edit freely.", "name: apm-checks", "on:", "  pull_request:", "  push:", "    branches: [main]", "jobs:", "  checks:", "    runs-on: ubuntu-latest", "    steps:", "      - uses: actions/checkout@v4"];
+export function ciTemplate(stacks, checks, repoConfig = REPO_CONFIG_PATH) {
+  const lines = [`# Runs the same commands as \`checks\` in ${repoConfig}. Proposed by \`apm-flow init --ci\`; edit freely.`, "name: apm-checks", "on:", "  pull_request:", "  push:", "    branches: [main]", "jobs:", "  checks:", "    runs-on: ubuntu-latest", "    steps:", "      - uses: actions/checkout@v4"];
   const seen = new Set();
   for (const { stack, dir } of stacks)
     for (const step of STACKS[stack].setup(dir)) {
@@ -259,13 +260,15 @@ export function proposeBaseline(root) {
   const checks = mergeChecks(stacks.map(({ stack, dir }) => ({ stack, dir, checks: STACKS[stack].checks(root, dir) })));
   const seen = new Set();
   const presets = stacks.filter(({ stack }) => !seen.has(stack) && seen.add(stack)).flatMap(({ stack }) => STACKS[stack].presets.map((p) => ({ stack, ...p })));
-  return { stacks, checks, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks) : "" }, presets, verification: proposeVerification(root, stacks), permissions: proposePermissions(root, stacks) };
+  // The repository file the checkout has (new path, then old path), or the new path when it has none yet.
+  const repoConfig = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel))).path ?? REPO_CONFIG_PATH;
+  return { stacks, checks, repoConfig, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks, repoConfig) : "" }, presets, verification: proposeVerification(root, stacks), permissions: proposePermissions(root, stacks) };
 }
 
 export const NO_STACK = "No stack detected (no go.mod, pom.xml, build.gradle, package.json, Cargo.toml or pyproject.toml): nothing to propose.";
 
-function formatVerification(entries) {
-  const out = ["Proposed verification entry (printed only; add it to .github/apm.example.yml by PR when you choose it):"];
+function formatVerification(entries, repoConfig = REPO_CONFIG_PATH) {
+  const out = [`Proposed verification entry (printed only; add it to ${repoConfig} by PR when you choose it):`];
   for (const v of entries) {
     out.push(`  name: ${v.name}`, `  paths: ${v.paths.join(", ")}`, `  command: ${v.command}`, `  artifact: ${v.artifact}`);
     out.push(`  The repository must add the capture script or command that \`${v.command}\` names. The command and the artifact text are placeholders.`);
@@ -274,8 +277,9 @@ function formatVerification(entries) {
 }
 
 export function formatProposal(p) {
-  if (!p.stacks.length) return p.verification.length ? formatVerification(p.verification).join("\n") : NO_STACK;
-  const out = [`Detected: ${p.stacks.map((s) => `${s.stack} (${s.marker})`).join(", ")}`, "", "Proposed checks (apm-flow init --checks writes them to .github/apm.example.yml):"];
+  const repoConfig = p.repoConfig ?? REPO_CONFIG_PATH;
+  if (!p.stacks.length) return p.verification.length ? formatVerification(p.verification, repoConfig).join("\n") : NO_STACK;
+  const out = [`Detected: ${p.stacks.map((s) => `${s.stack} (${s.marker})`).join(", ")}`, "", `Proposed checks (apm-flow init --checks writes them to ${repoConfig}):`];
   const names = Object.keys(p.checks);
   if (!names.length) out.push("  none (no package.json defines a typecheck, lint or test script)");
   for (const name of names) {
@@ -287,7 +291,7 @@ export function formatProposal(p) {
     out.push("", "Recommended lint presets (never written by init; enable them yourself):");
     for (const x of p.presets) out.push(`  ${x.stack}: ${x.name}: ${x.text}`);
   }
-  if (p.verification.length) out.push("", ...formatVerification(p.verification));
+  if (p.verification.length) out.push("", ...formatVerification(p.verification, repoConfig));
   if (p.permissions?.length) {
     out.push("", "Proposed permission entries (print only):");
     for (const { stack, role, decision, match, reason } of p.permissions) {
@@ -297,7 +301,7 @@ export function formatProposal(p) {
       out.push("  uv run can sync the environment. To prevent this, add --no-sync after uv run in the rule and the command.");
     }
     out.push('  To add one entry: apm-flow permissions entry add --scope repo --role <role> --match "<match>" --decision <decision>',
-      "  Or add the rule to .github/apm.example.yml by PR.");
+      `  Or add the rule to ${repoConfig} by PR.`);
   }
   return out.join("\n");
 }

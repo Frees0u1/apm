@@ -106,7 +106,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Labels and issues follow .github/apm.example.yml
+      - name: Labels and issues follow the repository config
         continue-on-error: true
         run: node bin/apm-flow.mjs labels check
         env:
