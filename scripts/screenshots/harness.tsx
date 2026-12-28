@@ -31,7 +31,8 @@ const handlers = new Map<string, Set<(e: unknown) => void>>();
 // Like the server, the call takes a round trip (the card shows "Moving…" meanwhile); the change applies when it settles and the event follows the answer.
 const ROUND_TRIP_MS = 600;
 const invoke = async (method: string, input?: unknown) => {
-  if (method === "apm.preferences.get") return { language: lang };
+  // A fixed host zone and a stored zone, so the Settings capture does not depend on the machine.
+  if (method === "apm.preferences.get") return { language: lang, timeZone: "Asia/Tokyo", hostTimeZone: "Europe/Berlin", timeZoneSource: "settings" };
   if (method === "apm.preferences.set") return { ok: true };
   if (!ACTS.has(method)) return await fixtureFor(method, input);
   await new Promise((r) => setTimeout(r, ROUND_TRIP_MS));

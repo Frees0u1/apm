@@ -16,6 +16,7 @@ export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
 export * from "./settings-save-rpc.ts";
+export * from "./preferences-rpc.ts";
 export * from "./permission-panel.ts";
 export * from "./follow-up-reports-rpc.ts";
 export * from "./engine-chips.ts";
@@ -819,11 +820,6 @@ export const aboutView = defineRpc({ name: "apm.about", input: z.object({ fresh:
 // A new random signing secret for the webhook (64 lowercase hex characters), made on the server from node:crypto.
 // Nothing is stored: the settings panel puts it in the Secret field and it applies on Save.
 export const webhookNewSecret = defineRpc({ name: "apm.webhook.new-secret", input: z.object({}), output: z.object({ secret: z.string() }) });
-
-// The board language: report.language in settings.yml of the config home (preferences.json is the fallback), which also
-// sets report.language for every repository on the host. `language` is null when neither file has a valid tag.
-export const preferencesGet = defineRpc({ name: "apm.preferences.get", input: z.object({}), output: z.object({ language: z.string().nullable() }) });
-export const preferencesSet = defineRpc({ name: "apm.preferences.set", input: z.object({ language: z.string() }), output: z.object({ ok: z.literal(true) }) });
 
 // The GitHub events the listener acts on (server/webhook.ts) and the setup command subscribes to.
 export const WEBHOOK_EVENTS: readonly string[] = WATCHED_EVENT_LIST;

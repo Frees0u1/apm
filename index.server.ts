@@ -13,7 +13,7 @@ import {
 } from "./shared/contracts";
 import { followUpEdit, followUpGet } from "./shared/follow-up-edit-rpc";
 import { followUpMissingGet, followUpMissingAnswer } from "./shared/follow-up-missing-rpc";
-import { readPreferences, writePreferences } from "./server/preferences.mjs";
+import { readPreferences, readTimeZone, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
 import { readLegacy, readSettings, useStore } from "./server/config";
 import { epicPark } from "./shared/epic-park";
@@ -466,9 +466,9 @@ export default function contribute(server: PluginServerContext) {
   handle(boardChanges, boardChangesHandler(watchers, () => ({ version, live: webhook.status().listening, repo: null, events: [] }), feedTimers));
   handle(webhookStatus, () => webhook.status());
   handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
-  handle(preferencesGet, () => ({ language: readPreferences(process.env).language }));
-  handle(preferencesSet, ({ language }) => {
-    writePreferences(process.env, { language });
+  handle(preferencesGet, () => ({ language: readPreferences(process.env).language, ...readTimeZone(process.env) }));
+  handle(preferencesSet, ({ language, timeZone }) => {
+    writePreferences(process.env, { language, timeZone });
     return { ok: true as const };
   });
   handle(refreshRequests, async (_input, { paseo }) => {

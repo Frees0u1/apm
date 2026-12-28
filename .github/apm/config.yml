@@ -1,13 +1,10 @@
-# APM workflow configuration shared by this repository (it uses its own kit): committed. Your own choices go in
-# .github/apm.yml, git-ignored and layered over this file (apm-flow init writes it). Reference: workflow/spec/config.md.
+# APM workflow configuration shared by this repository (it uses its own kit): committed. It holds only repository
+# facts. Machine choices go in settings.yml and a machine profile, outside the checkout (apm-flow config explain shows
+# where each value comes from). Reference: workflow/spec/config.md.
 
 # Only these GitHub logins give signals (approve, reject, feedback, unblock replies).
 # The first one is requested as reviewer on agent PRs and assigned to agent issues.
 maintainers: ["@owner"]
-
-# human: agents write through the maintainer's own gh login (comments are told apart by markers and prefixes).
-# app: agents write as a GitHub App; see docs/bot-identity.md.
-identity: human
 
 # Agents start every title, body and comment with [<agent>], e.g. [claude].
 agentPrefix: true
@@ -17,10 +14,6 @@ handoverPreflight: true
 
 # Add the skill pre-check (apm-flow skills check <pr>) to that preflight (enabled by default). It needs handoverPreflight: true.
 skillPreflight: true
-
-# The supervisor writes its reports to the maintainer in this language (a BCP 47 tag such as en, zh-CN).
-report:
-  language: en
 
 # On a PR a maintainer opened (GitHub forbids self-approval), this exact comment after the newest commit approves it.
 approveCommand: /approve
@@ -132,7 +125,7 @@ verification:
 # Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
 # opinion or one aspect (motion, a platform). Recommendations, not requirements: the design agent uses those that are
 # installed for every participating provider; apm-flow doctor fails if a configured design skill is missing. The kit
-# recommends oil-ui. Each developer may choose their own in .github/apm.yml.
+# recommends oil-ui. Each developer may choose their own in a machine profile.
 designSkills:
   primary: oil-ui
   secondary: []
@@ -142,7 +135,7 @@ designSkills:
 # the skill for that text's language (en-US falls back to en). Every configured writing skill must be installed for
 # every participating provider; apm-flow doctor fails if one is missing. For English the kit recommends asd-ste100
 # (Simplified Technical English); install it as a user or repository skill for your provider, or choose your own.
-# Each developer may change or clear a language in their local profile (docSkills: {en: ""} turns English off).
+# Each developer may change or clear a language in a machine profile (docSkills: {en: ""} turns English off).
 docSkills:
   en: asd-ste100
 
@@ -153,45 +146,13 @@ docSkills:
 selfReview:
   enabled: true
 
-dispatch:
-  provider: claude
-  capacity:
-    implementer: 5
-
-# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): report, audit.
-# Workers need no schedule: the engine in the APM board ticks every repository.
-schedule:
-  jobs: []
-  intervalMinutes: 10
-
-quota:
-  enabled: false
-  pausePercent: 90
-  # startWorkPercent: 75  # Optional earlier stop for starting new implementation work.
-
 # Round two of apm-polish-pr: independent reviewers in parallel, planned by `apm-flow review plan`.
-# providers: who reviews, round-robin in this order ([] = dispatch.provider, then every provider configured below).
 # domains: [{name, paths: [globs], focus}] replaces the built-in frontend/backend/docs split.
 # criticalPaths: globs whose change needs at least one reviewer in the plan.
+# The reviewer providers and their limit (review.providers, review.maxReviewers) live in a machine profile.
 review:
-  providers: []
-  maxReviewers: 2
   criticalPaths: ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"]
 
-# Local worker permission examples (apply only for providers you choose to use):
-#   apm-flow permissions init agy --example
-#   apm-flow permissions init claude --example
-#   apm-flow permissions init codex --example
-# The resulting profiles live outside the checkout.
-#
-# permissions.readable: absolute directories (or ~/...) every role may read like its worktree (cat, grep, ls, the Read,
-# Grep and Glob tools). Never written or run from; ~/.ssh, ~/.gnupg, ~/.aws, ~/.netrc, ~/.config/gh, ~/.config/apm and
-# ~/.paseo stay denied. Lists add up across the repository config and a local profile. Example (the global npm
-# root and the skills directories of every built-in provider and of installed Claude plugins are already readable):
-# permissions:
-#   readable:
-#     - ~/src/sibling-project
-#
 # permissions.trustedDomains: host names whose https pages every role may fetch with no question, and their subdomains.
 # Lowercase host names only: no scheme, port, path or wildcard. The kit already lists official documentation and
 # package-registry sites (nodejs.org, pypi.org, ...); lists add up. A URL with a user name or password, a port other
@@ -200,35 +161,8 @@ review:
 #   trustedDomains:
 #     - docs.example.com
 #
-# permissions.loopbackPorts: TCP ports (1 to 65535) on loopback (127.0.0.1, [::1], localhost) that the implementer may
-# reach with curl (rule loopback-curl). Lists add up across the repository config and a local profile. Reserved ports
-# (6767 Paseo daemon, 8790 web board default, 8787 webhook default, and PASEO_LISTEN) are always refused. Do not list a
-# port that the board or another local control service uses. Example:
-# permissions:
-#   loopbackPorts:
-#     - 3000
-#
-# Overrides for the built-in provider adapters (agy, claude, codex, codebuddy). Placeholders: {prompt} {model} {cwd}.
-# An argument whose placeholder expands to an empty value is dropped.
-# Model tiers (suggested; copy what you want into your local profile): `apm-flow model <issue|role>` prints the
-# model an agent starts with. Built in for claude: tiers light/standard/deep = haiku/sonnet/opus, models
-# {S: standard, M: [standard, deep], L: deep, Design: deep, default: M}, efforts {M: medium, ...}, roles
-# {verifier: standard}. Size picks the implementer model list, efforts the depth; unsized work runs
-# as M (default: M names that entry), and doctor warns when models.default is deeper than M.
-providers: {}
-#  claude:
-#    tiers: {light: haiku, standard: sonnet, deep: opus}
-#    models: {S: standard, M: standard, Explore: standard, Design: deep, default: M}
-#    efforts: {M: medium}
-#    roles: {verifier: standard, reviewer: standard, planner: deep, setup: light}
-#    review: {skill: code-review, command: [claude, -p, "--model={model}", "Review {base}...{head}, files {files}, focus {focus}"]}
-#  codex: {}        # list a provider here to make it a reviewer too
-
-# Desktop notifications from the report job. Placeholders: {title} {message}.
-notify: []
-#  Pass title and message as arguments, never inside a script string: quotes in the text would break the command or run code.
-#  macOS: [osascript, -e, "on run argv", -e, "display notification (item -1 of argv) with title (item 1 of argv)", -e, "end run", "{title}", "{message}"]
-#  Linux: [notify-send, "{title}", "{message}"]
+# The other machine choices (identity, report, dispatch, schedule, quota, providers, notify, permissions.readable and
+# permissions.loopbackPorts) live in settings.yml or a machine profile: see docs/configuration.md.
 
 labels:
   - {name: Backlog, group: state, color: "cfd3d7", description: "OK to schedule; maintainer- or agent-filed"}

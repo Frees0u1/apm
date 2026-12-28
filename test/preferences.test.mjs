@@ -6,7 +6,8 @@ import path from "node:path";
 import test from "node:test";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { explain, getIn, resolveConfig } from "../workflow/lib/config/resolve.mjs";
-import { isLanguageTag, parsePreferences, readPreferences, writePreferences } from "../server/preferences.mjs";
+import { isLanguageTag, parsePreferences, readPreferences, readTimeZone, writePreferences } from "../server/preferences.mjs";
+import { hostTimeZone } from "../shared/time-zone.mjs";
 import YAML from "yaml";
 import { editSettings } from "../server/settings.mjs";
 import { preferencesPath, settingsPath } from "../server/apm-paths.mjs";
@@ -159,4 +160,70 @@ test("a write shows as report.language from the host layer, and a profile still 
   const withProfile = resolveConfig(store);
   assert.equal(getIn(withProfile.config, ["report", "language"]), "de");
   assert.equal(explain(withProfile, "report.language").chain.at(-1).layer, "profile");
+});
+
+test("readTimeZone: the host zone, a stored zone and an invalid stored zone, with the legacy language file present", () => {
+  const env = envOf();
+  const host = hostTimeZone();
+  assert.deepEqual(readTimeZone(env), { timeZone: host, hostTimeZone: host, timeZoneSource: "host-zone" });
+  fs.mkdirSync(path.dirname(settingsPath(env)), { recursive: true });
+  fs.writeFileSync(settingsPath(env), "report:\n  timeZone: Pacific/Auckland\n");
+  assert.deepEqual(readTimeZone(env), { timeZone: "Pacific/Auckland", hostTimeZone: host, timeZoneSource: "settings" });
+  fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "fr" }));
+  assert.equal(readPreferences(env).language, "fr", "the legacy file still supplies the language");
+  assert.equal(readTimeZone(env).timeZone, "Pacific/Auckland", "and the zone still comes from settings.yml");
+  fs.writeFileSync(settingsPath(env), "report:\n  timeZone: Mars/Base\n");
+  assert.deepEqual(readTimeZone(env), { timeZone: host, hostTimeZone: host, timeZoneSource: "host-zone" });
+  fs.writeFileSync(settingsPath(env), "report: [unclosed\n  - : :");
+  assert.equal(readTimeZone(env).timeZoneSource, "host-zone", "invalid YAML never throws");
+});
+
+test("independent saves in either order keep the other preference, the comments and unrelated keys", () => {
+  for (const order of [["language", "timeZone"], ["timeZone", "language"]]) {
+    const env = envOf();
+    fs.mkdirSync(path.dirname(settingsPath(env)), { recursive: true });
+    fs.writeFileSync(settingsPath(env), "# machine\nprofiles:\n  default: top3 # keep\nreport:\n  language: en\n");
+    fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "en", other: 1 }));
+    for (const key of order) writePreferences(env, key === "language" ? { language: "de" } : { timeZone: "Asia/Tokyo" });
+    const raw = YAML.parse(fs.readFileSync(settingsPath(env), "utf8"));
+    assert.deepEqual(raw.report, { language: "de", timeZone: "Asia/Tokyo" }, order.join(","));
+    assert.equal(raw.profiles.default, "top3");
+    assert.match(fs.readFileSync(settingsPath(env), "utf8"), /# machine/);
+    assert.deepEqual(JSON.parse(fs.readFileSync(preferencesPath(env), "utf8")), { language: "de", other: 1 });
+  }
+});
+
+test("a zone save leaves preferences.json alone, and a language-only call works as before", () => {
+  const env = envOf();
+  fs.mkdirSync(path.dirname(preferencesPath(env)), { recursive: true });
+  const old = JSON.stringify({ language: "fr" });
+  fs.writeFileSync(preferencesPath(env), old);
+  writePreferences(env, { timeZone: "UTC" });
+  assert.equal(fs.readFileSync(preferencesPath(env), "utf8"), old);
+  assert.equal(readTimeZone(env).timeZone, "UTC");
+  assert.equal(writePreferences(env, { language: "ja" }).language, "ja");
+});
+
+test("writePreferences refuses an empty string, an unknown name and a numeric offset before any write", () => {
+  const env = envOf();
+  fs.mkdirSync(path.dirname(settingsPath(env)), { recursive: true });
+  const before = "report:\n  language: en\n";
+  fs.writeFileSync(settingsPath(env), before);
+  for (const bad of ["", "Mars/Base", "+08:00", "-5", "UTC+8", 5, {}]) {
+    assert.throws(() => writePreferences(env, { timeZone: bad }), /not a time zone/, JSON.stringify(bad));
+  }
+  assert.throws(() => writePreferences(env, {}), /not a language tag/);
+  assert.equal(fs.readFileSync(settingsPath(env), "utf8"), before);
+  writePreferences(env, { timeZone: "UTC" });
+  assert.equal(readTimeZone(env).timeZone, "UTC");
+});
+
+test("a reset removes report.timeZone alone", () => {
+  const env = envOf();
+  fs.mkdirSync(path.dirname(settingsPath(env)), { recursive: true });
+  fs.writeFileSync(settingsPath(env), "report:\n  language: de\n  timeZone: Asia/Tokyo\nprofiles:\n  default: top3\n");
+  writePreferences(env, { timeZone: null });
+  assert.deepEqual(YAML.parse(fs.readFileSync(settingsPath(env), "utf8")), { report: { language: "de" }, profiles: { default: "top3" } });
+  assert.equal(readTimeZone(env).timeZoneSource, "host-zone");
+  writePreferences(env, { timeZone: null });
 });

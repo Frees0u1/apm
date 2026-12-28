@@ -96,6 +96,10 @@ test("each zh-CN label reference keeps the exact GitHub name in every form", () 
 });
 
 test("zh-CN For you card terms match the rest of the board", () => {
+  assert.equal(zhMessages["shell.tab.reviews"], "For you");
+  assert.equal(zhMessages["settings.apm.backForYou"], "For you");
+  assert.equal(zhMessages["settings.apm.backForYouA11y"], "返回 For you");
+  assert.equal(zhMessages["needsYou.title"], "需要你");
   assert.equal(zhMessages["needsYou.title"], zhMessages["sidebar.tile.needsYou"]);
   assert.match(String(zhMessages["needsYou.filter.label"]), new RegExp(`“${zhMessages["needsYou.title"]}”`));
   assert.equal(zhMessages["needsYou.decision.worker"], "worker");
@@ -103,6 +107,16 @@ test("zh-CN For you card terms match the rest of the board", () => {
   for (const [key, message] of Object.entries(zhMessages)) {
     const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
     for (const form of forms) assert.doesNotMatch(form, /(?<!等)待你处理/, `${key}: the view is named 需要你`);
+  }
+});
+
+test("zh-CN messages capitalize Agent outside placeholders and code", () => {
+  for (const [key, message] of Object.entries(zhMessages)) {
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) {
+      const prose = form.replace(/`[^`]*`|\{[^}]*\}/g, " ");
+      assert.doesNotMatch(prose, /\bagent\b/, key);
+    }
   }
 });
 
@@ -156,18 +170,18 @@ test("zh-CN cards, waiting, For you, notice and server text keep one term per me
   assert.equal(sharedZh.messages["kit.notify.issue.blocked.title"], zhMessages["tasks.blocked.title"]);
 });
 
-test("zh-CN decision cards use one term for hold, agent and provider", () => {
+test("zh-CN decision cards use one term for hold, Agent and provider", () => {
   for (const [key, message] of Object.entries(sharedZh.messages)) {
     if (!key.startsWith("kit.decision.")) continue;
     const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
-    for (const form of forms) assert.doesNotMatch(form.replace(/\{[^}]*\}/g, ""), /搁置|暂挂|代理|provider/, `${key}: use 挂起, agent and 提供方`);
+    for (const form of forms) assert.doesNotMatch(form.replace(/\{[^}]*\}/g, ""), /搁置|暂挂|代理|provider/, `${key}: use 挂起, Agent and 提供方`);
   }
   assert.equal(sharedZh.messages["kit.decision.option.hold.label"], "挂起");
   assert.equal(sharedZh.messages["kit.decision.verifierLoop.hold.label"], "挂起");
   // Role words stay English on the cards; the close and new-agent buttons name their action.
   assert.match(String(sharedZh.messages["kit.decision.stalled.retryReviewer.label"]), /reviewer/);
   assert.match(String(sharedZh.messages["kit.decision.option.close.label"]), /关闭/);
-  assert.match(String(sharedZh.messages["kit.decision.quotaHandoff.fresh.label"]), /agent/);
+  assert.match(String(sharedZh.messages["kit.decision.quotaHandoff.fresh.label"]), /Agent/);
 });
 
 test("label checks reject missing names, changed case and partial matches", () => {
@@ -209,7 +223,7 @@ test("one screen uses one term for a busy state, a finished wait and the thinkin
   }
   assert.equal(String(zhMessages["requests.preview.regenerating"]).replace("…", ""), zhMessages["requests.row.regenerating"]);
   for (const key of ["brief.wait.gap", "brief.wait.approval", "brief.wait.answer"]) {
-    assert.match(String(zhMessages[key]), /^等待了/u, key);
+    assert.match(String(zhMessages[key]), /^已等待/u, key);
   }
   assert.match(String(zhMessages["requests.compose.agentModelThinking"]), /思考强度 \{thinking\}/u);
   assert.equal(zhMessages["requests.compose.suggestedMark"], "· 建议");
