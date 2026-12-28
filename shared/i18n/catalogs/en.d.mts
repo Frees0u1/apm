@@ -98,6 +98,13 @@ type Messages = {
   readonly "kit.decision.merge.retry.effect": string;
   readonly "kit.decision.merge.reply.effect": string;
   readonly "kit.decision.merge.drop.effect": string;
+  readonly "kit.decision.followUpMissing.allow.effect": string;
+  readonly "kit.decision.followUpMissing.allow.label": string;
+  readonly "kit.decision.followUpMissing.edit.effect": string;
+  readonly "kit.decision.followUpMissing.edit.label": string;
+  readonly "kit.decision.followUpMissing.ignore.effect": string;
+  readonly "kit.decision.followUpMissing.ignore.label": string;
+  readonly "kit.decision.followUpMissing.question": string;
   readonly "kit.decision.ruleGap.question": string;
   readonly "kit.decision.ruleGap.once.question": string;
   readonly "kit.decision.ruleGap.allow.label": string;
