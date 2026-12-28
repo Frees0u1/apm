@@ -274,12 +274,18 @@ Use this checklist once for each repository that APM runs. The rename PR of a re
    apm-flow migrate
    ```
 
-6. **Send the other repositories to their migration issues.** Frees0u1/apm-community and Frees0u1/job-manager each have one issue that asks for steps 1 to 5 and for their own rename PR. Do not rename their repository file before their issue is done.
+6. **Send the other repositories to their migration issues.** Frees0u1/apm-community#79 and Frees0u1/job-manager#505 each ask for steps 1 to 5 and for their own rename PR. Do not rename their repository file before their issue is done.
 
-7. **Merge the rename PR of this repository last** (#2247). Merge it only when steps 1 to 5 are done on every machine of the repository. Then check the machines again:
+7. **Merge the rename PR of this repository last** (#2247). Merge it only when steps 1 to 5 are done on every machine of the repository. `--apply` leaves the rename uncommitted in the checkout where it ran. The rename PR commits it from one checkout. Before it pulls, each other checkout discards its uncommitted rename (`git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`). Without this, `git pull --ff-only` stops with an "untracked working tree files would be overwritten" error. Then check the machines again:
 
    ```sh
    apm-flow doctor
    ```
 
-**Rollback.** `migrate --apply` copies or moves each old file into `backup/<time>/` (next to a changed file, in the folder of the repository for `active` and `profiles/`, in the config home for `preferences.json`). To go back for one repository, move `active` and `profiles/` back from the backup, and put back the changed files from the same backup. The repository then reads its old files. If the rename PR was merged, revert that PR.
+**Rollback.** `migrate --apply` copies or moves each old file into a `backup/<time>/` folder. `settings.yml`, the replaced machine profiles (under `profiles/`) and `preferences.json` are in `backup/<time>/` of the config home. `permissions.yml`, `active` and `profiles/` are in `backup/<time>/` of the repository folder. To go back for one repository, do these steps:
+
+1. Move `active` and `profiles/` back from the backup, and put back the changed files from the same backups.
+2. In the checkout where `--apply` ran, restore the old repository file and remove the new one (`git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`). The rename removed the keys whose home is not `repo` from the new file.
+3. Run `apm-flow doctor`.
+
+If the rename PR was merged, revert that PR.

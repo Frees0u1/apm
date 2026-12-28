@@ -182,9 +182,17 @@ Do these steps on each machine that runs the engine. Use one command for each st
 5. Check the result. Run `apm-flow doctor`. It must not show W3, W4 or W5 for a converted repository. Run `apm-flow config explain <key>` for a key that you moved. It names the new home file.
 6. Run `apm-flow migrate` again. It prints `layout: nothing to do`.
 
-**Roll back.** The step copies or moves each old file into `backup/<time>/`. For `settings.yml`, a machine profile and `permissions.yml`, the backup is next to the file. For the `active` file and the old `profiles/` folder, it is in the folder of the repository. For `preferences.json`, it is in the config home. To roll back one repository, move its `active` file and its `profiles/` folder back from the backup, and put back the changed files from the same backup. The repository then reads its old files again. Run `apm-flow doctor` to check the result.
+**Roll back.** The step copies or moves each old file into a `backup/<time>/` folder. These are the places:
+- `settings.yml` and each replaced machine profile: `backup/<time>/` of the config home (the profiles are in `profiles/` there).
+- `permissions.yml`, the `active` file and the old `profiles/` folder: `backup/<time>/` of the repository folder.
+- `preferences.json`: `backup/<time>/` of the config home.
 
-**Order for a repository.** The rename PR (`.github/apm.example.yml` to `.github/apm/config.yml`) comes last. It removes the keys whose home is not `repo`. Merge it only when every machine and every CI job of the repository runs a kit that reads both paths, and every machine that runs the engine for it ran `--apply`. A machine that did not migrate loses the values of the removed keys. The rollout checklist is in `.github/apm/post-merge.md`.
+To roll back one repository, do these steps:
+1. Move its `active` file and its `profiles/` folder back from the backup, and put back the changed files from the same backups.
+2. In the checkout where `--apply` ran, restore the old repository file and remove the new one: `git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`. The rename removed the keys whose home is not `repo` from the new file, and a linked worktree reads the working tree.
+3. Run `apm-flow doctor` to check the result.
+
+**Order for a repository.** The rename PR (`.github/apm.example.yml` to `.github/apm/config.yml`) comes last. It removes the keys whose home is not `repo`. Merge it only when every machine and every CI job of the repository runs a kit that reads both paths, and every machine that runs the engine for it ran `--apply`. A machine that did not migrate loses the values of the removed keys. `--apply` leaves the rename uncommitted in the checkout where it ran. The rename PR commits the rename from one checkout. Before it pulls, each other checkout discards its uncommitted rename: `git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`. Without this step, `git pull --ff-only` stops with an "untracked working tree files would be overwritten" error. The rollout checklist is in `.github/apm/post-merge.md`.
 
 The spec has the full order of the steps ([section P7](../workflow/spec/config.md#p7-migration-and-compatibility)).
 
