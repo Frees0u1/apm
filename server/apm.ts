@@ -22,6 +22,7 @@ import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
 import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock } from "../shared/panel.ts";
+import { followUpActions } from "./follow-up-actions.ts";
 import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
 import { quotaWindowsOf } from "./quota-history.ts";
 
@@ -850,48 +851,11 @@ export function createApm(deps: ApmDeps) {
       const { json } = await readOnly(repo, ["permissions", "match", "--role", m.role, "--pattern", m.pattern, ...(m.decision ? ["--decision", m.decision] : []), ...(m.run ? ["--run", m.run] : []), ...(m.request ? ["--request", m.request] : []), "--json"]);
       return permissionMatchSchema.parse(json);
     },
-    // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
-    // `add` and `schedule` pass `--json` and return concise messages so raw CLI text never leaves the server.
-    // With `try`, one trial run is queued after the add; a refusal (a pause, no quota) keeps the record and says why in `trial`.
-    async followUpAdd(repo: string, input: { title: string; question: string; subject?: number; at?: string; days?: string; try?: boolean }) {
-      const args = [
-        "follow-up", "add",
-        "--title", input.title.trim(),
-        "--question", input.question.trim(),
-        ...(input.subject !== undefined ? ["--subject", String(input.subject)] : []),
-        ...(input.at !== undefined ? ["--at", input.at] : []),
-        ...(input.days !== undefined ? ["--days", input.days] : []),
-        ...(input.try ? ["--try"] : []),
-        "--json",
-      ];
-      const out = await writeRawIn(repo, await checkoutFor(repo), args);
-      const parsed = JSON.parse(out) as { id?: unknown; trial?: { queued?: unknown; why?: unknown } };
-      if (typeof parsed?.id !== "string" || !/^fu-\d+$/.test(parsed.id)) throw new Error("apm-flow follow-up add returned no follow-up id.");
-      if (!input.try) return { ok: true as const, id: parsed.id, message: `Added ${parsed.id}.` };
-      const queued = parsed.trial?.queued === true;
-      const why = typeof parsed.trial?.why === "string" ? parsed.trial.why : undefined;
-      return { ok: true as const, id: parsed.id, message: queued ? `Added ${parsed.id} and queued a report run.` : `Added ${parsed.id}. Queued nothing: ${why ?? "no reason given"}`, trial: { queued, ...(why ? { why } : {}) } };
-    },
-    async followUpSchedule(repo: string, id: string, change: { at: string; days: string } | { on: boolean }) {
-      const args = "on" in change
-        ? ["follow-up", "schedule", id, change.on ? "--on" : "--off", "--json"]
-        : ["follow-up", "schedule", id, "--at", change.at, "--days", change.days, "--json"];
-      const out = await writeRawIn(repo, await checkoutFor(repo), args);
-      JSON.parse(out);
-      const message = "on" in change
-        ? `Turned schedule ${change.on ? "on" : "off"} for ${id}.`
-        : `Updated schedule for ${id}.`;
-      return { ok: true as const, message };
-    },
-    // `report` queues one run. A refusal of the engine (a job or a live run for the item exists) is no error: `queued` is false.
-    // With `tryNow` (an item with no report yet) it runs `follow-up try`, which also applies the quota rules of a scheduled run.
-    async followUpReport(repo: string, id: string, tryNow?: boolean) {
-      const out = await writeRawIn(repo, await checkoutFor(repo), ["follow-up", tryNow ? "try" : "report", id, "--json"]);
-      const parsed = JSON.parse(out) as { queued: boolean; why?: string };
-      // The JSON is pretty-printed over several lines, so the message comes from the parsed answer, not the last line.
-      const message = parsed.queued ? `Queued a report run for ${id}.` : (parsed.why ?? `Queued nothing for ${id}.`);
-      return { ok: true as const, message, queued: parsed.queued, ...(parsed.why ? { why: parsed.why } : {}) };
-    },
+    // The follow-up actions (server/follow-up-actions.ts) run `apm-flow follow-up`; `remove` and `seen` need no JSON answer.
+    ...followUpActions({
+      show: async (repo, id) => (await readOnly(repo, ["follow-up", "show", id, "--json"])).json,
+      run: async (repo, args) => writeRawIn(repo, await checkoutFor(repo), args),
+    }),
     followUpRemove: (repo: string, id: string) => write(repo, ["follow-up", "remove", id]),
     followUpSeen: (repo: string, id: string, at?: string) => write(repo, ["follow-up", "seen", id, ...(at ? ["--at", at] : [])]),
     // "Start now" on a Ready card: check admission first so a refusal returns the exact

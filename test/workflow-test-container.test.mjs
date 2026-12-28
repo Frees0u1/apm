@@ -53,6 +53,7 @@ function fakeRuntime(over = {}) {
 const kinds = (rt, kind) => rt.calls.filter((c) => c.kind === kind).map((c) => c.arg);
 
 const NO_DIRS = { gitdir: "", gitcommon: "" };
+const HEAD = "0123456789abcdef0123456789abcdef01234567";
 
 test("containerEnv: only the allowlist passes, and a name that neverFollow matches never does", () => {
   const env = { CI: "true", FORCE_COLOR: "1", NO_COLOR: "1", GH_TOKEN: "t", GITHUB_TOKEN: "t", PATH: "/bin", HOME: "/h", NODE_OPTIONS: "--x", npm_config_registry: "r", ANTHROPIC_API_KEY: "k" };
@@ -113,20 +114,40 @@ test("containerScript: copies without node_modules and .apm, then runs setup, th
   assert.match(plain, /--exclude=node_modules --exclude=\.apm/);
   assert.ok(plain.indexOf("npm ci") < plain.indexOf("npm test"), "setup first");
   assert.doesNotMatch(plain, /alternates/);
-  const linked = containerScript({ command: "npm test", setup: "", dirs: { gitdir: "/p/.git/worktrees/w", gitcommon: "/p/.git" } });
+  const linked = containerScript({ command: "npm test", setup: "", dirs: { gitdir: "/p/.git/worktrees/w", gitcommon: "/p/.git" }, head: HEAD });
   assert.match(linked, /\[ -f \.git \]/);
   assert.match(linked, /'\/p\/\.git\/objects' > \.git\/objects\/info\/alternates/);
-  assert.match(linked, /--git-dir='\/p\/\.git\/worktrees\/w' rev-parse HEAD/);
+  assert.match(linked, new RegExp(`git update-ref HEAD '${HEAD}'`), "HEAD comes from the host");
+  assert.doesNotMatch(linked, /--git-dir/, "no git command in the container reads a host git dir");
+  assert.equal(linked.includes("/p/.git/worktrees"), false, "no path under the worktree git dir");
+  assert.match(linked, /echo 'test-slot: cannot make the copy of the linked worktree a git repository \(alternates \/p\/\.git\/objects\)[^']*user 1000 must read it' >&2\n\s+exit 1/);
+  assert.throws(() => containerScript({ command: "x", setup: "", dirs: { gitdir: "/g", gitcommon: "/c" }, head: "$(id)" }), /hex object id/);
   assert.ok(containerScript({ command: "x", setup: "", dirs: NO_DIRS }).endsWith("set +e\nx\nexit $?"), "the exit code of the command is the exit code of the run");
 });
 
-test("runArgs: the checkout and the git dirs mount read-only, the cache is a named volume, the user is not root", () => {
+test("prepareContainer: a linked worktree whose HEAD is no hex id gets a reason (host fallback), a valid head reaches the script", async () => {
+  const root = tmp();
+  const dirs = { gitdir: "/p/.git/worktrees/w", gitcommon: "/p/.git" };
+  for (const head of ["", "HEAD", "abc; rm -rf /", HEAD.slice(1)]) {
+    const rt = fakeRuntime();
+    const r = await prepareContainer({ command: "x", cwd: root, cfg: { image: "i" }, env: {}, runtime: rt, dirs, head });
+    assert.equal(r.ok, false, head);
+    assert.match(r.reason, /HEAD/);
+    assert.deepEqual(kinds(rt, "run"), []);
+  }
+  const rt = fakeRuntime();
+  const ok = await prepareContainer({ command: "x", cwd: root, cfg: { image: "i" }, env: {}, runtime: rt, dirs, head: HEAD });
+  assert.equal(ok.ok, true);
+  ok.start();
+  assert.match(kinds(rt, "run")[0].at(-1), new RegExp(`update-ref HEAD '${HEAD}'`));
+});
+
+test("runArgs: the checkout and the git objects mount read-only, the cache is a named volume, the user is not root", () => {
   const args = runArgs({ name: "apm-test-1", image: "img", cwd: "/w/repo", dirs: { gitdir: "/p/.git/worktrees/w", gitcommon: "/p/.git" }, env: { CI: "true" }, script: "S" });
   const mounts = args.filter((_, i) => args[i - 1] === "--mount");
   assert.deepEqual(mounts, [
     "type=bind,src=/w/repo,dst=/src,readonly",
-    "type=bind,src=/p/.git,dst=/p/.git,readonly",
-    "type=bind,src=/p/.git/worktrees/w,dst=/p/.git/worktrees/w,readonly",
+    "type=bind,src=/p/.git/objects,dst=/p/.git/objects,readonly",
     "type=volume,src=apm-test-cache,dst=/apm-cache",
   ]);
   assert.deepEqual(args.slice(args.indexOf("--user"), args.indexOf("--user") + 2), ["--user", "1000:1000"]);
