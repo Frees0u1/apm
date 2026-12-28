@@ -111,11 +111,12 @@ const holds = (runtime: readonly RuntimeEntry[] | null) => (runtime ?? []).filte
 
 // The booth: the Engine panel header's word and tone, then the facts. `live`: the webhook listener covers the repository
 // (null: not read, the fact is left out).
-export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | null, live: boolean | null, now: number, t: Translate): EngineHead {
-  const head = engineHeader(status, now, t);
+export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | null, live: boolean | null, now: number, words: { t: Translate; timeZone?: string }): EngineHead {
+  const { t, timeZone } = words;
+  const head = engineHeader(status, now, t, timeZone);
   const facts: string[] = [];
   // A quota line already names the provider, its usage and the resume time, as the Engine panel header does.
-  const chips = engineChips(status, runtime, live, now);
+  const chips = engineChips(status, runtime, live, now, timeZone);
   if (head.state !== "running") facts.push(head.line);
   // A running engine's line is not a fact here, but its warning chips (a slow tick, runs that need attention) are.
   else facts.push(...chips.filter((x) => x.key === "slow" || x.key === "attention").map((x) => x.label));
@@ -134,9 +135,9 @@ export function liveLine(
   data: LineData,
   snap: RepoEngineSnapshot,
   t: Translate,
-  opts: { live: boolean | null; now: number; issues?: ReadonlyMap<number, LaneIssue> },
+  opts: { live: boolean | null; now: number; issues?: ReadonlyMap<number, LaneIssue>; timeZone?: string },
 ): LineData {
-  const { live, now, issues } = opts;
+  const { live, now, issues, timeZone } = opts;
   const crates = withoutPlanOnly(data.crates, snap);
   if (!snap.status) return crates.length === data.crates.length ? data : { ...data, crates };
   const rated = STATIONS.map((s) => plate(s, snap, snap.status!, now, t));
@@ -146,7 +147,7 @@ export function liveLine(
     ...data,
     crates: idleCrates(queuedCrates(crates, snap), snap, stations, t, { now, issues, pausedStations }),
     stations,
-    engine: booth(snap.status, snap.runtime, live, now, t),
+    engine: booth(snap.status, snap.runtime, live, now, { t, timeZone }),
     supervisor: supervisorNow(snap.status, data.supervisor),
   };
 }

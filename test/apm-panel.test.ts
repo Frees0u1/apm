@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
-import { renderMessage } from "../shared/i18n/render.mjs";
+import { ENGLISH, renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
@@ -15,7 +15,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -2526,4 +2526,54 @@ test("the counted total flows from the For you model to byRepo, the sidebar sum 
   assert.equal(s.needsYou, 1);
   assert.deepEqual(otherRepoNeeds(s, false, ["acme/widgets", "acme/gadgets"], "acme/widgets"), { total: 1, counts: new Map([["acme/gadgets", 1]]) });
   assert.deepEqual(otherRepoNeeds(s, false, ["acme/widgets", "acme/gadgets"], "acme/gadgets"), { total: 0, counts: new Map([["acme/widgets", 0]]) });
+});
+
+// Board clocks and dates come from the report zone; undefined keeps the zone of the runtime.
+test("clock, untilText and the engine header show the report zone's hour, day test and weekday", () => {
+  const TOKYO = "Asia/Tokyo";
+  const sameDay = "2026-12-06T14:00:00Z"; // Dec 6 23:00 in Tokyo, 14:00 in UTC: the same day as NOW in both zones
+  const nextDay = "2026-12-06T16:30:00Z"; // Dec 7 01:30 Monday in Tokyo, Dec 6 Sunday in UTC
+  assert.equal(clock(sameDay, NOW, ENGLISH, TOKYO), "23:00");
+  assert.equal(clock(sameDay, NOW, ENGLISH, "UTC"), "14:00");
+  assert.equal(clock(nextDay, NOW, ENGLISH, TOKYO), "Mon 01:30");
+  assert.equal(clock(nextDay, NOW, ENGLISH, "UTC"), "16:30");
+  assert.equal(clock(nextDay, NOW, ENGLISH, "America/New_York"), "11:30");
+  assert.equal(untilText(nextDay, NOW, ENGLISH, TOKYO), "until Mon 01:30");
+  assert.equal(clock("not a time", NOW, ENGLISH, TOKYO), "not a time");
+  const pause = { id: "p", kind: "pause" as const, at: new Date(NOW).toISOString(), by: "alice", until: nextDay };
+  const s = status({ runs: [], runtime: [pause] });
+  assert.equal(engineHeader(s, NOW, ENGLISH, TOKYO).line, "off since 19:00 by alice until Mon 01:30");
+  assert.equal(engineHeader(s, NOW, ENGLISH, "UTC").line, "off since 10:00 by alice until 16:30");
+  const chips = (zone?: string) => engineChips(s, null, null, NOW, zone).map((x) => x.label);
+  assert.deepEqual(chips(TOKYO).filter((x) => /^(Since|Until)/.test(x)), ["Since 19:00", "Until Mon 01:30"]);
+  assert.deepEqual(chips("UTC").filter((x) => /^(Since|Until)/.test(x)), ["Since 10:00", "Until 16:30"]);
+  const hold = runtimeEntrySchema.parse({ id: "h", kind: "hold", at: iso(0), by: "supervisor", issue: 4, until: nextDay });
+  assert.match(holdRelease(hold, NOW, ENGLISH, TOKYO), /Lifts itself at Mon 01:30\.$/);
+  assert.equal(sourceBadge({ layer: "runtime", until: nextDay }, NOW, ENGLISH, TOKYO).text, "override · until Mon 01:30");
+  const o = { id: "o", kind: "override" as const, at: iso(0), by: "m", key: "dispatch.capacity.implementer", value: 1, until: nextDay };
+  assert.equal(capacityOverride("implementer", [o as never], NOW, ENGLISH, TOKYO), "override → 1 until Mon 01:30");
+});
+
+test("with no zone from the server the helpers use the zone of the runtime", () => {
+  const instant = "2026-12-06T16:30:00Z";
+  const d = new Date(instant);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const sameDay = new Date(NOW).toDateString() === d.toDateString();
+  const expected = sameDay ? hm : `${d.toLocaleDateString("en", { weekday: "short" })} ${hm}`;
+  assert.equal(clock(instant, NOW), expected);
+  assert.equal(clock(instant, NOW, ENGLISH, undefined), expected);
+  const t = new Date(overrideUntil("tomorrow", "", NOW, undefined));
+  assert.deepEqual([t.getHours(), t.getMinutes(), t.getDate()], [9, 0, new Date(NOW + 86_400_000).getDate()]);
+});
+
+test("overrideUntil tomorrow is 09:00 on the next calendar day in the zone, across midnight and clock changes", () => {
+  const at = (now: string, zone: string) => overrideUntil("tomorrow", "", Date.parse(now), zone);
+  assert.equal(at("2026-12-06T10:00:00Z", "Asia/Tokyo"), "2026-12-07T00:00:00.000Z"); // ahead of UTC
+  assert.equal(at("2026-12-06T10:00:00Z", "America/New_York"), "2026-12-07T14:00:00.000Z"); // behind UTC
+  assert.equal(at("2026-12-06T14:59:00Z", "Asia/Tokyo"), "2026-12-07T00:00:00.000Z"); // 23:59 local: next day
+  assert.equal(at("2026-12-06T15:01:00Z", "Asia/Tokyo"), "2026-12-08T00:00:00.000Z"); // 00:01 local: the day after
+  assert.equal(at("2027-03-13T20:00:00Z", "America/New_York"), "2027-03-14T13:00:00.000Z"); // spring-forward day, EDT
+  assert.equal(at("2026-10-31T20:00:00Z", "America/New_York"), "2026-11-01T14:00:00.000Z"); // fall-back day, EST
+  assert.equal(overrideUntil("1h", "", NOW, "Asia/Tokyo"), "1h");
+  assert.equal(overrideUntil("custom", " 2026-12-07T09:00:00Z ", NOW, "Asia/Tokyo"), "2026-12-07T09:00:00Z");
 });

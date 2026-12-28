@@ -2,6 +2,7 @@ import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { ago, engineHeader, type EngineStatus } from "../shared/contracts";
 import { useT } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { Banner, Btn, IconButton, MONO, useUi } from "./kit";
 import { useNow } from "./useNow";
 import { optical, radius, space, type } from "./tokens";
@@ -18,8 +19,9 @@ export function EngineBanners({ data, a, writes, repo, onCreateSupervisor, onBin
   const { c, compact } = useUi();
   const t = useT();
   const now = useNow(1000);
+  const timeZone = useBoardTimeZone();
   if (!data) return null;
-  const h = engineHeader(data, now, t);
+  const h = engineHeader(data, now, t, timeZone);
   const failed = data.panel?.preflight?.failed ?? [];
   const stale = data.panel?.supervisor?.stale ?? null;
   const healthError = data.panel?.health?.error ?? null;
