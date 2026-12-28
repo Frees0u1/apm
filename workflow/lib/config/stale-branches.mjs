@@ -19,7 +19,8 @@ export function staleBranches(gh, isStale) {
           throw e;
         }
       });
-      if (found && isStale(found.text)) out.push(`#${p.number} (${p.headRefName})`);
+      // `found` (the path that was read, and whether it is the old one) is the second argument, for a caller that needs it.
+      if (found && isStale(found.text, found)) out.push(`#${p.number} (${p.headRefName})`);
     } catch (e) {
       ignore("a branch without a readable example file has nothing to merge", e);
     }
