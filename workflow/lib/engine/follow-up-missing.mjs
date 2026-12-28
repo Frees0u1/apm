@@ -9,10 +9,10 @@ import { permissionMatch } from "../explain.mjs";
 import { proposalShape, proposalUnit } from "../proposal-shape.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
 import { invariant } from "../rules.mjs";
-import { allDecisions, dismissDecisions, openDecisions, requestDecision } from "./decisions.mjs";
+import { dismissDecisions, openDecisions, requestDecision } from "./decisions.mjs";
 import { getFollowUp, ignoreMissing } from "./follow-ups.mjs";
 import { coverage } from "./rule-gaps.mjs";
-import { listRuns } from "./runs.mjs";
+import { readRun } from "./runs.mjs";
 import { engineState } from "./state/index.mjs";
 
 export const FOLLOW_UP_ROLE = "follow-up";
@@ -20,12 +20,18 @@ const MISSING_KIND = "follow-up-missing";
 const READ_ONLY = new Set(["read", "gh-read"]);
 const missingTarget = (id) => `${MISSING_KIND}:${id}`;
 
+// The programs that only read, with any argument. An allow entry skips the broker's path and option checks (they are Tier 3),
+// and its pattern covers every argument form. So a program with a write or run option is not here: `sort -o`, `uniq` with a
+// second operand, `rg --pre`, `git grep -O`, `git branch -D`, `git tag`, `git remote set-url`, `git log --output`.
+const READ_PROGRAMS = new Set(["head", "tail", "wc", "cat", "ls", "stat", "cut", "tr", "basename", "dirname", "pwd", "which"]);
+
 // { shape, pattern } when `shape` may be offered as a read-only allow entry for the role `follow-up`, else null.
-// Refused: a shape that cannot be granted, a Tier 0 unit, and any command with a capability outside read and gh-read.
+// Refused: a shape that cannot be granted, a Tier 0 unit, a program that is not in READ_PROGRAMS, and any command with a
+// capability outside read and gh-read.
 export function readOnlyProposal(shape) {
   if (typeof shape !== "string") return null;
   const proposal = proposalShape(shape, FOLLOW_UP_ROLE);
-  if (!proposal || !grantPatternForShape(proposal.shape)) return null;
+  if (!proposal || !grantPatternForShape(proposal.shape) || !READ_PROGRAMS.has(proposal.shape.split(" ")[0])) return null;
   if (proposal.shape.startsWith("mcp ") || proposal.shape.startsWith("fetch ")) return null;
   if (invariant(proposalUnit(proposal.shape), FOLLOW_UP_ROLE)) return null;
   const found = classify({ kind: "command", command: proposal.shape }, {});
@@ -34,7 +40,8 @@ export function readOnlyProposal(shape) {
   return proposal;
 }
 
-const clean = (text) => sanitizeDenialText(String(text ?? "").trim().slice(0, 100), "(redacted)");
+// The whole text goes through the privacy check first. A cut before it could split a private value so that no part matches.
+const clean = (text) => sanitizeDenialText(String(text ?? "").trim(), "(redacted)").slice(0, 100);
 
 // The raw items of one report: { shape, what, provider, source } for each `missing` entry and each denial.
 function rawItems(missing, denials) {
@@ -87,17 +94,26 @@ function buildItem(engine, raw, { coveredUnscoped, targets, now }) {
   };
 }
 
-const cards = (engine, id) => allDecisions(engineState(engine)).filter((d) => d.kind === MISSING_KIND && d.target === missingTarget(id));
+const openCardOf = (engine, id) => openDecisions(engineState(engine)).find((d) => d.kind === MISSING_KIND && d.target === missingTarget(id)) ?? null;
 
-// The items of this report that no earlier card of the follow-up offered. A second report with the same items gives none.
+// The items of a card that are still unresolved: not in `ignoredMissing` and, when grantable, not allowed by an entry since.
+export function stillUnresolved(engine, followUp, items, now = engine.now?.() ?? Date.now()) {
+  const { coveredUnscoped } = coverage(engine, now);
+  const ignored = new Set(followUp?.ignoredMissing ?? []);
+  return (Array.isArray(items) ? items : []).filter((i) => !ignored.has(i.key) && !(i.grantable && coveredUnscoped(FOLLOW_UP_ROLE, i.shape)));
+}
+
+// The items of this report that the open card does not hold yet. While a card is open, the same items open no new card.
+// After any answer but `ignore` (which `ignoredMissing` keeps), a report that has the item again offers it again.
 function followUpMissingItems(engine, followUp, { missing, denials }, now) {
-  const offered = new Set(cards(engine, followUp.id).flatMap((d) => (d.context?.items ?? []).map((i) => i.key)));
+  const offered = new Set((openCardOf(engine, followUp.id)?.context?.items ?? []).map((i) => i.key));
   return collectMissingItems(engine, followUp, { missing, denials }, now).filter((i) => !offered.has(i.key));
 }
 
-// The latest follow-up run's denials, for the CLI (the run record keeps them next to `missing`).
-function latestRunOf(engine, id) {
-  return listRuns(engineState(engine)).filter((r) => r.role === FOLLOW_UP_ROLE && r.ref?.followUp === id).at(-1) ?? null;
+// The denials of the run that the last report names, for the CLI (the run record keeps them next to `missing`).
+function reportedRunOf(engine, followUp) {
+  const run = followUp.reports.at(-1)?.run;
+  return run ? readRun(engineState(engine), run) : null;
 }
 
 // The record with `allowed: true` on each `missing` item of its last report that an entry now allows (`follow-up show`).
@@ -112,12 +128,15 @@ export function markAllowed(engine, followUp, now = engine.now?.() ?? Date.now()
   return { ...followUp, reports: [...followUp.reports.slice(0, -1), { ...last, missing }] };
 }
 
-// The items of the latest report and the latest run of a follow-up that are still unresolved (the CLI and `--allow` use it).
+// The unresolved items of a follow-up (the CLI and `--allow` use it): the items of the last report and of its run, and the
+// items that the open card still holds from earlier reports.
 export function currentMissingItems(engine, id, now = engine.now?.() ?? Date.now()) {
   const followUp = getFollowUp(engine.state, id);
   if (!followUp) throw Object.assign(new Error(`no follow-up ${id}`), { code: "NO_FOLLOW_UP" });
   const last = followUp.reports.at(-1);
-  return collectMissingItems(engine, followUp, { missing: last?.missing ?? [], denials: latestRunOf(engine, id)?.denials ?? [] }, now);
+  const fresh = collectMissingItems(engine, followUp, { missing: last?.missing ?? [], denials: reportedRunOf(engine, followUp)?.denials ?? [] }, now);
+  const held = stillUnresolved(engine, followUp, openCardOf(engine, id)?.context?.items, now).filter((i) => !fresh.some((f) => f.key === i.key));
+  return [...fresh, ...held];
 }
 
 // `follow-up missing <id> --allow <key>... --ignore <key>...`. Each key must name a current item; `--allow` needs a grantable
@@ -152,11 +171,7 @@ export function openFollowUpMissingCard(engine, id, { run, missing, denials }, n
   const fresh = followUpMissingItems(engine, followUp, { missing, denials }, now);
   if (!fresh.length) return null;
   const state = engineState(engine);
-  const open = openDecisions(state).find((d) => d.kind === MISSING_KIND && d.target === missingTarget(id));
-  // An item of the open card stays only while it is unresolved: not ignored and, when grantable, not allowed since.
-  const { coveredUnscoped } = coverage(engine, now);
-  const stillOpen = (open?.context?.items ?? []).filter((i) => !(followUp.ignoredMissing ?? []).includes(i.key)
-    && !fresh.some((f) => f.key === i.key) && !(i.grantable && coveredUnscoped(FOLLOW_UP_ROLE, i.shape)));
+  const stillOpen = stillUnresolved(engine, followUp, openCardOf(engine, id)?.context?.items, now).filter((i) => !fresh.some((f) => f.key === i.key));
   const items = [...stillOpen, ...fresh];
   const grantable = items.filter((i) => i.grantable);
   const key = missingTarget(id);

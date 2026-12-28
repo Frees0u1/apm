@@ -41,6 +41,10 @@ describe("readOnlyProposal", () => {
   });
 
   it("refuses a write, a network call, gh-write, Tier 0 and a shape that cannot be granted", () => {
+    // Programs that read by default but write or run something with an option an entry would allow (finding 1 of the review).
+    for (const shape of ["git branch", "git tag", "git remote", "git reflog", "git log", "git diff", "git grep", "git status", "sort", "uniq", "rg", "rg foo", "grep", "find", "file"]) {
+      assert.equal(readOnlyProposal(shape), null, shape);
+    }
     for (const shape of ["tee out.txt", "cp a b", "mkdir x", "rm", "curl example.com", "fetch example.com", "gh pr merge", "gh pr", "git push", "sudo ls", "mcp srv/tool", "cat .env", "bash -c", "unrecognized command foo", "", "x && y"]) {
       assert.equal(readOnlyProposal(shape), null, shape);
     }
@@ -150,6 +154,60 @@ describe("answers", () => {
     applyDecision(engine, readDecision(engine.state, id2), { authorized: true, now: NOW });
     assert.equal(readDecision(engine.state, id2).answer.applied.what, "edit");
     assert.equal(engine.store.localPermissions().length, 0);
+  });
+});
+
+describe("card lifecycle after an answer or a CLI answer", () => {
+  it("an item comes back after an edit answer, while the same item on an open card opens nothing", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head")], denials: [] });
+    decide(engine.state, id, "edit", { by: "alice" });
+    applyDecision(engine, readDecision(engine.state, id), { authorized: true, now: NOW });
+    const again = openFollowUpMissingCard(engine, f.id, { run: "r2", missing: [item("head")], denials: [] });
+    assert.ok(again, "the item is offered again after an edit answer");
+    assert.equal(openFollowUpMissingCard(engine, f.id, { run: "r3", missing: [item("head")], denials: [] }), null);
+  });
+
+  it("a CLI answer on one item of the open card: the card then writes no second entry and no ignored item", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head"), item("wc"), item("cat")], denials: [] });
+    answerMissingItems(engine, f.id, { allow: ["head *"], ignore: ["cat *"], by: "alice" });
+    assert.equal(readDecision(engine.state, id).status, "open", "wc is still unresolved");
+    decide(engine.state, id, "allow", { by: "alice", maintainers: ["alice"] });
+    applyDecision(engine, readDecision(engine.state, id), { authorized: true, now: NOW });
+    assert.equal(readDecision(engine.state, id).answer.applied.what, "allow:wc *");
+    const patterns = engine.store.localPermissions().map((e) => e.pattern ?? e.match).sort();
+    assert.deepEqual(patterns, ["head *", "wc *"]);
+  });
+
+  it("the CLI works on the items that the open card holds from an earlier report", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, [item("head")]);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head")], denials: [] });
+    recordFollowUpReport(engine.state, f.id, report([item("wc")]), { run: "r2", now: NOW + 1 });
+    openFollowUpMissingCard(engine, f.id, { run: "r2", missing: [item("wc")], denials: [] });
+    assert.deepEqual(currentMissingItems(engine, f.id).map((i) => i.key).sort(), ["head *", "wc *"]);
+    const first = answerMissingItems(engine, f.id, { allow: ["wc *"], by: "alice" });
+    assert.equal(first.left.length, 1);
+    assert.equal(openDecisions(engine.state).filter((d) => d.kind === "follow-up-missing").length, 1, "head is still open");
+    answerMissingItems(engine, f.id, { allow: ["head *"], by: "alice" });
+    assert.equal(openDecisions(engine.state).filter((d) => d.kind === "follow-up-missing").length, 0);
+    assert.ok(id);
+  });
+
+  it("cuts the text only after the privacy check", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const what = `${"y".repeat(90)} /Users/someone/secret/file`;
+    const [one] = collectMissingItems(engine, getFollowUp(engine.state, f.id), { missing: [item(what)], denials: [] });
+    assert.ok(one.shape.length <= 100);
+    assert.doesNotMatch(JSON.stringify(one), /Users/);
   });
 });
 

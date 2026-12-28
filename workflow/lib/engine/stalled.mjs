@@ -36,8 +36,8 @@ import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs
 import { clearStall, readStalls } from "./stalls.mjs";
 import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
 import { isGapRule } from "./rule-gaps.mjs";
-import { FOLLOW_UP_ROLE, readOnlyProposal } from "./follow-up-missing.mjs";
-import { ignoreMissing } from "./follow-ups.mjs";
+import { FOLLOW_UP_ROLE, readOnlyProposal, stillUnresolved } from "./follow-up-missing.mjs";
+import { getFollowUp, ignoreMissing } from "./follow-ups.mjs";
 import { readQueue } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { requestWork } from "./work.mjs";
@@ -446,14 +446,17 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   // A follow-up's missing items: Allow writes one local entry for each item after the read-only filter runs again.
   if (d.kind === "follow-up-missing") {
     if (!authorized) return reject();
-    const items = Array.isArray(d.context?.items) ? d.context.items : [];
+    const cardItems = Array.isArray(d.context?.items) ? d.context.items : [];
     if (opt === "ignore") {
-      if (d.context?.followUp) ignoreMissing(state, d.context.followUp, items.map((i) => i.key));
+      if (d.context?.followUp) ignoreMissing(state, d.context.followUp, cardItems.map((i) => i.key));
       return done("ignore");
     }
     if (opt !== "allow") return done(opt === "edit" ? "edit" : "ignored");
+    // The card can be older than the record: an item that was ignored or allowed since (a CLI answer) writes no second entry.
+    const items = stillUnresolved(engine, getFollowUp(state, d.context?.followUp), cardItems, now);
     const patterns = items.filter((i) => i.grantable).map((i) => (readOnlyProposal(i.shape)?.pattern === i.pattern ? i.pattern : null));
-    if (!patterns.length || patterns.some((p) => !p)) return done("rejected-unsafe");
+    if (!patterns.length) return done("allow:none");
+    if (patterns.some((p) => !p)) return done("rejected-unsafe");
     for (const match of patterns) {
       engine.store?.addPermissionEntry({ role: FOLLOW_UP_ROLE, match, decision: "allow", scope: "local", by, reason: `follow-up-missing decision ${d.id}` });
     }

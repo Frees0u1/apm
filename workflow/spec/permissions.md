@@ -386,11 +386,13 @@ Tier 0 invariant denials (`tier === 0` or `rule.startsWith("invariant:")`) and n
 A `follow-up-missing` card ([engine.md](engine.md), "Missing-permission card") proposes `allow` entries for the role `follow-up`. The text of a `missing` item comes from an agent, so it is never a pattern by itself. `readOnlyProposal` (`engine/follow-up-missing.mjs`) gives a pattern only when all of these are true:
 
 1. `proposalShape` and `grantPatternForShape` give a pattern for the item.
-2. The shape is not an MCP tool or a fetch.
+2. The program of the shape is in a fixed list of programs that only read: `head`, `tail`, `wc`, `cat`, `ls`, `stat`, `cut`, `tr`, `basename`, `dirname`, `pwd` and `which`.
 3. `invariant` (Tier 0) is false for the shape.
 4. Each capability that `classify` returns for the shape is `read` or `gh-read`.
 
-A write, a network call, a fetch, `gh-write`, `state`, a Tier 0 unit, and a shape that the broker cannot classify give no proposal. The item stays on the card as "not grantable". A shape such as `gh pr` is cut to its first words, so it does not classify and gives no proposal.
+The list is short on purpose. An allow entry is approved at tier 1, before the broker checks the options and paths of the command (tier 3). The pattern `<program> *` covers every argument form. A program such as `git branch` (`-D`), `git tag`, `git remote` (`set-url`), `git log` (`--output`), `git grep` (`-O`), `sort` (`-o`), `uniq` (a second operand is written) or `rg` (`--pre`) can write a file or run a program with an option, so it is not in the list. Tier 0 and the rules that name a command still apply to an entry.
+
+A write, a network call, a fetch, `gh-write`, `state`, a Tier 0 unit, a program outside the list, and a shape that the broker cannot classify give no proposal. The item stays on the card as "not grantable".
 
 The filter runs when the card opens. It runs again when an answer is applied (the card or `apm-flow follow-up missing --allow`). If one pattern fails the second run, the engine writes no entry and records `rejected-unsafe`. The entry is local, with `by` set to the answerer and the reason `follow-up-missing decision <id>`. To undo it, run `apm-flow permissions entry remove <id>`.
 

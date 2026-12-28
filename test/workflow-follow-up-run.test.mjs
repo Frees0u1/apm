@@ -228,6 +228,38 @@ test("answer: a new missing item opens one follow-up-missing card; the same item
   assert.deepEqual(cards().filter((d) => d.status === "open")[0].context.items.map((i) => i.key), ["head *", "wc *"]);
 });
 
+test("answer: a card that cannot open does not stop the route step, and the report is stored once (#2315 review)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  // Only the card reads the permissions file: a store that throws from now on stops the card, nothing else.
+  s.engine.store = { localPermissions: () => { throw new Error("bad permissions.yml"); } };
+  s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify({ ...v2Body(r.run), v: 3, missing: [{ what: "head", reason: "no rule", provider: "codex", source: "broker" }] })}\n\`\`\``);
+  for (let k = 0; k < 6; k++) { s.advance(31_000); await tick(s.engine); }
+  assert.equal(getFollowUp(s.engine.state, f.id).reports.length, 1, "no duplicate report");
+  assert.ok(runs.readRun(s.dir, r.run).routed, "the run is routed");
+  assert.ok(filesState(s.dir).events.read().some((e) => e.kind === "follow-up.missing-card-failed" && e.id === f.id));
+});
+
+test("cli list: the denials of the run that the last report names stay, while a newer run has not reported (#2315 review)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  await queueFollowUpReport(s.engine.state, f.id);
+  await tick(s.engine);
+  const r = liveRuns(s)[0];
+  runs.updateRun(s.engine.state, r.run, { denials: [{ shape: "wc", rule: "needs:wc" }] }, Date.now());
+  s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify({ ...v2Body(r.run), v: 3, missing: [] })}\n\`\`\``);
+  for (let k = 0; k < 4; k++) { s.advance(31_000); await tick(s.engine); }
+  await queueFollowUpReport(s.engine.state, f.id);
+  s.advance(31_000);
+  await tick(s.engine);
+  assert.equal(liveRuns(s).length, 2, "a newer run is admitted and has not reported");
+  const { currentMissingItems } = await import("../workflow/lib/engine/follow-up-missing.mjs");
+  assert.ok(currentMissingItems(s.engine, f.id).some((i) => i.key === "wc *"));
+});
+
 test("answer: a v1 or v2 report leaves `run.missing` empty and the entry has no `missing`", async (t) => {
   const s = setup(t);
   const f = add(s);
