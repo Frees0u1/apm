@@ -1,7 +1,7 @@
 // The board preference contract and its cache: old language clients, independent saves, reset, and late reads.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { preferencesGet, preferencesSet } from "../shared/contracts.ts";
 import { applyPreferenceWrite, PREFERENCES_KEY, type Preferences } from "../client/preferences-cache.ts";
 import { REFRESH_MS } from "../client/refresh.ts";
@@ -60,6 +60,28 @@ test("a read that started before a save cannot put the old value back", async ()
   release(stored("Asia/Tokyo"));
   await read;
   assert.equal(qc.getQueryData<Preferences>(PREFERENCES_KEY)?.timeZone, "UTC");
+});
+
+test("a save during a poll that carries a CLI language change still shows that change after the save", async () => {
+  const qc = client();
+  let server: Preferences = stored("Asia/Tokyo");
+  let calls = 0;
+  let release: (v: Preferences) => void = () => {};
+  const queryFn = () => {
+    calls += 1;
+    if (calls === 2) return new Promise<Preferences>((resolve) => { release = resolve; });
+    return Promise.resolve(server);
+  };
+  const observer = new QueryObserver(qc, { queryKey: PREFERENCES_KEY, queryFn, staleTime: 0, retry: false });
+  const unsubscribe = observer.subscribe(() => {});
+  await observer.refetch();
+  server = { ...stored("Asia/Tokyo"), language: "fr" };
+  const poll = observer.refetch().catch(() => "cancelled");
+  await applyPreferenceWrite(qc, { timeZone: "UTC" });
+  release(server);
+  await poll;
+  assert.equal(qc.getQueryData<Preferences>(PREFERENCES_KEY)?.language, "fr");
+  unsubscribe();
 });
 
 test("a CLI set and unset reach the cache on the next refetch, and the poll interval is the 60-second one", async () => {

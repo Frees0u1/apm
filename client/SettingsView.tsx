@@ -5,8 +5,7 @@ import { useEffect, useReducer, useRef, useState, type ComponentRef, type ReactN
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, preferencesSet, repoName, requestProviders, settingsSchema, webBoardUrl, type Settings } from "../shared/contracts";
 import { availableLanguages, getLanguage, setLanguage, useT } from "./i18n";
-import { applyPreferenceWrite, usePreferences } from "./language";
-import { sameName } from "../shared/helpers.mjs";
+import { applyPreferenceWrite, usePreferences } from "./language";import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useEnter } from "./motion";
 import { Banner, Btn, GhBanner, INPUT_FONT_COMPACT, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, TABULAR, useUi, Press, Skeleton } from "./kit";
@@ -351,8 +350,7 @@ function TimeZoneSettings() {
     await applyPreferenceWrite(qc, patch);
     setDraft(null);
     setZoneKey((k) => k + 1);
-    toast.show(text, { variant: "success" });
-  };
+    toast.show(text, { variant: "success" });  };
   const save = useMutation({
     mutationFn: (timeZone: string) => set({ timeZone }),
     onSuccess: (_, timeZone) => done({ timeZone }, t("settings.timeZone.saved")),
