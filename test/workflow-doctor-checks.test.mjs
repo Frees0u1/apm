@@ -158,8 +158,9 @@ test("runDoctor returns its checks in a fixed order (#1476)", () => {
   try {
     const r = runDoctor({ cwd: repo, offline: true, probe: orderProbe });
     const ids = r.map((x) => x.id);
-    // The repository has the old config file, so W1 shows as config.warn right after config.
-    assert.deepEqual(ids.slice(0, 7), ["node", "cli.copies", "git", "gh", "config", "config.warn", "memory"]);
+    // The repository has the old config file, so W1 shows as config.layout right after config. The keys of the fixture
+    // that have another home (W7) stay in config.warn.
+    assert.deepEqual(ids.slice(0, 8), ["node", "cli.copies", "git", "gh", "config", "config.layout", "config.warn", "memory"]);
     const at = (id) => ids.indexOf(id);
     for (const [a, b] of [["memory", "skills.claude"], ["skills.claude", "provider.claude"], ["provider.claude", "schedule.report"], ["schedule.report", "quota"], ["quota", "rules.gaps"], ["rules.gaps", "provider.capabilities"]]) {
       assert.ok(at(a) >= 0 && at(b) >= 0 && at(a) < at(b), `${a} comes before ${b}`);
