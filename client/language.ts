@@ -10,7 +10,7 @@ import { setLanguage } from "./i18n";
 import { PREFERENCES_KEY } from "./preferences-cache.ts";
 import { REFRESH_MS } from "./refresh.ts";
 
-export { applyPreferenceWrite, PREFERENCES_KEY } from "./preferences-cache.ts";
+export { applyPreferenceWrite } from "./preferences-cache.ts";
 
 export function usePreferences() {
   const get = useRpc(preferencesGet);

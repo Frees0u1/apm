@@ -345,12 +345,12 @@ function TimeZoneSettings() {
   const set = useRpc(preferencesSet);
   const prefs = usePreferences();
   const [draft, setDraft] = useState<string | null>(null);
-  const [gen, setGen] = useState(0);
+  const [zoneKey, setZoneKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const done = async (patch: { timeZone: string | null }, text: string) => {
     await applyPreferenceWrite(qc, patch);
     setDraft(null);
-    setGen((g) => g + 1);
+    setZoneKey((k) => k + 1);
     toast.show(text, { variant: "success" });
   };
   const save = useMutation({
@@ -373,7 +373,7 @@ function TimeZoneSettings() {
     <SettingGroup title={t("settings.timeZone.title")}>
       <SettingRow label={t("settings.timeZone.row")} error={error}
         note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{stored ? t("settings.timeZone.hostIs", { zone: host }) : t("settings.timeZone.hostDefault", { zone: host })}</Text>}>
-        <SettingInput label={t("settings.timeZone.row")} value={zone} resetKey={`tz${gen}:${stored ? zone : ""}`} placeholder={host} mono
+        <SettingInput label={t("settings.timeZone.row")} value={zone} resetKey={`tz${zoneKey}:${stored ? zone : ""}`} placeholder={host} mono
           onChangeText={(v) => { setDraft(v); setError(null); }} />
         <View style={{ flexDirection: "row", gap: space[2], marginTop: space[2] }}>
           <Btn kind="secondary" label={t("common.save")} a11y={t("settings.timeZone.saveA11y")} disabled={pending || !typed || typed === zone}
