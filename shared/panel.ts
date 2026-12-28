@@ -109,6 +109,7 @@ export const decisionSchema = z.object({
   facts: z.object({ original: z.string().nullable(), proposed: z.string().nullable(), quota: z.string().nullable(), failure: z.object({ summary: z.string().nullable(), error: z.string().nullable(), run: z.string().nullable(), report: z.string().nullable(), denials: z.array(denialSchema).nullish() }).nullish() }).nullable().default(null),
   options: z.array(z.object({ id: z.string(), label: z.string(), labelMsg: wireMessageSchema.nullable().optional(), effect: z.string(), effectMsg: wireMessageSchema.nullable().optional(), maintainerOnly: z.boolean().optional(), needsNote: z.boolean().optional(), pros: z.array(z.string()).optional(), cons: z.array(z.string()).optional(), allows: z.object({ pattern: z.string(), run: z.string() }).optional() })).default([]), ref, run: z.string().nullable().default(null), agentId: z.string().nullable().optional(), at: z.string(),
   context: z.object({
+    followUp: z.string().regex(/^fu-\d+$/).optional().catch(undefined),
     role: z.string().nullable().optional(),
     shape: z.string().nullable().optional(),
     pattern: z.string().nullable().optional(),

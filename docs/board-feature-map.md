@@ -192,6 +192,11 @@ Component `FollowUpEntry` in `client/FollowUps.tsx`.
 | Name | Kind |
 |---|---|
 | For you › Follow-up | control |
+| Needs you › Missing permissions | view |
+| Missing permissions › Pattern checkbox | control |
+| Missing permissions › Allow | control |
+| Missing permissions › Ignore | control |
+| Missing permissions › Change question | control |
 
 ## Follow-up
 

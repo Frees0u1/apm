@@ -153,9 +153,10 @@ const out = {
   },
   // The permission panel: the effective list of two roles and the user entries behind some of its rows. The name is a string so a --ref run still builds against a base without the RPC.
   "apm.permissions.get": {
-    permissionRules: ["implementer", "planner"].map((role) => ({
+    permissionRules: (scenario === "missing" ? ["follow-up"] : ["implementer", "planner"]).map((role) => ({
       role, policy: role === "planner" ? "read" : "implement",
       entries: [
+        ...(role === "follow-up" ? [{ order: 0, layer: "entry", decision: "allow", pattern: "git status", source: "entry", file: "permissions.yml", note: "perm-fu1" }] : []),
         { order: 1, layer: "tier0", decision: "deny", pattern: "invariant:credentials", source: "kit", file: "workflow/lib/rules.mjs" },
         { order: 2, layer: "tier0", decision: "deny", pattern: "invariant:merge-engine-only", source: "kit", file: "workflow/lib/rules.mjs" },
         { order: 3, layer: "entry", decision: "deny", pattern: "npm publish *", source: "entry", file: "permissions.yml", note: "perm-a1b2c3; any role" },
@@ -169,6 +170,7 @@ const out = {
       ],
     })),
     permissionEntries: [
+      { id: "perm-fu1", role: "follow-up", match: "git status", grammar: "glob", decision: "allow", scope: "local", source: "entries" },
       { id: "perm-a1b2c3", role: "*", match: "npm publish *", grammar: "glob", decision: "deny", scope: "local", source: "entries", reason: "Publishing is a release step", by: "maintainer" },
       { id: "perm-d4e5f6", role: "implementer", match: "curl *", grammar: "glob", decision: "ask", scope: "local", source: "entries", until: "2026-12-12T09:00:00Z" },
       { id: "g1", role: "implementer", match: "npm test", grammar: "glob", decision: "allow", scope: "local", source: "grants", legacy: true, by: "maintainer" },
@@ -180,6 +182,11 @@ const out = {
   "apm.follow-up.schedule": { ok: true, message: "Updated schedule." },
   "apm.follow-up.seen": { ok: true, message: "ok" },
   "apm.follow-up.edit": { ok: true, message: "Updated fu-1." },
+  "apm.follow-up.missing.get": { followUp: "fu-1", items: [
+    { key: "git status", pattern: "git status", shape: "git status", grantable: true, count7d: 4 },
+    { key: "git log *", pattern: "git log *", shape: "git log *", grantable: true, count7d: 2 },
+    { key: "git fetch", pattern: null, shape: "git fetch", grantable: false, count7d: 0, sandboxNote: "The Codex sandbox refuses this command." },
+  ] },
   "apm.follow-up.get": { title: "Do all queued PRs appear on the board?", question: "Does every PR in the merge queue show on the board within one tick?", subject: 12, hints: ["Compare apm-flow merge-queue with the board", "Check the queue after a restart"], until: "2027-02-28" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
@@ -533,9 +540,17 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
 });
 // The scenario "decision-card": one stalled-verifier decision card (the primary choice, Park and Give up, Start discussion, Open chat, Details) and no other card.
 // `--open Details` shows its details, `--open "Give up"` its confirm block. The scenario "kept" keeps the card of an ask.
-const inbox = scenario === "decision-card" || scenario === "kept"
+const missingInbox = {
+  ...inboxAll, permissions: [], noVerdict: [], toApprove: [], decisions: [{
+    id: "d-8", kind: "follow-up-missing", title: "fu-1: missing permissions", question: "Allow read-only commands?",
+    ref: null, facts: null, recommendation: null, run: null, at: ago(minute), maintainerOnly: true, context: { followUp: "fu-1" },
+    options: [{ id: "allow", label: "Allow", effect: "Allow all read-only commands" }, { id: "ignore", label: "Ignore", effect: "Ignore all items" }],
+  }],
+};
+const regularInbox = scenario === "decision-card" || scenario === "kept"
   ? { ...inboxAll, permissions: [], decisions: inboxAll.decisions.filter((d) => d.id === (scenario === "kept" ? "d-7" : "d-426")), noVerdict: [], toApprove: [] }
   : inboxAll;
+const inbox = scenario === "missing" ? missingInbox : regularInbox;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.
 const failedRow = (id: string, text: string, error: string, retry: "agent" | "github") => requestRowSchema.parse({
   id, repo: REPO, text, startedAt: ago(20 * minute), agentId: `agent-${id}`, status: "failed", archived: false, number: null, url: null, title: null, state: null,

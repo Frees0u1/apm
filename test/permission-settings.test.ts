@@ -4,6 +4,12 @@ import { runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editC
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
+test("A refreshed follow-up list shows the local Allow entry", () => {
+  const added = entry({ role: "follow-up", decision: "allow", match: "git status" });
+  const row = { ...list.entries[2], decision: "allow" as const, pattern: added.match };
+  const refreshed = groupRules({ ...list, role: "follow-up", entries: [row] }, [added]);
+  assert.deepEqual(refreshed.allow[0].entry, added);
+});
 test("Equal selectors use the active source and preserve order within each owner", () => {
   const rule = { order: 1, layer: "config", pattern: "npm test", decision: "ask", file: null } as const;
   const rows = ["runtime", "repo", "profile", "unknown", "repo"].map((source, i) => ({ ...rule, source, order: i + 1 }));

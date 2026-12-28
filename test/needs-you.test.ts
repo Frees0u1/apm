@@ -8,7 +8,17 @@ import { t } from "../client/i18n/index.ts";
 import { ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou, countNeedsYou } from "../shared/for-you.mjs";
-import type { ForYou } from "../shared/panel.ts";
+import { decisionSchema, type ForYou } from "../shared/panel.ts";
+
+test("Missing permissions require the panel ID and never use a generic answer", () => {
+  const d = { id: "d-1", at: "now", kind: "follow-up-missing", ref: null };
+  for (const followUp of [undefined, "--allow", "fu-1"]) {
+    const parsed = decisionSchema.parse({ ...d, context: { followUp } });
+    assert.equal(parsed.context?.followUp, followUp === "fu-1" ? followUp : undefined);
+  }
+  const source = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  assert.match(source, /kind === "follow-up-missing"[\s\S]*<FollowUpMissingCard[\s\S]*<DecisionCard/);
+});
 
 test("either saved feed locks answers until both feeds are fresh", () => {
   const source = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");

@@ -12,7 +12,8 @@ import {
   historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
-import { followUpEditArgs } from "../server/follow-up-actions.ts";
+import { followUpActions, followUpEditArgs, followUpMissingArgs } from "../server/follow-up-actions.ts";
+import { followUpMissingGet } from "../shared/follow-up-missing-rpc.ts";
 import { followUpAdd, followUpRemove, followUpReport, followUpReports, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
 import { createI18n } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
@@ -23,6 +24,34 @@ const cliModule: string = "../workflow/lib/engine/cli.mjs";
 const { normalizeQueued } = (await import(cliModule)) as { normalizeQueued: (entries: unknown[]) => { followUp: string | null }[] };
 
 const REPO = "acme/widgets";
+test("Missing permissions keep exact keys and return only the unresolved items", async () => {
+  const target = { repo: REPO, id: "fu-1" };
+  const item = { key: "git log *", pattern: "git log *", shape: "git log", count7d: 2, grantable: true };
+  const io = followUpActions({
+    show: async () => null,
+    missing: async (repo, args) => {
+      assert.equal(repo, REPO);
+      if (args[2] === "fu-2") return { followUp: target.id, items: [] };
+      assert.deepEqual(args, ["follow-up", "missing", "fu-1", "--json"]);
+      return { followUp: target.id, items: [item] };
+    },
+    run: async (repo, args) => {
+      assert.equal(repo, REPO);
+      if (args.includes("--ignore")) throw new Error("refused");
+      assert.deepEqual(args, ["follow-up", "missing", "fu-1", "--allow", "git status", "--allow", "git diff *", "--json"]);
+      return JSON.stringify({ followUp: target.id, left: [item] });
+    },
+  });
+  assert.deepEqual((await io.followUpMissingGet(REPO, target.id)).items, [item]);
+  await assert.rejects(io.followUpMissingGet(REPO, "fu-2"), /Wrong follow-up/);
+  assert.deepEqual((await io.followUpMissingAnswer({ ...target, allow: ["git status", "git diff *"] })).left, [item]);
+  assert.deepEqual(followUpMissingArgs({ ...target, ignore: item.key }), ["follow-up", "missing", "fu-1", "--ignore", item.key, "--json"]);
+  await assert.rejects(io.followUpMissingAnswer({ ...target, ignore: item.key }), /refused/);
+  for (const allow of [[], ["--ignore"], [""]]) assert.throws(() => followUpMissingArgs({ ...target, allow }));
+  for (const bad of [{ count7d: -1 }, { grantable: false }, { pattern: null }, { sandboxNote: 1 }]) {
+    assert.throws(() => followUpMissingGet.output.parse({ followUp: target.id, items: [{ ...item, ...bad }] }));
+  }
+});
 const AT = "2026-12-27T10:00:00.000Z";
 const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, needsYou: [], items: [], metrics: [], missing: [], changes: ["c"], action: "act" });
 const row = (over: Partial<FollowUpRow> = {}): FollowUpRow => ({
