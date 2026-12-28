@@ -7,6 +7,8 @@ import { followUpRefSchema, followUpReportSchema, type FollowUpRef } from "./fol
 import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
+import { supervisorCardStatusSchema } from "./panel-supervisor.ts";
+import { wireMessageSchema } from "./wire-message.ts";
 import { hhmm, localParts, sameLocalDay } from "./time-zone.mjs";
 import { permissionEntrySchema, ruleListSchema } from "./permission-panel.ts";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
@@ -95,10 +97,6 @@ export type RunRow = z.infer<typeof runRowSchema>;
 // (retry or hold), host-fault (repeated Paseo connection errors at start, one card; retry is maintainer-only) or ask (a worker's question, maintainer-only; context.role is the worker). Its facts and each
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.
-const wireMessageSchema = z.object({
-  key: z.string(),
-  vars: z.record(z.string(), z.union([z.string(), z.number()])).optional(),
-});
 
 // A compact `apm.inbox` card (`compactInbox` in server/compact.ts) keeps only `id`, `ref`, `at` and `notifySupervisor`, so the
 // other fields default here: the shell reads the inbox for counts and placement, and the Needs you card reads `apm.for-you`.
@@ -345,17 +343,7 @@ const supervisorSchema = z.object({
   providerReason: z.string().optional(),
 });
 
-export const SUPERVISOR_CARD_STATES = ["pending", "out-of-scope", "handled", "escalated", "failed"] as const;
-export type SupervisorCardState = typeof SUPERVISOR_CARD_STATES[number];
-export const supervisorCardStatusSchema = z.object({
-  state: z.enum(SUPERVISOR_CARD_STATES),
-  note: z.string().nullable().default(null),
-  at: z.string().nullable().default(null),
-  // The wire message of `note` (the board localizes it, with `note` as the fallback) and the raw text behind the note.
-  noteMsg: wireMessageSchema.optional(),
-  details: z.string().optional(),
-});
-export type SupervisorCardStatus = z.infer<typeof supervisorCardStatusSchema>;
+export { SUPERVISOR_CARD_STATES, supervisorCardStatusSchema, type SupervisorCardState, type SupervisorCardStatus } from "./panel-supervisor.ts";
 export const forYouCategorySchema = z.enum(FOR_YOU_CATEGORIES as [typeof FOR_YOU_CATEGORIES[number], ...typeof FOR_YOU_CATEGORIES[number][]]);
 export const supervisorHandledSchema = z.object({
   key: z.string(),
