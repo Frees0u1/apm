@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-143 views, 404 sites.
+144 views, 407 sites.
 
 ## Board
 
@@ -1323,6 +1323,16 @@ Component `LanguageSettings` in `client/SettingsView.tsx`.
 | Language sheet | view |
 | Settings › Language | control |
 | Settings › Language choice | control |
+
+## Settings
+
+Component `TimeZoneSettings` in `client/SettingsView.tsx`.
+
+| Name | Kind |
+|---|---|
+| Settings › Time zone | control |
+| Settings › Time zone save | control |
+| Settings › Time zone reset | control |
 
 ## Request settings
 
