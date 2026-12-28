@@ -246,6 +246,9 @@ Work
   supervisor answer <run> <request> allow|deny|ask --reason <text>
                                             autopilot only: answer one waiting worker permission request once; ask
                                             leaves it pending and shows the reason on the board
+  supervisor grant <run> --pattern <command> --reason <text>
+                                            propose to the maintainer that one active run may run one command without
+                                            asking again; a card for the maintainer opens, and only their answer binds
   supervisor start [--force]                one command to start a supervisor session: claim (only supervisor-session.json changes;
                                             refused while another supervisor is online unless --force; the same Paseo
                                             session resumes its claim), then print the
