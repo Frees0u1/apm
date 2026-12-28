@@ -175,7 +175,7 @@ test("pr-label: moving the state also clears a verdict the push made stale; a fa
 });
 
 test("config: the verdict group takes only the kit's two names, and the templates list both", () => {
-  for (const rel of ["templates/apm.example.yml", "../.github/apm.example.yml"]) {
+  for (const rel of ["templates/apm.example.yml", "../.github/apm/config.yml"]) {
     const text = fs.readFileSync(path.join(KIT_ROOT, rel), "utf8");
     const { config: c, errors } = parseConfig(text);
     assert.deepEqual(errors, [], rel);

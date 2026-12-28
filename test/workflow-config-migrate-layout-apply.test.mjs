@@ -109,7 +109,7 @@ test("AC-1: parseLayoutAnswers builds the answers and refuses a wrong syntax", (
 
 test("AC-1: a dry run prints the plan, --json has layout, the answers reach the planner and no file changes", () => {
   const w = world();
-  w.legacy("acme/x", { file: `${BASE}identity: app\n`, profiles: { top3: PROF }, active: "top3" });
+  w.legacy("acme/x", { file: `${BASE}engine:\n  intervalSeconds: 45\n`, profiles: { top3: PROF }, active: "top3" });
   const y = w.legacy("acme/y", { profiles: { top3: PROF }, active: "top3" });
   fs.writeFileSync(preferencesPath(w.env), JSON.stringify({ language: "en" }));
   const before = snap(w);
@@ -118,30 +118,30 @@ test("AC-1: a dry run prints the plan, --json has layout, the answers reach the 
     return migrate(y, { ghFor: () => null, answers, json, stateDir: tmp("apm-la-st-") });
   };
   const text = run({}).out;
-  assert.match(text, /conflicts:\n {2}setting identity/);
+  assert.match(text, /conflicts:\n {2}setting engine\.intervalSeconds/);
   assert.match(text, /not ready/);
-  const picked = run({ pick: { identity: "kit" } }, true).json;
+  const picked = run({ pick: { "engine.intervalSeconds": "kit" } }, true).json;
   assert.equal(picked.layout.conflicts.length, 0);
   assert.equal(picked.layout.settings.target.report?.timeZone, undefined);
-  assert.equal(picked.layout.settings.target.identity, "human", "an explicit default stays");
+  assert.equal(picked.layout.settings.target.engine.intervalSeconds, 30, "an explicit default stays");
   assert.deepEqual(snap(w), before, "a dry run writes nothing");
 });
 
 test("AC-2: --apply with an open conflict or an error writes no file of the step and lists each one", () => {
   const w = world();
-  w.legacy("acme/x", { file: `${BASE}identity: app\n`, profiles: { top3: PROF }, active: "top3" });
+  w.legacy("acme/x", { file: `${BASE}engine:\n  intervalSeconds: 45\n`, profiles: { top3: PROF }, active: "top3" });
   const y = w.legacy("acme/y", { profiles: { top3: PROF }, active: "top3" });
   const before = snap(w);
   const r = apply(w, y);
   assert.equal(r.status, "refused");
-  assert.equal(r.plan.conflicts[0].key, "identity");
+  assert.equal(r.plan.conflicts[0].key, "engine.intervalSeconds");
   assert.deepEqual(snap(w), before);
-  const bad = apply(w, y, { answers: { pick: { identity: "kit" }, default: "nosuch" } });
+  const bad = apply(w, y, { answers: { pick: { "engine.intervalSeconds": "kit" }, default: "nosuch" } });
   assert.equal(bad.status, "refused");
   assert.match(bad.plan.errors.join("\n"), /--default nosuch/);
   assert.deepEqual(snap(w), before);
   // The wiring exits 1 with the same lists, and the earlier steps keep their rule.
-  assert.throws(() => migrate(y, { apply: true, ghFor: () => null, stateDir: tmp("apm-la-st-"), answers: {} }), /conflict setting identity[\s\S]*acme\/x/);
+  assert.throws(() => migrate(y, { apply: true, ghFor: () => null, stateDir: tmp("apm-la-st-"), answers: {} }), /conflict setting engine\.intervalSeconds[\s\S]*acme\/x/);
   assert.deepEqual(snap(w), before);
 });
 
@@ -284,6 +284,27 @@ test("AC-5: in a primary checkout with a recorded commit that has the old path, 
   // The step itself, with a later clock, makes no backup either.
   assert.equal(applyLayout(x, { now: () => clock + 3_600_000, by: "alice" }).status, "nothing");
   assert.deepEqual(backups(), before);
+});
+
+test("AC-3 (#2393): after the apply only the App repository reads identity: app; a scratch folder reads human", async () => {
+  const { identitySettings } = await import("../workflow/lib/config.mjs");
+  const w = world();
+  const x = w.legacy("acme/x", { profiles: { top3: `${PROF}identity: app\nappSlug: x-bot\n` }, active: "top3" });
+  w.legacy("acme/y", { profiles: { top3: PROF }, active: "top3" });
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  git(x.root, "init", "-q", "-b", "main");
+  git(x.root, "remote", "add", "origin", "https://github.com/acme/x.git");
+  const r = apply(w, x, { gh: null });
+  assert.equal(r.status, "applied", JSON.stringify([r.plan.conflicts, r.plan.errors]));
+  const top = YAML.parse(fs.readFileSync(settingsPath(w.env), "utf8"));
+  assert.equal(top.identity, undefined);
+  assert.deepEqual(top.repos, { "acme/x": { identity: "app", appSlug: "x-bot" } });
+  clearResolvedConfig();
+  assert.equal(identitySettings(x.root, w.env).identity, "app");
+  const scratch = tmp("apm-la-scratch-");
+  git(scratch, "init", "-q");
+  clearResolvedConfig();
+  assert.equal(identitySettings(scratch, w.env).identity, "human");
 });
 
 test("AC-5: when both paths exist, the old file is a note and the rename is not planned", () => {

@@ -34,9 +34,8 @@ test("notifyCheck warns for a placeholder inside a script string", () => {
   }
 });
 
-test("the notify example lines match in the example file and the settings template", () => {
+test("the notify example lines live in the settings template, not in the repository config", () => {
   const lines = (file) => fs.readFileSync(path.join(PACKAGE_ROOT, file), "utf8").split("\n").filter((l) => /^#\s+(macOS|Linux):/.test(l)).map((l) => l.replace(/^#\s+/, ""));
-  const repo = lines(".github/apm.example.yml");
-  assert.equal(repo.length, 2);
-  assert.deepEqual(repo, lines("workflow/templates/settings.yml"));
+  assert.deepEqual(lines(".github/apm/config.yml"), [], "notify is a machine key: its examples belong in settings.yml");
+  assert.equal(lines("workflow/templates/settings.yml").length, 2);
 });
