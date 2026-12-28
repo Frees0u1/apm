@@ -2473,7 +2473,9 @@ test("broker: a gh-read substitution settles echo and assignments; a narrow awk 
 });
 
 test("broker: a gh read with an all-read $(..) argument is judged like the assignment form (#2285)", () => {
-  const d = (cmd, role = "supervisor", policy = rolePolicy({}, role)) => decide({ run: { role, provider: "claude" }, policy, request: bash(cmd), ctx });
+  // The supervisor has no worktree: its context carries none. Every other role has the worktree of `ctx`.
+  const noTree = { ...ctx, worktree: undefined };
+  const d = (cmd, role = "supervisor", policy = rolePolicy({}, role)) => decide({ run: { role, provider: "claude" }, policy, request: bash(cmd), ctx: role === "supervisor" ? noTree : ctx });
   const branch = 'gh run list --branch "$(gh pr view 1796 --json headRefName -q .headRefName)"';
   const checks = 'gh pr checks "$(echo 2275)"';
   // AC-1: every default role that has gh-read approves both forms, with a worktree (implementer) and without (supervisor).
