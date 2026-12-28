@@ -254,7 +254,7 @@ npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
 
 Use `--lang <tag>` (a canonical BCP 47 tag such as `zh-CN`) to render the board in another language. The script rejects a non-canonical tag and exits with code 1. The tag sets the board language before the first render in both `harness.tsx` (views, sidebar, frames and `apm.preferences.get`) and `agents-harness.tsx`. Without `--lang`, the shots stay in English.
 
-Three views show parts of For you that the default `reviews` shot does not show. Each view opens For you on a fresh page. If the section is collapsed, the view expands it. Then the view scrolls the section header to the top. A section that is not on the page makes the run exit with code 1.
+Three views show parts of For you that the default `reviews` shot does not show. Each view opens For you on a fresh page. If the section is collapsed, the view expands it. Then the view scrolls the section header to the top. A section, its collapse control or its first row that is not on the page makes the run exit with code 1.
 
 | View | Shot | Feature-map names in the caption |
 |---|---|---|

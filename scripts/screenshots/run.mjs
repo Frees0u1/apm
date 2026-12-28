@@ -92,8 +92,11 @@ async function pickPrFilter(page, compact) {
 
 // For you sections below Needs you: the header text, and the control that opens the section when it is collapsed.
 const SECTIONS = {
-  "in-flight": { title: ["inFlight.title", "In flight"], expand: ["inFlight.expand", "Expand In flight"], collapse: ["inFlight.collapse", "Collapse In flight"] },
-  "recently-merged": { title: ["merged.title", "Recently merged"], expand: ["merged.expand", "Expand Recently merged"], collapse: ["merged.collapse", "Collapse Recently merged"] },
+  // row: the accessible names of a first row's control, each [key, English fallback]; one of them must be on the page.
+  "in-flight": { title: ["inFlight.title", "In flight"], expand: ["inFlight.expand", "Expand In flight"], collapse: ["inFlight.collapse", "Collapse In flight"],
+    row: [["inFlight.row.openAgent", "Open the agent on PR #{pr}{title}"], ["inFlight.row.openReview", "Open review of PR #{pr}{title}"], ["inFlight.row.openGithub", "Open on GitHub PR #{pr}{title}"]] },
+  "recently-merged": { title: ["merged.title", "Recently merged"], expand: ["merged.expand", "Expand Recently merged"], collapse: ["merged.collapse", "Collapse Recently merged"],
+    row: [["merged.followUpA11y", "Add a follow-up for PR #{pr}"]] },
 };
 
 // The in-flight and recently-merged views, from a fresh page: For you, the section opened, its header at the top of the
@@ -109,6 +112,13 @@ async function openForYouSection(page, failures, what, view) {
   const open = await page.getByRole("button", { name: await tr(page, ...section.collapse), exact: true }).first().waitFor({ timeout: 3000 }).then(() => true, () => false);
   const header = page.getByText(await tr(page, ...section.title), { exact: true }).first();
   if (!open || !(await header.count())) { failures.push(`${what}: the ${view} section is not on the page`); return; }
+  // The first row: the section must hold at least one row, or the picture shows an empty frame.
+  const rows = [];
+  for (const [key, fallback] of section.row) rows.push(patternFromTemplate(await tr(page, key, fallback, { pr: "__NUM__", title: "__TITLE__" }), { __NUM__: "\\d+", __TITLE__: ".*" }, false).source);
+  if (!(await page.getByRole("button", { name: new RegExp(rows.join("|")) }).first().count()) && !(await page.getByLabel(new RegExp(rows.join("|"))).first().count())) {
+    failures.push(`${what}: the ${view} section has no row`);
+    return;
+  }
   await header.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
   await page.waitForTimeout(300);
 }
