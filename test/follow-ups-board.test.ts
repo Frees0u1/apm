@@ -443,6 +443,11 @@ test("splitTables makes each GFM table its own part (#2423)", () => {
     { table: true, text: "| A | B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |" },
     { table: false, text: "\nOutro | with pipe\n```\n| X |\n| - |\n```" },
   ]);
+  // GFM accepts one hyphen per separator cell, with or without outer pipes.
+  for (const sep of ["|-|-|", "|:-|-:|", "-|-"]) {
+    assert.deepEqual(splitTables(`a | b\n${sep}\n1 | 2`), [{ table: true, text: `a | b\n${sep}\n1 | 2` }], sep);
+  }
+  assert.deepEqual(splitTables("a | b\n-\nx"), [{ table: false, text: "a | b\n-\nx" }]);
   assert.deepEqual(splitTables("no table"), [{ table: false, text: "no table" }]);
   assert.deepEqual(splitTables(""), []);
 });

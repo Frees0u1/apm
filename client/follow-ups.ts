@@ -40,7 +40,7 @@ export function linkRefs(text: string, repo: string): string {
 
 // The details cut into parts: a GFM table is its own part, so the view can scroll a wide table in its own box.
 type DetailsPart = { table: boolean; text: string };
-const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+const TABLE_SEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 export function splitTables(text: string): DetailsPart[] {
   if (!text) return [];
   const lines = text.split("\n");
@@ -50,7 +50,7 @@ export function splitTables(text: string): DetailsPart[] {
   let fenced = false;
   for (let i = 0; i < lines.length; i++) {
     if (FENCE.test(lines[i])) fenced = !fenced;
-    if (!fenced && lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && TABLE_SEP.test(lines[i + 1])) {
+    if (!fenced && lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("|") && TABLE_SEP.test(lines[i + 1])) {
       let end = i + 2;
       while (end < lines.length && lines[end].includes("|") && lines[end].trim() !== "") end++;
       flush();
