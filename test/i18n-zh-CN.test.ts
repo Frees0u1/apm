@@ -111,6 +111,10 @@ test("zh-CN decision cards use one term for hold, agent and provider", () => {
   }
   assert.equal(sharedZh.messages["kit.decision.option.hold.label"], "挂起");
   assert.equal(sharedZh.messages["kit.decision.verifierLoop.hold.label"], "挂起");
+  // Role words stay English on the cards; the close and new-agent buttons name their action.
+  assert.match(String(sharedZh.messages["kit.decision.stalled.retryReviewer.label"]), /reviewer/);
+  assert.match(String(sharedZh.messages["kit.decision.option.close.label"]), /关闭/);
+  assert.match(String(sharedZh.messages["kit.decision.quotaHandoff.fresh.label"]), /agent/);
 });
 
 test("label checks reject missing names, changed case and partial matches", () => {
