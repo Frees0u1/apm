@@ -88,8 +88,20 @@ test("ordinary ready, design and epic text can use Chinese", () => {
 test("request controls distinguish dismissal from closure and keep short button labels", () => {
   assert.notEqual(zhMessages["requests.toast.dismiss"], zhMessages["requests.row.close"]);
   for (const key of ["requests.preview.confirm", "requests.preview.regenerating", "requests.row.settingType"]) {
-    assert.match(String(zhMessages[key]), /^\p{Script=Han}{2,4}…?$/u, key);
+    assert.match(String(zhMessages[key]), /^\p{Script=Han}{2,6}…?$/u, key);
   }
+});
+
+test("one screen uses one term for a busy state, a finished wait and the thinking level", () => {
+  for (const key of ["requests.preview.regenerating", "requests.preview.filing", "requests.row.regenerating", "requests.row.drafting", "requests.row.filing", "requests.row.settingType", "requests.row.closing", "requests.row.clearing", "requests.row.retrying"]) {
+    assert.match(String(zhMessages[key]), /中…?$/u, key);
+  }
+  assert.equal(String(zhMessages["requests.preview.regenerating"]).replace("…", ""), zhMessages["requests.row.regenerating"]);
+  for (const key of ["brief.wait.gap", "brief.wait.approval", "brief.wait.answer"]) {
+    assert.match(String(zhMessages[key]), /^等待了/u, key);
+  }
+  assert.match(String(zhMessages["requests.compose.agentModelThinking"]), /思考强度 \{thinking\}/u);
+  assert.equal(zhMessages["requests.compose.suggestedMark"], "· 建议");
 });
 
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.

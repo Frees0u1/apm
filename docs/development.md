@@ -140,7 +140,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
 
-The guide covers `brief.*` and `requests.*`. In history, use 等待了 for a completed wait with a duration.
+The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
+In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
+In the drafting agent button, write 思考强度 and a space before the inserted thinking level.
 In requests, use 关闭提示 to dismiss a notification and 关闭 to close an issue.
 
 Reviewed batches:
