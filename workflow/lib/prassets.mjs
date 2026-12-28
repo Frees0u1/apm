@@ -11,6 +11,8 @@ import * as zlib from "node:zlib";
 import { assertPublicText } from "../../server/github-privacy.mjs";
 
 const git = (cwd, args) => spawnSync("git", args, { cwd, encoding: "utf8" });
+// All lines of a git error: the cause (such as the identity wrapper's own message) often comes before the last line.
+const errorLines = (text) => text.trim().split("\n").map((l) => l.trim()).filter(Boolean).join(" | ");
 
 // "owner/name" of an origin URL (https or ssh), or null.
 export const slugOfUrl = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1] ?? null;
@@ -160,12 +162,16 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
       const clone = path.join(dir, String(i));
       fs.mkdirSync(clone);
       git(clone, ["init", "-q"]);
+      // Fetch and push run in the worktree with --git-dir: the gh and git identity wrappers take the repository from
+      // the working folder, so they use the identity of this repository. In the clone folder, which has no origin and
+      // no repository config, they would decide the identity for a repository named after that folder.
+      const remote = (args) => git(top, ["--git-dir", path.join(clone, ".git"), ...args]);
       // The first push creates the branch: a failed fetch is carried on from an empty history.
-      const fetched = git(clone, ["fetch", "-q", url, "pr-assets"]);
+      const fetched = remote(["fetch", "-q", url, "pr-assets"]);
       if (fetched.status === 0) git(clone, ["checkout", "-q", "FETCH_HEAD"]);
       else if (/couldn't find remote ref/i.test(fetched.stderr)) git(clone, ["checkout", "-q", "--orphan", "pr-assets"]);
       else {
-        last = fetched.stderr.trim().split("\n").at(-1);
+        last = errorLines(fetched.stderr);
         log(`fetch attempt ${i} of ${attempts} failed: ${last}`);
         continue;
       }
@@ -174,9 +180,9 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
       git(clone, ["add", "-A"]);
       const committed = git(clone, ["-c", "user.name=apm-flow", "-c", "user.email=apm-flow@users.noreply.github.com", "commit", "-qm", `[${agent}] Screenshots for PR #${pr}`]);
       if (committed.status !== 0 && !/nothing to commit/.test(committed.stdout + committed.stderr)) throw new Error(`commit failed: ${(committed.stderr || committed.stdout).trim()}`);
-      const pushed = git(clone, ["push", "-q", url, "HEAD:refs/heads/pr-assets"]);
+      const pushed = remote(["push", "-q", url, "HEAD:refs/heads/pr-assets"]);
       if (pushed.status === 0) return names.map((n) => `https://github.com/${slug}/blob/pr-assets/pr-${pr}/${n}?raw=true`);
-      last = (pushed.stderr || pushed.stdout).trim().split("\n").at(-1);
+      last = errorLines(pushed.stderr || pushed.stdout);
       log(`push attempt ${i} of ${attempts} failed: ${last}`);
       if (!/rejected|non-fast-forward|fetch first/i.test(pushed.stderr)) break;
     }
