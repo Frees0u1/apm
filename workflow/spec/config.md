@@ -307,7 +307,7 @@ Without `agentsDir`, the verifier agent is installed as a skill and run in a sep
 
 ## One home for each key (#2188)
 
-**Status: in effect.** The loader, the writers, the board, the templates and `apm-flow migrate` use this layout (children A to L of [#2231](https://github.com/Frees0u1/apm/issues/2231)). The old locations still load for the window of section P7. Two items stay pending: the rename of the repository file in the checkout ([#2247](https://github.com/Frees0u1/apm/issues/2247)) and the end of the window ([#2248](https://github.com/Frees0u1/apm/issues/2248)). The sections above describe the keys. Where they name an old location, section P7 gives the window rule.
+**Status: in effect.** The loader, the writers, the board, the templates and `apm-flow migrate` use this layout (children A to L of [#2231](https://github.com/Frees0u1/apm/issues/2231)). The old locations still load for the window of section P7. The rename of the repository file in this checkout is done ([#2247](https://github.com/Frees0u1/apm/issues/2247)). One item stays pending: the end of the window ([#2248](https://github.com/Frees0u1/apm/issues/2248)). The sections above describe the keys. Where they name an old location, section P7 gives the window rule.
 
 `<config home>` is `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}`, as now.
 
@@ -652,7 +652,7 @@ The maintainer answers each conflict in one of these ways:
 | `agents/apm-verifier.md` | `git show` of the old path | Section P6. |
 | `docs/configuration.md`, `docs/setup.md`, `docs/board.md` | The model with two sources, `preferences.json`, board-only mode | Rewrite for the new files. |
 | `workflow/templates/apm.example.yml`, `workflow/templates/apm.personal.yml`, `workflow/templates/profiles/*.yml` | The repository template, the personal profile template and the kit profile templates. `init` copies `apm.example.yml` into each new repository. It sets `identity`, `report`, `dispatch`, `schedule`, `quota`, `review.providers`, `review.maxReviewers`, `providers` and `notify`. | `apm.example.yml` becomes the template of `.github/apm/config.yml` and keeps only keys with the home `repo`. Each other key moves to the template of `settings.yml` or of a profile, by the table of section P2. `apm.personal.yml` becomes a template of `settings.yml` and a template of a profile. The kit profile templates keep only profile keys. Their `quota` and `providers.<name>.tiers` move to the template of `settings.yml`. |
-| `.github/apm.example.yml` (this repository) | Sets `identity`, `report`, `dispatch`, `schedule`, `quota`, `review.providers`, `review.maxReviewers`, `providers` and `notify` | The rename PR removes each key whose home is not `repo` (step 9 of section P7), after the rollout order of section P6. |
+| `.github/apm.example.yml` (this repository) | Sets `identity`, `report`, `dispatch`, `schedule`, `quota`, `review.providers`, `review.maxReviewers`, `providers` and `notify` | Done in #2247: the file is `.github/apm/config.yml` and holds only keys with the home `repo` (step 9 of section P7), after the rollout order of section P6. |
 | `.github/workflows/ci.yml` (this repository) | The step "Labels and issues follow .github/apm.example.yml" | The new path. |
 | `.github/apm/post-merge.md` (this repository) | The rollout order | Adds the rollout of the step `layout`. |
 | `workflow/spec/config.md`, `permissions.md`, `engine.md`, `states.md`, `labels.md`, `memory.md`, `report.md` | Name the old path and the old layers | Each item changes the text of the code that it changes. |

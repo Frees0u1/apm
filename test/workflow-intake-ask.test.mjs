@@ -330,9 +330,10 @@ test("held filing: --upstream files on the kit repository with the kit's config 
   const h = await held(t, "apm-flow request file --upstream --title T --body B --type Bug --state Triage");
   const [f] = h.filings();
   assert.equal(f.upstream, true);
-  const kitConfig = fs.readFileSync(new URL("../.github/apm.example.yml", import.meta.url), "utf8");
+  const kitConfig = fs.readFileSync(new URL("../.github/apm/config.yml", import.meta.url), "utf8");
   const gh = h.engine.filingGh;
-  // The kit repository of this test has the old config file: the new path answers 404, the old path the file.
+  // The kit repository of this test simulates a repository that still has the old path: the new path answers 404, the
+  // old path answers with the text of the current file.
   h.engine.filingGh = async () => {
     const inner = await gh();
     return (args, input) => {

@@ -947,6 +947,37 @@ test("paseo skillsLoaded: a Skill call and an agy SKILL.md read are loads; older
   assert.equal(got.truncated, false);
 });
 
+test("paseo skillsLoaded: a Codex shell read through ~/, $HOME/ or a {a,b} list records each skill; other folders do not (#2395)", async () => {
+  const sh = (command, at) => ({ turnId: "t1", timestamp: at, item: { type: "tool_call", name: "Bash", status: "completed", detail: { type: "shell", command } } });
+  const saved = process.env.HOME;
+  process.env.HOME = "/home/u";
+  try {
+    const api = fakeApi({ agents: [{ id: "a1", labels: {}, status: "idle", pendingPermissions: [] }] });
+    api.setTimeline("a1", [
+      sh("cat ~/.agents/skills/apm-work-issue/SKILL.md", "2026-12-28T10:00:01Z"),
+      sh("cat $HOME/.agents/skills/ponytail-review/SKILL.md", "2026-12-28T10:00:02Z"),
+      sh("head -40 ~/.agents/skills/asd-ste100/SKILL.md", "2026-12-28T10:00:03Z"),
+      sh("cat ${HOME}/.agents/skills/braced-home/SKILL.md", "2026-12-28T10:00:04Z"),
+      sh("sed -n 1,200p ~/.agents/skills/{brace-a,brace-b}/SKILL.md", "2026-12-28T10:00:05Z"),
+      sh("cat ~/.agents/skills/two-a/SKILL.md ~/.agents/skills/two-b/SKILL.md", "2026-12-28T10:00:06Z"),
+      sh("cat ~/.agents/skills/*/SKILL.md", "2026-12-28T10:00:07Z"),
+      sh("cat ~/other/skills/outside/SKILL.md", "2026-12-28T10:00:08Z"),
+      sh("cat /elsewhere/.agents/skills/outside2/SKILL.md", "2026-12-28T10:00:09Z"),
+      sh("cat ~/.agents/skills/slash-ok/SKILL.md /.agents/skills/slash-out/SKILL.md", "2026-12-28T10:00:10Z"),
+      sh('cat "$HOME/.agents/skills/{quoted-a,quoted-b}/SKILL.md"', "2026-12-28T10:00:11Z"),
+    ]);
+    const got = await paseoBackend(api).skillsLoaded({ agentId: "a1" }, { since: "2026-12-28T10:00:00Z", skillsDirs: ["~/.agents/skills"], provider: "codex" });
+    assert.deepEqual(
+      got.skills.map((s) => s.name),
+      ["apm-work-issue", "ponytail-review", "asd-ste100", "braced-home", "brace-a", "brace-b", "two-a", "two-b", "slash-ok"],
+    );
+    assert.ok(got.skills.every((s) => s.via === "skill-file"));
+  } finally {
+    if (saved === undefined) delete process.env.HOME;
+    else process.env.HOME = saved;
+  }
+});
+
 test("paseo skillsLoaded: a Claude Skill call stores the name in detail.label (plain_text, no input) (#1047)", async () => {
   const plain = (name, label, status, at) => ({
     turnId: "t1",

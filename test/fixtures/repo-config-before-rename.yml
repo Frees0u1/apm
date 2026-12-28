@@ -1,0 +1,188 @@
+# The values of .github/apm.example.yml of this repository before the rename of #2247 (the comments are shortened).
+# test/workflow-repo-base-refresh.test.mjs commits this file as the old base and compares it with the real renamed file.
+
+# Only these GitHub logins give signals (approve, reject, feedback, unblock replies).
+# The first one is requested as reviewer on agent PRs and assigned to agent issues.
+maintainers: ["@owner"]
+
+# human: agents write through the maintainer's own gh login (comments are told apart by markers and prefixes).
+# app: agents write as a GitHub App; see docs/bot-identity.md.
+identity: human
+
+# Agents start every title, body and comment with [<agent>], e.g. [claude].
+agentPrefix: true
+
+# Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
+handoverPreflight: true
+
+# Add the skill pre-check (apm-flow skills check <pr>) to that preflight (enabled by default). It needs handoverPreflight: true.
+skillPreflight: true
+
+# The supervisor writes its reports to the maintainer in this language (a BCP 47 tag such as en, zh-CN).
+report:
+  language: en
+
+# On a PR a maintainer opened (GitHub forbids self-approval), this exact comment after the newest commit approves it.
+approveCommand: /approve
+
+# Read by the verifier before every verdict; created by apm-flow init, maintained with apm-flow memory add.
+# Git-ignored, so it is local to the primary checkout and lessons need no PR (worktrees read that copy).
+verifierMemory: .github/apm/verifier-memory.md
+
+# The APM board in Paseo reads these per repository.
+board:
+  unblockTo: Ready          # where "Reply & unblock" moves a blocked card
+  verdictPattern: "verdict|review"  # newest PR comment matching this near its start = the verdict
+
+branchPrefix: agent/issue-
+worktreeDir: .worktrees
+# Copy-on-write dependency seeding from the primary checkout into new implementer worktrees (workflow/spec/config.md).
+worktreeSeeds:
+  - path: node_modules
+    lockfiles: [package-lock.json]
+# How issue bodies declare dependencies; the engine skips issues whose dependencies are still open.
+dependsPattern: 'Depends on #(\d+)'
+# Native GitHub issue types; [] when the repository has none.
+issueTypes: [Bug, Feature, Task]
+# New request on the APM board: issues start in Triage.
+intake:
+  state: Triage
+# The language of GitHub text and repository documents that agents and the board write for this repository.
+submit:
+  language: en
+# Mirror state labels into GitHub's native issue Status field.
+nativeStatus: false
+
+commands:
+  # The full test command. The kit has no default: the repository sets it. The implementer runs it in its worktree
+  # before each handover (with the typecheck and related tests before each push); every other agent reads the PR's
+  # check status instead. Empty means the implementer skips the full-test step with a warning, and apm-flow doctor warns.
+  test: npm test
+  # Run once in a fresh checkout, e.g. npm ci: by a human, CI, or the implementer before its first local test run.
+  # No other agent runs it. Empty means nothing. The cache stays in the (git-ignored) .apm/ of the worktree, because a
+  # provider sandbox refuses writes to ~/.npm.
+  setup: npm ci --cache .apm/npm-cache
+  # For a separate deploy flow; the engine's merge never runs it (workflow/spec/merge.md). Empty means none.
+  deploy: ""
+
+# The tests of this repository can run in a Linux container. With this key, apm-flow test runs commands.test in a
+# container on a copy of the checkout (the default image: node:<major> with git and python3). Without it, on the host.
+testContainer: {}
+
+# The repository's own checks, name to one plain command (no &&, ||, ;, |, backticks, redirects or parentheses). The
+# implementer's policy pre-allows each one (a command followed by arguments too), the broker treats them as tests, and
+# the implementer runs them before each push. A name may stand in a PR body's Check cell (`typecheck: test/x.test.ts`).
+checks:
+  typecheck: npm run typecheck
+  lint: npm run lint
+  lint-skills: npm run lint:skills
+
+verification:
+  - name: screenshots
+    paths: ["client/**"]
+    artifact: >-
+      labeled Before and After screenshots of the views the change affects, hosted on pr-assets, each captioned with the
+      names of the views and controls it shows from the board feature map (`docs/board-feature-map.md`, as
+      `View › Name`). Before comes from the
+      base (`npm run screenshots -- --ref origin/main --out .apm/tmp/before`), After from the tree
+      (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
+      phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it). `--ref origin/main`
+      works for every view, `agents` included (`--views agents --ref origin/main`)
+    command: npm run screenshots
+  - name: motion
+    paths: ["client/**", "docs/design/**"]
+    artifact: >-
+      the motion of the change, designed with the `oil-motion-effect` skill (a motion inventory), the output of its
+      `motion_check.mjs` with 0 severe findings (`npm run motion-check`; `--page <repo-relative html>` checks a
+      docs/design prototype; a failure is quoted as it is), and the frame-by-frame screenshots
+      (`npm run screenshots -- --frames <names>`, and again with `--motion reduce`), hosted on pr-assets
+    command: npm run motion-check
+  - name: engine-trace
+    paths: ["workflow/lib/engine/**", "workflow/lib/broker*.mjs"]
+    artifact: >-
+      the engine run trace of the tree and its diff against the base, in the PR body. Run
+      `npm run trace -- --ref origin/main --out .apm/tmp/trace`: `trace.diff` is the diff (quote the lines that change,
+      or say it is empty), and `npm run trace -- --update` refreshes the saved copy `test/fixtures/engine-trace.jsonl`
+      that a change in behavior must also commit. A base that predates the trace says so and has no diff
+    command: npm run trace -- --ref origin/main --out .apm/tmp/trace
+  - name: policy-diff
+    paths:
+      - workflow/lib/permissions.mjs
+      - workflow/lib/policy.mjs
+      - workflow/lib/rules.mjs
+      - workflow/lib/providers/**
+    artifact: the diff of the compiled permission policy (every role, every
+      provider), base against tree, pasted or attached in the PR body. Before
+      comes from the base (`npm run policy-diff -- --ref origin/main --out
+      .apm/tmp/policy`), After from the tree; `policy.diff` in the output
+      directory is the artifact
+    command: npm run policy-diff
+  - name: state-chart
+    paths: ["workflow/spec/states.md", "shared/contracts.ts", "workflow/lib/lifecycle.mjs"]
+    artifact: >-
+      the regenerated lifecycle chart (`npm run state-chart`), pasted in a mermaid block in the PR body: every edge
+      marked both, spec only or code only, with no spec-only or code-only edge left
+    command: npm run state-chart
+
+# Design skills recommended for Design work: one primary that leads, and up to two secondary ones for a second
+# opinion or one aspect (motion, a platform). Recommendations, not requirements.
+designSkills:
+  primary: oil-ui
+  secondary: []
+
+# Writing skills by document language (a BCP 47 tag to a skill name).
+docSkills:
+  en: asd-ste100
+
+# Code self-review before handover (ponytail-review).
+selfReview:
+  enabled: true
+
+dispatch:
+  provider: claude
+  capacity:
+    implementer: 5
+
+# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): report, audit.
+# Workers need no schedule: the engine in the APM board ticks every repository.
+schedule:
+  jobs: []
+  intervalMinutes: 10
+
+quota:
+  enabled: false
+  pausePercent: 90
+
+review:
+  providers: []
+  maxReviewers: 2
+  criticalPaths: ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"]
+
+providers: {}
+
+notify: []
+
+labels:
+  - {name: Backlog, group: state, color: "cfd3d7", description: "OK to schedule; maintainer- or agent-filed"}
+  - {name: Triage, group: state, color: "F9D0C4", description: "A maintainer must decide first"}
+  - {name: Ready, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
+  - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
+  - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}
+  - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval, or a merged change is being verified"}
+  - {name: Blocked, group: state, color: "B60205", description: "Waiting on a maintainer; see the blocker comment"}
+  - {name: "Priority:P0", group: priority, color: "B60205", description: "Broken or losing data"}
+  - {name: "Priority:P1", group: priority, color: "D93F0B", description: "Clear pain"}
+  - {name: "Priority:P2", group: priority, color: "C5DEF5", description: "Nice to have"}
+  - {name: "Priority:P3", group: priority, color: "BFD4F2", description: "Low priority"}
+  - {name: "Size:S", group: size, color: "EDEDED", description: "About an hour"}
+  - {name: "Size:M", group: size, color: "BFBFBF", description: "One to three hours"}
+  - {name: "Size:L", group: size, color: "CD7BDE", description: "Larger; split it first"}
+  - {name: Explore, group: mode, color: "C2E0C6", description: "Delivers a research report"}
+  - {name: Design, group: mode, color: "7057FF", description: "Design draft first, on a draft PR"}
+  - {name: Manual, group: mode, color: "5319E7", description: "Maintainer-managed lifecycle; APM engine starts no workers"}
+  - {name: Epic, group: mode, color: "3E4B9E", description: "Tracker above split items; the engine starts no workers on it"}
+  - {name: "Epic:Parked", group: custom, color: "BFD4F2", description: "Epic only: no new work starts on its items"}
+  - {name: "Verdict:Pass", group: verdict, color: "0E8A16", description: "The verifier passed the PR's current head"}
+  - {name: "Verdict:Fail", group: verdict, color: "B60205", description: "The verifier failed the PR's current head; revise"}
+  - {name: "Area:Board", group: area, color: "5319E7", description: "The Paseo board plugin"}
+  - {name: "Area:Kit", group: area, color: "5319E7", description: "The workflow kit: spec, CLI, skills"}
