@@ -137,8 +137,9 @@ test("the report schema file is the engine's constant, and the validator agrees 
   assert.deepEqual(file, JSON.parse(JSON.stringify(FOLLOW_UP_SCHEMA)));
   assert.equal(file.additionalProperties, false);
   assert.deepEqual(file.properties.status.enum, ["on-track", "needs-attention", "done", "unknown"]);
-  assert.deepEqual(file.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action"]);
-  assert.equal(file.properties.v.const, 3);
+  assert.deepEqual(file.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action", "details"]);
+  assert.equal(file.properties.v.const, 4);
+  assert.deepEqual(file.properties.details.anyOf, [{ type: "string", minLength: 1, maxLength: 20000 }, { type: "null" }]);
   assert.deepEqual(file.properties.missing.items.properties.source.enum, ["sandbox", "broker", "other"]);
   assert.equal(file.properties.missing.maxItems, 10);
   const limits = [file.properties.summary.maxLength, file.properties.needsYou.maxItems, file.properties.items.maxItems, file.properties.metrics.maxItems, file.properties.changes.maxItems];
@@ -185,12 +186,90 @@ test("format v3: `missing` items validate; v2 stays valid; limits, source and sh
   const refused = [
     { ...v3, missing: Array(11).fill(m) }, { ...v3, missing: [{ ...m, source: "network" }] }, { ...v3, missing: [{ ...m, what: n(101) }] }, { ...v3, missing: [{ ...m, reason: "" }] },
     { ...v3, missing: [{ ...m, provider: n(33) }] }, { ...v3, missing: [{ ...m, extra: 1 }] }, { ...v3, missing: [{ what: "x", reason: "r", provider: "p" }] }, { ...v3, missing: "none" },
-    Object.fromEntries(Object.entries(v3).filter(([k]) => k !== "missing")), { ...v2, missing: [] }, { ...v3, v: 4 },
+    Object.fromEntries(Object.entries(v3).filter(([k]) => k !== "missing")), { ...v2, missing: [] }, { ...v3, details: null }, { ...v3, v: 5 },
   ];
   for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s).slice(0, 80));
   for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s).slice(0, 120));
-  assert.match(validateFollowUpReport({ ...v3, v: 4 })[0], /v must be 3/);
+  assert.match(validateFollowUpReport({ ...v3, details: null, v: 5 })[0], /v must be 4/);
   assert.match(validateFollowUpReport({ ...v3, missing: [{ ...m, source: "network" }] }).join(), /source must be one of sandbox, broker, other/);
+});
+
+test("format v4: `details` is required, null or 1 to 20000 characters; v1, v2 and v3 stay valid (AC-2)", async () => {
+  const { validateFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const v2 = { v: 2, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  const v3 = { ...v2, v: 3, missing: [] };
+  const v4 = { ...v3, v: 4, details: null };
+  const accepted = [
+    { v: 1, run: "r1", status: "on-track", summary: "s", changes: [], action: null }, v2, v3, v4,
+    { ...v4, details: "# List\n\n- a\n- b" }, { ...v4, details: "x".repeat(20000) }, { ...v4, details: "😀".repeat(20000) },
+  ];
+  const refused = [
+    Object.fromEntries(Object.entries(v4).filter(([k]) => k !== "details")), { ...v4, details: "" }, { ...v4, details: "x".repeat(20001) }, { ...v4, details: "😀".repeat(20001) },
+    { ...v4, details: 5 }, { ...v4, details: ["a"] }, { ...v3, details: null }, { ...v2, details: null }, { ...v4, v: 5 },
+  ];
+  for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s).slice(0, 80));
+  for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s).slice(0, 120));
+  assert.match(validateFollowUpReport({ ...v4, details: "" }).join(), /details must be null or 1 to 20000 characters/);
+  assert.deepEqual(validateFollowUpReport(Object.fromEntries(Object.entries(v4).filter(([k]) => k !== "details"))), ["details is required"]);
+  assert.match(validateFollowUpReport({ ...v4, v: 5 })[0], /v must be 4/);
+});
+
+test("extract: a triple backtick inside a JSON string of `details` does not end the block (review finding 1)", async () => {
+  const { extractFollowUpReport, validateFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const base = { v: 4, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], missing: [], changes: [], action: null };
+  const details = "Check:\n\n```bash\ngh pr list\n```\n\nResult: 3 open";
+  const fence = (body) => `Text.\n\`\`\`apm-follow-up\n${body}\n\`\`\``;
+  const one = extractFollowUpReport(fence(JSON.stringify({ ...base, details })));
+  assert.deepEqual(one.errors, []);
+  assert.equal(one.report.details, details);
+  assert.deepEqual(validateFollowUpReport(one.report), []);
+  const pretty = extractFollowUpReport(fence(JSON.stringify({ ...base, details }, null, 2)));
+  assert.equal(pretty.report.details, details);
+  // Backward compatibility: a closing fence on the line of the JSON, and two blocks (the last one counts), still read.
+  assert.equal(extractFollowUpReport(`\`\`\`apm-follow-up\n${JSON.stringify({ ...base, details: null })}\`\`\``).report.v, 4);
+  const two = extractFollowUpReport(`${fence(JSON.stringify({ ...base, summary: "first" }))}\n${fence(JSON.stringify({ ...base, details }))}`);
+  assert.equal(two.report.details, details);
+  assert.match(extractFollowUpReport("no block here").errors[0], /no ```apm-follow-up block/);
+});
+
+test("record: a v4 report stores `v: 4` and `details`; only the newest 5 of 7 keep `details`, all 7 stay (AC-3)", async () => {
+  const { recordFollowUpReport, DETAILS_KEPT } = await import("../workflow/lib/engine/follow-ups.mjs");
+  assert.equal(DETAILS_KEPT, 5);
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
+  const base = { v: 4, status: "on-track", summary: "h", needsYou: [], items: [], metrics: [], missing: [], changes: ["c"], action: null };
+  for (let i = 1; i <= 7; i++) recordFollowUpReport(st, f.id, { ...base, details: `d${i}` }, { run: `r${i}`, now: NOW + i * 1000 });
+  const reports = getFollowUp(st, f.id).reports;
+  assert.equal(reports.length, 7);
+  assert.deepEqual(reports.map((r) => r.details), [undefined, undefined, "d3", "d4", "d5", "d6", "d7"]);
+  assert.deepEqual(reports.map((r) => "details" in r), [false, false, true, true, true, true, true]);
+  assert.deepEqual(reports.map((r) => r.v), Array(7).fill(4), "an entry that lost `details` keeps every other field");
+  assert.deepEqual(reports[0].changes, ["c"]);
+  assert.deepEqual(reports[0].missing, []);
+  recordFollowUpReport(st, f.id, { ...base, details: null }, { run: "r8", now: NOW + 8000 });
+  assert.equal(getFollowUp(st, f.id).reports.at(-1).details, null, "a null `details` is stored as null");
+  for (let i = 9; i <= 25; i++) recordFollowUpReport(st, f.id, { ...base, details: `d${i}` }, { run: `r${i}`, now: NOW + i * 1000 });
+  const kept = getFollowUp(st, f.id).reports;
+  assert.equal(kept.length, 20, "the last 20 reports stay");
+  assert.deepEqual(kept.map((r) => "details" in r).filter(Boolean).length, 5);
+});
+
+test("record: a v4 report does not rewrite entries of v1, v2 and v3 or an entry with no `v` (AC-5)", async () => {
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const { followUpReportSchema } = await import("../shared/follow-up-report.ts");
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
+  const base = { status: "on-track", summary: "h", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  recordFollowUpReport(st, f.id, { v: 1, status: "on-track", summary: "old", changes: [], action: null }, { run: "r1", now: NOW });
+  recordFollowUpReport(st, f.id, { ...base, v: 2 }, { run: "r2", now: NOW + 1000 });
+  recordFollowUpReport(st, f.id, { ...base, v: 3, missing: [] }, { run: "r3", now: NOW + 2000 });
+  const before = JSON.parse(JSON.stringify(getFollowUp(st, f.id).reports));
+  for (let i = 4; i <= 10; i++) recordFollowUpReport(st, f.id, { ...base, v: 4, missing: [], details: `d${i}` }, { run: `r${i}`, now: NOW + i * 1000 });
+  const reports = getFollowUp(st, f.id).reports;
+  assert.deepEqual(reports.slice(0, 3), before, "the entries of v1, v2 and v3 are unchanged");
+  assert.equal("details" in reports[0] || "details" in reports[1] || "details" in reports[2], false);
+  for (const r of reports.slice(0, 3)) assert.equal(followUpReportSchema.parse(r).details, null);
+  assert.equal(followUpReportSchema.parse({ at: "2026-12-26T10:00:00.000Z", status: "on-track", summary: "s", v: 4, details: "# x" }).details, "# x");
 });
 
 test("record: a v3 report keeps `missing` and `v: 3`; v1 and v2 entries have no `missing`", async () => {
