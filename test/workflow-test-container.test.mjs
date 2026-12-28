@@ -106,15 +106,13 @@ test("containerSettings: an empty commands.setup of the resolved config gives np
   assert.equal(containerSettings({ commands: { setup: "make deps" } }).setup, "make deps");
   assert.equal(containerSettings({ commands: { setup: "make deps" }, testContainer: { setup: "pnpm i" } }).setup, "pnpm i");
   assert.equal(containerSettings({ commands: { setup: "" }, testContainer: { setup: "" } }).setup, "npm ci");
-  assert.equal(containerSettings({ commands: {}, engine: { hostLoad: { testRunner: "container" } } }).runner, "container");
 });
 
-test("containerSettings: the repository key testContainer selects the container runner; the deprecated machine key applies only without it (#2375)", () => {
+test("containerSettings: only the repository key testContainer selects the container runner; the removed machine key has no effect (#2375)", () => {
   assert.equal(containerSettings({ commands: {}, testContainer: {} }).runner, "container", "an empty mapping is enough");
   assert.equal(containerSettings({ commands: {}, testContainer: { image: "node:22" } }).runner, "container");
-  assert.equal(containerSettings({ commands: {}, testContainer: {}, engine: { hostLoad: { testRunner: "host" } } }).runner, "container", "the repository key wins over the machine key");
   assert.equal(containerSettings({ commands: {} }).runner, "host", "no key gives the host");
-  assert.equal(containerSettings({ commands: {}, engine: { hostLoad: { testRunner: "host" } } }).runner, "host");
+  assert.equal(containerSettings({ commands: {}, engine: { hostLoad: { testRunner: "container" } } }).runner, "host", "the removed machine key is ignored");
 });
 
 test("containerScript: copies without node_modules and .apm, then runs setup, then the command; a linked worktree gets a repository of its own", () => {

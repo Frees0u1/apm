@@ -221,7 +221,7 @@ async function pause(ms, stopped) {
 }
 
 // The three settings that a sample records, from a loaded config. testRunner is the runner that `apm-flow test` selects
-// (the repository key testContainer, else the deprecated engine.hostLoad.testRunner).
+// from the repository key testContainer.
 export const settingsOf = (config) => ({ capacity: config.dispatch?.capacity, testSlots: config.engine?.hostLoad?.testSlots ?? null, testRunner: containerSettings(config).runner });
 
 async function runSample({ every }, { root, dir }, io) {

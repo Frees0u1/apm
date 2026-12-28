@@ -74,6 +74,12 @@ export const STALE_KEYS = {
 };
 const REMOVED_KEYS = ["maxImplementers"];
 
+// Keys the schema no longer has and that need no migration: reading one is a warning that names what replaced it, so
+// a machine file that still holds it keeps working. Writing it is refused (notAKey).
+export const RETIRED_KEYS = {
+  "engine.hostLoad.testRunner": "engine.hostLoad.testRunner: removed; it has no effect. The repository key testContainer selects the container runner of apm-flow test. Delete engine.hostLoad.testRunner from the machine settings and profiles.",
+};
+
 // A key the schema renamed: reading a config that still has it is a warning and its value goes to the new key
 // (applyRenamedKeys); writing it stays refused (STALE_KEYS).
 export const RENAMED_KEYS = {
@@ -130,7 +136,10 @@ export function applyRenamedKeys(raw) {
   return { raw: out, warnings, found };
 }
 // The refusal for a key that is not in the schema: a removed key names its migration.
-export const notAKey = (key, hint = "") => STALE_KEYS[Array.isArray(key) ? key.join(".") : String(key)] ?? `${key}: not a config key${hint}`;
+export const notAKey = (key, hint = "") => {
+  const k = Array.isArray(key) ? key.join(".") : String(key);
+  return STALE_KEYS[k] ?? RETIRED_KEYS[k] ?? `${key}: not a config key${hint}`;
+};
 
 const node = (t, o = {}) => ({ t, ...o });
 const str = (o) => node("string", o);
@@ -317,7 +326,6 @@ export const SCHEMA = setHomes(obj({
       holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
       fseventsdMaxMB: int({ default: 1024, min: 0, doc: "the resident memory of the macOS fseventsd daemon, in MB, above which apm-flow doctor and the board warn that `sudo killall fseventsd` is needed; a signal only, it pauses nothing; 0 turns the warning off" }),
       testSlots: union([int({ min: 0 }), node("null")], { default: null, doc: "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1" }),
-      testRunner: oneOf(["host", "container"], { doc: "deprecated: the repository key `testContainer` selects the container runner. `container` here still runs the tests of a repository without `testContainer` in the container until the key is removed" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
@@ -536,6 +544,7 @@ const checkObject = (value, n, { errors, warnings, where, at, check }) => {
   for (const [k, v] of Object.entries(value)) {
     if (n.fields[k]) check(v, n.fields[k], [...at, k]);
     else if (n.removed?.includes(k) && STALE_KEYS[joinKey([...at, k])]) errors.push(STALE_KEYS[joinKey([...at, k])]);
+    else if (RETIRED_KEYS[joinKey([...at, k])]) warnings.push(RETIRED_KEYS[joinKey([...at, k])]);
     else if (!n.open) {
       const s = suggest(k, Object.keys(n.fields));
       warnings.push(`${joinKey([...at, k])}: unknown key${s ? ` (did you mean ${joinKey([...at, s])}?)` : ""}`);
@@ -689,14 +698,6 @@ export function validateHomeFile(raw, { home, label }) {
   }
   return { errors, warnings };
 }
-
-// Deprecated: the repository key testContainer selects the container runner of `apm-flow test`, because only the
-// repository knows whether its tests can run in a Linux container. The machine key engine.hostLoad.testRunner still
-// applies to a repository without testContainer until a later change removes it.
-export const TEST_RUNNER_DEPRECATED = "engine.hostLoad.testRunner: deprecated. The repository key testContainer selects the container runner of apm-flow test. Add testContainer to the repository config by PR (an empty mapping uses the default image), then delete engine.hostLoad.testRunner from the machine settings and profiles.";
-
-// The warnings of deprecated keys in a merged config.
-export const deprecationWarnings = (config) => (config?.engine?.hostLoad?.testRunner !== undefined ? [TEST_RUNNER_DEPRECATED] : []);
 
 // Run-policy coherence (4.3): a role's provider is allowed; review providers are allowed; parseOnly providers never
 // receive work. `config` is the merged config (defaults filled or not). Returns error strings.

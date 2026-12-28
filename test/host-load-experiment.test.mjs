@@ -67,14 +67,14 @@ test("sample: a probe that times out gives probeMs null; a missing fseventsd giv
 
 // Two samples on a fake clock and a fake config file: the second sample writes the runner that applies then.
 test("sample: config() is read for each sample, so a runner switch shows in the next sample", async () => {
-  const file = { dispatch: { capacity: { implementer: 2 } }, engine: { hostLoad: { testSlots: 2, testRunner: "host" } } };
+  const file = { dispatch: { capacity: { implementer: 2 } }, engine: { hostLoad: { testSlots: 2 } } };
   const lines = [];
   const deps = {
     ps: () => PS, watch: fakeWatch(), now: clock(Date.UTC(2026, 11, 28, 10)), load: () => ({ load5: 1, cores: 4 }),
     config: () => settingsOf(file), append: (_f, line) => lines.push(JSON.parse(line)), file: "s",
   };
   await sample(deps);
-  file.engine.hostLoad.testRunner = "container";
+  file.testContainer = {};
   file.dispatch.capacity = { implementer: 5 };
   await sample(deps);
   assert.deepEqual(lines.map((r) => r.testRunner), ["host", "container"]);

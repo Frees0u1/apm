@@ -156,20 +156,14 @@ function groupValues(all, key, kitValue) {
 
 // The parts that take part in the merge of step 4: the settings part of each active profile and, when a repository
 // of the new layout or a settings.yml exists, the settings part of settings.yml.
-// A deprecated settings key is not copied: the repository key testContainer selects the test runner.
-const NOT_COPIED = new Map([["engine.hostLoad.testRunner", "deprecated; not copied. The repository key testContainer selects the container runner of apm-flow test: add it to the repository config by PR"]]);
-const copied = ([k]) => homeOf(k) === "settings" && !NOT_COPIED.has(k);
-
 function settingsParts(ctx) {
   const parts = [];
   for (const r of ctx.repos.values()) {
     const a = r.active ? r.profiles.get(r.active) : null;
-    if (!a) continue;
-    for (const [k, why] of NOT_COPIED) if (a.leaves.has(k)) ctx.notes.push(`${r.slug}: profile ${r.active}: ${k} = ${JSON.stringify(a.leaves.get(k))}: ${why}`);
-    parts.push({ repo: r.slug, leaves: new Map([...a.leaves].filter(copied)), info: a.info });
+    if (a) parts.push({ repo: r.slug, leaves: new Map([...a.leaves].filter(([k]) => homeOf(k) === "settings")), info: a.info });
   }
   if (ctx.machineStores.length || ctx.settingsExists) {
-    const own = new Map([...leaves(ctx.existing)].filter(copied));
+    const own = new Map([...leaves(ctx.existing)].filter(([k]) => homeOf(k) === "settings"));
     parts.push({ repo: null, leaves: own, info: new Map([...own.keys()].map((k) => [k, { label: "settings.yml", byRepoFile: false }])) });
   }
   return parts;

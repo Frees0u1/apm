@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, REPO_SETTINGS_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
+import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, notAKey, REPO_SETTINGS_KEYS, RETIRED_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
 import type { Home, SchemaNode } from "../shared/config-schema.mjs";
 import { safeRelPath } from "../shared/safe-rel-path.mjs";
 
@@ -159,13 +159,14 @@ test("config schema: worktreeSeeds validates string and object entries and rejec
   }
 });
 
-test("config schema: engine.hostLoad.testRunner is host or container, deprecated with no default, policy scope, home settings (#2271, #2375)", () => {
+test("config schema: engine.hostLoad.testRunner is removed: reading it is one warning and no error, writing it is refused (#2271, #2375)", () => {
   assert.equal((kitDefaults().engine as { hostLoad: { testRunner?: string } }).hostLoad.testRunner, undefined);
   assert.equal((kitDefaults() as { testContainer?: unknown }).testContainer, undefined, "testContainer is absent unless the repository sets it");
-  assert.equal(scopeOf("engine.hostLoad.testRunner"), "policy");
-  assert.equal(homeOf("engine.hostLoad.testRunner"), "settings");
-  for (const ok of ["host", "container"]) assert.deepEqual(validateValue({ engine: { hostLoad: { testRunner: ok } } }).errors, [], ok);
-  for (const bad of ["docker", "", 1, true]) assert.notDeepEqual(validateValue({ engine: { hostLoad: { testRunner: bad } } }).errors, [], String(bad));
+  const v = validateValue({ engine: { hostLoad: { testRunner: "container" } } });
+  assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.warnings, [RETIRED_KEYS["engine.hostLoad.testRunner"]]);
+  assert.match(v.warnings[0], /testContainer/);
+  assert.equal(notAKey("engine.hostLoad.testRunner"), RETIRED_KEYS["engine.hostLoad.testRunner"]);
   assert.deepEqual(validateValue({ engine: { hostLoad: { testSlots: 2 } } }).errors, [], "a config without the key stays valid");
 });
 

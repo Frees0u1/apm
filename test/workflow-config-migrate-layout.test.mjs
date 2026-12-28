@@ -296,27 +296,26 @@ test("review: a key outside the merge, a subtree --per-repo, an additive repo li
   assert.equal(plan.settings.target.repos["acme/x"].identity, undefined);
 });
 
-test("#2375: the deprecated engine.hostLoad.testRunner is not copied, gives no conflict, and a note names testContainer", () => {
+test("#2375: the removed engine.hostLoad.testRunner is not copied, gives no conflict, and a note says so", () => {
   const w = world();
   const x = w.legacy("acme/x", { profiles: { p: "engine:\n  hostLoad:\n    testRunner: container\n" } });
   w.legacy("acme/y", { profiles: { q: "engine:\n  hostLoad:\n    testRunner: host\n" } });
   const plan = w.plan(x);
   assert.equal(conflictOf(plan, "engine.hostLoad.testRunner"), undefined);
   assert.equal(plan.settings.target.engine?.hostLoad?.testRunner, undefined);
-  assert.ok(plan.notes.some((n) => n.startsWith("acme/x: profile p: engine.hostLoad.testRunner = \"container\": deprecated") && n.includes("testContainer")), plan.notes.join("\n"));
-  assert.ok(plan.notes.some((n) => n.startsWith("acme/y: profile q: engine.hostLoad.testRunner = \"host\"")));
+  assert.ok(plan.notes.includes("acme/x: profile p: engine.hostLoad.testRunner is not a config key; not planned"), plan.notes.join("\n"));
   assert.match(formatLayout(plan), /notes:\n(.*\n)*.*testRunner/);
 });
 
-test("#2375: the loader warns once about engine.hostLoad.testRunner, and a config without it gives no warning", () => {
+test("#2375: the loader warns once about the removed engine.hostLoad.testRunner, and a config without it gives no warning", () => {
   const w = world();
   const x = w.legacy("acme/x", { profiles: { p: "engine:\n  hostLoad:\n    testRunner: container\n" } });
   const y = w.legacy("acme/y", { file: `${BASE}testContainer: {}\n`, profiles: { q: "" } });
   clearResolvedConfig();
   const old = resolveConfig(x, { runtime: false });
   assert.deepEqual(old.errors, []);
-  assert.equal(old.config.engine.hostLoad.testRunner, "container", "the old key keeps its effect");
-  assert.equal(old.warnings.filter((m) => m.startsWith("engine.hostLoad.testRunner: deprecated")).length, 1);
+  assert.equal(old.warnings.filter((m) => m.includes("engine.hostLoad.testRunner: removed; it has no effect")).length, 1, old.warnings.join("\n"));
+  assert.equal(old.warnings.some((m) => m.includes("unknown key")), false);
   clearResolvedConfig();
   const own = resolveConfig(y, { runtime: false });
   assert.deepEqual(own.errors, []);

@@ -247,14 +247,13 @@ export function commandArgv(command) {
 }
 
 // The container options of `runTest` from a resolved config. The repository key `testContainer` (an empty mapping is
-// valid) selects the container runner. The deprecated machine key `engine.hostLoad.testRunner: container` still
-// selects it for a repository without `testContainer`. The config fills `commands.setup` with "", so an empty value
-// counts as not set: the install command is `testContainer.setup`, else `commands.setup`, else `npm ci`.
+// valid) selects the container runner: only the repository knows whether its tests can run in a Linux container. The
+// config fills `commands.setup` with "", so an empty value counts as not set: the install command is
+// `testContainer.setup`, else `commands.setup`, else `npm ci`.
 export function containerSettings(config) {
   const own = config.testContainer;
   const container = own ?? {};
-  const runner = own !== undefined || config.engine?.hostLoad?.testRunner === "container" ? "container" : "host";
-  return { runner, container, setup: container.setup || config.commands?.setup || "npm ci" };
+  return { runner: own === undefined ? "host" : "container", container, setup: container.setup || config.commands?.setup || "npm ci" };
 }
 
 // The prepared container, or null after one warning line that names why the run goes on the host. `fell(reason)` gets the reason.
