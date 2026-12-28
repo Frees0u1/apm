@@ -106,7 +106,8 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (view.isCrossRepository !== false) throw new Error(`PR #${prNum} is from a fork`);
     if (view.baseRefName !== defaultBranch) throw new Error(`PR #${prNum} targets ${view.baseRefName}, not ${defaultBranch}`);
     if (labels.some((l) => ["Manual", "Blocked", "Working"].includes(l))) throw new Error(`PR #${prNum} carries blocking label (${labels.join(", ")})`);
-    if (view.mergeable !== "MERGEABLE") throw gateError("not-mergeable", `PR #${prNum} is not MERGEABLE (${view.mergeable})`);
+    // Only CONFLICTING is a conflict: UNKNOWN is GitHub still computing after a push, so it keeps the general note.
+    if (view.mergeable !== "MERGEABLE") throw view.mergeable === "CONFLICTING" ? gateError("not-mergeable", `PR #${prNum} is not MERGEABLE (${view.mergeable})`) : new Error(`PR #${prNum} is not MERGEABLE (${view.mergeable})`);
     if (view.reviewDecision === "CHANGES_REQUESTED") throw gateError("changes-requested", `PR #${prNum} has unresolved change requests`);
     // `reviewDecision` keeps an older commit's approval after a push, so the head's own reviews decide (as the merge gate does).
     if (liveApprovedOnHead(prNum, slug, head, maintainers, ghExec)) throw gateError("already-approved", `PR #${prNum} is already APPROVED on head ${shortSha(head)}`);

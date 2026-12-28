@@ -206,6 +206,28 @@ test("AC-2: a newer skip ack shows its reason, and the older failed gate text is
   assert.equal(status.details, "PR #30 failed verifier proof (recorded=false)");
 });
 
+test("review fix: a skip reason keeps no double full stop, and the ack's own reason stays as details with the gate text", () => {
+  const dotted = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "", skipApproval: "the verifier proof is stale.", at: iso(T0) }));
+  assert.equal(dotted.note, "The supervisor did not approve: the verifier proof is stale. Review this PR.");
+  assert.deepEqual(dotted.noteMsg.vars, { reason: "the verifier proof is stale" });
+  const only = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "", skipApproval: "...", at: iso(T0) }));
+  assert.deepEqual(only.noteMsg.vars, { reason: "..." }, "a reason that is only punctuation stays as written");
+
+  const both = statusOf30(reviewDoc(
+    { by: "supervisor:a1", reason: "risky migration, wants human eyes", skipApproval: "already approved", at: iso(T0) },
+    { note: "PR #30 has non-green checks", code: "checks", at: iso(T0 - 5000) },
+  ));
+  assert.equal(both.noteMsg.key, "kit.forYou.supervisor.skipped");
+  assert.equal(both.details, "risky migration, wants human eyes\nPR #30 has non-green checks");
+  assert.equal(statusOf30(reviewDoc({ by: "supervisor:a1", reason: "risky migration", skipApproval: "x", at: iso(T0) })).details, "risky migration");
+});
+
+test("review fix: a newer ledger status with no note still carries the failed gate text as details", () => {
+  const status = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "", at: iso(T0) }, { note: "PR #30 failed verifier proof", code: "verifier-proof", at: iso(T0 - 5000) }));
+  assert.equal(status.note, null);
+  assert.equal(status.details, "PR #30 failed verifier proof");
+});
+
 test("AC-3/AC-4: a failed approve maps its gate code to a plain note, and an unknown or missing code to the general one", () => {
   const raw = "PR #30 at 1111111 failed verifier proof (recorded=false)";
   const proof = statusOf30({ outcomes: { [`pr:30:${H1}`]: { kind: "pr", state: "failed", note: raw, code: "verifier-proof", at: iso(T0) } } });

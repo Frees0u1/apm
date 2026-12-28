@@ -35,11 +35,12 @@ export function useSupervisorRow(status: SupervisorCardStatus | undefined) {
 export function SupervisorNote({ p }: { p: { status?: SupervisorCardStatus } }) {
   const t = useT();
   const note = p.status ? supervisorNoteText(p.status, t) : null;
-  if (!note) return null;
+  const details = p.status?.details;
+  if (!note && !details) return null;
   return (
     <View style={{ paddingLeft: space[7] - space[1] }}>
-      <Meta text={note} />
-      {p.status?.details ? <Meta text={p.status.details} /> : null}
+      {note ? <Meta text={note} /> : null}
+      {details ? <Meta text={details} /> : null}
     </View>
   );
 }

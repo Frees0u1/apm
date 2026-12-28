@@ -39,9 +39,12 @@ export const SUPERVISOR_FAILED_NOTES = {
   other: "The supervisor could not approve this PR. Review this PR.",
 };
 
-function skipStatus(reason, at) {
+// The message ends the reason with its own full stop, so the reason loses its trailing sentence punctuation. The ack's
+// own `reason`, when it has one, stays as the details.
+function skipStatus(skipApproval, ackReason, at) {
+  const reason = skipApproval.replace(/[\s.,;:!?。]+$/u, "") || skipApproval;
   const text = SUPERVISOR_SKIP_NOTE.text.replace("{reason}", reason);
-  return statusOf("escalated", text, at, { noteMsg: { key: SUPERVISOR_SKIP_NOTE.key, vars: { reason } } });
+  return statusOf("escalated", text, at, { noteMsg: { key: SUPERVISOR_SKIP_NOTE.key, vars: { reason } }, details: ackReason });
 }
 
 function failedPrStatus(outcome) {
@@ -120,7 +123,7 @@ function statusFromAck(acked) {
     }
   }
   const skip = typeof acked.skipApproval === "string" ? acked.skipApproval.trim() : "";
-  if (skip) return skipStatus(skip, at);
+  if (skip) return skipStatus(skip, typeof acked.reason === "string" ? acked.reason.trim() : "", at);
   return statusOf("escalated", acked.reason || null, at);
 }
 
@@ -206,7 +209,8 @@ function derivePrStatus(outcome, ledgerEntry, deadById) {
   if (outcome?.state === "failed") {
     // A newer ledger status wins, and the card keeps the raw gate text of the failed approve as its details.
     if (ledgerStatus.state !== "pending" && tsOf(ledgerStatus.at) > tsOf(outcome.at)) {
-      return outcome.note && !ledgerStatus.details ? { ...ledgerStatus, details: String(outcome.note) } : ledgerStatus;
+      const details = [ledgerStatus.details, outcome.note].filter(Boolean).join("\n");
+      return details ? { ...ledgerStatus, details } : ledgerStatus;
     }
     return failedPrStatus(outcome);
   }

@@ -649,6 +649,12 @@ test("approvePrGated records handled and failed outcomes + approve-failed event 
   };
   assert.throws(() => approvePrGated({ dir, root: dir, pr: 77, head: head2, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: redChecks, now: T0 + 1060 }), /non-green checks: ci\(fail\)/);
   assert.equal(st.doc("supervisor").get()?.outcomes?.[`pr:77:${head2}`]?.code, "checks");
+  // Only a conflict is `not-mergeable`: UNKNOWN (GitHub still computing after a push) keeps the general code.
+  const withMergeable = (m) => (args) => (args[0] === "pr" && args[1] === "view" ? JSON.stringify({ ...JSON.parse(redChecks(args)), mergeable: m }) : redChecks(args));
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 77, head: head2, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: withMergeable("UNKNOWN"), now: T0 + 1070 }), /not MERGEABLE \(UNKNOWN\)/);
+  assert.equal(st.doc("supervisor").get()?.outcomes?.[`pr:77:${head2}`]?.code, "other");
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 77, head: head2, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: withMergeable("CONFLICTING"), now: T0 + 1080 }), /not MERGEABLE \(CONFLICTING\)/);
+  assert.equal(st.doc("supervisor").get()?.outcomes?.[`pr:77:${head2}`]?.code, "not-mergeable");
 
   // Authorized autopilot agent success records handled outcome with PR title from snap.
   createRun(st, { v: 2, run: "v-77", role: "verifier", state: "recorded", ref: { issue: 7, pr: 77 }, targetHead: head, times: { admitted: new Date(T0 + 1100).toISOString() }, result: { status: "pass", head } }, T0 + 1100);
