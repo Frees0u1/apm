@@ -145,6 +145,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
+   | Hold, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂 |
+   | Provider | 提供方 | A model provider such as claude. Not provider or 提供商 |
+   | Agent | agent | Kept in English, also in the decision cards. Not 代理 |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
@@ -165,7 +168,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 
-   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The decision keys `kit.decision.*` already use 挂起. The Needs you and the other kit batches move the remaining 已搁置 to 挂起 together.
+
+   The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
@@ -183,6 +188,11 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
    Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
    Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
+
+The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
+In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
+In the drafting agent button, write 思考强度 and a space before the inserted thinking level.
+In requests, use 关闭提示 to dismiss a notification and 关闭 to close an issue.
 
 Reviewed batches:
 
