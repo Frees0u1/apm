@@ -94,20 +94,20 @@ test("a zh-CN header line has no English part left", () => {
   assert.equal(line("runningNone"),"心跳 12 秒前 · 没有监督者 · 0 项需要处理");
   assert.equal(line("drainingOne"), "收尾中：还剩 1 个运行 · 由 alice · release");
   assert.equal(line("drainingMany"), "收尾中：还剩 3 个运行 · 由 alice");
-  assert.match(line("noNewWithRuns"), /^暂停接新活：只收尾进行中的任务 · 2 个运行进行中 · 由 alice · 直到 .+ · wind down$/);
-  assert.equal(line("noNewNoRuns"), "暂停接新活：只收尾进行中的任务 · 由 alice");
+  assert.match(line("noNewWithRuns"), /^不接新任务：只收尾进行中的任务 · 2 个运行进行中 · 由 alice · 直到 .+ · wind down$/);
+  assert.equal(line("noNewNoRuns"), "不接新任务：只收尾进行中的任务 · 由 alice");
   assert.match(line("pausedUntil"), /^自 .+ 起由 alice 关闭，直到 .+ · lunch$/);
   assert.match(line("stopped"), /^自 .+ 起由 alice 关闭$/);
   assert.match(line("stoppedMany"), /^自 .+ 起由 alice 关闭 （强制关闭） · 2 个运行已停止$/);
   assert.match(line("stoppedHard"),/^自 .+ 起由 alice 关闭 （强制关闭） · freeze · 1 个运行已停止$/);
-  assert.match(line("providersPaused"), /^所有 Provider 均已暂停：claude 直到 .+, codex 直到出现标签 ship · rate$/);
+  assert.match(line("providersPaused"), /^所有提供方均已暂停：claude 直到 .+, codex 直到出现标签 ship · rate$/);
   assert.match(line("quota"), /^额度：claude 5h 92%, codex 5h 95%$/);
   assert.equal(line("quotaDetail"), "额度：claude 不可用");
   assert.equal(line("missingOne"), "没有监督者 Agent · 1 个决定在等待");
   assert.equal(line("missingReauth"), "没有监督者 Agent · 重新授权后启动");
   assert.equal(line("missingPending"), "没有监督者 Agent · 启动中 · 等待授权");
-  assert.equal(line("missingWaiting"), "没有监督者 Agent · 等待 Provider 额度");
-  assert.equal(line("missingWaitingPending"), "没有监督者 Agent · 已授权 · 等待 Provider 额度");
+  assert.equal(line("missingWaiting"), "没有监督者 Agent · 等待提供方额度");
+  assert.equal(line("missingWaitingPending"), "没有监督者 Agent · 已授权 · 等待提供方额度");
 });
 
 test("engine state words, ages, clock and until text", () => {
@@ -144,7 +144,7 @@ test("provider, quota, capacity, run pill and started-by words", () => {
   for (const x of cases) assert.deepEqual(providerWord(x as never, en), providerWord(x as never));
   assert.deepEqual(providerWord(cases[1] as never, zh), { text: "已暂停 · rate", tone: "warning" });
   assert.deepEqual(providerWord(cases[0] as never, zh), { text: "已暂停 · 额度", tone: "warning" });
-  assert.deepEqual(providerWord(cases[2] as never, zh), { text: "不在配置中", tone: "muted" });
+  assert.deepEqual(providerWord(cases[2] as never, zh), { text: "不在配置档中", tone: "muted" });
   assert.deepEqual(providerWord(cases[3] as never, zh), { text: "已允许", tone: "success" });
   assert.deepEqual(providerWord(provider({ pause: { until: null, by: "a" } }) as never, zh), { text: "已暂停", tone: "warning" });
   assert.equal(quotaText(provider({ status: { available: false } }) as never, zh), "claude 不可用");
@@ -159,10 +159,10 @@ test("provider, quota, capacity, run pill and started-by words", () => {
     assert.deepEqual(runPill(state, null, en), runPill(state), state);
   }
   assert.equal(runPill("odd", null, zh).word, "odd");
-  assert.equal(runPill("recorded", null, zh).word, "完成");
+  assert.equal(runPill("recorded", null, zh).word, "已完成");
   assert.equal(runPill("suspended", null, zh).word, "排队：等额度");
   const uws = (pendingResume: unknown) => ({ userWaitSuspended: { pendingResume, reason: "r", thresholdMinutes: 5, since: at(0) } }) as never;
-  assert.equal(runPill("waiting", uws(null), zh).word, "已挂起：等你处理");
+  assert.equal(runPill("waiting", uws(null), zh).word, "已休眠：等你处理");
   assert.equal(runPill("waiting", uws({ answer: "x" }), zh).word, "排队：待恢复");
   assert.equal(runPill("waiting", uws(null)).word, "suspended: waiting on you");
 

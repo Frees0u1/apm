@@ -103,6 +103,19 @@ test("zh-CN For you card terms match the rest of the board", () => {
   }
 });
 
+test("zh-CN panel text keeps one term for hold, suspended run, provider and profile", () => {
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (!key.startsWith("kit.panel.")) continue;
+    const forms = typeof text === "string" ? [text] : Object.values(text);
+    for (const form of forms) {
+      assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
+      assert.doesNotMatch(form, /Provider|配置(?!档)/, `${key}: use 提供方 and 配置档`);
+    }
+    if (key.startsWith("kit.panel.holds.title")) assert.match(String(text), /已挂起/, key);
+    if (/suspend|slot\.suspended|event\.clear/.test(key)) assert.match(JSON.stringify(text), /休眠/, `${key}: a suspended run reads 休眠`);
+  }
+});
+
 test("label checks reject missing names, changed case and partial matches", () => {
   const key = "engine.pause.intro.noNew";
   for (const other of ["Backlog", "ready和Backlog", "NotReady和Backlog"]) {

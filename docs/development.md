@@ -136,12 +136,19 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
+   | Hold, held | 挂起 | The engine does not start work on an item until the hold ends |
+   | Suspended (run) | 休眠 | A run that left its slot and waits for an answer |
+   | Provider | 提供方 | An AI provider such as claude or codex. Do not keep `Provider` in English |
+   | Profile | 配置档 | Also in the panel source badge (配置档：name) and the provider word 不在配置档中 |
+   | No new work | 不接新任务 | The engine state that finishes in-flight work only |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
    The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
-   A hold that ends is a status change. Describe it as 挂起已解除.
+   A hold that ends is a status change. Describe it as 挂起已解除. A suspended run never uses 挂起: it uses 休眠 (休眠已清除 when the suspension ends).
+
+   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*`, `brief.suspended.title` and `agents.idle.held` still use 挂起 or 已挂起 for a suspended run. Their batches change them to 休眠.
 
    The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
