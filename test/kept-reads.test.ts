@@ -10,7 +10,8 @@ import { isKeptAt, keptKey, keptNow, keptOptions, keptSince, listFailure, noErro
 import { issuesView, prsView } from "../client/repo-scope.ts";
 import { createRunsTracker, type KeptPages, type PageResult } from "../client/runsSections.ts";
 import { createTabTimings, tabTimings } from "../client/tab-timings.ts";
-import { agentStats, boardPrs, keptStatsSchema, whoami } from "../shared/contracts.ts";
+import { agentStats, boardPrs, keptStatsSchema, supervisorSummary, whoami } from "../shared/contracts.ts";
+import { pickDay } from "../client/report-day.ts";
 
 const src = (file: string) => readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
 // The tests name an entry by the RPC name, as the hooks do.
@@ -169,6 +170,21 @@ test("Stats keeps one window per repository: another window is a miss, and an un
   assert.equal(options("7d").initialData(), undefined);
   keptPut(repo, agentStats.name, { window: "3y", data: ok });
   assert.equal(options("30d").initialData(), undefined, "an entry with an unknown window is a miss");
+});
+
+test("Supervisor today: a kept summary seeds the view only for the same day start; another or a missing since is a miss", () => {
+  const repo = repoName();
+  const since = "2026-12-27T15:00:00.000Z";
+  const swaps = (s: string | null) => ({ status: "ok" as const, computedAt: "2026-12-28T04:00:00.000Z", day: { since: s, swaps: 4, permissions: { approved: 0, escalated: 0 }, code: { approved: 0, escalated: 0 }, defects: [] } });
+  const options = (start: string) => keptOptions({ key: ["apm", "supervisor-day", repo, "Asia/Tokyo", start], repo, name: supervisorSummary.name, schema: supervisorSummary.output, staleMs: 0, pick: pickDay(start) });
+  keptPut(repo, supervisorSummary.name, swaps(since));
+  const hit = options(since).initialData();
+  assert.equal(hit?.status === "ok" && hit.day.swaps, 4, "the same start seeds the view");
+  assert.equal(options("2026-12-28T15:00:00.000Z").initialData(), undefined, "a new cutoff is a miss");
+  keptPut(repo, supervisorSummary.name, swaps(null));
+  assert.equal(options(since).initialData(), undefined, "a summary without since is a miss");
+  keptPut(repo, supervisorSummary.name, { status: "no-checkout" });
+  assert.equal(options(since).initialData(), undefined, "a non-ok answer is a miss");
 });
 
 test("a kept read is listed once in Tab opens as cached, and the refresh does not replace that entry", async () => {
