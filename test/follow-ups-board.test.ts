@@ -22,7 +22,7 @@ const { normalizeQueued } = (await import(cliModule)) as { normalizeQueued: (ent
 
 const REPO = "acme/widgets";
 const AT = "2026-12-27T10:00:00.000Z";
-const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, needsYou: [], items: [], metrics: [], changes: ["c"], action: "act" });
+const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, needsYou: [], items: [], metrics: [], missing: [], changes: ["c"], action: "act" });
 const row = (over: Partial<FollowUpRow> = {}): FollowUpRow => ({
   id: "fu-1", title: "Does #12 land?", subject: 12, schedule: { time: "09:00", days: ["daily"] }, scheduleOn: true, nextReportAt: "2026-12-28T09:00:00.000Z",
   lastSkip: null, seenAt: null, reports: [rep("needs-attention", "2026-12-27T09:00:00.000Z")], ...over,
@@ -186,6 +186,37 @@ test("AC-1: every follow-up action runs `apm-flow follow-up` through write(), an
     assert.equal(rpc.input.safeParse({ repo: REPO, id: "--json" }).success, false);
     assert.equal(rpc.input.safeParse({ repo: REPO, id: "fu-12" }).success, true);
   }
+});
+
+test("AC-5 (#2314): Add with try passes --try and returns the trial; Report now on an item with no report runs `follow-up try`", async () => {
+  const calls: string[][] = [];
+  let trial: { queued: boolean; why?: string } = { queued: true };
+  const deps = {
+    checkoutOf: async () => "/src/widgets", host: () => null, nudge: () => {}, checkRepo: async (r: string) => r, login: async () => "alice",
+    cli: async (_c: string, args: string[]) => {
+      calls.push(args);
+      return args[1] === "add" ? JSON.stringify({ id: "fu-3", title: "T", trial }, null, 2) : JSON.stringify({ queued: false, followUp: "fu-3", why: "paused: holiday" }, null, 2);
+    },
+    line: { forgetRepo: () => {} }, setTimer: () => 0, clearTimer: () => {}, now: () => 0,
+    records: () => ({ bindings: new Map(), reviews: new Map() }), language: () => null,
+  } as unknown as ApmDeps;
+  const apm = createApm(deps);
+  const queued = await apm.followUpAdd(REPO, { title: "T", question: "Q?", try: true });
+  assert.deepEqual(calls[0], ["follow-up", "add", "--title", "T", "--question", "Q?", "--try", "--json", "--by", "alice"]);
+  assert.deepEqual([queued.id, queued.trial, queued.message], ["fu-3", { queued: true }, "Added fu-3 and queued a report run."]);
+  trial = { queued: false, why: "no quota: claude 96%" };
+  const refused = await apm.followUpAdd(REPO, { title: "T", question: "Q?", try: true });
+  assert.deepEqual([refused.id, refused.trial, refused.message], ["fu-3", trial, "Added fu-3. Queued nothing: no quota: claude 96%"]);
+  const plain = await apm.followUpAdd(REPO, { title: "T", question: "Q?" });
+  assert.equal("trial" in plain, false, "without try the answer has no trial");
+  assert.equal(calls[2].includes("--try"), false);
+  const tried = await apm.followUpReport(REPO, "fu-3", true);
+  assert.deepEqual(calls[3].slice(0, 3), ["follow-up", "try", "fu-3"]);
+  assert.deepEqual([tried.queued, tried.why], [false, "paused: holiday"]);
+  await apm.followUpReport(REPO, "fu-3");
+  assert.equal(calls[4][1], "report");
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "Q?", try: true }).success, true);
+  assert.equal(followUpReport.input.safeParse({ repo: REPO, id: "fu-3", try: true }).success, true);
 });
 
 test("AC-1 (#2148): followUpAdd and followUpSchedule each run one apm-flow command with strict validation and clean responses", async () => {

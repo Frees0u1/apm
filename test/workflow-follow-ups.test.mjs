@@ -1,7 +1,7 @@
 // Follow-ups: the record, its validation, the schedule and the remove event, on the in-memory state (no directory).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { addFollowUp, formatFollowUp, getFollowUp, listFollowUps, markFollowUpSeen, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
+import { addFollowUp, editFollowUp, formatFollowUp, getFollowUp, listFollowUps, markFollowUpSeen, removeFollowUp, scheduleFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
 import { exportAll } from "../workflow/lib/engine/state/common.mjs";
 import { memoryState } from "../workflow/lib/engine/state/index.mjs";
 
@@ -9,12 +9,46 @@ const NOW = Date.parse("2026-12-26T10:00:00Z");
 const input = { title: "Does #12 land?", question: "Did the PR merge?", subject: "12", hints: ["check CI"], until: "2027-01-31" };
 const code = (c) => (e) => e.code === c;
 
+test("edit preserves old records and skips writes for equal values", () => {
+  const st = memoryState();
+  const doc = st.doc("follow-ups");
+  const old = {
+    ...addFollowUp(st, input, { by: "owner", now: NOW }),
+    schedule: { time: "08:00", days: ["daily"] }, scheduleOn: true,
+    nextReportAt: "next", seenAt: "seen", lastReportAt: "last",
+    lastSkip: { at: "then", reason: "quota" }, reports: [{ summary: "first" }],
+  };
+  doc.set({ v: 1, seq: 1, followUps: [old] });
+  const before = getFollowUp(st, old.id);
+  assert.deepEqual(before, { ...old, updatedAt: null, updatedBy: null });
+  assert.doesNotMatch(formatFollowUp(before), /updated:/);
+  let writes = 0;
+  const counted = { ...st, doc: () => ({
+    update: (fn) => doc.update((current) => {
+      const next = fn(current);
+      if (next !== undefined) writes++;
+      return next;
+    }),
+  }) };
+  const fields = { title: "New", question: "When?", subject: 4, until: null, hints: ["a", "b"] };
+  const changed = editFollowUp(counted, old.id, fields, { by: "editor", now: NOW });
+  assert.deepEqual(changed, { ...old, ...fields, updatedBy: "editor", updatedAt: new Date(NOW).toISOString() });
+  assert.match(formatFollowUp(changed), /updated: .* by editor/);
+  for (const change of [{}, { hints: [" a ", "b"], subject: "4" }]) {
+    assert.deepEqual(editFollowUp(counted, old.id, change, { by: "other" }), changed);
+  }
+  assert.equal(writes, 1);
+  assert.deepEqual(listFollowUps(st), [changed]);
+  assert.deepEqual(st.events.read(), []);
+  assert.deepEqual(editFollowUp(st, old.id, { hints: ["b", "a"] }).hints, ["b", "a"]);
+});
+
 test("add stores the epic fields and returns ids in sequence", () => {
   const st = memoryState({ now: () => NOW });
   const a = addFollowUp(st, input, { by: "maintainer", now: NOW });
   const b = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
   assert.deepEqual([a.id, b.id], ["fu-1", "fu-2"]);
-  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, lastSkip: null, reports: [], seenAt: null });
+  assert.deepEqual(getFollowUp(st, "fu-1"), { id: "fu-1", title: "Does #12 land?", question: "Did the PR merge?", subject: 12, hints: ["check CI"], schedule: null, scheduleOn: false, until: "2027-01-31", createdBy: "maintainer", createdAt: "2026-12-26T10:00:00.000Z", lastReportAt: null, nextReportAt: null, lastSkip: null, reports: [], seenAt: null, updatedBy: null, updatedAt: null });
   assert.equal(listFollowUps(st).length, 2);
   assert.ok("follow-ups" in exportAll(st));
 });
@@ -74,15 +108,25 @@ test("the handler accepts only sub-commands the manifest scopes: writes are the 
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
   const subs = [...body.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(subs.sort(), ["add", "list", "remove", "report", "schedule", "seen", "show"]);
-  for (const sub of ["add", "schedule", "remove", "report"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
+  assert.deepEqual(subs.sort(), ["add", "edit", "list", "remove", "report", "schedule", "seen", "show", "try"]);
+  for (const sub of ["add", "edit", "schedule", "remove", "report", "try"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
+  assert.deepEqual(lookup("follow-up", "edit").caps, lookup("follow-up", "schedule").caps);
   for (const sub of ["list", "show"]) assert.ok(lookup("follow-up", sub).roles.includes("implementer"), sub);
+});
+
+test("the CLI: try and add --try are listed in the flags and the help (#2314 AC-4)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const flags = readFileSync(new URL("../workflow/lib/cli-flags.mjs", import.meta.url), "utf8");
+  assert.match(flags, /"follow-up": \{[^\n]*"--try": false/);
+  const help = readFileSync(new URL("../workflow/lib/help.mjs", import.meta.url), "utf8");
+  assert.match(help, /follow-up try <id>/);
+  assert.match(help, /\[--try\]/);
 });
 
 test("the library and the CLI handler import no GitHub module", async () => {
   const { readFileSync } = await import("node:fs");
   const lib = readFileSync(new URL("../workflow/lib/engine/follow-ups.mjs", import.meta.url), "utf8");
-  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "./runs.mjs", "./store.mjs", "./state/index.mjs"]);
+  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "../denial-shape.mjs", "./runs.mjs", "./store.mjs", "./state/index.mjs"]);
 });
 
 test("the report schema file is the engine's constant, and the validator agrees with it on samples (AC-4)", async () => {
@@ -92,7 +136,10 @@ test("the report schema file is the engine's constant, and the validator agrees 
   assert.deepEqual(file, JSON.parse(JSON.stringify(FOLLOW_UP_SCHEMA)));
   assert.equal(file.additionalProperties, false);
   assert.deepEqual(file.properties.status.enum, ["on-track", "needs-attention", "done", "unknown"]);
-  assert.deepEqual(file.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"]);
+  assert.deepEqual(file.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action"]);
+  assert.equal(file.properties.v.const, 3);
+  assert.deepEqual(file.properties.missing.items.properties.source.enum, ["sandbox", "broker", "other"]);
+  assert.equal(file.properties.missing.maxItems, 10);
   const limits = [file.properties.summary.maxLength, file.properties.needsYou.maxItems, file.properties.items.maxItems, file.properties.metrics.maxItems, file.properties.changes.maxItems];
   assert.deepEqual(limits, [100, 5, 12, 5, 5]);
   assert.equal(file.properties.summary.pattern, "^[^\\r\\n]+$", "the schema file refuses a line break in the headline");
@@ -118,6 +165,63 @@ test("the report schema file is the engine's constant, and the validator agrees 
   for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s).slice(0, 80));
   for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s).slice(0, 120));
   assert.ok(validateFollowUpReport(ok, { run: "r2" }).length > 0, "a report of another run is refused");
+});
+
+test("format v3: `missing` items validate; v2 stays valid; limits, source and shape are checked (AC-1, AC-2)", async () => {
+  const { validateFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const v2 = { v: 2, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  const v3 = { ...v2, v: 3, missing: [] };
+  const m = { what: "gh pr list", reason: "network blocked", provider: "codex", source: "sandbox" };
+  const n = (k) => "x".repeat(k);
+  const accepted = [v2, v3, { ...v3, missing: [m, { ...m, source: "broker" }, { ...m, source: "other" }] }, { ...v3, missing: Array(10).fill({ what: n(100), reason: n(100), provider: n(32), source: "other" }) }];
+  const refused = [
+    { ...v3, missing: Array(11).fill(m) }, { ...v3, missing: [{ ...m, source: "network" }] }, { ...v3, missing: [{ ...m, what: n(101) }] }, { ...v3, missing: [{ ...m, reason: "" }] },
+    { ...v3, missing: [{ ...m, provider: n(33) }] }, { ...v3, missing: [{ ...m, extra: 1 }] }, { ...v3, missing: [{ what: "x", reason: "r", provider: "p" }] }, { ...v3, missing: "none" },
+    Object.fromEntries(Object.entries(v3).filter(([k]) => k !== "missing")), { ...v2, missing: [] }, { ...v3, v: 4 },
+  ];
+  for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s).slice(0, 80));
+  for (const s of refused) assert.ok(validateFollowUpReport(s).length > 0, JSON.stringify(s).slice(0, 120));
+  assert.match(validateFollowUpReport({ ...v3, v: 4 })[0], /v must be 3/);
+  assert.match(validateFollowUpReport({ ...v3, missing: [{ ...m, source: "network" }] }).join(), /source must be one of sandbox, broker, other/);
+});
+
+test("record: a v3 report keeps `missing` and `v: 3`; v1 and v2 entries have no `missing`", async () => {
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
+  const base = { status: "on-track", summary: "h", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  const missing = [{ what: "gh pr list", reason: "network blocked", provider: "codex", source: "sandbox" }];
+  recordFollowUpReport(st, f.id, { ...base, v: 2 }, { run: "r1", now: NOW });
+  recordFollowUpReport(st, f.id, { ...base, v: 3, missing }, { run: "r2", now: NOW + 1000 });
+  const [a, b] = getFollowUp(st, f.id).reports;
+  assert.deepEqual([a.v, "missing" in a], [2, false]);
+  assert.deepEqual([b.v, b.missing], [3, missing]);
+  assert.match(formatFollowUp(getFollowUp(st, f.id)), /missing: gh pr list \(sandbox, codex\): network blocked/);
+});
+
+test("`missing:` lines hide a private path or a token in `what` and `reason`, in follow-up show and engine run (review finding 1)", async () => {
+  const { formatMissing } = await import("../workflow/lib/denial-shape.mjs");
+  const { recordFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
+  const st = memoryState({ now: () => NOW });
+  const f = addFollowUp(st, { title: "t", question: "q" }, { by: "maintainer", now: NOW });
+  const base = { v: 3, status: "on-track", summary: "h", needsYou: [], items: [], metrics: [], changes: [], action: null };
+  const missing = [{ what: "cat /Users/alice/notes.txt", reason: "sandbox refused", provider: "codex", source: "sandbox" }, { what: "git fetch", reason: "no rule", provider: "codex", source: "broker" }];
+  recordFollowUpReport(st, f.id, { ...base, missing }, { run: "r1", now: NOW });
+  const shown = formatFollowUp(getFollowUp(st, f.id));
+  assert.doesNotMatch(shown, /alice|\/Users/);
+  assert.match(shown, /missing: \(redacted\) \(sandbox, codex\): sandbox refused/);
+  assert.match(shown, /missing: git fetch \(broker, codex\): no rule/);
+  assert.deepEqual(formatMissing(missing), shown.split("\n").filter((l) => l.startsWith("  missing:")));
+  assert.deepEqual(formatMissing(undefined), []);
+});
+
+test("the board schema reads a v3 entry with `missing` and a v2 entry as an empty list (AC-7)", async () => {
+  const { followUpReportSchema } = await import("../shared/follow-up-report.ts");
+  const base = { at: "2026-12-26T10:00:00.000Z", status: "on-track", summary: "s" };
+  const missing = [{ what: "w", reason: "r", provider: "codex", source: "broker" }];
+  assert.deepEqual(followUpReportSchema.parse({ ...base, v: 3, missing }).missing, missing);
+  assert.deepEqual(followUpReportSchema.parse({ ...base, v: 2 }).missing, []);
+  assert.equal(followUpReportSchema.safeParse({ ...base, v: 3, missing: [{ ...missing[0], source: "x" }] }).success, false);
 });
 
 test("a report of format v1 stays valid (backward compatibility)", async () => {
@@ -226,7 +330,7 @@ test("the CLI: seen and add --at/--days (#2146 AC-1, AC-2)", async () => {
   const src = readFileSync(new URL("../workflow/lib/cli/local.mjs", import.meta.url), "utf8");
   const body = src.slice(src.indexOf("export async function followUp"), src.indexOf("export async function mcp"));
   assert.match(body, /sub === "seen"/);
-  assert.match(body, /--days needs --at/);
+  assert.match(src, /--days needs --at/);
   const { lookup } = await import("../workflow/lib/manifest.mjs");
   assert.deepEqual(lookup("follow-up", "seen").roles, [], "no worker role marks a report as seen");
   assert.deepEqual(lookup("follow-up", "seen").caps, ["state"]);

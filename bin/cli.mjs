@@ -33,6 +33,7 @@ const exit = (code) => {
 async function checkArgs(cmd, args, print) {
   const { FLAGS } = await lib("cli-flags");
   const allowed = FLAGS[`${cmd} ${args[0]}`] || FLAGS[cmd] || {};
+  const invalidValue = cmd === "follow-up" && args[0] === "edit" ? (message) => { throw new Error(message); } : fail;
   const bad = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -46,7 +47,7 @@ async function checkArgs(cmd, args, print) {
     else if (allowed[a]) {
       // An option's value never looks like a flag: `--title --dry-run` must not eat --dry-run (it once filed for real).
       const v = args[i + 1];
-      if (v === undefined || v === "--" || /^--[a-z]|^-[a-zA-Z]$/.test(v)) fail(`apm-flow ${cmd}: ${a} needs a value${v === undefined || v === "--" ? "" : `, not the flag ${v}`}\n${await usage(cmd)}`);
+      if (v === undefined || v === "--" || /^--[a-z]|^-[a-zA-Z]$/.test(v)) invalidValue(`apm-flow ${cmd}: ${a} needs a value${v === undefined || v === "--" ? "" : `, not the flag ${v}`}\n${await usage(cmd)}`);
       i++;
     }
   }

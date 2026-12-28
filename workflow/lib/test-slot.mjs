@@ -253,8 +253,8 @@ export function containerSettings(config) {
   return { runner: config.engine?.hostLoad?.testRunner ?? "host", container, setup: container.setup || config.commands?.setup || "npm ci" };
 }
 
-// The prepared container, or null after one warning line that names why the run goes on the host.
-async function containerBox({ command, setup, cwd, container, env, runtime, stderr, signal }) {
+// The prepared container, or null after one warning line that names why the run goes on the host. `fell(reason)` gets the reason.
+async function containerBox({ command, setup, cwd, container, env, runtime, stderr, signal, fell }) {
   let reason;
   try {
     const { prepareContainer, dockerRuntime } = await import("./test-container.mjs");
@@ -264,6 +264,7 @@ async function containerBox({ command, setup, cwd, container, env, runtime, stde
   } catch (e) {
     reason = e.message;
   }
+  fell(reason);
   if (!signal.aborted) stderr.write(`test-slot: container runner unavailable: ${reason}; running on the host\n`);
   return null;
 }
@@ -277,7 +278,11 @@ const CONTAINER_START_FAILED = 125;
 // is the `testContainer` setting, `setup` the install command and `runtime` the container runtime (default: Docker CLI).
 // With no runtime that answers, or a container that does not start, one warning line names the reason and the command runs
 // on the host.
-export async function runTest({ command, cwd, testSlots = null, env = process.env, cores = os.availableParallelism(), stderr = process.stderr, runner = "host", container = {}, setup = "", runtime = null }) {
+// `onEnd(record)` (optional) gets one record of a run that started, once, after the slot is freed and before the result
+// returns or this process dies of the signal: `{ startedAt, wallMs, runner, fallback?, code, signal }` (`runner` is the
+// one that ran the command; `fallback` is the reason a container run went to the host). The clock starts when the slot is
+// held. An exception from `onEnd` is ignored. A run that a signal ends before the command starts gives no record.
+export async function runTest({ command, cwd, testSlots = null, env = process.env, cores = os.availableParallelism(), stderr = process.stderr, runner = "host", container = {}, setup = "", runtime = null, onEnd = null }) {
   if (!command || !command.trim()) {
     stderr.write(`${SKIP_LINE}\n`);
     return 0;
@@ -311,6 +316,8 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     }
     abort.abort();
     release();
+    // The command already ended and the container clean-up (output copy) still runs: the run counts, with this signal.
+    if (child) record(null, pending ?? s);
     die(s);
   };
   const handlers = SIGNALS.map((s) => [s, () => onSignal(s)]);
@@ -327,8 +334,23 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     }
   }
 
+  const startedAt = Date.now();
+  let fallback = null;
+  let ended = false;
+  // One record per run, after cleanup() and before the result or the death by signal. Never throws.
+  const record = (code, signal) => {
+    if (ended || typeof onEnd !== "function") return;
+    ended = true;
+    try {
+      const ran = box ? "container" : "host";
+      onEnd({ startedAt, wallMs: Date.now() - startedAt, runner: ran, ...(fallback ? { fallback } : {}), code: code ?? null, signal: signal ?? null });
+    } catch (e) {
+      ignore("the run log never changes the result of the run", e);
+    }
+  };
+
   if (runner === "container") {
-    box = await containerBox({ command: command.trim(), setup, cwd, container, env, runtime, stderr, signal: abort.signal });
+    box = await containerBox({ command: command.trim(), setup, cwd, container, env, runtime, stderr, signal: abort.signal, fell: (r) => { fallback = r; } });
     // A signal during the preparation already ended this process.
     if (abort.signal.aborted) await new Promise(() => {});
   }
@@ -356,11 +378,13 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     child.on("error", (e) => {
       stderr.write(`test-slot: ${argv[0]}: ${e.message}\n`);
       cleanup();
+      record(127, null);
       resolve(127);
     });
     child.on("exit", (code, signal) => {
       cleanup();
       const s = pending ?? signal;
+      record(s ? null : (code ?? 1), s);
       if (s) die(s);
       else resolve(code ?? 1);
     });
@@ -381,6 +405,7 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
       }
       if (failure) return resolve(failure);
       cleanup();
+      record(s ? null : (code ?? 1), s);
       if (s) die(s);
       else resolve(code ?? 1);
     };
@@ -402,6 +427,7 @@ export async function runTest({ command, cwd, testSlots = null, env = process.en
     const r = await inContainer();
     if (typeof r === "number") return r;
     stderr.write(`test-slot: container runner unavailable: ${r}; running on the host\n`);
+    fallback = r;
     box = null;
     child = null;
   }

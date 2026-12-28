@@ -3,7 +3,7 @@ import { Icon, Markdown, ScrollView, useToast } from "@getpaseo/plugin/client/ui
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "./useConfirm";
 import { useT, type MessageKey, type Translate } from "./i18n";
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Animated, RefreshControl, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprovePr, STALE_DESIGN, STALE_HEAD, toggleManual, type Pr } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
@@ -41,6 +41,11 @@ import { useTone, refOf, ManualBadge } from "./Board";
 import { TAB } from "./tab-timings.ts";
 import { useTabFirstContent } from "./useTabTiming";
 import { KeptMark } from "./KeptMark";
+import { footerMode } from "./footer-fit";
+
+const noop = () => {};
+// The hidden copy a width is measured on does nothing when pressed.
+const go = (inert: boolean, fn: () => void) => (inert ? noop : fn);
 
 /* ---------- For you: Needs you, In flight and a review sheet (docs/design.md 2.3, server/logic.ts prColumn) ---------- */
 
@@ -216,7 +221,7 @@ function confirmLabel(confirm: ReturnType<typeof approvalConfirmation>, verb: st
 // Approve posts the repository's approve comment instead. Hooks stay out here, in the component that renders the Sheet.
 function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean; canSend(): boolean; onClose(): void }) {
   const selfApprove = pr.selfApprove ?? "";
-  const { c, compact, multi, reduceMotion } = useUi();
+  const { c, multi, reduceMotion } = useUi();
   const qc = useQueryClient();
   const toast = useToast();
   const t = useT();
@@ -333,6 +338,46 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
     ...(sum.data ? [{ labelKey: "review.sheet.changes" as const, value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
   ];
 
+  // The footer groups. Take over / Open on GitHub hide while a confirm, a pending action or the Revise box shows.
+  const showLeft = !(boxOpen || pending || confirming);
+  const showDecision = boxOpen || confirming || canAct;
+  const [fit, setFit] = useState({ avail: 0, labels: 0, icons: 0, decision: 0 });
+  const measure = (key: "labels" | "icons" | "decision", w: number) => { const v = Math.ceil(w); setFit((f) => (f[key] === v ? f : { ...f, [key]: v })); };
+  const mode = footerMode({ ...fit, decision: showDecision ? fit.decision : 0, gap: space[2] });
+  const stacked = showLeft && showDecision && mode === "stacked";
+  // `inert` builds the hidden copy the width is measured on: it cannot be pressed and is not read out.
+  const leftGroup = (labels: boolean, inert = false) => {
+    const manualLabel = manualMut.isPending ? t("review.manual.saving") : pr.manual ? t("review.manual.handBack") : t("review.manual.takeOver");
+    const githubLabel = t("review.sheet.openGithub");
+    return (
+      <>
+        <Btn kind="quiet" icon="Hand" disabled={inert || manualMut.isPending || handBack.checking || !canSend()} label={labels ? manualLabel : null} title={labels ? undefined : manualLabel}
+          a11y={pr.manual ? t("review.manual.handBackA11y", { n: pr.number }) : t("review.manual.takeOverA11y", { n: pr.number })}
+          onPress={inert ? noop : onManual} />
+        <Btn kind="quiet" icon="ExternalLink" disabled={inert} label={labels ? githubLabel : null} title={labels ? undefined : githubLabel} a11y={t("review.sheet.openGithubA11y", { n: pr.number })} onPress={inert ? noop : () => open(pr.url)} />
+      </>
+    );
+  };
+  // The decision buttons, the main one last. Approve or Accept is the one `accent` button; Revise is `secondary`.
+  const boxButtons = (inert: boolean) => boxOpen ? [
+    <Btn key="cancelRevise" kind="quiet" label={t("common.cancel")} a11y={t("review.sheet.cancelRevise")} disabled={inert} onPress={go(inert, () => { setWriting(false); setText(""); })} />,
+    <Btn key="send" kind="primary" label={t("review.sheet.send")} a11y={t("review.sheet.sendA11y", { n: pr.number })} disabled={inert || !text.trim()}
+      onPress={go(inert, () => { setWriting(false); send({ kind: "revise", headSha: sha, body: text.trim() }); })} />,
+  ] : !pending && confirming ? [
+    <Btn key="cancel" kind="quiet" label={t("common.cancel")} a11y={t(design ? "review.sheet.cancelAccepting" : "review.sheet.cancelApproval")} disabled={inert} onPress={go(inert, pin.clear)} />,
+  ] : [];
+  const reviseButton = (inert: boolean) => canAct && !pending && !confirming && !writing && !own ? [
+    <Btn key="revise" kind="secondary" icon="MessageSquare" label={t("review.sheet.revise")} a11y={t("review.sheet.reviseA11y", { n: pr.number })} disabled={inert}
+      onPress={go(inert, () => { clearActErrors(qc, actKey); setWriting(true); })} />,
+  ] : [];
+  const mainButton = (inert: boolean) => canAct && !boxOpen ? [
+    <Btn key="main" kind={confirming || pending ? confirm.confirmKind : "accent"} icon={confirming || pending ? undefined : "Check"} disabled={inert || pending} shrink
+      a11y={confirming ? confirm.confirmA11y : t(design ? "review.sheet.acceptA11y" : "review.sheet.approveA11y", { n: pr.number })}
+      label={pending ? t(ACT_PENDING[last!.variables!.kind]) : confirming ? confirmLabel(confirm, verb, t) : verb}
+      onPress={go(inert, () => { if (confirmSha !== null) { if (send({ kind: confirm.actionKind, headSha: confirmSha })) onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } })} />,
+  ] : [];
+  const decisionButtons = (inert: boolean): ReactElement[] => [...boxButtons(inert), ...reviseButton(inert), ...mainButton(inert)];
+
   // The action row, the confirm step's notice and a failure sit in the footer, outside the scroll area, so confirming
   // and retrying never need a scroll.
   const footer = (
@@ -352,39 +397,24 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
           </Text>
         </Animated.View>
       ) : null}
-      {/* Two groups: Take over / Open on GitHub, then the decision (Revise, Approve last; or Cancel and the confirm).
-          The decision group never wraps. On compact the other group gets its own line above it. */}
-      <View style={{ flexDirection: compact ? "column" : "row", justifyContent: "flex-end", alignItems: compact ? "stretch" : "center", gap: space[2] }}>
-        {boxOpen || pending || confirming ? null : (
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: compact ? "flex-start" : "flex-end", alignItems: "center", gap: space[2] }}>
-            <Btn kind="quiet" icon="Hand" disabled={manualMut.isPending || handBack.checking || !canSend()}
-              label={manualMut.isPending ? t("review.manual.saving") : pr.manual ? t("review.manual.handBack") : t("review.manual.takeOver")}
-              a11y={pr.manual ? t("review.manual.handBackA11y", { n: pr.number }) : t("review.manual.takeOverA11y", { n: pr.number })}
-              onPress={onManual} />
-            <Btn kind="secondary" icon="ExternalLink" label={t("review.sheet.openGithub")} a11y={t("review.sheet.openGithubA11y", { n: pr.number })} onPress={() => open(pr.url)} />
+      {/* One row, two zones (docs/design.md 2.3.2): Take over / Open on GitHub at the left edge, the decision (Revise, then
+          Approve as the one filled button; or Cancel and the confirm) at the right edge. The measured footer width picks the
+          layout (client/footer-fit.ts). The groups are measured on hidden copies, so the picked layout does not change them. */}
+      <View onLayout={(e) => { const w = Math.floor(e.nativeEvent.layout.width); setFit((f) => (f.avail === w ? f : { ...f, avail: w })); }}
+        style={{ flexDirection: stacked ? "column" : "row", justifyContent: showLeft ? "space-between" : "flex-end", alignItems: stacked ? "stretch" : "center", gap: space[2] }}>
+        {showLeft ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>{leftGroup(mode === "labels" || (stacked && fit.labels <= fit.avail))}</View> : null}
+        {showDecision ? (
+          <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: stacked ? "space-between" : "flex-end", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0 }}>
+            {decisionButtons(false).map((b) => (stacked ? <View key={b.key} style={{ flex: 1, minWidth: 0 }}>{b}</View> : b))}
           </View>
-        )}
-        {boxOpen || confirming || canAct ? (
-        <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0 }}>
-          {boxOpen ? (
-            <>
-              <Btn kind="quiet" label={t("common.cancel")} a11y={t("review.sheet.cancelRevise")} onPress={() => { setWriting(false); setText(""); }} />
-              <Btn kind="primary" label={t("review.sheet.send")} a11y={t("review.sheet.sendA11y", { n: pr.number })} disabled={!text.trim()}
-                onPress={() => { setWriting(false); send({ kind: "revise", headSha: sha, body: text.trim() }); }} />
-            </>
-          ) : null}
-          {boxOpen || pending || !confirming ? null : <Btn kind="quiet" label={t("common.cancel")} a11y={t(design ? "review.sheet.cancelAccepting" : "review.sheet.cancelApproval")} onPress={pin.clear} />}
-          {canAct && !pending && !confirming && !writing && !own ? (
-            <Btn kind="secondary" icon="MessageSquare" label={t("review.sheet.revise")} a11y={t("review.sheet.reviseA11y", { n: pr.number })}
-              onPress={() => { clearActErrors(qc, actKey); setWriting(true); }} />
-          ) : null}
-          {canAct && !boxOpen ? (
-            <Btn kind={confirming || pending ? confirm.confirmKind : own ? "primary" : "secondary"} icon={confirming || pending ? undefined : "Check"} disabled={pending} shrink
-              a11y={confirming ? confirm.confirmA11y : t(design ? "review.sheet.acceptA11y" : "review.sheet.approveA11y", { n: pr.number })}
-              label={pending ? t(ACT_PENDING[last!.variables!.kind]) : confirming ? confirmLabel(confirm, verb, t) : verb}
-              onPress={() => { if (confirmSha !== null) { if (send({ kind: confirm.actionKind, headSha: confirmSha })) onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } }} />
-          ) : null}
-        </View>
+        ) : null}
+        {showLeft ? (
+          <View aria-hidden pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden
+            style={{ position: "absolute", left: 0, top: 0, width: "100%", height: 0, overflow: "hidden", opacity: 0, flexDirection: "row", alignItems: "flex-start" }}>
+            <View onLayout={(e) => measure("labels", e.nativeEvent.layout.width)} style={{ flexDirection: "row", flexShrink: 0, gap: space[2] }}>{leftGroup(true, true)}</View>
+            <View onLayout={(e) => measure("icons", e.nativeEvent.layout.width)} style={{ flexDirection: "row", flexShrink: 0, gap: space[2] }}>{leftGroup(false, true)}</View>
+            <View onLayout={(e) => measure("decision", showDecision ? e.nativeEvent.layout.width : 0)} style={{ flexDirection: "row", flexShrink: 0, gap: space[2] }}>{showDecision ? decisionButtons(true) : null}</View>
+          </View>
         ) : null}
       </View>
     </>

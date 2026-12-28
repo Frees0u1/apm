@@ -10,6 +10,9 @@ import forYou from "../client/i18n/zh-CN/for-you.ts";
 import settings from "../client/i18n/zh-CN/settings.ts";
 import shell from "../client/i18n/zh-CN/shell.ts";
 import tasks from "../client/i18n/zh-CN/tasks.ts";
+import zhCN from "../client/i18n/catalogs/zh-CN.ts";
+import { createI18n } from "../client/i18n/index.ts";
+import { columnTitle } from "../client/state-icon.ts";
 import { formProblems } from "./i18n-catalog-check.ts";
 
 const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
@@ -23,6 +26,10 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];
 
 const labelNames = {
+  "tasks.column.ready": ["Ready"],
+  "tasks.column.working": ["Working"],
+  "tasks.column.pendingreview": ["PendingReview"],
+  "tasks.tags.manualA11y": ["Manual"],
   "engine.pause.intro.noNew": ["Ready", "Backlog"],
   "review.epic.chip": ["Epic"],
   "review.epic.summary": ["Epic"],
@@ -39,6 +46,31 @@ const labelNames = {
   "kit.decision.stageAccept.accept.effect": ["Ready"],
   "kit.cards.action.ready": ["Ready"],
 };
+
+test("Blocked controls describe the issue regardless of the repository label", () => {
+  const { t, setLanguage } = createI18n([en, zhCN]);
+  setLanguage("zh-CN");
+  assert.equal(t("tasks.blocked.title"), "已阻塞");
+  assert.equal(t("tasks.blockedPreview.a11y", { ref: "#12" }), "#12 已阻塞：阅读并回复");
+});
+
+test("Tasks preserves state names and identifies the issue and result", () => {
+  const { t, setLanguage } = createI18n([en, zhCN]);
+  setLanguage("zh-CN");
+  for (const state of ["Ready", "Working", "PendingReview", "Blocked", "Needs QA"]) {
+    assert.equal(columnTitle(state, t), state);
+  }
+  const number = 42;
+  const error = "超时";
+  assert.equal(t("tasks.card.moveA11y", { number }), "变更 #42 的状态");
+  assert.equal(t("tasks.move.failed", { number, error }), "无法变更 #42 的状态。超时");
+  for (const from of ["Working", "Needs QA", t("tasks.state.none")]) {
+    assert.equal(t("tasks.move.failedBack", { number, error, from }), `无法变更 #42 的状态。已恢复为 ${from}。超时`);
+  }
+  const state = "Needs QA";
+  assert.equal(t("tasks.reply.unblockA11y", { number, state }), "回复 #42 并将其状态变更为 Needs QA");
+  assert.equal(t("tasks.reply.doneMoved", { state }), "已回复，状态已变更为 Needs QA");
+});
 
 function checkLabels(messages: Partial<Record<string, Message>>) {
   for (const [key, names] of Object.entries(labelNames)) {
@@ -58,6 +90,17 @@ for (const part of Object.values(PARTS)) Object.assign(zhMessages, part.messages
 
 test("each zh-CN label reference keeps the exact GitHub name in every form", () => {
   checkLabels(zhMessages);
+});
+
+test("zh-CN For you card terms match the rest of the board", () => {
+  assert.equal(zhMessages["needsYou.title"], zhMessages["sidebar.tile.needsYou"]);
+  assert.match(String(zhMessages["needsYou.filter.label"]), new RegExp(`“${zhMessages["needsYou.title"]}”`));
+  assert.equal(zhMessages["needsYou.decision.worker"], "worker");
+  assert.match(String(zhMessages["needsYou.decision.brokerDenied"]), /^权限 broker /);
+  for (const [key, message] of Object.entries(zhMessages)) {
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) assert.doesNotMatch(form, /(?<!等)待你处理/, `${key}: the view is named 需要你`);
+  }
 });
 
 test("label checks reject missing names, changed case and partial matches", () => {
@@ -83,6 +126,19 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
     "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
   });
+});
+
+// The Live updates flow: no value names a workflow label (the label checks above have no entry for it),
+// a webhook delivery is always 投递, and the Advanced switch is 高级选项.
+test("settings.live values use one term for a webhook delivery and for Advanced", () => {
+  const live = Object.entries(settings).filter(([key]) => key.startsWith("settings.live."));
+  assert.ok(live.length >= 61, "the flow has 61 keys");
+  for (const [key, value] of live) {
+    assert.doesNotMatch(String(value), /递送|交付|发送|推送/, `${key}: use 投递 for a delivery`);
+    if (/Advanced/.test(String(en.messages[key as keyof typeof en.messages]))) {
+      if (key !== "settings.live.advanced") assert.match(String(value), /高级选项/, `${key}: use 高级选项`);
+    }
+  }
 });
 
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
