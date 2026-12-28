@@ -291,7 +291,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
   );
 }
 
-// Board language (docs/design.md 2.4.2): a pick saves at once to preferences.json, outside the Save/Discard draft, then the board
+// Board language (docs/design.md 2.4.2): a pick saves at once to report.language in settings.yml, outside the Save/Discard draft, then the board
 // switches with no reload. The same file sets report.language for every repository on the host.
 function LanguageSettings() {
   const t = useT();

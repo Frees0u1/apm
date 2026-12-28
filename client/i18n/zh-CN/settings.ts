@@ -155,7 +155,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.apm.value": "值",
   "settings.apm.noLayer": "没有任何层级设置它。",
   "settings.apm.replacedBy": "（被 {name} 取代）",
-  "settings.apm.layers": "层级：套件 → 仓库 → 看板设置 → 配置档 → 覆盖；最后一层生效。",
+  "settings.apm.layers": "层级：套件 → 仓库 → settings.yml → 配置档 → 覆盖；最后一层生效。",
   "settings.apm.grants": "授权",
   "settings.apm.mayRun": "{role} 可运行",
   "settings.apm.confirmRevoke": "确认撤销",

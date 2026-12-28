@@ -161,7 +161,7 @@ export const settingsMessages = {
   "settings.apm.value": "Value",
   "settings.apm.noLayer": "No layer sets it.",
   "settings.apm.replacedBy": "(replaced by {name})",
-  "settings.apm.layers": "Layers: kit → repo → board settings → profile → override; the last one wins.",
+  "settings.apm.layers": "Layers: kit → repo → settings.yml → profile → override; the last one wins.",
   "settings.apm.grants": "Grants",
   "settings.apm.mayRun": "{role} may run",
   "settings.apm.confirmRevoke": "Confirm revoke",

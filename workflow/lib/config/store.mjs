@@ -10,7 +10,7 @@ import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENT
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, machineProfilesDir, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with settings.mjs (it uses parseYamlFile), used only at call time.
-import { editSettings as editSettingsFile, parseSettings, selectProfile, withSettingsLock } from "./settings.mjs";
+import { editSettings as editSettingsFile, parseSettings, parseYamlFile, selectProfile, withSettingsLock } from "./settings.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -34,17 +34,8 @@ export function withLock(dir, fn, { retries = 100, waitMs = 20, staleMs = 10_000
   });
 }
 
-export function parseYamlFile(file, label = file) {
-  const text = fs.readFileSync(file, "utf8");
-  let raw;
-  try {
-    raw = YAML.parse(text) ?? {};
-  } catch (e) {
-    throw new Error(`${label}: not valid YAML: ${firstLine(e)}`);
-  }
-  if (!isObj(raw)) throw new Error(`${label}: the file must be a mapping`);
-  return raw;
-}
+// The board plugin cannot import workflow/, so the YAML reader lives with settings.yml in server/.
+export { parseYamlFile };
 
 // Parses "2h", "30m", "1d", "45s" or an ISO time into an ISO time (relative to now). null for "" / undefined.
 export function parseUntil(value, now = Date.now()) {
