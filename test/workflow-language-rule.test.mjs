@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { timeZoneRule, LANGUAGE_RULE, languageRule } from "../workflow/lib/engine/language-rule.mjs";
+import { LANGUAGE_RULE, TIME_ZONE_RULE, timeZoneRule, languageRule } from "../workflow/lib/engine/language-rule.mjs";
 import { promptHashes, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
 import { supervisorBrief, supervisorPrompt } from "../workflow/lib/engine/supervisor-agent.mjs";
 
@@ -17,7 +17,7 @@ const REPO = path.join(KIT_ROOT, "..");
 
 test("The zone rule uses the host zone for old configs and the layout hash reflects the zone", () => {
   const host = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  assert.equal(timeZoneRule({}), timeZoneRule({ report: { timeZone: host } }));
+  assert.equal(timeZoneRule({}), `${TIME_ZONE_RULE} Resolved: \`report.timeZone\` = \`${host}\`.`);
   const other = { ...config, report: { ...config.report, timeZone: "UTC" } };
   assert.notEqual(promptHashes(config).layout, promptHashes(other).layout);
   assert.deepEqual(promptHashes(config), promptHashes({ ...config }));
