@@ -18,3 +18,4 @@ export function sameLocalDay(a: number | Date, b: number | Date, timeZone?: stri
 export function localDate(iso: string, timeZone?: string): string;
 export function localDateTime(iso: string, timeZone?: string): string;
 export function nextDayAt(now: number | Date, timeZone: string | undefined, hour: number, minute?: number): number;
+export function dayStart(instant: number | Date, timeZone: string): number;

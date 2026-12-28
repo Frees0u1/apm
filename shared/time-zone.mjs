@@ -88,3 +88,10 @@ export function nextDayAt(now, timeZone, hour, minute = 0) {
   const next = addCalendarDays(localParts(now, timeZone), 1);
   return localToInstant({ year: next.year, month: next.month, day: next.day, hour, minute }, timeZone);
 }
+
+// The first instant (epoch ms) of the calendar day that holds `instant` in `timeZone`. The date comes from the zone and the
+// time of day is midnight, so a 23-hour or 25-hour day and a midnight that a clock change skips still give the right start.
+export function dayStart(instant, timeZone) {
+  const { year, month, day } = localParts(instant, timeZone);
+  return localToInstant({ year, month, day }, timeZone);
+}

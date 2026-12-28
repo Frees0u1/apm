@@ -175,7 +175,32 @@ test("supervisor proof, lease retries, escalation, retirement, and stale-target 
 
   assert.equal(prApprovalProof(705, head, [pass]).verified, true);
   assert.equal(prApprovalProof(705, head, [pass, { ...newer, result: { status: "fail" } }]).verified, false);
-  assert.equal(prApprovalProof(705, head, [pass, { ...newer, role: "implementer" }]).verified, false);
+  // A later implementer run is a real implementer result, not a copied verifier record.
+  const handover = { v: 2, run: "a1b2c3d4e5f6", ref: { issue: 1, pr: 705 }, times: { admitted: new Date(now).toISOString() }, role: "implementer", state: "recorded", targetHead: head, result: { status: "awaiting-approval", head } };
+  // AC-1: a same-head awaiting-approval handover after the pass keeps the proof.
+  const sameHead = prApprovalProof(705, head, [pass, handover]);
+  assert.equal(sameHead.verified, true);
+  assert.equal(sameHead.newer, false);
+  // AC-3: any other later implementer run makes the proof stale.
+  const stale = (patch) => prApprovalProof(705, head, [pass, { ...handover, ...patch }]);
+  for (const patch of [
+    { result: { status: "awaiting-approval", head: "0".repeat(40) } },
+    { result: { status: "awaiting-approval" } },
+    { result: { status: "awaiting-approval", head: head.slice(0, 7) } },
+    { targetHead: "0".repeat(40) },
+    { result: { status: "needs-user", head } },
+    { result: { status: "failed", head } },
+    { state: "running" },
+    { state: "suspended" },
+  ]) {
+    const proof = stale(patch);
+    assert.equal(proof.verified, false, JSON.stringify(patch));
+    assert.equal(proof.newer || proof.live, true, JSON.stringify(patch));
+  }
+  assert.equal(stale({ state: "running" }).live, true);
+  assert.equal(stale({ result: { status: "awaiting-approval", head: "0".repeat(40) } }).newer, true);
+  assert.equal(stale({ result: { status: "awaiting-approval" } }).newer, true);
+  assert.equal(prApprovalProof(705, head, [pass, { ...newer, role: "implementer", state: "recorded", result: { status: "pass", head } }]).newer, true, "an implementer record with a verifier-shaped result is still newer");
   assert.equal(prApprovalProof(705, head, [{ ...pass, targetHead: "0".repeat(40) }]).verified, false);
   assert.equal(prApprovalProof(705, head, [pass, { ...newer, state: "running" }]).verified, false);
   assert.equal(prApprovalProof(705, head, []).verified, false);
@@ -626,6 +651,37 @@ test("approvePrGated records handled and failed outcomes + approve-failed event 
   assert.equal(handledOutcome?.state, "handled");
   assert.equal(handledOutcome?.title, "Add supervisor status");
   assert.equal(handledOutcome?.note, "all green");
+});
+
+test("approvePrGated approves after a same-head awaiting-approval handover (#2403)", async (t) => {
+  const { dir, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  const head = "c".repeat(40);
+  const st = stateOf(dir);
+  st.snapshot.set({ v: 1, defaultBranch: "main", issues: [], prs: [{ number: 79, title: "Body-only update" }] });
+  createRun(st, { v: 2, run: "v-79", role: "verifier", state: "recorded", ref: { issue: 9, pr: 79 }, targetHead: head, times: { admitted: new Date(T0 + 100).toISOString() }, result: { status: "pass", head } }, T0 + 100);
+  createRun(st, { v: 2, run: "i-79", role: "implementer", state: "recorded", ref: { issue: 9, pr: 79 }, targetHead: head, times: { admitted: new Date(T0 + 200).toISOString() }, result: { status: "awaiting-approval", head } }, T0 + 200);
+  const calls = [];
+  const view = (headRefOid) => JSON.stringify({ state: "OPEN", headRefOid, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
+  const gh = (liveHead) => (args) => {
+    calls.push(args);
+    if (args[0] === "api" && args[1] === "user") return "alice";
+    if (args[0] === "pr" && args[1] === "view") return view(liveHead);
+    if (args[0] === "api" && args.includes("--paginate")) return "";
+    if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
+    if (args[0] === "api" && args.includes("POST")) return JSON.stringify({ id: 1 });
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  // AC-2: the handover on the verified head does not block the approval.
+  const res = approvePrGated({ dir, root: dir, pr: 79, head, maintainers: ["alice"], reason: "green", paseoAgentId: auto.agentId, ghExec: gh(head), now: T0 + 300 });
+  assert.equal(res.pr, 79);
+  assert.ok(calls.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
+  // A push after the handover is still refused by the live head check.
+  calls.length = 0;
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 79, head, maintainers: ["alice"], reason: "green", paseoAgentId: auto.agentId, ghExec: gh("f".repeat(40)), now: T0 + 400 }));
+  assert.ok(!calls.some((a) => a.includes("event=APPROVE")));
 });
 
 test("reviewer finding #2 (#1910): a busy supervisor.json write after APPROVE POST succeeds does not record approve-failed or throw", async (t) => {

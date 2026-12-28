@@ -374,9 +374,10 @@ export async function stats(cli) {
   }
   // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
   if (flag("--flow")) return print(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
-  const runs = runStats.collect(config, { root: primaryRoot(config.root), since });
-  const rows = runStats.group(runs, by);
+  // The run records first: they name the Paseo worktrees and sessions of the engine's runs, which collect() also reads.
   const { runRecords, merged, permissions, asks } = runStats.readStatsState(statePath(primaryRoot(config.root)), since || null);
+  const runs = runStats.collect(config, { root: primaryRoot(config.root), since, runRecords });
+  const rows = runStats.group(runs, by);
   // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
   let quality = null;
   if (flag("--quality")) {

@@ -153,7 +153,16 @@ The board adds one entry to the Paseo sidebar. Settings → **Sidebar** sets its
 
 With two or more repositories, the title shows the total Needs you count for the other repositories. Open the repository sheet to see each other repository's count. Both use neutral badges and hide zero counts. The badges disappear if the feed fails, closes or stalls.
 
-"Today" starts at midnight on the device that shows the sidebar. The engine sends the raw issue-opened times of the last 26 h (`day.opened` in `apm-flow engine panel --live --json`), and the client counts from its own midnight. The live read sends no merged times, so the sidebar shows no PRs merged today.
+#### Report day
+
+"Today" in the sidebar and **Supervisor today** (For you tab) start at the same instant: midnight of the report time zone. The report time zone is the zone in **Settings › Time zone** (`report.timeZone`). Without a saved zone, the host zone is the default. Both views use the calendar date in that zone, so a day can have 23, 24 or 25 hours. The start is never a fixed offset from the current time.
+
+- **Sidebar:** The client sends the start as `dayStart` (epoch ms) to the `apm.sidebar` subscription. The engine sends the raw times of the last 26 h (`day.opened` and `day.merged` in `apm-flow engine panel --live --json`). The merge times come from `dayMerged` of the merge queue. The board counts the times at or after `dayStart`. The 26 h window covers a full 25 h day. Each event names the `dayStart` it counted from.
+- **Supervisor today:** The board server reads the zone on each summary read. It passes the start to `apm-flow supervisor summary --json --since <ISO instant>` and uses the same instant in the cache key. The answer names the instant in `day.since`.
+- **Clock:** The client checks the day each minute. The next check after midnight starts the new day in both views.
+- **Zone change:** After you save or reset the zone in Settings, the sidebar opens a new subscription with the new start. **Supervisor today** starts a new read. A zone change with the CLI shows on the next preference poll (60 s). Counts of the old zone do not come back. The sidebar ignores an event that names another `dayStart`. **Supervisor today** keeps each day and zone in its own query.
+- **Before the zone is known:** The first preference read has not answered, so both views show their loading state. If that read fails, or the server sends no zone (an older server), the views use the midnight of the browser, as before. After a first answer, a failed poll keeps the last known zone.
+- **Saved summary:** A saved **Supervisor today** summary seeds the view only when its `day.since` equals the current start. Another or a missing `since` is a miss. A fresh answer for another day (the day changed during the read) causes one more read without the server cache. A failed refresh for the same day keeps the last counts. Retry and the no-checkout case work as before.
 
 Cost: the entry stays mounted, so rich mode reads the live panel for every board repository, also while the board is closed. The read happens after each engine tick and each write, and as a fallback every 60 s when the engine host serves every repository (every 10 s when one repository has no engine host). The read goes through one warm `apm-flow engine serve --stdio` worker for each checkout, so it starts no process. In both sidebar modes, the board server starts the workers when it starts and keeps them running until it stops. The workers have no idle stop. A board that opens after a pause therefore reads warm. If the worker fails, one `engine panel --live --json` process answers. The read is the one the open board shares (cached for 3 s). The panel read opens no run history. The server shares the GitHub PR list with For you and refreshes it about once a minute or on a PR change. The lite row opens no feed.
 
@@ -545,7 +554,7 @@ When you switch repositories, the board checks the repository name in each saved
 
 These reads of the tabs start from the kept answer: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, the first page of `attentionPage` and of `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`. The code is `client/kept-read.ts`. Each read works in this order:
 
-1. The tab shows the kept answer at once. The answer must match the schema of its contract. A miss uses the normal loading path.
+1. The tab shows the kept answer at once. The answer must match the schema of its contract. A miss uses the normal loading path. **Supervisor today** has one more test: the answer seeds the view only when its `day.since` equals the start of the current report day (see [Report day](#report-day)).
 2. The read starts at once, also when the kept answer is younger than the stale time of the read.
 3. A good fresh answer replaces the kept answer and is stored. An answer that holds a repository error inside a successful call is not stored. The older entry stays the last good answer. For an issue or PR list, such an answer counts as a failed refresh: the kept rows and the old-data mark stay, and the view shows the error with Retry.
 4. A failed fresh read keeps the kept answer on screen. The view shows the error with **Retry**. A successful **Retry** removes the error and the mark.
