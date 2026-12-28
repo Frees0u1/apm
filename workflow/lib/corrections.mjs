@@ -10,12 +10,13 @@ const TABLES = [
   { name: "Reviewer findings", heading: /^#{1,6}\s*\**\s*reviewer findings\b/i },
 ];
 
-const cells = (line) => {
+// The table helpers are shared with plan-coverage.mjs.
+export const cells = (line) => {
   const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
   return t.split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|"));
 };
-const isRule = (line) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line.trim());
-const isHeading = (line) => /^#{1,6}\s/.test(line);
+export const isRule = (line) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(line.trim());
+export const isHeading = (line) => /^#{1,6}\s/.test(line);
 
 // Rows of both tables, found by their heading. A bold line ("**Corrections**") also counts as a heading, since the
 // skill names the sections in bold. Each row: { table, row (1-based within the table), cells, check, short }.

@@ -138,13 +138,21 @@ export async function notify(cli) {
 
 // corrections and artifacts: the PR body's Corrections table, and the verification artifacts its files need.
 export async function prCheck(cli) {
-  const { cmd, sub, flag, option, fail, kit, print } = cli;
-  const [{ repoRoot, makeGh, repoCheckNames }, { readPrInputs }, artifacts, corrections] = await Promise.all([kit(), lib("prbody"), lib("artifacts"), lib("corrections")]);
+  const { cmd, sub, flag, option, fail, kit, print, errPrint } = cli;
+  const [{ repoRoot, makeGh, repoCheckNames, loadRepoConfig }, { readPrInputs }, artifacts, corrections, coverage] = await Promise.all([kit(), lib("prbody"), lib("artifacts"), lib("corrections"), lib("plan-coverage")]);
   const root = repoRoot(), design = flag("--design");
   let problems;
   try {
-    const { body, files, verification, checks } = readPrInputs({ root, gh: makeGh(root), sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]${cmd === "artifacts" ? " [--design]" : ""}`, withEntries: cmd === "artifacts" });
-    problems = cmd === "artifacts" ? artifacts.missingArtifacts(verification, files, body, { design, checks }) : corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
+    const gh = makeGh(root);
+    const { body, files, verification, checks } = readPrInputs({ root, gh, sub, bodyFile: option("--body-file", ""), base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]${cmd === "artifacts" ? " [--design]" : ""}`, withEntries: cmd === "artifacts" });
+    if (cmd === "artifacts") {
+      problems = artifacts.missingArtifacts(verification, files, body, { design, checks });
+      // The AC coverage check: a failed read of the plan is a warning, never a problem.
+      const plan = coverage.readPlanAcIds({ body, gh, loadConfig: () => loadRepoConfig(root) });
+      const cov = coverage.coverageProblems({ body, planAcIds: plan.ids, planNote: plan.note });
+      problems = [...problems, ...cov.problems];
+      cov.warnings.forEach((w) => errPrint(`warning: ${w}`));
+    } else problems = corrections.checkCorrections(corrections.parseCorrections(body), files, repoCheckNames(root));
   } catch (e) {
     fail(e.message);
   }
