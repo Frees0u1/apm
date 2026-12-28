@@ -127,6 +127,8 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Supervisor | 监督者 | The agent that watches the repository |
    | Supervisor swap | Agent 交接 | The engine replaces the supervisor agent (`supervisor.handoff`). It is not the worker model change 换用其他模型 |
    | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
+   | Delivery | 投递 | A GitHub webhook delivery in Live updates |
+   | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
@@ -138,12 +140,18 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verify | 验证 | The verifier station and the first-pass tile in Stats |
    | Review | 评审 | The reviewer station and the findings tile in Stats |
    | Checkout | 检出目录 | The repository copy on the host |
+   | Verifier | 验证者 | The agent that checks a PR, in the review sheet |
+   | Verdict | 验证结论 | The result of the verifier |
+   | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
+   | Backing off | 等待重试 | A run that waits before a retry |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
    The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
+
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
@@ -155,6 +163,13 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
    Add a plain word that looks like a label, such as the manual schedule `followUp.schedule.manual`, to the ordinary-word test in the same file.
+
+   In Tasks, check `tasks.column.*` in the column, card and picker.
+   In `tasks.blocked.title` and `tasks.blockedPreview.a11y`, describe the block. A repository can use a label such as `OnHold`.
+   Use 变更状态 for `tasks.card.move` and `tasks.move.title`.
+   Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
+   Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
+   Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
 5. **Covered prefixes.** The audit covers `followUp.*` and `supervisor.*` in `client/i18n/zh-CN/for-you.ts`.
    No key of these prefixes names a GitHub label, so none has a `labelNames` entry.
 

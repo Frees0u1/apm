@@ -82,10 +82,41 @@ export function addFollowUp(state, input, { by, now = Date.now() } = {}) {
   return added;
 }
 
-// A record from before `seenAt` or `lastSkip` existed reads both as `null`.
-const withDefaults = (f) => ({ ...f, seenAt: f.seenAt ?? null, lastSkip: f.lastSkip ?? null });
+// Older records can omit these fields.
+const withDefaults = (f) => ({
+  ...f, seenAt: f.seenAt ?? null, lastSkip: f.lastSkip ?? null,
+  updatedBy: f.updatedBy ?? null, updatedAt: f.updatedAt ?? null,
+});
+
 export const listFollowUps = (state) => read(state).followUps.map(withDefaults);
 export const getFollowUp = (state, id) => listFollowUps(state).find((f) => f.id === id) ?? null;
+
+export function editFollowUp(state, id, change, { by, now = Date.now() } = {}) {
+  let out;
+  edit(state, (doc) => {
+    const index = doc.followUps.findIndex((f) => f.id === id);
+    if (index < 0) throw missing(id);
+    const cur = withDefaults(doc.followUps[index]);
+    const updatedBy = by === undefined ? null : text(by, "by");
+    const next = { ...cur };
+    for (const key of ["title", "question"]) {
+      if (change[key] !== undefined) next[key] = text(change[key], key);
+    }
+    if (change.subject !== undefined) next.subject = subjectOf(change.subject);
+    if (change.until !== undefined) next.until = change.until === null ? null : parseDate(change.until);
+    const hints = change.hints === undefined ? cur.hints : change.hints.map((h) => text(h, "hint"));
+    next.hints = [...hints, ...(change.addHints ?? []).map((h) => text(h, "hint"))];
+    const sameHints = next.hints.length === cur.hints.length && next.hints.every((h, i) => h === cur.hints[i]);
+    if (sameHints && next.title === cur.title && next.question === cur.question && next.subject === cur.subject && next.until === cur.until) {
+      out = cur;
+      return undefined;
+    }
+    out = { ...next, updatedBy, updatedAt: new Date(now).toISOString() };
+    doc.followUps[index] = out;
+    return doc;
+  });
+  return out;
+}
 
 // Marks the maintainer's read of the record: sets `seenAt`, inside the document's lock. Writes no event.
 // With `at` (the time of the report on the maintainer's screen), `seenAt` becomes the later of the stored value and `at`: a report
@@ -420,6 +451,7 @@ export function formatFollowUp(f) {
     `  schedule: ${sched}`,
     `  until: ${f.until ?? "none"}`,
     `  created: ${f.createdAt}${f.createdBy ? ` by ${f.createdBy}` : ""}`,
+    ...(f.updatedAt ? [`  updated: ${f.updatedAt}${f.updatedBy ? ` by ${f.updatedBy}` : ""}`] : []),
     `  last report: ${f.lastReportAt ?? "never"}`,
     ...(f.schedule && f.scheduleOn ? [`  next report: ${f.nextReportAt ?? "not set yet"}`] : []),
     ...(f.lastSkip ? [`  last skip: ${f.lastSkip.at} ${f.lastSkip.reason}`] : []),
