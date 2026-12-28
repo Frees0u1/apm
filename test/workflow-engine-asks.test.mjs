@@ -1111,3 +1111,164 @@ test("#703: open implementer ask decision blocks merge refusal, snapshot conflic
   const t6 = await tick(engine);
   assert.equal(t6.started.some((s) => s.job.role === "implementer" && s.job.turn?.kind === "sync-main"), true, "new conflict routes after settlement");
 });
+
+// sameAs: the second asker of one question names the open card; one card, one answer, both settled.
+const HEAD = "a".repeat(40);
+async function sameAsFixture(t, { bound = true } = {}) {
+  const asks = await import("../workflow/lib/engine/asks.mjs");
+  const { dir, engine } = setup(t, { issues: [issue(12, ["PendingReview"])], prs: [{ ...bare(55, 12), headRefOid: HEAD }] });
+  const gh = askGh({ blockedNotes: [], labels: [] });
+  engine.mergeGh = gh;
+  if (bound) implementers.bindAgent(filesState(dir), 12, { agent: { kind: "paseo", agentId: "a1" }, provider: "claude", model: "sonnet", worktree: null, pr: 55 }, "start", engine.now());
+  const implementer = (extra = {}) => asks.openAsk(engine, { run: "i1", ref: { issue: 12, pr: 55 }, delivery: { published: {} } }, { role: "implementer", status: "needs-user", needs: "Which machine?", options: OPTS, issue: 12, pr: 55, head: HEAD, ...extra }, engine.now());
+  const verifier = (extra = {}) => asks.openAsk(engine, { run: "v1", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "AC-1 lacks evidence: which machine?", options: OPTS, issue: 12, pr: 55, head: HEAD, ...extra }, engine.now());
+  const snap = { issues: [issue(12, ["PendingReview"])], prs: [{ ...bare(55, 12), headRefOid: HEAD }] };
+  return { ...asks, dir, engine, gh, implementer, verifier, snap };
+}
+const queued = (dir) => readQueue(dir).map((q) => [q.job.role, q.job.pr, q.job.cause]);
+
+test("sameAs: a verifier that names the implementer's card opens no card and joins it; one answer posts once, wakes the implementer once and queues no verifier (#2405 AC-2, AC-3, AC-10)", async (t) => {
+  const { dir, engine, gh, implementer, verifier, askStep, snap } = await sameAsFixture(t);
+  const first = implementer();
+  const second = verifier({ sameAs: first.id });
+  assert.equal(second.id, first.id, "the same card");
+  assert.equal(decisions.openDecisions(dir).length, 1);
+  assert.deepEqual(decisions.readDecision(dir, first.id).context.linked.map((l) => [l.role, l.run, l.pr, l.head]), [["verifier", "v1", 55, HEAD]]);
+  assert.equal(verifier({ sameAs: first.id }).id, first.id, "a replay joins again and changes nothing");
+  assert.equal(decisions.readDecision(dir, first.id).context.linked.length, 1);
+  decisions.decide(dir, first.id, "A", { by: "alice" });
+  await askStep(engine, snap);
+  assert.equal(gh.wrote.comments.length, 1);
+  assert.equal(askEvents(dir, first.id), 1, "the implementer wakes once");
+  assert.deepEqual(queued(dir), [], "the verifier waits for the handover");
+  // The verifier's report counts as settled, so the handover starts it.
+  assert.equal(decisions.askSettledOf(dir)("v1"), true);
+});
+
+test("sameAs: an implementer that names the verifier's card joins it; the answer is on the PR and wakes the implementer once (#2405 AC-2, AC-3)", async (t) => {
+  const { dir, engine, gh, implementer, verifier, askStep, snap } = await sameAsFixture(t);
+  const first = verifier();
+  const second = implementer({ sameAs: first.id });
+  assert.equal(second.id, first.id);
+  assert.equal(decisions.openDecisions(dir).length, 1);
+  decisions.decide(dir, first.id, "A", { by: "alice" });
+  await askStep(engine, snap);
+  assert.deepEqual(gh.wrote.comments.map(([n]) => n), [55], "one comment, on the PR");
+  assert.equal(askEvents(dir, first.id), 1);
+  assert.deepEqual(queued(dir), [], "no verifier job beside the implementer");
+});
+
+test("sameAs: a linked implementer's engine Blocked is lifted by the one answer (#2405 AC-3)", async (t) => {
+  const { dir, engine, gh, implementer, verifier, askStep, snap } = await sameAsFixture(t);
+  const first = verifier();
+  gh.json = () => ({ state: "open", labels: [{ name: "Blocked" }] });
+  gh.issueItems = () => [];
+  const second = implementer({ sameAs: first.id });
+  assert.equal(second.id, first.id);
+  const link = decisions.readDecision(dir, first.id).context.linked[0];
+  // The publisher recorded the engine's Blocked for the implementer's report.
+  filesState(dir).decisions.put({ ...decisions.readDecision(dir, first.id), context: { ...decisions.readDecision(dir, first.id).context, linked: [{ ...link, engineBlocked: true, priorState: "PendingReview" }] } });
+  decisions.decide(dir, first.id, "A", { by: "alice" });
+  await askStep(engine, snap);
+  assert.deepEqual(gh.wrote.states, [[12, "PendingReview"]]);
+  await askStep(engine, snap);
+  assert.equal(gh.wrote.states.length, 1, "once");
+});
+
+test("sameAs: with no implementer to wake, one answer queues one verifier job at once (#2405 AC-3)", async (t) => {
+  const { dir, engine, implementer, verifier, askStep, snap } = await sameAsFixture(t, { bound: false });
+  const first = implementer();
+  verifier({ sameAs: first.id });
+  decisions.decide(dir, first.id, "A", { by: "alice" });
+  await askStep(engine, snap);
+  assert.deepEqual(queued(dir), [["verifier", 55, `decision:${first.id}`]]);
+  await askStep(engine, snap);
+  assert.equal(queued(dir).length, 1);
+});
+
+test("sameAs: a replay after each sub-step posts no second comment, wakes no second turn and queues no second job (#2405 AC-4)", async (t) => {
+  const { dir, engine, gh, implementer, verifier, askStep, snap } = await sameAsFixture(t);
+  const first = implementer();
+  verifier({ sameAs: first.id });
+  decisions.decide(dir, first.id, "A", { by: "alice" });
+  await askStep(engine, snap);
+  const steps = decisions.readDecision(dir, first.id).answer.steps;
+  assert.ok(steps.includes("wake") && steps.includes("wake:v1"), `the steps are recorded: ${steps}`);
+  // Put the decision back to answered with each prefix of the steps, as a crash between two steps leaves it.
+  for (let n = 0; n <= steps.length; n++) {
+    const d = decisions.readDecision(dir, first.id);
+    filesState(dir).decisions.put({ ...d, status: "answered", answer: { ...d.answer, steps: steps.slice(0, n), applied: null } });
+    await askStep(engine, snap);
+  }
+  assert.equal(gh.wrote.comments.length, 1, "a comment found on GitHub is never posted again");
+  assert.equal(askEvents(dir, first.id), 1);
+  assert.deepEqual(queued(dir), []);
+});
+
+test("sameAs: a different question, another PR's card, a closed card or an unknown id each open their own card (#2405 AC-5)", async (t) => {
+  const { dir, engine, implementer, verifier, openAsk } = await sameAsFixture(t);
+  const first = implementer();
+  assert.notEqual(verifier().id, first.id, "no sameAs: its own card");
+  assert.equal(decisions.openDecisions(dir).length, 2);
+  const other = openAsk(engine, { run: "v9", ref: { issue: 99, pr: 77 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, issue: 99, pr: 77, head: HEAD, sameAs: first.id }, engine.now());
+  assert.notEqual(other.id, first.id, "a card on another PR is no target");
+  const unknown = openAsk(engine, { run: "v8", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, issue: 12, pr: 55, head: HEAD, sameAs: "d-999" }, engine.now());
+  assert.ok(unknown.id !== first.id && unknown.id !== "d-999");
+  decisions.dismissDecisions(dir, (d) => d.id === first.id, "test", engine.now());
+  const closed = openAsk(engine, { run: "v7", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, issue: 12, pr: 55, head: HEAD, sameAs: first.id }, engine.now());
+  assert.notEqual(closed.id, first.id, "a closed card is no target");
+  assert.equal(decisions.readDecision(dir, first.id).context.linked, undefined);
+  // A planner's card is no target either.
+  const planner = await ask(engine, "planner", "p1");
+  const viaPlanner = openAsk(engine, { run: "v6", ref: { issue: 12, pr: 55 }, delivery: {} }, { role: "verifier", status: "needs-user", needs: "?", options: OPTS, issue: 12, pr: 55, head: HEAD, sameAs: planner.id }, engine.now());
+  assert.notEqual(viaPlanner.id, planner.id, "a planner's card is no target");
+});
+
+test("sameAs: a block answer wakes nobody; a linked verifier holds the PR while the card is open (#2405 AC-6)", async (t) => {
+  const { dir, engine, implementer, verifier, askStep, snap } = await sameAsFixture(t);
+  const first = implementer();
+  verifier({ sameAs: first.id });
+  assert.equal(decisions.askOpenOf(dir)(55, HEAD), true, "the open card holds the PR for the linked verifier");
+  assert.equal(decisions.askSettledOf(dir)("v1"), false);
+  decisions.decide(dir, first.id, "block", { by: "alice" });
+  await askStep(engine, snap);
+  assert.equal(decisions.readDecision(dir, first.id).answer.applied.what, "block");
+  assert.equal(askEvents(dir, first.id), 0, "block wakes nobody");
+  assert.deepEqual(queued(dir), []);
+  assert.equal(decisions.askOpenOf(dir)(55, HEAD), false);
+  assert.equal(decisions.askSettledOf(dir)("v1"), true);
+});
+
+test("sameAs: a Give up answer is not a settle for a linked run, and wakes nobody (#2405 AC-6)", async (t) => {
+  const { dir, engine, implementer, verifier, askStep, snap } = await sameAsFixture(t);
+  const first = verifier({ options: undefined });
+  implementer({ sameAs: first.id });
+  decisions.decide(dir, first.id, "drop", { by: "alice" });
+  await askStep(engine, snap);
+  assert.equal(decisions.askSettledOf(dir)("i1"), false);
+  assert.equal(askEvents(dir, first.id), 0);
+});
+
+test("sameAs: the report envelope and the briefs carry it (#2405 AC-1, AC-7)", async () => {
+  const { validateReport, completeReport } = await import("../workflow/lib/report.mjs");
+  const { openWorkerAsks, sameAsLines } = await import("../workflow/lib/engine/launcher.mjs");
+  const base = { v: 1, role: "verifier", issue: 12, pr: 55, status: "needs-user", next: "maintainer", needs: "Which?", summary: "x", head: HEAD };
+  assert.deepEqual(validateReport({ ...base, sameAs: "d-12" }), []);
+  assert.deepEqual(validateReport(base), []);
+  assert.match(validateReport({ ...base, sameAs: "12" }).join(), /sameAs is the id/);
+  assert.match(validateReport({ ...base, status: "pass", needs: null, sameAs: "d-1" }).join(), /sameAs is only on a needs-user/);
+  assert.match(validateReport({ ...base, role: "planner", pr: null, head: undefined, sameAs: "d-1" }).join(), /sameAs is only on a needs-user/);
+  assert.equal("sameAs" in completeReport({ ...base, sameAs: null }), false);
+  const all = [
+    { id: "d-3", kind: "ask", status: "open", ref: { issue: 12, pr: 55 }, question: "Which  machine?", context: { role: "implementer", head: HEAD } },
+    { id: "d-4", kind: "ask", status: "open", ref: { issue: 12 }, question: "plan?", context: { role: "planner" } },
+    { id: "d-5", kind: "ask", status: "open", ref: { issue: 99, pr: 77 }, question: "other", context: { role: "verifier" } },
+    { id: "d-6", kind: "ask", status: "answered", ref: { issue: 12, pr: 55 }, question: "done", context: { role: "verifier" } },
+  ];
+  const asks = openWorkerAsks(all, { role: "verifier", issue: 12, pr: 55 });
+  assert.deepEqual(asks.map((a) => a.id), ["d-3"]);
+  const text = sameAsLines(asks).join("\n");
+  assert.match(text, /d-3 \(the implementer asked on head aaaaaaa.*\): Which machine\?/);
+  assert.match(text, /set `sameAs` to its id/);
+  assert.deepEqual(sameAsLines([]), []);
+});

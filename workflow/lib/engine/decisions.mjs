@@ -34,9 +34,10 @@ export const readDecision = (st, id) => stateOf(st).decisions.get(id);
 // A test "is the ask card of this run settled?" (answered, superseded or dismissed: its status is not open). A run
 // with no card is not settled. Reads the decisions once; null when the engine has no state (tests of the gate alone).
 // A card answered with "drop" (Give up) is not settled: the engine closes the PR next, so no verifier must start.
+// A run linked to a card (`context.linked`, linkAsk) is settled when that card is.
 export function askSettledOf(st) {
   if (!st) return null;
-  const runs = new Set(allDecisions(st).filter((d) => d.kind === "ask" && d.run && d.status !== "open" && d.answer?.option !== "drop").map((d) => d.run));
+  const runs = new Set(allDecisions(st).filter((d) => d.kind === "ask" && d.status !== "open" && d.answer?.option !== "drop").flatMap((d) => [d.run, ...(d.context?.linked ?? []).map((l) => l.run)]).filter(Boolean));
   return (run) => Boolean(run) && runs.has(run);
 }
 
@@ -44,8 +45,38 @@ export function askSettledOf(st) {
 // needs-user report has no head, so the report cannot hold the head, but its open card still asks the maintainer.
 export function askOpenOf(st) {
   if (!st) return null;
-  const open = openDecisions(st).filter((d) => d.kind === "ask" && d.context?.role === "verifier");
-  return (pr, head) => open.some((d) => d.target === `pr-${pr}` && (!d.context?.head || d.context.head === head));
+  const open = openDecisions(st).filter((d) => d.kind === "ask");
+  // A verifier linked to another card (linkAsk) asks through that card, so the card holds the PR in the same way.
+  const verifierAsks = open.flatMap((d) => [
+    ...(d.context?.role === "verifier" ? [{ pr: d.ref?.pr, head: d.context.head }] : []),
+    ...(d.context?.linked ?? []).filter((l) => l.role === "verifier").map((l) => ({ pr: l.pr, head: l.head })),
+  ]);
+  return (pr, head) => verifierAsks.some((a) => a.pr === pr && (!a.head || a.head === head));
+}
+
+// Links a run to the open ask card `id` instead of opening a card of its own: its question is the same one (the worker's
+// `sameAs`). The card must be an open worker card (implementer or verifier, no engine card) on the same PR or issue, and
+// not the run's own. Records { role, run, issue, pr, head, at, priorState, engineBlocked } on `context.linked`, once per run.
+// Returns the card, or null with no change when the link is refused. A repeat of the same run changes nothing.
+const linkable = (d, link) => {
+  const ctx = d?.context ?? {};
+  if (!d || d.kind !== "ask" || d.status !== "open" || !["implementer", "verifier"].includes(ctx.role) || ctx.stage || ctx.grant || d.run === link.run) return false;
+  return Boolean((link.pr && d.ref?.pr === link.pr) || (link.issue && d.ref?.issue === link.issue));
+};
+
+export function linkAsk(st, id, link, now = Date.now()) {
+  const state = stateOf(st);
+  return state.lock("decisions", () => {
+    const d = state.decisions.get(id);
+    if (!linkable(d, link)) return null;
+    const ctx = d.context ?? {};
+    if ((ctx.linked ?? []).some((l) => l.run === link.run)) return d;
+    const entry = { role: link.role, run: link.run, issue: link.issue ?? null, pr: link.pr ?? null, head: link.head ?? null, at: new Date(now).toISOString(), priorState: link.priorState ?? null, engineBlocked: link.engineBlocked === true };
+    const next = { ...d, context: { ...ctx, linked: [...(ctx.linked ?? []), entry] } };
+    state.decisions.put(next);
+    state.events.append({ kind: "decision.linked", id, run: link.run, role: link.role }, now);
+    return next;
+  });
 }
 
 // The target a decision is about (the caller may name it): its issue, else its PR.
