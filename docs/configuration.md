@@ -160,7 +160,8 @@ The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implemente
 - A second `--pick` for one key, or a second `--default`, is refused.
 - The move of the `active` file is the switch. Until it moves, a repository reads its old files. If a run stops, every repository still has a complete config. Run the same command with the same answers to finish the conversion.
 - At the end, the step renames `.github/apm.example.yml` to `.github/apm/config.yml` in the working tree of the current checkout. It removes the keys whose home is another file and keeps the comments. It does not commit the change, and it does not change the file of another repository. Commit the change by PR after the rollout order that the output prints.
-- A second run changes nothing and prints `layout: nothing to do`.
+- The command decides from the working tree of the current checkout whether the rename is pending. It does not read the recorded default-branch commit for this decision. In a primary checkout, that commit keeps the old path until the rename PR merges. So the rename is pending only when the old file exists and the new file does not.
+- A second run changes nothing and prints `layout: nothing to do`. This holds before the rename PR merges.
 
 The spec has the full order of the steps ([section P7](../workflow/spec/config.md#p7-migration-and-compatibility)).
 
