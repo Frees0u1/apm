@@ -613,7 +613,7 @@ The maintainer answers each conflict in one of these ways:
 | `workflow/lib/cli/local.mjs` (`apm-flow test`) | `fromBase` | Both paths. |
 | `workflow/lib/help.mjs` | Names the old path | The new files. In effect (#2237). |
 | `server/apm-paths.mjs` | `configHome`, `preferencesPath` | Adds the path of `settings.yml`. `preferencesPath` goes away after the window. |
-| `server/preferences.mjs` (`apm.preferences.get`, `apm.preferences.set`) | Reads and writes `preferences.json` | Reads and writes `report.language` in `settings.yml`. In the window, it reads `preferences.json` when `settings.yml` has no value, and a write also updates an existing `preferences.json`. In effect (#2243). |
+| `server/preferences.mjs` (`apm.preferences.get`, `apm.preferences.set`) | Reads and writes `preferences.json` | Reads and writes `report.language` in `settings.yml`. In the window, it reads in the order of the `host` layer: `preferences.json` alone while it exists (no language when it holds no valid tag), else `settings.yml`. A write also updates an existing `preferences.json`. In effect (#2243). |
 | `server/workflow.ts` | `WORKFLOW_FILES` | The new path first. |
 | `server/apm.ts` | `profile use <name> [--drain]`, `profile edit`, `override add`, `permissions entry` | `profile use <name> --repo <owner/repo> [--drain]`. A key with the home `settings` saves with `settings edit --changes`. |
 | `client/SettingsView.tsx` | The Language row | The same row. The source of the value is `settings.yml`. |
