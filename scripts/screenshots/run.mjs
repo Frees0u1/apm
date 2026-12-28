@@ -40,7 +40,9 @@ const out = path.resolve(root, args.out ?? ".apm/tmp/shots");
 const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true },
-  "phone-320": { width: 320, height: 640, compact: true }, "phone-360": { width: 360, height: 800, compact: true }, "phone-375": { width: 375, height: 812, compact: true } };
+  "phone-320": { width: 320, height: 640, compact: true }, "phone-360": { width: 360, height: 800, compact: true }, "phone-375": { width: 375, height: 812, compact: true },
+  // Opt-in sizes for the review sheet: a wide window (not compact) whose dialog gets the width `sheet`, so the footer width alone decides its layout.
+  "sheet-300": { width: 1280, height: 900, compact: false, sheet: 300 }, "sheet-375": { width: 1280, height: 900, compact: false, sheet: 375 }, "sheet-600": { width: 1280, height: 900, compact: false, sheet: 600 }, "sheet-720": { width: 1280, height: 900, compact: false, sheet: 720 } };
 const wanted = list(args.sizes, "wide,phone");
 // --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
 // accessible name contains the text (a row that opens a sheet), else the first element whose text is exactly it (a phone's
@@ -79,6 +81,27 @@ const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
 const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
 const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications", ...PERMISSIONS]);
+
+// In a compact window the first PR card is far down the Needs you list: the PRs filter chip brings the PR cards up.
+async function pickPrFilter(page, compact) {
+  if (!compact) return;
+  await page.getByRole("tab", { name: /^PRs/ }).first().click({ timeout: 3000 }).catch(optionalStep);
+  await page.waitForTimeout(300);
+}
+
+// A review-sheet view that opened no sheet fails the run: the picture would show the page behind it.
+async function requireDialog(page, failures, what) {
+  const opened = await page.getByRole("dialog").first().waitFor({ timeout: 3000 }).then(() => true, () => false);
+  if (!opened) failures.push(`${what}: the review sheet did not open`);
+}
+
+async function setSheetWidth(page, width, what) {
+  if (!width) return;
+  const dialog = page.getByRole("dialog").first();
+  await dialog.evaluate((el, w) => { el.style.width = `${w}px`; el.style.maxWidth = "none"; }, width).catch(optionalStep);
+  await page.waitForTimeout(300);
+  console.log(`dialog ${what}: ${Math.round((await dialog.boundingBox().catch(() => null))?.width ?? 0)}px`);
+}
 
 async function openSettings(page, view, scenario) {
   if (PERMISSIONS.has(view)) await page.reload();
@@ -339,9 +362,13 @@ try {
         await page.waitForTimeout(800);
         await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(400);
+        await pickPrFilter(page, s.compact);
         const reviewRe = patternFromTemplate(await tr(page, "needsYou.reviewPr", "Review PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
         await page.getByRole("button", { name: reviewRe }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(600);
+        // A size with `sheet` sets the dialog width (the dialog stops at 560 px otherwise) and prints the width it got.
+        await requireDialog(page, failures, `${view} ${size} ${theme}`);
+        await setSheetWidth(page, s.sheet, `${size} ${theme}`);
         if (view === "review-sheet-revise") {
           const reviseRe = patternFromTemplate(await tr(page, "review.sheet.reviseA11y", "Request changes on PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
           await page.getByRole("button", { name: reviseRe }).first().click({ timeout: 3000 }).catch(optionalStep);
