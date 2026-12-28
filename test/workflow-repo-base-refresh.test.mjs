@@ -9,7 +9,7 @@ import path from "node:path";
 import test from "node:test";
 import { configStore, EXAMPLE_PATH, loadConfig } from "../workflow/lib/config.mjs";
 import { resume } from "../workflow/lib/config/commands.mjs";
-import { stateDirOf } from "../workflow/lib/config/paths.mjs";
+import { machineProfilesDir, settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { loadWithBaseRefresh, readRepoBase, refreshRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { configChecks } from "../workflow/lib/doctor.mjs";
 import { parseTick } from "../server/engine-host.ts";
@@ -66,12 +66,12 @@ test("AC-1, AC-5: the refresh records the fetched tip, and the primary checkout 
 });
 
 test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the effective values and reports the new path and commit", (t) => {
-  // The renamed file of this repository, and the old file: the same repository keys plus the machine keys that the
-  // maintainer's settings and profile already hold.
+  // The old base is an independent copy of the file before the rename (it still holds the machine keys). The new base
+  // is the real renamed file of this repository: a label or key that the rename drops shows in the comparison.
+  const before0 = fs.readFileSync(new URL("./fixtures/repo-config-before-rename.yml", import.meta.url), "utf8");
   const renamed = fs.readFileSync(new URL("../.github/apm/config.yml", import.meta.url), "utf8");
-  const machine = "identity: human\nquota:\n  pausePercent: 85\n";
   const fx = fixture(t);
-  fx.push(`${renamed}${machine}`);
+  fx.push(before0);
   git(fx.root, "rm", "-q", EXAMPLE_PATH);
   fs.mkdirSync(path.dirname(path.join(fx.root, REPO_CONFIG_PATH)), { recursive: true });
   fs.writeFileSync(path.join(fx.root, REPO_CONFIG_PATH), renamed);
@@ -82,15 +82,22 @@ test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the 
   const oldCommit = git(fx.root, "rev-parse", "HEAD~1");
   git(fx.root, "reset", "-q", "--hard", oldCommit); // the primary checkout is behind, as before the base refresh
   writeRepoBase(fx.dir, { branch: "main", sha: oldCommit });
-  // The machine values come from the profile, as after `migrate --apply`.
-  fs.writeFileSync(configStore(fx.root).profileFile("default"), "report: {language: en}\nidentity: human\nquota:\n  pausePercent: 85\n");
-  const effective = (cfg) => ({ maintainers: cfg.maintainers, test: cfg.commands.test, testContainer: cfg.testContainer, critical: cfg.review.criticalPaths, labels: cfg.labels, identity: cfg.identity, pause: cfg.quota.pausePercent });
-  const before = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
+  // The machine is migrated: no `active` file, a settings.yml and a machine profile hold the machine values (as after
+  // `migrate --apply`). Values differ from the defaults, so a value that reverts shows in the comparison.
+  const store = configStore(fx.root);
+  fs.rmSync(store.activeFile, { force: true });
+  fs.mkdirSync(machineProfilesDir(), { recursive: true });
+  fs.writeFileSync(path.join(machineProfilesDir(), "top3.yml"), "dispatch:\n  provider: claude\n  capacity:\n    implementer: 3\nreview:\n  maxReviewers: 3\n");
+  fs.writeFileSync(settingsPath(), "report: {language: en}\nidentity: app\nquota:\n  enabled: true\n  pausePercent: 85\nnotify: [say, \"{message}\"]\nschedule:\n  intervalMinutes: 7\nprofiles:\n  default: top3\n");
+  const before = resolveConfig(store, { runtime: false });
+  assert.deepEqual(before.errors, []);
+  assert.equal(before.config.quota.pausePercent, 85);
+  assert.equal(before.config.dispatch.capacity.implementer, 3);
   assert.match(explain(before, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${oldCommit.slice(0, 12)}:\\.github/apm\\.example\\.yml$`));
   assert.deepEqual(refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }), { branch: "main", sha: tip });
-  const after = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
-  assert.deepEqual(effective(after.config), effective(before.config));
-  assert.deepEqual(after.config.testContainer, {});
+  const after = resolveConfig(store, { runtime: false });
+  assert.deepEqual(after.errors, []);
+  assert.deepEqual(after.config, before.config, "the whole effective config is the same after the rename");
   assert.match(explain(after, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:\\.github/apm/config\\.yml$`));
 });
 

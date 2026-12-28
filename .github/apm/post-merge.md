@@ -276,31 +276,51 @@ Use this checklist once for each repository that APM runs. The rename PR of a re
 
 6. **Send the other repositories to their migration issues.** Frees0u1/apm-community#79 and Frees0u1/job-manager#505 each ask for steps 1 to 5 and for their own rename PR. Do not rename their repository file before their issue is done.
 
-7. **Merge the rename PR of this repository last** (#2247). Merge it only when steps 1 to 5 are done on every machine of the repository. `--apply` leaves the rename uncommitted in the checkout where it ran. The rename PR commits it from one checkout. Before it pulls, each other checkout discards its uncommitted rename (`git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`). Without this, `git pull --ff-only` stops with an "untracked working tree files would be overwritten" error. Then check the machines again:
+7. **Record the machines and the effective config before the merge.** Write down the list of every machine that runs the engine for this repository and every CI job. For each machine, write down the kit version (`apm-flow doctor`, line `engine.version`) and the result of step 4. Stop if one machine is missing from the list or did not run `--apply`. Then, in the primary checkout of each machine, save the effective config:
+
+   ```sh
+   apm-flow config --json
+   ```
+
+   Save the output as `config-before.json`. Do not publish this file: the field `files` holds local paths. Only the field `config` is compared. The fields `files` and `revision` change by design.
+
+8. **Merge the rename PR of this repository last** (#2247). Merge it only when steps 1 to 7 are done on every machine of the repository. `--apply` leaves the rename uncommitted in the checkout where it ran. The rename PR commits it from one checkout. Before it pulls, each other checkout discards its uncommitted rename (`git checkout -- .github/apm.example.yml`, then delete `.github/apm/config.yml`). Without this, `git pull --ff-only` stops with an "untracked working tree files would be overwritten" error. Then check the machines again:
 
    ```sh
    apm-flow doctor
    ```
 
-8. **Check the base refresh on each machine.** The engine reads the config from the recorded commit. Wait for the normal base refresh (or run `apm-flow resume`). Then check that the source is the new file at the merge commit. The effective values must equal the values from before the merge:
+9. **Check the base refresh on each machine.** The engine reads the config from the recorded commit. Wait for the normal base refresh (or run `apm-flow resume`). Then check that the source is the new file at the merge commit:
 
    ```sh
    apm-flow config explain maintainers
    ```
 
-   The last line of the chain names `origin/<branch>@<sha12>:.github/apm/config.yml`. Run `apm-flow doctor` and read its line `config`. It names the same path.
-
-9. **Update each open PR branch that still has the old path** (`apm-flow migrate` lists them under "open PRs with the old path"). In the worktree of the branch, run the two commands one after the other. Do not restore the old file:
+   The last line of the chain names `origin/<branch>@<sha12>:.github/apm/config.yml`. Run `apm-flow doctor` and read its line `config`. It names the same path. Then save the effective config again as `config-after.json`:
 
    ```sh
-   git fetch origin
+   apm-flow config --json
    ```
 
-   ```sh
-   git merge origin/main
-   ```
+   Compare the field `config` of both files. For example, `jq -S .config config-before.json` and `jq -S .config config-after.json` give two texts that `diff` compares. The result must be empty. A difference, such as `quota.pausePercent` back at its default, means that a machine value was not in `settings.yml` or the profile. Put it there with `apm-flow settings edit` or `apm-flow profile edit`. Do not restore the old file.
 
-   If the branch edited `.github/apm.example.yml`, resolve the conflict by applying the same edit to `.github/apm/config.yml`, then delete the old file.
+10. **Update each open PR branch that still has the old path.** The text output of `apm-flow migrate` can say `layout: nothing to do` and still omit them. Read the JSON of the dry run instead:
+
+    ```sh
+    apm-flow migrate --json
+    ```
+
+    The field `layout.checkout.staleBranches` lists the branches. If `layout.checkout.notes` says that a branch lookup failed, list the open PRs with `gh pr list` and check each branch by hand. In the worktree of each branch, run the two commands one after the other. Do not restore the old file:
+
+    ```sh
+    git fetch origin
+    ```
+
+    ```sh
+    git merge origin/main
+    ```
+
+    If the branch edited `.github/apm.example.yml`, resolve the conflict by applying the same edit to `.github/apm/config.yml`, then delete the old file.
 
 **Rollback.** `migrate --apply` copies or moves each old file into a `backup/<time>/` folder. `settings.yml`, the replaced machine profiles (under `profiles/`) and `preferences.json` are in `backup/<time>/` of the config home. `permissions.yml`, `active` and `profiles/` are in `backup/<time>/` of the repository folder. To go back for one repository, do these steps:
 
