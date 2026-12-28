@@ -6,6 +6,8 @@ Set `report.timeZone` at the top level of `settings.yml` for all repositories th
 
 Run `apm-flow settings set report.timeZone Asia/Shanghai` to select an IANA zone or use `UTC`. Run `apm-flow settings unset report.timeZone` to use the host zone. Invalid values, including numeric offsets, give a warning and use the host zone. The CLI warns when you save an invalid zone.
 
+The board **Settings** shows the zone in the **Time zone** group, next to **Language**. The RPC `apm.preferences.get` returns `timeZone` (the effective zone), `hostTimeZone` and `timeZoneSource` (`settings` for a stored zone, `host-zone` for the default). An older server omits these three fields, and then the board hides the group. The RPC `apm.preferences.set` takes a `language` or a `timeZone`. It patches only the key that the call names. `timeZone: null` removes `report.timeZone`. The server refuses an empty string, an unknown name and a numeric offset before it writes. A zone save never changes `preferences.json`. The board reads the preferences again every 60 seconds, so a CLI change reaches an open board on the next poll.
+
 Run `apm-flow config` or `apm-flow config explain report.timeZone` to see the value and source. Both commands support `--json`. The source is `settings` for a valid explicit value and `host-zone` for the host time zone. Migration keeps an explicit setting and leaves an absent key unset.
 
 Two sources, one config:

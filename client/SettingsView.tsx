@@ -5,7 +5,7 @@ import { useEffect, useReducer, useRef, useState, type ComponentRef, type ReactN
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, preferencesSet, repoName, requestProviders, settingsSchema, webBoardUrl, type Settings } from "../shared/contracts";
 import { availableLanguages, getLanguage, setLanguage, useT } from "./i18n";
-import { PREFERENCES_KEY } from "./language";
+import { applyPreferenceWrite, usePreferences } from "./language";
 import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useEnter } from "./motion";
@@ -238,6 +238,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
             </SettingRow>
           </SettingGroup>
           <LanguageSettings />
+          <TimeZoneSettings />
           <SettingGroup title={t("settings.live.title")}>
             <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
             <SettingRow label={t("settings.board.notifications")} inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t("settings.board.needsLive")}</Text>}>
@@ -307,7 +308,7 @@ function LanguageSettings() {
     mutationFn: (language: string) => set({ language }),
     onSuccess: async (_, language) => {
       setLanguage(language);
-      qc.setQueryData(PREFERENCES_KEY, { language });
+      await applyPreferenceWrite(qc, { language });
       await qc.invalidateQueries({ queryKey: ["apm"] });
       toast.show(t("settings.language.saved"), { variant: "success" });
     },
@@ -330,6 +331,58 @@ function LanguageSettings() {
         {languages.map((l) => <PickRow key={l.tag} label={l.name} current={l.tag === active} onPress={() => pick(l.tag)} />)}
       </Sheet>
     </>
+  );
+}
+
+// Time zone (docs/design.md 2.4.2): the zone that report.timeZone sets for every repository on the host. Save and reset write at
+// once, outside the Save/Discard draft. An older server sends no host zone: the group is hidden then. The input keeps what the
+// user types while the preference query polls; it shows the new value only after a save or a reset.
+function TimeZoneSettings() {
+  const { c } = useUi();
+  const t = useT();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const set = useRpc(preferencesSet);
+  const prefs = usePreferences();
+  const [draft, setDraft] = useState<string | null>(null);
+  const [gen, setGen] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const done = async (patch: { timeZone: string | null }, text: string) => {
+    await applyPreferenceWrite(qc, patch);
+    setDraft(null);
+    setGen((g) => g + 1);
+    toast.show(text, { variant: "success" });
+  };
+  const save = useMutation({
+    mutationFn: (timeZone: string) => set({ timeZone }),
+    onSuccess: (_, timeZone) => done({ timeZone }, t("settings.timeZone.saved")),
+    onError: (e) => setError(t("settings.timeZone.failed", { error: msg(e) })),
+  });
+  const reset = useMutation({
+    mutationFn: () => set({ timeZone: null }),
+    onSuccess: () => done({ timeZone: null }, t("settings.timeZone.resetDone")),
+    onError: (e) => setError(t("settings.timeZone.failed", { error: msg(e) })),
+  });
+  const host = prefs.data?.hostTimeZone;
+  const zone = prefs.data?.timeZone;
+  if (!host || !zone) return null;
+  const stored = prefs.data?.timeZoneSource === "settings";
+  const pending = save.isPending || reset.isPending;
+  const typed = (draft ?? zone).trim();
+  return (
+    <SettingGroup title={t("settings.timeZone.title")}>
+      <SettingRow label={t("settings.timeZone.row")} error={error}
+        note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{stored ? t("settings.timeZone.hostIs", { zone: host }) : t("settings.timeZone.hostDefault", { zone: host })}</Text>}>
+        <SettingInput label={t("settings.timeZone.row")} value={zone} resetKey={`tz${gen}:${stored ? zone : ""}`} placeholder={host} mono
+          onChangeText={(v) => { setDraft(v); setError(null); }} />
+        <View style={{ flexDirection: "row", gap: space[2], marginTop: space[2] }}>
+          <Btn kind="secondary" label={t("common.save")} a11y={t("settings.timeZone.saveA11y")} disabled={pending || !typed || typed === zone}
+            onPress={() => { setError(null); save.mutate(typed); }} />
+          <Btn kind="quiet" label={t("settings.timeZone.reset")} a11y={t("settings.timeZone.resetA11y", { zone: host })} disabled={pending || !stored}
+            onPress={() => { setError(null); reset.mutate(); }} />
+        </View>
+      </SettingRow>
+    </SettingGroup>
   );
 }
 

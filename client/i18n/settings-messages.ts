@@ -4,6 +4,16 @@
 import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 
 export const settingsMessages = {
+  "settings.timeZone.title": "Time zone",
+  "settings.timeZone.row": "Time zone",
+  "settings.timeZone.hostDefault": "Host default: {zone}",
+  "settings.timeZone.hostIs": "Set for every repository. Host default: {zone}",
+  "settings.timeZone.saveA11y": "Save the time zone",
+  "settings.timeZone.reset": "Use host default",
+  "settings.timeZone.resetA11y": "Reset the time zone to the host default, {zone}",
+  "settings.timeZone.saved": "Time zone saved",
+  "settings.timeZone.resetDone": "Time zone reset to the host default",
+  "settings.timeZone.failed": "Couldn't save the time zone: {error}",
   // Text that many views share.
   "common.ago": "{age} ago",
   "common.copy": "Copy",
