@@ -357,6 +357,12 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   assert.match(first, /Last report: none/);
 });
 
+test("brief: missing lists only the reads the answer needed; a refused write is expected and a plan-mode run writes no plan file (#2424 AC-1, AC-2)", () => {
+  const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord: { id: "fu-1", question: "q", reports: [] }, provider: "claude" }, "r1", config);
+  for (const part of ["Put in it only a command or read that your answer needed", "Never put a write, an edit or a plan file in it", "A refused write or edit is expected: do not list it in `missing`", "If you run in plan mode, write no plan file: put the report in your final message"]) assert.ok(prompt.includes(part), part);
+  assert.ok(!prompt.includes("every command or read that was refused"));
+});
+
 test("The follow-up brief uses the maintainer clock and permits a null next step", (t) => {
   const saved = process.env.TZ;
   t.after(() => {
