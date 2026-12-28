@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-139 views, 390 sites.
+141 views, 399 sites.
 
 ## Board
 
@@ -265,6 +265,7 @@ Component `ScheduleRow` in `client/FollowUps.tsx`.
 | Name | Kind |
 |---|---|
 | Report › Schedule | control |
+| Report › Edit | control |
 | Report › Edit schedule | control |
 
 ## Schedule
@@ -292,6 +293,28 @@ Component `AddFollowUpSheet` in `client/FollowUpForms.tsx`.
 | Add follow-up › Title | control |
 | Add follow-up › Issue or PR | control |
 | Add follow-up › Question | control |
+
+## Edit follow-up
+
+Component `EditFollowUpSheet` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Edit follow-up sheet | view |
+| Edit follow-up › Cancel | control |
+| Edit follow-up › Save | control |
+
+## Edit follow-up
+
+Component `EditFieldsForm` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Edit follow-up › Title | control |
+| Edit follow-up › Issue or PR | control |
+| Edit follow-up › Question | control |
+| Edit follow-up › Hints | control |
+| Edit follow-up › End date | control |
 
 ## Schedule
 
