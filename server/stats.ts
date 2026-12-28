@@ -14,6 +14,7 @@ import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, superv
 import type { Settings } from "../shared/contracts.ts";
 import { sameName } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
+import { dayStart } from "../shared/time-zone.mjs";
 import { registryPath, stateBase } from "./apm-paths.mjs";
 import { readTextOrNull } from "./read-text.ts";
 import { ttlCache } from "./ttl-cache.ts";
@@ -34,6 +35,8 @@ export type StatsDeps = {
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
   closingIssues(repo: string, pr: number): Promise<number[]>;
   now(): number;
+  // The effective report time zone, read on each supervisor summary. Absent: the host zone, as before.
+  timeZone?(): string;
   // The last finished read of each checkout and window, on disk. Without it, a cold open waits for the CLI.
   saved?: SavedReads;
 };
@@ -221,7 +224,7 @@ export function createStats(deps: StatsDeps) {
       return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery, ...(stale ? { stale } : {}) };
     },
 
-    // The supervisor's day: from the board machine's local midnight. The cache key holds the midnight, so a new day misses it.
+    // The supervisor's day: from the midnight of the report time zone. The cache key holds that instant, so a new day or a new zone misses it.
     async supervisorSummary(api: Api, input: { repo: string; refresh?: boolean }): Promise<SupervisorResult> {
       const { repos } = await deps.settings();
       if (!repos.includes(input.repo)) throw new Error(`${input.repo} is not one of the configured repositories.`);
@@ -233,7 +236,9 @@ export function createStats(deps: StatsDeps) {
         return { status: "error", message: `Couldn't list the Paseo workspaces: ${(e as Error).message}` };
       }
       if (!found) return { status: "no-checkout" };
-      const since = new Date(deps.now()).setHours(0, 0, 0, 0);
+      // The zone is read on every call, so a saved, reset or CLI-changed zone applies at once; without a reader, the host zone.
+      const zone = deps.timeZone?.();
+      const since = zone ? dayStart(deps.now(), zone) : new Date(deps.now()).setHours(0, 0, 0, 0);
       const sinceIso = new Date(since).toISOString();
       try {
         const day = await supervisorReads(`${found.path}\0${sinceIso}`, refresh, async () => {

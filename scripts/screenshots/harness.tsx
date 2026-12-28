@@ -9,7 +9,8 @@ import { ApmScreen } from "../../client/Screen.tsx";
 import { RichSidebar } from "../../client/Sidebar.tsx";
 import { setLanguage, t } from "../../client/i18n/index.ts";
 import { keptPut } from "../../client/kept-data.ts";
-import { ACTS, act, eventFor, fixtureFor, keptAnswers, REPO, scenario } from "./fixtures.ts";
+import { applyPreferenceWrite } from "../../client/language.ts";
+import { ACTS, act, eventFor, fixtureFor, keptAnswers, REPO, reportZone, scenario, sidebarToday } from "./fixtures.ts";
 
 const q = new URLSearchParams(location.search);
 // The scenario "kept": the answers of an earlier session are in the kept store before the screen mounts (fixtures.ts keptAnswers).
@@ -32,7 +33,7 @@ const handlers = new Map<string, Set<(e: unknown) => void>>();
 const ROUND_TRIP_MS = 600;
 const invoke = async (method: string, input?: unknown) => {
   // A fixed host zone and a stored zone, so the Settings capture does not depend on the machine.
-  if (method === "apm.preferences.get") return { language: lang, timeZone: "Asia/Tokyo", hostTimeZone: "Europe/Berlin", timeZoneSource: "settings" };
+  if (method === "apm.preferences.get") return { language: lang, timeZone: reportZone.zone, hostTimeZone: "Europe/Berlin", timeZoneSource: "settings" };
   if (method === "apm.preferences.set") return { ok: true };
   if (!ACTS.has(method)) return await fixtureFor(method, input);
   await new Promise((r) => setTimeout(r, ROUND_TRIP_MS));
@@ -56,7 +57,10 @@ if (scenario === "kept") {
 const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void }) => {
   if (scenario === "kept" && name === "apm.for-you") throw new Error("the board server did not answer");
   if (scenario === "feeds-down") throw new Error("the board server did not answer");
-  const e = eventFor(name);
+  const raw = eventFor(name);
+  // The sidebar counts Today from the start the client sent, and names it, as the server does (docs/board.md "Report day").
+  const start = (_input as { dayStart?: number } | undefined)?.dayStart;
+  const e = name === "apm.sidebar" && raw !== undefined && start !== undefined ? { ...(raw as object), ...sidebarToday(start) } : raw;
   let live = true;
   const push = (x: unknown) => live && h.event(x);
   if (!handlers.has(name)) handlers.set(name, new Set());
@@ -65,6 +69,8 @@ const subscribe = ((name: string, _input: unknown, h: { event(e: unknown): void 
   return Object.assign(() => { live = false; handlers.get(name)?.delete(push); }, { ready: Promise.resolve() });
 }) as never;
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+// The zone switch of the day-change frames: the host saves a zone, the preference query updates, and both views move to the new day.
+(window as unknown as { __setZone?: (zone: string) => Promise<void> }).__setZone = async (zone) => { reportZone.zone = zone; await applyPreferenceWrite(client, { timeZone: zone }); };
 
 createRoot(document.getElementById("root")!).render(
   <QueryClientProvider client={client}>

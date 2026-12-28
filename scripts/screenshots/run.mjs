@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,history --themes light,dark --sizes wide,phone --ref origin/main --lang zh-CN --motion reduce --frames press,view,sheet,move,follow-up-report,count,settings,agents --to Stats --from "For you"]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,history --themes light,dark --sizes wide,phone --ref origin/main --lang zh-CN --motion reduce --frames press,view,sheet,move,follow-up-report,count,settings,agents,day-change --to Stats --from "For you"]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -70,7 +70,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -201,8 +201,47 @@ async function openAgents(page, view, compact) {
   await page.waitForTimeout(600);
 }
 
+// The report-day switch (docs/board.md "Report day"): the host saves another time zone, so the report midnight moves and both
+// views count from the new one. Two sequences: the rich sidebar (Today) and For you (Supervisor today).
+// Files: day-change-<sidebar|reviews>-<size>-<theme>[-reduce]-NN.png, with -frames.json beside them.
+async function recordDayChange(browser, tmp, part, size, theme) {
+  const s = sizes[size];
+  const sidebar = part === "sidebar";
+  const sidebarWidth = s.compact ? 390 : 320;
+  const width = sidebar ? sidebarWidth : s.width;
+  const page = await browser.newPage({ viewport: { width, height: sidebar ? 260 : s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
+  page.on("pageerror", (e) => failures.push(e.stack || String(e)));
+  await page.goto(`file://${path.join(tmp, "index.html")}?${sidebar ? `view=sidebar&width=${width}&` : ""}theme=${theme}${s.compact ? "&compact=1" : ""}&zone=Asia/Tokyo${langParam}`);
+  await page.waitForTimeout(1200);
+  if (!sidebar) {
+    const title = await tr(page, "supervisor.day.title", "Supervisor today");
+    await page.getByText(title, { exact: true }).first().scrollIntoViewIfNeeded({ timeout: 3000 });
+  }
+  const base = path.join(out, `day-change-${part}-${size}-${theme}${reduce ? "-reduce" : ""}`);
+  const times = [];
+  let t0 = 0, i = 0;
+  const shoot = async (count) => {
+    for (let k = 0; k < count; k++) {
+      if (!t0) t0 = Date.now();
+      times.push(Date.now() - t0);
+      await page.screenshot({ path: `${base}-${String(i++).padStart(2, "0")}.png` });
+      await page.waitForTimeout(25);
+    }
+  };
+  await shoot(1);
+  await page.evaluate("window.__setZone('America/Los_Angeles')");
+  await shoot(30);
+  fs.writeFileSync(`${base}-frames.json`, JSON.stringify(times));
+  console.log(`${base}-NN.png (${i} frames)`);
+  await page.close();
+}
+
 // One interaction as numbered frames. Each step is [action, number of frames to take after it]; the clock starts at the first action.
 async function recordFrames(browser, tmp, name, size, theme) {
+  if (name === "day-change") {
+    for (const part of ["sidebar", "reviews"]) await recordDayChange(browser, tmp, part, size, theme);
+    return;
+  }
   const s = sizes[size];
   const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });

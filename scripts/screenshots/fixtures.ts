@@ -3,6 +3,8 @@
 import { acceptDesign, approvePr, requestChangesPr, boardIssues, boardPrs, prSummary, selfApprovePr, configGet, DEFAULT_STATES, DEFAULT_WORKFLOW, engineStatusSchema, inboxSchema, legacyConfig, listRepos, prSchema, repoFormats, repoWorkflows, requestProviders, runsFeedSchema, runtimeFeedSchema, settingsSchema, webhookStatus, whoami } from "../../shared/contracts.ts";
 // The shared classifier, not server/for-you.ts: a --ref run copies only client/ and shared/ of the base.
 import { classifyForYou } from "../../shared/for-you.mjs";
+// Not dayStart: a --ref run copies the shared code of the base, which may not export it yet.
+import { localParts, localToInstant } from "../../shared/time-zone.mjs";
 import * as placement from "../../shared/review-placement.mjs";
 // The GitHub group of Settings. Method names are strings, so a --ref run still builds against a base without the RPC.
 const GH_ACCOUNTS = "apm.gh.accounts";
@@ -88,6 +90,20 @@ function statsFixture() {
 // feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry),
 // homes-machine and homes-legacy (the APM configuration page in the new and the old layout; use with --views apm-config).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
+// The report day (docs/board.md "Report day"): the zone the harness reports. `?zone=` sets it; `window.__setZone` changes it live.
+// The counts of Today and Supervisor today come from events at fixed ages on both sides of midnight, so a zone switch moves them.
+export const reportZone = { zone: new URLSearchParams(globalThis.location?.search ?? "").get("zone") ?? "Asia/Tokyo" };
+const HOUR = 3_600_000;
+const OPENED_AGES = [1, 3, 5, 8, 11, 14, 17, 20, 23, 25];
+const MERGED_AGES = [2, 6, 12, 18, 22, 24];
+const SWAP_AGES = [1, 4, 9, 13, 19, 24];
+const countFrom = (ages: number[], start: number) => ages.filter((h) => Date.now() - h * HOUR >= start).length;
+// What the server answers for a start: the sidebar totals counted from it, with the start named in the event.
+export const sidebarToday = (start: number) => ({ dayStart: start, todayOpened: countFrom(OPENED_AGES, start), todayMerged: countFrom(MERGED_AGES, start) });
+const zoneDayStart = () => {
+  const { year, month, day } = localParts(Date.now(), reportZone.zone);
+  return localToInstant({ year, month, day }, reportZone.zone);
+};
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
 const noProfile = scenario === "providers-no-profile";
 const activeProfile = top3 ? "Top3" : "claude-only";
@@ -843,17 +859,21 @@ const docText = (path: string) => [
 // Supervisor today (`apm.supervisor.summary`, a string name for the same reason). supervisor-empty: a quiet day with no defect (the
 // popup's empty line). supervisor-error: the first read fails, Retry recovers.
 const defect = (issue: number, title: string, hours: number) => ({ issue, title, at: ago(hours * 60 * minute) });
-out["apm.supervisor.summary"] = {
-  status: "ok", computedAt: new Date().toISOString(),
-  day: scenario === "supervisor-empty"
-    ? { since: ago(9 * 60 * minute), swaps: 0, permissions: { approved: 0, escalated: 0 }, code: { approved: 0, escalated: 0 }, defects: [] }
-    : { since: ago(9 * 60 * minute), swaps: 3, permissions: { approved: 41, escalated: 4 }, code: { approved: 6, escalated: 2 },
-      defects: [defect(1561, "Engine: a refused push leaves the run waiting with no card", 6), defect(1563, "Kit: supervisor answers a card it should escalate", 2)] },
+// The day names the report-day start it counted from (`since`), as the CLI does, and its swaps and defects move with the zone.
+const supervisorToday = () => {
+  const start = zoneDayStart();
+  const since = new Date(start).toISOString();
+  if (scenario === "supervisor-empty") return { since, swaps: 0, permissions: { approved: 0, escalated: 0 }, code: { approved: 0, escalated: 0 }, defects: [] };
+  const defects = [defect(1561, "Engine: a refused push leaves the run waiting with no card", 6), defect(1563, "Kit: supervisor answers a card it should escalate", 2)];
+  return { since, swaps: countFrom(SWAP_AGES, start), permissions: { approved: 41, escalated: 4 }, code: { approved: 6, escalated: 2 }, defects: defects.filter((d) => Date.parse(d.at) >= start) };
 };
+const supervisorSummaryNow = () => ({ status: "ok", computedAt: new Date().toISOString(), day: supervisorToday() });
+out["apm.supervisor.summary"] = supervisorSummaryNow();
 let supervisorReads = 0;
 
 export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (method === "apm.supervisor.summary" && scenario === "supervisor-error" && supervisorReads++ === 0) throw new Error("apm-flow supervisor summary exited 1");
+  if (method === "apm.supervisor.summary" && scenario !== "loading" && scenario !== "kept") return supervisorSummaryNow();
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
   if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };
