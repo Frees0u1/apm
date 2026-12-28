@@ -9,7 +9,7 @@ import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
 import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarView.ts";
-import { reportDayStart, shownSummary, staleDay, takesEvent } from "../client/report-day.ts";
+import { readDay, reportDayStart, shownSummary, staleDay, takesEvent } from "../client/report-day.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
@@ -1098,6 +1098,25 @@ test("sidebar events: one of another start is dropped, one with none (an older s
   assert.equal(shownSummary(old, b, false), null, "after a zone change the old counts never come back: loading until the new feed answers");
   assert.equal(shownSummary(old, a, true), null, "before the preference answers");
   assert.equal(shownSummary(null, a, false), null);
+});
+
+test("readDay: a matching answer is one read; a forced read passes refresh; an answer of another day reads once more past the cache", async () => {
+  const since = "2026-12-27T15:00:00.000Z";
+  const old = "2026-12-26T15:00:00.000Z";
+  const answer = (s: string | null) => ({ status: "ok", day: { since: s } });
+  const run = async (forced: boolean, ...answers: ReturnType<typeof answer>[]) => {
+    const calls: (true | undefined)[] = [];
+    const got = await readDay(async (refresh) => { calls.push(refresh); return answers[calls.length - 1] ?? answers.at(-1)!; }, since, forced);
+    return { calls, got };
+  };
+  assert.deepEqual((await run(false, answer(since))).calls, [undefined], "a plain poll keeps the server cache");
+  assert.deepEqual((await run(true, answer(since))).calls, [true], "a forced refresh skips it");
+  const crossed = await run(false, answer(old), answer(since));
+  assert.deepEqual(crossed.calls, [undefined, true], "the day changed during the read");
+  assert.equal(crossed.got.day.since, since);
+  assert.deepEqual((await run(false, answer(null))).calls, [undefined], "an older CLI names no day: no second read");
+  assert.equal((await run(false, answer(old), answer(old))).calls.length, 2, "at most one more read");
+  assert.deepEqual((await run(false, { status: "no-checkout" } as never)).calls, [undefined]);
 });
 
 test("staleDay: a fresh summary of another day is old; one without since says nothing", () => {

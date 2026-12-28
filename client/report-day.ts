@@ -11,6 +11,13 @@ export const reportDayStart = (now: number, zone: string | undefined): number =>
 // nothing, so it is let through; a kept summary is stricter (client/SupervisorDay.tsx).
 export const staleDay = (since: string | null | undefined, expected: string): boolean => typeof since === "string" && since !== expected;
 
+// One read of Supervisor today. The server names the day it counted in `day.since`. When that is not the day asked for (the
+// day or the zone changed during the read), the read runs once more, past the server's cache.
+export async function readDay<R extends { status: string; day?: { since: string | null } }>(read: (refresh: true | undefined) => Promise<R>, since: string, forced: boolean): Promise<R> {
+  const first = await read(forced || undefined);
+  return first.status === "ok" && staleDay(first.day?.since, since) ? read(true) : first;
+}
+
 // Saved supervisor data seeds the view only when it counted from the same start: another or a missing `since` is a miss.
 export const pickDay = (since: string) => <K extends { status: string; day?: { since: string | null } }>(kept: K): K | null =>
   kept.status === "ok" && kept.day?.since === since ? kept : null;

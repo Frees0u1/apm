@@ -12,7 +12,7 @@ import { InlineError, msg, open, Press, Sheet, Skeleton, TABULAR, useUi } from "
 import { radius, space, type } from "./tokens";
 import { keptOptions, keptSince, readKept } from "./kept-read";
 import { KeptMark } from "./KeptMark";
-import { pickDay, staleDay } from "./report-day.ts";
+import { pickDay, readDay, staleDay } from "./report-day.ts";
 import { useReportDay } from "./useReportDay.ts";
 
 const FOR_YOU_VIEW: readonly string[] = ["reviews"];
@@ -84,12 +84,8 @@ export function SupervisorDay({ repo }: { repo: string }) {
     queryKey: key,
     enabled: !waiting,
     queryFn: async (ctx) => {
-      // The server names the day it counted in `day.since`. If that is not the day asked for (the day or the zone changed
-      // during the read), read once more, past the server's cache; a day the zone says is current is never kept.
-      const asked = async () => {
-        const first = await read({ repo, refresh: forceNext || undefined });
-        return first.status === "ok" && staleDay(first.day.since, since) ? read({ repo, refresh: true }) : first;
-      };
+      // An answer of another day is never kept.
+      const asked = () => readDay((refresh) => read({ repo, refresh }), since, forceNext);
       const r = await readKept(ctx, { repo, contract: supervisorSummary, views: FOR_YOU_VIEW, good: (v) => v.status === "ok" && !staleDay(v.day.since, since) }, asked);
       // A failed summary is an error with its message, so Retry reads again.
       if (r.status === "error") throw new Error(r.message);
