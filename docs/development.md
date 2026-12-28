@@ -135,6 +135,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
 
    In Tasks, check `tasks.column.*` in the column, card and picker.
+   In `tasks.blocked.title` and `tasks.blockedPreview.a11y`, describe the block. A repository can use a label such as `OnHold`.
    Use 变更状态 for `tasks.card.move` and `tasks.move.title`.
    Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
    Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.

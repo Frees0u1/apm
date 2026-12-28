@@ -30,8 +30,6 @@ const labelNames = {
   "tasks.column.working": ["Working"],
   "tasks.column.pendingreview": ["PendingReview"],
   "tasks.tags.manualA11y": ["Manual"],
-  "tasks.blocked.title": ["Blocked"],
-  "tasks.blockedPreview.a11y": ["Blocked"],
   "engine.pause.intro.noNew": ["Ready", "Backlog"],
   "review.epic.chip": ["Epic"],
   "review.epic.summary": ["Epic"],
@@ -48,6 +46,13 @@ const labelNames = {
   "kit.decision.stageAccept.accept.effect": ["Ready"],
   "kit.cards.action.ready": ["Ready"],
 };
+
+test("Blocked controls describe the issue regardless of the repository label", () => {
+  const { t, setLanguage } = createI18n([en, zhCN]);
+  setLanguage("zh-CN");
+  assert.equal(t("tasks.blocked.title"), "已阻塞");
+  assert.equal(t("tasks.blockedPreview.a11y", { ref: "#12" }), "#12 已阻塞：阅读并回复");
+});
 
 test("Tasks preserves state names and identifies the issue and result", () => {
   const { t, setLanguage } = createI18n([en, zhCN]);
