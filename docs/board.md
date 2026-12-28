@@ -510,8 +510,16 @@ Each record holds only these fields. The server drops a record that fails one of
 - `first`: `kept` when any part of the open was `cached`, else `live`.
 - `totalMs`, `lastDataMs` and `renderMs`: whole milliseconds, from 0 to 600000.
 - `rpcs` and `subs`: the name, the time and the status word of each read and each subscription. A name must have the shape of a contract name (`apm.for-you`). Any other word makes the server drop the record.
+- `rpcs[].serverMs`: the server time of the read, in whole milliseconds, or `null`. The server sets this field. It ignores a `serverMs` that the client sends.
 
-To read the log, run `apm-flow stats --tabs [--since <d>] [--json]`. The default for `--since` is `14d`. The command reads the state directory only. It reads no GitHub data and writes nothing. It prints, for each tab, the number of opens, the p50 and p90 of the total time, and the cold, warm, kept and live counts. With no records, it prints one line that says so. The follow-up role can run the command with no permission ask, so a follow-up can compare the figures over days.
+**Server time.** The round trip of a read includes the connection, the transport and the client queue. The server time is the part that the board server used. It runs from the start of the handler to its answer, and it leaves out the transport and the client queue. A round trip that is much longer than its server time shows that the time went outside the server. The board server times each request handler, and keeps the last 500 calls in memory. A feed stays open, so it has no server time. When a record arrives, the server matches each read of the record to one call. The client sends `sinceEndMs` for each read that ended: the time from its answer to the send of the record. The server takes the call that has the same name, that ended before the answer and not more than 10 seconds before it, and that is not longer than the round trip. It stores the time of the call only when exactly one call fits. The server time is `null` in these cases:
+
+- the read was `cached` or `pending`;
+- no call fits, or more than one call fits (for example, two boards ask for the same read at the same time);
+- the client sends no `sinceEndMs` (an older board client);
+- the record comes from an older board server, which has no field at all.
+
+To read the log, run `apm-flow stats --tabs [--since <d>] [--json]`. The default for `--since` is `14d`. The command reads the state directory only. It reads no GitHub data and writes nothing. It prints, for each tab, the number of opens, the p50 and p90 of the total time, the p50 and p90 of the server time, and the cold, warm, kept and live counts. The server time of an open is the largest known `serverMs` of its reads. An open with no known server time does not count for the server p50 and p90. A tab with no such open shows `unknown`. With no records, it prints one line that says so. The follow-up role can run the command with no permission ask, so a follow-up can compare the figures over days.
 
 ### Kept data
 

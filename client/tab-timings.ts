@@ -36,6 +36,9 @@ export type TabOpenRecord = {
   lastDataMs: number | null;
   renderMs: number | null;
   rpcs: PartView[];
+  // The client clock at the end of each RPC part, in the order of `rpcs` (null while a part is pending). The log send turns it
+  // into `sinceEndMs` (client/tab-open-log.ts).
+  rpcEnds: (number | null)[];
   subs: PartView[];
   // Agents only: which flow the open shows.
   mode: "full" | "lite" | null;
@@ -129,6 +132,7 @@ export function createTabTimings(deps: { now(): number } = { now: () => performa
       lastDataMs: drawn ? lastDataAt - o.openedAt : null,
       renderMs: drawn ? Math.max(0, o.drawnAt! - lastDataAt) : null,
       rpcs: o.parts.filter((p) => p.kind === "rpc").map(view),
+      rpcEnds: o.parts.filter((p) => p.kind === "rpc").map((p) => p.endedAt),
       subs: o.parts.filter((p) => p.kind === "sub").map(view),
     };
   };

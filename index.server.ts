@@ -41,6 +41,7 @@ import { connectBoard } from "./server/paseo-connection";
 import { stateDirOf } from "./server/apm-paths.mjs";
 import { draftRequestSpec, ensureDraftWorkspace } from "./server/paseo-workspace.mjs";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
+import { rpcTimings } from "./server/rpc-timings";
 import { recordTabOpen } from "./server/tab-opens";
 import { tabOpenRecord } from "./shared/tab-open-contract";
 import { settingsRpc } from "@getpaseo/plugin";
@@ -93,7 +94,9 @@ export default function contribute(server: PluginServerContext) {
   // Every handler is recorded here as well as given to Paseo, so the web board server (server/web-board.ts) calls the
   // same handlers a plugin surface calls.
   const registry = new Map<string, WebHandler>();
-  const handle = ((def: WebHandlerDef, fn: WebHandler["fn"]) => {
+  // A request handler is timed for the tab open log (server/rpc-timings.ts). A feed (a def with `event`) stays open: not timed.
+  const handle = ((def: WebHandlerDef, rawFn: WebHandler["fn"]) => {
+    const fn = def.event ? rawFn : rpcTimings.time(def.name, rawFn);
     registry.set(def.name, { def, fn });
     (server.handle as (d: WebHandlerDef, f: WebHandler["fn"]) => void)(def, fn);
   }) as PluginServerContext["handle"];
