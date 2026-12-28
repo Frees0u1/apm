@@ -21,6 +21,8 @@ Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
 Translate a schedule mode that is a plain word, such as the manual mode of a follow-up. It is not the `Manual` label.
+In `brief.*` and `requests.*`, apply these rules to each label.
+For example, keep the runtime state name in `requests.preview.startState` and `requests.toast.filed`.
 The board key `agents.lane.blocked` names the `Blocked` state label. It shows `Blocked` in every language.
 `test/i18n-zh-CN.test.ts` checks it in `labelNames`.
 The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
