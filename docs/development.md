@@ -184,6 +184,11 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
    Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
 
+The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
+In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
+In the drafting agent button, write 思考强度 and a space before the inserted thinking level.
+In requests, use 关闭提示 to dismiss a notification and 关闭 to close an issue.
+
 Reviewed batches:
 
 - **Board navigation and summaries (#2290).** The `shell.*`, `sidebar.*`, `board.*`, `docs.*` and `kept.*` keys in `client/i18n/zh-CN/shell.ts`. It also covers the client keys `kit.more`, `kit.ghSignedOut`, `kit.checkAgain`, `kit.copyCommand`, `kit.loadFailed` and `kit.closeA11y`.
