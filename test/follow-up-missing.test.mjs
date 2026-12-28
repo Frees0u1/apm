@@ -83,6 +83,43 @@ describe("the card", () => {
     assert.equal(openFollowUpMissingCard(engine, f.id, { run: "r4", missing: [item("cat")], denials: [] }), null);
   });
 
+  it("keeps the sanitized reason of an item, and names permissions in the title only when every item is a refusal", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const other = item("gh issue view 7 --repo acme/other", { source: "other", reason: "GraphQL could not resolve the repository" });
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [other], denials: [] });
+    const card = readDecision(engine.state, id);
+    assert.equal(card.title, `${f.id}: the run could not read some items`);
+    assert.equal(card.titleMsg.key, "kit.decision.followUpMissing.title.unread");
+    assert.equal(card.context.items[0].grantable, false);
+    assert.equal(card.context.items[0].count7d, 0);
+    assert.equal(card.context.items[0].reason, "GraphQL could not resolve the repository");
+    assert.equal(currentMissingItems(engine, f.id)[0].reason, "GraphQL could not resolve the repository", "the CLI reads the item the card holds");
+    // A refusal alone keeps the permission title.
+    const g = withFollowUp(engine, []);
+    const gid = openFollowUpMissingCard(engine, g.id, { run: "r1", missing: [item("head")], denials: [] });
+    assert.equal(readDecision(engine.state, gid).title, `${g.id}: missing permissions`);
+    assert.equal(readDecision(engine.state, gid).titleMsg.key, "kit.decision.followUpMissing.title.permissions");
+    // One non-refusal item on the card makes the title neutral.
+    const mixed = openFollowUpMissingCard(engine, g.id, { run: "r2", missing: [item("head"), other], denials: [] });
+    assert.equal(readDecision(engine.state, mixed).title, `${g.id}: the run could not read some items`);
+  });
+
+  it("gives the CLI the same reason as the card, and hides a private value in it", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const secret = "ghp_" + "a".repeat(36);
+    const missing = [item("the board of the team", { source: "other", reason: `denied with token ${secret}` }), item("wc", { reason: "no rule" })];
+    const f = withFollowUp(engine, missing);
+    const items = collectMissingItems(engine, getFollowUp(engine.state, f.id), { missing, denials: [] });
+    assert.equal(items[1].reason, "no rule");
+    assert.ok(!items[0].reason.includes(secret));
+    const shown = currentMissingItems(engine, f.id);
+    assert.deepEqual(shown.map((i) => i.reason), items.map((i) => i.reason));
+    assert.equal(collectMissingItems(engine, getFollowUp(engine.state, f.id), { missing: [item("head", { reason: undefined })], denials: [] })[0].reason, null);
+  });
+
   it("takes the denials of the run, keeps an item with no safe shape as not grantable and offers no allow with nothing grantable", (t) => {
     const engine = makeEngine();
     t.after(engine.cleanup);
@@ -91,6 +128,8 @@ describe("the card", () => {
     const card = readDecision(engine.state, id);
     assert.equal(card.context.items.length, 3);
     assert.equal(card.context.items.find((i) => i.key === "wc *").source, "broker");
+    // A broker denial has the rule that refused it, not a `reason`; the item shows the rule as its reason.
+    assert.equal(card.context.items.find((i) => i.key === "wc *").reason, "needs:wc");
     assert.equal(card.context.items.find((i) => i.key === "the board of the team").grantable, false);
     assert.deepEqual(card.options.map((o) => o.id), ["allow", "edit", "ignore"]);
     const none = withFollowUp(engine, []);

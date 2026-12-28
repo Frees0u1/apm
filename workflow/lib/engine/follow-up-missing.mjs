@@ -19,6 +19,7 @@ export const FOLLOW_UP_ROLE = "follow-up";
 const MISSING_KIND = "follow-up-missing";
 const READ_ONLY = new Set(["read", "gh-read"]);
 const WRITE_TOOL_SHAPE = "Edit";
+const PERMISSION_SOURCES = new Set(["broker", "sandbox"]);
 const missingTarget = (id) => `${MISSING_KIND}:${id}`;
 
 // The programs that only read, with any argument. An allow entry skips the broker's path and option checks (they are Tier 3),
@@ -44,12 +45,14 @@ export function readOnlyProposal(shape) {
 // The whole text goes through the privacy check first. A cut before it could split a private value so that no part matches.
 const clean = (text) => sanitizeDenialText(String(text ?? "").trim(), "(redacted)").slice(0, 100);
 
+const cleanReason = (reason) => (typeof reason === "string" && reason.trim() ? clean(reason) : null);
+
 // The raw items of one report: { shape, what, provider, source } for each `missing` entry and each denial.
 function rawItems(missing, denials) {
   return [
-    ...(Array.isArray(missing) ? missing : []).map((m) => ({ text: m?.what, provider: m?.provider ?? null, source: m?.source ?? "other" })),
+    ...(Array.isArray(missing) ? missing : []).map((m) => ({ text: m?.what, reason: m?.reason, provider: m?.provider ?? null, source: m?.source ?? "other" })),
     // A follow-up run is read-only, so a refused write tool (shape `Edit`, see normalizeDenialShape) is expected, not missing.
-    ...(Array.isArray(denials) ? denials : []).filter((d) => d?.shape !== WRITE_TOOL_SHAPE).map((d) => ({ text: d?.shape, provider: null, source: "broker" })),
+    ...(Array.isArray(denials) ? denials : []).filter((d) => d?.shape !== WRITE_TOOL_SHAPE).map((d) => ({ text: d?.shape, reason: d?.rule, provider: null, source: "broker" })),
   ].filter((m) => typeof m.text === "string" && m.text.trim());
 }
 
@@ -92,6 +95,7 @@ function buildItem(engine, raw, { coveredUnscoped, targets, now }) {
   return {
     key: pattern ?? shown, shape: shown, pattern, grantable: pattern !== null,
     count7d: pattern ? matchCount(engine, pattern, now) : 0, provider: raw.provider ? clean(raw.provider) : null, source: clean(raw.source),
+    reason: cleanReason(raw.reason),
     ...(sandbox ? { sandboxNote: `the sandbox of ${clean(raw.provider)} refuses this command; an entry cannot change that` } : {}),
   };
 }
@@ -177,6 +181,10 @@ export function openFollowUpMissingCard(engine, id, { run, missing, denials }, n
   const items = [...stillOpen, ...fresh];
   const grantable = items.filter((i) => i.grantable);
   const key = missingTarget(id);
+  // A permission title only when every item is a refusal (`broker` or `sandbox`). An item from an older card has a source too.
+  const refusals = items.every((i) => PERMISSION_SOURCES.has(i.source));
+  const title = refusals ? `${followUp.id}: missing permissions` : `${followUp.id}: the run could not read some items`;
+  const titleMsg = { key: refusals ? "kit.decision.followUpMissing.title.permissions" : "kit.decision.followUpMissing.title.unread", vars: { id: followUp.id } };
   const options = [
     ...(grantable.length ? [{ id: "allow", label: "Allow", labelMsg: { key: "kit.decision.followUpMissing.allow.label" }, effect: "Add one allow entry for the role follow-up for each read-only item", effectMsg: { key: "kit.decision.followUpMissing.allow.effect" } }] : []),
     { id: "edit", label: "Edit the follow-up", labelMsg: { key: "kit.decision.followUpMissing.edit.label" }, effect: `Close the card. Change the follow-up with \`apm-flow follow-up edit ${id}\``, effectMsg: { key: "kit.decision.followUpMissing.edit.effect", vars: { id } } },
@@ -184,7 +192,7 @@ export function openFollowUpMissingCard(engine, id, { run, missing, denials }, n
   ];
   const { created, decision } = requestDecision(state, {
     kind: MISSING_KIND, key, target: key, maintainerOnly: true, replaceOpen: true, run: run ?? null,
-    title: `${followUp.id}: missing permissions`,
+    title, titleMsg,
     question: `Follow-up ${id} could not use ${items.length} item(s). ${grantable.length} item(s) can be allowed as read-only entries for the role follow-up.`,
     questionMsg: { key: "kit.decision.followUpMissing.question", vars: { id, count: items.length, allowable: grantable.length } },
     options,

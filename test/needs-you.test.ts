@@ -6,7 +6,7 @@ import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
 import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorNoteText, supervisorTagLabel } from "../client/needs-you.ts";
 import { createI18n, t } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
+import { decisionTitleText, ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou, countNeedsYou } from "../shared/for-you.mjs";
 import { decisionSchema, type ForYou } from "../shared/panel.ts";
@@ -15,6 +15,22 @@ test("A refused permission answer clears the selection and reads the current ite
   const source = readFileSync(new URL("../client/FollowUpMissingCard.tsx", import.meta.url), "utf8");
   assert.match(source, /setFailure\(message\);\s*setSelected\(\[\]\);\s*void list.refetch\(\)/);
   assert.match(source, /disabled = .*list.isFetching/);
+});
+
+test("The missing card shows the reason, and the count and Allow only for a grantable item", () => {
+  const source = readFileSync(new URL("../client/FollowUpMissingCard.tsx", import.meta.url), "utf8");
+  assert.match(source, /item\.reason \? <Text[^>]*>\{item\.reason\}<\/Text> : null/);
+  assert.match(source, /item\.grantable \? <Text[^>]*>\{t\("needsYou\.missing\.count"/);
+  assert.match(source, /items\.some\(\(item\) => item\.grantable\) \? \(\s*<Btn kind="accent"/);
+});
+
+test("The missing card renders its title from titleMsg, so zh-CN shows the translated title", () => {
+  const source = readFileSync(new URL("../client/FollowUpMissingCard.tsx", import.meta.url), "utf8");
+  assert.match(source, /decisionTitleText\(decision, render\) \|\| id \|\| decision\.id/);
+  assert.match(source, /titleOf\(decision, id, t\.message\)/);
+  const title = decisionTitleText({ title: "fu-1: the run could not read some items", titleMsg: { key: "kit.decision.followUpMissing.title.unread", vars: { id: "fu-1" } } }, t.message);
+  assert.equal(title, "fu-1: the run could not read some items");
+  assert.equal(decisionTitleText({ title: "x" }, t.message), "x");
 });
 
 test("Missing permissions require the panel ID and never use a generic answer", () => {
