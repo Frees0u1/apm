@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { applyRenamedKeys, keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
+import { resolveTimeZone } from "../../../shared/time-zone.mjs";
 import { firstLine, utcDay } from "../../../shared/helpers.mjs";
 import { applyMigration, formatMigration, planMigration } from "./migrate.mjs";
 import { makeGh } from "../github.mjs";
@@ -108,9 +109,12 @@ function homeLines({ home, source, override }, selection, pad = "  ") {
   if (home.layer === "repo") where.push(`${home.file}`);
   else if (home.layer === "settings") where.push(`settings.yml (${home.file})${home.section ? `, section ${home.section}` : ""}${home.read === false ? ", not read in the old layout" : ""}`);
   else where.push(home.file ? `profile ${home.profile} (${home.file}), selected by ${selectedByText(selection)}` : "a machine profile, and none is selected");
-  where.push(home.set ? `set to ${show(home.value)}` : "not set: kit default");
+  const hostZone = source?.layer === "host-zone";
+  const unset = hostZone ? "not set" : "not set: kit default";
+  where.push(home.set ? `set to ${show(home.value)}` : unset);
   const lines = [`${pad}home:     ${where.join(", ")}`];
-  if (source) lines.push(`${pad}source:   ${source.layer}${source.file ? ` (${source.file})` : ""}, not the home of this key`);
+  if (hostZone) lines.push(`${pad}source:   host time zone (host-zone)`);
+  else if (source) lines.push(`${pad}source:   ${source.layer}${source.file ? ` (${source.file})` : ""}, not the home of this key`);
   lines.push(`${pad}override: ${override ? `${override.id} = ${show(override.value)}${override.until ? ` until ${override.until}` : ""}, by ${override.by}${override.reason ? `: "${override.reason}"` : ""}` : "none"}`);
   return lines;
 }
@@ -459,6 +463,9 @@ function settingsWrite(store, changes, { repo, by }) {
   const { file, written } = store.editSettings(changes, { repo, by });
   const lines = Object.entries(changes).map(([k, v]) => `${repo ? `repos.${repo}.` : ""}${k} ${v === null ? "removed" : `= ${show(v)}`}`);
   lines.push(`${written ? "wrote" : "unchanged"} ${file}`);
+  const zone = changes["report.timeZone"] ?? changes.report?.timeZone;
+  const warning = resolveTimeZone(zone).warning;
+  if (warning) lines.push(`warning: ${warning}`);
   const own = !repo || repo === store.slug;
   const readsIt = (k) => k === "report.timeZone" || k === "report.language" || k.startsWith("report.language.");
   if (store.layout() === "legacy" && own && !Object.keys(changes).every(readsIt)) {

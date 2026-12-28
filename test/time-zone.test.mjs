@@ -5,7 +5,7 @@ import { validateRuntimeEntry } from "../shared/config-schema.mjs";
 import { validateConfig } from "../workflow/lib/config.mjs";
 
 test("invalid zones warn and use the host zone", () => {
-  assert.deepEqual(resolveTimeZone(), { source: "host", timeZone: hostTimeZone() });
+  assert.deepEqual(resolveTimeZone(), { source: "host-zone", timeZone: hostTimeZone() });
   assert.equal(resolveTimeZone("UTC").source, "settings");
   for (const timeZone of ["bad", "+05:30", "", 5, null, {}]) {
     const result = validateConfig({ report: { timeZone } });

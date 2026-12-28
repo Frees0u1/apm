@@ -213,7 +213,8 @@ export const clearResolvedConfig = () => resolved.clear();
 // holds no valid language tag. A corrupt file is a warning, never an error: the layer is left out.
 // W4 names the old location. When preferences.json does not exist, report.language of settings.yml is the fallback
 // (P7); a problem in settings.yml is only a warning in this layout.
-function hostLayer(store, warnings) {
+function hostLayer(ctx) {
+  const { store, warnings } = ctx;
   const { language, file, error } = readPreferencesFile(store.env);
   if (error) warnings.push(`preferences.json: not valid JSON (${error}); ignored`);
   if (language) {
@@ -222,6 +223,7 @@ function hostLayer(store, warnings) {
   }
   if (fs.existsSync(file)) return null;
   const st = readSettings(store.env);
+  ctx.settings = st;
   warnings.push(...st.errors, ...st.warnings);
   const fallback = st.raw?.report?.language;
   return isLanguageTag(fallback) ? { language: fallback, file: st.file } : null;
@@ -251,12 +253,13 @@ function addRepoLayer({ add, warnings, errors }, repo) {
 }
 
 // The old layout (P7): the host layer, with W3, W4 and W6.
-function addLegacyLayers({ store, add, warnings }) {
+function addLegacyLayers(ctx) {
+  const { store, add, warnings } = ctx;
   warnings.push(`${store.profilesDir}: old location of the profiles. Run apm-flow migrate (a dry run first, then --apply) to move the machine settings to settings.yml and the profiles to ${machineProfilesDir(store.env)}. The old location loads until the next formal release.`);
   // W6: the retired repository templates folder of the checkout.
   if (fs.existsSync(path.join(store.root, TEMPLATES_DIR))) warnings.push(`${TEMPLATES_DIR}: repository profile templates are retired. Use a kit template (apm-flow profile ls). The folder loads until the next formal release.`);
   // The host layer: the language the board's Settings chose, between the repository and the profile.
-  const host = hostLayer(store, warnings);
+  const host = hostLayer(ctx);
   if (host) add({ report: { language: host.language } }, { layer: "host", file: host.file });
 }
 
@@ -362,6 +365,7 @@ function applyTimeZone({ store, config, sources, warnings, settings }, repoOnly)
   } else {
     const planned = store.pendingSettings ?? store.pendingLayout?.settings;
     const st = settings ?? (planned ? checkSettings(planned, settingsPath(store.env)) : readSettings(store.env));
+    if (!settings) warnings.push(...st.errors);
     const zone = resolveTimeZone(st.raw?.report?.timeZone);
     if (zone.warning) warnings.push(zone.warning);
     config.report ??= {};
@@ -397,7 +401,7 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
     if (key !== e.key) warnings.push(`runtime ${e.id}: ${oldKey} is renamed to ${key}; its value is used as ${key}; run \`apm-flow migrate\` to drop the old override`);
     const n = nodeAt(key);
     if (overridesZone(key, e.value)) {
-      warnings.push("Ignored runtime override. Set report.timeZone in settings.yml.");
+      warnings.push(`runtime ${e.id}: ignored override. Set report.timeZone in settings.yml. Run apm-flow override rm ${e.id} to remove the override.`);
       continue;
     }
     if (!n || n.scope === "repo") {

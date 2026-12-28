@@ -1,5 +1,5 @@
 export function hostTimeZone(): string;
-export function resolveTimeZone(value?: unknown): { timeZone: string; source: "settings" | "host"; warning?: string };
+export function resolveTimeZone(value?: unknown): { timeZone: string; source: "settings" | "host-zone"; warning?: string };
 export interface LocalTime {
   year: number;
   month: number;

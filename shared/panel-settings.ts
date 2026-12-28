@@ -25,6 +25,7 @@ export function sourceBadge(s: Source | "grant", now: number, tr: Translate = EN
     const repo = s.repo;
     return { text: repo ? say(tr, "kit.panel.runs.source.settingsRepo", `settings.yml · ${repo}`, { repo }) : say(tr, "kit.panel.runs.source.settings", "settings.yml"), kind: "settings" };
   }
+  if (s.layer === "host-zone") return { text: say(tr, "kit.panel.runs.source.hostZone", "Host time zone"), kind: "host" };
   if (s.layer === "host") {
     // The host layer names the file it came from: settings.yml, or the old preferences.json.
     const inSettings = /(^|[/\\])settings\.yml$/.test(s.file ?? "");

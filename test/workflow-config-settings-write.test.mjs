@@ -264,6 +264,9 @@ test("settings set in the old layout writes the file and says this repository re
   assert.match(read(SETTINGS), /pausePercent: 80/);
   assert.doesNotMatch(ok(settings(root, "set", ["report.language", "zh-CN"])), /note:/);
   assert.doesNotMatch(ok(settings(root, "set", ["report.timeZone", "Asia/Shanghai"])), /note:/);
+  const warning = ok(cli(root, "settings", "set", "report.timeZone", "Asia/Shangai"));
+  assert.match(warning, /warning: .*report.timeZone.*host zone/);
+  ok(settings(root, "set", ["report.timeZone", "Asia/Shanghai"]));
   const shown = JSON.parse(ok(cli(root, "config", "--json")));
   assert.equal(shown.sources["report.timeZone"].layer, "settings");
   assert.equal(shown.config.report.timeZone, "Asia/Shanghai");

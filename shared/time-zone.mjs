@@ -11,7 +11,7 @@ export function resolveTimeZone(value) {
   }
   const timeZone = hostTimeZone();
   return {
-    timeZone, source: "host",
+    timeZone, source: "host-zone",
     ...(value === undefined ? {} : { warning: `Invalid report.timeZone. Use an IANA name or UTC in settings.yml. Using host zone ${timeZone}.` }),
   };
 }
