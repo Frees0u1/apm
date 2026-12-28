@@ -263,3 +263,14 @@ test("the selected profile of the new layout: a refused change leaves its file a
   store.editSelectedProfile({ "dispatch.backlog.quotaPercent": null });
   assert.doesNotMatch(read(file), /quotaPercent/);
 });
+
+test("quota set: a backlog share that cannot be written leaves settings.yml as it was", () => {
+  fresh();
+  const root = repo("sw-quota-half");
+  machineProfile("top3", "dispatch:\n  capacity:\n    implementer: 2\n");
+  fs.writeFileSync(SETTINGS, "profiles:\n  default: top3\n");
+  fs.rmSync(path.join(machineProfilesDir(ENV), "top3.yml"));
+  const r = cli(root, "quota", "set", "--pause", "70", "--backlog", "50");
+  assert.notEqual(r.status, 0);
+  assert.equal(read(SETTINGS), "profiles:\n  default: top3\n");
+});

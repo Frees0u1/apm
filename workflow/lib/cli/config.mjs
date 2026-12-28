@@ -414,8 +414,9 @@ function quotaSet(cli, { loadConfig, configStore, setSettings, setSelectedProfil
   if (legacy) files.push(setSettings(root, updates).file);
   else {
     const { [backlogKey]: backlog, ...quotaKeys } = updates;
-    if (Object.keys(quotaKeys).length) files.push(setSettings(root, quotaKeys).file);
+    // The profile write fails more often (no selection, no file), so it goes first and a refusal leaves settings.yml alone.
     if (backlog !== undefined) files.push(setSelectedProfile(root, { [backlogKey]: backlog }).file);
+    if (Object.keys(quotaKeys).length) files.unshift(setSettings(root, quotaKeys).file);
   }
   const next = loadConfig(root);
   const out = { quota: next.quota, backlogQuotaPercent: next.dispatch.backlog.quotaPercent };
