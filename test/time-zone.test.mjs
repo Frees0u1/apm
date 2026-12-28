@@ -63,3 +63,14 @@ test("the board formats no clock or date in the browser zone (#2384)", () => {
   }
   assert.deepEqual(unzoned, []);
 });
+
+test("every client call of a zone-aware panel helper passes the board zone", () => {
+  const call = /\b(engineHeader|engineChips|capacityOverride|holdRelease|sourceBadge|untilText|overrideUntil)\(/;
+  const missing = [];
+  for (const f of readdirSync("client").filter(n => /\.(ts|tsx)$/.test(n))) {
+    readFileSync(`client/${f}`, "utf8").split("\n").forEach((line, i) => {
+      if (call.test(line) && !/[tT]imeZone|^\s*(import|export)\b/.test(line)) missing.push(`client/${f}:${i + 1}`);
+    });
+  }
+  assert.deepEqual(missing, []);
+});
