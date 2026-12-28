@@ -121,6 +121,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Needs you | 待你处理 | The view title, the back button of the Follow-up view and the Supervisor outbox tag |
+   | Pending | 待处理 | The Supervisor status. Do not use it for Needs you |
+   | Follow-up | 长期追踪 | A tracked question with a schedule and reports |
+   | Supervisor | 监督者 | The agent that watches the repository |
+   | Swap | 换用模型 | The supervisor changes the model of a worker |
+   | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
@@ -133,6 +139,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+   Add a plain word that looks like a label, such as the manual schedule `followUp.schedule.manual`, to the ordinary-word test in the same file.
+5. **Covered prefixes.** The audit covers `followUp.*` and `supervisor.*` in `client/i18n/zh-CN/for-you.ts`.
+   No key of these prefixes names a GitHub label, so none has a `labelNames` entry.
 
 #### Catalogs and lookup
 

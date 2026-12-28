@@ -20,6 +20,7 @@ For example, show `Epic:Parked` and `Area:影视` in full.
 Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
+Translate a schedule mode that is a plain word, such as the manual mode of a follow-up. It is not the `Manual` label.
 
 ## Groups
 
