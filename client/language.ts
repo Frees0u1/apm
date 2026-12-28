@@ -17,6 +17,12 @@ export function usePreferences() {
   return useQuery({ queryKey: PREFERENCES_KEY, queryFn: () => get({}), staleTime: REFRESH_MS, refetchInterval: REFRESH_MS, retry: false });
 }
 
+// The zone of every board clock and date: the effective report.timeZone. Undefined (an older server, or before the first
+// read) leaves the browser zone. It reads the shared query, so a change reaches each open view on the next poll.
+export function useBoardTimeZone(): string | undefined {
+  return usePreferences().data?.timeZone;
+}
+
 export function useBoardLanguage(): void {
   const q = usePreferences();
   const stored = q.data?.language ?? null;

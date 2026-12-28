@@ -4,17 +4,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
-import { renderMessage } from "../shared/i18n/render.mjs";
+import { ENGLISH, renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
 import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarView.ts";
+import { readDay, reportDayStart, shownSummary, staleDay, takesEvent } from "../client/report-day.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
 import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -1067,6 +1068,65 @@ test("localDayStart: the local midnight", () => {
   assert.ok(localDayStart(NOW) <= NOW && NOW - localDayStart(NOW) <= 25 * 3600_000);
 });
 
+test("reportDayStart: Tokyo midnight is 15:00 UTC on the day before, with a UTC browser, and the sidebar counts from it", () => {
+  const now = Date.parse("2026-12-28T04:00:00Z");
+  const tokyo = Date.parse("2026-12-27T15:00:00Z");
+  assert.equal(reportDayStart(now, "Asia/Tokyo"), tokyo);
+  assert.equal(reportDayStart(now, undefined), localDayStart(now), "no zone: the browser day, as before");
+  const p = panel({ day: { opened: [tokyo - 1, tokyo, now], merged: [tokyo - 3600_000, tokyo + 1] } });
+  const s = sidebarOf([{ repo: "acme/widgets", forYou: counts(0), read: side("/x", p), host: hostOf(false) }], reportDayStart(now, "Asia/Tokyo"));
+  assert.deepEqual([s.todayOpened, s.todayMerged], [2, 1], "the cutoff counts, an earlier event does not");
+});
+
+test("reportDayStart: New York on 2026-11-01 keeps one start through both 01:30s and counts an event at 04:59 UTC on the 2nd", () => {
+  const zone = "America/New_York";
+  const start = Date.parse("2026-11-01T04:00:00Z");
+  for (const at of ["2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z", "2026-11-02T04:59:00Z"]) assert.equal(reportDayStart(Date.parse(at), zone), start);
+  assert.equal(reportDayStart(Date.parse("2026-11-02T05:00:00Z"), zone), Date.parse("2026-11-02T05:00:00Z"), "the next clock tick after midnight starts the new day");
+  const p = panel({ day: { opened: [Date.parse("2026-11-02T04:59:00Z")], merged: [] } });
+  assert.equal(sidebarOf([{ repo: "acme/widgets", forYou: counts(0), read: side("/x", p), host: hostOf(false) }], start).todayOpened, 1);
+});
+
+test("sidebar events: one of another start is dropped, one with none (an older server) is taken, and nothing shows while the zone is unknown", () => {
+  const a = Date.parse("2026-12-27T15:00:00Z");
+  const b = Date.parse("2026-12-27T23:00:00Z");
+  assert.equal(takesEvent({ dayStart: a }, a), true);
+  assert.equal(takesEvent({ dayStart: a }, b), false, "a late event of the zone that was replaced");
+  assert.equal(takesEvent({}, b), true);
+  const old = { ...summary, dayStart: a, todayOpened: 9 };
+  assert.equal(shownSummary(old, a, false), old);
+  assert.equal(shownSummary(old, b, false), null, "after a zone change the old counts never come back: loading until the new feed answers");
+  assert.equal(shownSummary(old, a, true), null, "before the preference answers");
+  assert.equal(shownSummary(null, a, false), null);
+});
+
+test("readDay: a matching answer is one read; a forced read passes refresh; an answer of another day reads once more past the cache", async () => {
+  const since = "2026-12-27T15:00:00.000Z";
+  const old = "2026-12-26T15:00:00.000Z";
+  const answer = (s: string | null) => ({ status: "ok", day: { since: s } });
+  const run = async (forced: boolean, ...answers: ReturnType<typeof answer>[]) => {
+    const calls: (true | undefined)[] = [];
+    const got = await readDay(async (refresh) => { calls.push(refresh); return answers[calls.length - 1] ?? answers.at(-1)!; }, since, forced);
+    return { calls, got };
+  };
+  assert.deepEqual((await run(false, answer(since))).calls, [undefined], "a plain poll keeps the server cache");
+  assert.deepEqual((await run(true, answer(since))).calls, [true], "a forced refresh skips it");
+  const crossed = await run(false, answer(old), answer(since));
+  assert.deepEqual(crossed.calls, [undefined, true], "the day changed during the read");
+  assert.equal(crossed.got.day.since, since);
+  assert.deepEqual((await run(false, answer(null))).calls, [undefined], "an older CLI names no day: no second read");
+  assert.equal((await run(false, answer(old), answer(old))).calls.length, 2, "at most one more read");
+  assert.deepEqual((await run(false, { status: "no-checkout" } as never)).calls, [undefined]);
+});
+
+test("staleDay: a fresh summary of another day is old; one without since says nothing", () => {
+  const since = "2026-12-27T15:00:00.000Z";
+  assert.equal(staleDay(since, since), false);
+  assert.equal(staleDay("2026-12-28T15:00:00.000Z", since), true);
+  assert.equal(staleDay(null, since), false);
+  assert.equal(staleDay(undefined, since), false);
+});
+
 // Paseo's contract: when the handler's promise settles, the subscription closes and its signal aborts; later pushes drop.
 function subscribeSidebar(handler: ReturnType<typeof sidebarHandler>) {
   const ctl = new AbortController();
@@ -1091,6 +1151,7 @@ test("sidebarHandler: the subscription stays open past a slow panel read and end
   finishRead();
   await turn();
   assert.equal(s.got.events.length, 1);
+  assert.equal((s.got.events[0] as { dayStart: number }).dayStart, DAY, "the event names the start it counted from");
   assert.equal(s.got.closed, null, "still open after the first push");
   f.outputs["engine panel --live --json"] = panel({ live: true, decisions: [decision("d-9")] });
   await apm.retry("acme/widgets", "r1");
@@ -2465,4 +2526,54 @@ test("the counted total flows from the For you model to byRepo, the sidebar sum 
   assert.equal(s.needsYou, 1);
   assert.deepEqual(otherRepoNeeds(s, false, ["acme/widgets", "acme/gadgets"], "acme/widgets"), { total: 1, counts: new Map([["acme/gadgets", 1]]) });
   assert.deepEqual(otherRepoNeeds(s, false, ["acme/widgets", "acme/gadgets"], "acme/gadgets"), { total: 0, counts: new Map([["acme/widgets", 0]]) });
+});
+
+// Board clocks and dates come from the report zone; undefined keeps the zone of the runtime.
+test("clock, untilText and the engine header show the report zone's hour, day test and weekday", () => {
+  const TOKYO = "Asia/Tokyo";
+  const sameDay = "2026-12-06T14:00:00Z"; // Dec 6 23:00 in Tokyo, 14:00 in UTC: the same day as NOW in both zones
+  const nextDay = "2026-12-06T16:30:00Z"; // Dec 7 01:30 Monday in Tokyo, Dec 6 Sunday in UTC
+  assert.equal(clock(sameDay, NOW, ENGLISH, TOKYO), "23:00");
+  assert.equal(clock(sameDay, NOW, ENGLISH, "UTC"), "14:00");
+  assert.equal(clock(nextDay, NOW, ENGLISH, TOKYO), "Mon 01:30");
+  assert.equal(clock(nextDay, NOW, ENGLISH, "UTC"), "16:30");
+  assert.equal(clock(nextDay, NOW, ENGLISH, "America/New_York"), "11:30");
+  assert.equal(untilText(nextDay, NOW, ENGLISH, TOKYO), "until Mon 01:30");
+  assert.equal(clock("not a time", NOW, ENGLISH, TOKYO), "not a time");
+  const pause = { id: "p", kind: "pause" as const, at: new Date(NOW).toISOString(), by: "alice", until: nextDay };
+  const s = status({ runs: [], runtime: [pause] });
+  assert.equal(engineHeader(s, NOW, ENGLISH, TOKYO).line, "off since 19:00 by alice until Mon 01:30");
+  assert.equal(engineHeader(s, NOW, ENGLISH, "UTC").line, "off since 10:00 by alice until 16:30");
+  const chips = (zone?: string) => engineChips(s, null, null, NOW, zone).map((x) => x.label);
+  assert.deepEqual(chips(TOKYO).filter((x) => /^(Since|Until)/.test(x)), ["Since 19:00", "Until Mon 01:30"]);
+  assert.deepEqual(chips("UTC").filter((x) => /^(Since|Until)/.test(x)), ["Since 10:00", "Until 16:30"]);
+  const hold = runtimeEntrySchema.parse({ id: "h", kind: "hold", at: iso(0), by: "supervisor", issue: 4, until: nextDay });
+  assert.match(holdRelease(hold, NOW, ENGLISH, TOKYO), /Lifts itself at Mon 01:30\.$/);
+  assert.equal(sourceBadge({ layer: "runtime", until: nextDay }, NOW, ENGLISH, TOKYO).text, "override · until Mon 01:30");
+  const o = { id: "o", kind: "override" as const, at: iso(0), by: "m", key: "dispatch.capacity.implementer", value: 1, until: nextDay };
+  assert.equal(capacityOverride("implementer", [o as never], NOW, ENGLISH, TOKYO), "override → 1 until Mon 01:30");
+});
+
+test("with no zone from the server the helpers use the zone of the runtime", () => {
+  const instant = "2026-12-06T16:30:00Z";
+  const d = new Date(instant);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const sameDay = new Date(NOW).toDateString() === d.toDateString();
+  const expected = sameDay ? hm : `${d.toLocaleDateString("en", { weekday: "short" })} ${hm}`;
+  assert.equal(clock(instant, NOW), expected);
+  assert.equal(clock(instant, NOW, ENGLISH, undefined), expected);
+  const t = new Date(overrideUntil("tomorrow", "", NOW, undefined));
+  assert.deepEqual([t.getHours(), t.getMinutes(), t.getDate()], [9, 0, new Date(NOW + 86_400_000).getDate()]);
+});
+
+test("overrideUntil tomorrow is 09:00 on the next calendar day in the zone, across midnight and clock changes", () => {
+  const at = (now: string, zone: string) => overrideUntil("tomorrow", "", Date.parse(now), zone);
+  assert.equal(at("2026-12-06T10:00:00Z", "Asia/Tokyo"), "2026-12-07T00:00:00.000Z"); // ahead of UTC
+  assert.equal(at("2026-12-06T10:00:00Z", "America/New_York"), "2026-12-07T14:00:00.000Z"); // behind UTC
+  assert.equal(at("2026-12-06T14:59:00Z", "Asia/Tokyo"), "2026-12-07T00:00:00.000Z"); // 23:59 local: next day
+  assert.equal(at("2026-12-06T15:01:00Z", "Asia/Tokyo"), "2026-12-08T00:00:00.000Z"); // 00:01 local: the day after
+  assert.equal(at("2027-03-13T20:00:00Z", "America/New_York"), "2027-03-14T13:00:00.000Z"); // spring-forward day, EDT
+  assert.equal(at("2026-10-31T20:00:00Z", "America/New_York"), "2026-11-01T14:00:00.000Z"); // fall-back day, EST
+  assert.equal(overrideUntil("1h", "", NOW, "Asia/Tokyo"), "1h");
+  assert.equal(overrideUntil("custom", " 2026-12-07T09:00:00Z ", NOW, "Asia/Tokyo"), "2026-12-07T09:00:00Z");
 });

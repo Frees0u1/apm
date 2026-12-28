@@ -155,13 +155,13 @@ const quotaWait = (t: T, w: RunEntry["quotaWaits"][number]): BriefWait => {
   return { kind: "quota", text, label: text };
 };
 
-function runNode(t: T, e: RunEntry, i: number, c: { now: number; me: string | null; selected: string | null; reason: string | null }): BriefRow {
+function runNode(t: T, e: RunEntry, i: number, c: { now: number; me: string | null; selected: string | null; reason: string | null; timeZone?: string }): BriefRow {
   const waits: BriefWait[] = [
     ...e.quotaWaits.map((w) => quotaWait(t, w)),
     ...e.permissionWaits.map((w): BriefWait => ({ kind: "permission", text: permissionText(t, w, c.me), label: `${permissionText(t, w, c.me)}${w.subject ? `: ${w.subject}` : ""}` })),
   ];
   const title = briefTitle(t, e, c.reason);
-  const time = clock(e.at, c.now, t);
+  const time = clock(e.at, c.now, t, c.timeZone);
   return {
     kind: "node", key: `${i}:${e.run}`, at: e.at, time, badge: badgeOf(e.role, e.provider), avatar: null, title, detail: runDetail(t, e),
     label: [time, title, e.stale ? olderHead(t, e, "brief.label.readOlderHead", "brief.label.readOlderHeadNoSha") : null, ...waits.map((w) => w.label)].filter(Boolean).join(", "),
@@ -191,9 +191,9 @@ function approvalWords(t: T, e: Exclude<Entry, RunEntry>, me: string | null): { 
 }
 
 // An item event: the engine's steps wear the engine badge (a merged PR the merge purple), the rest their kind's badge.
-function eventNode(t: T, e: Exclude<Entry, RunEntry>, i: number, now: number, me: string | null): BriefRow {
-  const time = clock(e.at, now, t);
-  const words = e.kind === "approval" ? approvalWords(t, e, me) : null;
+function eventNode(t: T, e: Exclude<Entry, RunEntry>, i: number, c: { now: number; me: string | null; timeZone?: string }): BriefRow {
+  const time = clock(e.at, c.now, t, c.timeZone);
+  const words = e.kind === "approval" ? approvalWords(t, e, c.me) : null;
   const title = words?.title ?? capital(e.text);
   return { kind: "node", key: `${i}:${e.kind}`, at: e.at, time, badge: eventBadge(e), avatar: words?.avatar ?? null, title, detail: null, label: `${time}, ${title}`, fail: e.kind === "fail", run: null, selected: false, waits: [] };
 }
@@ -209,8 +209,9 @@ function closedWaits(t: T, spans: { why: string; to: string | null; ms: number |
   return rows;
 }
 
-// `me`: the maintainer's login, so an answer by them reads `you`.
-export function briefView(t: T, brief: LineBrief, pressed: string | null, now: number, me: string | null = null): { rows: BriefRow[]; selected: string | null } {
+// `me`: the maintainer's login, so an answer by them reads `you`. `timeZone`: the zone of the clocks (undefined: the browser zone).
+export function briefView(t: T, brief: LineBrief, pressed: string | null, now: number, who: { me?: string | null; timeZone?: string } = {}): { rows: BriefRow[]; selected: string | null } {
+  const { me = null, timeZone } = who;
   const selected = selectedRun(brief, pressed);
   const rows: BriefRow[] = [];
   // A maintainer wait ends when the next entry starts: its gap sits before the first entry at or after its end.
@@ -227,15 +228,15 @@ export function briefView(t: T, brief: LineBrief, pressed: string | null, now: n
     if (isRun(e)) {
       const wait = runGap(t, e, explained, prevEnd);
       if (wait) rows.push(wait);
-      rows.push(runNode(t, e, i, { now, me, selected, reason }));
+      rows.push(runNode(t, e, i, { now, me, selected, reason, timeZone }));
       prevEnd = Math.max(prevEnd ?? -Infinity, Date.parse(e.ended ?? e.reported ?? e.at));
     } else {
-      rows.push(eventNode(t, e, i, now, me));
+      rows.push(eventNode(t, e, i, { now, me, timeZone }));
       if (e.kind === "rework" && e.reason) reason = e.reason;
       prevEnd = Math.max(prevEnd ?? -Infinity, Date.parse(e.at));
     }
   }
-  for (const s of spans) if (!s.done && s.to === null) rows.push({ kind: "gap", text: t("brief.wait.waitingForYou", { time: clock(s.from, now, t) }) });
+  for (const s of spans) if (!s.done && s.to === null) rows.push({ kind: "gap", text: t("brief.wait.waitingForYou", { time: clock(s.from, now, t, timeZone) }) });
   return { rows, selected };
 }
 

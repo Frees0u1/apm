@@ -9,11 +9,12 @@ import { apmSidebarIcon } from "./brand-svg";
 import { useT } from "./i18n";
 import { HAIRLINE, Press, TABULAR, UiContext, type Ui } from "./kit";
 import { useReduceMotion } from "./motion";
-import { localDayStart, sidebarView, type SidebarTile } from "./sidebarView";
+import { sidebarView, type SidebarTile } from "./sidebarView";
 import { stateIcon, type StateShape } from "./state-icon";
 import { iconColor, isDarkSurface, mutedOn, stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
-import { useNow } from "./useNow";
+import { shownSummary, takesEvent } from "./report-day";
+import { useReportDay } from "./useReportDay";
 
 const ID = "apm";
 
@@ -30,13 +31,18 @@ export function EntryRow({ theme, currentScreen, openScreen }: PluginSidebarItem
 }
 
 // The rich sidebar (docs/design.md 2.7): the APM row and one panel. It mounts only in rich mode: lite opens no subscription.
-// A new local day resubscribes with the new start of the day.
+// A new report day, or a change of the report time zone, resubscribes with the new start of the day. An event of an earlier
+// start (late, from the old feed) is dropped, and no count shows before the preference has answered.
 export function useSidebarSummary() {
-  const dayStart = localDayStart(useNow(60_000));
-  const [summary, setSummary] = useState<SidebarSummary | null>(null);
-  const feed = useBoardSubscription(sidebarSummary as never, { dayStart }, (e) => setSummary(e as SidebarSummary));
+  const { waiting, start } = useReportDay();
+  const [kept, setSummary] = useState<SidebarSummary | null>(null);
+  const feed = useBoardSubscription(sidebarSummary as never, { dayStart: start }, (e) => {
+    const event = e as SidebarSummary;
+    if (takesEvent(event, start)) setSummary(event);
+  });
   const failed = feed.status === "error" || feed.status === "closed" || feed.stalled;
-  if (failed && summary) setSummary(null);
+  if (failed && kept) setSummary(null);
+  const summary = shownSummary(kept, start, waiting);
   return { summary, failed, feed };
 }
 

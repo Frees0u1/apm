@@ -17,6 +17,7 @@ import { useMe, useRepoEngineSnapshot } from "./Apm";
 import { AgentsLite } from "./AgentsLite";
 import { AgentsLine } from "./AgentsLine";
 import { useT } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { Segmented } from "./kit";
 import { keptRead, keptWrite, useKept } from "./kept";
 import { AGENTS_MODES, AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE, effectiveMode, type AgentsMode, arrivals, lineRefresher, type LineData } from "./agents-line";
@@ -104,14 +105,15 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   if (data && data !== frames.cur) setFrames({ prev: frames.cur, cur: data });
   // The plates and the booth are the engine's words (the line keeps its own until the status feed speaks).
   const clockNow = useNow(5000);
+  const timeZone = useBoardTimeZone();
   const hook = useWebhookStatus().data;
   // The live marker stays off (null) until the status is read, and when it cannot be read.
   const live = hook ? hook.listening && hook.repos.some((r) => sameName(r.repo, repo)) : null;
   const { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime } = snap;
   // The snapshot object is new on each render; its feeds change only on an event, so the line is rebuilt on those and on the clock.
   const shown = useMemo(
-    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, t, { live, now: clockNow, issues }) : null),
-    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, t, issues],
+    () => (frames.cur ? liveLine(frames.cur, { status: sStatus, inbox: sInbox, runs: sRuns, queued: sQueued, runtime: sRuntime }, t, { live, now: clockNow, issues, timeZone }) : null),
+    [frames.cur, sStatus, sInbox, sRuns, sQueued, sRuntime, live, clockNow, t, issues, timeZone],
   );
   const fresh = useMemo(() => arrivals(frames.prev, shown ?? NO_DATA, issues), [frames.prev, shown, issues]);
   useSharedSubTiming("apm.engine.status", snap.status !== null, snap.feeds?.status?.state === "failed", AGENTS_VIEW);

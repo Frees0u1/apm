@@ -114,6 +114,7 @@ export default function contribute(server: PluginServerContext) {
       return (JSON.parse(out) as number[]).filter((n) => Number.isInteger(n));
     },
     now: Date.now,
+    timeZone: () => readTimeZone(process.env).timeZone,
     saved: fileSavedReads(),
   });
   const lightModels = (() => {

@@ -45,6 +45,7 @@ An `apm:blocked` or `apm:needs-user` comment marks an earlier block. A reply alo
 - `needs` is the one-line question. It matches **Needed**. Use `null` for every other status.
 - For a choice, give `options` (2-6 items, ids `A` to `F`, each `{"id":"A","label":"<the choice in a few words>","does":"<what happens if picked>"}`) and `recommend` (the id) with `recommendWhy` (one short sentence with the decisive trade-off). Give `pros` and `cons` (1-3 short strings each) per option. **Needed** lists the same options.
 - An option that means "wait until X" adds `"subscribe":{"signal":"<main-green|issue-closed|pr-merged|pr-closed|pr-ci-finished>","target":<issue or PR number, null for main-green>}`. The engine waits on the signal and sends one resume turn.
+- Your turn can list open maintainer questions on this PR or issue, each with a decision id. If your question is the same as one of them, add `"sameAs":"<that id>"` (for example `"d-12"`). The engine then opens no second card, and one answer settles both. Do this only for the same question. For a different question, leave `sameAs` out.
 - Use `failed` only after an incomplete run. A `failed` report stalls the issue until the next reply of the maintainer. That reply returns to the same session.
 
 ## Split

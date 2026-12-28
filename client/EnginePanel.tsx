@@ -12,7 +12,8 @@ import { surfaceLocked } from "./kept-locks";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
-import { foldedRows, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
+import { foldedRows, rateLimitText, timeText, type FoldKey, type StoppedRun } from "./engine-text";
+import { useBoardTimeZone } from "./language";
 import { EngineChips } from "./EngineChips";
 import { useT, type MessageKey } from "./i18n";
 import { Btn, IconButton, MONO, Sheet, Skeleton, useUi } from "./kit";
@@ -59,7 +60,8 @@ function EngineBody(p: Props & { data: EngineStatus }) {
   const [setup, setSetup] = useState(false);
   const form = useControlForm();
   const now = useNow(1000);
-  const h = engineHeader(p.data, now, t);
+  const timeZone = useBoardTimeZone();
+  const h = engineHeader(p.data, now, t, timeZone);
   const s = ENGINE[h.state];
   const sup = p.data.panel?.supervisor;
   const busy = !!p.a.busy || p.a.locked;
@@ -104,6 +106,7 @@ function EngineBody(p: Props & { data: EngineStatus }) {
 function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engineHeader>; now: number; actions: ReactNode }) {
   const { c, compact } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const setMode = useRpc(supervisorMode);
   const setNonBlocking = useRpc(nonBlockingSet);
   const panel = p.data.panel;
@@ -111,7 +114,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
   const quiet = panel?.supervisor?.quiet;
   const [open, setOpen] = useState(false);
   const health = panel?.health;
-  const rate = rateLimitText(health, p.now, t);
+  const rate = rateLimitText(health, p.now, t, timeZone);
   const folded = foldedRows(compact, { host: !!health?.host, github: !!rate, profile: !!panel?.profile, provider: !!reason }, !!rate?.limited);
   const at = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? null : row);
   const inFold = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? row : null);
@@ -124,7 +127,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
     <Row key="provider" dense icon="Shuffle" title={t("engine.row.supervisorProvider")} meta={headroom ? panel?.supervisor?.provider ?? headroom.target : `${panel?.supervisor?.provider ?? ""} · ${reason}`}
       right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
-  const chips = engineChips(p.data, null, null, p.now);
+  const chips = engineChips(p.data, null, null, p.now, timeZone);
   const names: Record<FoldKey, string> = { host: t("engine.row.host"), github: t("common.github"), profile: t("common.profile"), provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
@@ -146,7 +149,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
         } />
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={t("engine.deadLetters", { count: panel!.supervisorDeadLetters! })} /> : null}
-      {quiet ? <Row icon="Clock" title={quiet.until ? t("engine.quietUntil", { time: new Date(quiet.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }) : t("engine.quiet")}
+      {quiet ? <Row icon="Clock" title={quiet.until ? t("engine.quietUntil", { time: timeText(quiet.until, timeZone) }) : t("engine.quiet")}
         right={<EngineChips label={t("engine.quietReasonA11y", { reason: quiet.reason })} chips={[{ key: "quiet", label: quiet.reason, tone: "muted" }]} />} /> : null}
       {at("host", hostRow)}
       {at("github", githubRow)}

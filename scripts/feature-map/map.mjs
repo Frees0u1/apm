@@ -68,7 +68,7 @@ export const GROUPS = [
     ],
   },
   { view: "Report", file: "FollowUps.tsx", component: "ReportButton", controls: [["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Try now", '{t("followUp.tryNowA11y", { title: f.title })}']] },
-  { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}']] },
+  { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at, timeZone), status: statusText(r.status, t) })}']] },
   {
     view: "Report", file: "FollowUps.tsx", component: "ScheduleRow",
     controls: [["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit", '{t("followUp.editA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}']],

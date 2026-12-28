@@ -12,6 +12,7 @@ import { valueAt, type FollowUpRef, type FollowUpRow } from "../shared/panel.ts"
 import { answered } from "./answered";
 import { RepoEnginesContext } from "./RepoEngines";
 import { useT, type Translate } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { FeedRetry } from "./FeedGate";
 import { Btn, Empty, InlineError, MONO, msg, open, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { useFollowUpHistory } from "./useFollowUpHistory";
@@ -47,10 +48,10 @@ export function useMarkSeen() {
   };
 }
 
-function nextText(n: NextShown, t: Translate): string | null {
+function nextText(n: NextShown, t: Translate, timeZone?: string): string | null {
   if (n.kind === "paused") return t("followUp.next.paused");
   if (n.kind === "due") return t("followUp.next.due");
-  return n.kind === "at" ? whenText(n.at) : null;
+  return n.kind === "at" ? whenText(n.at, timeZone) : null;
 }
 
 function StatusTag({ status }: { status: string | null }) {
@@ -62,12 +63,12 @@ function StatusTag({ status }: { status: string | null }) {
 }
 
 // What a row says about the run: Running…, Queued, or the skip line with its label.
-function activityText(f: FollowUpRow, state: "running" | "queued" | null, t: Translate): string | null {
+function activityText(f: FollowUpRow, state: "running" | "queued" | null, t: Translate, timeZone?: string): string | null {
   if (state === "running") return t("followUp.running");
   if (state === "queued") return t("followUp.queued");
   if (!f.lastSkip) return null;
   const kind = skipKind(f.lastSkip.reason);
-  return t("followUp.skip.line", { time: clockText(f.lastSkip.at), label: kind ? t(SKIP_LABEL[kind]) : f.lastSkip.reason.split("; ")[0] });
+  return t("followUp.skip.line", { time: clockText(f.lastSkip.at, timeZone), label: kind ? t(SKIP_LABEL[kind]) : f.lastSkip.reason.split("; ")[0] });
 }
 
 type RowEnv = { repo: string; paused: boolean; now: number; stateOf(f: FollowUpRow): "running" | "queued" | null };
@@ -82,9 +83,10 @@ function IdLabel({ id }: { id: string }) {
 function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: boolean; selected: boolean; env: RowEnv; onOpen(): void }) {
   const { c } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const last = latestReport(f);
-  const next = nextText(nextShown(f, env.paused, env.now), t);
-  const activity = activityText(f, env.stateOf(f), t);
+  const next = nextText(nextShown(f, env.paused, env.now), t, timeZone);
+  const activity = activityText(f, env.stateOf(f), t, timeZone);
   const muted = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   return (
     <View style={{ paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1], borderTopWidth: first ? 0 : 1, borderColor: c.border, backgroundColor: selected ? c.surface2 : undefined }}>
@@ -101,7 +103,7 @@ function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: b
         <StatusTag status={last?.status ?? null} />
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space[3] }}>
-        <Text style={muted}>{t("followUp.last", { time: last ? whenText(last.at) : "—" })}</Text>
+        <Text style={muted}>{t("followUp.last", { time: last ? whenText(last.at, timeZone) : "—" })}</Text>
         <Text style={muted}>{t("followUp.next", { time: next ?? "—" })}</Text>
         <Text style={muted}>{t("followUp.scheduleLine", { state: t(SCHEDULE_LABEL[scheduleState(f)]) })}</Text>
       </View>
@@ -239,6 +241,7 @@ function HistoryList({ reports, shown, history, onPick, head }: {
 }) {
   const { c } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   if (reports.length <= 1 && !history.loading && !history.error) return null;
   return (
     <View style={{ gap: space[1] }}>
@@ -246,10 +249,10 @@ function HistoryList({ reports, shown, history, onPick, head }: {
       {history.error ? <FeedRetry text={t("common.loadFailed", { what: t("followUp.history"), error: history.error })} what={t("followUp.history")} onRetry={history.retry} /> : null}
       {history.loading && reports.length <= 1 ? <Skeleton h={36} r={radius.control} /> : null}
       {reports.slice(1).map((r) => (
-        <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
+        <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at, timeZone), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
           onPress={() => onPick(r.at)} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>
           <View style={{ flexDirection: "row", gap: space[2] }}>
-            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{whenText(r.at)}</Text>
+            <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{whenText(r.at, timeZone)}</Text>
             <StatusTag status={r.status} />
           </View>
         </Press>
@@ -284,6 +287,7 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
 }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const [picked, setPicked] = useState<string | null>(null);
   const enter = useEnter(true, { appear: !!onClose, distance: 12, reduceMotion });
   const history = useFollowUpHistory(env.repo, f);
@@ -291,8 +295,8 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
   const shown = reports.find((r) => r.at === picked) ?? reports[0] ?? null;
   const earlier = shown !== null && shown !== reports[0];
   const state = env.stateOf(f);
-  const activity = activityText(f, state, t);
-  const next = nextText(nextShown(f, env.paused, env.now), t);
+  const activity = activityText(f, state, t, timeZone);
+  const next = nextText(nextShown(f, env.paused, env.now), t, timeZone);
   const head = { fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground } as const;
   return (
     <Animated.View style={[onClose ? enter.style : null, { gap: space[4], padding: space[4], borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }]}>
@@ -312,7 +316,7 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
       </View>
       <View style={{ gap: space[1] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-          <Text accessibilityRole="header" style={{ ...head, flex: 1 }}>{earlier && shown ? t("followUp.earlierOf", { time: whenText(shown.at) }) : t("followUp.latest")}</Text>
+          <Text accessibilityRole="header" style={{ ...head, flex: 1 }}>{earlier && shown ? t("followUp.earlierOf", { time: whenText(shown.at, timeZone) }) : t("followUp.latest")}</Text>
           {shown ? <StatusTag status={shown.status} /> : null}
           {earlier ? <Btn kind="quiet" label={t("followUp.latest")} a11y={t("followUp.latestA11y")} onPress={() => setPicked(null)} /> : null}
         </View>

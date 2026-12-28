@@ -68,6 +68,16 @@ test("launcher: the implementer prompt names the declared loopback ports and the
   assert.doesNotMatch(rolePrompt({ role: "verifier", issue: 12, pr: 30, verify: { head: "b".repeat(40) } }, "run-2", withPorts), /loopback port/);
 });
 
+test("launcher: the implementer turn and the verifier brief list the open worker questions with their ids and the sameAs rule", () => {
+  const asks = [{ id: "d-7", role: "verifier", head: "c".repeat(40), question: "Which machine?" }];
+  const i = rolePrompt({ role: "implementer", issue: 12, pr: 30, phase: "revise", openAsks: asks }, "run-1", config);
+  assert.match(i, /Open maintainer questions on this PR or issue:\n- d-7 \(the verifier asked on head ccccccc.*\): Which machine\?/);
+  assert.match(i, /set `sameAs` to its id/);
+  const v = rolePrompt({ role: "verifier", issue: 12, pr: 30, verify: { head: "b".repeat(40), asks: [{ ...asks[0], role: "implementer" }] } }, "run-2", config);
+  assert.match(v, /- d-7 \(the implementer asked on head ccccccc.*\): Which machine\?/);
+  assert.doesNotMatch(rolePrompt({ role: "implementer", issue: 12, pr: 30, phase: "revise", openAsks: [] }, "run-1", config), /Open maintainer questions/);
+});
+
 test("launcher: the prompt names the role's work and carries the report contract with the run id (S3)", () => {
   const p = rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement" }, "run-1", config);
   assert.match(p, /apm-work-issue skill and run its "implement" phase for issue #12/);
@@ -270,9 +280,9 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // schema in the prompt gained option pros/cons and recommendWhy, once more when a verifier's needs-user began to require
   // head, once more when the preflight gained the ponytail-review and remerge-diff lines, and once more when the prompt gained the
   // output-language rule, and once more when the report schema in the prompt gained the option `allows`; the switch itself
-  // still changes nothing.
+  // still changes nothing, and once more when the report schema in the prompt gained `sameAs`.
   // The time zone rule changes the prompt again. Fix the zone so the hashes are independent of the host.
-  const PINNED = { template: "121a10204698a69c", layout: "121a10204698a69c", preflightTemplate: "01f81180dd820255", preflight: "0b56ff8213fe0fbf" };
+  const PINNED = { template: "d4c0c262743c90c8", layout: "d4c0c262743c90c8", preflightTemplate: "85345a87e45782e3", preflight: "0b56ff8213fe0fbf" };
   const cfg = { ...config, report: { ...config.report, timeZone: "UTC" }, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,

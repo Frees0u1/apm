@@ -534,14 +534,115 @@ test("stats server: a poll that joins a refresh's read does not keep the refresh
   assert.equal(calls.run.length, 2);
 });
 
-test("stats server: a PR's view never gets the saved read (review finding 3)", async () => {
-  const file = { ...savedFile(), window: "all" };
-  const mem = memorySaved(new Map([["/work/acme\u0000all", file]]));
-  const { stats, api, calls } = fake({ saved: mem.saved });
-  const r = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", pr: 8 });
-  assert.equal(r.status === "ok" && r.stale, undefined);
+const ALL_KEY = "/work/acme\u0000all";
+const savedAll = () => ({ ...savedFile({ since: null, runs: [run({ issue: 1 })] }), window: "all" });
+
+test("stats server: a PR's view gets the saved all read before the CLI finishes, and the closing issues are asked at once", async () => {
+  const mem = memorySaved(new Map([[ALL_KEY, savedAll()]]));
+  let release!: () => void;
+  const gate = new Promise<void>((res) => { release = res; });
+  const asked: string[] = [];
+  const { stats, api, calls } = fake({
+    saved: mem.saved,
+    run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); await gate; return JSON.stringify({ since: null, runs: [run({ issue: 1 }), run({ issue: 2, pr: 8, role: "verifier" }), run({ role: "supervisor" })] }); },
+    closingIssues: async () => { asked.push("closing"); return [1]; },
+  });
+  // The gate is still shut: this answer came without the CLI.
+  const first = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", pr: 8 });
+  assert.equal(first.status === "ok" && first.stale, true);
+  assert.equal(first.status === "ok" && first.computedAt, "2026-12-20T00:00:00.000Z");
+  assert.equal(first.status === "ok" && first.totals.runs, 1, "the saved read's run of issue 1");
+  assert.deepEqual(asked, ["closing"]);
+  release();
+  await new Promise((r) => setImmediate(r));
+  const fresh = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", pr: 8 });
+  const plain = fake({ run: async () => JSON.stringify({ since: null, runs: [run({ issue: 1 }), run({ issue: 2, pr: 8, role: "verifier" }), run({ role: "supervisor" })] }), closingIssues: async () => [1] });
+  const same = await plain.stats.agentStats(plain.api, { repo: "acme/widgets", window: "7d", pr: 8 });
+  assert.equal(fresh.status === "ok" && fresh.stale, undefined);
+  assert.equal(fresh.status === "ok" && fresh.totals.runs, 2, "the runs of PR 8 and of issue 1");
+  assert.deepEqual(fresh.status === "ok" && [fresh.totals, fresh.byRole], same.status === "ok" && [same.totals, same.byRole], "the same figures as a read with no saved file");
   assert.equal(calls.run.length, 1);
-  assert.equal(r.status === "ok" && r.totals.runs, 2, "the fresh runs of PR 8 and its issue 1, not the saved one");
+});
+
+test("stats server: the closing-issues call starts before the stats read finishes", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((res) => { release = res; });
+  let closingStarted = false;
+  const { stats, api } = fake({
+    run: async () => { await gate; return JSON.stringify({ since: null, runs: [run({ issue: 1 })] }); },
+    closingIssues: async () => { closingStarted = true; return [1]; },
+  });
+  const pending = stats.agentStats(api, { repo: "acme/widgets", window: "all", pr: 8 });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(closingStarted, true, "no saved read, and the CLI is still running");
+  release();
+  assert.equal((await pending).status, "ok");
+});
+
+test("stats server: a PR refresh waits for the fresh read; a failed background read gives a PR request the error once", async () => {
+  const mem = memorySaved(new Map([[ALL_KEY, savedAll()]]));
+  let fail = true;
+  const { stats, api, calls } = fake({ saved: mem.saved, run: async (cwd, window) => {
+    calls.run.push(`${cwd} ${window}`);
+    if (fail) throw new Error("apm-flow stats: boom");
+    return JSON.stringify({ since: null, runs: [run({ issue: 1 }), run({ issue: 2, pr: 8 })] });
+  } });
+  const a = await stats.agentStats(api, { repo: "acme/widgets", window: "all", pr: 8 });
+  assert.equal(a.status === "ok" && a.stale, true);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(await stats.agentStats(api, { repo: "acme/widgets", window: "all", pr: 8 }), { status: "error", message: "apm-flow stats: boom" });
+  assert.equal(calls.run.length, 1);
+  fail = false;
+  const refreshed = await stats.agentStats(api, { repo: "acme/widgets", window: "all", pr: 8, refresh: true });
+  assert.equal(refreshed.status === "ok" && refreshed.stale, undefined);
+  assert.equal(refreshed.status === "ok" && refreshed.totals.runs, 2);
+  assert.equal(calls.run.length, 2);
+});
+
+test("stats server: a PR request and an All-window request share one background read", async () => {
+  const mem = memorySaved(new Map([[ALL_KEY, savedAll()]]));
+  let release!: () => void;
+  const gate = new Promise<void>((res) => { release = res; });
+  const { stats, api, calls } = fake({ saved: mem.saved, run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); await gate; return JSON.stringify({ since: null, runs: [] }); } });
+  const [pr, all] = await Promise.all([
+    stats.agentStats(api, { repo: "acme/widgets", window: "all", pr: 8 }),
+    stats.agentStats(api, { repo: "acme/widgets", window: "all" }),
+  ]);
+  assert.equal(pr.status === "ok" && pr.stale, true);
+  assert.equal(all.status === "ok" && all.stale, true);
+  release();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls.run.length, 1);
+});
+
+test("stats server: one failed background read gives its error once to the first request of either kind; the other kind starts one new read", async () => {
+  for (const order of ["pr-first", "all-first"] as const) {
+    const mem = memorySaved(new Map([[ALL_KEY, savedAll()]]));
+    let release!: () => void;
+    const gate = new Promise<void>((res) => { release = res; });
+    const { stats, api, calls } = fake({ saved: mem.saved, run: async (cwd, window) => { calls.run.push(`${cwd} ${window}`); await gate; throw new Error("apm-flow stats: boom"); } });
+    const ask = (kind: "pr" | "all") => stats.agentStats(api, { repo: "acme/widgets", window: "all", ...(kind === "pr" ? { pr: 8 } : {}) });
+    const [first, second] = order === "pr-first" ? (["pr", "all"] as const) : (["all", "pr"] as const);
+    // Both show the saved read and share one background read, which fails.
+    assert.equal((await ask(first)).status === "ok", true, order);
+    assert.equal((await ask(second)).status === "ok", true, order);
+    release();
+    await new Promise((r) => setImmediate(r));
+    assert.equal(calls.run.length, 1, `${order}: one read for both`);
+    // The first request after the failure gets the error; the other kind then finds an idle cache and starts one new read.
+    assert.deepEqual(await ask(first), { status: "error", message: "apm-flow stats: boom" }, order);
+    const other = await ask(second);
+    assert.equal(other.status === "ok" && other.stale, true, order);
+    assert.equal(calls.run.length, 2, `${order}: one new read`);
+  }
+});
+
+test("stats server: a failure of either call is the same error as before, and a late closing failure is not unhandled", async () => {
+  const closingFails = fake({ closingIssues: async () => { throw new Error("gh: HTTP 502"); } });
+  assert.deepEqual(await closingFails.stats.agentStats(closingFails.api, { repo: "acme/widgets", window: "all", pr: 8 }), { status: "error", message: "Couldn't read the issues PR #8 closes: gh: HTTP 502" });
+  const bothFail = fake({ run: async () => { throw new Error("apm-flow stats: boom"); }, closingIssues: async () => { throw new Error("gh: HTTP 502"); } });
+  assert.deepEqual(await bothFail.stats.agentStats(bothFail.api, { repo: "acme/widgets", window: "all", pr: 8 }), { status: "error", message: "apm-flow stats: boom" });
+  await new Promise((r) => setImmediate(r));
 });
 
 test("supervisor summary: asks for the local midnight, caches for a minute, and starts over on the next day", async () => {
@@ -560,6 +661,38 @@ test("supervisor summary: asks for the local midnight, caches for a minute, and 
   await stats.supervisorSummary(api, { repo: "acme/widgets" });
   assert.equal(calls.supervisor.length, 3);
   assert.equal(calls.supervisor[2], `/work/acme ${midnight(1_000_000 + SUPERVISOR_TTL - 1 + 36 * 3_600_000)}`, "a new day asks for its own midnight");
+});
+
+test("supervisor summary: the report zone sets the instant, the cache follows a zone change, and the CLI gets the same ISO text", async () => {
+  let zone = "Asia/Tokyo";
+  const { stats, api, calls, tick } = fake({
+    timeZone: () => zone,
+    supervisor: async (cwd, since) => { calls.supervisor.push(`${cwd} ${since}`); return JSON.stringify({ ...day, since }); },
+  });
+  // The fixture clock is 1970; move it to 2026-12-28 04:00 UTC, which is 13:00 on the 28th in Tokyo.
+  tick(Date.parse("2026-12-28T04:00:00Z") - 1_000_000);
+  const tokyo = await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.deepEqual(calls.supervisor, ["/work/acme 2026-12-27T15:00:00.000Z"], "Tokyo midnight, whatever the host zone");
+  assert.equal(tokyo.status === "ok" && tokyo.day.since, "2026-12-27T15:00:00.000Z");
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.length, 1, "the same zone inside the minute: from the cache");
+  zone = "America/Los_Angeles";
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.at(-1), "/work/acme 2026-12-27T08:00:00.000Z", "a zone change misses the cache at once and asks for its own midnight");
+  zone = "Asia/Tokyo";
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.length, 2, "back to the first zone inside the minute: its entry is still cached");
+});
+
+test("supervisor summary: the New York day of 2026-11-01 lasts 25 hours", async () => {
+  const { stats, api, calls, tick } = fake({ timeZone: () => "America/New_York" });
+  tick(Date.parse("2026-11-01T06:30:00Z") - 1_000_000);
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  tick(Date.parse("2026-11-02T04:59:00Z") - Date.parse("2026-11-01T06:30:00Z"));
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  tick(2 * 60_000);
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.deepEqual(calls.supervisor.map((c) => c.split(" ")[1]), ["2026-11-01T04:00:00.000Z", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"]);
 });
 
 test("supervisor summary: no checkout, a failed run and a shape the schema refuses", async () => {

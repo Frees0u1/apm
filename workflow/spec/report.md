@@ -32,8 +32,9 @@ The worker's final message ends with one fenced `apm-report` block. Readers take
 | `options[].pros`, `options[].cons` | Optional, on an option. Each is a list of 1–3 short non-empty strings: the advantages and the drawbacks of that choice. The engine stores them on the decision option. |
 | `recommend` | `id` of one entry in `options`; requires `options`. |
 | `recommendWhy` | Optional non-empty string, `needs-user` only: the decisive trade-off behind `recommend`; requires `recommend`. The engine stores it as the reason of the recommendation. Without it, the reason is "the <role> recommends it". |
+| `sameAs` | Optional decision id (`d-<n>`), `needs-user` only, for the `implementer` and the `verifier`. It says that this question is the same as the question on that open `ask` card, on the same PR or issue. The brief of each of these roles lists the open worker cards with their ids. The engine opens no second card. It links the run to the named card, and one answer settles both runs ([engine.md](engine.md#decision-requests)). The engine ignores the link, and opens the run's own card, when the card is closed, is not a worker card, or is on another PR or issue. Leave `sameAs` out for a different question. |
 
-No other keys are allowed. Under lenient parsing (used by the engine and `report parse`), `null` values for `head`, `focus`, `findings`, `options`, `recommend`, `recommendWhy`, `subscribe`, or option `subscribe`, `allows`, `pros` or `cons` (and empty `options: []`, `recommend: ""`, `recommendWhy: ""`, or an empty `pros` or `cons` list) are treated as absent for strict-schema providers such as Codex.
+No other keys are allowed. Under lenient parsing (used by the engine and `report parse`), `null` values for `head`, `focus`, `findings`, `options`, `recommend`, `recommendWhy`, `subscribe`, `sameAs`, or option `subscribe`, `allows`, `pros` or `cons` (and empty `options: []`, `recommend: ""`, `recommendWhy: ""`, or an empty `pros` or `cons` list) are treated as absent for strict-schema providers such as Codex.
 
 Example:
 

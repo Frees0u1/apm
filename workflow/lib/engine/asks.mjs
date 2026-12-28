@@ -4,6 +4,8 @@
 //                    engine set Blocked (publisher.mjs) is kept on the card.
 //                    A verifier's needs-user opens its card on the PR (`pr-<n>`); merge.mjs opens one for a refused merge
 //                    of a PR outside APM (context.role "merge"). A PR card lives while the PR is open at its head.
+//                    A report with `sameAs` (the id of an open worker card on the same PR or issue) opens no card: linkAsk
+//                    records the run on that card's context.linked, and one answer settles both (askStep answerLinked).
 //   (verifier-loop.mjs opens a card on a PR the verifier failed too often in a row; its answers go to applyVerifierLoopAnswer)
 //   (blocked.mjs    opens a card, context.unexplained, for a Blocked issue the engine has no record for: its Unblock and
 //                    Reply answers lift that Blocked although the engine did not set it)
@@ -20,7 +22,7 @@ import { engineState } from "./state/index.mjs";
 import { isSignalItem, marker, STATES } from "../protocol.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { signalOpts } from "../status.mjs";
-import { allDecisions, authorizedMaintainer, dismissDecisions, markApplied, markLifted, markStep, openDecisions, recommend, reopenDecision, requestDecision } from "./decisions.mjs";
+import { allDecisions, authorizedMaintainer, dismissDecisions, linkAsk, markApplied, markLifted, markStep, openDecisions, recommend, reopenDecision, requestDecision } from "./decisions.mjs";
 import { requestDrop } from "./drop.mjs";
 import { requestWork } from "./work.mjs";
 import { enqueueJobs } from "./queue.mjs";
@@ -81,6 +83,16 @@ export function openAsk(engine, run, res, now = engine.now()) {
   // A verifier's card is on its PR (an outside-APM PR has no issue); the others' is on the issue.
   const target = res.role === "verifier" ? (pr ? `pr-${pr}` : null) : issue ? `issue-${issue}` : null;
   if (!target) return null;
+  // The same question as an open card: this run joins it, and no second card opens. A replay finds the link again. A
+  // card that is closed, of another kind, or on another PR or issue is no target: the run's own card opens as usual.
+  const joined = allDecisions(engineState(engine)).find((d) => isAsk(d) && d.context?.linked?.some((l) => l.run === run.run));
+  if (joined) return joined;
+  if (res.sameAs && ["implementer", "verifier"].includes(res.role)) {
+    const published = run.delivery?.published ?? {};
+    const linked = linkAsk(engineState(engine), res.sameAs, { role: res.role, run: run.run, issue, pr, head: res.head ?? null, priorState: published.priorState ?? null, engineBlocked: published.engineBlocked === true }, now);
+    if (linked) return linked;
+    engineState(engine).events.append({ kind: "decision.link-refused", run: run.run, sameAs: res.sameAs }, now);
+  }
   const onIssue = !target.startsWith("pr-");
   const blockOption = {
     id: BLOCK, label: "Block (park)", labelMsg: { key: "kit.decision.option.block.label" },
@@ -229,6 +241,75 @@ async function liftStaleBlocked(engine, snap) {
   }
 }
 
+// Whether the answer to card `d` wakes a bound implementer: the card's own (an implementer card) or a linked one. A
+// verifier that shares the card waits for that implementer's handover instead of running now.
+const implementerWoken = (d, engine) => {
+  const ctx = d.context ?? {};
+  const issue = ctx.issue ?? d.ref?.issue ?? null;
+  if (ctx.role === "implementer" && issue && readBinding(engine.state, issue)) return true;
+  return (ctx.linked ?? []).some((l) => l.role === "implementer" && l.issue && readBinding(engine.state, l.issue));
+};
+
+// The runs linked to an answered card (a worker that asked the same question with `sameAs`) get the one answer too: the
+// card's comment is theirs. Per linked run, two recorded steps: `unblock:<run>` lifts the Blocked the engine set for a
+// linked implementer's report, `wake:<run>` wakes a bound implementer or queues a verifier that no implementer precedes.
+function unblockLinked(engine, gh, l) {
+  const i = l.issue ? gh.json("api", `repos/{owner}/{repo}/issues/${l.issue}`) : null;
+  const blocked = (i?.labels || []).some((x) => (x.name ?? x) === "Blocked");
+  const paused = pausedWork(engine.store ?? null).some((p) => p.issue === l.issue);
+  if (i?.state !== "open" || !blocked || paused || !engineBlocked({ context: l, at: l.at }, gh.issueItems(l.issue))) return;
+  const prior = STATES.includes(l.priorState) && l.priorState !== "Blocked" ? l.priorState : null;
+  gh.setState(l.issue, STATES, prior ?? engine.config?.board?.unblockTo ?? "Ready"); // lifecycle: ask-restore
+}
+
+// The issue of an implementer linked to a PR card: giving up the card gives up its work too, since no card of its own is open.
+const linkedIssue = (ctx) => (ctx.linked ?? []).find((l) => l.role === "implementer" && l.issue)?.issue ?? null;
+
+const waitWhy =(d, o) => `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}`;
+
+// An option with `subscribe` puts the same wait on each linked run, as it does on the card's own run: a linked
+// implementer's binding, a linked verifier's run. So no linked run goes on while the wait holds. Once per decision.
+function waitLinked(engine, d, o, l, now) {
+  const wait = { signal: o.subscribe.signal, target: o.subscribe.target ?? null };
+  if (l.role === "implementer") {
+    if (l.issue && readBinding(engine.state, l.issue) && !readBinding(engine.state, l.issue).history?.some((h) => h.what === "wait" && h.decision === d.id)) setWait(engine.state, l.issue, { ...wait, by: "maintainer", decision: d.id, why: waitWhy(d, o) }, now);
+    return;
+  }
+  if (!readRun(engineState(engine), l.run)) return;
+  updateRun(engineState(engine), l.run, (cur) => (cur.waitDecisions?.includes(d.id) ? null : {
+    wait: { ...wait, since: new Date(now).toISOString(), by: "maintainer", decision: d.id, head: cur.targetHead ?? null, why: waitWhy(d, o) },
+    waitDecisions: [...(cur.waitDecisions ?? []), d.id],
+  }), now);
+}
+
+function wakeLinked(engine, d, l, { o, text }, now) {
+  if (o.subscribe) return waitLinked(engine, d, o, l, now);
+  if (l.role === "implementer") {
+    if (l.issue && readBinding(engine.state, l.issue)) postEvent(engine.state, l.issue, { key: `decision:${d.id}`, kind: l.pr ? "revise" : "implement", source: "maintainer", pr: l.pr, text }, now);
+    return;
+  }
+  if (d.context?.role !== "verifier") queueVerifier(engine, d, { issue: l.issue, pr: l.pr }, now);
+}
+
+function answerLinked(engine, gh, d, done, answer) {
+  const now = engine.now();
+  for (const l of d.context?.linked ?? []) {
+    if (l.role === "implementer" && !done.has(`unblock:${l.run}`)) {
+      unblockLinked(engine, gh, l);
+      markStep(engineState(engine), d.id, `unblock:${l.run}`, now);
+    }
+    if (done.has(`wake:${l.run}`)) continue;
+    wakeLinked(engine, d, l, answer, now);
+    markStep(engineState(engine), d.id, `wake:${l.run}`, now);
+  }
+}
+
+// One verifier job for the answer, unless the answer wakes an implementer: that handover starts the verifier.
+function queueVerifier(engine, d, { issue, pr }, now) {
+  if (implementerWoken(d, engine)) return;
+  enqueueJobs(engine.dir, [{ role: "verifier", issue, pr, cause: `decision:${d.id}` }], now);
+}
+
 // Carries out the answers. Returns the jobs to start (a planner woken by an answer).
 export async function askStep(engine, snap) {
   if (engine.dryRun) return [];
@@ -282,7 +363,7 @@ export async function askStep(engine, snap) {
       }
       if (o.id === DROP) {
         if (!done.has("drop")) {
-          requestDrop(engine.state, { issue: ctx.role === "verifier" || ctx.role === OUTSIDE_ROLE ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
+          requestDrop(engine.state, { issue: ctx.role === "verifier" || ctx.role === OUTSIDE_ROLE ? linkedIssue(ctx) : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
           markStep(engine.dir, d.id, "drop", now);
         }
         markApplied(engineState(engine), d.id, DROP, now);
@@ -353,12 +434,16 @@ export async function askStep(engine, snap) {
         }
       } else if (!done.has("wake")) {
         // Queued here, not returned: the job is on disk before the step is marked done (the queue keys it, so fill adds none twice).
-        if (ctx.role === "verifier") enqueueJobs(engine.dir, [{ role: "verifier", issue, pr, cause: `decision:${d.id}` }], now);
+        // A verifier waits for the implementer when the answer wakes one (its own or a linked one): the handover starts it.
+        if (ctx.role === "verifier") queueVerifier(engine, d, { issue, pr }, now);
         else if (ctx.role === "merge") { /* the answer is on the PR; nothing is woken */ } else if (readBinding(engine.state, issue)) {
           postEvent(engine.state, issue, { key: `decision:${d.id}`, kind: pr ? "revise" : "implement", source: "maintainer", pr, text: answerText(d, o) }, now);
         } else if (ctx.role === "planner") jobs.push({ role: "planner", issue, phase: "plan", cause: `decision:${d.id}` });
         markStep(engineState(engine), d.id, "wake", now);
       }
+      // The runs linked to this card (a worker that asked the same question, sameAs) get the one answer too: the same
+      // comment is theirs. A subscribe option waits for the card's own role only.
+      answerLinked(engine, gh, d, done, { o, text: answerText(d, o) });
       markApplied(engineState(engine), d.id, o.id, now);
     } catch (e) {
       // The steps done stay recorded; the rest is tried again next tick.

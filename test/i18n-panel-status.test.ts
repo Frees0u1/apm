@@ -185,3 +185,10 @@ test("panelSchema alerts accepts an optional msg and still accepts an alert with
   assert.deepEqual(panelSchema.shape.alerts.parse(withoutMsg), withoutMsg);
   assert.deepEqual(panelSchema.shape.alerts.parse(noVars), noVars);
 });
+
+test("the zh-CN weekday of a clock follows the report zone, not the zone of the process (#2384)", () => {
+  const instant = "2026-12-06T16:30:00Z"; // Sunday in UTC, Monday in Tokyo
+  assert.equal(clock(instant, Date.parse("2026-12-05T10:00:00Z"), zh, "Asia/Tokyo"), "周一 01:30");
+  assert.equal(clock(instant, Date.parse("2026-12-05T10:00:00Z"), zh, "UTC"), "周日 16:30");
+  assert.equal(untilText(instant, Date.parse("2026-12-05T10:00:00Z"), zh, "Asia/Tokyo"), "直到 周一 01:30");
+});

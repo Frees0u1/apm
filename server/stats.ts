@@ -14,6 +14,7 @@ import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, superv
 import type { Settings } from "../shared/contracts.ts";
 import { sameName } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
+import { dayStart } from "../shared/time-zone.mjs";
 import { registryPath, stateBase } from "./apm-paths.mjs";
 import { readTextOrNull } from "./read-text.ts";
 import { ttlCache } from "./ttl-cache.ts";
@@ -34,6 +35,8 @@ export type StatsDeps = {
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
   closingIssues(repo: string, pr: number): Promise<number[]>;
   now(): number;
+  // The effective report time zone, read on each supervisor summary. Absent: the host zone, as before.
+  timeZone?(): string;
   // The last finished read of each checkout and window, on disk. Without it, a cold open waits for the CLI.
   saved?: SavedReads;
 };
@@ -120,8 +123,8 @@ export function createStats(deps: StatsDeps) {
   // A refresh always waits for a fresh read. Any other request that finds no fresh read in memory gets the saved read
   // at once (stale), while the fresh read runs in the background and replaces it, so a server that has just started
   // answers before the CLI finishes. With no usable saved read, the request waits for the fresh read.
-  // allowStale is false for a PR's view: it shows counts with no time and no polling, so it waits for fresh figures.
-  async function readStats(checkout: string, window: StatsWindow, refresh: boolean, allowStale: boolean): Promise<{ read: Read; stale: boolean }> {
+  // A PR's Agents section is such a request too: it shows the old-data mark and asks again while `stale` is set.
+  async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<{ read: Read; stale: boolean }> {
     const key = `${checkout}\0${window}`;
     const load = async (): Promise<Read> => {
       // A new read replaces an earlier failure that nobody has been told about yet.
@@ -142,11 +145,11 @@ export function createStats(deps: StatsDeps) {
       // A background read that failed is reported once, to the next request (the client then stops asking and shows the
       // error over its figures). Without this, a read that always fails would restart on every poll of the client.
       const failure = backgroundFailed.get(key);
-      if (failure && allowStale) {
+      if (failure) {
         backgroundFailed.delete(key);
         throw failure;
       }
-      const old = allowStale ? await savedRead(key, checkout, window) : null;
+      const old = await savedRead(key, checkout, window);
       if (old) {
         // Only the call that starts the read keeps its failure: a poll that joins a read that a refresh started must not
         // report the refresh's error a second time. The cache drops a failed read, so the request after the error tries again.
@@ -195,21 +198,23 @@ export function createStats(deps: StatsDeps) {
       if (!found) return { status: "no-checkout" };
       // A PR's runs are counted over all time, from the same read as the All window.
       const window = input.pr ? "all" : input.window;
+      // A PR's closing issues are asked for beside the stats read, not after it. A failure is held as a settled result, so
+      // it is never an unhandled rejection when the stats read fails first.
+      const closingRead = input.pr
+        ? closing(`${input.repo.toLowerCase()}#${input.pr}`, refresh, () => deps.closingIssues(input.repo, input.pr!)).then((v) => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e: e as Error }))
+        : null;
       let read: Read;
       let stale: boolean;
       try {
-        ({ read, stale } = await readStats(found.path, window, refresh, !input.pr));
+        ({ read, stale } = await readStats(found.path, window, refresh));
       } catch (e) {
         return { status: "error", message: (e as Error).message };
       }
       if (input.pr) {
         // Without the closing issues the figure would leave out the issue's runs: an error, so the section is left out.
-        let issues: number[];
-        try {
-          issues = await closing(`${input.repo.toLowerCase()}#${input.pr}`, refresh, () => deps.closingIssues(input.repo, input.pr!));
-        } catch (e) {
-          return { status: "error", message: `Couldn't read the issues PR #${input.pr} closes: ${(e as Error).message}` };
-        }
+        const got = await closingRead!;
+        if (!got.ok) return { status: "error", message: `Couldn't read the issues PR #${input.pr} closes: ${got.e.message}` };
+        const issues = got.v;
         const view = statsView(prRuns(read.runs, input.pr, issues), { offset: 0, limit: 0 });
         return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 }, permissions: null, delivery: null, ...(stale ? { stale } : {}) };
       }
@@ -219,7 +224,7 @@ export function createStats(deps: StatsDeps) {
       return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery, ...(stale ? { stale } : {}) };
     },
 
-    // The supervisor's day: from the board machine's local midnight. The cache key holds the midnight, so a new day misses it.
+    // The supervisor's day: from the midnight of the report time zone. The cache key holds that instant, so a new day or a new zone misses it.
     async supervisorSummary(api: Api, input: { repo: string; refresh?: boolean }): Promise<SupervisorResult> {
       const { repos } = await deps.settings();
       if (!repos.includes(input.repo)) throw new Error(`${input.repo} is not one of the configured repositories.`);
@@ -231,7 +236,9 @@ export function createStats(deps: StatsDeps) {
         return { status: "error", message: `Couldn't list the Paseo workspaces: ${(e as Error).message}` };
       }
       if (!found) return { status: "no-checkout" };
-      const since = new Date(deps.now()).setHours(0, 0, 0, 0);
+      // The zone is read on every call, so a saved, reset or CLI-changed zone applies at once; without a reader, the host zone.
+      const zone = deps.timeZone?.();
+      const since = zone ? dayStart(deps.now(), zone) : new Date(deps.now()).setHours(0, 0, 0, 0);
       const sinceIso = new Date(since).toISOString();
       try {
         const day = await supervisorReads(`${found.path}\0${sinceIso}`, refresh, async () => {
