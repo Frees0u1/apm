@@ -696,7 +696,12 @@ if (scenario === "supervisor-stale") {
 // The scenario "autopilot": the supervisor runs in autopilot. The classifier derives Pending (d-8), Out of scope (the
 // question), Escalated (d-11, q-note) and Failed (d-10, from `byKey`); two rows were handled in the last 10 minutes.
 const autopilotInbox = {
-  byKey: { "d:d-10": { state: "failed", note: "answer refused: the run already ended", at: ago(2 * minute) } },
+  byKey: {
+    "d:d-10": { state: "failed", note: "answer refused: the run already ended", at: ago(2 * minute) },
+    // A PR the supervisor skipped (`--skip-approval`) and a PR whose approval a gate refused. A base without noteMsg shows the plain note.
+    "pr:51:abc5100": { state: "escalated", note: "The supervisor did not approve: the verifier proof is stale. Review this PR.", noteMsg: { key: "kit.forYou.supervisor.skipped", vars: { reason: "the verifier proof is stale" } }, at: ago(4 * minute) },
+    "pr:73:abc7300": { state: "failed", note: "The verifier proof is stale. Review this PR or wait for a new verifier run.", noteMsg: { key: "kit.forYou.supervisor.approveFailed.verifier-proof" }, details: "PR #73 at abc7300 failed verifier proof (recorded=false, verdict=pass, live=false, newer=true)", at: ago(2 * minute) },
+  },
   handled: [
     { key: "p:r9:q-ok", kind: "permission", category: "approval", title: "implementer asks to run git fetch origin", summary: "allowed once", ref: { issue: 705, pr: null }, pr: null, head: null, at: ago(3 * minute), supervisorStatus: { state: "handled", note: "allowed once: read-only command", at: ago(3 * minute) } },
     { key: "d:d-5", kind: "decision", category: "run", title: "Stalled · Fix flaky parser test", summary: "retried on claude", ref: { issue: 70, pr: null }, pr: null, head: null, at: ago(6 * minute), supervisorStatus: { state: "handled", note: "retried the run", at: ago(6 * minute) } },

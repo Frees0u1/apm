@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
-import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel } from "../client/needs-you.ts";
-import { t } from "../client/i18n/index.ts";
+import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorNoteText, supervisorTagLabel } from "../client/needs-you.ts";
+import { createI18n, t } from "../client/i18n/index.ts";
+import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou, countNeedsYou } from "../shared/for-you.mjs";
@@ -110,6 +111,23 @@ test("SUPERVISOR_STATUS_TAG: five states with the spec label, icon and color tok
 test("supervisorTagLabel names the state, then the note when there is one", () => {
   assert.equal(supervisorTagLabel({ state: "escalated", note: null, at: null }, t), "Supervisor: Escalated");
   assert.equal(supervisorTagLabel({ state: "failed", note: "answer refused", at: null }, t), "Supervisor: Failed. answer refused");
+});
+
+test("AC-6/AC-7 (#2404): the note and the tag label use the localized noteMsg, with note as the fallback", () => {
+  const status = {
+    state: "escalated" as const,
+    note: "The supervisor did not approve: stale proof. Review this PR.",
+    noteMsg: { key: "kit.forYou.supervisor.skipped", vars: { reason: "stale proof" } },
+    at: null,
+  };
+  assert.equal(supervisorNoteText(status, t), status.note, "English renders the catalog message");
+  assert.equal(supervisorTagLabel(status, t), `Supervisor: Escalated. ${status.note}`);
+  const zh = createI18n(CATALOGS);
+  zh.setLanguage("zh-CN");
+  assert.equal(supervisorNoteText(status, zh.t), "监督者没有批准：stale proof。请审阅这个 PR。");
+  assert.match(supervisorTagLabel(status, zh.t), /请审阅这个 PR/);
+  assert.equal(supervisorNoteText({ state: "escalated", note: "plain", at: null }, zh.t), "plain", "no noteMsg: the note as sent");
+  assert.equal(supervisorNoteText({ state: "pending", note: null, at: null }, t), null);
 });
 
 test("showLegacySupervisorNote hides the older note only when the status already shows it", () => {

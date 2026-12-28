@@ -1,0 +1,45 @@
+import { Icon } from "@getpaseo/plugin/client/ui";
+import { Text, View } from "react-native";
+import type { SupervisorCardStatus } from "../shared/panel.ts";
+import { useT } from "./i18n";
+import { SUPERVISOR_STATUS_TAG, supervisorNoteText, supervisorTagLabel } from "./needs-you";
+import { Meta } from "./panel-kit";
+import { useUi } from "./kit";
+import { radius, space, type } from "./tokens";
+
+// The autopilot supervisor status of a card: a tag with an icon and its label, bordered in its color for the two states
+// that need a look. The server derives the state; this only draws it.
+function SupervisorStatusTag({ status }: { status: SupervisorCardStatus }) {
+  const { c } = useUi();
+  const t = useT();
+  const look = SUPERVISOR_STATUS_TAG[status.state];
+  const color = c[look.tone];
+  return (
+    <View accessible accessibilityLabel={supervisorTagLabel(status, t)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: look.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
+      <Icon name={look.icon} size={12} color={color} />
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color }}>{t(look.labelKey)}</Text>
+    </View>
+  );
+}
+
+// The Row props of a card's status: the tag beside the category tag, and the accent bar for Escalated and Failed.
+export function useSupervisorRow(status: SupervisorCardStatus | undefined) {
+  const { c } = useUi();
+  if (!status) return {};
+  const look = SUPERVISOR_STATUS_TAG[status.state];
+  return { statusTag: <SupervisorStatusTag status={status} />, accentColor: look.emphasis ? c[look.tone] : undefined };
+}
+
+// The note of the status, under the card's title line. The localized note shows first. The raw text behind it (`details`,
+// such as a gate error) is a second muted line.
+export function SupervisorNote({ p }: { p: { status?: SupervisorCardStatus } }) {
+  const t = useT();
+  const note = p.status ? supervisorNoteText(p.status, t) : null;
+  if (!note) return null;
+  return (
+    <View style={{ paddingLeft: space[7] - space[1] }}>
+      <Meta text={note} />
+      {p.status?.details ? <Meta text={p.status.details} /> : null}
+    </View>
+  );
+}

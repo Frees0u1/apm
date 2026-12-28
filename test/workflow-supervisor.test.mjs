@@ -604,10 +604,26 @@ test("approvePrGated records handled and failed outcomes + approve-failed event 
   assert.equal(failedOutcome?.state, "failed");
   assert.equal(failedOutcome?.title, "Add supervisor status");
   assert.match(failedOutcome?.note ?? "", /failed verifier proof/);
+  assert.equal(failedOutcome?.code, "verifier-proof", "the failed outcome records the gate code (#2404)");
   const failEv = readEvents(dir).filter((e) => e.kind === "supervisor.approve-failed");
   assert.equal(failEv.length, 1);
   assert.equal(failEv[0].pr, 77);
   assert.equal(failEv[0].head, head);
+
+  // A gate after the proof records its own code; the thrown text does not change.
+  const head2 = "e".repeat(40);
+  createRun(st, { v: 2, run: "v-77b", role: "verifier", state: "recorded", ref: { issue: 7, pr: 77 }, targetHead: head2, times: { admitted: new Date(T0 + 1050).toISOString() }, result: { status: "pass", head: head2 } }, T0 + 1050);
+  const redChecks = (args) => {
+    if (args[0] === "api" && args[1] === "user") return "alice";
+    if (args[0] === "pr" && args[1] === "view") {
+      return JSON.stringify({ state: "OPEN", headRefOid: head2, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
+    }
+    if (args[0] === "api" && args.includes("--paginate")) return "";
+    if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "fail", state: "FAILURE" }]);
+    throw new Error(`unexpected gh ${args.join(" ")}`);
+  };
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 77, head: head2, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: redChecks, now: T0 + 1060 }), /non-green checks: ci\(fail\)/);
+  assert.equal(st.doc("supervisor").get()?.outcomes?.[`pr:77:${head2}`]?.code, "checks");
 
   // Authorized autopilot agent success records handled outcome with PR title from snap.
   createRun(st, { v: 2, run: "v-77", role: "verifier", state: "recorded", ref: { issue: 7, pr: 77 }, targetHead: head, times: { admitted: new Date(T0 + 1100).toISOString() }, result: { status: "pass", head } }, T0 + 1100);

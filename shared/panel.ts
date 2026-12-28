@@ -350,6 +350,9 @@ export const supervisorCardStatusSchema = z.object({
   state: z.enum(SUPERVISOR_CARD_STATES),
   note: z.string().nullable().default(null),
   at: z.string().nullable().default(null),
+  // The wire message of `note` (the board localizes it, with `note` as the fallback) and the raw text behind the note.
+  noteMsg: wireMessageSchema.optional(),
+  details: z.string().optional(),
 });
 export type SupervisorCardStatus = z.infer<typeof supervisorCardStatusSchema>;
 export const forYouCategorySchema = z.enum(FOR_YOU_CATEGORIES as [typeof FOR_YOU_CATEGORIES[number], ...typeof FOR_YOU_CATEGORIES[number][]]);

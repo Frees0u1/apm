@@ -8,6 +8,7 @@ import {
   prStatusReader,
   pruneSupervisorOutcomes,
   recordSupervisorOutcome,
+  SUPERVISOR_FAILED_NOTES,
   SUPERVISOR_HANDLED_MS,
   SUPERVISOR_OUTCOME_KEEP_MS,
 } from "../workflow/lib/engine/supervisor-status.mjs";
@@ -127,7 +128,7 @@ test("buildSupervisorInbox derives decision and PR status precedence and 10-minu
   assert.equal(inbox.byKey["d:d-7"].state, "pending");
 
   assert.deepEqual(inbox.byKey[`pr:10:${H1}`], { state: "handled", note: "verified", at: iso(T0 - 30_000) });
-  assert.deepEqual(inbox.byKey[`pr:11:${H2}`], { state: "failed", note: "checks red", at: iso(T0 - 20_000) });
+  assert.deepEqual(inbox.byKey[`pr:11:${H2}`], { state: "failed", note: SUPERVISOR_FAILED_NOTES.other, at: iso(T0 - 20_000), noteMsg: { key: "kit.forYou.supervisor.approveFailed.other" }, details: "checks red" }, "an outcome with no code gets the general message, and its raw note is the details");
   assert.deepEqual(inbox.byKey[`pr:12:${H1}`], { state: "failed", note: "window expired", at: iso(T0 - 100) });
   assert.equal(inbox.byKey[`pr:13:${H1}`].state, "pending");
   assert.equal(inbox.byKey[`pr:14:${H1}`].state, "out-of-scope");
@@ -161,8 +162,8 @@ test("reviewer findings #3 & #4 (#1910): stale dead brief ignored after newer re
 
   assert.equal(inbox.byKey["d:d-rebriefed"].state, "pending", "dead brief older than d.briefed.at is ignored");
   assert.deepEqual(inbox.byKey["d:d-same-ts"], { state: "failed", note: "old timeout", at: iso(T0 - 500) }, "dead brief at same timestamp still matches");
-  assert.deepEqual(inbox.byKey[`pr:20:${H1}`], { state: "escalated", note: "leaving to maintainer: risky change", at: iso(T0 - 2000) }, "newer PR ack overrides older failed outcome");
-  assert.deepEqual(inbox.byKey[`pr:21:${H2}`], { state: "failed", note: "new failure", at: iso(T0 - 1000) }, "newer failed outcome still wins over older ack");
+  assert.deepEqual(inbox.byKey[`pr:20:${H1}`], { state: "escalated", note: "leaving to maintainer: risky change", at: iso(T0 - 2000), details: "non-green checks: ci(pending)" }, "newer PR ack overrides older failed outcome and keeps its gate text as details");
+  assert.deepEqual(inbox.byKey[`pr:21:${H2}`], { state: "failed", note: SUPERVISOR_FAILED_NOTES.other, at: iso(T0 - 1000), noteMsg: { key: "kit.forYou.supervisor.approveFailed.other" }, details: "new failure" }, "newer failed outcome still wins over older ack");
 });
 
 test("prStatusReader gives the board's status of one PR head from the same doc", () => {
@@ -179,4 +180,56 @@ test("prStatusReader gives the board's status of one PR head from the same doc",
   assert.equal(statusOf(11, H1).state, "handled");
   assert.equal(statusOf(12, H1).state, "failed");
   assert.equal(prStatusReader()(10, H1).state, "pending", "no doc: pending");
+});
+
+const reviewDoc = (acked, outcome = null) => ({
+  outcomes: outcome ? { [`pr:30:${H1}`]: { kind: "pr", state: "failed", pr: 30, head: H1, ...outcome } } : {},
+  ledger: { r30: { id: "r30", kind: "review", subject: { pr: 30, head: H1 }, acked, deliveries: [] } },
+});
+const statusOf30 = (doc) => prStatusReader({ supervisorDoc: doc })(30, H1);
+
+test("AC-1/AC-6: a skip ack with only skipApproval is escalated, with the reason and a skip message", () => {
+  const status = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "", skipApproval: "the verifier proof is stale", at: iso(T0) }));
+  assert.equal(status.state, "escalated", "the merge queue still counts it as needing the maintainer");
+  assert.equal(status.note, "The supervisor did not approve: the verifier proof is stale. Review this PR.");
+  assert.deepEqual(status.noteMsg, { key: "kit.forYou.supervisor.skipped", vars: { reason: "the verifier proof is stale" } });
+  assert.equal(status.at, iso(T0));
+});
+
+test("AC-2: a newer skip ack shows its reason, and the older failed gate text is the details", () => {
+  const status = statusOf30(reviewDoc(
+    { by: "supervisor:a1", reason: "", skipApproval: "already approved", at: iso(T0) },
+    { note: "PR #30 failed verifier proof (recorded=false)", code: "verifier-proof", at: iso(T0 - 5000) },
+  ));
+  assert.equal(status.state, "escalated");
+  assert.equal(status.noteMsg.key, "kit.forYou.supervisor.skipped");
+  assert.equal(status.details, "PR #30 failed verifier proof (recorded=false)");
+});
+
+test("AC-3/AC-4: a failed approve maps its gate code to a plain note, and an unknown or missing code to the general one", () => {
+  const raw = "PR #30 at 1111111 failed verifier proof (recorded=false)";
+  const proof = statusOf30({ outcomes: { [`pr:30:${H1}`]: { kind: "pr", state: "failed", note: raw, code: "verifier-proof", at: iso(T0) } } });
+  assert.equal(proof.state, "failed");
+  assert.equal(proof.note, SUPERVISOR_FAILED_NOTES["verifier-proof"]);
+  assert.match(proof.note, /Review this PR or wait for a new verifier run/);
+  assert.deepEqual(proof.noteMsg, { key: "kit.forYou.supervisor.approveFailed.verifier-proof" });
+  assert.equal(proof.details, raw);
+  for (const code of [undefined, "no-such-code", "__proto__"]) {
+    const other = statusOf30({ outcomes: { [`pr:30:${H1}`]: { kind: "pr", state: "failed", note: raw, ...(code ? { code } : {}), at: iso(T0) } } });
+    assert.equal(other.note, SUPERVISOR_FAILED_NOTES.other, String(code));
+    assert.equal(other.noteMsg.key, "kit.forYou.supervisor.approveFailed.other");
+    assert.equal(other.details, raw);
+  }
+});
+
+test("AC-5: an old ack with only a reason keeps that reason as its note", () => {
+  const status = statusOf30(reviewDoc({ by: "supervisor:a1", reason: "leaving to maintainer: risky change", at: iso(T0) }));
+  assert.deepEqual(status, { state: "escalated", note: "leaving to maintainer: risky change", at: iso(T0) });
+});
+
+test("AC-8: a handled outcome still wins, and the ledger state of a new head is not marked by an old one", () => {
+  const doc = reviewDoc({ by: "supervisor:a1", reason: "", skipApproval: "x", at: iso(T0 - 1000) }, { note: "n", code: "checks", at: iso(T0 - 2000) });
+  doc.outcomes[`pr:30:${H1}`] = { kind: "pr", state: "handled", note: "approved", at: iso(T0) };
+  assert.deepEqual(statusOf30(doc), { state: "handled", note: "approved", at: iso(T0) });
+  assert.equal(prStatusReader({ supervisorDoc: doc })(30, H2).state, "pending");
 });

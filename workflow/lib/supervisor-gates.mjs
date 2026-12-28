@@ -40,6 +40,10 @@ export function assertAutopilotAuthorized(dir, paseoAgentId, env = process.env) 
   }
 }
 
+// A gate failure keeps its message and carries a `gateCode` that the failed outcome records (supervisor-status.mjs maps it
+// to the plain card note). A failure with no code is `other`.
+const gateError = (gateCode, message) => Object.assign(new Error(message), { gateCode });
+
 function defaultGhExec(root, args) {
   // PR approval always runs through the maintainer's own authenticated `gh` CLI, not the bot wrapper.
   return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000 }).trim();
@@ -79,7 +83,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
   try {
     proof = prApprovalProof(prNum, head, listRuns(st));
     if (!proof.verified) {
-      throw new Error(`PR #${prNum} at ${shortSha(head)} failed verifier proof (recorded=${proof.recorded}, verdict=${proof.verdict}, live=${proof.live}, newer=${proof.newer})`);
+      throw gateError("verifier-proof", `PR #${prNum} at ${shortSha(head)} failed verifier proof (recorded=${proof.recorded}, verdict=${proof.verdict}, live=${proof.live}, newer=${proof.newer})`);
     }
 
     const rawLogin = String(ghExec(["api", "user", "--jq", ".login"]) || "").trim();
@@ -97,18 +101,18 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     const labels = labelNames(view);
 
     if (view.state !== "OPEN") throw new Error(`PR #${prNum} is ${view.state}, not OPEN`);
-    if (view.headRefOid !== head) throw new Error(`PR #${prNum} head moved (${view.headRefOid} !== ${head})`);
+    if (view.headRefOid !== head) throw gateError("head-moved", `PR #${prNum} head moved (${view.headRefOid} !== ${head})`);
     if (view.isDraft) throw new Error(`PR #${prNum} is a draft`);
     if (view.isCrossRepository !== false) throw new Error(`PR #${prNum} is from a fork`);
     if (view.baseRefName !== defaultBranch) throw new Error(`PR #${prNum} targets ${view.baseRefName}, not ${defaultBranch}`);
     if (labels.some((l) => ["Manual", "Blocked", "Working"].includes(l))) throw new Error(`PR #${prNum} carries blocking label (${labels.join(", ")})`);
-    if (view.mergeable !== "MERGEABLE") throw new Error(`PR #${prNum} is not MERGEABLE (${view.mergeable})`);
-    if (view.reviewDecision === "CHANGES_REQUESTED") throw new Error(`PR #${prNum} has unresolved change requests`);
+    if (view.mergeable !== "MERGEABLE") throw gateError("not-mergeable", `PR #${prNum} is not MERGEABLE (${view.mergeable})`);
+    if (view.reviewDecision === "CHANGES_REQUESTED") throw gateError("changes-requested", `PR #${prNum} has unresolved change requests`);
     // `reviewDecision` keeps an older commit's approval after a push, so the head's own reviews decide (as the merge gate does).
-    if (liveApprovedOnHead(prNum, slug, head, maintainers, ghExec)) throw new Error(`PR #${prNum} is already APPROVED on head ${shortSha(head)}`);
+    if (liveApprovedOnHead(prNum, slug, head, maintainers, ghExec)) throw gateError("already-approved", `PR #${prNum} is already APPROVED on head ${shortSha(head)}`);
     if (!view.author?.login) throw new Error(`PR #${prNum} author could not be verified`);
     if (sameName(view.author.login, login)) {
-      throw new Error(`maintainer account ${login} authored PR #${prNum}; cannot self-approve`);
+      throw gateError("self-authored", `maintainer account ${login} authored PR #${prNum}; cannot self-approve`);
     }
 
     let checks;
@@ -119,7 +123,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     }
     const badChecks = (checks || []).filter((c) => !["pass", "skipping"].includes(String(c.bucket || "").toLowerCase()));
     if (badChecks.length) {
-      throw new Error(`PR #${prNum} has non-green checks: ${badChecks.map((c) => `${c.name}(${c.bucket || c.state})`).join(", ")}`);
+      throw gateError("checks", `PR #${prNum} has non-green checks: ${badChecks.map((c) => `${c.name}(${c.bucket || c.state})`).join(", ")}`);
     }
 
     note = String(reason || "").trim();
@@ -136,6 +140,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
           head,
           title: prTitle(),
           note: msg,
+          code: e?.gateCode ?? "other",
           by: `supervisor:${paseoAgentId.slice(0, 8)}`,
           agentId: paseoAgentId,
         }, now);

@@ -15,7 +15,7 @@ import { getLanguage, useT, type MessageKey, type Translate, type Translator } f
 import { FeedRetry } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { mergeGates } from "./feed-gate";
-import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorTagLabel, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
+import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, sumCounts, supervisorNoteText, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
 import { Chip as ChoiceChip } from "./PermissionSettings";
 import { createRequestGuard } from "./requestGuard";
 import { useMarkSeen } from "./FollowUps";
@@ -31,6 +31,7 @@ import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
 import { FollowUpMissingCard } from "./FollowUpMissingCard";
+import { SupervisorNote, useSupervisorRow } from "./SupervisorStatus";
 
 type Confirmer = ReturnType<typeof useConfirm>;
 
@@ -111,34 +112,6 @@ export type CardEnv = Rpcs & {
   note: string; setNote: Setter<string>;
   patterns: Record<string, { base: string; text: string }>; setPatterns: Setter<Record<string, { base: string; text: string }>>;
 };
-
-// The autopilot supervisor status of a card: a tag with an icon and its label, bordered in its color for the two states
-// that need a look. The server derives the state; this only draws it.
-function SupervisorStatusTag({ status }: { status: SupervisorCardStatus }) {
-  const { c } = useUi();
-  const t = useT();
-  const look = SUPERVISOR_STATUS_TAG[status.state];
-  const color = c[look.tone];
-  return (
-    <View accessible accessibilityLabel={supervisorTagLabel(status, t)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: look.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
-      <Icon name={look.icon} size={12} color={color} />
-      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color }}>{t(look.labelKey)}</Text>
-    </View>
-  );
-}
-
-// The Row props of a card's status: the tag beside the category tag, and the accent bar for Escalated and Failed.
-function useSupervisorRow(status: SupervisorCardStatus | undefined) {
-  const { c } = useUi();
-  if (!status) return {};
-  const look = SUPERVISOR_STATUS_TAG[status.state];
-  return { statusTag: <SupervisorStatusTag status={status} />, accentColor: look.emphasis ? c[look.tone] : undefined };
-}
-
-// The note of the status, under the card's title line.
-function SupervisorNote({ p }: { p: CardEnv }) {
-  return p.status?.note ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={p.status.note} /></View> : null;
-}
 
 const waitingMeta = (q: Ask, now: number, t: Translator) => [q.provider, q.model, q.at ? t("needsYou.waiting", { age: age(q.at, now, t) }) : null];
 
@@ -826,7 +799,7 @@ function HandledCard({ h, first, tagged, now }: { h: SupervisorHandled; first: b
   return (
     <Row first={first} icon="CircleCheck" iconColor={c.statusSuccess} tag={t(CATEGORY_TAG[h.category])} {...sup}
       title={<Text numberOfLines={2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>}
-      meta={tagged([h.title && h.summary ? h.summary : null, h.supervisorStatus.note, ago(h.at, now, t)].filter(Boolean).join(" · "))} />
+      meta={tagged([h.title && h.summary ? h.summary : null, supervisorNoteText(h.supervisorStatus, t), ago(h.at, now, t)].filter(Boolean).join(" · "))} />
   );
 }
 
