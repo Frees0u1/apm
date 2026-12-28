@@ -16,7 +16,7 @@ import { ALLOWS_ROLES, ALLOWS_RUN, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTE
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
-import { languageRule } from "./language-rule.mjs";
+import { languageRule, reportTimeZone, timeZoneRule } from "./language-rule.mjs";
 import { experimentVersion, hashText, PREFLIGHT_LINES } from "../handover-experiment.mjs";
 import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
@@ -183,14 +183,15 @@ function taskLines(job, config) {
       // The last report in one line. A v2 report adds what waited on the maintainer; an old entry (no `v`) has the v1 fields.
       const lastReportLine = (r) => `Last report (${r.at}): status ${r.status}; ${r.summary}${r.needsYou?.length ? `; needs you: ${r.needsYou.map((n) => n.reason).join(" / ")}` : ""}${r.action ? `; action: ${r.action}` : ""}`;
       // The role brief: a follow-up run needs no skill. job.followUpRecord is the record the launcher read.
-      const now = new Date();
+      const now = job.now ?? new Date();
+      const zone = reportTimeZone(config);
       const clock = new Intl.DateTimeFormat("en-GB", {
-        dateStyle: "short", timeStyle: "short", hourCycle: "h23",
+        timeZone: zone, dateStyle: "short", timeStyle: "short", hourCycle: "h23",
       });
-      const zone = clock.resolvedOptions().timeZone;
-      const offset = new Intl.DateTimeFormat("en", { timeZoneName: "longOffset" })
+
+      const offset = new Intl.DateTimeFormat("en", { timeZone: zone, timeZoneName: "longOffset" })
         .formatToParts(now).find((part) => part.type === "timeZoneName").value.slice(3) || "+00:00";
-      const timeRule = `Engine host time zone: ${zone} (UTC${offset}). Local time: ${clock.format(now)}. Use this zone for every day and time in the report. Include the end time for each partial day in the metric label.`;
+      const timeRule = `Maintainer time zone (\`report.timeZone\`): ${zone} (UTC${offset}). Local time: ${clock.format(now)}. Use this zone for every day and time in the report. Include the end time for each partial day in the metric label.`;
       const f = job.followUpRecord ?? {};
       const last = f.reports?.at(-1);
       const missingProvider = parseTarget(job.provider ?? "").provider ? `"${parseTarget(job.provider).provider}"` : "the name of your provider";
@@ -379,10 +380,11 @@ export function rolePrompt(job, run, config) {
     : [];
   const commands = "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.";
   const language = languageRule(config);
+  const timeZone = timeZoneRule(config);
   if (job.role === "implementer" && job.stablePromptPrefix) {
-    return [commands, "", language, "", reportContract(job, run, true), "", ...identity, ...task(job, config)].join("\n");
+    return [commands, "", language, timeZone, "", reportContract(job, run, true), "", ...identity, ...task(job, config)].join("\n");
   }
-  return [...task(job, config), ...identity, "", commands, "", language, "", reportContract(job, run)].join("\n");
+  return [...task(job, config), ...identity, "", commands, "", language, timeZone, "", reportContract(job, run)].join("\n");
 }
 
 // Hashes of the implementer prompt without task content: rolePrompt run on a fixed placeholder job, so an issue, title,
