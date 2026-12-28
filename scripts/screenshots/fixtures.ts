@@ -271,6 +271,8 @@ if (scenario === "repos") {
 // not know (the merge queue) is stripped there.
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
 const minute = 60_000;
+// A decision message as the engine sends it: the board renders it in the chosen language.
+const msg = (key: string, vars?: Record<string, string | number>) => (vars ? { key, vars } : { key });
 // The follow-up scenarios (docs/design.md section 12): follow-ups (the list, a report with History, a no-quota skip), follow-ups-running,
 // follow-ups-queued, follow-ups-paused (Pause all: each active next time shows Paused) and follow-ups-resumed (the times passed: Due now).
 // Open the list with `--open "Open the follow-up list"`, then for the removal confirmation `--open "Open the follow-up list > Remove"`.
@@ -448,16 +450,17 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
         pros: ["smallest risk now"], cons: ["the new features need a rewrite"] },
       { id: "D", label: "Compare them first", effect: "the planner runs the theme comparison, then decides",
         allows: { pattern: "npm run compare-theme-stores -- --report", run: "resume" } },
-      { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
+      { id: "reply", label: "Reply", labelMsg: msg("kit.decision.option.reply.label"), needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it", effectMsg: msg("kit.decision.option.replyWorker.effect") },
     ],
     recommendation: { option: "A", why: "one store removes the drift risk for good", by: "supervisor", at: ago(1 * minute) },
   }, {
     id: "d-6", kind: "ask", title: "Board: show held PRs in their own section", question: "Who takes #930? Waiting: verifier fail on the head (verifier)",
+    questionMsg: msg("kit.decision.handback.question", { target: "#930", events: "verifier fail on the head (verifier)" }),
     refused: "agent a9 is archived", facts: null, ref: { issue: 930, pr: 931 }, run: null, agentId: null, at: ago(4 * minute), maintainerOnly: true, context: { role: "handback" },
     options: [
-      { id: "new", label: "Start a new agent", effect: "approves a new implementer agent, which takes the waiting turn" },
-      { id: "manual", label: "I do it myself", effect: "adds Manual to #930 and drops the waiting events" },
-      { id: "mine", label: "Use my session", needsNote: true, maintainerOnly: true, effect: "binds the Paseo agent whose ID is the note as the implementer" },
+      { id: "new", label: "Start a new agent", labelMsg: msg("kit.decision.handback.new.label"), effect: "a new implementer agent takes the waiting events of #930 on its next turn", effectMsg: msg("kit.decision.handback.new.effect", { issue: 930 }) },
+      { id: "manual", label: "I do it myself", labelMsg: msg("kit.decision.handback.manual.label"), effect: "adds Manual to #930 and drops the waiting events; no agent starts", effectMsg: msg("kit.decision.handback.manual.effect", { issue: 930 }) },
+      { id: "mine", label: "Use my session", labelMsg: msg("kit.decision.handback.mine.label"), needsNote: true, maintainerOnly: true, effect: "the agent whose ID is in your note becomes the implementer of #930 and takes the waiting events; the engine refuses an agent it cannot check and asks again", effectMsg: msg("kit.decision.handback.mine.effect", { issue: 930 }) },
     ],
     recommendation: null,
   }, {
@@ -466,50 +469,57 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     options: [
       { id: "alias", label: "Keep an alias", effect: "the old name stays as an alias and the worker goes on",
         pros: ["the two outside callers keep working"], cons: ["the old name stays exported"] },
-      { id: "reply", label: "Reply", needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it" },
-      { id: "drop", label: "Give up", effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
-      { id: "block", label: "Block (park)", effect: "the issue is parked in Blocked and its runs stop until you resume it" },
-      { id: "close", label: "Close issue as not planned", effect: "the engine stops all work on #72, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned" },
+      { id: "reply", label: "Reply", labelMsg: msg("kit.decision.option.reply.label"), needsNote: true, effect: "your answer (the note) is posted on the issue and the worker goes on with it", effectMsg: msg("kit.decision.option.replyWorker.effect") },
+      { id: "drop", label: "Give up", labelMsg: msg("kit.decision.option.giveUp.label"), effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage", effectMsg: msg("kit.decision.option.giveUpWorker.effect") },
+      { id: "block", label: "Block (park)", labelMsg: msg("kit.decision.option.block.label"), effect: "the issue is parked in Blocked and its runs stop until you resume it", effectMsg: msg("kit.decision.option.block.effect") },
+      { id: "close", label: "Close issue as not planned", labelMsg: msg("kit.decision.option.close.label"), effect: "the engine stops all work on #72, closes its open PR with a closed note, deletes its branch and worktree, and closes the issue as not planned", effectMsg: msg("kit.decision.option.close.effect", { issue: 72 }) },
     ],
     recommendation: { option: "alias", why: "the two outside callers keep working", by: "supervisor", at: ago(5 * minute) },
   }, {
     id: "d-8", kind: "stalled", title: "Fix flaky startup test", question: "The implementer stopped: ended without a report.",
+    questionMsg: msg("kit.decision.stalled.question", { who: "The implementer", reason: "ended without a report" }),
     facts: { original: "claude/sonnet", proposed: "claude/sonnet", quota: "claude available", failure: { summary: "tests would not start", error: "Process exited with code 1", run: "r3", report: "https://github.com/acme/widgets/issues/71#issuecomment-1", denials: [{ shape: "git fetch", rule: "policy:read-only/no-git" }] } }, ref: { issue: 71, pr: null }, run: "r3", agentId: null, at: ago(20 * minute), maintainerOnly: false,
-    options: [{ id: "retry", label: "Retry", effect: "resumes the current session on claude/sonnet for #71 to try again" }, { id: "hold", label: "Park it", effect: "pauses #71 so nothing runs on it until you release it (or until a chosen signal fires)" }], recommendation: null,
+    options: [
+      { id: "retry", label: "Retry", labelMsg: msg("kit.decision.option.retry.label"), effect: "resumes the current session on claude/sonnet for #71 to try again", effectMsg: msg("kit.decision.stalled.retryResumeOn.effect", { issue: 71, model: "claude/sonnet" }) },
+      { id: "hold", label: "Park it", labelMsg: msg("kit.decision.option.hold.label"), effect: "pauses #71 so nothing runs on it until you release it (or until a chosen signal fires)", effectMsg: msg("kit.decision.option.hold.effect", { target: "#71" }) },
+    ], recommendation: null,
   }, {
     id: "d-426", kind: "stalled", title: "Board: decision card shows engine options in one row", question: "The verifier stopped on PR #2102: it ended without a verdict.",
     facts: { original: "the profile's choice when the run starts", proposed: "the profile's choice when the run starts", quota: "codex available", failure: { summary: "verifier ended without a verdict", error: null, run: "9f4304321f82", report: null, denials: [] } },
     ref: { issue: 2214, pr: 2102 }, run: "9f4304321f82", agentId: "a6", at: ago(12 * minute), maintainerOnly: false,
     options: [
-      { id: "retry", label: "Rerun verifier", maintainerOnly: true, effect: "starts a new verifier run on the current head of PR #2102" },
-      { id: "hold", label: "Park", effect: "pauses #2214 so nothing runs on it until you release it" },
-      { id: "drop", label: "Give up", maintainerOnly: true, effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage" },
+      { id: "retry", label: "Run verifier again", labelMsg: msg("kit.decision.stalled.retryRole.label", { role: "verifier" }), maintainerOnly: true, effect: "starts a fresh verifier run for PR #2102 when a provider is available", effectMsg: msg("kit.decision.stalled.retryRole.effect", { role: "verifier", target: "PR #2102" }) },
+      { id: "hold", label: "Park it", labelMsg: msg("kit.decision.option.hold.label"), effect: "pauses #2214 so nothing runs on it until you release it (or until a chosen signal fires)", effectMsg: msg("kit.decision.option.hold.effect", { target: "#2214" }) },
+      { id: "drop", label: "Give up", labelMsg: msg("kit.decision.option.giveUp.label"), maintainerOnly: true, effect: "the work is given up: its runs stop, its PR closes and the issue goes back to Triage", effectMsg: msg("kit.decision.option.giveUpWorker.effect") },
     ],
     recommendation: null,
   }, {
     id: "d-9", kind: "rule-gap", title: "implementer: git fetch", question: "Denied 3 times in the last 24h (policy:default-deny). Allow `git fetch *`?",
+    questionMsg: msg("kit.decision.ruleGap.question", { count: 3, window: "24h", rule: "policy:default-deny", pattern: "git fetch *" }),
     facts: null, ref: null, run: null, agentId: null, at: ago(12 * minute), maintainerOnly: true,
     context: { role: "implementer", shape: "git fetch", pattern: "git fetch *", count: 3, rule: "policy:default-deny" },
     options: [
-      { id: "allow", label: "Allow", effect: "Add this permission grant" },
-      { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
+      { id: "allow", label: "Allow", labelMsg: msg("kit.decision.ruleGap.allow.label"), effect: "Add this permission grant", effectMsg: msg("kit.decision.ruleGap.allow.effect") },
+      { id: "ignore", label: "Ignore", labelMsg: msg("kit.decision.ruleGap.ignore.label"), effect: "Close; do not ask again for this shape", effectMsg: msg("kit.decision.ruleGap.ignore.effect") },
     ],
     recommendation: null,
   }, {
     id: "d-9b", kind: "rule-gap", title: "implementer: uv run pytest", question: "Allowed once 3 times in the last 24h (once). Allow `uv run pytest *`?",
+    questionMsg: msg("kit.decision.ruleGap.once.question", { count: 3, window: "24h", rule: "once", pattern: "uv run pytest *" }),
     facts: null, ref: null, run: null, agentId: null, at: ago(9 * minute), maintainerOnly: true,
     context: { role: "implementer", shape: "uv run pytest", pattern: "uv run pytest *", count: 3, rule: "once" },
     options: [
-      { id: "allow", label: "Allow", effect: "Add this permission grant" },
-      { id: "ignore", label: "Ignore", effect: "Close; do not ask again for this shape" },
+      { id: "allow", label: "Allow", labelMsg: msg("kit.decision.ruleGap.allow.label"), effect: "Add this permission grant", effectMsg: msg("kit.decision.ruleGap.allow.effect") },
+      { id: "ignore", label: "Ignore", labelMsg: msg("kit.decision.ruleGap.ignore.label"), effect: "Close; do not ask again for this shape", effectMsg: msg("kit.decision.ruleGap.ignore.effect") },
     ],
     recommendation: null,
   }, {
-    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota for 2 hours; claude has quota now.",
+    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota since 2 hours ago; claude has quota now.",
+    questionMsg: msg("kit.decision.quotaHandoff.run.question", { role: "implementer", run: "r2", since: "2 hours ago", own: "agy:gemini", proposed: "claude" }),
     facts: { original: "agy:gemini", proposed: "claude", quota: "agy:gemini unavailable (quota exhausted); claude available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
     options: [
-      { id: "model-1", label: "Move to claude", effect: "cancels the waiting implementer run r2 and continues the work on claude" },
-      { id: "wait", label: "Wait for agy:gemini", effect: "keeps run r2 waiting until its quota returns; this card is not asked again" },
+      { id: "model-1", label: "Move to claude", labelMsg: msg("kit.decision.handoff.move.label", { target: "claude" }), effect: "cancels the waiting implementer run r2 and continues the work on claude", effectMsg: msg("kit.decision.quotaHandoff.runMove.effect", { role: "implementer", run: "r2", target: "claude" }) },
+      { id: "wait", label: "Wait for agy:gemini", labelMsg: msg("kit.decision.handoff.wait.label", { provider: "agy:gemini" }), effect: "keeps run r2 waiting on agy:gemini until its quota returns; this card is not asked again", effectMsg: msg("kit.decision.quotaHandoff.runWait.effect", { run: "r2", own: "agy:gemini" }) },
     ],
     recommendation: null,
   }],
