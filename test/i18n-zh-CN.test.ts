@@ -154,6 +154,7 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     ...zhMessages,
     "requests.row.draftReady": "草稿已就绪",
     "kit.cards.action.reviewDesign": "评审设计",
+    "followUp.schedule.manual": "手动",
     "tasks.epic.switch": "史诗 #{n} 的派发",
     "tasks.epic.value": "史诗 #{n} 派发：{value}",
     "tasks.epic.parkedDone": "已暂停史诗 #{number}",

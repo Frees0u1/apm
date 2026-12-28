@@ -9,8 +9,8 @@
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
 // <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
-// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, follow-up-report opens the follow-up list and its report (the `follow-ups` scenario), follow-up-add opens the Add follow-up sheet and then the report of an item with no report, move moves a card to another state
-// through the Move sheet, count answers a decision so the Reviews count changes, agents types issue 219 in the Agents footer's
+// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, follow-up-report opens the follow-up list and its report (the `follow-ups` scenario), follow-up-add opens the Add follow-up sheet and then the report of an item with no report, move moves card 43 from Ready to In progress
+// through the Move sheet (MOVE_FRAME in move-frame.mjs; the run fails when the card does not get there), count answers a decision so the Reviews count changes, agents types issue 219 in the Agents footer's
 // Issue history and opens its task brief (agents-<size>-NN.png: the line has one theme, so the name has none). The sheet frames show the screenshot stand-in, not
 // the Paseo host sheet.
 import { execFileSync } from "node:child_process";
@@ -23,6 +23,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
+import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
 
 // An Agents shot waits until every crate, lane, robot box, stamp and mark has stopped moving (only the robot bob differs).
@@ -69,7 +70,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -172,7 +173,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
   const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" || name === "follow-up-add" ? "&scenario=follow-ups" : ""}${langParam}`);
+  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" || name === "follow-up-add" || name === "follow-up-edit" ? "&scenario=follow-ups" : ""}${langParam}`);
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
@@ -229,6 +230,14 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await shoot(1);
     await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
     await shoot(14);
+  } else if (name === "follow-up-edit") {
+    // The report of the first item, then the Edit follow-up sheet that loads its record.
+    await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await page.getByLabel(/^Edit the title, question, hints and end date of /).first().click({ timeout: 3000 });
+    await shoot(14);
   } else if (name === "follow-up-add") {
     // The Add follow-up sheet (Add and try now), then the report of the item with no report (Try now).
     await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
@@ -240,14 +249,22 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await page.getByLabel("Open the report of Docs search usage").first().click({ timeout: 3000 });
     await shoot(14);
   } else if (name === "move") {
-    const inProgress = await tr(page, "tasks.column.working", "In progress");
-    const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
+    // Card MOVE_FRAME.number moves from its column to MOVE_FRAME.to. The row of the card's own state is inert, so the sheet row is picked inside the dialog.
+    const columnKey = (state) => `tasks.column.${state.toLowerCase()}`;
+    const fromCol = await tr(page, columnKey(MOVE_FRAME.from), MOVE_FRAME.from);
+    const toCol = await tr(page, columnKey(MOVE_FRAME.to), MOVE_FRAME.to);
+    const moveBtn = page.getByRole("button", { name: await tr(page, "tasks.card.moveA11y", `Move #${MOVE_FRAME.number}`, { number: MOVE_FRAME.number }), exact: true }).first();
     await tab("Tasks"); await page.waitForTimeout(800);
-    if (s.compact) { await page.getByText(inProgress, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); } // a phone shows one column at a time
+    if (s.compact) { await page.getByText(fromCol, { exact: true }).first().click({ timeout: 3000 }); await page.waitForTimeout(800); } // a phone shows one column at a time
+    const before = await moveBtn.boundingBox({ timeout: 3000 });
     await shoot(1);
-    await click(moveRe); await page.waitForTimeout(500);
-    await page.getByText(inProgress, { exact: true }).last().click({ timeout: 3000 });
+    await moveBtn.click({ timeout: 3000 }); await page.waitForTimeout(500);
+    await page.getByRole("dialog").getByText(toCol, { exact: true }).first().click({ timeout: 3000 });
     await shoot(30); // the 600 ms round trip, then the move and the settle
+    // On a phone the board stays on the source column: open the destination to show the card there. On wide the card changes column, so its button moves sideways.
+    if (s.compact) { await page.getByText(toCol, { exact: true }).first().click({ timeout: 3000 }); await page.waitForTimeout(400); await shoot(3); }
+    const after = await moveBtn.boundingBox({ timeout: 3000 }).catch(() => null);
+    if (!after || (!s.compact && after.x === before?.x)) failures.push(`move-${size}-${theme}: card #${MOVE_FRAME.number} did not reach ${toCol}`);
   } else if (name === "move-sheet") {
     const inProgress = await tr(page, "tasks.column.working", "In progress");
     const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });

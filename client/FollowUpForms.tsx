@@ -2,16 +2,18 @@
 // through server/apm.ts and keeps no local store of its own.
 import { useRpc } from "@getpaseo/plugin/client";
 import { TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
 import { followUpAdd, followUpSchedule } from "../shared/contracts";
+import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc";
 import type { FollowUpRow } from "../shared/panel.ts";
 import {
-  applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, editScheduleTurnsOn, expandDays, FOLLOW_UP_DAYS, isCliFlagText, normalizeLocalTime, parseSubjectNumber, serializeDays, toggleDay,
+  applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, editScheduleTurnsOn, expandDays, FOLLOW_UP_DAYS, isCliFlagText, hintsToSend, normalizeLocalTime, parseSubjectNumber, parseUntilDate, serializeDays, toggleDay,
   type FollowUpDay,
 } from "./follow-ups";
 import { useT } from "./i18n";
-import { Btn, InlineError, INPUT_FONT_COMPACT, MONO, msg, Press, Sheet, Switch, useUi } from "./kit";
+import { Btn, InlineError, INPUT_FONT_COMPACT, MONO, msg, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { useEnter } from "./motion";
 import { radius, space, type } from "./tokens";
 
@@ -286,4 +288,140 @@ export function EditScheduleSheet({ repo, row, onSaved, onClose }: {
       </Animated.View>
     </Sheet>
   );
+}
+
+type EditFields = { title: string; subject: string; question: string; hints: string; until: string };
+
+function buildEditPayload(f: EditFields, hints: string[]) {
+  const title = f.title.trim();
+  const question = f.question.trim();
+  const subject = parseSubjectNumber(f.subject);
+  const until = parseUntilDate(f.until);
+  if (!title || !question || isCliFlagText(title) || isCliFlagText(question) || !subject.ok || !until.ok || hints.some(isCliFlagText)) return null;
+  return { title, question, subject: subject.value ?? null, hints, until: until.value };
+}
+
+// The text of each input: what the user typed, or the stored value.
+function editFieldsOf(rec: { title: string; question: string; subject: number | null; hints: string[]; until: string | null }, draft: Partial<EditFields>): EditFields {
+  return {
+    title: draft.title ?? rec.title,
+    subject: draft.subject ?? (rec.subject !== null ? String(rec.subject) : ""),
+    question: draft.question ?? rec.question,
+    hints: draft.hints ?? rec.hints.join("\n"),
+    until: draft.until ?? rec.until ?? "",
+  };
+}
+
+function editErrors(f: EditFields, hints: readonly string[], t: ReturnType<typeof useT>): EditErrors {
+  return {
+    title: textFieldError(f.title, "followUp.error.titleRequired", t),
+    subject: !parseSubjectNumber(f.subject).ok ? t("followUp.error.subjectInvalid") : null,
+    question: textFieldError(f.question, "followUp.error.questionRequired", t),
+    hints: hints.some(isCliFlagText) ? t("followUp.error.flagPrefix") : null,
+    until: !parseUntilDate(f.until).ok ? t("followUp.error.untilInvalid") : null,
+  };
+}
+
+// Edit follow-up: the sheet loads the record with `apm.follow-up.get` and saves all five fields with `apm.follow-up.edit`.
+// A refusal of the command (an older kit with no `follow-up edit`) shows inline and the sheet stays open.
+export function EditFollowUpSheet({ repo, row, onSaved, onClose }: {
+  repo: string;
+  row: FollowUpRow;
+  onSaved(): void;
+  onClose(): void;
+}) {
+  const { reduceMotion } = useUi();
+  const t = useT();
+  const toast = useToast();
+  const read = useRpc(followUpGet);
+  const save = useRpc(followUpEdit);
+  const enter = useEnter(true, { appear: true, distance: 12, reduceMotion });
+  const record = useQuery({ queryKey: ["apm", "follow-up", repo, row.id], queryFn: () => read({ repo, id: row.id }), gcTime: 0, retry: false });
+  const [draft, setDraft] = useState<Partial<EditFields>>({});
+  const [submitted, setSubmitted] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const fields = record.data ? editFieldsOf(record.data, draft) : null;
+  const set = (key: keyof EditFields) => (v: string) => setDraft((d) => ({ ...d, [key]: v }));
+  const hints = record.data ? hintsToSend(record.data.hints, draft.hints) : [];
+  const errors = fields && submitted ? editErrors(fields, hints, t) : {};
+
+  const submit = async () => {
+    if (!fields) return;
+    setSubmitted(true);
+    setFailure(null);
+    const payload = buildEditPayload(fields, hints);
+    if (!payload) return;
+    setBusy(true);
+    try {
+      await save({ repo, id: row.id, ...payload });
+      toast.show(t("followUp.edit.saved", { title: payload.title }), { variant: "success" });
+      onSaved();
+    } catch (e) {
+      setFailure(msg(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet title={t("followUp.edit.title")} open onOpenChange={(o) => { if (!o && !busy) onClose(); }}
+      contentContainerStyle={{ gap: space[4] }}
+      footer={(
+        <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+          <Btn kind="quiet" disabled={busy} label={t("common.cancel")} a11y={t("common.cancel")} onPress={onClose} />
+          <Btn kind="accent" disabled={busy || !fields} state={busy ? "busy" : undefined} label={t("followUp.edit.save")} a11y={t("followUp.edit.saveA11y", { title: row.title })} onPress={() => void submit()} />
+        </View>
+      )}>
+      <Animated.View style={[enter.style, { gap: space[4] }]}>
+        {record.isError ? <InlineError text={msg(record.error)} onRetry={() => void record.refetch()} retryLabel={t("common.retry")} /> : null}
+        {record.isPending ? <Skeleton h={160} /> : null}
+        {fields ? <EditFieldsForm fields={fields} errors={errors} onChange={set} /> : null}
+        {failure ? <InlineError text={failure} /> : null}
+      </Animated.View>
+    </Sheet>
+  );
+}
+
+type EditErrors = Partial<Record<keyof EditFields, string | null>>;
+
+// The five inputs of Edit follow-up. They are uncontrolled (`defaultValue`) and mount once the record has loaded.
+function EditFieldsForm({ fields, errors, onChange }: { fields: EditFields; errors: EditErrors; onChange(key: keyof EditFields): (v: string) => void }) {
+  const { c, compact, touch } = useUi();
+  const t = useT();
+  return (
+    <>
+      <Field label={t("followUp.form.title")} error={errors.title}>
+        <TextInput defaultValue={fields.title} onChangeText={onChange("title")} accessibilityLabel={t("followUp.form.title")}
+          autoCapitalize="none" autoCorrect={false} style={inputStyle(c, compact, touch, !!errors.title)} />
+      </Field>
+      <Field label={t("followUp.form.subject")} error={errors.subject}>
+        <TextInput defaultValue={fields.subject} onChangeText={onChange("subject")} accessibilityLabel={t("followUp.form.subject")}
+          placeholder={t("followUp.form.subjectPlaceholder")} placeholderTextColor={c.foregroundMuted} keyboardType="numeric" autoCapitalize="none" autoCorrect={false}
+          style={inputStyle(c, compact, touch, !!errors.subject)} />
+      </Field>
+      <Field label={t("followUp.form.question")} error={errors.question}>
+        <TextInput multiline numberOfLines={3} defaultValue={fields.question} onChangeText={onChange("question")} accessibilityLabel={t("followUp.form.question")}
+          style={multilineStyle(c, compact, !!errors.question, 88)} />
+      </Field>
+      <Field label={t("followUp.form.hints")} error={errors.hints}>
+        <TextInput multiline numberOfLines={3} defaultValue={fields.hints} onChangeText={onChange("hints")} accessibilityLabel={t("followUp.form.hints")}
+          placeholder={t("followUp.form.hintsPlaceholder")} placeholderTextColor={c.foregroundMuted} autoCapitalize="none"
+          style={multilineStyle(c, compact, !!errors.hints, 72)} />
+      </Field>
+      <Field label={t("followUp.form.until")} error={errors.until}>
+        <TextInput defaultValue={fields.until} onChangeText={onChange("until")} accessibilityLabel={t("followUp.form.until")}
+          placeholder={t("followUp.form.untilPlaceholder")} placeholderTextColor={c.foregroundMuted} autoCapitalize="none" autoCorrect={false}
+          style={inputStyle(c, compact, touch, !!errors.until, true)} />
+      </Field>
+    </>
+  );
+}
+
+function multilineStyle(c: ReturnType<typeof useUi>["c"], compact: boolean, invalid: boolean, minHeight: number) {
+  return {
+    alignSelf: "stretch" as const, minHeight, padding: space[3], borderRadius: radius.control, borderWidth: 1,
+    borderColor: invalid ? c.statusDanger : c.border, backgroundColor: c.surface0, color: c.foreground,
+    fontSize: compact ? INPUT_FONT_COMPACT : type.body.fontSize, textAlignVertical: "top" as const,
+  };
 }
