@@ -16,7 +16,7 @@ import { planState } from "../plan.mjs";
 import { parkedWork } from "../parked.mjs";
 import { handbackHold, isHandbackCard, postQueuedEvent } from "./asks.mjs";
 import { loopCardOpen } from "./verifier-loop.mjs";
-import { backlogBudget, readUsage } from "./quota.mjs";
+import { backlogBudget, readUsage, readUsageHistory } from "./quota.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, listRuns, readRun } from "./runs.mjs";
 import { activeBindings, clearRefusal, setRefusal, turnOver, dropStale, endTurn, eventFromJob, listBindings, overBudget, planTurn, postEvent, readBinding, sourceOf, stallBinding } from "./implementers.mjs";
@@ -394,8 +394,10 @@ export async function promoteBacklog(engine, snap, filled = null, blocked) {
   const st = engineState(engine);
   const usage = readUsage(st);
   const estimateBlocked = new Set();
+  let cachedHistory = null;
+  const history = () => (cachedHistory ??= readUsageHistory(st));
   const checkBudget = (plannedRuns) => {
-    let b = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers, runs: plannedRuns, blocked: estimateBlocked });
+    let b = backlogBudget(engine.config, usage, now, { pausedProviders: gates.paused.providers, runs: plannedRuns, blocked: estimateBlocked, history });
     if (b.ok && engine.providerStatus) {
       const avail = roleProviders(engine.config, "implementer").find((t) => {
         const paused = gates.paused.providers[t] ?? gates.paused.providers[parseTarget(t).provider] ?? null;

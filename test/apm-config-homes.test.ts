@@ -1,0 +1,126 @@
+// The APM configuration page saves each key to its home: home routing, the mixed draft with partial failure, the old-layout
+// fallback, the read-only repository label, and the contract of the new RPC and the optional fields.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runSaves, saveTargets } from "../client/apm-config-actions.ts";
+import { configViewSchema, configRows, groupOf, profileEntrySchema, repoFileOf, saveTargetOf, settingsSave, splitSave, type ConfigView } from "../shared/contracts.ts";
+
+const REPO = "acme/widgets";
+const machine = { name: "top3", layout: "machine", selectedBy: `profiles.repos.${REPO}` } as const;
+const legacy = { name: "top3", layout: "legacy", selectedBy: "active" } as const;
+// quota.pausePercent: home settings, set at the top level. dispatch.permissionMode: home settings, set for this repository.
+// dispatch.provider: home profile. maintainers: home repo.
+const sources: ConfigView["sources"] = {
+  "quota.pausePercent": { layer: "settings" },
+  "dispatch.permissionMode": { layer: "settings", repo: REPO },
+  "dispatch.provider": { layer: "profile", profile: "top3" },
+  "dispatch.capacity.planner": { layer: "kit" },
+  maintainers: { layer: "repo", file: "origin/main@0123456789ab:.github/apm/config.yml" },
+};
+const config = { quota: { pausePercent: 90 }, dispatch: { permissionMode: "auto", provider: "codex", capacity: { planner: 1 } }, maintainers: ["alice"] };
+const view = (selection?: ConfigView["selection"]): Pick<ConfigView, "profile" | "selection" | "sources" | "config"> => ({ profile: "top3", ...(selection ? { selection } : {}), sources, config });
+const mixed = { "dispatch.provider": "claude", "dispatch.capacity.planner": 2, "quota.pausePercent": 80, "dispatch.permissionMode": "accept-edits" };
+
+test("a key's home decides its group and whether it is editable; a repository key is read-only", () => {
+  const rows = configRows(view(machine));
+  const row = (key: string) => [...rows.values()].flat().find((r) => r.key === key)!;
+  assert.deepEqual([row("maintainers").home, row("maintainers").editable], ["repo", false]);
+  assert.deepEqual([row("quota.pausePercent").home, row("quota.pausePercent").editable], ["settings", true]);
+  assert.deepEqual([row("dispatch.provider").home, row("dispatch.provider").editable], ["profile", true]);
+  assert.equal(groupOf("maintainers"), "From the repository");
+  assert.notEqual(groupOf("quota.pausePercent"), "From the repository");
+  assert.equal(rows.get("From the repository")!.map((r) => r.key).join(), "maintainers");
+});
+
+test("submit.language: its home is the repository file, so it is read-only in the new layout and a profile may still replace it in the old one", () => {
+  const row = (selection?: ConfigView["selection"]) => [...configRows({ config: { submit: { language: "en" } }, sources: { "submit.language": { layer: "repo" } }, ...(selection ? { selection } : {}) }).values()].flat()[0];
+  assert.equal(row(machine).editable, false);
+  assert.equal(row(legacy).editable, true);
+  assert.equal(row().editable, true);
+});
+
+test("the read-only label names the file the repository layer read, else the new file", () => {
+  assert.equal(repoFileOf(view(machine)), ".github/apm/config.yml");
+  assert.equal(repoFileOf({ sources: { maintainers: { layer: "repo", file: ".github/apm.example.yml" } } }), ".github/apm.example.yml");
+  assert.equal(repoFileOf({ sources: { "quota.pausePercent": { layer: "kit" } } }), ".github/apm/config.yml");
+});
+
+test("new layout: a mixed draft splits into the profile keys, the settings top level and the repository section (AC-1)", () => {
+  assert.deepEqual(saveTargetOf(view(machine), "dispatch.provider"), { to: "profile" });
+  assert.deepEqual(saveTargetOf(view(machine), "quota.pausePercent"), { to: "settings" });
+  assert.deepEqual(saveTargetOf(view(machine), "dispatch.permissionMode"), { to: "settings", repo: REPO });
+  assert.deepEqual(splitSave(view(machine), mixed), {
+    profile: { "dispatch.provider": "claude", "dispatch.capacity.planner": 2 },
+    settings: { "": { "quota.pausePercent": 80 }, [REPO]: { "dispatch.permissionMode": "accept-edits" } },
+  });
+  assert.equal(saveTargets(view(machine), mixed), "top3, settings.yml");
+  assert.equal(saveTargets(view(machine), { "quota.pausePercent": 80 }), "settings.yml");
+});
+
+test("old layout, or a view with no selection: every key saves to the profile, as before (AC-3)", () => {
+  for (const selection of [legacy, undefined]) {
+    assert.deepEqual(splitSave(view(selection), mixed), { profile: mixed, settings: {} }, String(selection?.layout));
+    assert.equal(saveTargets(view(selection), mixed), "top3");
+  }
+});
+
+function rpcs(fail: { profile?: string; settings?: string } = {}) {
+  const calls: unknown[][] = [];
+  const out: Parameters<typeof runSaves>[2] = {
+    profile: async (name, changes) => { calls.push(["apm.profile.save", name, changes]); if (fail.profile) throw new Error(fail.profile); },
+    settings: async (changes, settingsRepo) => { calls.push(["apm.settings.save", changes, settingsRepo]); if (fail.settings) throw new Error(fail.settings); },
+  };
+  return { calls, out };
+}
+
+test("a mixed draft runs one write for each target with its own arguments", async () => {
+  const r = rpcs();
+  const done = await runSaves(view(machine), mixed, r.out, String);
+  assert.deepEqual(r.calls, [
+    ["apm.profile.save", "top3", { "dispatch.provider": "claude", "dispatch.capacity.planner": 2 }],
+    ["apm.settings.save", { "quota.pausePercent": 80 }, undefined],
+    ["apm.settings.save", { "dispatch.permissionMode": "accept-edits" }, REPO],
+  ]);
+  assert.deepEqual(done.failed, []);
+  assert.deepEqual(done.saved.sort(), Object.keys(mixed).sort());
+  assert.deepEqual(done.targets, ["top3", "settings.yml", `settings.yml · ${REPO}`]);
+});
+
+test("one target fails: its keys stay in the draft with its error, the keys of the other targets are saved (AC-2)", async () => {
+  const r = rpcs({ settings: "settings.yml is locked" });
+  const done = await runSaves(view(machine), mixed, r.out, (e) => (e as Error).message);
+  assert.equal(r.calls.length, 3, "a failure does not stop the next write");
+  assert.deepEqual(done.saved.sort(), ["dispatch.capacity.planner", "dispatch.provider"]);
+  assert.deepEqual(done.failed, [
+    { target: "settings.yml", keys: ["quota.pausePercent"], error: "settings.yml is locked" },
+    { target: `settings.yml · ${REPO}`, keys: ["dispatch.permissionMode"], error: "settings.yml is locked" },
+  ]);
+  const profileDown = await runSaves(view(machine), mixed, rpcs({ profile: "profile is invalid" }).out, (e) => (e as Error).message);
+  assert.deepEqual(profileDown.saved.sort(), ["dispatch.permissionMode", "quota.pausePercent"]);
+  assert.deepEqual(profileDown.failed.map((f) => f.target), ["top3"]);
+});
+
+test("old layout: the draft is one profile write and no settings write (AC-3)", async () => {
+  const r = rpcs();
+  await runSaves(view(legacy), mixed, r.out, String);
+  assert.deepEqual(r.calls, [["apm.profile.save", "top3", mixed]]);
+});
+
+test("contract: apm.settings.save input and output; the new view fields are optional, an older payload parses (AC-7)", () => {
+  assert.equal(settingsSave.name, "apm.settings.save");
+  const input = settingsSave.input;
+  assert.ok(input.safeParse({ repo: REPO, changes: { "quota.pausePercent": 80 } }).success);
+  assert.ok(input.safeParse({ repo: REPO, changes: { "dispatch.permissionMode": null }, settingsRepo: REPO }).success);
+  assert.ok(!input.safeParse({ repo: REPO, changes: {}, settingsRepo: "not a slug" }).success);
+  assert.ok(!input.safeParse({ repo: REPO }).success);
+  assert.ok(settingsSave.output.safeParse({ ok: true, message: "ok" }).success);
+  const base = { repo: REPO, profile: "top3", revision: "r1", config: {}, sources: {}, warnings: [], errors: [], grants: [], file: null };
+  const entry = { name: "top3", kind: "local", active: true, file: "top3.yml" };
+  const old = configViewSchema.parse({ ...base, profiles: [entry] });
+  assert.equal(old.selection, undefined);
+  assert.deepEqual(profileEntrySchema.parse(entry), entry);
+  const next = configViewSchema.parse({ ...base, selection: machine, profiles: [{ ...entry, default: true, repos: [REPO] }] });
+  assert.deepEqual(next.selection, machine);
+  assert.deepEqual([next.profiles[0].default, next.profiles[0].repos], [true, [REPO]]);
+  assert.ok(configViewSchema.safeParse({ ...base, selection: { name: null, layout: "machine", selectedBy: null }, profiles: [] }).success);
+});
