@@ -21,6 +21,8 @@ Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
 The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
+The shared `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`, `kit.server.*` and `kit.sample.*` messages name no label either, except `kit.cards.action.ready`, which keeps `Ready` and has a `labelNames` entry.
+`kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` use 已阻塞 in zh-CN, as `tasks.blocked.title` does.
 
 In zh-CN, `tasks.column.ready`, `tasks.column.working` and `tasks.column.pendingreview` show the exact state names.
 Use `Manual` in `tasks.tags.manualA11y`.
