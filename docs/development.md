@@ -121,6 +121,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Verify | 验证 | The verifier station and the first-pass tile in Stats |
+   | Review | 评审 | The reviewer station and the findings tile in Stats |
+   | Checkout | 检出目录 | The repository copy on the host |
+
+   Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
+   The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
