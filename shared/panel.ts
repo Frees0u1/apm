@@ -7,6 +7,7 @@ import { followUpRefSchema, followUpReportSchema, type FollowUpRef } from "./fol
 import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
+import { hhmm, localParts, sameLocalDay } from "./time-zone.mjs";
 import { permissionEntrySchema, ruleListSchema } from "./permission-panel.ts";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
@@ -687,17 +688,24 @@ export function ago(iso: string | number | null | undefined, now: number, tr: Tr
   const a = age(iso, now, tr);
   return Number.isFinite(t) ? say(tr, "kit.panel.status.ago", `${age(iso, now)} ago`, { age: a }) : a;
 }
-// "17:20" today, else "Mon 17:20".
-export function clock(iso: string, now: number, tr: Translate = ENGLISH): string {
-  const d = new Date(iso);
-  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  if (new Date(now).toDateString() === d.toDateString()) return hm;
-  const day = say(tr, `kit.panel.status.weekday.${d.getDay() as 0 | 1 | 2 | 3 | 4 | 5 | 6}`, d.toLocaleDateString("en", { weekday: "short" }));
-  return say(tr, "kit.panel.status.clock.day", `${d.toLocaleDateString("en", { weekday: "short" })} ${hm}`, { day, time: hm });
+const clockIn = (iso: string, now: number, tr: Translate, timeZone?: string) => clock(iso, now, tr, timeZone);
+const untilIn = (u: RuntimeEntry["until"], now: number, tr: Translate, timeZone?: string) => untilText(u, now, tr, timeZone);
+const WEEKDAYS_EN =["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+// "17:20" today, else "Mon 17:20". The hour, the day test and the weekday come from `timeZone` (the report zone);
+// undefined means the zone of the runtime.
+export function clock(iso: string, now: number, tr: Translate = ENGLISH, timeZone?: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return iso;
+  const hm = hhmm(t, timeZone);
+  if (sameLocalDay(now, t, timeZone)) return hm;
+  const weekday = localParts(t, timeZone).weekday as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+  const en = WEEKDAYS_EN[weekday]!;
+  const day = say(tr, `kit.panel.status.weekday.${weekday}`, en);
+  return say(tr, "kit.panel.status.clock.day", `${en} ${hm}`, { day, time: hm });
 }
-export function untilText(u: RuntimeEntry["until"], now: number, tr: Translate = ENGLISH): string {
+export function untilText(u: RuntimeEntry["until"], now: number, tr: Translate = ENGLISH, timeZone?: string): string {
   if (u == null) return say(tr, "kit.panel.status.until.none", "no expiry");
-  if (typeof u === "string") return say(tr, "kit.panel.status.until.time", `until ${clock(u, now)}`, { time: clock(u, now, tr) });
+  if (typeof u === "string") return say(tr, "kit.panel.status.until.time", `until ${clock(u, now, ENGLISH, timeZone)}`, { time: clock(u, now, tr, timeZone) });
   return say(tr, "kit.panel.status.until.labelled", `until labelled ${u.labelled}`, { label: u.labelled });
 }
 
@@ -707,8 +715,10 @@ export const panelSupervisorMode = (p?: { supervisorMode?: SupervisorMode; overs
   p?.supervisorMode ?? (p?.overseerMode === "off" ? "idle" : p?.overseerMode === "on" ? "autopilot" : "copilot");
 
 // The header's state and its detail line; the first rule that matches wins.
-export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLISH): { state: EngineState; line: string } {
+export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLISH, timeZone?: string): { state: EngineState; line: string } {
   const p = s.panel;
+  const clock = (iso: string, at: number, t: Translate = ENGLISH) => clockIn(iso, at, t, timeZone);
+  const untilText = (u: RuntimeEntry["until"], at: number, t: Translate = ENGLISH) => untilIn(u, at, t, timeZone);
   const msg = (key: KitMessageKey, fallback: string, vars?: Values) => say(tr, key, fallback, vars);
   const tick = p?.health?.lastTick ? msg("kit.panel.status.header.tick", `tick ${ago(p.health.lastTick, now)}`, { ago: ago(p.health.lastTick, now, tr) }) : null;
   const mode = panelSupervisorMode(p);
@@ -810,12 +820,12 @@ export function providerWord(x: ProviderBlock, tr: Translate = ENGLISH): { text:
 }
 
 // The Capacity row's override marker (`override → 1 until 18:00`): a live override of dispatch.capacity.<role>.
-export function capacityOverride(role: string, overrides: RuntimeEntry[], now: number, tr: Translate = ENGLISH): string | null {
+export function capacityOverride(role: string, overrides: RuntimeEntry[], now: number, tr: Translate = ENGLISH, timeZone?: string): string | null {
   const e = overrides.find((x) => !x.expired && x.key === `dispatch.capacity.${role}`);
   if (!e) return null;
   const value = showValue(e.value);
   return e.until
-    ? say(tr, "kit.panel.status.overrideUntil", `override → ${value} ${untilText(e.until, now)}`, { value, until: untilText(e.until, now, tr) })
+    ? say(tr, "kit.panel.status.overrideUntil", `override → ${value} ${untilText(e.until, now, ENGLISH, timeZone)}`, { value, until: untilText(e.until, now, tr, timeZone) })
     : say(tr, "kit.panel.status.override", `override → ${value}`, { value });
 }
 
