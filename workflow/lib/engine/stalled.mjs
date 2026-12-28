@@ -36,6 +36,8 @@ import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs
 import { clearStall, readStalls } from "./stalls.mjs";
 import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
 import { isGapRule } from "./rule-gaps.mjs";
+import { FOLLOW_UP_ROLE, readOnlyProposal } from "./follow-up-missing.mjs";
+import { ignoreMissing } from "./follow-ups.mjs";
 import { readQueue } from "./store.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
 import { requestWork } from "./work.mjs";
@@ -440,6 +442,22 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
       engine.store?.addGrant?.({ role, pattern: safePattern, by, reason });
     }
     return done(`allow:${safePattern}`);
+  }
+  // A follow-up's missing items: Allow writes one local entry for each item after the read-only filter runs again.
+  if (d.kind === "follow-up-missing") {
+    if (!authorized) return reject();
+    const items = Array.isArray(d.context?.items) ? d.context.items : [];
+    if (opt === "ignore") {
+      if (d.context?.followUp) ignoreMissing(state, d.context.followUp, items.map((i) => i.key));
+      return done("ignore");
+    }
+    if (opt !== "allow") return done(opt === "edit" ? "edit" : "ignored");
+    const patterns = items.filter((i) => i.grantable).map((i) => (readOnlyProposal(i.shape)?.pattern === i.pattern ? i.pattern : null));
+    if (!patterns.length || patterns.some((p) => !p)) return done("rejected-unsafe");
+    for (const match of patterns) {
+      engine.store?.addPermissionEntry({ role: FOLLOW_UP_ROLE, match, decision: "allow", scope: "local", by, reason: `follow-up-missing decision ${d.id}` });
+    }
+    return done(`allow:${patterns.join(",")}`);
   }
   // A worker's question: a maintainer's answer is carried out by the ask step (asks.mjs); any other is reopened.
   // A verifier-loop card is the exception: only its Approve anyway option is the maintainer's (verifier-loop.mjs).

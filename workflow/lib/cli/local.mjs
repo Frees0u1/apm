@@ -55,16 +55,35 @@ async function followUpAdd(cli, { fu, state, trial, by }) {
   return emit("follow-up", () => (json ? { json: { ...f, trial: t } } : { out: `${f.id}\n${trialLine(t, f.id)}` }));
 }
 
+// `follow-up missing <id> [--allow <key>]... [--ignore <key>]...`: lists the unresolved missing-permission items, or answers some.
+function followUpMissing(cli, { fm, engine, id, by, json }) {
+  const { options, fail } = cli;
+  const allow = options("--allow");
+  const ignore = options("--ignore");
+  try {
+    if (!allow.length && !ignore.length) {
+      const items = fm.currentMissingItems(engine, id);
+      const lines = items.map((i) => `${i.key}  ${i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable"}${i.sandboxNote ? `  (${i.sandboxNote})` : ""}`);
+      return json ? { json: { followUp: id, items } } : { out: lines.join("\n") || `no unresolved missing items on ${id}` };
+    }
+    const res = fm.answerMissingItems(engine, id, { allow, ignore, by });
+    return json ? { json: { followUp: id, ...res } } : { out: `allowed ${res.allowed.length}, ignored ${res.ignored.length}, ${res.left.length} left on ${id}` };
+  } catch (e) {
+    if (e.code === "NO_FOLLOW_UP") throw e;
+    return fail(`apm-flow follow-up: ${e.message}`);
+  }
+}
+
 // `apm-flow follow-up`: the follow-up records in the engine state. Nothing here calls GitHub.
 export async function followUp(cli) {
   const { sub, flag, option, options, arg, fail, emit, kit, env } = cli;
-  const [{ stateDir, primaryRoot, repoRoot, ctx, configStore }, fu, { stateOf }] = await Promise.all([kit(), lib("engine/follow-ups"), lib("engine/state/index")]);
+  const [{ stateDir, primaryRoot, repoRoot, ctx, configStore }, fu, fm, { stateOf }] = await Promise.all([kit(), lib("engine/follow-ups"), lib("engine/follow-up-missing"), lib("engine/state/index")]);
   const dir = stateDir(primaryRoot(repoRoot()));
   const state = stateOf(dir);
   // The engine as admission sees it (config, config store, state dir), for the quota gate of a trial run.
   const trialEngine = () => {
     const { config } = ctx();
-    return { dir, state, config, store: configStore(config.root) };
+    return { dir, state, config, store: configStore(config.root), now: () => Date.now() };
   };
   // One trial run, or the reason it queued nothing. An unknown id throws NO_FOLLOW_UP.
   const trial = async (followUpId) => {
@@ -124,12 +143,14 @@ export async function followUp(cli) {
       return json ? { json: f } : { out: `seen ${f.id}  ${f.title}` };
     });
   }
+  if (sub === "missing") return run(() => followUpMissing(cli, { fu, fm, state, engine: trialEngine(), id: needId(), by, json }));
   if (sub === "list") return run(() => (json ? { json: fu.listFollowUps(state) } : { out: fu.formatFollowUpList(fu.listFollowUps(state)) }));
   if (sub === "show") {
     return run(() => {
       const f = fu.getFollowUp(state, needId());
       if (!f) fail(`apm-flow follow-up: no follow-up ${id}`);
-      return json ? { json: f } : { out: fu.formatFollowUp(f) };
+      const marked = fm.markAllowed(trialEngine(), f);
+      return json ? { json: marked } : { out: fu.formatFollowUp(marked) };
     });
   }
   if (sub === "schedule") {

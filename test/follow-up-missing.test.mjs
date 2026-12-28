@@ -1,0 +1,198 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { decide, describeDecision, openDecisions, readDecision } from "../workflow/lib/engine/decisions.mjs";
+import {
+  answerMissingItems, collectMissingItems, currentMissingItems, markAllowed, openFollowUpMissingCard, readOnlyProposal,
+} from "../workflow/lib/engine/follow-up-missing.mjs";
+import { addFollowUp, formatFollowUp, getFollowUp, ignoreMissing, listFollowUps, recordFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
+import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
+
+const NOW = Date.parse("2026-12-28T10:00:00Z");
+
+function makeEngine() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fu-missing-"));
+  let clock = NOW;
+  const store = new ConfigStore({ root: tmp, env: { APM_CONFIG_HOME: tmp }, slug: "acme/widgets", now: () => clock });
+  const state = stateOf(tmp);
+  return {
+    dir: tmp, state, store, config: { maintainers: ["alice"], dispatch: { provider: "claude" } },
+    now: () => clock, cleanup() { fs.rmSync(tmp, { recursive: true, force: true }); },
+  };
+}
+
+const item = (what, extra = {}) => ({ what, reason: "the run could not read it", provider: "claude", source: "broker", ...extra });
+const report = (missing) => ({ v: 3, run: "r1", status: "needs-attention", summary: "s", needsYou: [], items: [], metrics: [], missing, changes: [], action: null });
+
+function withFollowUp(engine, missing) {
+  const f = addFollowUp(engine.state, { title: "T", question: "Q" }, { by: "alice", now: NOW });
+  recordFollowUpReport(engine.state, f.id, report(missing), { run: "r1", now: NOW });
+  return f;
+}
+
+describe("readOnlyProposal", () => {
+  it("accepts a read-only command", () => {
+    assert.deepEqual(readOnlyProposal("head"), { shape: "head", pattern: "head *" });
+    assert.deepEqual(readOnlyProposal("wc"), { shape: "wc", pattern: "wc *" });
+  });
+
+  it("refuses a write, a network call, gh-write, Tier 0 and a shape that cannot be granted", () => {
+    for (const shape of ["tee out.txt", "cp a b", "mkdir x", "rm", "curl example.com", "fetch example.com", "gh pr merge", "gh pr", "git push", "sudo ls", "mcp srv/tool", "cat .env", "bash -c", "unrecognized command foo", "", "x && y"]) {
+      assert.equal(readOnlyProposal(shape), null, shape);
+    }
+    assert.equal(readOnlyProposal(undefined), null);
+  });
+});
+
+describe("the card", () => {
+  it("opens once per new item and never for an ignored item", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, [item("head")]);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head")], denials: [] });
+    assert.ok(id);
+    const card = readDecision(engine.state, id);
+    assert.equal(card.kind, "follow-up-missing");
+    assert.equal(card.key, `follow-up-missing:${f.id}`);
+    assert.equal(card.maintainerOnly, true);
+    assert.deepEqual(card.options.map((o) => o.id), ["allow", "edit", "ignore"]);
+    assert.match(card.options[1].effect, new RegExp(`apm-flow follow-up edit ${f.id}`));
+    assert.equal(card.context.items[0].pattern, "head *");
+    assert.equal(card.context.items[0].count7d, 0);
+    // The same items again: no new card.
+    assert.equal(openFollowUpMissingCard(engine, f.id, { run: "r2", missing: [item("head")], denials: [] }), null);
+    // A new item opens the card again, and the open card keeps the old item.
+    const again = openFollowUpMissingCard(engine, f.id, { run: "r3", missing: [item("head"), item("wc")], denials: [] });
+    assert.ok(again);
+    assert.deepEqual(readDecision(engine.state, again).context.items.map((i) => i.key), ["head *", "wc *"]);
+    assert.equal(openDecisions(engine.state).filter((d) => d.kind === "follow-up-missing").length, 1);
+    // An ignored item opens nothing.
+    ignoreMissing(engine.state, f.id, ["cat *"]);
+    assert.equal(openFollowUpMissingCard(engine, f.id, { run: "r4", missing: [item("cat")], denials: [] }), null);
+  });
+
+  it("takes the denials of the run, keeps an item with no safe shape as not grantable and offers no allow with nothing grantable", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("the board of the team")], denials: [{ shape: "rm", rule: "x" }, { shape: "wc", rule: "needs:wc" }] });
+    const card = readDecision(engine.state, id);
+    assert.equal(card.context.items.length, 3);
+    assert.equal(card.context.items.find((i) => i.key === "wc *").source, "broker");
+    assert.equal(card.context.items.find((i) => i.key === "the board of the team").grantable, false);
+    assert.deepEqual(card.options.map((o) => o.id), ["allow", "edit", "ignore"]);
+    const none = withFollowUp(engine, []);
+    const id2 = openFollowUpMissingCard(engine, none.id, { run: "r1", missing: [item("the board of the team")], denials: [] });
+    assert.deepEqual(readDecision(engine.state, id2).options.map((o) => o.id), ["edit", "ignore"]);
+  });
+
+  it("counts the matching requests of the last 7 days", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    engine.state.events.append({ kind: "permission", run: "r9", role: "follow-up", provider: "claude", request: "q1", decision: "deny", rule: "needs:head", subject: "head x" }, NOW - 3600_000);
+    const f = withFollowUp(engine, [item("head")]);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head")], denials: [] });
+    assert.equal(readDecision(engine.state, id).context.items[0].count7d, 1);
+    assert.match(describeDecision(readDecision(engine.state, id)), /allows `head \*`, 1 in 7d/);
+  });
+});
+
+describe("answers", () => {
+  it("an allow answer writes the entries after the filter runs again; an agent cannot answer", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, [item("head")]);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head")], denials: [] });
+    assert.throws(() => decide(engine.state, id, "allow", { by: "supervisor", fromAgent: true }), { code: "MAINTAINER_ONLY" });
+    decide(engine.state, id, "allow", { by: "alice", maintainers: ["alice"] });
+    applyDecision(engine, readDecision(engine.state, id), { authorized: true, now: NOW });
+    assert.equal(readDecision(engine.state, id).answer.applied.what, "allow:head *");
+    assert.ok(engine.store.localPermissions().some((e) => e.role === "follow-up" && (e.pattern ?? e.match) === "head *"));
+    assert.deepEqual(currentMissingItems(engine, f.id), []);
+  });
+
+  it("refuses a card whose item the filter no longer accepts, and an unauthorized answer", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head")], denials: [] });
+    const card = readDecision(engine.state, id);
+    // A tampered context: a write command with a grantable-looking pattern.
+    engine.state.decisions.put({ ...card, context: { ...card.context, items: [{ ...card.context.items[0], shape: "tee", pattern: "tee *", grantable: true }] } });
+    decide(engine.state, id, "allow", { by: "alice", maintainers: ["alice"] });
+    applyDecision(engine, readDecision(engine.state, id), { authorized: true, now: NOW });
+    assert.equal(readDecision(engine.state, id).answer.applied.what, "rejected-unsafe");
+    assert.equal(engine.store.localPermissions().length, 0);
+    const id2 = openFollowUpMissingCard(engine, f.id, { run: "r2", missing: [item("wc")], denials: [] });
+    decide(engine.state, id2, "allow", { by: "bob" });
+    applyDecision(engine, readDecision(engine.state, id2), { authorized: false, now: NOW });
+    assert.equal(readDecision(engine.state, id2).status, "open");
+  });
+
+  it("ignore stores the keys, edit writes nothing", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head")], denials: [] });
+    decide(engine.state, id, "ignore", { by: "alice" });
+    applyDecision(engine, readDecision(engine.state, id), { authorized: true, now: NOW });
+    assert.deepEqual(getFollowUp(engine.state, f.id).ignoredMissing, ["head *"]);
+    const id2 = openFollowUpMissingCard(engine, f.id, { run: "r2", missing: [item("wc")], denials: [] });
+    decide(engine.state, id2, "edit", { by: "alice" });
+    applyDecision(engine, readDecision(engine.state, id2), { authorized: true, now: NOW });
+    assert.equal(readDecision(engine.state, id2).answer.applied.what, "edit");
+    assert.equal(engine.store.localPermissions().length, 0);
+  });
+});
+
+describe("follow-up missing (CLI core)", () => {
+  it("--allow adds an entry and show marks the item; --ignore stores the key; a record without the field reads empty", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, [item("head"), item("wc")]);
+    assert.deepEqual(listFollowUps(engine.state)[0].ignoredMissing, []);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [item("head"), item("wc")], denials: [] });
+    assert.throws(() => answerMissingItems(engine, f.id, { allow: ["nope"], by: "alice" }), /no missing item/);
+    const res = answerMissingItems(engine, f.id, { allow: ["head *"], by: "alice" });
+    assert.deepEqual(res.allowed, ["head *"]);
+    assert.equal(res.left.length, 1);
+    const shown = formatFollowUp(markAllowed(engine, getFollowUp(engine.state, f.id)));
+    assert.match(shown, /missing: head \(.*\(allowed\)/);
+    assert.doesNotMatch(shown, /missing: wc \(.*\(allowed\)/);
+    assert.equal(readDecision(engine.state, id).status, "open");
+    answerMissingItems(engine, f.id, { ignore: ["wc *"], by: "alice" });
+    assert.deepEqual(getFollowUp(engine.state, f.id).ignoredMissing, ["wc *"]);
+    assert.equal(readDecision(engine.state, id).status, "dismissed");
+  });
+
+  it("refuses --allow of an item that is not grantable", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, [item("the board of the team")]);
+    assert.throws(() => answerMissingItems(engine, f.id, { allow: ["the board of the team"], by: "alice" }), /not grantable/);
+  });
+});
+
+describe("sandbox note", () => {
+  it("shows only when an entry covers the item and the same provider reports it again from its sandbox", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    engine.store.addPermissionEntry({ role: "follow-up", match: "head *", decision: "allow", scope: "local", by: "alice" });
+    const collect = (extra) => collectMissingItems(engine, getFollowUp(engine.state, f.id), { missing: [item("head", extra)], denials: [] });
+    const [shown] = collect({ source: "sandbox" });
+    assert.match(shown.sandboxNote, /the sandbox of claude refuses this command; an entry cannot change that/);
+    assert.equal(shown.grantable, false);
+    // Another source, another provider: the covered item is dropped.
+    assert.deepEqual(collect({ source: "broker" }), []);
+    assert.deepEqual(collect({ source: "sandbox", provider: "codex" }), []);
+    // No entry covers it: an ordinary proposal without a note.
+    const [plain] = collectMissingItems(engine, getFollowUp(engine.state, f.id), { missing: [item("wc", { source: "sandbox" })], denials: [] });
+    assert.equal(plain.sandboxNote, undefined);
+    assert.equal(plain.grantable, true);
+  });
+});

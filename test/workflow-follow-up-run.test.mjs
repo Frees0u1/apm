@@ -206,6 +206,28 @@ test("answer: a v3 report is stored with `missing`, the run record holds it next
   assert.match(formatFollowUp(rec), /missing: git fetch \(broker, codex\): no permission rule/);
 });
 
+test("answer: a new missing item opens one follow-up-missing card; the same items again open none (#2315 AC-1)", async (t) => {
+  const s = setup(t);
+  const f = add(s);
+  const cards = () => filesState(s.dir).decisions.all().filter((d) => d.kind === "follow-up-missing");
+  const report = async (missing) => {
+    await queueFollowUpReport(s.engine.state, f.id);
+    await tick(s.engine);
+    const r = liveRuns(s).at(-1);
+    s.mem.finish(r.run, `\`\`\`apm-follow-up\n${JSON.stringify({ ...v2Body(r.run), v: 3, missing })}\n\`\`\``);
+    for (let k = 0; k < 4; k++) { s.advance(31_000); await tick(s.engine); }
+  };
+  const head = { what: "head", reason: "no permission rule", provider: "codex", source: "broker" };
+  await report([head]);
+  assert.equal(cards().length, 1);
+  assert.equal(cards()[0].context.items[0].pattern, "head *");
+  await report([head]);
+  assert.equal(cards().length, 1, "the same item opens no new card");
+  await report([head, { ...head, what: "wc" }]);
+  assert.equal(cards().filter((d) => d.status === "open").length, 1);
+  assert.deepEqual(cards().filter((d) => d.status === "open")[0].context.items.map((i) => i.key), ["head *", "wc *"]);
+});
+
 test("answer: a v1 or v2 report leaves `run.missing` empty and the entry has no `missing`", async (t) => {
   const s = setup(t);
   const f = add(s);

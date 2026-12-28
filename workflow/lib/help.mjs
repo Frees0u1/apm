@@ -72,6 +72,7 @@ Setup
       [--hint <text>... | --clear-hints] [--add-hint <text>]... [--until <YYYY-MM-DD> | --no-until] [--by <who>] [--json]
       Replace hints with --hint or clear them with --clear-hints. Use --add-hint to append.
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
+  follow-up missing <id> [--allow <key>]... [--ignore <key>]... [--json]   list the items a run could not use, or allow or ignore some
   follow-up seen <id> [--at <report time>] [--by <who>]   mark the report as read (up to --at; default now)
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
   follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report

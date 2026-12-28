@@ -380,3 +380,18 @@ For older answers, the engine reads the matching `permission` event by run and r
 An answered card counts from its answer, also before the engine applies the answer. The answer time is `answer.applied.at`, or `answer.at` when the engine did not apply the answer yet. After an answer other than Ignore, only events later than the answer time count. Each source has its own window.
 
 Tier 0 invariant denials (`tier === 0` or `rule.startsWith("invariant:")`) and non-grantable shapes (`unrecognized command (...)`, `shell redirect`, compound `&&`, `Read`, `Edit`, `Fetch`, `sub_agent`, `question`, `other`, `mcp`, `sh`, `bash`, `zsh`, `sh -c`, `bash -c`, `zsh -c`, `node`, `node -e`, `python`, `python -c`, `python3`, `python3 -c`, `ruby`, `perl`, `sudo`, `su`) never raise a grantable `Allow` card. Permission events record `tier` alongside `rule` and `subject`.
+
+## Follow-up proposals
+
+A `follow-up-missing` card ([engine.md](engine.md), "Missing-permission card") proposes `allow` entries for the role `follow-up`. The text of a `missing` item comes from an agent, so it is never a pattern by itself. `readOnlyProposal` (`engine/follow-up-missing.mjs`) gives a pattern only when all of these are true:
+
+1. `proposalShape` and `grantPatternForShape` give a pattern for the item.
+2. The shape is not an MCP tool or a fetch.
+3. `invariant` (Tier 0) is false for the shape.
+4. Each capability that `classify` returns for the shape is `read` or `gh-read`.
+
+A write, a network call, a fetch, `gh-write`, `state`, a Tier 0 unit, and a shape that the broker cannot classify give no proposal. The item stays on the card as "not grantable". A shape such as `gh pr` is cut to its first words, so it does not classify and gives no proposal.
+
+The filter runs when the card opens. It runs again when an answer is applied (the card or `apm-flow follow-up missing --allow`). If one pattern fails the second run, the engine writes no entry and records `rejected-unsafe`. The entry is local, with `by` set to the answerer and the reason `follow-up-missing decision <id>`. To undo it, run `apm-flow permissions entry remove <id>`.
+
+**Sandbox note.** An entry changes the rule of APM only. It does not change the sandbox of a provider. When an active entry covers an item, and the same provider reports the item again with `source: "sandbox"`, the card says that the sandbox of that provider refuses the command and that an entry cannot change that.
