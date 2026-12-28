@@ -127,6 +127,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Supervisor | 监督者 | The agent that watches the repository |
    | Swap | 换用模型 | The supervisor changes the model of a worker |
    | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
+   | Verify | 验证 | The verifier station and the first-pass tile in Stats |
+   | Review | 评审 | The reviewer station and the findings tile in Stats |
+   | Checkout | 检出目录 | The repository copy on the host |
+
+   Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
+   The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
@@ -142,6 +148,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Add a plain word that looks like a label, such as the manual schedule `followUp.schedule.manual`, to the ordinary-word test in the same file.
 5. **Covered prefixes.** The audit covers `followUp.*` and `supervisor.*` in `client/i18n/zh-CN/for-you.ts`.
    No key of these prefixes names a GitHub label, so none has a `labelNames` entry.
+
+Reviewed batches:
+
+- **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
+  - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
+  - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
 
 #### Catalogs and lookup
 

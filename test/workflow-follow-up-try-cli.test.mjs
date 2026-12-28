@@ -1,0 +1,68 @@
+// `apm-flow follow-up try` and `add --try`, run as the real CLI on a scratch repository and its own state folder. The
+// quota readings are the ones of test/workflow-follow-up-schedule.test.mjs: 45% is normal, 96% is over the 90% pause line,
+// and a window whose reset time has passed no longer counts. No network: the gh stub of the scratch answers `[]`.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readQueue } from "../workflow/lib/engine/store.mjs";
+import { filesState } from "../workflow/lib/engine/state/index.mjs";
+import { scratch } from "./engine-cli-helper.mjs";
+
+const HOUR = 3600_000;
+const usage = (usedPct, resetsAt) => ({ v: 1, at: new Date().toISOString(), providers: { claude: { status: "available", fetchedAt: new Date().toISOString(), windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: new Date(resetsAt).toISOString() }], error: null } } });
+const jobs = (dir) => readQueue(filesState(dir)).filter((e) => e.job?.role === "follow-up");
+// The example file turns the quota guard off, so each test turns it on in its local profile.
+const guarded = (s) => { s.store.writeProfileText("default", "quota:\n  enabled: true\n  pausePercent: 90\n", { by: "test", replace: true }); return s; };
+const addArgs = ["follow-up", "add", "--title", "Does it land?", "--question", "Did the PR merge?", "--json"];
+
+test("cli: add --try with quota available adds the record and queues one job; try again queues nothing (#2314 AC-1, AC-2)", (t) => {
+  const { dir, run } = guarded(scratch(t));
+  filesState(dir).doc("usage").set(usage(45, Date.now() + 3 * HOUR));
+  const r = run(...addArgs, "--try");
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.deepEqual([out.id, out.trial], ["fu-1", { queued: true }]);
+  assert.equal(JSON.parse(run("follow-up", "show", "fu-1", "--json").stdout).title, "Does it land?");
+  assert.equal(jobs(dir).length, 1);
+  const again = JSON.parse(run("follow-up", "try", "fu-1", "--json").stdout);
+  assert.deepEqual([again.queued, again.followUp], [false, "fu-1"]);
+  assert.match(again.why, /already queued/);
+  assert.equal(jobs(dir).length, 1, "no second job");
+});
+
+test("cli: add without --try adds the record and queues no job, with no trial in the output (#2314 AC-2)", (t) => {
+  const { dir, run } = guarded(scratch(t));
+  const r = run(...addArgs);
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal("trial" in JSON.parse(r.stdout), false);
+  assert.equal(jobs(dir).length, 0);
+});
+
+test("cli: under a quota pause add --try keeps the record, exits 0 and queues nothing; after the reset try queues (#2314 AC-1, AC-2)", (t) => {
+  const { dir, run } = guarded(scratch(t));
+  filesState(dir).doc("usage").set(usage(96, Date.now() + 3 * HOUR));
+  const r = run(...addArgs, "--try");
+  assert.equal(r.status, 0, r.stderr);
+  const out = JSON.parse(r.stdout);
+  assert.equal(out.id, "fu-1");
+  assert.equal(out.trial.queued, false);
+  assert.match(out.trial.why, /no quota: claude 5h 96% >= 90%/);
+  assert.equal(JSON.parse(run("follow-up", "show", "fu-1", "--json").stdout).id, "fu-1", "the record stays");
+  assert.equal(jobs(dir).length, 0);
+  const text = run("follow-up", "try", "fu-1");
+  assert.equal(text.status, 0, text.stderr);
+  assert.match(text.stdout, /^queued nothing: no quota/);
+  // The reset time has passed: nothing else is changed by hand.
+  filesState(dir).doc("usage").set(usage(96, Date.now() - 60_000));
+  const after = run("follow-up", "try", "fu-1", "--json");
+  assert.equal(after.status, 0, after.stderr);
+  assert.equal(JSON.parse(after.stdout).queued, true);
+  assert.equal(jobs(dir).length, 1);
+});
+
+test("cli: try on an unknown id exits 1 and queues nothing (#2314 AC-1)", (t) => {
+  const { dir, run } = guarded(scratch(t));
+  const r = run("follow-up", "try", "fu-9");
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /no follow-up fu-9/);
+  assert.equal(jobs(dir).length, 0);
+});
