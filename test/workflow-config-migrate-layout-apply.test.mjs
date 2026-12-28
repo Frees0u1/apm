@@ -255,7 +255,7 @@ test("AC-6: the rename changes only the working tree of the current checkout, af
   const xBefore = fs.readFileSync(xFile, "utf8");
   const order = [];
   const r = apply(w, y, { stage: (s, d) => order.push(s === "switch" ? `switch ${d.repo}` : s) });
-  assert.deepEqual(order.filter((s) => s !== "preflight" && s !== "backup" && s !== "write" && s !== "reload"), ["switch acme/x", "switch acme/y", "preferences", "rename"]);
+  assert.deepEqual(order.filter((s) => !["preflight", "backup", "write", "settings", "reload"].includes(s)), ["switch acme/x", "switch acme/y", "preferences", "rename"]);
   assert.deepEqual(r.renamed.removed.sort(), ["identity", "notify"].sort());
   const yFile = path.join(y.root, ".github", "apm", "config.yml");
   assert.ok(!fs.existsSync(path.join(y.root, ".github", "apm.example.yml")));
@@ -292,4 +292,101 @@ test("AC-7: the v1 import and the layout step run in one --apply", () => {
   assert.equal(YAML.parse(fs.readFileSync(settingsPath(w.env), "utf8")).profiles.default, "default");
   assert.deepEqual(load(store).errors, []);
   assert.equal(load(store).config.dispatch.provider, "claude");
+});
+
+// --- review findings
+
+test("review 1: GitHub is read before the settings lock, and a GitHub failure is a note, not an error", () => {
+  const { w, y } = twoRepos();
+  const lock = path.join(w.env.APM_CONFIG_HOME, "settings.yml.lock");
+  let locked = null;
+  const r = apply(w, y, { gh: { openPrs: () => ((locked = fs.existsSync(lock)), []) } });
+  assert.equal(r.status, "applied");
+  assert.equal(locked, false, "no GitHub call under the lock");
+  const off = twoRepos();
+  const failed = apply(off.w, off.y, { gh: { openPrs: () => { throw new Error("gh: no network"); } } });
+  assert.equal(failed.status, "applied");
+  assert.match(failed.plan.checkout.notes.join("\n"), /GitHub did not answer \(gh: no network\)/);
+});
+
+test("review 2: a profile that changed after the plan is not switched, and a retry takes the change", () => {
+  const { w, x, y } = twoRepos();
+  const change = (stage) => {
+    if (stage === "reload") {
+      const file = path.join(x.profilesDir, "top3.yml");
+      fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('decision: allow\n', 'decision: allow\n      - match: "npm run lint"\n        decision: allow\n'));
+    }
+  };
+  assert.throws(() => apply(w, y, { stage: change }), /acme\/x: its profiles or its active file changed while the step ran/);
+  assert.equal(x.layout(), "legacy");
+  assert.equal(y.layout(), "legacy", "no repository switched");
+  assert.deepEqual(load(x).errors, []);
+  assert.equal(apply(w, y).status, "applied");
+  assert.equal(load(x).config.permissions.rules.implementer.length, 2, "the retry has the change");
+});
+
+test("review 3: the machine profiles are written before settings.yml, so a stop between them keeps every selection", () => {
+  const w = world();
+  w.legacy("acme/x", { profiles: { fresh: PROF }, active: "fresh" });
+  const y = w.migrated("acme/y");
+  w.settings("profiles:\n  default: top3\n");
+  w.profile("top3", PROF);
+  assert.throws(() => apply(w, y, { answers: { default: "fresh" }, stage: stopAt("settings") }), /injected failure at settings/);
+  assert.ok(fs.existsSync(path.join(machineProfilesDir(w.env), "fresh.yml")), "the profile is written");
+  assert.match(fs.readFileSync(settingsPath(w.env), "utf8"), /default: top3/, "settings.yml is not changed");
+  assert.deepEqual(load(y).errors, [], "the migrated repository still loads");
+  assert.equal(apply(w, y, { answers: { default: "fresh" } }).status, "applied");
+  assert.equal(YAML.parse(fs.readFileSync(settingsPath(w.env), "utf8")).profiles.default, "fresh");
+});
+
+test("review 4: a machine profile that does not parse is a plan error, so nothing is written", () => {
+  const w = world();
+  const x = w.legacy("acme/x", { profiles: { top3: PROF }, active: "top3" });
+  w.profile("broken", "dispatch: [unclosed\n");
+  const before = snap(w);
+  const r = apply(w, x);
+  assert.equal(r.status, "refused");
+  assert.match(r.plan.errors.join("\n"), /profiles[\\/]broken\.yml: not a valid YAML mapping/);
+  assert.deepEqual(snap(w), before);
+});
+
+test("review 5: a second checkout with a v1 file imports it on a machine that was converted; a converted repository does not import again", () => {
+  const EXAMPLE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
+  const w = world();
+  const a = w.legacy("acme/a", { profiles: { top3: PROF }, active: "top3" });
+  assert.equal(apply(w, a).status, "applied");
+  const root = tmp("apm-la-v1b-");
+  fs.mkdirSync(path.join(root, ".github"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), EXAMPLE);
+  fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  provider: claude\n");
+  const b = new ConfigStore({ root, slug: "acme/b", env: w.env, now: () => NOW });
+  w.stores.push(b);
+  writeRegistry({ repos: w.stores.map((s) => ({ slug: s.slug, path: s.root })) }, { env: w.env });
+  assert.ok(b.selection().name, "profiles.default selects a profile for it");
+  clearResolvedConfig();
+  const dry = migrate(b, { ghFor: () => null, stateDir: tmp("apm-la-st-") });
+  assert.match(dry.out, /would write local profile default/);
+  assert.match(migrate(b, { apply: true, ghFor: () => null, stateDir: tmp("apm-la-st-"), by: "alice" }).out, /wrote local profile default/);
+  // After the import and the conversion, the v1 file that stays does not import again.
+  clearResolvedConfig();
+  assert.doesNotMatch(migrate(b, { apply: true, ghFor: () => null, stateDir: tmp("apm-la-st-"), by: "alice" }).out, /profile default/);
+});
+
+test("review 6: a plan that throws is in the --json output too", () => {
+  const w = world();
+  const y = w.legacy("acme/y", { profiles: { top3: PROF }, active: "top3" });
+  y.repositories = () => {
+    throw new Error("registry is unreadable");
+  };
+  const r = migrate(y, { ghFor: () => null, json: true, stateDir: tmp("apm-la-st-") });
+  assert.equal(r.json.layout, null);
+  assert.equal(r.json.layoutError, "registry is unreadable");
+  assert.match(migrate(y, { ghFor: () => null, stateDir: tmp("apm-la-st-") }).out, /layout: registry is unreadable/);
+});
+
+test("review 7: a repeated --default or a second --pick for one key is refused", () => {
+  assert.throws(() => parseLayoutAnswers({ default: ["a", "b"] }), (e) => e.usage === true && /--default/.test(e.message));
+  assert.throws(() => parseLayoutAnswers({ pick: ["identity=kit", "identity=acme/x:top3"] }), (e) => e.usage === true && /--pick identity/.test(e.message));
+  assert.equal(parseLayoutAnswers({ default: ["a"] }).default, "a");
+  assert.deepEqual(parseLayoutAnswers({ pick: ["a=kit", "b=kit"] }).pick, { a: "kit", b: "kit" });
 });

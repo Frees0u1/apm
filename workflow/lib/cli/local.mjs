@@ -219,7 +219,7 @@ export async function migrate(cli) {
   const name = option("--name", "default");
   const by = byLogin(root);
   return emit(cmd, () => {
-    const answers = v2.parseLayoutAnswers({ pick: options("--pick"), perRepo: options("--per-repo"), rename: options("--rename"), default: option("--default", undefined) });
+    const answers = v2.parseLayoutAnswers({ pick: options("--pick"), perRepo: options("--per-repo"), rename: options("--rename"), default: options("--default") });
     return v2.migrate(store, { apply, force, json, name, by, explicit: force || name !== "default", primary, stateDir: stateDir(primary || root), all: flag("--all"), answers });
   });
 }

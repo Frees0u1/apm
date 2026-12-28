@@ -2,6 +2,7 @@
 // rules, runtime, permissions ls/grant/revoke, migrate. Each takes the store and parsed options and returns
 // { out, json?, exit? }; bin/apm-flow.mjs parses the arguments and prints.
 import fs from "node:fs";
+import path from "node:path";
 import YAML from "yaml";
 import { applyRenamedKeys, keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { firstLine, utcDay } from "../../../shared/helpers.mjs";
@@ -15,7 +16,7 @@ import { applyLanguage, formatLanguage, languageIsEmpty, planLanguage } from "./
 import { formatLayout, planLayout } from "./migrate-layout.mjs";
 import { applyLayout, formatApplied, formatRefused, hasLayoutWork, layoutWork } from "./migrate-layout-apply.mjs";
 import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
-import { badge, checkAll, explainHome, getIn, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
+import { badge, checkAll, explainHome, getIn, legacyPersonalFile, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
 import { parseSettings, selectMachineProfile, selectProfile } from "./settings.mjs";
@@ -750,6 +751,8 @@ export function grantRevoke(store, id, { by } = {}) {
 
 // --- migrate
 const NO_LAYOUT_WORK = "layout: nothing to do";
+// The v1 import keeps a copy of .github/apm.yml in backup/ of the repository folder (migrate.mjs).
+const v1Imported = (store) => fs.existsSync(path.join(store.dir, "backup")) && fs.readdirSync(path.join(store.dir, "backup")).some((f) => f.startsWith("apm.yml."));
 // The permission step: grants of permissions.yml to allow entries. Both modes warn about the older versions.
 export const GRANT_MIGRATION_WARNING = "warning: apm-flow before 0.7.4 reads only `grants` and ignores `entries`, so it loses the moved allows. Update every machine that reads this permissions.yml first.";
 function planPermissions(store) {
@@ -770,12 +773,18 @@ function formatPermissions(p, { applied = false } = {}) {
 }
 // The answers of the step `layout` from the flags: --pick <key>=<source|kit>, --per-repo <key>, --rename <owner/repo>:<name>=<new>,
 // --default <name>. Only the syntax is checked here; planLayout checks each answer against the plan.
-export function parseLayoutAnswers({ pick = [], perRepo = [], rename = [], default: def } = {}) {
+// A flag that gives one value more than once, or the same key twice, is refused: the later value would win without a message.
+export function parseLayoutAnswers({ pick = [], perRepo = [], rename = [], default: given } = {}) {
+  const defaults = [].concat(given ?? []);
+  if (defaults.length > 1) throw usage("--default: use it only once");
+  const [def] = defaults;
   const answers = { pick: {}, perRepo: [...perRepo], rename: [] };
   for (const p of pick) {
     const at = String(p).indexOf("=");
     if (at < 1 || at === String(p).length - 1) throw usage(`--pick ${p}: use --pick <key>=<source|kit>`);
-    answers.pick[p.slice(0, at)] = p.slice(at + 1);
+    const key = p.slice(0, at);
+    if (key in answers.pick) throw usage(`--pick ${key}: give one source for each key`);
+    answers.pick[key] = p.slice(at + 1);
   }
   for (const r of rename) {
     const m = /^([^/\s:]+\/[^/\s:]+):([^=\s]+)=(\S+)$/.exec(String(r));
@@ -795,8 +804,10 @@ const storeOf = (r) => new ConfigStore({ root: r.path, slug: r.slug });
 export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir, all = false, explicit = false, ghFor = githubFor, repos = null, storeFor = storeOf, answers = {}, stage, layout: withLayout = true } = {}) {
   // The v1 import runs when no profile is active, or when asked for with --name or --force: with a profile active it
   // would change the active run policy.
-  // A repository of the new layout that selects a profile (settings.yml) has no active file, and it has been converted: no v1 import.
-  const wantV1 = (!store.active() && !store.selection().name) || explicit;
+  // A repository of the new layout that selects a profile (settings.yml, also by profiles.default) has no active file. It
+  // imports a v1 file only when it has one that no earlier import backed up: a second checkout of a machine that was converted
+  // already has a selection, and its v1 values still need the import.
+  const wantV1 = (!store.active() && (!store.selection().name || (Boolean(legacyPersonalFile(store.root, primary)) && !v1Imported(store)))) || explicit;
   const layoutGh = () => ghFor(primary || store.root);
   const targets = all ? (repos ?? readRegistry().repos.filter((r) => githubFor(r.path))).map((r) => ({ store: storeFor(r), root: r.path })) : [{ store, root: primary || store.root }]; // the primary checkout: a linked worktree's git dir is writable by its agent
   const ready = targets.map((t) => {
@@ -822,6 +833,7 @@ export function migrate(store, { apply = false, force = false, name = "default",
     }
     // The layout step: a plan from the files as they are now. It writes nothing.
     let layout = null;
+    let layoutError = null;
     let layoutText = "";
     try {
       if (withLayout) {
@@ -829,10 +841,11 @@ export function migrate(store, { apply = false, force = false, name = "default",
         layoutText = hasLayoutWork(layoutWork(store, layout)) ? formatLayout(layout) : NO_LAYOUT_WORK;
       }
     } catch (e) {
-      layoutText = `layout: ${firstLine(e)}`;
+      layoutError = firstLine(e);
+      layoutText = `layout: ${layoutError}`;
     }
     const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l)), ...permissions.map((p) => formatPermissions(p)), layoutText].filter(Boolean).join("\n");
-    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language, permissions, layout, ...(permissions.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}) } } : { out };
+    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language, permissions, layout, ...(layoutError ? { layoutError } : {}), ...(permissions.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}) } } : { out };
   }
   // The state rename first: the v1 import checks the config, which is invalid until the rename ran, and one failure
   // never stops the other.

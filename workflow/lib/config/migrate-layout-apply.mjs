@@ -2,14 +2,15 @@
 // (migrate-layout.mjs) stays read-only; this module does the writes, in this order, under settings.yml.lock:
 //   1. plan again under the lock, then check that each repository loads a valid config from the planned new files;
 //   2. copy each file that the step replaces into backup/<time>/ next to it;
-//   3. write settings.yml, the machine profiles and the `rules` maps (atomic, each under its lock);
+//   3. write the machine profiles, then settings.yml, then the `rules` maps (atomic, each under its lock);
 //   4. load each repository again from the written files;
-//   5. switch each repository: move its `active` file, then its old `profiles/` folder, into the backup;
+//   5. switch each repository (refused when its profiles changed since the plan): move its `active` file, then its old `profiles/` folder, into the backup;
 //   6. move preferences.json into the backup, after the last repository;
 //   9. rename the repository file of the current checkout (working tree only, no commit).
 // Until the move of its `active` file a repository reads its old files, so a failure at any point leaves every
 // repository with a complete config, and a second run continues. `stage(name, detail)` is called before each phase; a
 // throw from it stops the run there (the tests use it).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
@@ -17,7 +18,7 @@ import { applyRenamedKeys, misplacedByHome, splitKey } from "../../../shared/con
 import { LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
-import { planLayout } from "./migrate-layout.mjs";
+import { listStale, planLayout } from "./migrate-layout.mjs";
 import { configHome, machineProfilesDir, preferencesPath, settingsPath } from "./paths.mjs";
 import { clearResolvedConfig, resolveConfig } from "./resolve.mjs";
 import { replaceSettings, withSettingsLock } from "./settings.mjs";
@@ -88,12 +89,25 @@ function renameCheckout(store, checkout) {
 // Applies the step. Returns { status: "nothing" | "refused" | "applied", plan, ... }. A failure throws, after the
 // phases before it are complete (see the header).
 export function applyLayout(store, { answers = {}, gh, now = () => Date.now(), by, stage = () => {} } = {}) {
-  return withSettingsLock(store.env, () => applyLocked(store, { answers, gh, now, by, stage }));
+  // GitHub is slow and a lock is reclaimed after 10 s, so the list of stale branches is read before the lock. The locked part is local file work.
+  const stale = listStale(gh);
+  return withSettingsLock(store.env, () => applyLocked(store, { answers, stale, now, by, stage }));
 }
 
-function applyLocked(store, { answers, gh, now, by, stage }) {
+// A repository of the old layout is changed by its own writers (profile set, use, the board) under its repository lock, not
+// under settings.yml.lock. The fingerprint of `active` and of each local profile tells the switch that one of them changed
+// after the plan read it.
+function fingerprint(store) {
+  const hash = crypto.createHash("sha256");
+  const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file) : "");
+  hash.update(read(store.activeFile));
+  for (const name of store.localProfiles()) hash.update(`\0${name}\0`).update(read(store.profileFile(name)));
+  return hash.digest("hex");
+}
+
+function applyLocked(store, { answers, stale, now, by, stage }) {
   clearResolvedConfig();
-  const plan = planLayout(store, { answers, gh });
+  const plan = planLayout(store, { answers, stale });
   const work = layoutWork(store, plan);
   if (!hasLayoutWork(work)) return { status: "nothing", plan };
   if (!plan.ready) return { status: "refused", plan };
@@ -104,6 +118,7 @@ function applyLocked(store, { answers, gh, now, by, stage }) {
   const legacy = stores.filter((s) => work.legacy.includes(s.slug));
   const planned = { settings: plan.settings.target, profiles: Object.fromEntries(plan.profiles.map((p) => [p.name, p.part])) };
   const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
+  const seen = new Map(legacy.map((s) => [s.slug, fingerprint(s)]));
 
   // 1. Preflight. An error that the repository already has in its current layout is not this step's: only a new one counts.
   stage("preflight");
@@ -138,9 +153,10 @@ function applyLocked(store, { answers, gh, now, by, stage }) {
   }
 
   // 3. Writes. The lock order is fixed: settings (held), then the profiles folder, then a repository folder.
+  // The profiles come first: no file names them until settings.yml selects them, so a stop between two writes leaves a
+  // repository of the new layout with the selection it had.
   stage("write");
   const written = [];
-  if (replaceSettings(plan.settings.target, { env, locked: true }).written) written.push("settings.yml");
   withLock(machineProfilesDir(env), () => {
     for (const t of plan.profiles) {
       if (t.exists) continue;
@@ -150,6 +166,8 @@ function applyLocked(store, { answers, gh, now, by, stage }) {
       written.push(`profiles/${t.name}.yml`);
     }
   });
+  stage("settings");
+  if (replaceSettings(plan.settings.target, { env, locked: true }).written) written.push("settings.yml");
   for (const [slug, rules] of Object.entries(plan.rules)) if (bySlug.get(slug).writeLocalRules(rules, { by })) written.push(`${slug}: permissions.yml`);
   clearResolvedConfig();
 
@@ -159,6 +177,11 @@ function applyLocked(store, { answers, gh, now, by, stage }) {
   if (after.length) throw new Error(`stopped before the switch; every repository still reads its old files. The written files do not load:\n- ${after.join("\n- ")}`);
 
   // 5. The switch. A repository whose `active` file moved already reads the new files; its old profiles folder follows.
+  const unchanged = (s) => {
+    if (fingerprint(s) !== seen.get(s.slug)) throw new Error(`${s.slug}: its profiles or its active file changed while the step ran, so it was not switched (it still reads its old files). Run the command again`);
+  };
+  // All repositories first, so a change in the last one stops the run before any switch.
+  for (const s of legacy) unchanged(s);
   const switched = [];
   const moved = [];
   for (const s of stores.filter((x) => work.leftover.includes(x.slug))) {
@@ -167,6 +190,7 @@ function applyLocked(store, { answers, gh, now, by, stage }) {
   }
   for (const s of legacy) {
     stage("switch", { repo: s.slug });
+    unchanged(s);
     const dir = path.join(s.dir, "backup", stamp);
     moveInto(s.activeFile, dir);
     if (fs.existsSync(s.profilesDir)) moveInto(s.profilesDir, dir);

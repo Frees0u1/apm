@@ -153,6 +153,9 @@ The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implemente
   - `--default <profile>` sets `profiles.default`. A tie between profiles needs this flag.
 - `--apply` with an open conflict or an error writes no file of this step. It lists each conflict and each error and exits with code 1.
 - `--apply` checks that each repository loads from the planned files, and writes nothing if a check fails. Then it copies each file that it replaces into `backup/<time>/` next to the file. Then it writes `settings.yml`, the machine profiles and the `rules` of each `permissions.yml`. It loads each repository again. Then it moves the `active` file and the old `profiles/` folder of each repository into `backup/<time>/` in the folder of the repository. At the end it moves `preferences.json` into `backup/<time>/` of the config home.
+- If you change a local profile, or run `profile use`, while the command runs, the command does not switch that repository and says so. Run it again. The command writes the machine profiles before `settings.yml`, so a stop between two writes keeps every selection.
+- A GitHub failure only removes the list of open PRs with the old path from the output.
+- A second `--pick` for one key, or a second `--default`, is refused.
 - The move of the `active` file is the switch. Until it moves, a repository reads its old files. If a run stops, every repository still has a complete config. Run the same command with the same answers to finish the conversion.
 - At the end, the step renames `.github/apm.example.yml` to `.github/apm/config.yml` in the working tree of the current checkout. It removes the keys whose home is another file and keeps the comments. It does not commit the change, and it does not change the file of another repository. Commit the change by PR after the rollout order that the output prints.
 - A second run changes nothing and prints `layout: nothing to do`.
