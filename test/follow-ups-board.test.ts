@@ -11,7 +11,7 @@ import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
   applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, hintsToSend, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
-  clockText, whenText, historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
+  clockText, whenText, historyState, mergeHistory, linkRefs, splitTables, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
 import { followUpActions, followUpEditArgs, followUpMissingArgs } from "../server/follow-up-actions.ts";
@@ -406,6 +406,54 @@ test("report parts: reference links point at the selected repository, labels exi
   assert.equal(isV2Report(legacy), false);
   assert.equal(isV2Report({ ...legacy, v: 1 }), false);
   assert.equal(isV2Report({ ...legacy, v: 2 }), true);
+  // v3 and v4 keep the structured parts of v2.
+  assert.equal(isV2Report({ ...legacy, v: 3 }), true);
+  assert.equal(isV2Report({ ...legacy, v: 4 }), true);
+});
+
+test("mergeHistory keeps the loaded details for a compact feed entry with the same time (#2423)", () => {
+  const base = followUpReportSchema.parse({ at: AT, status: "done", v: 4, summary: "s" });
+  const feed = { ...base, hasDetails: true };
+  const loaded = { ...base, details: "## Long" };
+  assert.equal(mergeHistory([feed], [loaded])[0].details, "## Long");
+  assert.equal(mergeHistory([feed], [loaded])[0].hasDetails, true);
+  // A feed entry with its own text keeps it; another time gives no text; no loaded history leaves the feed as it is.
+  assert.equal(mergeHistory([{ ...feed, details: "own" }], [loaded])[0].details, "own");
+  assert.equal(mergeHistory([feed], [{ ...loaded, at: "2026-01-01T00:00:00.000Z" }])[0].details, null);
+  assert.equal(mergeHistory([feed], null)[0].details, null);
+  assert.equal(mergeHistory([feed], [loaded]).length, 1);
+});
+
+test("The compact-feed flag survives the shared schema (#2423)", () => {
+  assert.equal(followUpReportSchema.parse({ at: AT, status: "done", summary: "s", hasDetails: true }).hasDetails, true);
+});
+
+test("linkRefs links #<n> outside code, links and headings only (#2423)", () => {
+  const u = (n: number) => `[#${n}](https://github.com/o/r/issues/${n})`;
+  assert.equal(linkRefs("See #12 and (#13).", "o/r"), `See ${u(12)} and (${u(13)}).`);
+  assert.equal(linkRefs("| #5 | x |", "o/r"), `| ${u(5)} | x |`);
+  assert.equal(linkRefs("Use `#12` here", "o/r"), "Use `#12` here");
+  assert.equal(linkRefs("```\n#12\n```\n#14", "o/r"), `\`\`\`\n#12\n\`\`\`\n${u(14)}`);
+  assert.equal(linkRefs("[#12](https://x/y) and [PR #13](https://x/z)", "o/r"), "[#12](https://x/y) and [PR #13](https://x/z)");
+  assert.equal(linkRefs("# Heading\n## Two", "o/r"), "# Heading\n## Two");
+  assert.equal(linkRefs("https://x/y#12 and a#12 and ##12", "o/r"), "https://x/y#12 and a#12 and ##12");
+  assert.equal(linkRefs("#12", "o/r"), u(12));
+});
+
+test("splitTables makes each GFM table its own part (#2423)", () => {
+  const text = "Intro\n\n| A | B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |\n\nOutro | with pipe\n```\n| X |\n| - |\n```";
+  assert.deepEqual(splitTables(text), [
+    { table: false, text: "Intro\n" },
+    { table: true, text: "| A | B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |" },
+    { table: false, text: "\nOutro | with pipe\n```\n| X |\n| - |\n```" },
+  ]);
+  // GFM accepts one hyphen per separator cell, with or without outer pipes.
+  for (const sep of ["|-|-|", "|:-|-:|", "-|-"]) {
+    assert.deepEqual(splitTables(`a | b\n${sep}\n1 | 2`), [{ table: true, text: `a | b\n${sep}\n1 | 2` }], sep);
+  }
+  assert.deepEqual(splitTables("a | b\n-\nx"), [{ table: false, text: "a | b\n-\nx" }]);
+  assert.deepEqual(splitTables("no table"), [{ table: false, text: "no table" }]);
+  assert.deepEqual(splitTables(""), []);
 });
 
 test("The report shows Next step only for text", () => {

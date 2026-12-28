@@ -82,6 +82,7 @@ function compactFollowUp(f: FollowUpRow): Obj {
       at: r.at, status: r.status, summary: r.summary, ...(r.v ? { v: r.v } : {}),
       ...(r.needsYou.length ? { needsYou: r.needsYou } : {}), ...(r.items.length ? { items: r.items } : {}), ...(r.metrics.length ? { metrics: r.metrics } : {}),
       ...(r.changes.length ? { changes: r.changes } : {}), ...(r.action !== null ? { action: r.action } : {}),
+      ...(r.details ? { hasDetails: true } : {}),
     })),
   };
 }

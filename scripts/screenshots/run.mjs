@@ -303,6 +303,12 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await shoot(1);
     await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
     await shoot(14);
+    // The Details group of the v4 latest report: closed above, open here (the history read brings its text).
+    // A `--ref` tree from before the group, or another language, has no such control: the frame then repeats the closed view.
+    const details = page.getByLabel("Show the details of this report").first();
+    if (await details.count()) await details.click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await shoot(1);
   } else if (name === "follow-up-edit") {
     // The report of the first item, then the Edit follow-up sheet that loads its record.
     await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });

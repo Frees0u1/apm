@@ -22,4 +22,6 @@ export const followUpReportSchema = z.object({
   changes: z.array(z.string()).default([]), action: z.string().nullable().default(null),
   // Format v4: the long Markdown answer. Only the newest 5 stored entries keep it; any other entry defaults to null.
   details: z.string().nullable().default(null), error: z.string().optional(),
+  // Only the compact For you feed sets it: it leaves out `details` and says that the report has some (true).
+  hasDetails: z.boolean().optional(),
 });
