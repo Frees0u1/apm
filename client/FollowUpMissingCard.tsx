@@ -32,7 +32,7 @@ function ItemText({ item, label }: { item: MissingItem; label: string }) {
 }
 
 const titleOf = (decision: Decision, id?: string) => decision.title || id || decision.id;
-const labelOf =(item: { pattern: string | null; shape: string }) => item.pattern ?? item.shape;
+const labelOf = (item: { pattern: string | null; shape: string }) => item.pattern ?? item.shape;
 
 function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const t = useT();
