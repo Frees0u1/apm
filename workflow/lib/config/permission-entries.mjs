@@ -70,10 +70,12 @@ function localEntries(list, { source, legacy, slug }) {
 const sameRepo = (a, b) => sameName(String(a), String(b));
 const clean = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined));
 
-// One list from the raw parts. Order: the profile's rules, the repository's rules, then grants and local entries.
-// repoRules / profileRules: the `permissions.rules` mapping of that layer (or undefined).
-export function normalizeEntries({ repoRules, profileRules, profile, grants, entries, slug } = {}) {
+// One list from the raw parts. Order: the local rules, the profile's rules, the repository's rules, then grants and local entries.
+// repoRules / profileRules: the `permissions.rules` mapping of that layer (or undefined). localRules: the `rules` mapping
+// of permissions.yml (machine layout only).
+export function normalizeEntries({ repoRules, profileRules, profile, localRules, grants, entries, slug } = {}) {
   return [
+    ...ruleEntries(localRules, { source: "local-rules", scope: "local", locatorKey: "rules" }),
     ...ruleEntries(profileRules, { source: `profile:${profile ?? "?"}`, scope: "local", locatorKey: "permissions.rules" }),
     ...ruleEntries(repoRules, { source: "repo", scope: "repo", locatorKey: "permissions.rules" }),
     ...localEntries(grants, { source: "grants", legacy: true, slug }),

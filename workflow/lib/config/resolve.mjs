@@ -180,7 +180,7 @@ function sourcesOf(store, active, layout, { runtime }) {
     }
   }
   const base = readRepoBase(stateDirOf(store.slug, store.env));
-  return [...REPO_CONFIG_PATHS.map((rel) => fileStamp(path.join(store.root, rel))), fileStamp(preferencesPath(store.env)), fileStamp(store.activeFile), fileStamp(settingsPath(store.env)), fileStamp(path.join(store.root, TEMPLATES_DIR)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
+  return [...REPO_CONFIG_PATHS.map((rel) => fileStamp(path.join(store.root, rel))), fileStamp(preferencesPath(store.env)), fileStamp(store.activeFile), fileStamp(store.permissionsFile), fileStamp(settingsPath(store.env)), fileStamp(path.join(store.root, TEMPLATES_DIR)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
 }
 
 export function resolveConfig(store, opts = {}) {
@@ -288,6 +288,24 @@ function addProfileLayer({ store, add, warnings, errors }, ref, from, selected =
   }
 }
 
+// The `rules` list of permissions.yml (P10): the rules that the old profile held, in the position of the profile layer. It is
+// a record file, so the home check does not apply. Only a repository in the machine layout has this layer; the old layout
+// keeps its rules in the active profile.
+function addLocalRulesLayer({ store, add, errors }) {
+  if (!fs.existsSync(store.permissionsFile)) return;
+  try {
+    const rules = parseYamlFile(store.permissionsFile, "permissions.yml").rules;
+    if (rules === undefined || rules === null) return;
+    if (!isObj(rules)) {
+      errors.push("permissions.yml: rules must be a mapping of role to a list of rules");
+      return;
+    }
+    add({ permissions: { rules } }, { layer: "local-rules", file: store.permissionsFile });
+  } catch (e) {
+    errors.push(e.message);
+  }
+}
+
 // repoOnly: the kit and the repository layer, with no machine layer (settings.yml, preferences.json), so the caller
 // judges the repository file alone.
 function resolveFresh(store, { local, includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = {}, note = {}) {
@@ -314,6 +332,7 @@ function resolveFresh(store, { local, includeKit = true, profile, runtime = true
   const active = profile === undefined ? selection.name : profile;
   if (active) addProfileLayer(ctx, active, local ? "legacy" : selection.layout, profile === undefined);
   const profileInfo = active ? { name: active } : null;
+  if (!repoOnly && !local && profile === undefined && selection.layout === "machine") addLocalRulesLayer(ctx);
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings });
   followHandoverPreflight(config, sources);
