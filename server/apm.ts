@@ -608,7 +608,8 @@ export function createApm(deps: ApmDeps) {
     if (signal.aborted) return;
     let last = "";
     const emit = async (items: SidebarItem[]) => {
-      const event = sidebarOf(items, dayStart);
+      // dayStart rides in the event: the client drops an event of an earlier cutoff that arrives after a zone change.
+      const event = { ...sidebarOf(items, dayStart), dayStart };
       const key = JSON.stringify(event);
       if (key === last || signal.aborted) return;
       last = key;

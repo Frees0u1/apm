@@ -37,7 +37,9 @@ apm-flow pr-assets push <n> .apm/tmp/<short sha>-before-tasks.png .apm/tmp/<shor
 
 - `pr-assets push` accepts only image files: png, jpg, jpeg, gif, webp and svg. It checks the extension and the leading bytes of each file. It refuses a file whose real path is outside the current worktree (`.apm/tmp/` is inside it). It reads each file once and pushes the bytes it checked. It refuses a file that holds private information, such as a private-key header. An error names the category only, never the path.
 - To compress PNG files, install `oxipng` and put it on the command search path
-  (`PATH`). The command checks all inputs first. It then runs lossless compression
+  (`PATH`). The tool is optional. Without it, the command pushes the original files.
+  `apm-flow doctor` shows the warning `tools.oxipng` when the repository uses
+  screenshots and `oxipng` is missing. The command checks all inputs first. It then runs lossless compression
   once per PNG before the first push. It prints the original and selected byte
   counts on stderr. Stdout contains the URLs.
 - The command uses a smaller PNG only if it passes the image, dimension and

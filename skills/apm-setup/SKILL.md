@@ -16,8 +16,7 @@ The script does the mechanical part. Run the script before all other steps. Let 
 1. Install `apm-flow` if the shell does not find the command. Run `npm install -g github:Frees0u1/apm`. Node.js 22+ and git are necessary. Read step 2 if Node.js or git does not exist. A fork uses the owner of the fork. Pin a release with `#v<version>`.
 2. Run `apm-flow setup` in the primary checkout of the repository. Add `--prune-labels` if the maintainer wants removal of unused unlisted GitHub labels. The script does these steps in this order:
    - The script checks the tools. The script checks the `gh` sign-in. The script checks push access.
-   - The script runs `apm-flow init`. The script runs `apm-flow labels sync`. The script runs `apm-flow skills install` for each agent CLI that the script finds.
-   - The script runs doctor.
+   - The script runs `apm-flow init`. The script runs `apm-flow labels sync`. The script runs `apm-flow skills install` for each agent CLI that the script finds. The script runs doctor.
 3. Do the lines under STOP if the script prints `STOP`. Do a line only if you can do the line in this repository. Tell the maintainer the exact command if the line needs action by the maintainer. Examples are install of software and `gh auth login`. Wait for the maintainer. Then run `apm-flow setup` again.
 4. The script prints "What is left" when the script passes. This session may start before install of the skills. In that case, the script may say to restart agent sessions. Tell the maintainer to restart the sessions. Tell the maintainer to ask a new session for this skill. In other cases, do the items with the steps below. Do the APM plugin in step 2. Do the settings of the repository and the local profile in step 4. Do the verifier memory. Do commit of the new files in step 10. Do the bot identity in step 9.
 
@@ -32,6 +31,7 @@ The steps below state the work of the script. The steps below state the work tha
 | GitHub CLI 2.48+ | `gh --version` | https://cli.github.com |
 | apm-flow | `apm-flow version` | `npm install -g github:Frees0u1/apm` (a release: `#v<version>`). In a clone of the kit, run `npm install -g .` |
 | the agent CLI for each provider in use | `claude --version`, `codex --version`, … | the provider's install docs |
+| `oxipng` (recommended, optional: it compresses PNG files for `pr-assets push`) | `oxipng --version`. `apm-flow doctor` warns as `tools.oxipng` when the repository uses screenshots | `brew install oxipng` on macOS, or `cargo install oxipng`. Without it, `pr-assets push` pushes the original PNG files |
 | Paseo with the APM plugin | `paseo plugin ls` lists `apm`. Doctor preflight checks the Paseo version. Doctor preflight checks that the engine ticks | the maintainer runs `paseo plugin install git:Frees0u1/apm`, then selects the repository in the board's Settings |
 
 The engine of the plugin runs the delivery loop. The engine ticks each repository that the board selects. The engine starts each worker as a Paseo agent. The maintainer installs the plugin. The maintainer restarts Paseo. Do not do those actions without approval from the maintainer. Always do step 6 again after an upgrade of apm-flow. Installed skills carry the version for which a person made the skills. Keep exactly one copy of the CLI on PATH. Check the copies with `which -a apm-flow`. Agents may run with a PATH that differs from the PATH of your shell. For example, an agent may run with the Node of a tool first. An old copy in that place reads the config in an incorrect way. `apm-flow doctor` warns about extra copies.

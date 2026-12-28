@@ -44,3 +44,10 @@ export function localToInstant(parts, timeZone) {
   const matches = candidates.filter(t => wallTime(localParts(t, timeZone)) === wall);
   return matches.length ? Math.min(...matches) : Math.max(...candidates);
 }
+
+// The first instant (epoch ms) of the calendar day that holds `instant` in `timeZone`. The date comes from the zone and the
+// time of day is midnight, so a 23-hour or 25-hour day and a midnight that a clock change skips still give the right start.
+export function dayStart(instant, timeZone) {
+  const { year, month, day } = localParts(instant, timeZone);
+  return localToInstant({ year, month, day }, timeZone);
+}

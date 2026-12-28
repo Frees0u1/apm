@@ -117,7 +117,8 @@ export const supervisorDaySchema = z.object({
 });
 export type SupervisorDay = z.infer<typeof supervisorDaySchema>;
 
-// The summary of the board machine's local day for one repository, from the repository's checkout on this host.
+// The summary of the report day for one repository, from the repository's checkout on this host. The day is the calendar day of the
+// effective report time zone (the host zone by default); `day.since` is its first instant, the same one the rich sidebar counts from.
 export const supervisorSummary = defineRpc({
   name: "apm.supervisor.summary",
   input: z.object({ repo: z.string(), refresh: z.boolean().optional() }),
