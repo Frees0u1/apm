@@ -121,7 +121,16 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Profile | 配置档 | A named set of APM settings |
+   | Override | 覆盖 | A temporary value that replaces a setting |
+   | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
+   | Kit | 套件 | The workflow kit, also in "Kit rules" (套件规则) |
+   | Entry | 条目 | One permission rule that a user adds |
+   | Grant | 授权 | A stored permission |
+   | Remove | 移除 | Delete an override or an entry |
+   | Decision | 处理方式 | Allow, ask or deny of a permission entry |
 
+   The keys `settings.apm.*` and `settings.perm.*` follow this table.
    A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
