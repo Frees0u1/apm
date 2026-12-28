@@ -68,7 +68,8 @@ export function permissionFact(ask) {
 }
 
 // Verifies from the complete run list whether a PR's current 40-char head SHA has a recorded `verifier` pass whose
-// recorded heads match `head`, with no live runs on the PR and no newer implementer run admitted at or after the pass.
+// recorded heads match `head`, with no live runs on the PR and no newer implementer run admitted at or after the pass
+// (a recorded `awaiting-approval` handover on the same `head` does not count as newer).
 export function prApprovalProof(pr, head, runs) {
   if (!Number.isSafeInteger(pr) || !sha(head)) throw new Error("Expected a PR number and full 40-char SHA");
   const rows = (runs ?? [])
@@ -76,7 +77,12 @@ export function prApprovalProof(pr, head, runs) {
     .sort((a, b) => Date.parse(b?.times?.admitted ?? 0) - Date.parse(a?.times?.admitted ?? 0));
   const last = rows.find((r) => r.role === "verifier");
   const live = rows.some((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
-  const newer = Boolean(last) && rows.some((r) => r.role === "implementer" && Date.parse(r.times?.admitted ?? 0) >= Date.parse(last.times?.admitted ?? 0));
+  // A later implementer run that handed over on the verified head without a new commit (body-only update) keeps the proof.
+  const sameHeadHandover = (r) => r.state === "recorded"
+    && r.result?.status === "awaiting-approval"
+    && sha(r.result?.head) === head
+    && (r.targetHead == null || r.targetHead === head);
+  const newer = Boolean(last) && rows.some((r) => r.role === "implementer" && Date.parse(r.times?.admitted ?? 0) >= Date.parse(last.times?.admitted ?? 0) && !sameHeadHandover(r));
   const resultHead = sha(last?.result?.head);
   const targetHead = sha(last?.targetHead);
   const heads = [last?.result?.head, last?.targetHead].filter((h) => h != null);
