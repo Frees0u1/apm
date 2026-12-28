@@ -174,8 +174,8 @@ export async function test(cli) {
 
 // The run log of `apm-flow test`: one JSON line for each full run in the state directory of the primary checkout. The
 // host-load experiment reads it (scripts/host-load-experiment.mjs). A failed write prints one warning line and nothing else.
-export const TEST_RUNS_FILE = "test-runs.jsonl";
-export function appendTestRun(file, record, stderr) {
+const TEST_RUNS_FILE = "test-runs.jsonl";
+function appendTestRun(file, record, stderr) {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${JSON.stringify(record)}\n`);

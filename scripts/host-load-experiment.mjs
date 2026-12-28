@@ -16,8 +16,8 @@ import { listRuns } from "../workflow/lib/engine/runs.mjs";
 import { percentile } from "../workflow/lib/flow-stats.mjs";
 import { shortSha } from "../shared/helpers.mjs";
 
-export const SAMPLES_FILE = "host-load-samples.jsonl";
-export const RUNS_FILE = "test-runs.jsonl";
+const SAMPLES_FILE = "host-load-samples.jsonl";
+const RUNS_FILE = "test-runs.jsonl";
 const DEFAULT_EVERY_MINUTES = 5;
 const PROBE_FILES = 3;
 const PROBE_TIMEOUT_MS = 10_000;
@@ -55,7 +55,7 @@ export async function probeDelay({ watch, now, timeout = (ms) => new Promise((re
 }
 
 // The real watcher: 3 files in a new temporary folder, removed when `use` ends.
-export async function dirWatch({ onEvent }, use) {
+async function dirWatch({ onEvent }, use) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-probe-"));
   try {
     const watcher = fs.watch(dir, (_type, name) => name && onEvent(String(name)));
@@ -230,7 +230,7 @@ function runReport(values, { dir }, io) {
   return 0;
 }
 
-export async function main(argv, io = defaultIo) {
+async function main(argv, io = defaultIo) {
   let parsed;
   try {
     parsed = parseArgs({ args: withEveryDefault(argv), allowPositionals: true, options: { every: { type: "string" }, switch: { type: "string" }, from: { type: "string" }, to: { type: "string" } } });
