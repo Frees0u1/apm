@@ -64,9 +64,10 @@ export const GROUPS = [
   {
     view: "Report", file: "FollowUps.tsx", component: "ReportPane",
     controls: [
-      ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Report now", "{reportA11y}"], ["Latest report", '{t("followUp.latestA11y")}'],
+      ["Close", '{t("followUp.closeA11y", { title: f.title })}'], ["Latest report", '{t("followUp.latestA11y")}'],
     ],
   },
+  { view: "Report", file: "FollowUps.tsx", component: "ReportButton", controls: [["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Try now", '{t("followUp.tryNowA11y", { title: f.title })}']] },
   { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}']] },
   {
     view: "Report", file: "FollowUps.tsx", component: "ScheduleRow",

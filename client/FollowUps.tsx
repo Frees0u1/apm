@@ -217,6 +217,14 @@ function reportActionLabel(state: "running" | "queued" | null, noReport: boolean
   return t(noReport ? "followUp.tryNow" : "followUp.reportNow");
 }
 
+// Report now, or Try now for an item with no report yet (the engine then also applies the quota rules of a scheduled run).
+function ReportButton({ f, state, disabled, onPress }: { f: FollowUpRow; state: "running" | "queued" | null; disabled: boolean; onPress(): void }) {
+  const t = useT();
+  return f.reports.length === 0
+    ? <Btn kind="primary" disabled={disabled} label={reportActionLabel(state, true, t)} a11y={t("followUp.tryNowA11y", { title: f.title })} onPress={onPress} />
+    : <Btn kind="primary" disabled={disabled} label={reportActionLabel(state, false, t)} a11y={t("followUp.reportNowA11y", { title: f.title })} onPress={onPress} />;
+}
+
 // The earlier reports. A compact feed has only the latest, so the list shows a loading row, or the error with Retry, while the history loads.
 function HistoryList({ reports, shown, history, onPick, head }: {
   reports: FollowUpReport[]; shown: FollowUpReport | null; history: { loading: boolean; error: string | null; retry(): void }; onPick(at: string): void; head: TextStyle;
@@ -274,7 +282,6 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
   const shown = reports.find((r) => r.at === picked) ?? reports[0] ?? null;
   const earlier = shown !== null && shown !== reports[0];
   const state = env.stateOf(f);
-  const reportA11y = t(f.reports.length === 0 ? "followUp.tryNowA11y" : "followUp.reportNowA11y", { title: f.title });
   const activity = activityText(f, state, t);
   const next = nextText(nextShown(f, env.paused, env.now), t);
   const head = { fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground } as const;
@@ -288,8 +295,7 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
         {f.subject !== null ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{f.subject}</Text> : null}
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
-        <Btn kind="primary" disabled={state !== null || busy || locked} label={reportActionLabel(state, f.reports.length === 0, t)}
-          a11y={reportA11y} onPress={onReport} />
+        <ReportButton f={f} state={state} disabled={state !== null || busy || locked} onPress={onReport} />
         {!state && activity ? <Text accessibilityLiveRegion="polite" style={{ fontSize: type.meta.fontSize, color: c.statusWarning }}>{activity}</Text> : null}
       </View>
       <View style={{ gap: space[1] }}>
