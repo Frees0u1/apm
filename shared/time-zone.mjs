@@ -16,11 +16,22 @@ export function resolveTimeZone(value) {
   };
 }
 
+// One formatter per zone: the board reads the clock of every row on each tick.
+const formats = new Map();
+function partsFormat(timeZone) {
+  let format = formats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-GB", {
+      timeZone, calendar: "iso8601", hourCycle: "h23", year: "numeric", month: "numeric",
+      day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3,
+    });
+    formats.set(timeZone, format);
+  }
+  return format;
+}
+
 export function localParts(instant, timeZone) {
-  const format = new Intl.DateTimeFormat("en-GB", {
-    timeZone, calendar: "iso8601", hourCycle: "h23", year: "numeric", month: "numeric",
-    day: "numeric", hour: "numeric", minute: "numeric", second: "numeric", fractionalSecondDigits: 3,
-  });
+  const format = partsFormat(timeZone);
   const parts = Object.fromEntries(format.formatToParts(instant).filter(p => p.type !== "literal").map(p => [p.type, Number(p.value)]));
   const { year, month, day, hour, minute, second, fractionalSecond } = parts;
   return { year, month, day, hour, minute, second, millisecond: fractionalSecond, weekday: new Date(Date.UTC(year, month - 1, day)).getUTCDay() };
