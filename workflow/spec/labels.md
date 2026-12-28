@@ -22,6 +22,7 @@ Use `Ready` for the current state. Keep `PendingPick` when you quote the old lab
 Translate ordinary descriptions of readiness or design work.
 In `brief.*` and `requests.*`, apply these rules to each label.
 For example, keep the runtime state name in `requests.preview.startState` and `requests.toast.filed`.
+The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
 
 ## Groups
 
