@@ -155,6 +155,14 @@ function museSkillName(content) {
   return name || null;
 }
 
+// A skill part of a shell path: `a` stays `a`, `{a,b}` becomes [a, b]. No shell runs. A name that still holds a brace,
+// comma or glob character is no skill name and is dropped.
+function expandBraces(part) {
+  const m = /^\{([^{}]*)\}$/.exec(part);
+  const items = m ? m[1].split(",").map((s) => s.trim()) : [part];
+  return items.filter((s) => s && !/[{},*?[\]]/.test(s));
+}
+
 // The skills a run loaded, from timeline entries ({ item, timestamp }): a `Skill` tool call (Claude, CodeBuddy; the name is
 // in `detail.label` for Claude, else in the call's input, whose key differs by provider build), a Muse `read_skill` tool
 // call (`detail.filePath === "read_skill"` with `<read-skill-result name="..." status="ok">`), a read of
@@ -179,6 +187,7 @@ function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
     if (item.status === "failed" || item.status === "canceled") continue;
     let name = null;
     let via = null;
+    const shellNames = [];
     if (/^skill$/i.test(item.name ?? "")) {
       const input = item.detail?.input ?? item.input ?? {};
       // Claude stores the call as a plain_text detail with no input: the skill name is the label.
@@ -204,18 +213,23 @@ function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
     } else if (item.detail?.type === "shell" && typeof item.detail.command === "string") {
       // A shell load (Codex: `sed -n 1,200p <skillsDir>/<name>/SKILL.md`): the command names the file. A project folder
       // may be written relative to the worktree, so a path is matched by its tail below the folder's last two parts.
+      // A folder under the home folder may also be written `~/…`, `$HOME/…` or `${HOME}/…`. A `{a,b}` list in the skill
+      // part names each skill. One command can name several files.
       const cmd = item.detail.command.replace(/\\/g, "/");
       for (const d of dirs) {
         const tail = d.split("/").slice(-2).join("/");
-        const m = new RegExp(`(?:^|[\\s"'=])(?:${escapeRe(d)}|\\.?/?${escapeRe(tail)})/([^/\\s"']+)/SKILL\\.md\\b`).exec(cmd);
-        if (m) {
-          name = m[1];
-          via = "skill-file";
-          break;
+        const forms = [escapeRe(d), `\\.?/?${escapeRe(tail)}`];
+        if (home && d.startsWith(`${home}/`)) {
+          const rel = escapeRe(d.slice(home.length + 1));
+          forms.push(`~/${rel}`, `\\$HOME/${rel}`, `\\$\\{HOME\\}/${rel}`);
         }
+        const re = new RegExp(`(?:^|[\\s"'=])(?:${forms.join("|")})/([^/\\s"']+)/SKILL\\.md\\b`, "g");
+        for (const m of cmd.matchAll(re)) shellNames.push(...expandBraces(m[1]));
       }
+      if (shellNames.length) via = "skill-file";
     }
-    if (name && !found.has(name)) found.set(name, { name, via, at });
+    if (name) shellNames.push(name);
+    for (const n of shellNames) if (!found.has(n)) found.set(n, { name: n, via, at });
   }
   return [...found.values()];
 }
