@@ -203,7 +203,7 @@ function idleEvent(panel, snap, prior, now, { held, available, exhausted, mode }
 function permissionEvents(panel, eligible, now) {
   const events = [];
   for (const a of panel?.permissions ?? []) {
-    if (!eligible(a.ref) || !a.request || !(now - Date.parse(a.at) >= PERMISSION_DELAY_MS)) continue;
+    if (a.async || !eligible(a.ref) || !a.request || !(now - Date.parse(a.at) >= PERMISSION_DELAY_MS)) continue;
     events.push(makeEvent(`permission:${a.run}${a.request}`, "permission", "permission", permissionFact(a)));
   }
   return events;

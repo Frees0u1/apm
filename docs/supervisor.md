@@ -2,6 +2,12 @@
 
 The **supervisor** is your repository's standby advisor and unattended operator. The APM engine runs the delivery loop (starting, tracking, and routing every worker). See [Running the agents](running-agents.md) for engine core, runtime controls, quota, backlog pick, and stats.
 
+## Permission requests in Autopilot
+
+If the bound supervisor needs your permission, the engine holds the request on the board and denies the current call. The supervisor continues other work. Use the card or `apm-flow engine asks` to find the request ID. Answer with `apm-flow engine permission supervisor <id> once`, `always` or `deny`. For a question, use `answer --answers '<json>'`.
+
+The supervisor gets your answer in a brief when it is free. Both approvals let it retry the exact command once within 24 hours. A deny rule still takes priority. Tool approvals and answers to questions give no command permission. Filing requests keep their separate process.
+
 ## Modes
 
 Switch modes live at any time from the **APM panel (Engine → Supervisor)** or `apm-flow supervisor mode <idle|copilot|autopilot> [--authorize | --bind-claim]`. The change takes effect immediately with no restart.
