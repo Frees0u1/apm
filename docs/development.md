@@ -125,6 +125,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Needs you | 需要你 | The view title, the sidebar tile, the back button of the Follow-up view and the Supervisor outbox tag |
+   | Pending | 待处理 | The Supervisor status. Do not use it for Needs you |
+   | Follow-up | 长期追踪 | A tracked question with a schedule and reports |
+   | Supervisor | 监督者 | The agent that watches the repository |
+   | Supervisor swap | Agent 交接 | The engine replaces the supervisor agent (`supervisor.handoff`). It is not the worker model change 换用其他模型 |
+   | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
    | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings |
@@ -181,6 +187,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+   Add a plain word that looks like a label, such as the manual schedule `followUp.schedule.manual`, to the ordinary-word test in the same file.
 
    In Tasks, check `tasks.column.*` in the column, card and picker.
    In `tasks.blocked.title` and `tasks.blockedPreview.a11y`, describe the block. A repository can use a label such as `OnHold`.
@@ -188,6 +195,8 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
    Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
    Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
+5. **Covered prefixes.** The audit covers `followUp.*` and `supervisor.*` in `client/i18n/zh-CN/for-you.ts`.
+   No key of these prefixes names a GitHub label, so none has a `labelNames` entry.
 
 The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
 In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
