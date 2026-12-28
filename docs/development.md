@@ -134,6 +134,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
 
+   In Tasks, check `tasks.column.*` in the column, card and picker.
+   Use 变更状态 for `tasks.card.move` and `tasks.move.title`.
+   Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
+   Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
+   Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
+
 #### Catalogs and lookup
 
 `client/i18n/` is the only i18n module of the board. Client code gets each string by a key from the catalog of the active language. The default language is English (`en`).
