@@ -121,8 +121,13 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
+   | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
+   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
 
    A hold that ends is a status change. Describe it as 挂起已解除.
+
+   The `engine.*` keys of `client/i18n/zh-CN/apm.ts` follow these rules. The APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status use them. Do not use slang such as 不接新活 or the word 排空 in these keys.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
