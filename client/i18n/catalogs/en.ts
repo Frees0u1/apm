@@ -66,6 +66,7 @@ const clientMessages = {
   "engine.provider.notInProfile": "not in profile",
   "engine.provider.quotaError": "quota: {error}",
   "engine.control.noNew": "No new work",
+  "engine.control.noNewState": "No new work",
   "engine.control.draining": "Draining",
   "engine.control.turnOff": "Turn off",
   "engine.control.menuA11y": "Engine on/off menu",
