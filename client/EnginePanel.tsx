@@ -25,7 +25,7 @@ import { useNow } from "./useNow";
 const CONTROL_STATES = ["running", "quota", "paused", "supervisor-missing"];
 const SETUP_CMD = "apm-flow setup";
 const controlLabel = (state: string, isOffOrDraining: boolean): MessageKey =>
-  state === "no-new" ? "engine.control.noNew" : state === "draining" ? "engine.control.draining" : isOffOrDraining ? "common.resume" : "engine.control.turnOff";
+  state === "no-new" ? "engine.control.noNewState" : state === "draining" ? "engine.control.draining" : isOffOrDraining ? "common.resume" : "engine.control.turnOff";
 
 type ActionsIn = { state: string; canControl: boolean; isOffOrDraining: boolean; menuOpen: boolean; busy: boolean; supervisorId?: string; openAgent?: (agentId: string) => void;
   onControl(): void; onTick(): void; onStart(): void; onSetup(): void };
