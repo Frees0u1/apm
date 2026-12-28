@@ -45,6 +45,7 @@ export function readSettings(env = process.env) {
   return checkSettings(raw, file);
 }
 
+// The shared schema reports an invalid report.timeZone as a warning and keeps the raw value for edits.
 // The schema check of a settings mapping, as readSettings reports it. A writer checks the mapping it is about to write.
 export function checkSettings(raw, file = settingsPath()) {
   const checked = validateHomeFile(raw, { home: "settings", label: "settings.yml" });

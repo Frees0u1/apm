@@ -37,13 +37,14 @@ export async function config(cli) {
   const repoConfig = loadRepoConfig();
   const { root, files, ...effective } = repoConfig;
   const rel = (f) => (f ? path.relative(root, f) || f : "none");
-  if (flag("--json")) return cli.print(JSON.stringify({ files, profile: repoConfig.v2.profile, revision: repoConfig.v2.revision, config: effective }, null, 2));
+  if (flag("--json")) return cli.print(JSON.stringify({ files, profile: repoConfig.v2.profile, revision: repoConfig.v2.revision, sources: { "report.timeZone": { layer: repoConfig.v2.timeZoneSource } }, warnings: repoConfig.v2.warnings, config: effective }, null, 2));
   for (const w of repoConfig.v2.warnings) cli.errPrint(`warning: ${w}`);
   const { store } = v2ctx();
   const selection = store.selection();
   const header = [`# example:  ${rel(files.example)}`];
   if (files.settings) header.push(`# settings: ${files.settings}`);
   header.push(`# profile:  ${repoConfig.v2.profile.name} (${files.profile}), selected by ${v2.selectedByText(selection)}, revision ${repoConfig.v2.revision}`);
+  header.push(`# report.timeZone: ${repoConfig.v2.timeZoneSource}`);
   return cli.print(`${header.join("\n")}\n${YAML.stringify(effective)}`);
 }
 

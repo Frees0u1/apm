@@ -11,6 +11,7 @@
 // Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated)
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
+import { resolveTimeZone } from "./time-zone.mjs";
 import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
 import { safeRelPath } from "./safe-rel-path.mjs";
 import { DEFAULT_TRUSTED_DOMAINS, DOMAIN_PATTERN } from "./trusted-domains.mjs";
@@ -238,7 +239,7 @@ export const SCHEMA = setHomes(obj({
     { scope: "any" },
   ),
   approveCommand: str({ scope: "repo", default: "/approve", pattern: "^\\S+$" }),
-  report: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" }) }, { scope: "policy" }),
+  report: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" }), timeZone: str({ doc: "IANA time zone or UTC. Default: host time zone." }) }, { scope: "policy" }),
   verifierMemory: str({ scope: "repo", default: ".github/apm/verifier-memory.md" }),
   board: obj({ unblockTo: str({ default: "Ready" }), verdictPattern: str({ default: "verdict|review" }), blockedTemplate: str({ default: "" }) }, { scope: "repo" }),
   dispatch: obj(
@@ -511,6 +512,11 @@ export function validateValue(value, n = SCHEMA, at = []) {
     return r.errors.length === 0;
   };
   if (value === undefined) return { errors, warnings };
+  if (where === "report.timeZone") {
+    const { warning } = resolveTimeZone(value);
+    if (warning) warnings.push(warning);
+    return { errors, warnings };
+  }
   // A whole config: a renamed key is a warning, and its value is checked under the new name.
   if (n === SCHEMA && !at.length) {
     const r = applyRenamedKeys(value);
@@ -873,6 +879,10 @@ export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [
 
 // repoFile (a new entry): the repository file of the checkout, in the order of P6. With it, an override of a key whose
 // home is `repo` is refused too (P7). An entry that is already recorded passes without it, so it can still be extended.
+export function overridesZone(key, value) {
+  return key === "report.timeZone" || (key === "report" && value?.timeZone !== undefined);
+}
+
 export function validateRuntimeEntry(e, { repoFile } = {}) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);
   if (!isObj(e)) return errors.length ? errors : ["runtime: an entry must be a mapping"];
@@ -889,6 +899,7 @@ export function validateRuntimeEntry(e, { repoFile } = {}) {
   if (e.kind === "override" && typeof e.key === "string") {
     const n = nodeAt(e.key);
     if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
+    else if (overridesZone(e.key, e.value)) errors.push("Set report.timeZone in settings.yml without --repo.");
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
     else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
     // A value that reaches a key of the home `repo` counts too, also when the key named is a parent (`dispatch.backlog`).

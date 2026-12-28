@@ -222,6 +222,7 @@ test("sourceBadge matches English and translates every kind to zh-CN", () => {
   assert.deepEqual(sourceBadge(sources[3]!, NOW, zh), { text: "覆盖 · 无期限", kind: "override" });
   assert.deepEqual(sourceBadge(sources[4]!, NOW, zh), { text: "配置档：codebuddy-only", kind: "profile" });
   assert.deepEqual(sourceBadge(sources[5]!, NOW, zh), { text: "配置档：?", kind: "profile" });
+  assert.equal(sourceBadge({ layer: "host-zone" }, NOW, zh).text, "主机时区");
   assert.deepEqual(sourceBadge(sources[6]!, NOW, zh), { text: "preferences.json", kind: "host" });
   assert.deepEqual(sourceBadge({ layer: "host", file: "/h/apm/settings.yml" }, NOW, zh), { text: "settings.yml", kind: "host" });
   assert.deepEqual(sourceBadge(sources[7]!, NOW, zh), { text: "kit", kind: "kit" });

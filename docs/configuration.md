@@ -1,5 +1,13 @@
 # Configuration
 
+## Report time zone
+
+Set `report.timeZone` at the top level of `settings.yml` for all repositories that share the config home. Both layouts read this key even when `preferences.json` supplies the language. A repository file, profile, repository section or runtime override cannot set the zone.
+
+Run `apm-flow settings set report.timeZone Asia/Shanghai` to select an IANA zone or use `UTC`. Run `apm-flow settings unset report.timeZone` to use the host zone. Invalid values, including numeric offsets, give a warning and use the host zone. The CLI warns when you save an invalid zone.
+
+Run `apm-flow config` or `apm-flow config explain report.timeZone` to see the value and source. Both commands support `--json`. The source is `settings` for a valid explicit value and `host-zone` for the host time zone. Migration keeps an explicit setting and leaves an absent key unset.
+
 This guide explains how APM configuration works. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For installation and setup steps, see [setup.md](setup.md).
 
 A planned change gives each key one home file. It is not in effect yet. See [Planned layout: one home for each key](../workflow/spec/config.md#planned-layout-one-home-for-each-key-2188). The schema reference (`apm-flow config schema`) already shows the planned home of each key in the field `x-apm-home`. APM does not use this field yet.

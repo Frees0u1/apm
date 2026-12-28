@@ -263,6 +263,7 @@ type Messages = {
   readonly "kit.panel.runs.source.overrideNoExpiry": string;
   readonly "kit.panel.runs.source.profile": string;
   readonly "kit.panel.runs.source.host": string;
+  readonly "kit.panel.runs.source.hostZone": string;
   readonly "kit.panel.runs.source.settings": string;
   readonly "kit.panel.runs.source.settingsRepo": string;
   readonly "kit.panel.runs.event.created": string;

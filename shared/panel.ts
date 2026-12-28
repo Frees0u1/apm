@@ -617,7 +617,7 @@ export const runtimeFeedSchema = z.object({ repo: z.string(), entries: z.array(r
 
 // One link of a value's chain (`config --sources`, `config explain`): the layer and what qualifies it.
 export const sourceSchema = z.object({
-  layer: z.enum(["kit", "repo", "host", "settings", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), repo: z.string().optional(), id: z.string().optional(),
+  layer: z.enum(["kit", "repo", "host", "host-zone", "settings", "profile", "runtime"]), file: z.string().optional(), profile: z.string().optional(), repo: z.string().optional(), id: z.string().optional(),
   until: untilSchema, by: z.string().optional(), reason: z.string().optional(), value: z.unknown().optional(), replaced: z.string().optional(),
 });
 export type Source = z.infer<typeof sourceSchema>;

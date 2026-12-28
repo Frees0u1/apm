@@ -122,6 +122,7 @@ test("AC-1: a dry run prints the plan, --json has layout, the answers reach the 
   assert.match(text, /not ready/);
   const picked = run({ pick: { identity: "kit" } }, true).json;
   assert.equal(picked.layout.conflicts.length, 0);
+  assert.equal(picked.layout.settings.target.report?.timeZone, undefined);
   assert.equal(picked.layout.settings.target.identity, "human", "an explicit default stays");
   assert.deepEqual(snap(w), before, "a dry run writes nothing");
 });
@@ -227,10 +228,11 @@ test("AC-4: a run that stopped between the move of `active` and of profiles/ mov
 test("AC-3: an existing settings.yml keeps its comments and its other keys, and a file with the planned content is not written", () => {
   const w = world();
   const x = w.legacy("acme/x", { profiles: { top3: PROF }, active: "top3" });
-  w.settings("# my machine\nquota:\n  enabled: false # off for now\n");
+  w.settings("# my machine\nreport: {timeZone: Asia/Shanghai}\nquota:\n  enabled: false # off for now\n");
   const r = apply(w, x);
   assert.equal(r.status, "applied");
   const text = fs.readFileSync(settingsPath(w.env), "utf8");
+  assert.equal(YAML.parse(text).report.timeZone, "Asia/Shanghai");
   assert.match(text, /^# my machine/);
   assert.match(text, /enabled: false # off for now/);
   assert.equal(YAML.parse(text).profiles.default, "top3");
