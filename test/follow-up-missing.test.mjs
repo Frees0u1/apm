@@ -137,6 +137,18 @@ describe("the card", () => {
     assert.deepEqual(readDecision(engine.state, id2).options.map((o) => o.id), ["edit", "ignore"]);
   });
 
+  it("drops a broker denial of a write tool: a run with only an Edit denial opens no card, a Read or command denial still does (#2424 AC-3, AC-4)", (t) => {
+    const engine = makeEngine();
+    t.after(engine.cleanup);
+    const f = withFollowUp(engine, []);
+    const only = [{ shape: "Edit", rule: "x" }];
+    assert.deepEqual(collectMissingItems(engine, getFollowUp(engine.state, f.id), { missing: [], denials: only }), []);
+    assert.equal(openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [], denials: only }), null);
+    assert.equal(openDecisions(engine.state).filter((d) => d.kind === "follow-up-missing").length, 0);
+    const id = openFollowUpMissingCard(engine, f.id, { run: "r2", missing: [], denials: [{ shape: "Edit", rule: "x" }, { shape: "wc", rule: "needs:wc" }, { shape: "Read", rule: "y" }] });
+    assert.deepEqual(readDecision(engine.state, id).context.items.map((i) => i.key).sort(), ["Read", "wc *"]);
+  });
+
   it("counts the matching requests of the last 7 days", (t) => {
     const engine = makeEngine();
     t.after(engine.cleanup);

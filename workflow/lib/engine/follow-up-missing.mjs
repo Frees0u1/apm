@@ -18,6 +18,7 @@ import { engineState } from "./state/index.mjs";
 export const FOLLOW_UP_ROLE = "follow-up";
 const MISSING_KIND = "follow-up-missing";
 const READ_ONLY = new Set(["read", "gh-read"]);
+const WRITE_TOOL_SHAPE = "Edit";
 const PERMISSION_SOURCES = new Set(["broker", "sandbox"]);
 const missingTarget = (id) => `${MISSING_KIND}:${id}`;
 
@@ -50,7 +51,8 @@ const cleanReason = (reason) => (typeof reason === "string" && reason.trim() ? c
 function rawItems(missing, denials) {
   return [
     ...(Array.isArray(missing) ? missing : []).map((m) => ({ text: m?.what, reason: m?.reason, provider: m?.provider ?? null, source: m?.source ?? "other" })),
-    ...(Array.isArray(denials) ? denials : []).map((d) => ({ text: d?.shape, reason: d?.rule, provider: null, source: "broker" })),
+    // A follow-up run is read-only, so a refused write tool (shape `Edit`, see normalizeDenialShape) is expected, not missing.
+    ...(Array.isArray(denials) ? denials : []).filter((d) => d?.shape !== WRITE_TOOL_SHAPE).map((d) => ({ text: d?.shape, reason: d?.rule, provider: null, source: "broker" })),
   ].filter((m) => typeof m.text === "string" && m.text.trim());
 }
 
