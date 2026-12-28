@@ -134,6 +134,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
 
+Covered batches:
+
+- `needsYou.*` in `client/i18n/zh-CN/for-you.ts` follows these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
+  The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
+  Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
+
 #### Catalogs and lookup
 
 `client/i18n/` is the only i18n module of the board. Client code gets each string by a key from the catalog of the active language. The default language is English (`en`).

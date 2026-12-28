@@ -1,11 +1,11 @@
 // zh-CN: the For you part. Keys of the prefixes needsYou., review., supervisor., inFlight., merged. and followUp.
 // AI, Agent, PR and Rebase stay in English, and so do the tab name For you and the name APM. A plural value has one form, `other`.
-// Terms: Supervisor 监督者, Needs you 待你处理, In flight 进行中, Recently merged 最近合并.
+// Terms: Supervisor 监督者, Needs you 需要你, In flight 进行中, Recently merged 最近合并.
 import type { MessageKey } from "../index.ts";
 import type { Message } from "../catalogs/en.ts";
 
 const forYou: Partial<Record<MessageKey, Message>> = {
-  "needsYou.title": "待你处理",
+  "needsYou.title": "需要你",
   "needsYou.empty": "没有需要你处理的事项",
   "needsYou.notSent": "未发送：{reason}",
   "needsYou.readFailed": "无法读取等待中的事项：{error}",
@@ -21,7 +21,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "needsYou.openReviewOf": "打开 PR #{n} 的评审",
   "needsYou.review": "评审",
   "needsYou.reviewPr": "评审 PR #{n}",
-  "needsYou.filter.label": "筛选“待你处理”",
+  "needsYou.filter.label": "筛选“需要你”",
   "needsYou.filter.prs": "PR",
   "needsYou.filter.questions": "提问",
   "needsYou.filter.approvals": "批准",
@@ -215,7 +215,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "needsYou.permission.entryCount": "7 天内 {count} 条",
   "needsYou.permission.entryCountFailed": "无法统计：{error}",
   "needsYou.permission.entryNoCover": "未覆盖此请求",
-  "needsYou.decision.worker": "工作者",
+  "needsYou.decision.worker": "worker",
   "needsYou.decision.handBack": "交还",
   "needsYou.decision.asks": "{who} 提问",
   "needsYou.decision.original": "原值 {value}",
@@ -247,7 +247,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "needsYou.decision.cancelConfirmA11y": "取消 {id} 的 {label}",
   "needsYou.decision.maintainerOnly": "仅维护者可操作",
   "needsYou.decision.refused": "上一次答复被拒绝：{reason}",
-  "needsYou.decision.brokerDenied": "broker 已拒绝：{list}",
+  "needsYou.decision.brokerDenied": "权限 broker 已拒绝：{list}",
   "needsYou.decision.discussFailed": "无法开始讨论：{error}",
   "needsYou.decision.details": "详情",
   "needsYou.decision.showDetailsFor": "显示 {id} 的详情",
