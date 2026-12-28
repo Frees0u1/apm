@@ -97,28 +97,38 @@ test("AC-2: the old values equal the config the old loader gives, additive and p
   assert.equal(plan.settings.target.permissions.rules, undefined);
 });
 
-test("AC-3 and AC-4: an identity that only one repository sets is a conflict, and --pick identity=kit keeps an explicit default", () => {
+test("AC-1 and AC-2 (#2393): identity and appSlug of one repository go to repos.<slug>, never to the top level, and are no conflict", () => {
   const w = world();
-  const x = w.legacy("acme/x", { file: `${BASE}identity: app\n`, profiles: { p: "" } });
+  const x = w.legacy("acme/x", { profiles: { p: "identity: app\nappSlug: x-bot\n" } });
+  const one = w.plan(x);
+  assert.deepEqual(one.errors, []);
+  assert.equal(one.ready, true);
+  assert.equal(one.settings.target.identity, undefined);
+  assert.equal(one.settings.target.appSlug, undefined);
+  assert.deepEqual(one.settings.target.repos, { "acme/x": { identity: "app", appSlug: "x-bot" } });
+  // Two repositories, X with the App and Y without: no conflict, and Y stays on the kit default.
   w.legacy("acme/y", { profiles: { p: "" } });
-  const open = w.plan(x);
-  assert.equal(open.ready, false);
-  const c = conflictOf(open, "identity");
-  assert.deepEqual(c.values, [
-    { value: "app", sources: ["acme/x:.github/apm.example.yml"] },
-    { value: "human", sources: ["kit default"] },
-  ]);
-  assert.equal(open.settings.target.identity, undefined, "an open conflict writes no value");
-  const kit = w.plan(x, { answers: { pick: { identity: "kit" } } });
-  assert.deepEqual(kit.errors, []);
-  assert.equal(kit.ready, true);
-  assert.equal(kit.settings.target.identity, "human", "the old repository file of X sets identity, so the default is explicit");
-  assert.deepEqual(kit.settings.changes, [{ repo: "acme/x", key: "identity", from: "app", to: "human" }]);
-  const app = w.plan(x, { answers: { pick: { identity: "acme/x:.github/apm.example.yml" } } });
-  assert.equal(app.settings.target.identity, "app");
-  assert.deepEqual(app.settings.changes, [{ repo: "acme/y", key: "identity", from: "human", to: "app" }]);
-  // The values hold only what differs from the kit defaults: nothing else is in the planned file.
-  assert.deepEqual(Object.keys(app.settings.target).sort(), ["identity", "profiles"]);
+  const two = w.plan(x);
+  assert.equal(two.ready, true);
+  assert.equal(conflictOf(two, "identity"), undefined);
+  assert.deepEqual(two.settings.target.repos, { "acme/x": { identity: "app", appSlug: "x-bot" } });
+  assert.equal(two.settings.target.identity, undefined);
+  assert.deepEqual(two.settings.changes, []);
+  // The old repository file of X sets identity, so the top level holds the kit default explicitly (W7).
+  const filed = w.legacy("acme/f", { file: `${BASE}identity: app\n`, profiles: { p: "" } });
+  const explicit = w.plan(filed);
+  assert.equal(explicit.settings.target.identity, "human");
+  assert.equal(explicit.settings.target.repos["acme/f"].identity, "app");
+});
+
+test("AC-4 (#2393): --pick identity and --pick appSlug are refused, --per-repo stays accepted", () => {
+  const w = world();
+  const x = w.legacy("acme/x", { profiles: { p: "identity: app\nappSlug: x-bot\n" } });
+  assert.match(w.plan(x, { answers: { pick: { identity: "kit" } } }).errors.join("\n"), /--pick identity: refused\. identity is per repository since #2393/);
+  assert.match(w.plan(x, { answers: { pick: { appSlug: "acme/x:p" } } }).errors.join("\n"), /--pick appSlug: refused/);
+  const ok = w.plan(x, { answers: { perRepo: ["identity", "appSlug"] } });
+  assert.deepEqual(ok.errors, []);
+  assert.deepEqual(ok.settings.target.repos, { "acme/x": { identity: "app", appSlug: "x-bot" } });
 });
 
 test("AC-4: different additive lists, a default tie and a profile name with another part are conflicts", () => {
@@ -175,7 +185,6 @@ test("AC-5: --per-repo, and the errors of a wrong answer", () => {
   assert.match(refused.errors.join("\n"), /--per-repo dispatch\.capacity\.implementer: refused/);
   assert.equal(refused.ready, false);
   assert.match(w.plan(x, { answers: { pick: { nothing: "kit" } } }).errors.join("\n"), /--pick nothing: no conflict/);
-  assert.match(w.plan(x, { answers: { pick: { identity: "acme/q:p" } } }).errors.join("\n"), /--pick identity=acme\/q:p: no such source/);
   assert.match(w.plan(x, { answers: { default: "nope" } }).errors.join("\n"), /--default nope: no such profile/);
   assert.match(w.plan(x, { answers: { rename: [{ repo: "acme/x", name: "zz", to: "n" }] } }).errors.join("\n"), /no such profile/);
 });
@@ -249,18 +258,18 @@ test("AC-8: a plan writes nothing, and migrated values stay with no conflict", (
   fs.writeFileSync(preferencesPath(w.env), JSON.stringify({ language: "en" }));
   const dirs = [w.env.APM_CONFIG_HOME, x.root, y.root];
   const before = snapshot(...dirs);
-  const plan = w.plan(x, { answers: { pick: { identity: "kit" } } });
+  const plan = w.plan(x);
   assert.deepEqual(snapshot(...dirs), before);
-  // Y keeps its own identity under repos; the engine interval of both is equal, so it is no conflict.
+  // Y keeps its own identity under repos, X gets its own; the engine interval of both is equal, so it is no conflict.
   assert.deepEqual(plan.errors, []);
   assert.equal(plan.settings.target.engine.intervalSeconds, 45);
-  assert.deepEqual(plan.settings.target.repos, { "acme/y": { identity: "app" } });
+  assert.deepEqual(plan.settings.target.repos, { "acme/x": { identity: "app" }, "acme/y": { identity: "app" } });
   assert.equal(plan.settings.target.profiles.default, "top3");
   assert.deepEqual(plan.settings.target.profiles.repos, { "acme/x": "p" });
   assert.equal(conflictOf(plan, "engine.intervalSeconds"), undefined);
   // A stale entry of a repository that still has the old layout would select a profile after the switch: it is not kept.
   w.settings("engine:\n  intervalSeconds: 45\nprofiles:\n  default: top3\n  repos:\n    acme/x: top3\n    acme/y: top3\n");
-  const stale = w.plan(x, { answers: { pick: { identity: "kit" } } });
+  const stale = w.plan(x);
   assert.deepEqual(stale.settings.target.profiles.repos, { "acme/x": "p", "acme/y": "top3" });
   // The module imports no helper that writes.
   const source = fs.readFileSync(new URL("../workflow/lib/config/migrate-layout.mjs", import.meta.url), "utf8");

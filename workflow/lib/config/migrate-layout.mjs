@@ -52,6 +52,8 @@ function unset(obj, key) {
 const inRepoSettings = (key) => REPO_SETTINGS_KEYS.some((a) => key === a || key.startsWith(`${a}.`));
 // A --per-repo entry names a key or a subtree (`schedule` covers `schedule.jobs`) of REPO_SETTINGS_KEYS.
 const perRepoFor = (entries, key) => (entries ?? []).some((e) => inRepoSettings(e) && (key === e || key.startsWith(`${e}.`)));
+// The keys that always go to repos.<owner/repo>: the App is installed on one repository.
+const PER_REPO_ALWAYS = ["identity", "appSlug"];
 const rulesKey = (key) => key === "permissions.rules" || key.startsWith("permissions.rules.");
 const repoName = (slug) => slug.split("/").at(-1);
 
@@ -204,7 +206,16 @@ function mergeSettings(ctx) {
   const settle = (key, value) => ctx.decided.set(key, { set: value !== undefined && (!same(value, ctx.kitLeaves.get(key)) || explicit(key)), value });
   const m = { all, affected, settle };
   const conflictKeys = new Set();
+  const topHas = (key) => all.some((p) => !p.repo && p.leaves.has(key));
   for (const key of [...new Set(all.flatMap((p) => [...p.leaves.keys()]))].sort()) {
+    if (PER_REPO_ALWAYS.includes(key)) {
+      // The App belongs to one repository: a value that differs from the kit default goes to that repository, never
+      // to the top level, where every repository (also a scratch folder) would read it. It is never a conflict.
+      for (const p of parts) if (p.leaves.has(key) && !same(p.leaves.get(key), ctx.kitLeaves.get(key))) ctx.perRepoEntries.set(p.repo, (ctx.perRepoEntries.get(p.repo) ?? new Map()).set(key, p.leaves.get(key)));
+      // A top-level value that settings.yml already holds stays as it is; the doctor check config.identityScope warns about it.
+      if (!topHas(key)) settle(key, ctx.kitLeaves.get(key));
+      continue;
+    }
     const groups = groupValues(all, key, ctx.kitLeaves.get(key));
     if (groups.length === 1) settle(key, groups[0].value);
     else {
@@ -212,8 +223,12 @@ function mergeSettings(ctx) {
       answerConflict(ctx, m, key, groups, { kind: "setting", key, values: groups.map((g) => ({ value: g.value, sources: g.sources })) });
     }
   }
-  for (const key of Object.keys(pick)) if (!conflictKeys.has(key)) ctx.errors.push(`--pick ${key}: no conflict for this key`);
-  for (const key of perRepo) if (inRepoSettings(key) && ![...conflictKeys].some((c) => perRepoFor([key], c))) ctx.errors.push(`--per-repo ${key}: no conflict for this key`);
+  for (const key of Object.keys(pick)) {
+    if (PER_REPO_ALWAYS.includes(key)) ctx.errors.push(`--pick ${key}: refused. ${key} is per repository since #2393: each repository that sets it gets it in repos.<owner/repo>.`);
+    else if (!conflictKeys.has(key)) ctx.errors.push(`--pick ${key}: no conflict for this key`);
+  }
+  // --per-repo identity and --per-repo appSlug stay accepted: they ask for what the plan does anyway.
+  for (const key of perRepo) if (inRepoSettings(key) && !PER_REPO_ALWAYS.includes(key) && ![...conflictKeys].some((c) => perRepoFor([key], c))) ctx.errors.push(`--per-repo ${key}: no conflict for this key`);
 }
 
 // The settings value that a repository gets from the plan, for a key.
