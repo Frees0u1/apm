@@ -6,9 +6,8 @@
 # (every extra process of a wrapper call is paid for each git call of a test fixture).
 case $0 in */*) self=${0%/*} ;; *) self=. ;; esac
 case $self in /*) ;; *) self=$PWD/$self ;; esac
-# The kit root as a path: the kernel resolves each `..` after it follows a symlink, so a renamed or symlinked checkout
-# directory still resolves.
-kit=$self/../../..
+# A PATH entry with a trailing slash gives `dir//git` in $0.
+while case $self in ?*/) true ;; *) false ;; esac; do self=${self%/}; done
 # Skip every apm-flow wrapper dir (a dev clone and a global install may both be on PATH and would exec each other).
 # An empty PATH entry is the current directory, as in a shell lookup.
 real=; rest=$PATH:
@@ -32,6 +31,9 @@ if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM
   done
   case "$sub" in
     push|fetch|pull|clone|ls-remote)
+      # The kit root through the physical path: node does not resolve `..` after a symlink, so a renamed or symlinked
+      # checkout directory (or wrapper folder) needs `cd -P`. Only a network call of an agent pays for it.
+      kit=$(CDPATH= cd -P -- "$self/../../.." && pwd -P) || exit 1
       what="git $sub"
       apm_git=$real
       . "$kit/workflow/identity/token.sh" ;;

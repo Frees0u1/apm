@@ -638,6 +638,27 @@ test("identity wrappers: reach the real command with no external program on PATH
   }
 });
 
+test("identity wrappers: an agent call through a wrapper folder linked under another name finds the kit; a trailing slash does not hide the wrapper from itself (#2339)", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-binlink-")));
+  const link = path.join(tmp, "wrap");
+  fs.symlinkSync(WRAPPER_DIR, link);
+  const repo = skewedRepo("app");
+  const sep = path.delimiter;
+  for (const [cmd, args] of [["gh", ["api", "user"]], ["git", ["ls-remote", "origin"]]]) {
+    const real = fakeReal(path.join(tmp, `real-${cmd}`), cmd, `REAL_${cmd}`);
+    const env = { PATH: [link, real, process.env.PATH].join(sep), HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" };
+    const r = spawnSync(path.join(link, cmd), args, { cwd: repo, encoding: "utf8", timeout: 20_000, env });
+    // Fails closed in the minting step: node found the privacy guard and apm-flow through the physical kit path.
+    assert.equal(r.status, 1, `${cmd}: ${r.stderr}`);
+    assert.match(r.stderr, /could not mint a GitHub App token|no GitHub App token was minted/, cmd);
+    assert.doesNotMatch(r.stdout, /REAL_/);
+    // `dir//cmd` in $0: the wrapper skips its own folder, so the first exec goes to the real command.
+    const trace = spawnSync("sh", ["-x", `${link}//${cmd}`, "--version"], { cwd: tmp, encoding: "utf8", timeout: 10_000, env: { PATH: [`${link}/`, real, "/usr/bin", "/bin"].join(sep), HOME: tmp, APM_IDENTITY: "human" } });
+    assert.equal(trace.status, 0, trace.stderr);
+    assert.ok(trace.stderr.includes(`exec ${real}/${cmd} --version`), `${cmd}: ${trace.stderr}`);
+  }
+});
+
 test("test setup: PATH holds no identity wrapper folder (#2339)", () => {
   const entries = (process.env.PATH ?? "").split(path.delimiter);
   assert.ok(!entries.includes(WRAPPER_DIR));
