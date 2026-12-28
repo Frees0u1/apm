@@ -17,6 +17,8 @@ import { outsideBlockedStep } from "../workflow/lib/engine/outside-blocked.mjs";
 import { liveInboxPart, panelState } from "../workflow/lib/engine/panel.mjs";
 import { writeUsage, normalizeUsage, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { QUOTA_HANDOFF_AFTER_MS, quotaWaitStep } from "../workflow/lib/engine/quota-waits.mjs";
+import { openFollowUpMissingCard } from "../workflow/lib/engine/follow-up-missing.mjs";
+import { addFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
 import { openRuleGapDecisions } from "../workflow/lib/engine/rule-gaps.mjs";
 import { newRun } from "../workflow/lib/engine/runs.mjs";
 import { applyStageAnswer, stageAcceptStep } from "../workflow/lib/engine/stage-accept.mjs";
@@ -453,6 +455,14 @@ function openRuleGapCard(t) {
   return ids.map((id) => readDecision(engine.state, id));
 }
 
+function openFollowUpMissingFixture(t) {
+  const dir = makeDir(t);
+  const engine = makeEngine(dir, { config: { root: dir, maintainers: ["alice"], branchPrefix: "agent/issue-" } });
+  const f = addFollowUp(engine.state, { title: "T", question: "Q" }, { by: "alice", now: T0 });
+  const id = openFollowUpMissingCard(engine, f.id, { run: "r1", missing: [{ what: "head", reason: "no rule", provider: "claude", source: "broker" }], denials: [] }, T0);
+  return readDecision(engine.state, id);
+}
+
 async function openStageAcceptCards(t) {
   const dir = makeDir(t);
   const posted = [];
@@ -674,6 +684,7 @@ test("AC-2 (#1974): exhaustive guard covers every DECISION_KINDS entry, every fi
   for (const card of await openQuotaHandoffCards(t)) fixedEngineCards.push({ source: "quota-waits.mjs", card });
   fixedEngineCards.push({ source: "rule-gaps.mjs", card: openRuleGapCard(t)[0] });
   fixedEngineCards.push({ source: "host-health.mjs", card: openHostFaultCard(t) });
+  fixedEngineCards.push({ source: "follow-up-missing.mjs", card: openFollowUpMissingFixture(t) });
 
   // Every kind in DECISION_KINDS must be exercised.
   const seenKinds = new Set(fixedEngineCards.map((x) => x.card.kind));

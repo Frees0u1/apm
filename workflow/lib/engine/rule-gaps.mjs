@@ -73,7 +73,7 @@ function collect(state, cfg, now, once, seen) {
 const answerMs = (d) => Date.parse(d.answer?.applied?.at || d.answer?.at || "") || 0;
 const isIgnore = (d) => [d.answer?.option, d.answer?.applied?.what].some((v) => String(v ?? "").toLowerCase() === "ignore");
 
-function coverage(engine, now) {
+export function coverage(engine, now) {
   // Only an allow covers a gap: an ask or deny entry for the shape is no grant.
   const grants = (engine.store?.localPermissions?.() ?? engine.store?.grants?.() ?? []).filter((g) => (g.decision ?? "allow") === "allow");
   const coveredUnscoped = (role, shape) => grants.some((g) => !g.provider && covers(g, { role }, { ...proposalUnit(shape), subject: shape }))
