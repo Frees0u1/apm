@@ -121,8 +121,15 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Verifier | 验证者 | The agent that checks a PR |
+   | Verdict | 验证结论 | The result of the verifier |
+   | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
+   | Held | 已挂起 | A hold on a run or a PR |
+   | Backing off | 等待重试 | A run that waits before a retry |
 
    A hold that ends is a status change. Describe it as 挂起已解除.
+
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
