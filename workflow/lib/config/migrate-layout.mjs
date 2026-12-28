@@ -51,7 +51,7 @@ function unset(obj, key) {
 const inRepoSettings = (key) => REPO_SETTINGS_KEYS.some((a) => key === a || key.startsWith(`${a}.`));
 // A --per-repo entry names a key or a subtree (`schedule` covers `schedule.jobs`) of REPO_SETTINGS_KEYS.
 const perRepoFor = (entries, key) => (entries ?? []).some((e) => inRepoSettings(e) && (key === e || key.startsWith(`${e}.`)));
-const rulesKey =(key) => key === "permissions.rules" || key.startsWith("permissions.rules.");
+const rulesKey = (key) => key === "permissions.rules" || key.startsWith("permissions.rules.");
 const repoName = (slug) => slug.split("/").at(-1);
 
 function readRaw(file, label) {
