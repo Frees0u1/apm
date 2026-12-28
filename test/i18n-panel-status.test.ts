@@ -162,7 +162,7 @@ test("provider, quota, capacity, run pill and started-by words", () => {
   assert.equal(runPill("recorded", null, zh).word, "已完成");
   assert.equal(runPill("suspended", null, zh).word, "排队：等额度");
   const uws = (pendingResume: unknown) => ({ userWaitSuspended: { pendingResume, reason: "r", thresholdMinutes: 5, since: at(0) } }) as never;
-  assert.equal(runPill("waiting", uws(null), zh).word, "已休眠：等你处理");
+  assert.equal(runPill("waiting", uws(null), zh).word, "等你处理（名额已释放）");
   assert.equal(runPill("waiting", uws({ answer: "x" }), zh).word, "排队：待恢复");
   assert.equal(runPill("waiting", uws(null)).word, "suspended: waiting on you");
 

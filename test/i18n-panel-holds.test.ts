@@ -146,7 +146,7 @@ test("slotWhere matches English and translates every branch to zh-CN", () => {
 
   assert.equal(slotWhere(slots, active, zh), "implementer，第 1/2 个名额");
   assert.equal(slotWhere(slots, queuedResume, zh), "implementer，已回答 — 等待名额空出后恢复");
-  assert.equal(slotWhere(slots, suspended, zh), "implementer，已休眠等待你处理（名额已释放）");
+  assert.equal(slotWhere(slots, suspended, zh), "implementer，等你处理（名额已释放）");
   assert.equal(slotWhere(slots, ended, zh), "已结束，未占用名额");
   assert.equal(slotWhere(slots, noSlot, zh), "implementer，未占用名额");
 });
@@ -187,12 +187,12 @@ test("eventText matches English and translates every event kind to zh-CN", () =>
   assert.equal(eventText(events[6]!, zh), "权限 allow：git status");
   assert.equal(eventText(events[7]!, zh), "权限 deny：rm -rf /（no-rm）");
   assert.equal(eventText(events[8]!, zh), "alice 已回答 once：npm test");
-  assert.equal(eventText(events[9]!, zh), "等待 15m 后已休眠等你处理（名额已释放）");
-  assert.equal(eventText(events[10]!, zh), "已休眠等你处理（名额已释放）");
+  assert.equal(eventText(events[9]!, zh), "等待 15m 后，等你处理（名额已释放）");
+  assert.equal(eventText(events[10]!, zh), "等你处理（名额已释放）");
   assert.equal(eventText(events[11]!, zh), "收到回答后已恢复（once）");
   assert.equal(eventText(events[12]!, zh), "收到回答后已恢复");
-  assert.equal(eventText(events[13]!, zh), "休眠已清除（state-changed）");
-  assert.equal(eventText(events[14]!, zh), "休眠已清除");
+  assert.equal(eventText(events[13]!, zh), "等待状态已清除（state-changed）");
+  assert.equal(eventText(events[14]!, zh), "等待状态已清除");
   assert.equal(eventText(events[15]!, zh), "由 alice 取消");
   assert.equal(eventText(events[16]!, zh), "由 bob 加入重试队列");
   assert.equal(eventText(events[17]!, zh), "custom.event");

@@ -47,6 +47,7 @@ const labelNames = {
   "kit.decision.stageAccept.question": ["PendingReview"],
   "kit.decision.stageAccept.accept.effect": ["Ready"],
   "kit.cards.action.ready": ["Ready"],
+  "agents.lane.blocked": ["Blocked"],
 };
 
 test("Blocked controls describe the issue regardless of the repository label", () => {
@@ -115,17 +116,19 @@ test("zh-CN panel text keeps one term for hold, suspended run, provider and prof
     }
     if (key.startsWith("kit.panel.holds.title")) {
       assert.match(String(text), /已挂起/, key);
-      assert.doesNotMatch(String(text), /休眠/, `${key}: a hold never reads 休眠`);
+      assert.doesNotMatch(String(text), /休眠|等你处理/, `${key}: a hold is not a suspended run`);
+    }
+    if (/suspend|slot\.suspended/.test(key)) {
+      assert.match(JSON.stringify(text), /等你处理/, `${key}: a suspended run reads 等你处理`);
     }
     if (/suspend|slot\.suspended|event\.clear/.test(key)) {
-      assert.match(JSON.stringify(text), /休眠/, `${key}: a suspended run reads 休眠`);
-      assert.doesNotMatch(JSON.stringify(text), /挂起/, `${key}: a suspended run never reads 挂起`);
+      assert.doesNotMatch(JSON.stringify(text), /挂起|休眠/, `${key}: 挂起 is for a hold only`);
     }
   }
-  // The client keys that show a suspended run or the no-new state use the same terms as the panel text.
+  // The client keys that show a suspended run use the same term as the panel text.
   for (const [key, text] of Object.entries(zhMessages)) {
     if (!/^(runs\.suspended\.|brief\.suspended\.)/.test(key)) continue;
-    assert.doesNotMatch(JSON.stringify(text), /挂起/, `${key}: a suspended run reads 休眠`);
+    assert.doesNotMatch(JSON.stringify(text), /挂起|休眠/, `${key}: a suspended run reads 等你处理`);
   }
   // The panel state words follow the engine control terms (停止领取, 收尾, 停用).
   assert.equal(sharedZh.messages["kit.panel.status.state.no-new"], zhMessages["engine.control.noNewState"]);
@@ -157,6 +160,14 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
     "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
   });
+});
+
+test("one term per meaning on Runs and Agents: 挂起 is a hold only, 获准 is not used for admission", () => {
+  const text = (v: Message) => (typeof v === "string" ? v : Object.values(v).join(" "));
+  for (const [key, value] of Object.entries(apm as Record<string, Message>)) {
+    if (key.startsWith("runs.")) assert.doesNotMatch(text(value), /挂起/, `${key}: 挂起 means a hold, not a suspended run`);
+    if (key.startsWith("runs.") || key.startsWith("agents.")) assert.doesNotMatch(text(value), /获准/, `${key}: 获准 reads as approved`);
+  }
 });
 
 // The Live updates flow: no value names a workflow label (the label checks above have no entry for it),

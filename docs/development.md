@@ -146,16 +146,28 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes. The state reads 已停止领取 |
    | Hold, held | 挂起 | The engine does not start work on an item until the hold ends |
-   | Suspended (run) | 休眠 | A run that left its slot and waits for an answer |
    | Provider | 提供方 | An AI provider such as claude or codex. Do not keep `Provider` in English |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
    The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
-   A hold that ends is a status change. Describe it as 挂起已解除. A suspended run never uses 挂起: it uses 休眠 (休眠已清除 when the suspension ends).
+   A hold that ends is a status change. Describe it as 挂起已解除. A suspended run never uses 挂起 or 休眠: it reads 等你处理 (see the Runs table below), and 等待状态已清除 when the suspension ends.
 
-   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use 休眠 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The panel state words follow the engine control terms: `kit.panel.status.state.no-new` reads 已停止领取, and the off state, its header line and the hard-off text read 已停用 and 强制停用. The client keys `engine.provider.notInProfile`, `engine.profile.*` and `engine.providers.*` still say 配置档案. A later batch of `client/i18n/zh-CN/apm.ts` changes them to 配置档.
+   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use the same 等你处理 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The panel state words follow the engine control terms: `kit.panel.status.state.no-new` reads 已停止领取, and the off state, its header line and the hard-off text read 已停用 and 强制停用. The client keys `engine.provider.notInProfile`, `engine.profile.*` and `engine.providers.*` still say 配置档案. A later batch of `client/i18n/zh-CN/apm.ts` changes them to 配置档.
+
+   The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Slot | 名额 | A run place of a role |
+   | Quota | 额度 | Provider usage limit |
+   | Broker denial | 权限拒绝 | Runs diagnostics. Do not use 代理, which reads as Agent |
+   | Admitted | 待启动 | A job that starts at the next tick. Do not use 获准, which reads as approved (审批) |
+   | Suspended run | 等你处理 | A run that waits on you in Runs. Keep 挂起 for a hold (`agents.booth.holds`) |
+   | Backing off | {minutes} 分钟后重试 | The engine waits, then retries |
+
+   The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 
    The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.

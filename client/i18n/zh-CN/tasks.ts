@@ -163,7 +163,7 @@ const tasks: Partial<Record<MessageKey, Message>> = {
   "brief.handOff.a11y": "将 {run} 交接给 {target}",
   "brief.handOff.noProvider": "当前配置档中没有其他提供方。",
   "brief.suspended.answered": "已回答 — 排队等待恢复",
-  "brief.suspended.title": "已暂时休眠（等待你）",
+  "brief.suspended.title": "暂时等你处理",
   "brief.suspended.answeredDetail": "已记录你的回答（{answer}）。{role} 名额一有空位，该运行就会自动恢复。",
   "brief.suspended.detail": "等待用户判断（{reason}）已超过 {wait}（自 {since}）。已释放其 {role} 名额，以便其他任务继续。",
   "brief.delivery.line": "交付：{what}",
