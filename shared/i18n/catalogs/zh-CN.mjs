@@ -263,6 +263,7 @@ export default {
     "kit.panel.runs.source.overrideNoExpiry": "覆盖 · 无期限",
     "kit.panel.runs.source.profile": "配置档：{profile}",
     "kit.panel.runs.source.host": "preferences.json",
+    "kit.panel.runs.source.hostZone": "主机时区",
     "kit.panel.runs.source.settings": "settings.yml",
     "kit.panel.runs.source.settingsRepo": "settings.yml · {repo}",
     "kit.panel.runs.event.created": "已创建",

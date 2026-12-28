@@ -63,7 +63,7 @@
         "image": {
           "type": "string",
           "minLength": 1,
-          "description": "the container image that runs `commands.test` when `engine.hostLoad.testRunner` is `container`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3"
+          "description": "the container image that runs `commands.test`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3"
         },
         "dockerfile": {
           "type": "string",
@@ -81,13 +81,12 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back",
-          "default": []
+          "description": "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back; default none"
         }
       },
       "x-apm-scope": "repo",
       "x-apm-home": "repo",
-      "description": "the test container of `apm-flow test` (used when `engine.hostLoad.testRunner` is `container`)"
+      "description": "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host"
     },
     "branchPrefix": {
       "type": "string",
@@ -479,6 +478,10 @@
           "type": "string",
           "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$",
           "default": "en"
+        },
+        "timeZone": {
+          "type": "string",
+          "description": "IANA time zone or UTC. Default: host time zone."
         }
       },
       "x-apm-scope": "policy",
@@ -1304,14 +1307,6 @@
               ],
               "description": "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1",
               "default": null
-            },
-            "testRunner": {
-              "enum": [
-                "host",
-                "container"
-              ],
-              "description": "where `apm-flow test` runs `commands.test`: `host` runs it in the checkout; `container` runs it in a Linux container on a copy of the checkout (the repository setting `testContainer` tunes the image); a container runtime that does not answer falls back to the host with a warning",
-              "default": "host"
             }
           },
           "description": "the host load guard: no new work while the host is overloaded"

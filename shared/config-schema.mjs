@@ -11,6 +11,7 @@
 // Lists replace on merge unless the node is marked `additive` (then the layers' items are concatenated, deduplicated)
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
+import { resolveTimeZone } from "./time-zone.mjs";
 import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
 import { safeRelPath } from "./safe-rel-path.mjs";
 import { DEFAULT_TRUSTED_DOMAINS, DOMAIN_PATTERN } from "./trusted-domains.mjs";
@@ -74,6 +75,12 @@ export const STALE_KEYS = {
 };
 const REMOVED_KEYS = ["maxImplementers"];
 
+// Keys the schema no longer has and that need no migration: reading one is a warning that names what replaced it, so
+// a machine file that still holds it keeps working. Writing it is refused (notAKey).
+export const RETIRED_KEYS = {
+  "engine.hostLoad.testRunner": "engine.hostLoad.testRunner: removed; it has no effect. The repository key testContainer selects the container runner of apm-flow test. Remove the key: apm-flow settings unset engine.hostLoad.testRunner, or apm-flow profile unset <profile> engine.hostLoad.testRunner.",
+};
+
 // A key the schema renamed: reading a config that still has it is a warning and its value goes to the new key
 // (applyRenamedKeys); writing it stays refused (STALE_KEYS).
 export const RENAMED_KEYS = {
@@ -130,7 +137,12 @@ export function applyRenamedKeys(raw) {
   return { raw: out, warnings, found };
 }
 // The refusal for a key that is not in the schema: a removed key names its migration.
-export const notAKey = (key, hint = "") => STALE_KEYS[Array.isArray(key) ? key.join(".") : String(key)] ?? `${key}: not a config key${hint}`;
+// Whether a write may name the key: a key of the schema, or the removal of a retired key (the warning asks for it).
+export const writableKey = (key, removal) => Boolean(nodeAt(key)) || (removal && Object.hasOwn(RETIRED_KEYS, Array.isArray(key) ? key.join(".") : String(key)));
+export const notAKey = (key, hint = "") => {
+  const k = Array.isArray(key) ? key.join(".") : String(key);
+  return STALE_KEYS[k] ?? RETIRED_KEYS[k] ?? `${key}: not a config key${hint}`;
+};
 
 const node = (t, o = {}) => ({ t, ...o });
 const str = (o) => node("string", o);
@@ -190,11 +202,11 @@ export const SCHEMA = setHomes(obj({
   skillPreflight: bool({ scope: "repo", default: true, doc: "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)" }),
   testContainer: obj({
-    image: str({ min: 1, doc: "the container image that runs `commands.test` when `engine.hostLoad.testRunner` is `container`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3" }),
+    image: str({ min: 1, doc: "the container image that runs `commands.test`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3" }),
     dockerfile: str({ min: 1, doc: "a repository-relative Dockerfile the kit builds for the test container; not together with `image`" }),
     setup: str({ min: 1, doc: "the command that installs the dependencies in the container before `commands.test`; default `commands.setup`, else `npm ci`" }),
-    outputs: list(str({ min: 1 }), { default: [], doc: "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back" }),
-  }, { scope: "repo", doc: "the test container of `apm-flow test` (used when `engine.hostLoad.testRunner` is `container`)" }),
+    outputs: list(str({ min: 1 }), { doc: "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back; default none" }),
+  }, { scope: "repo", doc: "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host" }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
   worktreeSeeds: list(
@@ -227,7 +239,7 @@ export const SCHEMA = setHomes(obj({
     { scope: "any" },
   ),
   approveCommand: str({ scope: "repo", default: "/approve", pattern: "^\\S+$" }),
-  report: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" }) }, { scope: "policy" }),
+  report: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" }), timeZone: str({ doc: "IANA time zone or UTC. Default: host time zone." }) }, { scope: "policy" }),
   verifierMemory: str({ scope: "repo", default: ".github/apm/verifier-memory.md" }),
   board: obj({ unblockTo: str({ default: "Ready" }), verdictPattern: str({ default: "verdict|review" }), blockedTemplate: str({ default: "" }) }, { scope: "repo" }),
   dispatch: obj(
@@ -317,7 +329,6 @@ export const SCHEMA = setHomes(obj({
       holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
       fseventsdMaxMB: int({ default: 1024, min: 0, doc: "the resident memory of the macOS fseventsd daemon, in MB, above which apm-flow doctor and the board warn that `sudo killall fseventsd` is needed; a signal only, it pauses nothing; 0 turns the warning off" }),
       testSlots: union([int({ min: 0 }), node("null")], { default: null, doc: "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1" }),
-      testRunner: oneOf(["host", "container"], { default: "host", doc: "where `apm-flow test` runs `commands.test`: `host` runs it in the checkout; `container` runs it in a Linux container on a copy of the checkout (the repository setting `testContainer` tunes the image); a container runtime that does not answer falls back to the host with a warning" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
@@ -501,6 +512,11 @@ export function validateValue(value, n = SCHEMA, at = []) {
     return r.errors.length === 0;
   };
   if (value === undefined) return { errors, warnings };
+  if (where === "report.timeZone") {
+    const { warning } = resolveTimeZone(value);
+    if (warning) warnings.push(warning);
+    return { errors, warnings };
+  }
   // A whole config: a renamed key is a warning, and its value is checked under the new name.
   if (n === SCHEMA && !at.length) {
     const r = applyRenamedKeys(value);
@@ -536,6 +552,7 @@ const checkObject = (value, n, { errors, warnings, where, at, check }) => {
   for (const [k, v] of Object.entries(value)) {
     if (n.fields[k]) check(v, n.fields[k], [...at, k]);
     else if (n.removed?.includes(k) && STALE_KEYS[joinKey([...at, k])]) errors.push(STALE_KEYS[joinKey([...at, k])]);
+    else if (RETIRED_KEYS[joinKey([...at, k])]) warnings.push(RETIRED_KEYS[joinKey([...at, k])]);
     else if (!n.open) {
       const s = suggest(k, Object.keys(n.fields));
       warnings.push(`${joinKey([...at, k])}: unknown key${s ? ` (did you mean ${joinKey([...at, s])}?)` : ""}`);
@@ -862,6 +879,10 @@ export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [
 
 // repoFile (a new entry): the repository file of the checkout, in the order of P6. With it, an override of a key whose
 // home is `repo` is refused too (P7). An entry that is already recorded passes without it, so it can still be extended.
+export function overridesZone(key, value) {
+  return key === "report.timeZone" || (key === "report" && value?.timeZone !== undefined);
+}
+
 export function validateRuntimeEntry(e, { repoFile } = {}) {
   const { errors } = validateValue(e, RUNTIME_ENTRY, ["runtime"]);
   if (!isObj(e)) return errors.length ? errors : ["runtime: an entry must be a mapping"];
@@ -878,6 +899,7 @@ export function validateRuntimeEntry(e, { repoFile } = {}) {
   if (e.kind === "override" && typeof e.key === "string") {
     const n = nodeAt(e.key);
     if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
+    else if (overridesZone(e.key, e.value)) errors.push("Set report.timeZone in settings.yml without --repo.");
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
     else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
     // A value that reaches a key of the home `repo` counts too, also when the key named is a parent (`dispatch.backlog`).

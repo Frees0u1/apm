@@ -7,14 +7,21 @@ import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
-import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, STALE_KEYS, splitKey, validateHomeFile, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, GRANT, misplacedKeys, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, STALE_KEYS, splitKey, validateHomeFile, validateRuntimeEntry, validateValue, writableKey } from "../../../shared/config-schema.mjs";
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, machineProfilesDir, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with settings.mjs (it uses parseYamlFile), used only at call time.
-import { editSettings as editSettingsFile, parseSettings, parseYamlFile, selectProfile, withSettingsLock } from "./settings.mjs";
+import { editSettings as editSettingsFile, parseSettings, parseYamlFile, pruneEmpty, selectProfile, withSettingsLock } from "./settings.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+
+// Removes one key from a YAML document and the mappings that the removal leaves empty.
+function remove(doc, key) {
+  const at = splitKey(key);
+  doc.deleteIn(at);
+  pruneEmpty(doc, at);
+}
 import { pickRepoConfig } from "../../../shared/repo-config.mjs";
 import { firstLine, sameName } from "../../../shared/helpers.mjs";
 import { readRegistry } from "../repos.mjs";
@@ -278,11 +285,11 @@ export class ConfigStore {
   // The read, the edit and the write happen under one lock, so two concurrent edits never lose one.
   editProfile(name, key, value, { by } = {}) {
     const file = this.profileFile(name);
-    if (!nodeAt(key)) throw new Error(notAKey(key, " (apm-flow config schema lists them)"));
+    if (!writableKey(key, value === undefined)) throw new Error(notAKey(key, " (apm-flow config schema lists them)"));
     return withLock(this.dir, () => {
       if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
       const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
-      if (value === undefined) doc.deleteIn(splitKey(key));
+      if (value === undefined) remove(doc, key);
       else doc.setIn(splitKey(key), value);
       return this.#writeProfileLocked(name, String(doc), { by, replace: true, event: value === undefined ? "profile.unset" : "profile.set" });
     });
@@ -290,7 +297,7 @@ export class ConfigStore {
 
   // Sets or removes keys of settings.yml (or of repos.<repo>) under the settings lock, in one validated, atomic write.
   // Where this repository reads the new layout, the effective config must also get no error it did not have. In the old
-  // layout the loader reads only report.language from the file, so the schema check of the file is all there is.
+  // layout the loader reads only report.language and report.timeZone from the file, so the schema check of the file is all there is.
   editSettings(changes, { repo, by } = {}) {
     const check = this.layout() === "machine" ? (raw) => this.#newSettingsErrors(raw) : undefined;
     const result = editSettingsFile(changes, { repo, env: this.env, check });
@@ -355,7 +362,7 @@ export class ConfigStore {
   editMachineProfile(name, changes, { by } = {}) {
     const keys = Object.keys(changes || {});
     if (!keys.length) throw new Error("no changes");
-    for (const k of keys) if (!nodeAt(k)) throw new Error(notAKey(k, " (apm-flow config schema lists them)"));
+    for (const k of keys) if (!writableKey(k, changes[k] === null)) throw new Error(notAKey(k, " (apm-flow config schema lists them)"));
     const file = this.machineProfileFile(name);
     if (!fs.existsSync(file)) throw new Error(`profile "${name}" has no file in ${machineProfilesDir(this.env)}: create ${name}.yml there`);
     const label = `profile ${name}`;
@@ -364,7 +371,7 @@ export class ConfigStore {
       if (doc.errors.length) throw new Error(`not written: ${label}: not valid YAML: ${firstLine(doc.errors[0])}`);
       const old = doc.toJS() ?? {};
       for (const k of keys) {
-        if (changes[k] === null) doc.deleteIn(splitKey(k));
+        if (changes[k] === null) remove(doc, k);
         else doc.setIn(splitKey(k), changes[k]);
       }
       const raw = doc.toJS() ?? {};
@@ -383,12 +390,12 @@ export class ConfigStore {
     const file = this.profileFile(name);
     const keys = Object.keys(changes || {});
     if (!keys.length) throw new Error("no changes");
-    for (const k of keys) if (!nodeAt(k)) throw new Error(notAKey(k, " (apm-flow config schema lists them)"));
+    for (const k of keys) if (!writableKey(k, changes[k] === null)) throw new Error(notAKey(k, " (apm-flow config schema lists them)"));
     return withLock(this.dir, () => {
       if (!fs.existsSync(file)) throw new Error(`no local profile "${name}"`);
       const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
       for (const k of keys) {
-        if (changes[k] === null) doc.deleteIn(splitKey(k));
+        if (changes[k] === null) remove(doc, k);
         else doc.setIn(splitKey(k), changes[k]);
       }
       return this.#writeProfileLocked(name, String(doc), { by, replace: true, event: "profile.edit" });

@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, REPO_SETTINGS_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
+import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, notAKey, REPO_SETTINGS_KEYS, RETIRED_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
 import type { Home, SchemaNode } from "../shared/config-schema.mjs";
+import { hostTimeZone } from "../shared/time-zone.mjs";
 import { safeRelPath } from "../shared/safe-rel-path.mjs";
 
 // The kit's CLI module has no type declarations; only parseConfig is needed here.
@@ -15,6 +16,10 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 test("config schema: kit defaults equal the defaults the old validator fills in", () => {
   const legacy = parseConfig("maintainers: [alice]\nlabels: []\n").config;
   const kit = kitDefaults();
+  // The host zone is available only at run time.
+  const report = legacy.report as { language: string; timeZone: string };
+  assert.deepEqual(legacy.report, { ...kit.report as object, timeZone: hostTimeZone() });
+  legacy.report = { language: report.language };
   // The old validator fills only permissions.trustedDomains (the one permissions default with no code fallback); the other permissions keys have code fallbacks.
   for (const key of Object.keys(legacy).filter((k) => !["maintainers", "labels", "permissions"].includes(k))) assert.deepEqual(kit[key], legacy[key], key);
   assert.deepEqual(legacy.permissions, { trustedDomains: (kit.permissions as { trustedDomains: string[] }).trustedDomains });
@@ -159,12 +164,14 @@ test("config schema: worktreeSeeds validates string and object entries and rejec
   }
 });
 
-test("config schema: engine.hostLoad.testRunner is host or container, default host, policy scope, home settings (#2271)", () => {
-  assert.equal((kitDefaults().engine as { hostLoad: { testRunner: string } }).hostLoad.testRunner, "host");
-  assert.equal(scopeOf("engine.hostLoad.testRunner"), "policy");
-  assert.equal(homeOf("engine.hostLoad.testRunner"), "settings");
-  for (const ok of ["host", "container"]) assert.deepEqual(validateValue({ engine: { hostLoad: { testRunner: ok } } }).errors, [], ok);
-  for (const bad of ["docker", "", 1, true]) assert.notDeepEqual(validateValue({ engine: { hostLoad: { testRunner: bad } } }).errors, [], String(bad));
+test("config schema: engine.hostLoad.testRunner is removed: reading it is one warning and no error, writing it is refused (#2271, #2375)", () => {
+  assert.equal((kitDefaults().engine as { hostLoad: { testRunner?: string } }).hostLoad.testRunner, undefined);
+  assert.equal((kitDefaults() as { testContainer?: unknown }).testContainer, undefined, "testContainer is absent unless the repository sets it");
+  const v = validateValue({ engine: { hostLoad: { testRunner: "container" } } });
+  assert.deepEqual(v.errors, []);
+  assert.deepEqual(v.warnings, [RETIRED_KEYS["engine.hostLoad.testRunner"]]);
+  assert.match(v.warnings[0], /testContainer/);
+  assert.equal(notAKey("engine.hostLoad.testRunner"), RETIRED_KEYS["engine.hostLoad.testRunner"]);
   assert.deepEqual(validateValue({ engine: { hostLoad: { testSlots: 2 } } }).errors, [], "a config without the key stays valid");
 });
 

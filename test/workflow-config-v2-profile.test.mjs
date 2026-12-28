@@ -342,3 +342,14 @@ test("a machine profile write holds the settings lock, so profile use never chec
   store.writeMachineProfile("shared", fs.readFileSync(store.machineProfileFile("shared"), "utf8"), { by: BY, replace: true, event: "profile.save" });
   assert.deepEqual(seen, [true, true]);
 });
+
+test("a machine profile edit removes a retired key with null and refuses a value (#2378)", () => {
+  const root = repo("retired-profile");
+  ok(profile(root, "new", ["old"], { from: "repo:claude-only" }));
+  const store = storeFor(root);
+  const file = store.machineProfileFile("old");
+  fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}engine:\n  hostLoad:\n    testRunner: container\n`);
+  assert.throws(() => store.editMachineProfile("old", { "engine.hostLoad.testRunner": "host" }, { by: BY }), /engine\.hostLoad\.testRunner: removed/);
+  store.editMachineProfile("old", { "engine.hostLoad.testRunner": null }, { by: BY });
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /engine|testRunner/);
+});

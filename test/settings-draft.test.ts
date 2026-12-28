@@ -3,7 +3,16 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { draftReducer, initialDraft, type Draft, type DraftAction } from "../client/settings-draft.ts";
+import { saveTargetOf } from "../shared/panel-settings.ts";
+import type { ConfigView } from "../shared/panel.ts";
 import type { Settings } from "../shared/contracts.ts";
+
+test("both layouts save the zone in machine settings", () => {
+  for (const layout of ["legacy", "machine"]) {
+    const view = { selection: { layout }, sources: {} } as ConfigView;
+    assert.deepEqual(saveTargetOf(view, "report.timeZone"), { to: "settings" });
+  }
+});
 
 const run = (s: Draft, ...actions: DraftAction[]) => actions.reduce(draftReducer, s);
 const stored = {

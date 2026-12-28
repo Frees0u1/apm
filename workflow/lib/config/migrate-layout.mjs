@@ -160,10 +160,10 @@ function settingsParts(ctx) {
   const parts = [];
   for (const r of ctx.repos.values()) {
     const a = r.active ? r.profiles.get(r.active) : null;
-    if (a) parts.push({ repo: r.slug, leaves: new Map([...a.leaves].filter(([k]) => homeOf(k) === "settings")), info: a.info });
+    if (a) parts.push({ repo: r.slug, leaves: new Map([...a.leaves].filter(([k]) => k !== "report.timeZone" && homeOf(k) === "settings")), info: a.info });
   }
   if (ctx.machineStores.length || ctx.settingsExists) {
-    const own = new Map([...leaves(ctx.existing)].filter(([k]) => homeOf(k) === "settings"));
+    const own = new Map([...leaves(ctx.existing)].filter(([k]) => k !== "report.timeZone" && homeOf(k) === "settings"));
     parts.push({ repo: null, leaves: own, info: new Map([...own.keys()].map((k) => [k, { label: "settings.yml", byRepoFile: false }])) });
   }
   return parts;
@@ -359,12 +359,14 @@ export function listStale(gh) {
 function planCheckout(ctx, stale) {
   const { store } = ctx;
   const out = { repo: store.slug, rename: null, removed: [], rollout: ROLLOUT, staleBranches: [], notes: [] };
-  const own = repoLayer(store.root, stateDirOf(store.slug, store.env));
+  // The working tree decides, not repoLayer: in a primary checkout repoLayer reads the recorded commit, which keeps the old
+  // path until the rename PR merges. renameCheckout changes the working tree, so the plan must look at the same files.
   const has = (rel) => fs.existsSync(path.join(store.root, rel));
-  if (own.legacy) {
+  if (has(LEGACY_REPO_CONFIG_PATH) && !has(REPO_CONFIG_PATH)) {
     out.rename = { from: LEGACY_REPO_CONFIG_PATH, to: REPO_CONFIG_PATH };
-    for (const key of misplacedByHome(applyRenamedKeys(own.raw).raw, "repo")) out.removed.push({ key, home: homeOf(key), file: HOME_FILES[homeOf(key)].file });
-  } else if (own.rel && has(LEGACY_REPO_CONFIG_PATH)) out.notes.push(`${LEGACY_REPO_CONFIG_PATH} is ignored, because ${REPO_CONFIG_PATH} exists; remove the old file by PR`);
+    const raw = parseYamlFile(path.join(store.root, LEGACY_REPO_CONFIG_PATH), LEGACY_REPO_CONFIG_PATH);
+    for (const key of misplacedByHome(applyRenamedKeys(raw).raw, "repo")) out.removed.push({ key, home: homeOf(key), file: HOME_FILES[homeOf(key)].file });
+  } else if (has(LEGACY_REPO_CONFIG_PATH)) out.notes.push(`${LEGACY_REPO_CONFIG_PATH} is ignored, because ${REPO_CONFIG_PATH} exists; remove the old file by PR`);
   out.staleBranches = stale.list;
   if (stale.note) out.notes.push(stale.note);
   ctx.checkout = out;

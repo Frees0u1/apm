@@ -1,4 +1,4 @@
-import { profileCommand } from "../workflow/lib/config/commands.mjs";
+import { settingsCommand, profileCommand } from "../workflow/lib/config/commands.mjs";
 // The loader resolves a repository in the old layout (an `active` file) or in the new one (settings.yml and
 // machine profiles), sections P3, P4, P5 and P7 of workflow/spec/config.md.
 import assert from "node:assert/strict";
@@ -10,9 +10,42 @@ import test from "node:test";
 import { sourceBadge, sourceSchema } from "../shared/panel.ts";
 import { identitySettings, loadConfig } from "../workflow/lib/config.mjs";
 import { machineProfilesDir, preferencesPath, settingsPath } from "../workflow/lib/config/paths.mjs";
-import { clearResolvedConfig, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { applyOverrides, clearResolvedConfig, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { readSettings, selectProfile } from "../workflow/lib/config/settings.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+
+test("both layouts share the zone and follow host changes after unset", () => {
+  const m = machine();
+  const a = m.repo("acme/a").store;
+  const b = m.repo("acme/b").store;
+  legacy(a, "mine");
+  fs.writeFileSync(path.join(a.profilesDir, "mine.yml"), "report: {timeZone: UTC}\n");
+  settingsCommand(b, "set", ["report.timeZone", "Asia/Shanghai"]);
+  for (const store of [a, b]) assert.equal(resolveConfig(store).config.report.timeZone, "Asia/Shanghai");
+  assert.match(resolveConfig(a).warnings.join(" "), /report.timeZone.*settings.yml/);
+  settingsCommand(b, "unset", ["report.timeZone"]);
+  for (const store of [a, b]) assert.equal(resolveConfig(store).config.report.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const previous = process.env.TZ;
+  try {
+    for (const zone of ["UTC", "Asia/Tokyo"]) {
+      process.env.TZ = zone;
+      assert.equal(resolveConfig(b).config.report.timeZone, zone);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
+
+test("recorded zone overrides identify the entry to remove", () => {
+  for (const key of ["report", "report.timeZone"]) {
+    const value = key === "report" ? { timeZone: "UTC" } : "UTC";
+    const store = { runtime: () => [{ key, value, id: "old" }] };
+    const { config, warnings } = applyOverrides(store, {});
+    assert.deepEqual(config, {});
+    assert.match(warnings.join(), /runtime old: .*report.timeZone.*apm-flow override rm old/);
+  }
+});
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const REPO_FILE = "maintainers: [alice]\nlabels: []\n";
@@ -148,10 +181,11 @@ test("old layout: an active file keeps the old layers and gives W3, W4, W5 and W
   fs.writeFileSync(store.profileFile("mine"), "dispatch:\n  capacity:\n    implementer: 3\nidentity: app\n");
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
   fs.writeFileSync(preferencesPath(m.env), JSON.stringify({ language: "ja" }));
-  m.settings("report:\n  language: fr\n");
+  m.settings("report:\n  language: fr\n  timeZone: Asia/Shanghai\n");
   const r = resolveConfig(store, { runtime: false });
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "host", "profile"]);
+  assert.equal(r.config.report.timeZone, "Asia/Shanghai");
   assert.equal(r.config.report.language, "ja", "preferences.json is the host layer while it exists");
   assert.equal(r.config.identity, "app", "a profile key keeps its old effect");
   assert.deepEqual(r.warnings.filter((w) => /old location|has its home|retired/.test(w) && !/^\.github\/apm\.example\.yml/.test(w)).sort(), [
@@ -160,6 +194,13 @@ test("old layout: an active file keeps the old layers and gives W3, W4, W5 and W
     "profile mine: identity has its home in settings.yml. The value applies until the next formal release. Run apm-flow migrate to move it.",
     ".github/apm/profiles: repository profile templates are retired. Use a kit template (apm-flow profile ls). The folder loads until the next formal release.",
   ].sort());
+  m.settings("report: [");
+  const broken = resolveConfig(store);
+  assert.deepEqual(broken.errors, []);
+  assert.equal(broken.config.report.language, "ja");
+  assert.equal(broken.config.report.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  assert.match(broken.warnings.join(), /settings\.yml: not valid YAML/);
+  m.settings("report: {language: fr}\n");
   // Without preferences.json, report.language of settings.yml is the fallback.
   fs.rmSync(preferencesPath(m.env));
   const fallback = resolveConfig(store, { runtime: false });
@@ -302,6 +343,7 @@ test("writers do not move a repository: profile new and profile use write machin
 test("the panel contract accepts the settings layer and badges it in en and zh-CN", () => {
   assert.ok(sourceSchema.safeParse({ layer: "settings", file: "settings.yml" }).success);
   const own = sourceSchema.parse({ layer: "settings", repo: "acme/widgets" });
+  assert.equal(sourceBadge(sourceSchema.parse({ layer: "host-zone" }), 0).text, "Host time zone");
   assert.equal(sourceBadge({ layer: "settings" }, 0).text, "settings.yml");
   assert.equal(sourceBadge(own, 0).text, "settings.yml · acme/widgets");
   assert.equal(sourceBadge(own, 0).kind, "settings");

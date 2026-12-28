@@ -255,7 +255,7 @@ test("identity and appSlug go below repos.<owner/repo> in the new layout and to 
   assert.equal(read(SETTINGS), "profiles:\n  default: top3\n");
 });
 
-test("settings set in the old layout writes the file and says this repository reads it only for report.language", () => {
+test("settings set in the old layout writes the file and says this repository reads it only for report.language and report.timeZone", () => {
   fresh();
   const root = legacyRepo("sw-note");
   ok(profile(root, "new", ["mine"]));
@@ -263,6 +263,15 @@ test("settings set in the old layout writes the file and says this repository re
   assert.match(ok(settings(root, "set", ["quota.pausePercent", "80"])), /note: this repository is in the old layout .*only for report\.language/);
   assert.match(read(SETTINGS), /pausePercent: 80/);
   assert.doesNotMatch(ok(settings(root, "set", ["report.language", "zh-CN"])), /note:/);
+  assert.doesNotMatch(ok(settings(root, "set", ["report.timeZone", "Asia/Shanghai"])), /note:/);
+  const warning = ok(cli(root, "settings", "set", "report.timeZone", "Asia/Shangai"));
+  assert.match(warning, /warning: .*report.timeZone.*host zone/);
+  ok(settings(root, "set", ["report.timeZone", "Asia/Shanghai"]));
+  const shown = JSON.parse(ok(cli(root, "config", "--json")));
+  assert.equal(shown.sources["report.timeZone"].layer, "settings");
+  assert.equal(shown.config.report.timeZone, "Asia/Shanghai");
+  assert.match(ok(cli(root, "config")), /report.timeZone: settings/);
+  assert.throws(() => storeFor(root).editSettings({ "report.timeZone": "UTC" }, { repo: "acme/sw-note" }), /report.timeZone/);
 });
 
 test("the selected profile of the new layout: a refused change leaves its file as it was, and no selection or no file is said plainly", () => {
@@ -296,4 +305,20 @@ test("quota set: a backlog share that cannot be written leaves settings.yml as i
   const r = cli(root, "quota", "set", "--pause", "70", "--backlog", "50");
   assert.notEqual(r.status, 0);
   assert.equal(read(SETTINGS), "profiles:\n  default: top3\n");
+});
+
+test("settings: unset removes a retired key and the mappings it leaves empty; set of a retired key stays refused (#2378)", () => {
+  fresh();
+  const root = repo("sw-retired");
+  fs.writeFileSync(SETTINGS, "engine:\n  hostLoad:\n    testRunner: container\nquota:\n  pausePercent: 80 # keep\n");
+  const set = settings(root, "set", ["engine.hostLoad.testRunner", "host"]);
+  assert.notEqual(set.status, 0);
+  assert.match(set.stderr, /engine\.hostLoad\.testRunner: removed/);
+  assert.match(read(SETTINGS), /testRunner: container/, "a refused set changes nothing");
+  ok(settings(root, "unset", ["engine.hostLoad.testRunner"]));
+  assert.deepEqual(readSettings(ENV).raw, { quota: { pausePercent: 80 } });
+  assert.match(read(SETTINGS), /pausePercent: 80 # keep/);
+  const unknown = settings(root, "unset", ["engine.hostLoad.noSuchKey"]);
+  assert.notEqual(unknown.status, 0, "an unknown key is still refused");
+  assert.match(unknown.stderr, /not a config key/);
 });

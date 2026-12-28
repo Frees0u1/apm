@@ -1,5 +1,13 @@
 # Configuration
 
+## Report time zone
+
+Set `report.timeZone` at the top level of `settings.yml` for all repositories that share the config home. Both layouts read this key even when `preferences.json` supplies the language. A repository file, profile, repository section or runtime override cannot set the zone.
+
+Run `apm-flow settings set report.timeZone Asia/Shanghai` to select an IANA zone or use `UTC`. Run `apm-flow settings unset report.timeZone` to use the host zone. Invalid values, including numeric offsets, give a warning and use the host zone. The CLI warns when you save an invalid zone.
+
+Run `apm-flow config` or `apm-flow config explain report.timeZone` to see the value and source. Both commands support `--json`. The source is `settings` for a valid explicit value and `host-zone` for the host time zone. Migration keeps an explicit setting and leaves an absent key unset.
+
 This guide explains how APM configuration works. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For installation and setup steps, see [setup.md](setup.md).
 
 Each key has one home file. See [One home for each key](../workflow/spec/config.md#one-home-for-each-key-2188). The homes are `.github/apm/config.yml` (the repository), `settings.yml` (the machine) and a machine profile (the run policy). The schema reference (`apm-flow config schema`) shows the home of each key in the field `x-apm-home`. During the window, the old locations still load with a warning. The old repository file is `.github/apm.example.yml`. To convert a machine, follow [Converting to the new layout](#converting-to-the-new-layout).
@@ -160,7 +168,8 @@ The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implemente
 - A second `--pick` for one key, or a second `--default`, is refused.
 - The move of the `active` file is the switch. Until it moves, a repository reads its old files. If a run stops, every repository still has a complete config. Run the same command with the same answers to finish the conversion.
 - At the end, the step renames `.github/apm.example.yml` to `.github/apm/config.yml` in the working tree of the current checkout. It removes the keys whose home is another file and keeps the comments. It does not commit the change, and it does not change the file of another repository. Commit the change by PR after the rollout order that the output prints.
-- A second run changes nothing and prints `layout: nothing to do`.
+- The command decides from the working tree of the current checkout whether the rename is pending. It does not read the recorded default-branch commit for this decision. In a primary checkout, that commit keeps the old path until the rename PR merges. So the rename is pending only when the old file exists and the new file does not.
+- A second run changes nothing and prints `layout: nothing to do`. This holds before the rename PR merges.
 
 #### Migration guide
 
@@ -231,14 +240,13 @@ engine:
     holdMinutes: 10        # how long one pause lasts; the engine extends it while the overload stays
     fseventsdMaxMB: 1024   # fseventsd memory in MB above which doctor and the board warn; 0 = no warning
     testSlots: null        # how many `apm-flow test` runs go at one time on the host; 0 = no limit; null = 1 per 6 cores
-    testRunner: host       # host or container: where `apm-flow test` runs `commands.test`
 ```
 
 `fseventsdMaxMB` does not affect the guard. On macOS the engine reads the memory of the file event daemon `fseventsd` each tick. That daemon can grow to many GB after a burst of file events, and it does not recover by itself. When the memory is above the limit, `apm-flow doctor` shows the warning `host.fseventsd`, and the board shows a chip such as `fseventsd 9.2 GB: run sudo killall fseventsd`. The command needs root, so you run it. The warning pauses nothing and never fails doctor. `0` turns the warning off. On another system, or when `ps` fails, there is no warning.
 
 `testSlots` does not affect the guard. It limits the full test runs of the implementers: `apm-flow test` runs `commands.test` in the checkout root, and it first waits for a free slot that all checkouts of the host share. Use a whole number of 0 or more. `0` turns the slot off. `null` gives one slot for each 6 cores, and at least 1. `CI` set also turns the slot off. When `commands.test` is empty, `apm-flow test` prints a warning, takes no slot and exits 0. See [Test slots](development.md#test-slots).
 
-`testRunner: container` makes `apm-flow test` run `commands.test` in a Linux container, on a copy of the checkout that lives in the container. The default `host` keeps the old behavior. The container runtime is a Docker-compatible CLI (`docker`). If no runtime answers, or the container does not start, `apm-flow test` prints one warning line that names the reason and runs the command on the host. The repository key `testContainer` in `.github/apm.example.yml` tunes the container:
+The repository key `testContainer` in `.github/apm.example.yml` selects where `apm-flow test` runs `commands.test`. With the key, it runs the command in a Linux container, on a copy of the checkout that lives in the container. An empty mapping (`testContainer: {}`) is valid and uses the default image. Without the key, it runs the command on the host. The tests of some repositories cannot run in a Linux container, for example tests that need macOS or a host service. Such a repository sets no `testContainer`. The container runtime is a Docker-compatible CLI (`docker`). If no runtime answers, or the container does not start, `apm-flow test` prints one warning line that names the reason and runs the command on the host. The keys of `testContainer` tune the container:
 
 ```yaml
 testContainer:
@@ -246,6 +254,8 @@ testContainer:
   setup: npm ci          # the install command; default: commands.setup, else `npm ci`
   outputs: [coverage]    # repository-relative paths that the kit copies back after the run
 ```
+
+The machine key `engine.hostLoad.testRunner` is removed and has no effect. While a machine file still holds it, the config gives a warning. Add `testContainer` to the repository config by PR. Then remove `engine.hostLoad.testRunner` with `apm-flow settings unset engine.hostLoad.testRunner` or `apm-flow profile unset <profile> engine.hostLoad.testRunner`. `apm-flow migrate` does not copy the key.
 
 With no `image` and no `dockerfile`, the kit builds `node:<major>` (from `engines.node` in `package.json`) with `git` and `python3`. See the container runner in [Test slots](development.md#test-slots).
 

@@ -1,5 +1,6 @@
 // The apply of the step `layout` (section P7, step 11, of workflow/spec/config.md) and its wiring into `apm-flow migrate`.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,7 +8,9 @@ import test from "node:test";
 import YAML from "yaml";
 import { migrate, parseLayoutAnswers } from "../workflow/lib/config/commands.mjs";
 import { applyLayout } from "../workflow/lib/config/migrate-layout-apply.mjs";
-import { machineProfilesDir, preferencesPath, settingsPath } from "../workflow/lib/config/paths.mjs";
+import { planLayout } from "../workflow/lib/config/migrate-layout.mjs";
+import { machineProfilesDir, preferencesPath, settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { clearResolvedConfig, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { writeRegistry } from "../workflow/lib/repos.mjs";
@@ -119,6 +122,7 @@ test("AC-1: a dry run prints the plan, --json has layout, the answers reach the 
   assert.match(text, /not ready/);
   const picked = run({ pick: { identity: "kit" } }, true).json;
   assert.equal(picked.layout.conflicts.length, 0);
+  assert.equal(picked.layout.settings.target.report?.timeZone, undefined);
   assert.equal(picked.layout.settings.target.identity, "human", "an explicit default stays");
   assert.deepEqual(snap(w), before, "a dry run writes nothing");
 });
@@ -224,10 +228,11 @@ test("AC-4: a run that stopped between the move of `active` and of profiles/ mov
 test("AC-3: an existing settings.yml keeps its comments and its other keys, and a file with the planned content is not written", () => {
   const w = world();
   const x = w.legacy("acme/x", { profiles: { top3: PROF }, active: "top3" });
-  w.settings("# my machine\nquota:\n  enabled: false # off for now\n");
+  w.settings("# my machine\nreport: {timeZone: Asia/Shanghai}\nquota:\n  enabled: false # off for now\n");
   const r = apply(w, x);
   assert.equal(r.status, "applied");
   const text = fs.readFileSync(settingsPath(w.env), "utf8");
+  assert.equal(YAML.parse(text).report.timeZone, "Asia/Shanghai");
   assert.match(text, /^# my machine/);
   assert.match(text, /enabled: false # off for now/);
   assert.equal(YAML.parse(text).profiles.default, "top3");
@@ -247,6 +252,48 @@ test("AC-5: after a full run a second run writes no file and reports nothing to 
   clearResolvedConfig();
   assert.equal(migrate(y, { apply: true, ghFor: () => null, stateDir: tmp("apm-la-st-") }).out.includes("layout: nothing to do"), true);
   assert.deepEqual(snap(w), before);
+});
+
+test("AC-5: in a primary checkout with a recorded commit that has the old path, a second run is nothing to do", () => {
+  const w = world();
+  const x = w.legacy("acme/x", { file: `${BASE}identity: human\n`, profiles: { top3: PROF }, active: "top3" });
+  const git = (...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd: x.root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  git("init", "-q", "-b", "main");
+  git("remote", "add", "origin", "https://github.com/acme/x.git");
+  git("add", "-A");
+  git("commit", "-qm", "c");
+  // The recorded commit keeps the old path until the rename PR merges.
+  writeRepoBase(stateDirOf("acme/x", w.env), { branch: "main", sha: git("rev-parse", "HEAD") });
+  let clock = NOW;
+  const run = (opts) => {
+    clearResolvedConfig();
+    return migrate(x, { ghFor: () => null, stateDir: stateDirOf("acme/x", w.env), by: "alice", now: () => (clock += 60_000), ...opts });
+  };
+  const first = run({ apply: true });
+  assert.match(first.out, /layout: wrote/);
+  assert.ok(fs.existsSync(path.join(x.root, ".github", "apm", "config.yml")), "the first apply renamed the file");
+  assert.ok(!fs.existsSync(path.join(x.root, ".github", "apm.example.yml")));
+  // Every backup folder (of the config home and of each repository folder) is a file path in the snapshot.
+  const backups = () => Object.keys(snap(w)).filter((p) => p.includes(`${path.sep}backup${path.sep}`)).sort();
+  const before = backups();
+  assert.ok(before.length > 0, "the first apply made a backup");
+  assert.ok(run({}).out.includes("layout: nothing to do"), "the dry run");
+  assert.doesNotMatch(run({}).out, /rename \.github/);
+  assert.ok(run({ apply: true }).out.includes("layout: nothing to do"), "the second apply");
+  assert.deepEqual(backups(), before, "no new backup");
+  // The step itself, with a later clock, makes no backup either.
+  assert.equal(applyLayout(x, { now: () => clock + 3_600_000, by: "alice" }).status, "nothing");
+  assert.deepEqual(backups(), before);
+});
+
+test("AC-5: when both paths exist, the old file is a note and the rename is not planned", () => {
+  const w = world();
+  const x = w.legacy("acme/x", { profiles: { top3: PROF }, active: "top3" });
+  fs.mkdirSync(path.join(x.root, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(x.root, ".github", "apm", "config.yml"), BASE);
+  const plan = planLayout(x);
+  assert.equal(plan.checkout.rename, null);
+  assert.match(plan.checkout.notes.join("\n"), /apm\.example\.yml is ignored, because \.github\/apm\/config\.yml exists/);
 });
 
 test("AC-6: the rename changes only the working tree of the current checkout, after every switch", () => {

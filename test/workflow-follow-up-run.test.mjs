@@ -357,16 +357,17 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   assert.match(first, /Last report: none/);
 });
 
-test("The follow-up brief uses the host clock and permits a null next step", (t) => {
+test("The follow-up brief uses the maintainer clock and permits a null next step", (t) => {
   const saved = process.env.TZ;
   t.after(() => {
     if (saved === undefined) delete process.env.TZ;
     else process.env.TZ = saved;
   });
   process.env.TZ = "Asia/Shanghai";
-  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T06:05:00Z") });
-  const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", provider: "claude" }, "r1", config);
-  assert.match(prompt, /Asia\/Shanghai \(UTC\+08:00\). Local time: 28\/12\/2026, 14:05/);
+  const now = Date.parse("2026-12-28T06:05:00Z");
+  const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", now, provider: "claude" }, "r1", { ...config, report: { timeZone: "America/New_York" } });
+  assert.match(prompt, /Maintainer time zone .*America\/New_York \(UTC-05:00\). Local time: 28\/12\/2026, 01:05/);
+  assert.doesNotMatch(prompt, /Asia\/Shanghai/);
   assert.match(prompt, /every day and time in the report. Include the end time for each partial day/);
   assert.match(prompt, /null when the item has no next step\). Never use filler text/);
 });
