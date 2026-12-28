@@ -78,6 +78,18 @@ export function verificationUiCheck(config, root) {
   return check("verification.ui", false, `web UI at ${uncovered.join(", ")} has no verification entry: a change there has no allowed capture command for screenshots`, "run `apm-flow init --propose` and add the proposed verification entry to .github/apm.example.yml by PR", "warn");
 }
 
+// tools.oxipng: `pr-assets push` compresses PNG files only when `oxipng` is on PATH, and otherwise pushes the original
+// files with one line on stderr. A repository that uses screenshots (a `verification` entry, a primary design skill
+// or a web UI) gets a warning with the install command. Any other repository gets no line (null). The tool stays optional.
+export function toolsOxipngCheck(config, root, { which, platform = process.platform } = {}) {
+  const verification = Array.isArray(config?.verification) && config.verification.length > 0;
+  const design = Boolean(config?.designSkills?.primary);
+  if (!verification && !design && !detectWebUi(root).length) return null;
+  if (which("oxipng")) return check("tools.oxipng", true, "oxipng is on PATH: pr-assets push compresses PNG files", "", "warn");
+  const install = platform === "darwin" ? "brew install oxipng" : "cargo install oxipng (or the oxipng package of your package manager)";
+  return check("tools.oxipng", false, "oxipng is not on PATH: pr-assets push pushes the original PNG files, with no compression", `install it with \`${install}\`; the tool is optional`, "warn");
+}
+
 // checks.resolve and checks.ci: a configured `checks` command whose program does not resolve on this machine, and one
 // no workflow `run:` step runs (as the command itself or with more arguments). Warnings: the implementer still runs
 // the check and fails visibly. `workflows` is [{ file, text }]; nothing is executed.
