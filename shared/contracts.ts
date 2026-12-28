@@ -218,8 +218,11 @@ export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: feed
 // The For you model (Needs you and In flight) of one repository: the PR list joined with the inbox and runs parts. An
 // engine change pushes it again from the kept PR list; only its timer and a board change read the PR list again.
 export const forYouFeed = defineSubscription({ name: "apm.for-you", input: feedIn, event: withHeartbeat(withDelta(forYouFeedSchema)) });
-// The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the client's local midnight (epoch ms).
+// The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the start of the report day (epoch ms), from
+// the report time zone (the host zone by default); the client sends it, and the server echoes it in each event so the client can drop
+// an event of an earlier cutoff. An older server leaves it out.
 export const sidebarSummarySchema = z.object({
+  dayStart: z.number().optional(),
   repos: z.number(),
   engine: z.object({ running: z.number(), stopped: z.number(), error: z.number() }),
   // Repositories per supervisor mode; offline: the mode needs its agent now and none is online.

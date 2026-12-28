@@ -162,12 +162,12 @@ test("a stale review says it read an older head in its detail line and its label
 });
 
 test("a permission wait is one short line; the maintainer reads `you`; the command is in the accessible label only", () => {
-  const n = nodes(briefView(t,shaped, null, NOW, "alice").rows).find((x) => x.run === "r3")!;
+  const n = nodes(briefView(t,shaped, null, NOW, { me: "alice" }).rows).find((x) => x.run === "r3")!;
   assert.deepEqual(n.waits, [{ kind: "permission", text: "Permission · 22m · you allowed once", label: "Permission · 22m · you allowed once: git push origin agent/issue-7" }]);
   assert.match(n.label, /git push origin/);
   const by = (b: string, answer: string) => brief([run("r1", "implementer", 0, { permissionWaits: [{ from: iso(0), to: iso(1), request: "q", subject: "s", decision: "allow", answer, by: b, waitMs: 60_000 }] })]);
-  assert.equal(nodes(briefView(t,by("alice", "once"), null, NOW, "alice").rows)[0].waits[0].text, "Permission · 1m · you allowed once");
-  assert.equal(nodes(briefView(t,by("supervisor", "deny"), null, NOW, "alice").rows)[0].waits[0].text, "Permission · 1m · supervisor denied");
+  assert.equal(nodes(briefView(t,by("alice", "once"), null, NOW, { me: "alice" }).rows)[0].waits[0].text, "Permission · 1m · you allowed once");
+  assert.equal(nodes(briefView(t,by("supervisor", "deny"), null, NOW, { me: "alice" }).rows)[0].waits[0].text, "Permission · 1m · supervisor denied");
   assert.equal(nodes(briefView(t,by("bob", "always"), null, NOW).rows)[0].waits[0].text, "Permission · 1m · bob always allowed");
 });
 
@@ -198,7 +198,7 @@ test("a rejected approval has a cross, not a check", () => {
 
 test("an approval row names who decided: you, a login with its avatar, or the supervisor (also on the shared login)", () => {
   const approval = (over: Record<string, unknown>) => ({ kind: "approval", at: iso(0), sinceMs: null, round: 1, issue: 7, pr: 9, role: "human", outcome: "approved", by: "Frees0u1", text: "human approved PR 9", ...over });
-  const node = (over: Record<string, unknown>, me: string | null = "Frees0u1") => nodes(briefView(t,brief([approval(over)]), null, NOW, me).rows)[0];
+  const node = (over: Record<string, unknown>, me: string | null = "Frees0u1") => nodes(briefView(t,brief([approval(over)]), null, NOW, { me }).rows)[0];
   const mine = node({});
   assert.deepEqual([mine.title, mine.avatar], ["You approved PR 9", null]);
   assert.equal(node({ by: "maintainer" }).title, "You approved PR 9");

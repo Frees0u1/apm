@@ -1,7 +1,7 @@
 // The words and choices of the engine panel and the engine-control sheet (client/engine-text.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldedRows, menuChoices, pauseIntro, providerMeta, rateLimitText, resumeArgs, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
+import { foldedRows, menuChoices, pauseIntro, providerMeta, rateLimitText, resumeArgs, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
 import { t } from "../client/i18n/index.ts";
 import type { ProviderBlock } from "../shared/contracts.ts";
 
@@ -71,4 +71,13 @@ test("the provider caption gives the reason and counts down to recovery", () => 
   assert.equal(providerMeta({ ...paused, pause: { ...paused.pause, by: "ann", reason: "Maintenance" } }, NOW, t).text, "Maintenance · 2h 0m left");
   const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
   assert.equal(providerMeta(gated, NOW, t).text, "Session limit · 2h 0m left");
+});
+
+test("the GitHub row's times use the board zone (#2384)", () => {
+  const both = { rateLimit: { remaining: 1, limit: 5, resetAt: "2026-12-19T16:30:00Z" }, rateLimitBackoff: { until: "2026-12-19T16:30:00Z" } } as Health;
+  assert.match(rateLimitText(both, NOW, t, "Asia/Tokyo")!.text, /01:30/);
+  assert.doesNotMatch(rateLimitText(both, NOW, t, "UTC")!.text, /01:30/);
+  const quota = { rateLimit: { remaining: 1, limit: 5, resetAt: "2026-12-19T16:30:00Z" } } as Health;
+  assert.match(rateLimitText(quota, NOW, t, "Asia/Tokyo")!.text, /^1\/5 · resets .*01:30/);
+  assert.equal(timeText("2026-12-19T16:30:00Z", "Asia/Tokyo"), new Date("2026-12-19T16:30:00Z").toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Tokyo" }));
 });

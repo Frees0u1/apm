@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, fseventsdCheck, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, fseventsdCheck, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, toolsOxipngCheck, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { identityScopeCheck } from "../workflow/lib/doctor-identity-scope.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -69,6 +70,32 @@ test("verificationUiCheck: a web UI with no matching verification entry is a war
     fs.mkdirSync(path.join(dir, "scripts"));
     fs.writeFileSync(path.join(dir, "scripts", "screenshots.sh"), "");
     assert.equal(verificationUiCheck({ verification: script }, dir).ok, true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("toolsOxipngCheck: a screenshot repository without oxipng gets a warning with the install command; otherwise ok or no line (#2406)", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-oxi-"));
+  try {
+    const none = (c) => (c === "oxipng" ? "" : `/bin/${c}`);
+    const have = (c) => `/bin/${c}`;
+    const shots = { verification: [{ name: "shots", paths: ["x/**"], artifact: "a", command: "c" }] };
+    // AC-3: no verification entry, no primary design skill, no web UI: no line.
+    assert.equal(toolsOxipngCheck({}, dir, { which: none, platform: "darwin" }), null);
+    // AC-1 and AC-4: a verification entry and no oxipng. The fix line depends on the platform.
+    const mac = toolsOxipngCheck(shots, dir, { which: none, platform: "darwin" });
+    assert.deepEqual([mac.id, mac.ok, mac.level], ["tools.oxipng", false, "warn"]);
+    assert.match(mac.fix, /brew install oxipng/);
+    const linux = toolsOxipngCheck(shots, dir, { which: none, platform: "linux" });
+    assert.match(linux.fix, /cargo install oxipng/);
+    // AC-1: a primary design skill or a detected web UI also counts.
+    assert.equal(toolsOxipngCheck({ designSkills: { primary: "oil-ui" } }, dir, { which: none, platform: "linux" }).ok, false);
+    fs.mkdirSync(path.join(dir, "client"));
+    fs.writeFileSync(path.join(dir, "client", "app.js"), "");
+    assert.equal(toolsOxipngCheck({}, dir, { which: none, platform: "linux" }).ok, false);
+    // AC-2: oxipng on PATH is ok.
+    assert.equal(toolsOxipngCheck(shots, dir, { which: have, platform: "linux" }).ok, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -454,4 +481,33 @@ test("runDoctor emits codex.userRules when Codex is configured", (t) => {
   assert.equal(c.ok, false);
   assert.equal(c.level, "warn");
   assert.match(c.detail, /`docker push`/);
+});
+
+test("identityScopeCheck: identity: app at the top level of settings.yml or in the default profile warns; under repos.<slug> it does not (#2393)", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ids-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ids-repo-"));
+  try {
+    const env = { APM_CONFIG_HOME: home, HOME: "/nonexistent" };
+    const settings = path.join(home, "settings.yml");
+    const cfg = { root, appSlug: "my-bot" };
+    assert.equal(identityScopeCheck(cfg, env), null, "no settings.yml");
+    fs.writeFileSync(settings, "repos:\n  acme/web:\n    identity: app\n    appSlug: my-bot\n");
+    assert.equal(identityScopeCheck(cfg, env), null, "identity only under repos");
+    fs.writeFileSync(settings, "identity: app\n");
+    const top = identityScopeCheck(cfg, env);
+    assert.deepEqual([top.id, top.ok, top.level], ["config.identityScope", false, "warn"]);
+    assert.match(top.detail, /top level of settings\.yml/);
+    assert.match(top.fix, /apm-flow settings edit --repo local\/apm-ids-repo-\S+ --changes '\{"identity":"app","appSlug":"my-bot"\}'/);
+    assert.match(top.fix, /apm-flow settings unset identity/);
+    fs.mkdirSync(path.join(home, "profiles"));
+    fs.writeFileSync(settings, "profiles:\n  default: top3\n");
+    fs.writeFileSync(path.join(home, "profiles", "top3.yml"), "identity: app\n");
+    const prof = identityScopeCheck(cfg, env);
+    assert.match(prof.detail, /profile top3 \(profiles\.default\)/);
+    fs.writeFileSync(path.join(home, "profiles", "top3.yml"), "identity: human\n");
+    assert.equal(identityScopeCheck(cfg, env), null);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

@@ -21,6 +21,7 @@ import { COMMIT, CONTRACT, installed, readableProblem, VERSION } from "./skills.
 import { skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
+import { identityScopeCheck } from "./doctor-identity-scope.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { unexplainedBlocked } from "./engine/blocked.mjs";
 import { trackerProblems } from "./engine/trackers.mjs";
@@ -41,10 +42,10 @@ import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, verificationUiCheck };
+export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
 
 const SETUP = "run the apm-setup skill";
 
@@ -394,6 +395,7 @@ export function configChecks(cwd) {
     // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
     const other = config.v2.warnings.filter((x) => !/recorded commit/.test(x) && !OLD_LOCATION.test(x));
     if (other.length) add(check("config.warn", false, other.join("; "), other.some((x) => /apm-flow migrate/.test(x)) ? "run apm-flow migrate" : "edit the config to remove the warning", "warn"));
+    add(identityScopeCheck(config));
     if (isPrimaryCheckout(config.root) === false && !fromTree) {
       try {
         loadConfig(config.root);
@@ -651,6 +653,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   add(fseventsdCheck(config, p));
   add(commandsTestCheck(config));
   add(verificationUiCheck(config, root));
+  add(toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
   add(reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)));

@@ -4,16 +4,17 @@ import { DISPATCH_ROLES, nodeAt, notAKey, splitKey, validateValue } from "./conf
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 import { untilText, type ConfigView, type Source } from "./panel.ts";
+import { nextDayAt } from "./time-zone.mjs";
 
 const say = (tr: Translate, key: KitMessageKey, fallback: string, vars?: Values) => tr.message({ key, vars }, fallback);
 
 // The source badge: kit, repo, settings.yml, profile: <name>, grant · all profiles, override · until 18:00.
 export type Badge = { text: string; kind: "kit" | "repo" | "host" | "settings" | "profile" | "grant" | "override" };
-export function sourceBadge(s: Source | "grant", now: number, tr: Translate = ENGLISH): Badge {
+export function sourceBadge(s: Source | "grant", now: number, tr: Translate = ENGLISH, timeZone?: string): Badge {
   if (s === "grant") return { text: say(tr, "kit.panel.runs.source.grant", "grant · all profiles"), kind: "grant" };
   if (s.layer === "runtime") {
     const text = s.until
-      ? say(tr, "kit.panel.runs.source.overrideUntil", `override · ${untilText(s.until, now)}`, { until: untilText(s.until, now, tr) })
+      ? say(tr, "kit.panel.runs.source.overrideUntil", `override · ${untilText(s.until, now, ENGLISH, timeZone)}`, { until: untilText(s.until, now, tr, timeZone) })
       : say(tr, "kit.panel.runs.source.overrideNoExpiry", "override · no expiry");
     return { text, kind: "override" };
   }
@@ -173,14 +174,11 @@ export function parseValue(text: string, key: string): unknown {
 // Override for a while: the choices of the override form and the CLI's --for/--until value for each.
 export const OVERRIDE_FOR = ["1h", "2h", "tomorrow", "custom"] as const;
 export type OverrideFor = (typeof OVERRIDE_FOR)[number];
-// A duration, tomorrow 09:00 local time, or what the maintainer typed.
-export function overrideUntil(choice: OverrideFor, custom: string, now: number): string {
+// A duration, tomorrow 09:00 in `timeZone` (the report zone; undefined: the zone of the runtime), or what the maintainer typed.
+export function overrideUntil(choice: OverrideFor, custom: string, now: number, timeZone?: string): string {
   if (choice === "1h" || choice === "2h") return choice;
   if (choice === "custom") return custom.trim();
-  const d = new Date(now);
-  d.setDate(d.getDate() + 1);
-  d.setHours(9, 0, 0, 0);
-  return d.toISOString();
+  return new Date(nextDayAt(now, timeZone, 9)).toISOString();
 }
 // The schema's errors for setting key to value (the confirm dialog shows them inline; the server checks again).
 export function changeErrors(key: string, value: unknown): string[] {

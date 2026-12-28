@@ -14,6 +14,7 @@ import {
 } from "../shared/contracts";
 import type { Act } from "./act";
 import { useT } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
 import { RunAvatar, runTitle, StatePill } from "./run-ui";
@@ -78,12 +79,13 @@ function BriefBody(p: Body & { issue: number }) {
 
 function BriefTimeline(p: Body & { issue: number }) {
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const read = useRpc(lineBrief);
   const shown = useKeyedRead(readKey(p.t), () => read({ repo: p.repo, issue: p.issue }) as Promise<LineBrief>);
   if (shown?.error) return <InlineError text={t("brief.readFailed", { error: shown.error })} />;
   if (!shown?.data) return <Skeleton h={120} />;
   const brief = shown.data;
-  const { rows } = briefView(t, brief, p.t.run, p.now, p.me);
+  const { rows } = briefView(t, brief, p.t.run, p.now, { me: p.me, timeZone });
   return (
     <>
       {brief.truncated ? <Note text={t("brief.truncated")} /> : null}
@@ -95,6 +97,7 @@ function BriefTimeline(p: Body & { issue: number }) {
 // A run with no issue: its own events, with the same details and actions.
 function SingleRun(p: Body) {
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const { c } = useUi();
   const get = useRpc(runGet);
   const run = p.t.run;
@@ -105,7 +108,7 @@ function SingleRun(p: Body) {
         <View style={{ gap: space[1] }}>
           {shown.data.events.filter((e) => e.kind !== "run.update").map((e, i) => (
             <View key={i} style={{ flexDirection: "row", gap: space[3] }}>
-              <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now, t) : ""}</Text>
+              <Text style={{ width: TIME_W, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{e.at ? clock(e.at, p.now, t, timeZone) : ""}</Text>
               <Text selectable style={{ flex: 1, fontSize: type.body.fontSize, color: e.to && FAILED_STATES.includes(e.to) ? c.statusDanger : c.foreground }}>{eventText(e, t)}</Text>
             </View>
           ))}
@@ -246,6 +249,7 @@ function DeliveryLine({ r }: { r: RunRow }) {
 // A run waiting for quota: wait in place, or hand it to a provider that has quota.
 function HandOff(p: Body & { r: RunRow }) {
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const { c } = useUi();
   const handoff = useRpc(runHandoff);
   const { r } = p;
@@ -255,7 +259,7 @@ function HandOff(p: Body & { r: RunRow }) {
       <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
         {r.queueReason?.kind === "stale-credentials"
           ? staleCredentialsText(t, r.queueReason.pool, (r.provider ?? r.queueReason.pool).split(":")[0]!)
-          : handOffText(t, r.queueReason?.pool ?? r.provider ?? t("brief.handOff.itsProvider"), r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now, t) : null)}
+          : handOffText(t, r.queueReason?.pool ?? r.provider ?? t("brief.handOff.itsProvider"), r.queueReason?.resetsAt ? clock(r.queueReason.resetsAt, p.now, t, timeZone) : null)}
       </Text>
       {targets.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>

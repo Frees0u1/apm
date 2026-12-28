@@ -16,9 +16,19 @@ Issue #44 asks, for the overseer and each kind of agent it dispatches, for stati
 |---|---|---|---|
 | Claude Code session | `~/.claude/projects/<cwd with non-alphanumerics as ->/<session>.jsonl` | `message.model`, `message.usage` (`input_tokens`, `output_tokens`, `cache_read_input_tokens`, `cache_creation_input_tokens`, split into 5m/1h), `timestamp` | cwd (primary checkout or `<worktreeDir>/issue-<n>`), first prompt; the overseer by its `apm-flow overseer claim` call or the apm-overseer skill |
 | Claude Code subagent | `<session>/subagents/agent-<id>.jsonl` and `.meta.json` | the same | `agentType`, `description`, `spawnDepth`, `parentAgentId`; a call-back is a meta entry starting "The coordinator sent a message" |
-| Codex | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` (`CODEX_HOME` defaults to `~/.codex`) | `event_msg` `token_count`, whose `total_token_usage` is cumulative (`input_tokens` includes `cached_input_tokens`), `turn_context.model` | `session_meta.cwd`, the first user prompt that is not environment context |
+| Codex | `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` and `$CODEX_HOME/archived_sessions/*.jsonl` (`CODEX_HOME` defaults to `~/.codex`; Codex moves a finished session to the archive, and a session in both folders counts once) | `event_msg` `token_count`, whose `total_token_usage` is cumulative (`input_tokens` includes `cached_input_tokens`), `turn_context.model` | `session_meta.cwd`, the first user prompt that is not environment context |
+| Run registry | the engine's run records in the state directory | `cwd`, `providerSessionKey` (the SHA-256 hash of the provider session id), `role`, `ref.issue`, `ref.pr` | the engine itself: see below the table |
 | Antigravity | `~/.gemini/antigravity-cli/conversations/<id>.db` (SQLite, protobuf blobs) | not readable without a schema | not read; `agy -p --output-format json` prints `{conversation_id, status, response, duration_seconds, num_turns, usage: {input_tokens, output_tokens, thinking_tokens, cache_read_tokens, total_tokens}}`, where `input_tokens` includes `cache_read_tokens` |
 | Dispatcher | `<state dir>/logs/issue-<n>-<phase>-<time>.log`, `dispatch.log`; `<state dir>/runs.jsonl` for agy runs | the agent's output; for agy one line per run: `{provider, pool, model, role, phase, issue, pr, id, status, start, end, durationSeconds, turns, tokens, usage}` (thinking tokens count as output, cache reads are taken out of input) | the job it ran |
+
+Engine runs work in Paseo worktrees, which are outside the repository folder. The run registry of a repository lists only its own runs. Thus `apm-flow stats` counts these folders as part of the repository:
+
+- the `cwd` of each run record, for Claude Code (the project folder with that exact name) and for Codex (the session `cwd`, or a folder below it);
+- the primary checkout and the folders under `<worktreeDir>`, as before.
+
+A Paseo worktree that no run record names (for example, one of another repository) is not counted.
+
+The role, issue and PR of a session come from its run record. The record is the one whose `providerSessionKey` equals the SHA-256 hash of the session id (the Claude Code file name, or the Codex `session_meta.id`). Without a session match, a session in a folder that exactly one record names uses that record. In the primary checkout, only a session-key match counts, because the maintainer's own sessions run there too. In all other cases the role comes from the prompt text, as before. A record role that is not a stats role (`setup`) counts as `other`.
 
 Claude Code writes one JSONL entry per content block, so one model call can appear several times with the same `message.id` and usage. `apm-flow stats` counts each id once. Entries with `model: "<synthetic>"` are harness messages and are skipped.
 
@@ -61,7 +71,7 @@ What this already shows: cache reads dominate the token count, and implementers 
 - The transcripts are the CLIs' own files, not a documented API. A format change shows up as runs with zero tokens, and the tests pin the fields used.
 - Claude Code may prune old transcripts (its `cleanupPeriodDays` setting), so "all time" means as long as they are kept.
 - Classification is by prompt text. A run whose prompt does not follow the kit's wording counts as `other`, and a reviewer whose parent is unknown has no issue. A subagent started by another subagent counts as a reviewer unless its description names a role, so helpers a reviewer fans out to count as reviewer runs too.
-- Only worktrees under `worktreeDir` are found, and Codex sessions only when their cwd is the primary checkout or below it.
+- A session is found only when it ran in the primary checkout, under `worktreeDir`, or in a folder that a run record names. A run that the engine never recorded, in a Paseo worktree, is not counted.
 - `--since` counts only activity inside the window, also for a session that started before it. A bare date (`2026-12-01`) is UTC midnight.
 - Fast mode (`usage.speed: "fast"`, a higher price) is priced at the standard rate.
 - Codex totals are per session. A Codex session that worked on two issues counts once, under the first.

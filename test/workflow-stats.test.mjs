@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, permissionStats as permStats, priceFor, readClaude } from "../workflow/lib/stats.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, permissionStats as permStats, priceFor, readClaude, registryOf } from "../workflow/lib/stats.mjs";
 
 const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
 const toolResult = (t) => ({ type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } });
@@ -163,6 +164,66 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   assert.deepEqual(group(runs, "role").map((r) => r.key), ["supervisor", "implementer", "verifier", "reviewer"]);
   assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
   fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+// Engine runs work in Paseo worktrees outside the repository folder; the run records name them.
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+const record = (o) => ({ run: "r1", role: "implementer", phase: "implement", ref: { issue: 2399, pr: null }, ...o });
+const codexSession = (id, cwd, text, t = "2026-12-04T10:00:00Z") => [
+  { type: "session_meta", timestamp: t, payload: { id, cwd } },
+  { type: "turn_context", timestamp: t, payload: { model: "gpt-6.1-sol" } },
+  { type: "response_item", timestamp: t, payload: { role: "user", content: [{ type: "input_text", text }] } },
+  { type: "event_msg", timestamp: "2026-12-04T10:01:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 5 } } } },
+];
+
+test("stats: engine runs in Paseo worktrees and archived Codex sessions count, with the registry's role", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  const root = "/x/repo";
+  const paseo = "/p/w1/agent-issue-2399"; // a Paseo worktree of this repository: a run record names it
+  const other = "/p/w2/agent-issue-5"; // a Paseo worktree of another repository: no record names it
+  const projects = path.join(tmp, "projects");
+  const sessions = path.join(tmp, "codex", "sessions");
+  const archived = path.join(tmp, "codex", "archived_sessions");
+  const write = (file, lines) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n"));
+  };
+  // The prompt reads like a verifier's; the record says implementer, and wins.
+  write(path.join(projects, claudeSlug(paseo), "cs1.jsonl"), [user("2026-12-04T10:00:00Z", "Check that the verifier passed it."), assistant("2026-12-04T10:00:30Z", "m1")]);
+  write(path.join(projects, claudeSlug(other), "cs2.jsonl"), [user("2026-12-04T10:00:00Z", "phase implement issue #5"), assistant("2026-12-04T10:00:30Z", "m2")]);
+  write(path.join(archived, "rollout-a.jsonl"), codexSession("cx1", paseo, "Fix the failing test."));
+  write(path.join(archived, "rollout-b.jsonl"), codexSession("cx2", other, "Fix the failing test."));
+  // The same session in both folders counts once.
+  write(path.join(sessions, "2026", "12", "04", "rollout-a.jsonl"), codexSession("cx1", paseo, "Fix the failing test."));
+  // A session with no session-key match, in a folder with exactly one record: that record. A prompt-only session: classify.
+  write(path.join(archived, "rollout-c.jsonl"), codexSession("cx3", "/p/w3/agent-issue-7", "Fix the failing test."));
+  write(path.join(archived, "rollout-d.jsonl"), codexSession("cx4", `${root}/.worktrees/issue-9`, 'Use the apm-work-issue skill and run its "implement" phase for issue #9.'));
+  const runRecords = [
+    record({ providerSessionKey: sha("cs1"), cwd: paseo }),
+    record({ run: "r2", role: "verifier", phase: "verify", ref: { issue: 7, pr: 70 }, cwd: "/p/w3/agent-issue-7" }),
+    record({ run: "r3", role: "setup", phase: "setup", ref: { issue: null, pr: null }, providerSessionKey: sha("cx1"), cwd: paseo }),
+  ];
+  const config = { root, worktreeDir: ".worktrees", stats: { prices: {} } };
+  const none = collect(config, { root, projects, sessions, archived });
+  assert.deepEqual(none.map((r) => r.id), ["cx4"]); // without records only the old rules find anything: main's 0 implementer runs from Paseo
+  const runs = collect(config, { root, projects, sessions, archived, runRecords });
+  const by = Object.fromEntries(runs.map((r) => [r.id, r]));
+  assert.deepEqual(Object.keys(by).sort(), ["cs1", "cx1", "cx3", "cx4"]); // AC-3: cs2 and cx2 are not counted; cx1 once
+  assert.deepEqual([by.cs1.role, by.cs1.issue, by.cs1.provider], ["implementer", 2399, "claude"]); // AC-1
+  assert.equal(by.cx1.role, "other"); // the record's role setup is outside the stats roles; AC-2: archived and counted
+  assert.deepEqual([by.cx3.role, by.cx3.issue, by.cx3.pr], ["verifier", 7, 70]); // the folder's only record
+  assert.deepEqual([by.cx4.role, by.cx4.issue], ["implementer", 9]); // AC-4: no record, so classify
+  // AC-5: the engine's implementer run is in both groupings.
+  assert.deepEqual(group(runs, "role").map((r) => r.key).sort(), ["implementer", "other", "verifier"]);
+  assert.deepEqual(group(runs, "provider").map((r) => r.key).sort(), ["claude", "codex"]);
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("stats: a Codex session id that equals a record's key sets the role, and the maintainer's own session in the checkout does not match a record folder", () => {
+  const root = "/x/repo";
+  const registry = registryOf([record({ providerSessionKey: sha("cx9"), cwd: root }), record({ run: "r9", role: "supervisor", cwd: root })]);
+  assert.equal(codexRun(codexSession("cx9", root, "hello"), root, {}, 0, registry).role, "implementer");
+  assert.equal(codexRun(codexSession("cx0", root, "hello"), root, {}, 0, registry).role, "other"); // two records in one folder, and the checkout itself
 });
 
 test("stats: --since takes a duration, a date or all", () => {
