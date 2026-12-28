@@ -14,6 +14,7 @@ import { loadWithBaseRefresh, readRepoBase, refreshRepoBase, writeRepoBase } fro
 import { configChecks } from "../workflow/lib/doctor.mjs";
 import { parseTick } from "../server/engine-host.ts";
 import { explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { REPO_CONFIG_PATH } from "../shared/repo-config.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -62,6 +63,35 @@ test("AC-1, AC-5: the refresh records the fetched tip, and the primary checkout 
   const after = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
   assert.deepEqual(after.config.notify, ["renamed"]);
   assert.match(explain(after, "notify").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:`));
+});
+
+test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the effective values and reports the new path and commit", (t) => {
+  // The renamed file of this repository, and the old file: the same repository keys plus the machine keys that the
+  // maintainer's settings and profile already hold.
+  const renamed = fs.readFileSync(new URL("../.github/apm/config.yml", import.meta.url), "utf8");
+  const machine = "identity: human\nquota:\n  pausePercent: 85\n";
+  const fx = fixture(t);
+  fx.push(`${renamed}${machine}`);
+  git(fx.root, "rm", "-q", EXAMPLE_PATH);
+  fs.mkdirSync(path.dirname(path.join(fx.root, REPO_CONFIG_PATH)), { recursive: true });
+  fs.writeFileSync(path.join(fx.root, REPO_CONFIG_PATH), renamed);
+  git(fx.root, "add", "-A");
+  git(fx.root, "commit", "-qm", "rename");
+  git(fx.root, "push", "-q", "origin", "main");
+  const tip = git(fx.root, "rev-parse", "HEAD");
+  const oldCommit = git(fx.root, "rev-parse", "HEAD~1");
+  git(fx.root, "reset", "-q", "--hard", oldCommit); // the primary checkout is behind, as before the base refresh
+  writeRepoBase(fx.dir, { branch: "main", sha: oldCommit });
+  // The machine values come from the profile, as after `migrate --apply`.
+  fs.writeFileSync(configStore(fx.root).profileFile("default"), "report: {language: en}\nidentity: human\nquota:\n  pausePercent: 85\n");
+  const effective = (cfg) => ({ maintainers: cfg.maintainers, test: cfg.commands.test, testContainer: cfg.testContainer, critical: cfg.review.criticalPaths, labels: cfg.labels, identity: cfg.identity, pause: cfg.quota.pausePercent });
+  const before = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
+  assert.match(explain(before, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${oldCommit.slice(0, 12)}:\\.github/apm\\.example\\.yml$`));
+  assert.deepEqual(refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }), { branch: "main", sha: tip });
+  const after = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
+  assert.deepEqual(effective(after.config), effective(before.config));
+  assert.deepEqual(after.config.testContainer, {});
+  assert.match(explain(after, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:\\.github/apm/config\\.yml$`));
 });
 
 test("AC-1: a ref moved in the checkout is not recorded, and a failed fetch keeps the previous record", (t) => {

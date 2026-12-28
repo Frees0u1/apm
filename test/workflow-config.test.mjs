@@ -8,7 +8,7 @@ import { designSkillsCheck, docSkillsCheck, selfReviewSkillCheck } from "../work
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
-const repoConfig = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm.example.yml"), "utf8");
+const repoConfig = fs.readFileSync(path.join(KIT_ROOT, "..", ".github", "apm", "config.yml"), "utf8");
 
 test("config: the template and this repository's own config are valid", () => {
   for (const text of [template, repoConfig]) assert.deepEqual(parseConfig(text).errors, []);

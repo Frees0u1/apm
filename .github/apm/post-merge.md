@@ -89,7 +89,7 @@ Use this checklist after a routine merge to `main` when running APM from the Pas
      node <plugin-dir>/bin/apm-flow.mjs engine status
      ```
 
-   - If `.github/apm.example.yml` changed, sync repository labels (it never deletes labels without `--prune`):
+   - If `.github/apm/config.yml` changed, sync repository labels (it never deletes labels without `--prune`):
 
      ```sh
      node <plugin-dir>/bin/apm-flow.mjs labels sync
@@ -186,7 +186,7 @@ Use this checklist when deploying a tagged formal release (`v<version>`).
      apm-flow engine status
      ```
 
-   - If `.github/apm.example.yml` changed, sync repository labels:
+   - If `.github/apm/config.yml` changed, sync repository labels:
 
      ```sh
      apm-flow labels sync
@@ -208,7 +208,7 @@ Use this checklist once, for the PR that renames the state. The new engine refus
 
 2. **Approve and merge the PR.** Deploy at once (section 1 for the Paseo plugin, section 2 for the npm package), including the user-scope skills for every provider (`apm-flow skills update --provider <p> --scope user --force`). The new engine stops with `STATE_NEEDS_MIGRATION` until step 4 is done. This is expected.
 
-3. **Dry run.** In each repository, or once for all with `--all`, list what would change. Open branches still have the old `.github/apm.example.yml`: each needs the default branch merged in.
+3. **Dry run.** In each repository, or once for all with `--all`, list what would change. Open branches may still have the old `.github/apm.example.yml` (that was the repository path before #2247): each needs the default branch merged in.
 
    ```sh
    apm-flow migrate --all
@@ -281,6 +281,26 @@ Use this checklist once for each repository that APM runs. The rename PR of a re
    ```sh
    apm-flow doctor
    ```
+
+8. **Check the base refresh on each machine.** The engine reads the config from the recorded commit. Wait for the normal base refresh (or run `apm-flow resume`). Then check that the source is the new file at the merge commit. The effective values must equal the values from before the merge:
+
+   ```sh
+   apm-flow config explain maintainers
+   ```
+
+   The last line of the chain names `origin/<branch>@<sha12>:.github/apm/config.yml`. Run `apm-flow doctor` and read its line `config`. It names the same path.
+
+9. **Update each open PR branch that still has the old path** (`apm-flow migrate` lists them under "open PRs with the old path"). In the worktree of the branch, run the two commands one after the other. Do not restore the old file:
+
+   ```sh
+   git fetch origin
+   ```
+
+   ```sh
+   git merge origin/main
+   ```
+
+   If the branch edited `.github/apm.example.yml`, resolve the conflict by applying the same edit to `.github/apm/config.yml`, then delete the old file.
 
 **Rollback.** `migrate --apply` copies or moves each old file into a `backup/<time>/` folder. `settings.yml`, the replaced machine profiles (under `profiles/`) and `preferences.json` are in `backup/<time>/` of the config home. `permissions.yml`, `active` and `profiles/` are in `backup/<time>/` of the repository folder. To go back for one repository, do these steps:
 
