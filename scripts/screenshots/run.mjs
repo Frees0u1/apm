@@ -70,7 +70,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -173,7 +173,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
   const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" || name === "follow-up-add" ? "&scenario=follow-ups" : ""}${langParam}`);
+  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" || name === "follow-up-add" || name === "follow-up-edit" ? "&scenario=follow-ups" : ""}${langParam}`);
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
@@ -229,6 +229,14 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await page.waitForTimeout(400);
     await shoot(1);
     await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
+    await shoot(14);
+  } else if (name === "follow-up-edit") {
+    // The report of the first item, then the Edit follow-up sheet that loads its record.
+    await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await page.getByLabel(/^Edit the title, question, hints and end date of /).first().click({ timeout: 3000 });
     await shoot(14);
   } else if (name === "follow-up-add") {
     // The Add follow-up sheet (Add and try now), then the report of the item with no report (Try now).

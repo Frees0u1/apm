@@ -106,6 +106,20 @@ test("zh-CN For you card terms match the rest of the board", () => {
   }
 });
 
+test("zh-CN decision cards use one term for hold, agent and provider", () => {
+  for (const [key, message] of Object.entries(sharedZh.messages)) {
+    if (!key.startsWith("kit.decision.")) continue;
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) assert.doesNotMatch(form.replace(/\{[^}]*\}/g, ""), /搁置|暂挂|代理|provider/, `${key}: use 挂起, agent and 提供方`);
+  }
+  assert.equal(sharedZh.messages["kit.decision.option.hold.label"], "挂起");
+  assert.equal(sharedZh.messages["kit.decision.verifierLoop.hold.label"], "挂起");
+  // Role words stay English on the cards; the close and new-agent buttons name their action.
+  assert.match(String(sharedZh.messages["kit.decision.stalled.retryReviewer.label"]), /reviewer/);
+  assert.match(String(sharedZh.messages["kit.decision.option.close.label"]), /关闭/);
+  assert.match(String(sharedZh.messages["kit.decision.quotaHandoff.fresh.label"]), /agent/);
+});
+
 test("label checks reject missing names, changed case and partial matches", () => {
   const key = "engine.pause.intro.noNew";
   for (const other of ["Backlog", "ready和Backlog", "NotReady和Backlog"]) {

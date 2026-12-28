@@ -40,6 +40,7 @@ import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
 import { syncHandoverPrs } from "./handover-sync.mjs";
+import { openFollowUpMissingCard } from "./follow-up-missing.mjs";
 import { getFollowUp, recordFollowUpReport, scheduleStep, unknownReport } from "./follow-ups.mjs";
 import { emitNotify } from "../notify.mjs";
 import { nonBlockingStep } from "./non-blocking.mjs";
@@ -446,6 +447,13 @@ function routeFollowUp(ctx, r) {
   const id = r.ref?.followUp;
   const stored = id ? recordFollowUpReport(engine.state, id, res, { run: r.run, now }) : null;
   if (stored) {
+    // Outside the follow-ups document lock: the record is stored. A new missing item or denial opens the one card.
+    // A card that cannot open (for example an unreadable permissions file) must not stop the route step: the run is still finished.
+    try {
+      openFollowUpMissingCard(engine, id, { run: r.run, missing: res.missing ?? [], denials: r.denials ?? [] }, now);
+    } catch (e) {
+      engine.state.events.append({ kind: "follow-up.missing-card-failed", id, run: r.run, error: firstLine(String(e?.message ?? e)).slice(0, 200) }, now);
+    }
     const eventId = ["needs-attention", "done"].includes(res.status) ? "follow-up.needs-you" : "follow-up.report";
     emitNotify(engine.config, eventId, { summary: res.summary, title: getFollowUp(engine.state, id)?.title ?? id }, { dir: engine.dir, now, repo: engine.repo, key: `${eventId} ${r.run}`, windowMs: 0 });
   }
