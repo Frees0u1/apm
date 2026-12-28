@@ -120,8 +120,8 @@ export function createStats(deps: StatsDeps) {
   // A refresh always waits for a fresh read. Any other request that finds no fresh read in memory gets the saved read
   // at once (stale), while the fresh read runs in the background and replaces it, so a server that has just started
   // answers before the CLI finishes. With no usable saved read, the request waits for the fresh read.
-  // allowStale is false for a PR's view: it shows counts with no time and no polling, so it waits for fresh figures.
-  async function readStats(checkout: string, window: StatsWindow, refresh: boolean, allowStale: boolean): Promise<{ read: Read; stale: boolean }> {
+  // A PR's Agents section is such a request too: it shows the old-data mark and asks again while `stale` is set.
+  async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<{ read: Read; stale: boolean }> {
     const key = `${checkout}\0${window}`;
     const load = async (): Promise<Read> => {
       // A new read replaces an earlier failure that nobody has been told about yet.
@@ -142,11 +142,11 @@ export function createStats(deps: StatsDeps) {
       // A background read that failed is reported once, to the next request (the client then stops asking and shows the
       // error over its figures). Without this, a read that always fails would restart on every poll of the client.
       const failure = backgroundFailed.get(key);
-      if (failure && allowStale) {
+      if (failure) {
         backgroundFailed.delete(key);
         throw failure;
       }
-      const old = allowStale ? await savedRead(key, checkout, window) : null;
+      const old = await savedRead(key, checkout, window);
       if (old) {
         // Only the call that starts the read keeps its failure: a poll that joins a read that a refresh started must not
         // report the refresh's error a second time. The cache drops a failed read, so the request after the error tries again.
@@ -195,21 +195,23 @@ export function createStats(deps: StatsDeps) {
       if (!found) return { status: "no-checkout" };
       // A PR's runs are counted over all time, from the same read as the All window.
       const window = input.pr ? "all" : input.window;
+      // A PR's closing issues are asked for beside the stats read, not after it. A failure is held as a settled result, so
+      // it is never an unhandled rejection when the stats read fails first.
+      const closingRead = input.pr
+        ? closing(`${input.repo.toLowerCase()}#${input.pr}`, refresh, () => deps.closingIssues(input.repo, input.pr!)).then((v) => ({ ok: true as const, v }), (e: unknown) => ({ ok: false as const, e: e as Error }))
+        : null;
       let read: Read;
       let stale: boolean;
       try {
-        ({ read, stale } = await readStats(found.path, window, refresh, !input.pr));
+        ({ read, stale } = await readStats(found.path, window, refresh));
       } catch (e) {
         return { status: "error", message: (e as Error).message };
       }
       if (input.pr) {
         // Without the closing issues the figure would leave out the issue's runs: an error, so the section is left out.
-        let issues: number[];
-        try {
-          issues = await closing(`${input.repo.toLowerCase()}#${input.pr}`, refresh, () => deps.closingIssues(input.repo, input.pr!));
-        } catch (e) {
-          return { status: "error", message: `Couldn't read the issues PR #${input.pr} closes: ${(e as Error).message}` };
-        }
+        const got = await closingRead!;
+        if (!got.ok) return { status: "error", message: `Couldn't read the issues PR #${input.pr} closes: ${got.e.message}` };
+        const issues = got.v;
         const view = statsView(prRuns(read.runs, input.pr, issues), { offset: 0, limit: 0 });
         return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: null, ...view, byIssue: { rows: [], total: 0 }, permissions: null, delivery: null, ...(stale ? { stale } : {}) };
       }

@@ -83,6 +83,7 @@ function statsFixture() {
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // queue-paused (the merge queue is paused with a long reason: its In flight rows say so), providers-none (no provider tile: the empty line),
 // supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers),
+// pr-agents-stale (the PR summary's Agents section shows a saved read with the old-data mark; use with --views reviews --open),
 // feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry),
 // homes-machine and homes-legacy (the APM configuration page in the new and the old layout; use with --views apm-config).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
@@ -143,7 +144,7 @@ const out = {
   // The Docs view. Method names are strings, so a --ref run still builds against a base without the RPC.
   "apm.docs.list": { status: "ok", files: ["README.md", "CONTRIBUTING.md", "docs/board.md", "docs/design.md", "docs/running-agents.md", "workflow/spec/states.md", "workflow/spec/merge.md"] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
-  [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
+  [agentStats.name]: agentStatsOk.parse(scenario === "pr-agents-stale" ? { ...statsFixture(), stale: true, computedAt: new Date(Date.now() - 3 * 60_000).toISOString() } : scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
     repo: REPO, profile: activeProfile, revision: "r1",
     ...(homesSelection ? { selection: homesSelection } : {}),
