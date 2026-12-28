@@ -1,8 +1,11 @@
 // Per-agent statistics (`apm-flow stats`): runs, time, tokens and an API-equivalent cost for each role, read from the
 // transcripts the agent CLIs already keep on this machine. The kit records nothing, and nothing here runs unless asked.
 //   Claude Code: ~/.claude/projects/<cwd as slug>/<session>.jsonl and <session>/subagents/agent-<id>.jsonl (+ .meta.json)
-//   Codex:       ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl (session_meta.cwd, cumulative token_count events)
+//   Codex:       ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl and ~/.codex/archived_sessions/*.jsonl (session_meta.cwd,
+//                cumulative token_count events)
+// The engine's run records add the folders (Paseo worktrees) and sessions of its runs, with their role, issue and PR.
 // Antigravity keeps binary conversations (docs/reports/agent-stats.md), so its runs are not counted.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
 import { readEvents } from "./engine/store.mjs";
@@ -138,7 +141,8 @@ export function claudeRuns(entries, base, prices = {}, since = 0) {
   for (const e of entries) {
     const text = supervisor ? "" : promptText(e);
     const c = text ? classify(text) : null;
-    if (!cur) open(c ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
+    // base.fixed: the run registry named this session's role, so its first prompt does not override it.
+    if (!cur) open(c && !base.fixed ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
     // A new role or phase starts a new run; a passing mention of another issue does not.
     else if (c && (c.role !== cur.role || (c.phase && (c.phase !== cur.phase || (c.issue && c.issue !== cur.issue))))) open({ ...c, issue: c.issue ?? cur.issue, pr: c.pr ?? cur.pr });
     const t = Date.parse(e.timestamp);
@@ -208,11 +212,33 @@ export function firstLine(file) {
   }
 }
 
+// The engine's run records as what stats needs (the registry is per repository, so a folder it names belongs to this
+// repository). A session maps to its record by the hash of its provider session id; a folder maps to a record only when
+// exactly one record ran there. A role outside the stats list (setup) counts as `other`.
+const REGISTRY_PHASES = ["implement", "revise", "land"];
+export function registryOf(records = []) {
+  const bySession = new Map();
+  const byCwd = new Map();
+  for (const r of records) {
+    if (!r?.role) continue;
+    const info = { role: ROLES.includes(r.role) ? r.role : "other", phase: REGISTRY_PHASES.includes(r.phase) ? r.phase : null, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null };
+    if (r.providerSessionKey) bySession.set(r.providerSessionKey, info);
+    if (typeof r.cwd === "string" && r.cwd) byCwd.set(r.cwd, [...(byCwd.get(r.cwd) || []), info]);
+  }
+  return {
+    cwds: [...byCwd.keys()],
+    session: (id) => (id ? bySession.get(createHash("sha256").update(String(id)).digest("hex")) ?? null : null),
+    cwd: (cwd) => (byCwd.get(cwd)?.length === 1 ? byCwd.get(cwd)[0] : null),
+  };
+}
+
+// Whether a folder is the primary checkout, below it, or a run record's folder (or below one).
+const inRepo = (cwd, roots) => typeof cwd === "string" && roots.some((r) => cwd === r || cwd.startsWith(`${r}${path.sep}`));
+
 // Whether a Codex session ran in this repository, from its first line only, so other repositories' logs are not parsed.
-const codexInRepo = (file, root) => {
+const codexInRepo = (file, roots) => {
   try {
-    const cwd = JSON.parse(firstLine(file))?.payload?.cwd;
-    return typeof cwd === "string" && (cwd === root || cwd.startsWith(`${root}${path.sep}`));
+    return inRepo(JSON.parse(firstLine(file))?.payload?.cwd, roots);
   } catch {
     return true; // an unexpected first line: let codexRun decide from the whole file
   }
@@ -221,14 +247,16 @@ const codexInRepo = (file, root) => {
 // Claude Code names a project directory after its cwd with every character other than a letter or digit as "-".
 export const claudeSlug = (dir) => dir.replace(/[^A-Za-z0-9]/g, "-");
 
-// The project directories for this repository: the primary checkout and its worktrees.
-export function claudeDirs(root, worktreeDir, projects = path.join(home(), ".claude", "projects")) {
+// The project directories for this repository: the primary checkout, its worktrees, and the exact folder of each
+// extra cwd (the run records' folders, such as Paseo worktrees outside the repository folder).
+export function claudeDirs(root, worktreeDir, projects = path.join(home(), ".claude", "projects"), extraCwds = []) {
   const slug = claudeSlug(root);
   const wt = `${claudeSlug(path.join(root, worktreeDir))}-`;
+  const extra = new Set(extraCwds.map(claudeSlug));
   try {
     return fs
       .readdirSync(projects)
-      .filter((d) => d === slug || d.startsWith(wt))
+      .filter((d) => d === slug || d.startsWith(wt) || extra.has(d))
       .map((d) => path.join(projects, d));
   } catch {
     return [];
@@ -252,61 +280,86 @@ const recent = (file, since) => {
   }
 };
 
-export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects } = {}) {
+export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects, runRecords = [] } = {}) {
   const runs = [];
-  for (const dir of claudeDirs(root, worktreeDir, projects)) {
-    const dirIssue = issueFromDir(dir);
+  const registry = registryOf(runRecords);
+  const folderOf = new Map(registry.cwds.map((c) => [claudeSlug(c), c]));
+  for (const dir of claudeDirs(root, worktreeDir, projects, registry.cwds)) {
+    const dirIssue = issueFromDir(dir) ?? null;
+    // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
+    const dirRecord = path.basename(dir) === claudeSlug(root) ? null : registry.cwd(folderOf.get(path.basename(dir)));
     for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
       const file = path.join(dir, f);
       const session = f.replace(/\.jsonl$/, "");
+      // The record of the session, else the only record of its folder: the engine's own word on role, issue and PR.
+      const record = registry.session(session) ?? dirRecord;
       if (recent(file, since)) {
         const t = jsonl(file);
         // The supervisor is a long session in the primary checkout: one run for all of it, whatever it was asked.
         const isSupervisor = t.lines.some((l) => /apm-flow (?:supervisor|overseer) claim|apm-(?:supervisor|overseer)/.test(l) && ranSupervisor(parse(l) || {}));
-        const base = { id: session, role: isSupervisor ? "supervisor" : "other", issue: dirIssue, pr: null, label: isSupervisor ? "supervisor session" : "" };
-        runs.push(...claudeRuns(t.entries(), base, prices, since));
+        runs.push(...claudeRuns(t.entries(), sessionBase(session, { isSupervisor, record, dirIssue }), prices, since));
       }
-      const subDir = path.join(dir, session, "subagents");
-      if (!fs.existsSync(subDir)) continue;
-      const subs = fs
-        .readdirSync(subDir)
-        .filter((s) => s.endsWith(".jsonl"))
-        .map((s) => {
-          const file = path.join(subDir, s);
-          let meta = {};
-          try {
-            meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8"));
-          } catch (e) {
-            ignore("a subagent without a readable meta file has no description to classify by", e);
-          }
-          const fromMeta = meta.agentType === "apm-verifier" ? { ...classify(meta.description), role: "verifier" } : classify(meta.description);
-          return { file, meta, id: s.replace(/^agent-|\.jsonl$/g, ""), fromMeta };
-        });
-      const byId = new Map(subs.map((x) => [x.id, x]));
-      // The issue a subagent worked on: its own description, else its parent's (a reviewer an implementer started).
-      const issueOf = (x, depth = 0) => x.fromMeta?.issue ?? (depth < 5 && byId.get(x.meta.parentAgentId) ? issueOf(byId.get(x.meta.parentAgentId), depth + 1) : null);
-      for (const x of subs) {
-        if (!recent(x.file, since)) continue;
-        // A subagent of a subagent is a reviewer, or a helper of one (code-review fans out).
-        const role = x.fromMeta?.role || ((x.meta.spawnDepth || 1) >= 2 ? "reviewer" : "other");
-        const base = { id: x.id, role, issue: issueOf(x) ?? dirIssue, pr: x.fromMeta?.pr ?? null, label: x.meta.description || "" };
-        runs.push(...claudeRuns(jsonl(x.file).entries(), base, prices, since));
-      }
+      runs.push(...subagentRuns(path.join(dir, session, "subagents"), record?.issue ?? dirIssue, prices, since));
     }
   }
   return runs;
 }
 
-// One Codex session as a run, or null when it ran elsewhere or not since `since`. Token counts are cumulative: the
-// run's tokens are the last total less the last total before `since`.
-export function codexRun(entries, root, prices = {}, since = 0) {
-  const meta = entries.find((e) => e.type === "session_meta")?.payload;
-  if (!meta?.cwd || !(meta.cwd === root || meta.cwd.startsWith(`${root}${path.sep}`))) return null;
+// The runs of one session's subagents. fallbackIssue: the session's issue, for a subagent that names none.
+function subagentRuns(subDir, fallbackIssue, prices, since) {
+  if (!fs.existsSync(subDir)) return [];
+  const runs = [];
+  const subs = fs
+    .readdirSync(subDir)
+    .filter((s) => s.endsWith(".jsonl"))
+    .map((s) => {
+      const file = path.join(subDir, s);
+      let meta = {};
+      try {
+        meta = JSON.parse(fs.readFileSync(file.replace(/\.jsonl$/, ".meta.json"), "utf8"));
+      } catch (e) {
+        ignore("a subagent without a readable meta file has no description to classify by", e);
+      }
+      const fromMeta = meta.agentType === "apm-verifier" ? { ...classify(meta.description), role: "verifier" } : classify(meta.description);
+      return { file, meta, id: s.replace(/^agent-|\.jsonl$/g, ""), fromMeta };
+    });
+  const byId = new Map(subs.map((x) => [x.id, x]));
+  // The issue a subagent worked on: its own description, else its parent's (a reviewer an implementer started).
+  const issueOf = (x, depth = 0) => x.fromMeta?.issue ?? (depth < 5 && byId.get(x.meta.parentAgentId) ? issueOf(byId.get(x.meta.parentAgentId), depth + 1) : null);
+  for (const x of subs) {
+    if (!recent(x.file, since)) continue;
+    // A subagent of a subagent is a reviewer, or a helper of one (code-review fans out).
+    const role = x.fromMeta?.role || ((x.meta.spawnDepth || 1) >= 2 ? "reviewer" : "other");
+    const base = { id: x.id, role, issue: issueOf(x) ?? fallbackIssue, pr: x.fromMeta?.pr ?? null, label: x.meta.description || "" };
+    runs.push(...claudeRuns(jsonl(x.file).entries(), base, prices, since));
+  }
+  return runs;
+}
+
+// The base of a session's first run: a supervisor, else the run record's word, else "other" until a prompt says more.
+function sessionBase(session, { isSupervisor, record, dirIssue }) {
+  if (isSupervisor) return { id: session, role: "supervisor", issue: dirIssue, pr: null, label: "supervisor session" };
+  if (record) return { id: session, ...record, issue: record.issue ?? dirIssue, label: "", fixed: true };
+  return { id: session, role: "other", issue: dirIssue, pr: null, label: "" };
+}
+
+// The role of a Codex session from its first prompt that names one, else "other".
+function codexPromptClass(entries) {
   const texts = entries
     .filter((e) => e.type === "response_item" && e.payload?.role === "user")
     .flatMap((e) => (e.payload.content || []).filter((b) => b.type === "input_text").map((b) => b.text))
     .filter((t) => !/^\s*<|^# AGENTS\.md instructions\b/.test(t)); // environment context and the repository's AGENTS.md
-  const c = texts.map(classify).find(Boolean) || { role: "other", phase: null, issue: null, pr: null };
+  return texts.map(classify).find(Boolean) || { role: "other", phase: null, issue: null, pr: null };
+}
+
+// One Codex session as a run, or null when it ran elsewhere or not since `since`. Token counts are cumulative: the
+// run's tokens are the last total less the last total before `since`.
+export function codexRun(entries, root, prices = {}, since = 0, registry = registryOf()) {
+  const meta = entries.find((e) => e.type === "session_meta")?.payload;
+  if (!meta?.cwd || !inRepo(meta.cwd, [root, ...registry.cwds])) return null;
+  // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
+  const record = registry.session(meta.id || meta.session_id) ?? (meta.cwd === root ? null : registry.cwd(meta.cwd));
+  const c = record || codexPromptClass(entries);
   const counts = entries.filter((e) => e.payload?.type === "token_count" && e.payload.info?.total_token_usage);
   const totals = (u) => (u ? { input: (u.input_tokens || 0) - (u.cached_input_tokens || 0), output: u.output_tokens || 0, cacheRead: u.cached_input_tokens || 0, cacheWrite: u.cache_write_input_tokens || 0, cacheWrite1h: 0 } : zero());
   const before = totals(counts.filter((e) => Date.parse(e.timestamp) < since).at(-1)?.payload.info.total_token_usage);
@@ -319,9 +372,13 @@ export function codexRun(entries, root, prices = {}, since = 0) {
   return finishRun(run, prices);
 }
 
-export function readCodex(root, { since = 0, prices = {}, sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions") } = {}) {
-  const runs = [];
+// `sessions` holds YYYY/MM/DD/*.jsonl. Codex moves a finished session to `archived_sessions` (by default next to
+// `sessions`), which keeps its files in the top folder. A session in both folders counts once.
+export function readCodex(root, { since = 0, prices = {}, sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions"), archived = path.join(path.dirname(sessions), "archived_sessions"), runRecords = [] } = {}) {
+  const runs = new Map();
   const files = [];
+  const registry = registryOf(runRecords);
+  const roots = [root, ...registry.cwds];
   const walk = (dir, depth) => {
     let names = [];
     try {
@@ -331,18 +388,22 @@ export function readCodex(root, { since = 0, prices = {}, sessions = path.join(p
     }
     for (const n of names) {
       const p = path.join(dir, n);
-      if (depth < 3) walk(p, depth + 1);
-      else if (n.endsWith(".jsonl")) files.push(p);
+      if (n.endsWith(".jsonl")) files.push(p);
+      else if (depth < 3) walk(p, depth + 1);
     }
   };
   // Every day directory: a session started long ago may still be written to. Files are then picked by mtime.
   walk(sessions, 0);
+  walk(archived, 0);
   for (const f of files) {
-    if (!recent(f, since) || !codexInRepo(f, root)) continue;
-    const run = codexRun(readLines(f), root, prices, since);
-    if (run) runs.push(run);
+    if (!recent(f, since) || !codexInRepo(f, roots)) continue;
+    const run = codexRun(readLines(f), root, prices, since, registry);
+    if (!run) continue;
+    // An archived copy of a session still in `sessions` is the same session: keep the one with more messages.
+    const key = run.id || f;
+    if (!runs.has(key) || run.messages > runs.get(key).messages) runs.set(key, run);
   }
-  return runs;
+  return [...runs.values()];
 }
 
 // "7d", "12h", "2026-12-01" -> epoch ms; "" or "all" -> 0.
@@ -357,9 +418,10 @@ export function parseSince(value, now = Date.now()) {
 
 // root: the primary checkout. Run from a linked worktree, config.root is that worktree, whose transcripts are a subset.
 // Each run counts only its activity at or after `since`.
-export function collect(config, { root = config.root, since = 0, projects, sessions } = {}) {
+// runRecords: the engine's run records, which name the Paseo worktrees and sessions of this repository's runs.
+export function collect(config, { root = config.root, since = 0, projects, sessions, archived, runRecords = [] } = {}) {
   const prices = config.stats?.prices || {};
-  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects }), ...readCodex(root, { since, prices, sessions })];
+  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects, runRecords }), ...readCodex(root, { since, prices, sessions, archived, runRecords })];
   return runs.sort((a, b) => String(a.start).localeCompare(String(b.start)));
 }
 
