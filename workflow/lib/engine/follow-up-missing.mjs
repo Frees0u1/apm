@@ -153,7 +153,10 @@ export function openFollowUpMissingCard(engine, id, { run, missing, denials }, n
   if (!fresh.length) return null;
   const state = engineState(engine);
   const open = openDecisions(state).find((d) => d.kind === MISSING_KIND && d.target === missingTarget(id));
-  const stillOpen = (open?.context?.items ?? []).filter((i) => !(followUp.ignoredMissing ?? []).includes(i.key) && !fresh.some((f) => f.key === i.key));
+  // An item of the open card stays only while it is unresolved: not ignored and, when grantable, not allowed since.
+  const { coveredUnscoped } = coverage(engine, now);
+  const stillOpen = (open?.context?.items ?? []).filter((i) => !(followUp.ignoredMissing ?? []).includes(i.key)
+    && !fresh.some((f) => f.key === i.key) && !(i.grantable && coveredUnscoped(FOLLOW_UP_ROLE, i.shape)));
   const items = [...stillOpen, ...fresh];
   const grantable = items.filter((i) => i.grantable);
   const key = missingTarget(id);

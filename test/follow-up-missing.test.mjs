@@ -70,6 +70,10 @@ describe("the card", () => {
     assert.ok(again);
     assert.deepEqual(readDecision(engine.state, again).context.items.map((i) => i.key), ["head *", "wc *"]);
     assert.equal(openDecisions(engine.state).filter((d) => d.kind === "follow-up-missing").length, 1);
+    // An item allowed by a CLI answer since the card opened does not come back on the updated card.
+    engine.store.addPermissionEntry({ role: "follow-up", match: "head *", decision: "allow", scope: "local", by: "alice" });
+    const third = openFollowUpMissingCard(engine, f.id, { run: "r3b", missing: [item("head"), item("wc"), item("cat")], denials: [] });
+    assert.deepEqual(readDecision(engine.state, third).context.items.map((i) => i.key), ["wc *", "cat *"]);
     // An ignored item opens nothing.
     ignoreMissing(engine.state, f.id, ["cat *"]);
     assert.equal(openFollowUpMissingCard(engine, f.id, { run: "r4", missing: [item("cat")], denials: [] }), null);
