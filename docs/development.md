@@ -125,6 +125,8 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Delivery | 投递 | A GitHub webhook delivery in Live updates |
+   | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
@@ -140,6 +142,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
+   | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
+   | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
+   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
@@ -176,6 +181,9 @@ Reviewed batches:
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
+- **Engine controls.** The `engine.*` keys of `client/i18n/zh-CN/apm.ts`: the APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status. Use 停用, 收尾 and 停止领取 as in the glossary. Do not use slang such as 不接新活 or the word 排空. `engine.pause.intro.noNew` is the only key that names workflow labels (`Ready`, `Backlog`), and `labelNames` checks it.
+  - The engine button shows the state with `engine.control.noNewState` (已停止领取) and `engine.control.draining` (正在收尾). The menu row, sheet title and confirm button use the action form (停止领取, 收尾).
+  - The shared state words in `shared/i18n/catalogs/zh-CN.mjs` (`kit.panel.status.state.no-new`, `kit.panel.status.header.noNew`, `kit.panel.status.state.stopped`) and `sidebar.engine.off` still use the older terms. The batches for the shared `kit.*` panel text (#2301, #2302) must align them with the glossary terms 停止领取, 收尾 and 停用.
 
 #### Catalogs and lookup
 

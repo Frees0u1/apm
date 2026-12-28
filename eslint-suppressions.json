@@ -810,7 +810,7 @@
   },
   "workflow/lib/config/resolve.mjs": {
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     }
   },
   "workflow/lib/config/store.mjs": {

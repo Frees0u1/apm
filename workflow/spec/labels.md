@@ -28,6 +28,8 @@ Use 已阻塞 in `tasks.blocked.title` and `tasks.blockedPreview.a11y`. Each rep
 Translate the action in `tasks.block.*`. Use 无状态 for `tasks.state.none`.
 Keep the prior name in `tasks.move.failedBack` and the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved`.
 
+The audit of the zh-CN `settings.live.*` keys (the Live updates row and flow) found no value that names a workflow label. `labelNames` in `test/i18n-zh-CN.test.ts` has no entry for these keys. A value that later names a label needs an entry in the same change. The same test fixes two terms for these keys: a GitHub webhook delivery is 投递, and the Advanced switch is 高级选项.
+
 ## Groups
 
 Every label belongs to a `group`. The kit reads labels by group, not by name, except for the seven state names, the two verdict names, `Manual`, and `Epic`. The group determines how the kit uses the label and which rule `apm-flow labels check` enforces. Code: `KIT_GROUPS` in [`workflow/lib/config.mjs`](../lib/config.mjs); `planSync`, `checkIssues`, and `labelDrift` in [`workflow/lib/labels.mjs`](../lib/labels.mjs).
