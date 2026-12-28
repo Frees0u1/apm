@@ -60,11 +60,26 @@ test("stats --tabs: a text table, json, and one line with no records", () => {
   for (const ms of [100, 200, 300, 400]) state.tabOpens.append(good({ totalMs: ms, cold: ms === 100 }));
   const text = tabsReport(state);
   assert.match(text, /4 recorded/);
-  assert.match(text, /^Tasks\s+4\s+200\s+400\s+1\s+3\s+0\s+4$/m);
+  // Records with no serverMs (an older board): the server time is unknown.
+  assert.match(text, /^tab\s+opens\s+p50 ms\s+p90 ms\s+server p50\s+server p90\s+cold\s+warm\s+kept\s+live$/m);
+  assert.match(text, /^Tasks\s+4\s+200\s+400\s+unknown\s+unknown\s+1\s+3\s+0\s+4$/m);
   const json = JSON.parse(tabsReport(state, { json: true, since: T0 - DAY }));
   assert.equal(json.since, new Date(T0 - DAY).toISOString());
   assert.equal(json.tabs[0].p50Ms, 200);
+  assert.deepEqual([json.tabs[0].serverP50Ms, json.tabs[0].serverP90Ms, json.tabs[0].serverOpens], [null, null, 0]);
   assert.equal(tabsReport(state, { since: T0 + DAY }), NO_TAB_OPENS);
+});
+
+test("stats --tabs: the server time p50 and p90 next to the total, from the largest serverMs of each open", () => {
+  const state = memoryState({ now: () => T0 });
+  const open = (totalMs, ...servers) => good({ totalMs, rpcs: servers.map((serverMs) => ({ name: "apm.x", ms: 5, status: "ok", serverMs })) });
+  state.tabOpens.append(open(1000, 40, 90));
+  state.tabOpens.append(open(2000, 10));
+  state.tabOpens.append(open(3000, null));
+  state.tabOpens.append(good({ totalMs: 4000 }));
+  assert.match(tabsReport(state), /^Tasks\s+4\s+2000\s+4000\s+10\s+90\s+/m);
+  const json = JSON.parse(tabsReport(state, { json: true }));
+  assert.deepEqual([json.tabs[0].serverP50Ms, json.tabs[0].serverP90Ms, json.tabs[0].serverOpens], [10, 90, 2]);
 });
 
 test("the follow-up role runs stats --tabs with no ask", () => {

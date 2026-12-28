@@ -5,8 +5,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ignore } from "../shared/ignore.mjs";
-import { MAX_PER_DAY, TAB_OPENS_DIR, dayFile, expiredDays, sanitizeTabOpen } from "../shared/tab-opens.mjs";
+import { MAX_PER_DAY, TAB_OPENS_DIR, dayFile, expiredDays, sanitizeTabOpen, tabOpenLags } from "../shared/tab-opens.mjs";
 import { stateDirOf } from "./agents.ts";
+import { rpcTimings, type RpcTimings } from "./rpc-timings.ts";
 
 export type TabOpenFs = {
   isDir(dir: string): boolean;
@@ -16,7 +17,7 @@ export type TabOpenFs = {
   append(file: string, line: string): void;
   remove(file: string): void;
 };
-type TabOpenDeps = { stateDir(repo: string): string | null; fs: TabOpenFs; now(): number };
+type TabOpenDeps = { stateDir(repo: string): string | null; fs: TabOpenFs; now(): number; timings?: RpcTimings };
 
 const nodeTabOpenFs: TabOpenFs = {
   isDir: (dir) => { try { return fs.statSync(dir).isDirectory(); } catch (e) { ignore("a missing state directory is no log", e); return false; } },
@@ -42,6 +43,9 @@ export function createTabOpenLog(deps: TabOpenDeps) {
     const state = deps.stateDir(repo);
     if (!state || !deps.fs.isDir(state)) return false;
     const now = deps.now();
+    // The server time of each RPC part: the matched handler time, or null (docs/board.md "Tab opens"). Only the server sets it.
+    const served = deps.timings ? deps.timings.match(record.rpcs, tabOpenLags(raw)) : record.rpcs.map(() => null);
+    const stored = { ...record, rpcs: record.rpcs.map((p, i) => ({ ...p, serverMs: served[i] })) };
     const dir = path.join(state, TAB_OPENS_DIR);
     const name = dayFile(now);
     const file = path.join(dir, name);
@@ -57,7 +61,7 @@ export function createTabOpenLog(deps: TabOpenDeps) {
       }
       const n = counts.get(file) ?? deps.fs.lines(file);
       if (n >= MAX_PER_DAY) { counts.set(file, n); return false; }
-      deps.fs.append(file, `${JSON.stringify({ at: new Date(now).toISOString(), ...record })}\n`);
+      deps.fs.append(file, `${JSON.stringify({ at: new Date(now).toISOString(), ...stored })}\n`);
       counts.set(file, n + 1);
       return true;
     } catch (e) {
@@ -68,4 +72,4 @@ export function createTabOpenLog(deps: TabOpenDeps) {
 }
 
 // The writer of the board server: the real state directory and file system.
-export const recordTabOpen = createTabOpenLog({ stateDir: (repo) => stateDirOf(repo), fs: nodeTabOpenFs, now: () => Date.now() });
+export const recordTabOpen = createTabOpenLog({ stateDir: (repo) => stateDirOf(repo), fs: nodeTabOpenFs, now: () => Date.now(), timings: rpcTimings });
