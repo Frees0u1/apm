@@ -121,6 +121,8 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Delivery | 投递 | A GitHub webhook delivery in Live updates |
+   | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |

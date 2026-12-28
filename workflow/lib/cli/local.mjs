@@ -57,7 +57,7 @@ async function followUpAdd(cli, { fu, state, trial, by }) {
 
 // `apm-flow follow-up`: the follow-up records in the engine state. Nothing here calls GitHub.
 export async function followUp(cli) {
-  const { sub, flag, option, arg, fail, emit, kit, env } = cli;
+  const { sub, flag, option, options, arg, fail, emit, kit, env } = cli;
   const [{ stateDir, primaryRoot, repoRoot, ctx, configStore }, fu, { stateOf }] = await Promise.all([kit(), lib("engine/follow-ups"), lib("engine/state/index")]);
   const dir = stateDir(primaryRoot(repoRoot()));
   const state = stateOf(dir);
@@ -94,6 +94,28 @@ export async function followUp(cli) {
       return exitOnFollowUpError(cli, e);
     }
     return emit("follow-up", () => (json ? { json: { ...t, followUp: id } } : { out: trialLine(t, id) }));
+  }
+  if (sub === "edit") {
+    return emit("follow-up", () => {
+      if (!id || arg(3) !== undefined) throw new Error("follow-up edit needs one id");
+      for (const name of ["--title", "--question", "--subject", "--until", "--by"]) {
+        if (options(name).length > 1) throw new Error(`Use ${name} only once.`);
+      }
+      const subject = option("--subject");
+      const until = option("--until");
+      const hints = options("--hint");
+      if (flag("--no-subject") && subject !== undefined) throw new Error("Use --subject or --no-subject.");
+      if (flag("--no-until") && until !== undefined) throw new Error("Use --until or --no-until.");
+      if (flag("--clear-hints") && hints.length) throw new Error("Use --hint or --clear-hints.");
+      const f = fu.editFollowUp(state, id, {
+        title: option("--title"), question: option("--question"),
+        subject: flag("--no-subject") ? null : subject,
+        until: flag("--no-until") ? null : until,
+        hints: hints.length || flag("--clear-hints") ? hints : undefined,
+        addHints: options("--add-hint"),
+      }, { by });
+      return json ? { json: f } : { out: fu.formatFollowUp(f) };
+    });
   }
   if (sub === "seen") {
     // Marks the report as read by the maintainer. `--by` is accepted like on the other writes and is not stored.
