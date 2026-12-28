@@ -38,9 +38,12 @@ else setTimeout(end, Number(ms));
 `;
 
 // Runs runTest as the CLI does (one process for each run), with an injected core count and a slot folder of the test's own.
-const HARNESS = `import { runTest } from ${JSON.stringify(SLOT_MODULE)};
-const { slotDir, testSlots, cwd, command, cores } = JSON.parse(process.env.HARNESS);
-process.exit(await runTest({ command, cwd, testSlots, cores, env: { ...process.env, APM_TEST_SLOT_DIR: slotDir } }));
+// With `endLog`, the harness records each onEnd call there; with `endThrows`, onEnd throws after the record.
+const HARNESS = `import fs from "node:fs";
+import { runTest } from ${JSON.stringify(SLOT_MODULE)};
+const { slotDir, testSlots, cwd, command, cores, endLog, endThrows } = JSON.parse(process.env.HARNESS);
+const onEnd = endLog ? (r) => { fs.appendFileSync(endLog, JSON.stringify(r) + "\\n"); if (endThrows) throw new Error("boom"); } : undefined;
+process.exit(await runTest({ command, cwd, testSlots, cores, onEnd, env: { ...process.env, APM_TEST_SLOT_DIR: slotDir } }));
 `;
 
 function setup() {
@@ -55,9 +58,9 @@ function setup() {
 }
 
 // One run in repository `cwd`: the harness runs `node child.mjs <log> <args>`, or `command` when it is given.
-function run(t, args, { testSlots = 2, cwd = t.repos[0], command, env = {} } = {}) {
+function run(t, args, { testSlots = 2, cwd = t.repos[0], command, env = {}, endLog, endThrows = false } = {}) {
   const cmd = command ?? [process.execPath, t.child, t.log, ...args].map(quote).join(" ");
-  const full = { ...process.env, ...env, HARNESS: JSON.stringify({ slotDir: t.slotDir, testSlots, cwd, command: cmd, cores: 12 }) };
+  const full = { ...process.env, ...env, HARNESS: JSON.stringify({ slotDir: t.slotDir, testSlots, cwd, command: cmd, cores: 12, endLog, endThrows }) };
   delete full.CI;
   Object.assign(full, env);
   const p = spawn(process.execPath, [t.harness], { env: full, stdio: ["ignore", "pipe", "pipe"] });
@@ -224,6 +227,69 @@ test("runTest: runs in the given folder and exits with the command's exit code, 
   assert.equal(where.code, 0, where.stderr);
   assert.equal(fs.realpathSync(fs.readFileSync(path.join(t.repos[1], "cwd.txt"), "utf8")), fs.realpathSync(t.repos[1]));
   assert.deepEqual(slots(t.slotDir), []);
+});
+
+const endRecords = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
+
+test("runTest onEnd: one record for an exit code, a spawn error and a signal death, each after the slot is free", async () => {
+  const t = setup();
+  const endLog = path.join(t.dir, "ends.jsonl");
+  const code = await run(t, ["x", "10", "3"], { endLog }).done;
+  assert.equal(code.code, 3);
+  const spawnFail = await run(t, [], { testSlots: 1, command: "no-such-program-for-apm-test", endLog }).done;
+  assert.equal(spawnFail.code, 127);
+  const sig = await run(t, ["y", "10", "signal"], { endLog }).done;
+  assert.equal(sig.signal, "SIGTERM");
+  const [a, b, c] = endRecords(endLog);
+  assert.equal(endRecords(endLog).length, 3, "exactly one record for each run");
+  assert.deepEqual([a.code, a.signal, a.runner], [3, null, "host"]);
+  assert.deepEqual([b.code, b.signal], [127, null]);
+  assert.deepEqual([c.code, c.signal], [null, "SIGTERM"]);
+  for (const r of [a, b, c]) {
+    assert.ok(Number.isFinite(r.startedAt) && r.wallMs >= 0);
+    assert.equal(r.fallback, undefined);
+  }
+  assert.deepEqual(slots(t.slotDir), []);
+});
+
+test("runTest onEnd: a hook that throws changes neither the exit code nor the signal nor the slot release", async () => {
+  const t = setup();
+  const endLog = path.join(t.dir, "ends.jsonl");
+  const code = await run(t, ["x", "10", "3"], { endLog, endThrows: true }).done;
+  assert.equal(code.code, 3, code.stderr);
+  assert.equal(code.stderr.trim(), "", "no warning line from runTest itself");
+  const sig = await run(t, ["y", "10", "signal"], { endLog, endThrows: true }).done;
+  assert.equal(sig.signal, "SIGTERM", sig.stderr);
+  assert.equal(endRecords(endLog).length, 2);
+  assert.deepEqual(slots(t.slotDir), []);
+});
+
+test("runTest onEnd: a signal while the command runs gives one record with the signal; an empty command gives none", async () => {
+  const t = setup();
+  const endLog = path.join(t.dir, "ends.jsonl");
+  const r1 = run(t, ["long", "60000"], { endLog });
+  await until(() => events(t.log).length === 1 && slots(t.slotDir).length === 1);
+  r1.p.kill("SIGTERM");
+  const r = await r1.done;
+  assert.equal(r.signal, "SIGTERM", r.stderr);
+  assert.deepEqual(endRecords(endLog).map((x) => [x.code, x.signal]), [[null, "SIGTERM"]]);
+  const empty = await run(t, [], { command: "", endLog }).done;
+  assert.equal(empty.code, 0);
+  assert.equal(endRecords(endLog).length, 1);
+});
+
+test("runTest onEnd: a container runtime that does not answer runs on the host and the record names the reason", async () => {
+  const t = setup();
+  const records = [];
+  const stderr = { write() {} };
+  const code = await runTest({
+    command: `${quote(process.execPath)} -e 'process.exit(0)'`, cwd: t.repos[0], testSlots: 0, stderr, runner: "container",
+    runtime: { probe: async () => ({ ok: false, reason: "fake: no daemon" }) }, onEnd: (r) => records.push(r),
+  });
+  assert.equal(code, 0);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].runner, "host");
+  assert.equal(typeof records[0].fallback, "string");
 });
 
 test("runTest: a command line with a shell operator runs through the shell", async () => {
@@ -405,6 +471,34 @@ test("apm-flow test: runs commands.test in the checkout root and exits with its 
   assert.equal(r.code, 3, r.stderr);
   assert.equal(fs.realpathSync(fs.readFileSync(path.join(tree, "one.ran"), "utf8")), fs.realpathSync(tree), "the command runs in the checkout root");
   assert.deepEqual(fs.existsSync(r.slotDir) ? slots(r.slotDir) : [], [], "the slot is free again");
+});
+
+test("apm-flow test: a full run appends one line to test-runs.jsonl in the primary state directory; a failed write gives one warning and the same exit code", async () => {
+  const { root, tree } = repo({ baseCmd: "node mark.mjs one 3" });
+  const log = path.join(stateDirOf(`acme/${path.basename(root)}`), "test-runs.jsonl");
+  const r = await cliTest(tree);
+  assert.equal(r.code, 3, r.stderr);
+  assert.doesNotMatch(r.stderr, /test run log was not written/);
+  const lines = fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].code, 3);
+  assert.equal(lines[0].signal, null);
+  assert.equal(lines[0].runner, "host");
+  assert.equal(lines[0].head, git(tree, "rev-parse", "HEAD"));
+  assert.ok(Number.isFinite(lines[0].startedAt) && lines[0].wallMs >= 0);
+  fs.rmSync(log);
+  fs.mkdirSync(log);
+  const bad = await cliTest(tree);
+  assert.equal(bad.code, 3, bad.stderr);
+  assert.equal(bad.stderr.split("\n").filter((l) => /^warning: the test run log was not written/.test(l)).length, 1);
+  assert.deepEqual(fs.existsSync(bad.slotDir) ? slots(bad.slotDir) : [], [], "the slot is free again");
+});
+
+test("apm-flow test: an empty commands.test on the default branch writes no run log line", async () => {
+  const { root, tree } = repo({ baseCmd: "" });
+  const r = await cliTest(tree);
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(fs.existsSync(path.join(stateDirOf(`acme/${path.basename(root)}`), "test-runs.jsonl")), false);
 });
 
 test("apm-flow test: in a linked worktree it runs the command of the default branch, not one the branch changed", async () => {
