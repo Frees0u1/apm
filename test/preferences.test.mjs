@@ -8,6 +8,7 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { explain, getIn, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { isLanguageTag, parsePreferences, readPreferences, writePreferences } from "../server/preferences.mjs";
 import YAML from "yaml";
+import { editSettings } from "../server/settings.mjs";
 import { preferencesPath, settingsPath } from "../server/apm-paths.mjs";
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
@@ -52,21 +53,39 @@ test("writePreferences keeps the comments and the other keys of settings.yml", (
   assert.deepEqual(fs.readdirSync(path.dirname(settingsPath(env))).filter((f) => f.endsWith(".tmp")), []);
 });
 
-test("readPreferences: report.language of settings.yml first, then preferences.json, then null; bad files never throw", () => {
+test("readPreferences: preferences.json alone while it exists (the order of the host layer), else report.language of settings.yml", () => {
   const env = envOf();
   fs.mkdirSync(path.dirname(settingsPath(env)), { recursive: true });
-  fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "fr" }));
-  assert.equal(readPreferences(env).language, "fr", "no settings.yml: the old file");
+  assert.equal(readPreferences(env).language, null, "no file at all");
   fs.writeFileSync(settingsPath(env), "report:\n  language: de\n");
-  assert.equal(readPreferences(env).language, "de");
-  fs.writeFileSync(settingsPath(env), "report:\n  language: ../x\n");
-  assert.equal(readPreferences(env).language, "fr", "a bad tag in settings.yml falls back");
-  fs.writeFileSync(settingsPath(env), "report: [unclosed\n  - : :");
-  assert.equal(readPreferences(env).language, "fr", "invalid YAML falls back");
-  fs.rmSync(preferencesPath(env));
-  assert.equal(readPreferences(env).language, null);
+  assert.equal(readPreferences(env).language, "de", "no preferences.json: settings.yml");
+  fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "fr" }));
+  assert.equal(readPreferences(env).language, "fr", "preferences.json outranks settings.yml");
+  fs.writeFileSync(preferencesPath(env), "{}");
+  assert.equal(readPreferences(env).language, null, "a file with no valid tag still decides, as the host layer does");
   fs.writeFileSync(preferencesPath(env), "{nope");
   assert.equal(readPreferences(env).language, null);
+  fs.rmSync(preferencesPath(env));
+  fs.writeFileSync(settingsPath(env), "report:\n  language: ../x\n");
+  assert.equal(readPreferences(env).language, null, "a bad tag in settings.yml");
+  fs.writeFileSync(settingsPath(env), "report: [unclosed\n  - : :");
+  assert.equal(readPreferences(env).language, null, "invalid YAML never throws");
+});
+
+test("old layout: after a CLI write of report.language the board and the resolver show the same language", () => {
+  const env = envOf();
+  fs.mkdirSync(path.dirname(preferencesPath(env)), { recursive: true });
+  fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "fr" }));
+  editSettings({ "report.language": "de" }, { env });
+  const root = tmp("apm-pref-cli-");
+  fs.mkdirSync(path.join(root, ".github"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]"));
+  const store = new ConfigStore({ root, slug: "acme/widgets", env: { ...env, XDG_STATE_HOME: tmp("apm-pref-state-") }, now: () => Date.parse("2026-12-25T10:00:00Z") });
+  fs.mkdirSync(store.profilesDir, { recursive: true });
+  fs.writeFileSync(store.activeFile, "");
+  const resolved = getIn(resolveConfig(store).config, ["report", "language"]);
+  assert.equal(readPreferences(env).language, resolved);
+  assert.equal(resolved, "fr");
 });
 
 test("writePreferences also updates an existing preferences.json, so an old-layout repository follows the board", () => {

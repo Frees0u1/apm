@@ -39,12 +39,14 @@ export function readPreferencesFile(env = process.env) {
   return { language, file, error };
 }
 
-// The board language: { language, file, error }. report.language of settings.yml first, then `language` of preferences.json.
-// Invalid YAML or JSON gives null and never throws. `file` and `error` describe preferences.json.
+// The board language: { language, file, error }. The order is the one of the resolver `host` layer, so the board and the
+// reports always show one language: while preferences.json exists, it alone decides (null when it holds no valid tag).
+// Without that file, report.language of settings.yml decides. Invalid YAML or JSON gives null and never throws.
+// `file` and `error` describe preferences.json.
 export function readPreferences(env = process.env) {
   const old = readPreferencesFile(env);
-  const { raw } = parseSettings(env);
-  const language = raw?.report?.language;
+  if (fs.existsSync(old.file)) return old;
+  const language = parseSettings(env).raw?.report?.language;
   return isLanguageTag(language) ? { ...old, language } : old;
 }
 
