@@ -11,7 +11,11 @@ export type FollowUpRef = z.infer<typeof followUpRefSchema>;
 export const followUpReportSchema = z.object({
   at: z.string(), run: z.string().nullable().optional(), v: z.number().optional(), status: z.string(), summary: z.string().default(""),
   needsYou: z.array(z.object({ ref: followUpRefSchema.nullable().default(null), reason: z.string(), action: z.string() })).default([]),
-  items: z.array(z.object({ ref: followUpRefSchema, title: z.string(), stage: z.string(), blocker: z.string().nullable().default(null), next: z.string() })).default([]),
+  items: z.array(z.object({
+    ref: followUpRefSchema, title: z.string(), stage: z.string(),
+    blocker: z.string().nullable().default(null),
+    next: z.string().min(1).refine((text) => [...text].length <= 100, "Next step must have at most 100 characters").nullable().default(null),
+  })).default([]),
   metrics: z.array(z.object({ label: z.string(), value: z.string() })).default([]),
   // Format v3: what the run could not read. An entry of format v1 or v2 has none: it defaults to an empty list.
   missing: z.array(z.object({ what: z.string(), reason: z.string(), provider: z.string(), source: z.enum(["sandbox", "broker", "other"]) })).default([]),
