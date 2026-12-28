@@ -8,6 +8,8 @@ Run `apm-flow settings set report.timeZone Asia/Shanghai` to select an IANA zone
 
 Run `apm-flow config` or `apm-flow config explain report.timeZone` to see the value and source. Both commands support `--json`. The source is `settings` for a valid explicit value and `host-zone` for the host time zone. Migration keeps an explicit setting and leaves an absent key unset.
 
+The zone also sets the local time of follow-up schedules and of `notifications.quietHours`. Without a setting, both use the host zone. A schedule uses calendar days in the zone. At a clock change, a time that does not exist moves ahead by the gap, and a time that occurs twice uses its first occurrence. When you change the zone, the next tick replaces each future report time with the first matching time in the new zone and queues no report. A report time that is already due stays due: the tick queues one report and stores the next time in the new zone.
+
 This guide explains how APM configuration works. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For installation and setup steps, see [setup.md](setup.md).
 
 A planned change gives each key one home file. It is not in effect yet. See [Planned layout: one home for each key](../workflow/spec/config.md#planned-layout-one-home-for-each-key-2188). The schema reference (`apm-flow config schema`) already shows the planned home of each key in the field `x-apm-home`. APM does not use this field yet.
@@ -390,7 +392,7 @@ notifications:
 
 - `events.<id>.channel`: the channel of one event. The ids are in the [catalog](../workflow/spec/notify.md). An unknown id is a validation error.
 - `events.<id>.modes.<mode>.channel`: the channel while the supervisor is in `idle`, `copilot` or `autopilot`. It wins over `channel`.
-- `quietHours`: between `from` and `to` (machine local time), a push goes to the inbox. The window can cross midnight.
+- `quietHours`: between `from` and `to` (local time in `report.timeZone`, or the host zone when none is set), a push goes to the inbox. The window includes the `from` minute and excludes the `to` minute. It can cross midnight.
 - `mergeWindow` (default `30m`): equal notifications inside this time collapse into one. `events.<id>.mergeWindow` sets it for one event.
 - `rateLimit`: after `max` pushes in `per`, more pushes go to the inbox.
 

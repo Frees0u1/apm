@@ -127,7 +127,7 @@ test("the CLI: try and add --try are listed in the flags and the help (#2314 AC-
 test("the library and the CLI handler import no GitHub module", async () => {
   const { readFileSync } = await import("node:fs");
   const lib = readFileSync(new URL("../workflow/lib/engine/follow-ups.mjs", import.meta.url), "utf8");
-  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "../denial-shape.mjs", "./runs.mjs", "./store.mjs", "./state/index.mjs"]);
+  assert.deepEqual([...lib.matchAll(/^import .* from "(.*)"/gm)].map((m) => m[1]), ["../../../shared/helpers.mjs", "../../../shared/time-zone.mjs", "../denial-shape.mjs", "./runs.mjs", "./store.mjs", "./state/index.mjs"]);
 });
 
 test("the report schema file is the engine's constant, and the validator agrees with it on samples (AC-4)", async () => {

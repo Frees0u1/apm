@@ -223,3 +223,66 @@ test("every schedule change clears nextReportAt, and the tick calculates it agai
   assert.equal(getFollowUp(state, "fu-1").nextReportAt, iso(local(2026, 12, 28, 18, 0)));
   assert.match(formatFollowUp(getFollowUp(state, "fu-1")), /next report: /);
 });
+
+// The schedule reads `report.timeZone`. Every instant below is fixed in UTC, so the tests hold on any host.
+const at = (s) => Date.parse(s);
+const sched = (time, ...days) => ({ time, days: days.length ? days : ["daily"] });
+
+test("nextOccurrence: a zone sets the calendar day and the weekday, and the host zone is the default (#2382 AC-1)", () => {
+  const now = at("2026-12-26T20:00:00Z"); // Saturday 20:00 UTC, Sunday 05:00 in Tokyo
+  assert.equal(nextOccurrence(sched("08:00", "sun"), now, "Asia/Tokyo"), "2026-12-26T23:00:00.000Z", "Sunday in Tokyo is not Sunday in UTC");
+  assert.equal(nextOccurrence(sched("08:00", "sun"), now, "UTC"), "2026-12-27T08:00:00.000Z");
+  assert.equal(nextOccurrence(sched("08:00", "mon"), now, "Asia/Tokyo"), "2026-12-27T23:00:00.000Z");
+  assert.equal(nextOccurrence(sched("05:00", "daily"), now, "Asia/Tokyo"), "2026-12-27T20:00:00.000Z", "equal to now is not after now");
+  assert.equal(nextOccurrence(sched("09:00", "daily"), NOW), iso(local(2026, 12, 27, 9, 0)), "no zone: the host zone");
+});
+
+test("nextOccurrence: a spring gap advances by the gap, an autumn overlap uses the first occurrence only (#2382 AC-2)", () => {
+  const ny = "America/New_York";
+  // 2026-03-08: 02:00 EST jumps to 03:00 EDT, so 02:30 does not exist.
+  assert.equal(nextOccurrence(sched("02:30"), at("2026-03-08T05:00:00Z"), ny), "2026-03-08T07:30:00.000Z", "02:30 becomes 03:30 EDT");
+  assert.equal(nextOccurrence(sched("02:30"), at("2026-03-08T07:30:00Z"), ny), "2026-03-09T06:30:00.000Z", "the day after is a normal day");
+  // 2026-11-01: 01:30 happens at 05:30Z (EDT) and again at 06:30Z (EST).
+  assert.equal(nextOccurrence(sched("01:30"), at("2026-11-01T04:00:00Z"), ny), "2026-11-01T05:30:00.000Z", "the first copy");
+  assert.equal(nextOccurrence(sched("01:30"), at("2026-11-01T06:00:00Z"), ny), "2026-11-02T06:30:00.000Z", "between the copies: the second copy is not used");
+  assert.equal(nextOccurrence(sched("01:30"), at("2026-11-01T06:30:00Z"), ny), "2026-11-02T06:30:00.000Z");
+});
+
+test("a zone change replaces a future instant with no report, and a record with no instant only sets its time (#2382 AC-3)", async () => {
+  const { state, engine } = setup({ clock: at("2026-12-26T10:00:00Z"), config: { report: { timeZone: "Asia/Tokyo" } } });
+  scheduleFollowUp(state, "fu-1", { time: "09:00" });
+  assert.deepEqual(await scheduleStep(engine), []);
+  assert.equal(getFollowUp(state, "fu-1").nextReportAt, "2026-12-27T00:00:00.000Z", "no instant: only the next time is set");
+  assert.deepEqual(await scheduleStep(engine), []);
+  assert.equal(getFollowUp(state, "fu-1").nextReportAt, "2026-12-27T00:00:00.000Z", "the same zone changes nothing");
+  engine.config.report.timeZone = "America/New_York"; // an earlier instant
+  assert.deepEqual(await scheduleStep(engine), []);
+  assert.equal(getFollowUp(state, "fu-1").nextReportAt, "2026-12-26T14:00:00.000Z");
+  engine.config.report.timeZone = "Asia/Tokyo"; // a later instant
+  assert.deepEqual(await scheduleStep(engine), []);
+  assert.equal(getFollowUp(state, "fu-1").nextReportAt, "2026-12-27T00:00:00.000Z");
+  assert.equal(queued(state).length, 0, "a zone change queues no report");
+});
+
+test("a zone change with a due instant queues one report and stores the next instant in the new zone (#2382 AC-4)", async () => {
+  const { state, engine } = setup({ clock: at("2026-12-26T10:00:00Z"), config: { report: { timeZone: "Asia/Tokyo" } } });
+  scheduleFollowUp(state, "fu-1", { time: "09:00" });
+  await scheduleStep(engine);
+  engine.config.report.timeZone = "America/New_York";
+  engine.clock = at("2026-12-27T00:30:00Z"); // the Tokyo instant is due
+  assert.deepEqual(await scheduleStep(engine), [{ id: "fu-1", queued: true }]);
+  assert.equal(getFollowUp(state, "fu-1").nextReportAt, "2026-12-27T14:00:00.000Z");
+  assert.deepEqual(await scheduleStep(engine), [], "the same tick again queues nothing");
+  assert.equal(queued(state).length, 1);
+  // A skip keeps its reason, and many missed times give one report.
+  const skipped = setup({ clock: at("2026-12-26T10:00:00Z"), providerStatus: () => ({ available: false, detail: "claude 98%" }), config: { report: { timeZone: "Asia/Tokyo" } } });
+  scheduleFollowUp(skipped.state, "fu-1", { time: "09:00" });
+  await scheduleStep(skipped.engine);
+  skipped.engine.config.report.timeZone = "UTC";
+  skipped.engine.clock = at("2027-01-05T12:00:00Z");
+  const [out] = await scheduleStep(skipped.engine);
+  assert.equal(out.queued, false);
+  assert.match(out.reason, /no quota/);
+  assert.equal(getFollowUp(skipped.state, "fu-1").nextReportAt, "2027-01-06T09:00:00.000Z");
+  assert.equal(queued(skipped.state).length, 0);
+});

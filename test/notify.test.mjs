@@ -110,6 +110,37 @@ test("emitNotify: quiet hours (also across midnight) turn a push into inbox", (t
   assert.equal(same.calls.length, 0, "a same-day window");
 });
 
+// Quiet hours read the local time of report.timeZone, not the host zone. The instants are fixed (UTC), so the test holds on any host.
+test("quiet hours use report.timeZone: window ends, overnight, repeated minute, equal endpoints, null (#2382 AC-1, AC-5)", (t) => {
+  const dir = tmp(t, "apm-notify-zone-");
+  let n = 0;
+  const channelAt = (timeZone, quietHours, iso, send = routeNotify) => {
+    const config = { ...base, notify: ["notify-test", "{title}", "{message}"], report: { timeZone }, notifications: { ...base.notifications, quietHours } };
+    return send(config, "report.status", varsOf("x"), { dir, now: Date.parse(iso), key: `k${n++}`, ...(send === emitNotify ? { run: () => {} } : {}) });
+  };
+  const tokyo = { from: "22:00", to: "07:00" }; // Tokyo is UTC+9
+  assert.equal(channelAt("Asia/Tokyo", tokyo, "2026-12-22T12:59:00Z").channel, "push", "21:59 local");
+  assert.equal(channelAt("Asia/Tokyo", tokyo, "2026-12-22T13:00:00Z").channel, "inbox", "the start minute is inside");
+  assert.equal(channelAt("Asia/Tokyo", tokyo, "2026-12-22T21:59:00Z").channel, "inbox", "06:59 local");
+  assert.equal(channelAt("Asia/Tokyo", tokyo, "2026-12-22T22:00:00Z").channel, "push", "the end minute is outside");
+  const day = { from: "08:00", to: "18:00" };
+  assert.equal(channelAt("Asia/Tokyo", day, "2026-12-22T00:00:00Z").channel, "inbox", "09:00 local, same-day window");
+  assert.equal(channelAt("Asia/Tokyo", day, "2026-12-22T09:00:00Z").channel, "push", "18:00 local");
+  // 2026-11-01 in New York: 01:30 happens twice (05:30Z in EDT, 06:30Z in EST).
+  const repeated = { from: "01:30", to: "01:31" };
+  assert.equal(channelAt("America/New_York", repeated, "2026-11-01T05:29:00Z").channel, "push");
+  assert.equal(channelAt("America/New_York", repeated, "2026-11-01T05:30:00Z").channel, "inbox", "first copy");
+  assert.equal(channelAt("America/New_York", repeated, "2026-11-01T06:30:00Z").channel, "inbox", "second copy");
+  assert.equal(channelAt("America/New_York", repeated, "2026-11-01T06:31:00Z").channel, "push");
+  assert.equal(channelAt("Asia/Tokyo", { from: "08:00", to: "08:00" }, "2026-12-22T23:00:00Z").channel, "push", "equal endpoints: empty");
+  assert.equal(channelAt("Asia/Tokyo", null, "2026-12-22T13:00:00Z").channel, "push", "null: no quiet hours");
+  // emitNotify takes the same path, and an event override still wins.
+  assert.equal(channelAt("Asia/Tokyo", tokyo, "2026-12-22T13:00:00Z", emitNotify), true);
+  assert.equal(readNotifyLog(dir)[0].channel, "inbox");
+  assert.equal(channelAt("Asia/Tokyo", tokyo, "2026-12-22T22:00:00Z", emitNotify), true);
+  assert.equal(readNotifyLog(dir)[0].channel, "push", "a later push goes out");
+});
+
 test("emitNotify: over the rate limit a push becomes inbox", (t) => {
   const { calls, send, log } = rules(t, { rateLimit: { max: 2, per: "1h" } });
   const T0 = Date.parse("2026-12-22T10:00:00Z");
