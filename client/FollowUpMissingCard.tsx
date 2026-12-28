@@ -31,12 +31,8 @@ function ItemText({ item, label }: { item: MissingItem; label: string }) {
   );
 }
 
-// Only a card with an item that can be allowed has the button.
-function AllowButton({ show, disabled, onPress }: { show: boolean; disabled: boolean; onPress: () => void }) {
-  const t = useT();
-  if (!show) return null;
-  return <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")} disabled={disabled} onPress={onPress} />;
-}
+const titleOf = (decision: Decision, id?: string) => decision.title || id || decision.id;
+const labelOf =(item: { pattern: string | null; shape: string }) => item.pattern ?? item.shape;
 
 function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const t = useT();
@@ -56,7 +52,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const [failure, setFailure] = useState<string>();
   const items = list.data?.items ?? [];
   const disabled = p.locked || !!p.busy || editing || list.isFetching || !!list.error;
-  const title = decision.title || id || decision.id;
+  const title = titleOf(decision, id);
   const answer = (choice: { allow: string[] } | { ignore: string }) => {
     if (!id || disabled) return;
     setFailure(undefined);
@@ -87,7 +83,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
           <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
             {items.map((item) => {
               const checked = selected.includes(item.key);
-              const label = item.pattern ?? item.shape;
+              const label = labelOf(item);
               const description = <ItemText item={item} label={label} />;
               return (
                 <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
@@ -106,7 +102,10 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
             })}
             {failure ? <InlineError text={failure} /> : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-              <AllowButton show={items.some((item) => item.grantable)} disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
+              {items.some((item) => item.grantable) ? (
+                <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")}
+                  disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
+              ) : null}
               <Btn kind="secondary" label={t("needsYou.missing.edit")} a11y={t("needsYou.missing.edit")}
                 disabled={disabled} onPress={() => setEditing(true)} />
             </View>

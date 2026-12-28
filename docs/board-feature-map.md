@@ -437,7 +437,7 @@ Component `Pills` in `client/Board.tsx`.
 
 ## Missing permissions
 
-Component `MissingRequest` in `client/FollowUpMissingCard.tsx`. Each item shows its reason. The pattern checkbox and the 7-day count show only for an item that can be allowed. The Allow button shows only when one item can be allowed.
+Component `MissingRequest` in `client/FollowUpMissingCard.tsx`.
 
 | Name | Kind |
 |---|---|

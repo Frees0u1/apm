@@ -20,8 +20,7 @@ test("The missing card shows the reason, and the count and Allow only for a gran
   const source = readFileSync(new URL("../client/FollowUpMissingCard.tsx", import.meta.url), "utf8");
   assert.match(source, /item\.reason \? <Text[^>]*>\{item\.reason\}<\/Text> : null/);
   assert.match(source, /item\.grantable \? <Text[^>]*>\{t\("needsYou\.missing\.count"/);
-  assert.match(source, /<AllowButton show=\{items\.some\(\(item\) => item\.grantable\)\}/);
-  assert.match(source, /if \(!show\) return null;\s*return <Btn kind="accent"/);
+  assert.match(source, /items\.some\(\(item\) => item\.grantable\) \? \(\s*<Btn kind="accent"/);
 });
 
 test("Missing permissions require the panel ID and never use a generic answer", () => {

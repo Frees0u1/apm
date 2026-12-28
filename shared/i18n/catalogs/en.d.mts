@@ -105,6 +105,8 @@ type Messages = {
   readonly "kit.decision.followUpMissing.ignore.effect": string;
   readonly "kit.decision.followUpMissing.ignore.label": string;
   readonly "kit.decision.followUpMissing.question": string;
+  readonly "kit.decision.followUpMissing.title.permissions": string;
+  readonly "kit.decision.followUpMissing.title.unread": string;
   readonly "kit.decision.ruleGap.question": string;
   readonly "kit.decision.ruleGap.once.question": string;
   readonly "kit.decision.ruleGap.allow.label": string;
