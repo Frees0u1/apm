@@ -70,7 +70,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
               return (
                 <View key={item.key} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
                   {item.grantable ? (
-                    <Press accessibilityRole="checkbox" accessibilityState={{ checked, disabled }} disabled={disabled}
+                    <Press accessibilityLabel={label} accessibilityRole="checkbox" accessibilityState={{ checked, disabled }} disabled={disabled}
                       style={{ flex: 1, flexDirection: "row", gap: space[2], alignItems: "center" }}
                       onPress={() => setSelected((keys) => keys.includes(item.key) ? keys.filter((key) => key !== item.key) : [...keys, item.key])}>
                       <Text style={{ color: c.foreground, fontSize: type.title.lineHeight }}>{checked ? "☑" : "☐"}</Text>
