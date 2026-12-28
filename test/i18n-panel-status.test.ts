@@ -94,12 +94,12 @@ test("a zh-CN header line has no English part left", () => {
   assert.equal(line("runningNone"),"心跳 12 秒前 · 没有监督者 · 0 项需要处理");
   assert.equal(line("drainingOne"), "收尾中：还剩 1 个运行 · 由 alice · release");
   assert.equal(line("drainingMany"), "收尾中：还剩 3 个运行 · 由 alice");
-  assert.match(line("noNewWithRuns"), /^不接新任务：只收尾进行中的任务 · 2 个运行进行中 · 由 alice · 直到 .+ · wind down$/);
-  assert.equal(line("noNewNoRuns"), "不接新任务：只收尾进行中的任务 · 由 alice");
-  assert.match(line("pausedUntil"), /^自 .+ 起由 alice 关闭，直到 .+ · lunch$/);
-  assert.match(line("stopped"), /^自 .+ 起由 alice 关闭$/);
-  assert.match(line("stoppedMany"), /^自 .+ 起由 alice 关闭 （强制关闭） · 2 个运行已停止$/);
-  assert.match(line("stoppedHard"),/^自 .+ 起由 alice 关闭 （强制关闭） · freeze · 1 个运行已停止$/);
+  assert.match(line("noNewWithRuns"), /^已停止领取：只收尾进行中的任务 · 2 个运行进行中 · 由 alice · 直到 .+ · wind down$/);
+  assert.equal(line("noNewNoRuns"), "已停止领取：只收尾进行中的任务 · 由 alice");
+  assert.match(line("pausedUntil"), /^自 .+ 起由 alice 停用，直到 .+ · lunch$/);
+  assert.match(line("stopped"), /^自 .+ 起由 alice 停用$/);
+  assert.match(line("stoppedMany"), /^自 .+ 起由 alice 停用 （强制停用） · 2 个运行已停止$/);
+  assert.match(line("stoppedHard"),/^自 .+ 起由 alice 停用 （强制停用） · freeze · 1 个运行已停止$/);
   assert.match(line("providersPaused"), /^所有提供方均已暂停：claude 直到 .+, codex 直到出现标签 ship · rate$/);
   assert.match(line("quota"), /^额度：claude 5h 92%, codex 5h 95%$/);
   assert.equal(line("quotaDetail"), "额度：claude 不可用");

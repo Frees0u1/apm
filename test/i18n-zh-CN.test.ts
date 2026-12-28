@@ -26,6 +26,8 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];
 
 const labelNames = {
+  "board.manual.label": ["Manual"],
+  "board.manual.a11y": ["Manual"],
   "tasks.column.ready": ["Ready"],
   "tasks.column.working": ["Working"],
   "tasks.column.pendingreview": ["PendingReview"],
@@ -125,8 +127,10 @@ test("zh-CN panel text keeps one term for hold, suspended run, provider and prof
     if (!/^(runs\.suspended\.|brief\.suspended\.)/.test(key)) continue;
     assert.doesNotMatch(JSON.stringify(text), /挂起/, `${key}: a suspended run reads 休眠`);
   }
-  for (const [key, text] of Object.entries(zhMessages)) {
-    if (key.startsWith("engine.control.noNew")) assert.doesNotMatch(JSON.stringify(text), /新活/, `${key}: use 不接新任务`);
+  // The panel state words follow the engine control terms (停止领取, 收尾, 停用).
+  assert.equal(sharedZh.messages["kit.panel.status.state.no-new"], zhMessages["engine.control.noNewState"]);
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (key.startsWith("kit.panel.")) assert.doesNotMatch(JSON.stringify(text), /新活|不接新|排空|关闭/, `${key}: use 停止领取, 收尾 and 停用`);
   }
 });
 
@@ -153,6 +157,19 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
     "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
   });
+});
+
+// The Live updates flow: no value names a workflow label (the label checks above have no entry for it),
+// a webhook delivery is always 投递, and the Advanced switch is 高级选项.
+test("settings.live values use one term for a webhook delivery and for Advanced", () => {
+  const live = Object.entries(settings).filter(([key]) => key.startsWith("settings.live."));
+  assert.ok(live.length >= 61, "the flow has 61 keys");
+  for (const [key, value] of live) {
+    assert.doesNotMatch(String(value), /递送|交付|发送|推送/, `${key}: use 投递 for a delivery`);
+    if (/Advanced/.test(String(en.messages[key as keyof typeof en.messages]))) {
+      if (key !== "settings.live.advanced") assert.match(String(value), /高级选项/, `${key}: use 高级选项`);
+    }
+  }
 });
 
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.

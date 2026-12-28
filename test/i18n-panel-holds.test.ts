@@ -108,7 +108,7 @@ test("runtimeWhat and runtimeAction match English and translate every kind to zh
 
   assert.equal(runtimeWhat(entries[0]!, zh), "capacity.implementer = 2");
   assert.equal(runtimeWhat(entries[1]!, zh), "claude 已暂停");
-  assert.equal(runtimeWhat(entries[2]!, zh), "引擎已关闭（强制关闭）");
+  assert.equal(runtimeWhat(entries[2]!, zh), "引擎已停用（强制停用）");
   assert.equal(runtimeWhat(entries[3]!, zh), "引擎收尾中");
   assert.equal(runtimeWhat(entries[4]!, zh), "调度已暂停");
   assert.equal(runtimeWhat(entries[5]!, zh), "#135");
