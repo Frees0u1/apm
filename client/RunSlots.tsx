@@ -7,6 +7,7 @@ import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { noPanelText } from "./feed-gate";
 import { useT, type MessageKey } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { Group, Row, Title } from "./panel-kit";
 import { RunAvatar, RunPresence, StatePill, runAge } from "./run-ui";
 import { AnchoredMenu, Btn, InlineError, Press, Segmented, Sheet, Skeleton, TABULAR, useUi } from "./kit";
@@ -39,6 +40,7 @@ export function RunSlotsPanel(p: Props) {
   const { filter } = p;
   const [shown, setShown] = useState<Shown | null>(null);
   const now = useNow(1000);
+  const timeZone = useBoardTimeZone();
   // The cells always come from the live feed rows: attention and history sections never move them.
   const slots = useMemo(() => (p.data && p.status?.panel ? runSlots(p.status.panel.capacity, p.data) : null), [p.data, p.status?.panel]);
   // The card follows its run's newest row, and shows no more when the feed no longer lists the run. A compact feed leaves out
@@ -77,7 +79,7 @@ export function RunSlotsPanel(p: Props) {
       <Title text={t("runs.title")} right={compact ? null : pills} />
       {compact ? pills : null}
       {slots.map((s) => (
-        <RoleGroup key={s.role} s={s} override={capacityOverride(s.role, p.status!.overrides, now, t)} selected={shown?.run.run ?? null} filter={filter}
+        <RoleGroup key={s.role} s={s} override={capacityOverride(s.role, p.status!.overrides, now, t, timeZone)} selected={shown?.run.run ?? null} filter={filter}
           onChange={p.onSettings} onOpen={open} />
       ))}
       {filter !== "attention" && suspended.length > 0 ? (

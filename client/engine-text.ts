@@ -13,16 +13,17 @@ export type AllPause = EngineStatus["pauses"][number] | null;
 export type PauseStep = "no-new" | "drain" | "stop";
 export type PauseArgs = { pause: boolean; noNew?: boolean; now?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] };
 
-const timeText = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// The clock of an instant in the board zone, in the locale's format. Undefined zone: the browser zone.
+export const timeText = (iso: string, timeZone?: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone });
 
 // The GitHub row's text (without the leading "GitHub"): a rate-limit backoff wins over the remaining quota.
-export function rateLimitText(health: Health | undefined, now: number, t: Translate): { text: string; limited: boolean } | null {
+export function rateLimitText(health: Health | undefined, now: number, t: Translate, timeZone?: string): { text: string; limited: boolean } | null {
   const backoff = health?.rateLimitBackoff;
-  if (backoff?.until && Date.parse(backoff.until) > now) return { text: t("engine.rateLimit.until", { time: timeText(backoff.until) }), limited: true };
+  if (backoff?.until && Date.parse(backoff.until) > now) return { text: t("engine.rateLimit.until", { time: timeText(backoff.until, timeZone) }), limited: true };
   const rl = health?.rateLimit;
   if (!rl) return null;
   const who = rl.identity ? ` (${rl.identity})` : "";
-  const reset = rl.resetAt ? ` · ${t("engine.rateLimit.resets", { time: timeText(rl.resetAt) })}` : "";
+  const reset = rl.resetAt ? ` · ${t("engine.rateLimit.resets", { time: timeText(rl.resetAt, timeZone) })}` : "";
   return { text: `${rl.remaining}/${rl.limit}${who}${reset}`, limited: false };
 }
 
