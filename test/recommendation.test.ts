@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
 import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
+import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
 import { decisionSchema } from "../shared/panel.ts";
@@ -276,4 +276,13 @@ test("decisionSchema accepts optional message fields and old records without the
   assert.equal(decisionTitleText(oldRecord, i18n.t.message), "Old card");
   assert.equal(i18n.t.message(oldRecord.options[0].labelMsg, oldRecord.options[0].label), "Retry");
   assert.equal(i18n.t.message(oldRecord.options[0].effectMsg, oldRecord.options[0].effect), "tries again");
+});
+
+test("allowsText gives the full pattern and the scope before the answer, and nothing for an option with no allows", () => {
+  const long = "npm view puppeteer --registry https://example.dev/a/very/long/path/that/must/not/be/cut/anywhere version";
+  assert.equal(allowsText(undefined, t), null);
+  assert.equal(allowsText({ pattern: long, run: "resume" }, t), `Allows: ${long}, for the run this answer starts, until it ends or 24 hours pass`);
+  assert.equal(allowsText({ pattern: "npm test", run: "r-7" }, t), "Allows: npm test, for run r-7, until it ends or 24 hours pass");
+  const parsed = decisionSchema.parse({ id: "d-1", kind: "ask", question: "q", options: [{ id: "A", label: "Yes", effect: "go", allows: { pattern: "npm test", run: "resume" } }], ref: null, at: "2026-12-06T10:00:00Z" });
+  assert.deepEqual(parsed.options[0].allows, { pattern: "npm test", run: "resume" });
 });

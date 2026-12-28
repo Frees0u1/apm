@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-138 views, 388 sites.
+139 views, 390 sites.
 
 ## Board
 
@@ -239,8 +239,16 @@ Component `ReportPane` in `client/FollowUps.tsx`.
 | Name | Kind |
 |---|---|
 | Report › Close | control |
-| Report › Report now | control |
 | Report › Latest report | control |
+
+## Report
+
+Component `ReportButton` in `client/FollowUps.tsx`.
+
+| Name | Kind |
+|---|---|
+| Report › Report now | control |
+| Report › Try now | control |
 
 ## Report
 
@@ -280,6 +288,7 @@ Component `AddFollowUpSheet` in `client/FollowUpForms.tsx`.
 | Add follow-up sheet | view |
 | Add follow-up › Cancel | control |
 | Add follow-up › Add | control |
+| Add follow-up › Add and try now | control |
 | Add follow-up › Title | control |
 | Add follow-up › Issue or PR | control |
 | Add follow-up › Question | control |
@@ -339,6 +348,8 @@ Component `QuotaMeters` in `client/QuotaMeters.tsx`.
 ## Review sheet
 
 Component `ReviewSheet` in `client/ReviewBoard.tsx`.
+
+The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons.
 
 | Name | Kind |
 |---|---|

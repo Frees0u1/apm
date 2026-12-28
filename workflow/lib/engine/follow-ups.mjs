@@ -2,6 +2,7 @@
 // again and again (one record in the `follow-ups` state document). The record lives in the engine state only: nothing
 // here reads or writes GitHub, because the text can be private.
 import { utcDay } from "../../../shared/helpers.mjs";
+import { formatMissing } from "../denial-shape.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { readQueue } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
@@ -148,8 +149,10 @@ export const FOLLOW_UP_STATUSES = ["on-track", "needs-attention", "done", "unkno
 export const REPORTS_KEPT = 20;
 const RUN_ID = /^[\w.:-]{1,64}$/;
 
-// The limits of a v2 report, in characters (code points). The schema, the validator, the prompt and the board read them.
-export const REPORT_LIMITS = { summary: 100, needsYou: 5, items: 12, metrics: 5, changes: 5, reason: 100, action: 100, title: 60, stage: 24, blocker: 100, next: 100, label: 32, value: 24, change: 100 };
+// The limits of a v3 report, in characters (code points). The schema, the validator, the prompt and the board read them.
+export const REPORT_LIMITS = { summary: 100, needsYou: 5, items: 12, metrics: 5, changes: 5, reason: 100, action: 100, title: 60, stage: 24, blocker: 100, next: 100, label: 32, value: 24, change: 100, missing: 10, what: 100, provider: 32 };
+// Who refused a read of a v3 `missing` item: the provider's own sandbox, an APM permission denial, or anything else.
+export const MISSING_SOURCES = ["sandbox", "broker", "other"];
 const L = REPORT_LIMITS;
 const str = (max) => ({ type: "string", minLength: 1, maxLength: max });
 const nullableStr = (max) => ({ anyOf: [str(max), { type: "null" }] });
@@ -157,23 +160,24 @@ const REF = { type: "object", additionalProperties: false, required: ["kind", "n
 const list = (item, max) => ({ type: "array", maxItems: max, items: item });
 const shape = (required, properties) => ({ type: "object", additionalProperties: false, required, properties });
 
-// The report's JSON Schema (format v2). workflow/spec/follow-up-report.schema.json is this object (a test compares them);
+// The report's JSON Schema (format v3). workflow/spec/follow-up-report.schema.json is this object (a test compares them);
 // the prompt carries it, and Codex enforces it as the output schema (launcher.mjs). A report of format v1 (`v: 1`: summary,
-// changes and action only) is still read and stored (validateFollowUpReport); an agent is asked for v2.
+// changes and action only) or v2 (v3 without `missing`) is still read and stored (validateFollowUpReport); an agent is asked for v3.
 export const FOLLOW_UP_SCHEMA = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
   title: "APM follow-up report",
   type: "object",
   additionalProperties: false,
-  required: ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"],
+  required: ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action"],
   properties: {
-    v: { const: 2 },
+    v: { const: 3 },
     run: { type: "string", pattern: "^[\\w.:-]{1,64}$" },
     status: { enum: FOLLOW_UP_STATUSES },
     summary: { ...str(L.summary), pattern: "^[^\\r\\n]+$" },
     needsYou: list(shape(["ref", "reason", "action"], { ref: { anyOf: [REF, { type: "null" }] }, reason: str(L.reason), action: str(L.action) }), L.needsYou),
     items: list(shape(["ref", "title", "stage", "blocker", "next"], { ref: REF, title: str(L.title), stage: str(L.stage), blocker: nullableStr(L.blocker), next: str(L.next) }), L.items),
     metrics: list(shape(["label", "value"], { label: str(L.label), value: str(L.value) }), L.metrics),
+    missing: list(shape(["what", "reason", "provider", "source"], { what: str(L.what), reason: str(L.reason), provider: str(L.provider), source: { enum: MISSING_SOURCES } }), L.missing),
     changes: list(str(L.change), L.changes),
     action: nullableStr(L.action),
   },
@@ -191,6 +195,17 @@ export async function queueFollowUpReport(state, id, { by, now = Date.now() } = 
   const job = { role: "follow-up", followUp: id, phase: "follow-up", cause: `follow-up:${id}@${new Date(now).toISOString()}`, ...(by ? { by } : {}) };
   enqueueJobs(state, [job], now);
   return { queued: true, job };
+}
+
+// A trial run: a person asks for one report now, before or without the schedule. It follows the rules of a scheduled run: it
+// queues nothing, and says why, while a pause or a quota gate stops every provider of the role (`noStartReason`), and
+// then the refusals of `queueFollowUpReport`. { queued: true, job } or { queued: false, why }. Throws NO_FOLLOW_UP for an
+// unknown id. `engine` is { state, config, store, dir }, built like the one of admission.
+export async function tryFollowUpReport(engine, id, { by, now = Date.now() } = {}) {
+  if (!getFollowUp(engine.state, id)) throw missing(id);
+  const why = await noStartReason(engine, now);
+  if (why) return { queued: false, why };
+  return queueFollowUpReport(engine.state, id, { by, now });
 }
 
 // ---- The schedule: the tick queues a report when a time is due ----
@@ -308,13 +323,22 @@ const V2_LISTS = {
   items: [L.items, { ref: [refOk, REF_MSG], title: within("title", L.title), stage: within("stage", L.stage), blocker: orNullWithin("blocker", L.blocker), next: within("next", L.next) }],
   metrics: [L.metrics, { label: within("label", L.label), value: within("value", L.value) }],
 };
-function v2Problems(report) {
-  const scalar = { v: [(x) => x === 2, "v must be 2"], run: V1_CHECKS.run, status: V1_CHECKS.status, summary: [(x) => textOf(L.summary)(x) && !/[\r\n]/.test(x), `summary must be one line of 1 to ${L.summary} characters`], action: orNullWithin("action", L.action) };
+// Format v3 is v2 plus the `missing` list.
+const V3_FIELDS = [...V2_FIELDS.slice(0, -2), "missing", ...V2_FIELDS.slice(-2)];
+const V3_LISTS = {
+  ...V2_LISTS,
+  missing: [L.missing, { what: within("what", L.what), reason: within("reason", L.reason), provider: within("provider", L.provider), source: [(x) => MISSING_SOURCES.includes(x), `source must be one of ${MISSING_SOURCES.join(", ")}`] }],
+};
+// v2 and v3 share this check: `version` (2 or 3) picks the field list and the lists.
+function v2Problems(report, version = 2) {
+  const fields = version === 3 ? V3_FIELDS : V2_FIELDS;
+  const lists = version === 3 ? V3_LISTS : V2_LISTS;
+  const scalar = { v: [(x) => x === version, `v must be ${version}`], run: V1_CHECKS.run, status: V1_CHECKS.status, summary: [(x) => textOf(L.summary)(x) && !/[\r\n]/.test(x), `summary must be one line of 1 to ${L.summary} characters`], action: orNullWithin("action", L.action) };
   return [
-    ...Object.keys(report).filter((k) => !V2_FIELDS.includes(k)).map((k) => `unknown field ${k}`),
-    ...V2_FIELDS.filter((k) => !(k in report)).map((k) => `${k} is required`),
+    ...Object.keys(report).filter((k) => !fields.includes(k)).map((k) => `unknown field ${k}`),
+    ...fields.filter((k) => !(k in report)).map((k) => `${k} is required`),
     ...Object.keys(scalar).filter((k) => k in report && !scalar[k][0](report[k])).map((k) => scalar[k][1]),
-    ...Object.entries(V2_LISTS).filter(([k]) => k in report).flatMap(([k, [max, checks]]) => listProblems(report[k], k, max, (e, n) => objectProblems(e, n, checks))),
+    ...Object.entries(lists).filter(([k]) => k in report).flatMap(([k, [max, checks]]) => listProblems(report[k], k, max, (e, n) => objectProblems(e, n, checks))),
     ...("changes" in report ? listProblems(report.changes, "changes", L.changes, (e, n) => (textOf(L.change)(e) ? [] : [`${n} must be 1 to ${L.change} characters`])) : []),
   ];
 }
@@ -330,7 +354,8 @@ function v1Problems(report) {
 
 export function validateFollowUpReport(report, { run = null } = {}) {
   if (!isObject(report)) return ["the report must be a JSON object"];
-  const errors = report.v === 1 ? v1Problems(report) : v2Problems(report);
+  // v1 and v2 stay valid. Any other `v` is checked as v3, so its first problem reads "v must be 3".
+  const errors = report.v === 1 ? v1Problems(report) : v2Problems(report, report.v === 2 ? 2 : 3);
   if (run && typeof report.run === "string" && RUN_ID.test(report.run) && report.run !== run) errors.push(`run must be ${run}`);
   return errors;
 }
@@ -375,9 +400,9 @@ export function recordFollowUpReport(state, id, report, { run, now = Date.now() 
       return doc;
     }
     const at = new Date(now).toISOString();
-    // A v2 report keeps all its fields. A v1 report and the `unknown` report of a failed run keep the v1 fields only. A stored
-    // entry with no `v` is read as v1: an old record is never rewritten.
-    const v2 = report.v === 2 ? { v: 2, needsYou: report.needsYou, items: report.items, metrics: report.metrics } : {};
+    // A v2 or v3 report keeps all its fields (v3 adds `missing`). A v1 report and the `unknown` report of a failed run keep the
+    // v1 fields only. A stored entry with no `v` is read as v1: an old record is never rewritten.
+    const v2 = report.v === 2 || report.v === 3 ? { v: report.v, needsYou: report.needsYou, items: report.items, metrics: report.metrics, ...(report.v === 3 ? { missing: report.missing } : {}) } : {};
     stored = { at, run: run ?? report.run ?? null, ...v2, status: report.status, summary: report.summary, changes: report.changes ?? [], action: report.action ?? null, ...(report.error ? { error: report.error } : {}) };
     st.events.append({ kind: "follow-up.reported", id, run: stored.run, status: stored.status }, now);
     return { ...doc, followUps: doc.followUps.map((f) => (f.id === id ? { ...cur, reports: [...cur.reports, stored].slice(-REPORTS_KEPT), lastReportAt: at } : f)) };
@@ -399,6 +424,7 @@ export function formatFollowUp(f) {
     ...(f.schedule && f.scheduleOn ? [`  next report: ${f.nextReportAt ?? "not set yet"}`] : []),
     ...(f.lastSkip ? [`  last skip: ${f.lastSkip.at} ${f.lastSkip.reason}`] : []),
     ...(f.seenAt ? [`  seen: ${f.seenAt}`] : []),
+    ...formatMissing(f.reports?.at(-1)?.missing),
   ].join("\n");
 }
 
