@@ -121,7 +121,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
-   | Profile | 配置档 | A named set of APM settings |
+   | Profile | 配置档 | A named set of APM settings. Also in the panel source badge (配置档：name) and in `kit.panel.status.provider.notInProfile` |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
    | Kit | 套件 | The workflow kit, also in "Kit rules" (套件规则) |
@@ -139,7 +139,6 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Hold, held | 挂起 | The engine does not start work on an item until the hold ends |
    | Suspended (run) | 休眠 | A run that left its slot and waits for an answer |
    | Provider | 提供方 | An AI provider such as claude or codex. Do not keep `Provider` in English |
-   | Profile | 配置档 | Also in the panel source badge (配置档：name) and the provider word 不在配置档中 |
    | No new work | 不接新任务 | The engine state that finishes in-flight work only |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
@@ -148,7 +147,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    A hold that ends is a status change. Describe it as 挂起已解除. A suspended run never uses 挂起: it uses 休眠 (休眠已清除 when the suspension ends).
 
-   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*`, `brief.suspended.title` and `agents.idle.held` still use 挂起 or 已挂起 for a suspended run. Their batches change them to 休眠.
+   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use 休眠 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The client keys `engine.control.noNew*` use 不接新任务. The client keys `engine.provider.notInProfile`, `engine.profile.*` and `engine.providers.*` still say 配置档案. A later batch of `client/i18n/zh-CN/apm.ts` changes them to 配置档.
 
    The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.

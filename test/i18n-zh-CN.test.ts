@@ -111,8 +111,22 @@ test("zh-CN panel text keeps one term for hold, suspended run, provider and prof
       assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
       assert.doesNotMatch(form, /Provider|配置(?!档)/, `${key}: use 提供方 and 配置档`);
     }
-    if (key.startsWith("kit.panel.holds.title")) assert.match(String(text), /已挂起/, key);
-    if (/suspend|slot\.suspended|event\.clear/.test(key)) assert.match(JSON.stringify(text), /休眠/, `${key}: a suspended run reads 休眠`);
+    if (key.startsWith("kit.panel.holds.title")) {
+      assert.match(String(text), /已挂起/, key);
+      assert.doesNotMatch(String(text), /休眠/, `${key}: a hold never reads 休眠`);
+    }
+    if (/suspend|slot\.suspended|event\.clear/.test(key)) {
+      assert.match(JSON.stringify(text), /休眠/, `${key}: a suspended run reads 休眠`);
+      assert.doesNotMatch(JSON.stringify(text), /挂起/, `${key}: a suspended run never reads 挂起`);
+    }
+  }
+  // The client keys that show a suspended run or the no-new state use the same terms as the panel text.
+  for (const [key, text] of Object.entries(zhMessages)) {
+    if (!/^(runs\.suspended\.|brief\.suspended\.)/.test(key)) continue;
+    assert.doesNotMatch(JSON.stringify(text), /挂起/, `${key}: a suspended run reads 休眠`);
+  }
+  for (const [key, text] of Object.entries(zhMessages)) {
+    if (key.startsWith("engine.control.noNew")) assert.doesNotMatch(JSON.stringify(text), /新活/, `${key}: use 不接新任务`);
   }
 });
 
