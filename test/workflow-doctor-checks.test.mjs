@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, fseventsdCheck, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { identityScopeCheck } from "../workflow/lib/doctor-identity-scope.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
@@ -454,4 +455,33 @@ test("runDoctor emits codex.userRules when Codex is configured", (t) => {
   assert.equal(c.ok, false);
   assert.equal(c.level, "warn");
   assert.match(c.detail, /`docker push`/);
+});
+
+test("identityScopeCheck: identity: app at the top level of settings.yml or in the default profile warns; under repos.<slug> it does not (#2393)", () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ids-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-ids-repo-"));
+  try {
+    const env = { APM_CONFIG_HOME: home, HOME: "/nonexistent" };
+    const settings = path.join(home, "settings.yml");
+    const cfg = { root, appSlug: "my-bot" };
+    assert.equal(identityScopeCheck(cfg, env), null, "no settings.yml");
+    fs.writeFileSync(settings, "repos:\n  acme/web:\n    identity: app\n    appSlug: my-bot\n");
+    assert.equal(identityScopeCheck(cfg, env), null, "identity only under repos");
+    fs.writeFileSync(settings, "identity: app\n");
+    const top = identityScopeCheck(cfg, env);
+    assert.deepEqual([top.id, top.ok, top.level], ["config.identityScope", false, "warn"]);
+    assert.match(top.detail, /top level of settings\.yml/);
+    assert.match(top.fix, /apm-flow settings edit --repo local\/apm-ids-repo-\S+ --changes '\{"identity":"app","appSlug":"my-bot"\}'/);
+    assert.match(top.fix, /apm-flow settings unset identity/);
+    fs.mkdirSync(path.join(home, "profiles"));
+    fs.writeFileSync(settings, "profiles:\n  default: top3\n");
+    fs.writeFileSync(path.join(home, "profiles", "top3.yml"), "identity: app\n");
+    const prof = identityScopeCheck(cfg, env);
+    assert.match(prof.detail, /profile top3 \(profiles\.default\)/);
+    fs.writeFileSync(path.join(home, "profiles", "top3.yml"), "identity: human\n");
+    assert.equal(identityScopeCheck(cfg, env), null);
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

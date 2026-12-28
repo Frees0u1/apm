@@ -21,6 +21,7 @@ import { COMMIT, CONTRACT, installed, readableProblem, VERSION } from "./skills.
 import { skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
+import { identityScopeCheck } from "./doctor-identity-scope.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { unexplainedBlocked } from "./engine/blocked.mjs";
 import { trackerProblems } from "./engine/trackers.mjs";
@@ -394,6 +395,7 @@ export function configChecks(cwd) {
     // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
     const other = config.v2.warnings.filter((x) => !/recorded commit/.test(x) && !OLD_LOCATION.test(x));
     if (other.length) add(check("config.warn", false, other.join("; "), other.some((x) => /apm-flow migrate/.test(x)) ? "run apm-flow migrate" : "edit the config to remove the warning", "warn"));
+    add(identityScopeCheck(config));
     if (isPrimaryCheckout(config.root) === false && !fromTree) {
       try {
         loadConfig(config.root);
