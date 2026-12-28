@@ -447,7 +447,9 @@ Work
   artifacts <pr>                            list each \`verification\` entry of the base config whose paths match the
   artifacts --body-file <f> [--base <ref>]  diff and whose \`Verification: <name>\` PR body section is missing or
   [--design]                                empty, and each path-scoped check whose paths match the diff and whose
-                                            command the body does not name; exit 1 with the list, \`ok\`
+                                            command the body does not name, each AC row that says partial, not
+                                            met or skipped with no Deviations entry for its id, and each plan AC
+                                            with no row; exit 1 with the list, \`ok\`
                                             otherwise. The second form reads a
                                             draft body from <f> and the diff against <ref>. A \`Capture:\` line is
                                             always checked; --design also requires one (a design draft)

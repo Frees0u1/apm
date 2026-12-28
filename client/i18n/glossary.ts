@@ -1,5 +1,5 @@
 // Terms that stay in English in every language.
-export const KEPT_TERMS = ["AI", "Agent", "PR", "Rebase"];
+export const KEPT_TERMS = ["AI", "Agent", "For you", "PR", "Rebase"];
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

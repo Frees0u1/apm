@@ -187,7 +187,7 @@ const shell: Partial<Record<MessageKey, Message>> = {
   "shell.resetSettingsA11y": "重置 APM 设置",
   "shell.githubLogin": "你的 GitHub 登录名",
   "shell.tabsA11y": "视图",
-  "shell.tab.reviews": "需要你",
+  "shell.tab.reviews": "For you",
   "shell.tab.agents": "Agent",
   "shell.tab.tasks": "任务",
   "shell.tab.stats": "统计",
