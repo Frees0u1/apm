@@ -21,7 +21,48 @@ export const refUrl = (repo: string, ref: FollowUpRef): string => `https://githu
 export const REF_LABEL: Record<FollowUpRef["kind"], MessageKey> = { issue: "followUp.openIssue", pr: "followUp.openPr" };
 // A report of format v2 hides each empty group. An entry of format v1, or one stored before v2, keeps its summary, changes and action
 // with a None for an empty list or action.
-export const isV2Report = (r: FollowUpReport): boolean => r.v === 2;
+// The engine stores v3 and v4 entries with the same structured parts, so every format from v2 on takes the v2 layout.
+export const isV2Report = (r: FollowUpReport): boolean => (r.v ?? 1) >= 2;
+
+// The details of a report (format v4) are long Markdown. Each of these steps works on text lines and skips fenced code.
+const FENCE = /^\s{0,3}(```|~~~)/;
+// Already a link or a bare URL (kept as is), or `#<n>` after a non-word character (the number to link).
+const REF_OR_LINK = /(\[[^\]]*\]\([^)]*\)|<https?:[^>]*>|https?:\/\/\S+)|(^|[^\w&/#[])#(\d+)\b/g;
+// A `#<n>` outside code becomes a link to the issue in the selected repository; GitHub redirects an issue URL to its PR.
+export function linkRefs(text: string, repo: string): string {
+  let fenced = false;
+  return text.split("\n").map((line) => {
+    if (FENCE.test(line)) { fenced = !fenced; return line; }
+    if (fenced) return line;
+    return line.split(/(`+[^`]*`+)/).map((part, i) => (i % 2 === 1 ? part : part.replace(REF_OR_LINK, (m, keep, pre, n) => (keep ? m : `${pre}[#${n}](https://github.com/${repo}/issues/${n})`)))).join("");
+  }).join("\n");
+}
+
+// The details cut into parts: a GFM table is its own part, so the view can scroll a wide table in its own box.
+type DetailsPart = { table: boolean; text: string };
+const TABLE_SEP = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/;
+export function splitTables(text: string): DetailsPart[] {
+  if (!text) return [];
+  const lines = text.split("\n");
+  const parts: DetailsPart[] = [];
+  let rest: string[] = [];
+  const flush = () => { if (rest.length) parts.push({ table: false, text: rest.join("\n") }); rest = []; };
+  let fenced = false;
+  for (let i = 0; i < lines.length; i++) {
+    if (FENCE.test(lines[i])) fenced = !fenced;
+    if (!fenced && lines[i].includes("|") && i + 1 < lines.length && lines[i + 1].includes("-") && TABLE_SEP.test(lines[i + 1])) {
+      let end = i + 2;
+      while (end < lines.length && lines[end].includes("|") && lines[end].trim() !== "") end++;
+      flush();
+      parts.push({ table: true, text: lines.slice(i, end).join("\n") });
+      i = end - 1;
+      continue;
+    }
+    rest.push(lines[i]);
+  }
+  flush();
+  return parts;
+}
 
 // The status of a report as its tag says it.
 const STATUS_LABEL: Record<string, MessageKey> = {
@@ -42,7 +83,9 @@ export const needsHistoryLoad = (f: Pick<FollowUpRow, "reports">): boolean => f.
 export function mergeHistory(feed: readonly FollowUpReport[], loaded: readonly FollowUpReport[] | null): FollowUpReport[] {
   if (!loaded) return [...feed];
   const feedAt = new Set(feed.map((r) => r.at));
-  return [...feed, ...loaded.filter((r) => !feedAt.has(r.at))];
+  // The feed entry wins on a shared `at`, but a compact one has no details text: it keeps the text of the loaded entry.
+  const loadedDetails = new Map(loaded.filter((r) => r.details).map((r) => [r.at, r.details]));
+  return [...feed.map((r) => (r.details || !loadedDetails.has(r.at) ? r : { ...r, details: loadedDetails.get(r.at) ?? null })), ...loaded.filter((r) => !feedAt.has(r.at))];
 }
 
 // What the report view shows of the history for one load key (repo, id, latest report time, attempt): the feed's reports with the

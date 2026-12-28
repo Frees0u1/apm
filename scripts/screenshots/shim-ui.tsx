@@ -24,11 +24,22 @@ export const useToast = () => ({ show: (text: string) => toast(text), error: (te
 export const Loading = () => <Text>Loading…</Text>;
 // A stand-in: the source text in the host's foreground color, not the host's rendered Markdown.
 // One Text per paragraph, so `--scroll-to` can reach a heading inside a long file.
-export const Markdown = ({ children }: { children?: string }) => (
-  <>{(children ?? "").split("\n\n").map((part, i) => (
-    <Text key={i} style={{ color: (window as unknown as { __shotColors?: { foreground: string } }).__shotColors?.foreground, marginBottom: 12 }}>{part}</Text>
-  ))}</>
-);
+// A GFM table paragraph is a grid of cells that keep their natural width, as the host draws a table, so a wide table is wider than its box.
+export const Markdown = ({ children }: { children?: string }) => {
+  const color = (window as unknown as { __shotColors?: { foreground: string } }).__shotColors?.foreground;
+  const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((s) => s.trim());
+  return (
+    <>{(children ?? "").split("\n\n").map((part, i) => {
+      const lines = part.split("\n");
+      if (lines.length > 2 && /^\s*\|?\s*:?-{3,}/.test(lines[1])) {
+        return <View key={i} style={{ marginBottom: 12 }}>{[lines[0], ...lines.slice(2)].map((l, r) => (
+          <View key={r} style={{ flexDirection: "row", gap: 12 }}>{cells(l).map((c, k) => <Text key={k} style={{ color, fontWeight: r === 0 ? "600" : "400", minWidth: 90, whiteSpace: "nowrap" } as object}>{c}</Text>)}</View>
+        ))}</View>;
+      }
+      return <Text key={i} style={{ color, marginBottom: 12 }}>{part}</Text>;
+    })}</>
+  );
+};
 export const StreamedText = ({ children, ...p }: { children?: string }) => <Text {...p}>{children}</Text>;
 export const ExternalLink = ({ children }: { children?: ReactNode }) => <Text>{children}</Text>;
 

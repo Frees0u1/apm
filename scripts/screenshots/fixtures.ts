@@ -338,6 +338,25 @@ const v2Latest = {
   ],
   metrics: [{ label: "Permission asks since Tuesday", value: "9 new, up 4 vs last wk" }, { label: "Open PRs waiting on a verifier", value: "3, oldest 2 days" }, { label: "Merged today", value: "2" }],
 };
+// Format v4: the long `details` Markdown. 83 PRs in tables by category (the count, the lines added and deleted), then a check section
+// of the container runner with a wide table (the page must not scroll sideways: the table scrolls in its own box).
+const CATEGORIES: [string, number][] = [["Board", 31], ["Kit", 22], ["Docs", 14], ["Tests", 9], ["Engine", 7]];
+const prTable = (name: string, count: number, from: number) => [
+  `### ${name}: ${count} PRs`, "", "| PR | Title | Added | Deleted | Verdict |", "| --- | --- | ---: | ---: | --- |",
+  ...Array.from({ length: count }, (_, i) => `| #${from + i} | ${name}: change number ${i + 1} of this week, with a long title that wraps | ${40 + ((from + i) * 7) % 300} | ${(from + i) * 3 % 90} | Pass |`),
+].join("\n");
+const v4Details = [
+  "## Merged this week: 83 PRs", "",
+  "| Category | PRs | Added | Deleted |", "| --- | ---: | ---: | ---: |",
+  ...CATEGORIES.map(([n, c]) => `| ${n} | ${c} | ${c * 120} | ${c * 45} |`), "",
+  ...CATEGORIES.map(([n, c], i) => prTable(n, c, 2000 + CATEGORIES.slice(0, i).reduce((s, [, k]) => s + k, 0) + i)).flatMap((t) => [t, ""]),
+  "## Container runner check", "",
+  "| Check | Image | Runner | Started | Finished | Result | Note |", "| --- | --- | --- | --- | --- | --- | --- |",
+  "| unit tests | node:26 with the repository cache mounted | container-runner-01 | 2026-12-28 09:00 | 2026-12-28 09:04 | Pass | See #2268 and `npm test` |",
+  "| typecheck | node:26 with the repository cache mounted | container-runner-01 | 2026-12-28 09:04 | 2026-12-28 09:06 | Pass | No `#1` link in code |", "",
+  "```", "#2268 stays plain in a code block", "```",
+].join("\n");
+const v3Entry = { ...followUpReport("on-track", 14, "Nothing waits on you; all queued PRs appear.", ["One PR merged."], null), v: 3, needsYou: [], items: [{ ref: prRef(203), title: "Board: queue rows", stage: "PendingReview", blocker: null, next: "Verifier pass, then merge." }], metrics: [{ label: "Merged today", value: "1" }] };
 const stillWaiting = scenario === "follow-ups-paused" || scenario === "follow-ups-resumed";
 const nextAt = (hoursAhead: number) => new Date(Date.now() + (stillWaiting ? -3 : hoursAhead) * hour).toISOString();
 const followUpStored = followUpScenario ? [
@@ -346,7 +365,9 @@ const followUpStored = followUpScenario ? [
     reports: [
       followUpReport("on-track", 50, "All eight queued PRs appear on the board.", ["No change since the last report."], null),
       followUpReport("needs-attention", 26, "Three queued PRs are missing from the board.", ["Two PRs left the queue.", "One PR has no issue link."], "Check the issue links of #203, #207 and #211."),
-      v2Latest,
+      { ...v2Latest, at: ago(20 * hour) },
+      v3Entry,
+      { ...v2Latest, v: 4, details: v4Details },
     ],
   },
   {
@@ -365,7 +386,13 @@ const followUpStored = followUpScenario ? [
   { id: "fu-5", title: "Docs search usage", subject: null, schedule: null, scheduleOn: false, nextReportAt: null, lastSkip: null, seenAt: null, reports: [] },
 ] : [];
 // The compact feed carries only the latest report of each row (the last one here); `apm.follow-up.reports` returns the stored history.
-const followUpRows = followUpStored.map((f) => ({ ...f, reports: f.reports.slice(-1) }));
+// Like the server: no `details` text, and `hasDetails: true` for a report that has some.
+const followUpRows = followUpStored.map((f) => ({
+  ...f, reports: f.reports.slice(-1).map((r) => {
+    const { details, ...rest } = r as typeof r & { details?: string };
+    return details ? { ...rest, hasDetails: true } : rest;
+  }),
+}));
 const followUpRun =scenario === "follow-ups-running" || scenario === "follow-ups-queued" ? [{
   run: "r9", role: "follow-up", phase: "follow-up", ref: { issue: null, pr: null, followUp: scenario === "follow-ups-queued" ? "fu-3" : "fu-1" }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "maintainer" },
   times: { admitted: ago(minute), updated: ago(4_000) }, note: null, agentId: "a9", title: null, slot: true, result: null, delivery: null, routed: null,
