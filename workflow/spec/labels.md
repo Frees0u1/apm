@@ -21,6 +21,7 @@ Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
 Translate a schedule mode that is a plain word, such as the manual mode of a follow-up. It is not the `Manual` label.
+The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
 
 ## Groups
 
