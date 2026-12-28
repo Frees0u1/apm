@@ -262,7 +262,28 @@ function unblockLinked(engine, gh, l) {
   gh.setState(l.issue, STATES, prior ?? engine.config?.board?.unblockTo ?? "Ready"); // lifecycle: ask-restore
 }
 
-function wakeLinked(engine, d, l, text, now) {
+// The issue of an implementer linked to a PR card: giving up the card gives up its work too, since no card of its own is open.
+const linkedIssue = (ctx) => (ctx.linked ?? []).find((l) => l.role === "implementer" && l.issue)?.issue ?? null;
+
+const waitWhy =(d, o) => `decision ${d.id}: ${o.label}${d.answer.note ? `; note: ${d.answer.note}` : ""}`;
+
+// An option with `subscribe` puts the same wait on each linked run, as it does on the card's own run: a linked
+// implementer's binding, a linked verifier's run. So no linked run goes on while the wait holds. Once per decision.
+function waitLinked(engine, d, o, l, now) {
+  const wait = { signal: o.subscribe.signal, target: o.subscribe.target ?? null };
+  if (l.role === "implementer") {
+    if (l.issue && readBinding(engine.state, l.issue) && !readBinding(engine.state, l.issue).history?.some((h) => h.what === "wait" && h.decision === d.id)) setWait(engine.state, l.issue, { ...wait, by: "maintainer", decision: d.id, why: waitWhy(d, o) }, now);
+    return;
+  }
+  if (!readRun(engineState(engine), l.run)) return;
+  updateRun(engineState(engine), l.run, (cur) => (cur.waitDecisions?.includes(d.id) ? null : {
+    wait: { ...wait, since: new Date(now).toISOString(), by: "maintainer", decision: d.id, head: cur.targetHead ?? null, why: waitWhy(d, o) },
+    waitDecisions: [...(cur.waitDecisions ?? []), d.id],
+  }), now);
+}
+
+function wakeLinked(engine, d, l, { o, text }, now) {
+  if (o.subscribe) return waitLinked(engine, d, o, l, now);
   if (l.role === "implementer") {
     if (l.issue && readBinding(engine.state, l.issue)) postEvent(engine.state, l.issue, { key: `decision:${d.id}`, kind: l.pr ? "revise" : "implement", source: "maintainer", pr: l.pr, text }, now);
     return;
@@ -270,7 +291,7 @@ function wakeLinked(engine, d, l, text, now) {
   if (d.context?.role !== "verifier") queueVerifier(engine, d, { issue: l.issue, pr: l.pr }, now);
 }
 
-function answerLinked(engine, gh, d, done, text) {
+function answerLinked(engine, gh, d, done, answer) {
   const now = engine.now();
   for (const l of d.context?.linked ?? []) {
     if (l.role === "implementer" && !done.has(`unblock:${l.run}`)) {
@@ -278,7 +299,7 @@ function answerLinked(engine, gh, d, done, text) {
       markStep(engineState(engine), d.id, `unblock:${l.run}`, now);
     }
     if (done.has(`wake:${l.run}`)) continue;
-    wakeLinked(engine, d, l, text, now);
+    wakeLinked(engine, d, l, answer, now);
     markStep(engineState(engine), d.id, `wake:${l.run}`, now);
   }
 }
@@ -342,7 +363,7 @@ export async function askStep(engine, snap) {
       }
       if (o.id === DROP) {
         if (!done.has("drop")) {
-          requestDrop(engine.state, { issue: ctx.role === "verifier" || ctx.role === OUTSIDE_ROLE ? null : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
+          requestDrop(engine.state, { issue: ctx.role === "verifier" || ctx.role === OUTSIDE_ROLE ? linkedIssue(ctx) : issue, pr, by: d.answer.by || "maintainer", decision: d.id, reason: d.answer.note || d.question }, now);
           markStep(engine.dir, d.id, "drop", now);
         }
         markApplied(engineState(engine), d.id, DROP, now);
@@ -422,7 +443,7 @@ export async function askStep(engine, snap) {
       }
       // The runs linked to this card (a worker that asked the same question, sameAs) get the one answer too: the same
       // comment is theirs. A subscribe option waits for the card's own role only.
-      if (!o.subscribe) answerLinked(engine, gh, d, done, answerText(d, o));
+      answerLinked(engine, gh, d, done, { o, text: answerText(d, o) });
       markApplied(engineState(engine), d.id, o.id, now);
     } catch (e) {
       // The steps done stay recorded; the rest is tried again next tick.

@@ -1247,6 +1247,52 @@ test("sameAs: a Give up answer is not a settle for a linked run, and wakes nobod
   await askStep(engine, snap);
   assert.equal(decisions.askSettledOf(dir)("i1"), false);
   assert.equal(askEvents(dir, first.id), 0);
+  // The linked implementer has no card of its own, so the Give up also gives up its issue.
+  const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
+  assert.deepEqual(readDrops(filesState(dir)).map((x) => [x.issue, x.pr]), [[12, 55]]);
+});
+
+test("sameAs: a subscribe answer puts the wait on each linked run and lifts a linked implementer's Blocked (#2405)", async (t) => {
+  const SUB = [{ id: "A", label: "Wait for main", does: "wait until main is green", subscribe: { signal: "main-green", target: null } }, OPTS[1]];
+  // A verifier card, a linked implementer: the implementer's binding waits, and its Blocked is lifted.
+  const a = await sameAsFixture(t);
+  const vCard = a.verifier({ options: SUB });
+  a.gh.json = () => ({ state: "open", labels: [{ name: "Blocked" }] });
+  a.gh.issueItems = () => [];
+  a.implementer({ sameAs: vCard.id, options: undefined });
+  const link = decisions.readDecision(a.dir, vCard.id).context.linked[0];
+  filesState(a.dir).decisions.put({ ...decisions.readDecision(a.dir, vCard.id), context: { ...decisions.readDecision(a.dir, vCard.id).context, linked: [{ ...link, engineBlocked: true, priorState: "PendingReview" }] } });
+  runs.createRun(a.dir, runs.newRun({ run: "v1", role: "verifier", issue: 12, pr: 55 }, a.engine.now()), a.engine.now());
+  decisions.decide(a.dir, vCard.id, "A", { by: "alice" });
+  await a.askStep(a.engine, a.snap);
+  assert.equal(implementers.readBinding(filesState(a.dir), 12).wait.signal, "main-green");
+  assert.equal(askEvents(a.dir, vCard.id), 0, "no wake beside the wait");
+  assert.deepEqual(a.gh.wrote.states, [[12, "PendingReview"]]);
+  assert.equal(runs.readRun(a.dir, "v1").wait.decision, vCard.id, "the card's own verifier waits too");
+  await a.askStep(a.engine, a.snap);
+  assert.equal(implementers.readBinding(filesState(a.dir), 12).history.filter((h) => h.what === "wait" && h.decision === vCard.id).length, 1);
+  // An implementer card, a linked verifier: the verifier run gets the wait, so it does not start beside the waiting implementer.
+  const b = await sameAsFixture(t);
+  const iCard = b.implementer({ options: SUB });
+  runs.createRun(b.dir, runs.newRun({ run: "v1", role: "verifier", issue: 12, pr: 55 }, b.engine.now()), b.engine.now());
+  b.verifier({ sameAs: iCard.id });
+  decisions.decide(b.dir, iCard.id, "A", { by: "alice" });
+  await b.askStep(b.engine, b.snap);
+  assert.equal(implementers.readBinding(filesState(b.dir), 12).wait.signal, "main-green");
+  assert.equal(runs.readRun(b.dir, "v1").wait.decision, iCard.id);
+  assert.deepEqual(queued(b.dir), []);
+});
+
+test("sameAs: an answered card is no settle until askStep carried it out, so no verifier starts beside the implementer (#2405)", async (t) => {
+  const { dir, engine, implementer, verifier, askStep, snap } = await sameAsFixture(t);
+  const first = implementer();
+  verifier({ sameAs: first.id });
+  decisions.decide(dir, first.id, "A", { by: "alice" });
+  assert.equal(decisions.askSettledOf(dir)("v1"), false, "answered, not yet carried out");
+  assert.equal(decisions.askSettledOf(dir)("i1"), false);
+  await askStep(engine, snap);
+  assert.equal(decisions.askSettledOf(dir)("v1"), true);
+  assert.equal(decisions.askSettledOf(dir)("i1"), true);
 });
 
 test("sameAs: the report envelope and the briefs carry it (#2405 AC-1, AC-7)", async () => {
