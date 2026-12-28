@@ -40,6 +40,8 @@ Keep the prior name in `tasks.move.failedBack` and the destination in `tasks.rep
 
 The audit of the zh-CN `settings.live.*` keys (the Live updates row and flow) found no value that names a workflow label. `labelNames` in `test/i18n-zh-CN.test.ts` has no entry for these keys. A value that later names a label needs an entry in the same change. The same test fixes two terms for these keys: a GitHub webhook delivery is 投递, and the Advanced switch is 高级选项.
 
+The final audit of epic #2283 (#2303) covered every client key group and every shared `kit.*` group, listed in "Coverage record" of [`docs/development.md`](../../docs/development.md). It found no new label reference. The `labelNames` entries above are the complete list. `test/i18n-zh-CN.test.ts` fails when a key group has no batch record.
+
 ## Groups
 
 Every label belongs to a `group`. The kit reads labels by group, not by name, except for the seven state names, the two verdict names, `Manual`, and `Epic`. The group determines how the kit uses the label and which rule `apm-flow labels check` enforces. Code: `KIT_GROUPS` in [`workflow/lib/config.mjs`](../lib/config.mjs); `planSync`, `checkIssues`, and `labelDrift` in [`workflow/lib/labels.mjs`](../lib/labels.mjs).

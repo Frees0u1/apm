@@ -134,6 +134,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
    | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings. Also in the panel source badge (配置档：name) and in `kit.panel.status.provider.notInProfile` |
+   | Active profile | 活动配置档 | The profile that applies now. "No active profile" reads 没有活动配置档 in Settings, the APM panel and the Follow-up view |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
    | Kit | 套件 | The workflow kit, also in "Kit rules" (套件规则) |
@@ -167,7 +168,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    A hold that ends is a status change. Describe it as 挂起已解除. A suspended run never uses 挂起 or 休眠: it reads 等你处理 (see the Runs table below), and 等待状态已清除 when the suspension ends.
 
-   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use the same 等你处理 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The panel state words follow the engine control terms: `kit.panel.status.state.no-new` reads 已停止领取, and the off state, its header line and the hard-off text read 已停用 and 强制停用. The client keys `engine.provider.notInProfile`, `engine.profile.*` and `engine.providers.*` still say 配置档案. A later batch of `client/i18n/zh-CN/apm.ts` changes them to 配置档.
+   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use the same 等你处理 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The panel state words follow the engine control terms: `kit.panel.status.state.no-new` reads 已停止领取, and the off state, its header line and the hard-off text read 已停用 and 强制停用. The client keys `engine.provider.notInProfile`, `engine.profile.*`, `engine.providers.*` and `followUp.noProfile` read 配置档.
 
    The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
 
@@ -182,7 +183,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 
-   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The `kit.decision.*` and `kit.forYou.reason.held*` keys now read 挂起. The held state still reads 已搁置 in `inFlight.stage.held` and `needsYou.item.held`, so the For you view shows both terms until the Needs you batch moves these two keys to 挂起.
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The `kit.decision.*` and `kit.forYou.reason.held*` keys read 挂起. The held state reads 已挂起 in `inFlight.stage.held` and `needsYou.item.held`, so the For you view shows one term.
 
    The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
@@ -221,13 +222,37 @@ Reviewed batches:
 - **Shared actions and notices.** The `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`, `kit.server.*` and `kit.sample.*` keys follow these terms. A test in `test/i18n-zh-CN.test.ts` fails when a value of these groups uses 搁置, 您, 检出副本, or an English `engine`, `tick`, `implementer`, `run`, `supervisor` or `provider`.
   - `kit.sample.*` has no board use. Only tests read it, and it does not change. `kit.cards.engineError` passes the CLI text through.
   - `kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` describe the state in words (已阻塞), as `tasks.blocked.title` does, because a repository can rename the state label. No value of this batch names a workflow label, so `labelNames` does not change. `kit.cards.action.ready` already has its entry.
-  - The held state reads 挂起 in all kit keys. `needsYou.item.held` and `inFlight.stage.held` still read 已搁置 until the Needs you batch changes them.
+  - The held state reads 挂起 in all kit keys and in `needsYou.item.held` and `inFlight.stage.held`.
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
 - **Engine controls.** The `engine.*` keys of `client/i18n/zh-CN/apm.ts`: the APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status. Use 停用, 收尾 and 停止领取 as in the glossary. Do not use slang such as 不接新活 or the word 排空. `engine.pause.intro.noNew` is the only key that names workflow labels (`Ready`, `Backlog`), and `labelNames` checks it.
   - The engine button shows the state with `engine.control.noNewState` (已停止领取) and `engine.control.draining` (正在收尾). The menu row, sheet title and confirm button use the action form (停止领取, 收尾).
-  - The shared state words in `shared/i18n/catalogs/zh-CN.mjs` (`kit.panel.status.state.no-new`, `kit.panel.status.header.noNew`, `kit.panel.status.state.stopped`) and `sidebar.engine.off` still use the older terms. The batches for the shared `kit.*` panel text (#2301, #2302) must align them with the glossary terms 停止领取, 收尾 and 停用.
+  - The shared state words in `shared/i18n/catalogs/zh-CN.mjs` (`kit.panel.status.state.no-new`, `kit.panel.status.header.noNew`, `kit.panel.status.state.stopped`) use the glossary terms 停止领取, 收尾 and 停用.
+  - The sidebar engine tile (`sidebar.engine.*`, shown by `engineOf` in `client/sidebarView.ts`) shows the state of the engine, not a switch. It reads 已启用 and 已停用, and `sidebar.engine.someOn` reads `{running}/{repos} 已启用`. 关闭 stays for a notification channel that is off.
+
+#### Coverage record (#2303)
+
+Each key group has a batch issue of epic #2283. `batchCoverage` in `test/i18n-zh-CN.test.ts` holds the same list, and a test fails when a group has no entry. Add a new group to both places. A test also fails when any zh-CN value uses 搁置 or 配置档案.
+
+| Key group | Part file | Batch issue |
+|---|---|---|
+| `settings.*` | `settings.ts` | #2292 (board), #2293 (APM configuration and permissions), #2294 (Live updates) |
+| `common.*`, `i18n.*`, `about.*` | `settings.ts` | #2292 |
+| `needsYou.*` | `for-you.ts` | #2295 |
+| `review.*`, `inFlight.*`, `merged.*` | `for-you.ts` | #2296 |
+| `supervisor.*`, `followUp.*` | `for-you.ts` | #2297 |
+| `tasks.*` | `tasks.ts` | #2288 |
+| `brief.*`, `requests.*` | `tasks.ts` | #2289 |
+| `engine.*` | `apm.ts` | #2298 |
+| `runs.*`, `agents.*` | `apm.ts` | #2299 |
+| `stats.*` | `shell.ts` | #2291 |
+| `shell.*`, `sidebar.*`, `docs.*`, `board.*`, `kept.*`, client `kit.<name>` | `shell.ts` | #2290 |
+| `kit.decision.*` | shared catalog | #2300 |
+| `kit.panel.*` | shared catalog | #2301 |
+| `kit.cards.*`, `kit.waiting.*`, `kit.forYou.*`, `kit.notify.*`, `kit.server.*`, `kit.sample.*` | shared catalog | #2302 |
+
+The rules for all batches are in #2287.
 
 #### Catalogs and lookup
 
