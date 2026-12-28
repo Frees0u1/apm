@@ -9,7 +9,7 @@
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
 // <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
-// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, follow-up-report opens the follow-up list and its report (the `follow-ups` scenario), move moves a card to another state
+// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, follow-up-report opens the follow-up list and its report (the `follow-ups` scenario), follow-up-add opens the Add follow-up sheet and then the report of an item with no report, move moves a card to another state
 // through the Move sheet, count answers a decision so the Reviews count changes, agents types issue 219 in the Agents footer's
 // Issue history and opens its task brief (agents-<size>-NN.png: the line has one theme, so the name has none). The sheet frames show the screenshot stand-in, not
 // the Paseo host sheet.
@@ -40,7 +40,9 @@ const out = path.resolve(root, args.out ?? ".apm/tmp/shots");
 const views = list(args.views, "tasks,reviews");
 const themes = list(args.themes, "light,dark");
 const sizes = { wide: { width: 1280, height: 800, compact: false }, phone: { width: 390, height: 844, compact: true },
-  "phone-320": { width: 320, height: 640, compact: true }, "phone-360": { width: 360, height: 800, compact: true }, "phone-375": { width: 375, height: 812, compact: true } };
+  "phone-320": { width: 320, height: 640, compact: true }, "phone-360": { width: 360, height: 800, compact: true }, "phone-375": { width: 375, height: 812, compact: true },
+  // Opt-in sizes for the review sheet: a wide window (not compact) whose dialog gets the width `sheet`, so the footer width alone decides its layout.
+  "sheet-300": { width: 1280, height: 900, compact: false, sheet: 300 }, "sheet-375": { width: 1280, height: 900, compact: false, sheet: 375 }, "sheet-600": { width: 1280, height: 900, compact: false, sheet: 600 }, "sheet-720": { width: 1280, height: 900, compact: false, sheet: 720 } };
 const wanted = list(args.sizes, "wide,phone");
 // --height <px> renders taller than the default so a lower panel is in the picture; --open <text> clicks the first control whose
 // accessible name contains the text (a row that opens a sheet), else the first element whose text is exactly it (a phone's
@@ -67,7 +69,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -79,6 +81,27 @@ const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
 const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
 const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications", ...PERMISSIONS]);
+
+// In a compact window the first PR card is far down the Needs you list: the PRs filter chip brings the PR cards up.
+async function pickPrFilter(page, compact) {
+  if (!compact) return;
+  await page.getByRole("tab", { name: /^PRs/ }).first().click({ timeout: 3000 }).catch(optionalStep);
+  await page.waitForTimeout(300);
+}
+
+// A review-sheet view that opened no sheet fails the run: the picture would show the page behind it.
+async function requireDialog(page, failures, what) {
+  const opened = await page.getByRole("dialog").first().waitFor({ timeout: 3000 }).then(() => true, () => false);
+  if (!opened) failures.push(`${what}: the review sheet did not open`);
+}
+
+async function setSheetWidth(page, width, what) {
+  if (!width) return;
+  const dialog = page.getByRole("dialog").first();
+  await dialog.evaluate((el, w) => { el.style.width = `${w}px`; el.style.maxWidth = "none"; }, width).catch(optionalStep);
+  await page.waitForTimeout(300);
+  console.log(`dialog ${what}: ${Math.round((await dialog.boundingBox().catch(() => null))?.width ?? 0)}px`);
+}
 
 async function openSettings(page, view, scenario) {
   if (PERMISSIONS.has(view)) await page.reload();
@@ -149,7 +172,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
   const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" ? "&scenario=follow-ups" : ""}${langParam}`);
+  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" || name === "follow-up-add" ? "&scenario=follow-ups" : ""}${langParam}`);
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
@@ -205,6 +228,16 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await page.waitForTimeout(400);
     await shoot(1);
     await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
+    await shoot(14);
+  } else if (name === "follow-up-add") {
+    // The Add follow-up sheet (Add and try now), then the report of the item with no report (Try now).
+    await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await page.getByLabel("Add a follow-up").first().click({ timeout: 3000 });
+    await shoot(12);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(400);
+    await page.getByLabel("Open the report of Docs search usage").first().click({ timeout: 3000 });
     await shoot(14);
   } else if (name === "move") {
     const inProgress = await tr(page, "tasks.column.working", "In progress");
@@ -329,9 +362,13 @@ try {
         await page.waitForTimeout(800);
         await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(400);
+        await pickPrFilter(page, s.compact);
         const reviewRe = patternFromTemplate(await tr(page, "needsYou.reviewPr", "Review PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
         await page.getByRole("button", { name: reviewRe }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(600);
+        // A size with `sheet` sets the dialog width (the dialog stops at 560 px otherwise) and prints the width it got.
+        await requireDialog(page, failures, `${view} ${size} ${theme}`);
+        await setSheetWidth(page, s.sheet, `${size} ${theme}`);
         if (view === "review-sheet-revise") {
           const reviseRe = patternFromTemplate(await tr(page, "review.sheet.reviseA11y", "Request changes on PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
           await page.getByRole("button", { name: reviseRe }).first().click({ timeout: 3000 }).catch(optionalStep);

@@ -279,3 +279,12 @@ test("loopback-curl no-q: a user ask entry for curl keeps its wait; a user deny 
   assert.equal(fixed.rule, "entry:e1");
   assert.equal(run({ decision: "deny" }, "curl -s http://127.0.0.1:3000/x").rule, "entry:e1");
 });
+
+test("loopback-curl no-q: a decision grant does not settle the wait that stands in for the kit deny, but settles the same wait with -q", () => {
+  const run = (cmd, decisionGrants) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), grants: [{ id: "e1", role: "implementer", pattern: "curl *", source: "entries", decision: "ask" }], request: req(cmd), ctx: { worktree: WORKTREE, repo: REPO, loopbackPorts: [3000], reservedPorts: reservedLoopbackPorts({}), decisionGrants } });
+  const grant = (pattern) => [{ decision: "d-3", pattern, until: Date.now() + 3600_000 }];
+  const noQ = "curl -s http://127.0.0.1:3000/api";
+  assert.deepEqual([run(noQ, grant(noQ)).decision, run(noQ, grant(noQ)).rule], ["pending", "entry:e1"]);
+  const withQ = "curl -q -s http://127.0.0.1:3000/api";
+  assert.deepEqual([run(withQ, grant(withQ)).decision, run(withQ, grant(withQ)).rule], ["approve", "decision:d-3"]);
+});
