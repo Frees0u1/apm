@@ -2,11 +2,23 @@
 # apm-flow identity wrapper: in agent sessions on an `identity: app` repository, git's network commands authenticate as
 # the GitHub App (through gh's credential helper, which reads GH_TOKEN). In a human shell (or when APM_IDENTITY=human,
 # or outside an `identity: app` repository), passes straight through to the real git.
-self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# The kit root through the physical path: a renamed or symlinked checkout directory still resolves.
-kit=$(CDPATH= cd -P -- "$self/../../.." && pwd -P)
+# Shell builtins and parameter expansion only: no command substitution and no external program before the identity check
+# (every extra process of a wrapper call is paid for each git call of a test fixture).
+case $0 in */*) self=${0%/*} ;; *) self=. ;; esac
+case $self in /*) ;; *) self=$PWD/$self ;; esac
+# A PATH entry with a trailing slash gives `dir//git` in $0.
+while case $self in ?*/) true ;; *) false ;; esac; do self=${self%/}; done
 # Skip every apm-flow wrapper dir (a dev clone and a global install may both be on PATH and would exec each other).
-real=$(PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$self" | grep -v '/workflow/identity/bin/*$' | paste -sd: -) command -v git) || { echo "apm-flow: git not found on PATH" >&2; exit 127; }
+# An empty PATH entry is the current directory, as in a shell lookup.
+real=; rest=$PATH:
+while [ -n "$rest" ]; do
+  d=${rest%%:*}; rest=${rest#*:}
+  d=${d:-.}
+  while case $d in ?*/) true ;; *) false ;; esac; do d=${d%/}; done
+  case $d in "$self"|*/workflow/identity/bin) continue ;; esac
+  if [ -x "$d/git" ] && [ ! -d "$d/git" ]; then real=$d/git; break; fi
+done
+[ -n "$real" ] || { echo "apm-flow: git not found on PATH" >&2; exit 127; }
 if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM_ROLE$ANTIGRAVITY_AGENT$CLAUDECODE$CODEX_THREAD_ID$CODEX_SANDBOX$CODEX_CI$PASEO_AGENT_ID" ]; }; then
   sub=; skip=
   for a in "$@"; do
@@ -19,6 +31,9 @@ if [ "$APM_IDENTITY" != "human" ] && { [ "$APM_IDENTITY" = "app" ] || [ -n "$APM
   done
   case "$sub" in
     push|fetch|pull|clone|ls-remote)
+      # The kit root through the physical path: node does not resolve `..` after a symlink, so a renamed or symlinked
+      # checkout directory (or wrapper folder) needs `cd -P`. Only a network call of an agent pays for it.
+      kit=$(CDPATH= cd -P -- "$self/../../.." && pwd -P) || exit 1
       what="git $sub"
       apm_git=$real
       . "$kit/workflow/identity/token.sh" ;;

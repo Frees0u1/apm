@@ -30,7 +30,7 @@ export const MANIFEST = {
   defer: e(["state"], SUPERVISOR),
   undefer: e(["state"], SUPERVISOR),
   rules: e(["read"], ALL, { add: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), done: e(["state"], SUPERVISOR) }),
-  "follow-up": e(["read"], ALL, { add: e(["state"], SUPERVISOR), schedule: e(["state"], SUPERVISOR), remove: e(["state"], SUPERVISOR), report: e(["state"], SUPERVISOR), seen: e(["state"], NONE) }),
+  "follow-up": e(["read"], ALL, { add: e(["state"], SUPERVISOR), edit: e(["state"], SUPERVISOR), schedule: e(["state"], SUPERVISOR), remove: e(["state"], SUPERVISOR), report: e(["state"], SUPERVISOR), try: e(["state"], SUPERVISOR), seen: e(["state"], NONE) }),
   runtime: e(["read"], ALL, { prune: e(["state"], SUPERVISOR), rm: e(["state"], SUPERVISOR), extend: e(["state"], SUPERVISOR), allow: admin }),
   migrate: admin,
   model: read,
@@ -55,7 +55,7 @@ export const MANIFEST = {
   hold: e(["state"], SUPERVISOR, { list: read, ls: read }),
   // The supervisor may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
   work: e(["state"], SUPERVISOR, { resume: admin, close: admin, handback: admin }),
-  supervisor: e(["state"], SUPERVISOR, { start: e(["state", "gh-read"], SUPERVISOR), mode: admin, approve: admin, allow: admin, answer: admin, checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR), ack: e(["state"], SUPERVISOR), defect: e(["state"], SUPERVISOR), summary: read }),
+  supervisor: e(["state"], SUPERVISOR, { start: e(["state", "gh-read"], SUPERVISOR), mode: admin, approve: admin, allow: admin, answer: admin, grant: e(["state"], SUPERVISOR), checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR), ack: e(["state"], SUPERVISOR), defect: e(["state"], SUPERVISOR), summary: read }),
   start: e(["state"], SUPERVISOR),
   // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any
   // caller that is not the supervisor session or a maintainer's own gh login (workflow/lib/engine/relay.mjs).

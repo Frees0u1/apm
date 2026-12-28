@@ -182,7 +182,7 @@ export function Btn(p: {
     <Press accessibilityRole="button" accessibilityLabel={p.a11y} title={p.title} aria-expanded={p.expanded} accessibilityState={p.selected === undefined ? undefined : { selected: p.selected }} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
-        minHeight: touch || p.full ? 44 : 32, paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
+        minHeight: touch || p.full ? 44 : 32, ...(p.label === null ? { minWidth: touch ? 44 : 32 } : null), paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: space[1] + optical, alignSelf: p.full ? "stretch" : undefined, ...(p.shrink ? { flexShrink: 1, minWidth: 0 } : null),
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
@@ -190,7 +190,8 @@ export function Btn(p: {
       {p.state === "done" ? <DonePop color={fg} />
         : p.state === "busy" ? (reduceMotion ? <Icon name="LoaderCircle" size={14} color={fg} /> : <ActivityIndicator size="small" color={fg} />)
         : p.icon ? <Icon name={p.icon} size={14} color={fg} /> : null}
-      <Text numberOfLines={p.shrink ? 1 : undefined} style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg, ...(p.shrink ? { flexShrink: 1 } : null) }}>{p.label}</Text>
+      {/* A null label is an icon-only button: no empty text and no gap beside the icon. */}
+      {p.label === null ? null : <Text numberOfLines={p.shrink ? 1 : undefined} style={{ fontSize: type.body.fontSize, fontWeight: p.kind === "quiet" ? "500" : "600", color: fg, ...(p.shrink ? { flexShrink: 1 } : null) }}>{p.label}</Text>}
       {p.iconRight ? <Icon name={p.iconRight} size={14} color={fg} /> : null}
     </Press>
   );
