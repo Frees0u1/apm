@@ -92,6 +92,17 @@ test("each zh-CN label reference keeps the exact GitHub name in every form", () 
   checkLabels(zhMessages);
 });
 
+test("zh-CN For you card terms match the rest of the board", () => {
+  assert.equal(zhMessages["needsYou.title"], zhMessages["sidebar.tile.needsYou"]);
+  assert.match(String(zhMessages["needsYou.filter.label"]), new RegExp(`“${zhMessages["needsYou.title"]}”`));
+  assert.equal(zhMessages["needsYou.decision.worker"], "worker");
+  assert.match(String(zhMessages["needsYou.decision.brokerDenied"]), /^权限 broker /);
+  for (const [key, message] of Object.entries(zhMessages)) {
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) assert.doesNotMatch(form, /(?<!等)待你处理/, `${key}: the view is named 需要你`);
+  }
+});
+
 test("label checks reject missing names, changed case and partial matches", () => {
   const key = "engine.pause.intro.noNew";
   for (const other of ["Backlog", "ready和Backlog", "NotReady和Backlog"]) {
