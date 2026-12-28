@@ -266,3 +266,32 @@ test("AC-8: a plan writes nothing, and migrated values stay with no conflict", (
   const source = fs.readFileSync(new URL("../workflow/lib/config/migrate-layout.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(source, /atomicWrite|withFileLock|withLock|editSettings|writeFileSync|renameSync|copyFileSync|mkdirSync/);
 });
+
+test("review: a key outside the merge, a subtree --per-repo, an additive repo list and an old-layout repos entry", () => {
+  const w = world();
+  const x = w.legacy("acme/x", {
+    file: `${BASE}permissions:\n  trustedDomains: [docs.example.org]\n`,
+    profiles: {
+      a: "schedule:\n  jobs: [report]\npermissions:\n  trustedDomains: [docs.example.org]\n",
+      b: "appSlug: other\npermissions:\n  trustedDomains: [docs.example.org, new.example.org]\n",
+    },
+    active: "a",
+  });
+  w.legacy("acme/y", { profiles: { a: "" } });
+  w.settings("repos:\n  acme/x:\n    identity: app\n");
+  // 1: appSlug has no kit default, so no active part holds it; the value of the inactive profile is still listed as dropped.
+  const plan = w.plan(x, { answers: { perRepo: ["schedule"] } });
+  assert.ok(plan.dropped.some((d) => d.profile === "b" && d.key === "appSlug" && d.value === "other"));
+  // 3: `schedule` covers the conflict on schedule.jobs.
+  assert.deepEqual(plan.errors, []);
+  assert.equal(conflictOf(plan, "schedule.jobs"), undefined);
+  assert.deepEqual(plan.settings.target.repos["acme/x"], { schedule: { jobs: ["report"] } });
+  // 2: an additive list that is already there is dropped. Only the missing items are named.
+  const part = Object.fromEntries(plan.repoPart.map((r) => [r.profile, r]));
+  assert.equal(part.a.action, "drop");
+  assert.equal(part.b.action, "change");
+  assert.match(part.b.note, /missing: \["new\.example\.org"\]/);
+  // 4: the repos entry of a repository in the old layout was never read. It is not kept and its value is listed.
+  assert.ok(plan.dropped.some((d) => d.repo === "acme/x" && d.profile === null && d.key === "identity" && d.value === "app"));
+  assert.equal(plan.settings.target.repos["acme/x"].identity, undefined);
+});

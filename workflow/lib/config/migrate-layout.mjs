@@ -4,7 +4,7 @@
 // note. It writes nothing: it imports no write helper. A later change wires it into `migrate` and does the writes.
 import fs from "node:fs";
 import path from "node:path";
-import { applyRenamedKeys, HOME_FILES, homeOf, joinKey, keysOfHome, kitDefaults, misplacedByHome, REPO_SETTINGS_KEYS, splitKey, validateHomeFile } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, HOME_FILES, homeOf, joinKey, keysOfHome, kitDefaults, misplacedByHome, nodeAt, REPO_SETTINGS_KEYS, splitKey, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
 import { readPreferences } from "../../../server/preferences.mjs";
 import { legacyPersonalFile, repoLayer, resolveConfig, revisionOf, setIn } from "./resolve.mjs";
@@ -49,7 +49,9 @@ function unset(obj, key) {
   for (let i = trail.length - 1; i > 0 && !Object.keys(trail[i]).length; i--) delete trail[i - 1][parts[i - 1]];
 }
 const inRepoSettings = (key) => REPO_SETTINGS_KEYS.some((a) => key === a || key.startsWith(`${a}.`));
-const rulesKey = (key) => key === "permissions.rules" || key.startsWith("permissions.rules.");
+// A --per-repo entry names a key or a subtree (`schedule` covers `schedule.jobs`) of REPO_SETTINGS_KEYS.
+const perRepoFor = (entries, key) => (entries ?? []).some((e) => inRepoSettings(e) && (key === e || key.startsWith(`${e}.`)));
+const rulesKey =(key) => key === "permissions.rules" || key.startsWith("permissions.rules.");
 const repoName = (slug) => slug.split("/").at(-1);
 
 function readRaw(file, label) {
@@ -175,7 +177,7 @@ function answerConflict(ctx, m, key, groups, conflict) {
     }
     m.settle(key, chosen.value);
     for (const p of m.all) if (!same(valueOf(p), chosen.value)) for (const repo of m.affected(p, key)) ctx.changes.push({ repo, key, from: valueOf(p), to: chosen.value });
-  } else if ((ctx.answers.perRepo ?? []).includes(key) && inRepoSettings(key)) {
+  } else if (perRepoFor(ctx.answers.perRepo, key)) {
     m.settle(key, kitValue);
     for (const p of m.all) if (!same(valueOf(p), kitValue)) for (const repo of m.affected(p, key)) ctx.perRepoEntries.set(repo, (ctx.perRepoEntries.get(repo) ?? new Map()).set(key, valueOf(p)));
   } else ctx.conflicts.push(conflict);
@@ -205,7 +207,7 @@ function mergeSettings(ctx) {
     }
   }
   for (const key of Object.keys(pick)) if (!conflictKeys.has(key)) ctx.errors.push(`--pick ${key}: no conflict for this key`);
-  for (const key of perRepo) if (inRepoSettings(key) && !conflictKeys.has(key)) ctx.errors.push(`--per-repo ${key}: no conflict for this key`);
+  for (const key of perRepo) if (inRepoSettings(key) && ![...conflictKeys].some((c) => perRepoFor([key], c))) ctx.errors.push(`--per-repo ${key}: no conflict for this key`);
 }
 
 // The settings value that a repository gets from the plan, for a key.
@@ -213,20 +215,27 @@ function plannedValue(ctx, slug, key) {
   const own = ctx.perRepoEntries.get(slug)?.get(key);
   if (own !== undefined) return own;
   const d = ctx.decided.get(key);
-  if (!d) return undefined;
-  return d.set ? d.value : ctx.kitLeaves.get(key);
+  return d?.set ? d.value : ctx.kitLeaves.get(key);
 }
 
+// A key outside the merge (no active part holds it) gets the kit default. A key with an open conflict has no planned value.
+const openConflict = (ctx, key) => !ctx.decided.has(key) && ctx.conflicts.some((c) => c.key === key);
+
 // Step 4, the rest: the settings part of a profile that is not active was not in force. A value that it sets itself and
-// that differs from the planned value is listed as dropped.
+// that differs from the planned value is listed as dropped. The same holds for a `repos.<owner/repo>` entry of settings.yml
+// for a repository that is still in the old layout: the old loader did not read it.
 function dropInactive(ctx) {
   for (const r of ctx.repos.values()) {
     for (const [name, old] of r.profiles) {
       if (name === r.active) continue;
       for (const [key, value] of old.leaves) {
-        if (homeOf(key) !== "settings" || !old.info.get(key)?.byProfile || !ctx.decided.has(key)) continue;
+        if (homeOf(key) !== "settings" || !old.info.get(key)?.byProfile || openConflict(ctx, key)) continue;
         if (!same(value, plannedValue(ctx, r.slug, key))) ctx.dropped.push({ repo: r.slug, profile: name, key, value, why: "settings value of a profile that is not active" });
       }
+    }
+    for (const [key, value] of leaves(repoSettings(ctx.settingsRaw, r.slug))) {
+      if (openConflict(ctx, key)) continue;
+      if (!same(value, plannedValue(ctx, r.slug, key))) ctx.dropped.push({ repo: r.slug, profile: null, key, value, why: "repos entry of settings.yml for a repository in the old layout; the old loader did not read it" });
     }
   }
 }
@@ -311,9 +320,18 @@ function planRepoPart(ctx) {
     for (const [name, raw] of r.raws) {
       for (const [key, value] of leaves(raw)) {
         if (homeOf(key) !== "repo" || rulesKey(key)) continue;
-        const repoValue = repoLeaves.has(key) ? repoLeaves.get(key) : ctx.kitLeaves.get(key);
-        const equal = same(value, repoValue);
-        const note = equal ? `profile ${name}: ${key} equals the value of ${REPO_CONFIG_PATH}; dropped` : `profile ${name}: ${key} differs from ${REPO_CONFIG_PATH}. Change ${REPO_CONFIG_PATH} by PR, or drop the value.`;
+        const kitValue = ctx.kitLeaves.get(key);
+        let repoValue = repoLeaves.has(key) ? repoLeaves.get(key) : kitValue;
+        let missing = null;
+        // An additive list joined onto the list of the repository side, so only the items that are not there yet differ.
+        if (nodeAt(key)?.additive && Array.isArray(value)) {
+          const side = [...(Array.isArray(kitValue) ? kitValue : []), ...(repoLeaves.has(key) && Array.isArray(repoLeaves.get(key)) ? repoLeaves.get(key) : [])];
+          repoValue = side;
+          missing = value.filter((x) => !side.some((s) => same(s, x)));
+        }
+        const equal = missing ? missing.length === 0 : same(value, repoValue);
+        const items = missing?.length ? ` (missing: ${JSON.stringify(missing)})` : "";
+        const note = equal ? `profile ${name}: ${key} equals the value of ${REPO_CONFIG_PATH}; dropped` : `profile ${name}: ${key} differs from ${REPO_CONFIG_PATH}${items}. Change ${REPO_CONFIG_PATH} by PR, or drop the value.`;
         ctx.repoPart.push({ repo: r.slug, profile: name, key, value, repoValue, action: equal ? "drop" : "change", note });
       }
     }
@@ -358,6 +376,8 @@ function settingsTarget(ctx) {
     else if (had.has(key) && !same(had.get(key), ctx.kitLeaves.get(key))) unset(target, key);
   }
   const repos = structuredClone(isObj(ctx.settingsRaw.repos) ? ctx.settingsRaw.repos : {});
+  // An entry of a repository in the old layout was never read. The values it holds that differ from the plan are in `dropped`.
+  for (const slug of ctx.repos.keys()) delete repos[slug];
   for (const [slug, entries] of ctx.perRepoEntries) {
     repos[slug] = isObj(repos[slug]) ? repos[slug] : {};
     for (const [key, value] of entries) setIn(repos[slug], key, structuredClone(value));
