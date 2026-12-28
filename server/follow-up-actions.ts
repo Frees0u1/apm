@@ -19,7 +19,7 @@ export function followUpEditArgs(id: string, f: FollowUpEditInput): string[] {
 
 // What a kit with no `follow-up edit` prints for the edit args: the usage line (exit 2 keeps only its first line), or an unknown
 // flag error for a clear flag that its table lacks.
-const oldKitRefusal = (e: unknown): boolean => /^Usage:|unknown flag .*--(no-subject|clear-hints|no-until)/m.test(e instanceof Error ? e.message : String(e));
+const oldKitRefusal = (e: unknown): boolean => /^Usage:|unknown flag .*--(no-subject|clear-hints|no-until)/.test(e instanceof Error ? e.message : String(e));
 
 type Io = {
   // `follow-up show <id> --json`, read only.
