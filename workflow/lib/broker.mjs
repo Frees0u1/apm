@@ -33,7 +33,7 @@ import { needsRule } from "./needs-rule.mjs";
 import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, throughXargs, withoutWrappers, wrapsCodeString } from "./rules.mjs";
 
 export { expandLoop };
-export { MAX_GRANT_PATTERN, covers, isNativeQuestion, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
+export { MAX_GRANT_PATTERN, covers, isNativeQuestion, literalCommand, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
 export { apmFlowCommand, classify };
 export { ownProjectDir, pathWords, readableEntry, readableMatch } from "./broker-paths.mjs";
 
