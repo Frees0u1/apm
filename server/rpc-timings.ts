@@ -8,6 +8,9 @@ const RING_SIZE = 500;
 // The longest time between the end of a part and the arrival of its record that still gives a match, in ms.
 const MAX_LAG_MS = 10_000;
 
+// The server clock counts whole ms and the part time is rounded, so a call can read 1 or 2 ms longer than its round trip.
+const ROUND_MS = 2;
+
 type RpcCall = { name: string; startedAt: number; endedAt: number };
 type RpcPart = { name: string; ms: number | null; status: string };
 
@@ -49,7 +52,7 @@ export function createRpcTimings(deps: { now(): number; size?: number } = { now:
         const lag = lags[i];
         if (lag === undefined || p.ms === null || (p.status !== "ok" && p.status !== "error")) return null;
         const latest = receivedAt - lag;
-        const fits = calls.filter((c) => !taken.has(c) && c.name === p.name && c.endedAt <= latest && c.endedAt >= latest - MAX_LAG_MS && c.endedAt - c.startedAt <= p.ms!);
+        const fits = calls.filter((c) => !taken.has(c) && c.name === p.name && c.endedAt <= latest && c.endedAt >= latest - MAX_LAG_MS && c.endedAt - c.startedAt <= p.ms! + ROUND_MS);
         if (fits.length !== 1) return null;
         taken.add(fits[0]);
         return fits[0].endedAt - fits[0].startedAt;

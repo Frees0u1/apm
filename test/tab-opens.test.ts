@@ -134,6 +134,12 @@ test("server: no match, two matches, a cached or pending part, no lag or a call 
   assert.deepEqual(late.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null, null, null]);
 });
 
+test("server: a fast read matches although whole-ms clocks make the call 1 ms longer than its round trip", () => {
+  const { record, stored } = timedWriter([{ name: "apm.fast", start: T0 - 305, end: T0 - 300 }]);
+  record(REPO, good({ rpcs: [part("apm.fast", { ms: 4 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [5]);
+});
+
 test("server: a call matches one part at most, and an error part counts", () => {
   const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 400, end: T0 - 300 }]);
   record(REPO, good({ rpcs: [part("apm.a", { status: "error" }), part("apm.a")] }));
