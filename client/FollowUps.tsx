@@ -13,13 +13,13 @@ import { answered } from "./answered";
 import { RepoEnginesContext } from "./RepoEngines";
 import { useT, type Translate } from "./i18n";
 import { FeedRetry } from "./FeedGate";
-import { Btn, Empty, InlineError, msg, open, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { Btn, Empty, InlineError, MONO, msg, open, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { useFollowUpHistory } from "./useFollowUpHistory";
 import {
   clockText, formatScheduleDays, isV2Report, latestReport, nextShown, REF_LABEL, refUrl, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
   type FollowUpReport, type NextShown,
 } from "./follow-ups";
-import { EditScheduleSheet } from "./FollowUpForms";
+import { EditFollowUpSheet, EditScheduleSheet } from "./FollowUpForms";
 import { useEnter } from "./motion";
 import { Group, Title } from "./panel-kit";
 import { optical, radius, space, type } from "./tokens";
@@ -72,6 +72,13 @@ function activityText(f: FollowUpRow, state: "running" | "queued" | null, t: Tra
 
 type RowEnv = { repo: string; paused: boolean; now: number; stateOf(f: FollowUpRow): "running" | "queued" | null };
 
+// The id of an item (for example fu-7): a short muted mono label, so a maintainer can name it in the CLI.
+function IdLabel({ id }: { id: string }) {
+  const { c } = useUi();
+  const t = useT();
+  return <Text accessibilityLabel={t("followUp.idA11y", { id })} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted, fontFamily: MONO }}>{id}</Text>;
+}
+
 function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: boolean; selected: boolean; env: RowEnv; onOpen(): void }) {
   const { c } = useUi();
   const t = useT();
@@ -90,6 +97,7 @@ function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: b
         <Press accessibilityRole="button" accessibilityLabel={t("followUp.openReport", { title: f.title })} accessibilityState={{ selected }} onPress={onOpen} style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{f.title}</Text>
         </Press>
+        <IdLabel id={f.id} />
         <StatusTag status={last?.status ?? null} />
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", columnGap: space[3] }}>
@@ -251,7 +259,7 @@ function HistoryList({ reports, shown, history, onPick, head }: {
 }
 
 // The schedule line of one item: its summary, the on/off switch, Edit schedule and the next time. `off` turns the writes off.
-function ScheduleRow({ f, next, off, onToggle, onEdit }: { f: FollowUpRow; next: string | null; off: boolean; onToggle(on: boolean): void; onEdit(): void }) {
+function ScheduleRow({ f, next, off, onToggle, onEdit, onEditFields }: { f: FollowUpRow; next: string | null; off: boolean; onToggle(on: boolean): void; onEdit(): void; onEditFields(): void }) {
   const { c } = useUi();
   const t = useT();
   return (
@@ -261,6 +269,7 @@ function ScheduleRow({ f, next, off, onToggle, onEdit }: { f: FollowUpRow; next:
           {scheduleHeading(f, t)}
         </Text>
         {f.schedule ? <Switch value={f.scheduleOn} onValueChange={onToggle} label={t("followUp.scheduleSwitchA11y", { title: f.title })} disabled={off} /> : null}
+        <Btn kind="quiet" disabled={off} label={t("followUp.edit")} a11y={t("followUp.editA11y", { title: f.title })} onPress={onEditFields} />
         <Btn kind="quiet" disabled={off} label={t("followUp.editSchedule")} a11y={t("followUp.editScheduleA11y", { title: f.title })} onPress={onEdit} />
       </View>
       {next ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("followUp.next", { time: next })}</Text> : null}
@@ -270,8 +279,8 @@ function ScheduleRow({ f, next, off, onToggle, onEdit }: { f: FollowUpRow; next:
 
 // The report of one item: the question, Report now, the latest report (or an earlier one picked from History), the schedule
 // line and Remove. The parent keys it by the item, so its picked date and confirmation reset when another item opens.
-function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggleSchedule, onEditSchedule, onClose }: {
-  f: FollowUpRow; env: RowEnv; busy: boolean; locked: boolean; failure: string | null; onReport(): void; onRemove(): void; onToggleSchedule(on: boolean): void; onEditSchedule(): void; onClose?(): void;
+function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggleSchedule, onEditSchedule, onEditFields, onClose }: {
+  f: FollowUpRow; env: RowEnv; busy: boolean; locked: boolean; failure: string | null; onReport(): void; onRemove(): void; onToggleSchedule(on: boolean): void; onEditSchedule(): void; onEditFields(): void; onClose?(): void;
 }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
@@ -292,7 +301,10 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
           <Text accessibilityRole="header" style={{ ...head, flex: 1 }}>{f.title}</Text>
           {onClose ? <Btn kind="quiet" label={t("followUp.close")} a11y={t("followUp.closeA11y", { title: f.title })} onPress={onClose} /> : null}
         </View>
-        {f.subject !== null ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{f.subject}</Text> : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+          <IdLabel id={f.id} />
+          {f.subject !== null ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>#{f.subject}</Text> : null}
+        </View>
       </View>
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], alignItems: "center" }}>
         <ReportButton f={f} state={state} disabled={state !== null || busy || locked} onPress={onReport} />
@@ -307,7 +319,7 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
         {shown ? <ReportBody r={shown} repo={env.repo} /> : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("followUp.noReports")}</Text>}
       </View>
       <HistoryList reports={reports} shown={shown} history={history} onPick={setPicked} head={head} />
-      <ScheduleRow f={f} next={next} off={busy || locked} onToggle={onToggleSchedule} onEdit={onEditSchedule} />
+      <ScheduleRow f={f} next={next} off={busy || locked} onToggle={onToggleSchedule} onEdit={onEditSchedule} onEditFields={onEditFields} />
       {failure ? <InlineError text={failure} /> : null}
       <RemoveRow title={f.title} busy={busy} locked={locked} onRemove={onRemove} />
     </Animated.View>
@@ -402,12 +414,14 @@ export function FollowUps({ repo, rows, locked, selectedId, addOpen, onSelect, o
   const paused = valueAt(config.data?.config, "followUps.schedule") === false;
   const profile = config.data?.profile ?? null;
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingFieldsId, setEditingFieldsId] = useState<string | null>(null);
   const actions = useFollowUpActions(repo, profile, stillLocked, () => onSelect(null));
   const env: RowEnv = { repo, paused, now, stateOf: (f) => reportRunState(f.id, engine?.runs, engine?.queued, actions.asked[f.id] !== undefined && now - actions.asked[f.id] < BRIDGE_MS) };
   const current = selectedRow(rows, selectedId);
   const editRow = findRow(rows, editingId);
+  const editFieldsRow = findRow(rows, editingFieldsId);
   // The phone sheet opens only for the item that was picked, and hides while Add or Edit schedule is open so two modals never stack.
-  const sheetRow = activePhoneSheet(rows, selectedId, compact, addOpen || editRow !== null);
+  const sheetRow = activePhoneSheet(rows, selectedId, compact, addOpen || editRow !== null || editFieldsRow !== null);
   const scheduleDisabled = !profile || actions.writing === "schedule";
   const select = (id: string | null) => {
     actions.clearFailure();
@@ -421,7 +435,7 @@ export function FollowUps({ repo, rows, locked, selectedId, addOpen, onSelect, o
   const pane = (row: FollowUpRow | null, inSheet: boolean): ReactNode => row ? (
     <ReportPane key={row.id} f={row} env={env} busy={actions.writing === row.id} locked={locked} failure={inSheet ? actions.failure : null}
       onReport={() => void actions.reportNow(row)} onRemove={() => void actions.removeRow(row)}
-      onToggleSchedule={(on) => void actions.toggleRowSchedule(row, on)} onEditSchedule={() => setEditingId(row.id)}
+      onToggleSchedule={(on) => void actions.toggleRowSchedule(row, on)} onEditSchedule={() => setEditingId(row.id)} onEditFields={() => setEditingFieldsId(row.id)}
       onClose={inSheet ? () => select(null) : undefined} />
   ) : null;
   const list = (
@@ -466,6 +480,7 @@ export function FollowUps({ repo, rows, locked, selectedId, addOpen, onSelect, o
         </View>
       )}
       {editRow ? <EditScheduleSheet key={editRow.id} repo={repo} row={editRow} onSaved={() => setEditingId(null)} onClose={() => setEditingId(null)} /> : null}
+      {editFieldsRow ? <EditFollowUpSheet key={editFieldsRow.id} repo={repo} row={editFieldsRow} onSaved={() => setEditingFieldsId(null)} onClose={() => setEditingFieldsId(null)} /> : null}
     </View>
   );
 }

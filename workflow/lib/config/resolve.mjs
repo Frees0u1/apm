@@ -11,7 +11,7 @@ import path from "node:path";
 import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
-import { machineProfilesDir, preferencesPath, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
+import { machineProfilesDir, preferencesPath, PROFILE_NAME, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
 import { isLanguageTag, readPreferences } from "../../../server/preferences.mjs";
 import { readSettings, repoSettings, settingsValues } from "./settings.mjs";
 import { MemoMap } from "../memo-map.mjs";
@@ -270,7 +270,7 @@ function addSettingsLayers({ store, add, warnings, errors }) {
 
 // The profile layer. from "machine" reads a machine profile and checks it by its home; "legacy" reads a local profile
 // of the old layout, with the old checks and W5 for a key of another home (it keeps its effect). A template keeps the old checks.
-function addProfileLayer({ store, add, warnings, errors }, ref, from) {
+function addProfileLayer({ store, add, warnings, errors }, ref, from, selected = false) {
   try {
     const p = store.readRef(ref, { machine: from === "machine" });
     const own = p.kind === "template" || from === "legacy";
@@ -279,7 +279,9 @@ function addProfileLayer({ store, add, warnings, errors }, ref, from) {
     errors.push(...v.errors);
     warnings.push(...v.warnings);
     if (own && p.kind !== "template") for (const key of misplacedByHome(p.raw, "profile")) warnings.push(`${label}: ${key} has its home in ${homeFile(key)}. The value applies until the next formal release. Run apm-flow migrate to move it.`);
-    add(applyRenamedKeys(p.raw).raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file });
+    // selectedBy: the key that selected a profile of the current layout (`active` in the old one); none for a named profile or a template.
+    const selectedBy = selected ? store.selection().selectedBy : undefined;
+    add(applyRenamedKeys(p.raw).raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file, ...(selectedBy ? { selectedBy } : {}) });
   } catch (e) {
     errors.push(e.message);
   }
@@ -311,7 +313,7 @@ function resolveFresh(store, { includeKit = true, profile, runtime = true, fromB
   const active = profile === undefined ? selection.name : profile;
   // A name that a caller gives (a writer that checks a profile before `profile use`, a check of every local profile)
   // is a local profile of the old layout, because the writers still write those.
-  if (active) addProfileLayer(ctx, active, profile === undefined ? selection.layout : "legacy");
+  if (active) addProfileLayer(ctx, active, profile === undefined ? selection.layout : "legacy", profile === undefined);
   const profileInfo = active ? { name: active } : null;
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings });
@@ -374,7 +376,68 @@ export function explain(resolved, key) {
   return { key: k, value: getIn(resolved.config, k), leaves: Object.fromEntries(leaves) };
 }
 
-export const badge = (s) => (s.layer === "runtime" ? `override${s.until ? ` until ${s.until}` : ""}` : s.layer === "profile" ? `profile:${s.profile}` : s.layer);
+// The badge of a layer record: kit, repo, settings, settings:<owner/repo>, host (old layout), profile:<name>, override.
+export function badge(s) {
+  if (s.layer === "runtime") return `override${s.until ? ` until ${s.until}` : ""}`;
+  if (s.layer === "profile") return `profile:${s.profile}`;
+  return s.layer === "settings" && s.repo ? `settings:${s.repo}` : s.layer;
+}
+
+// The key that selected the profile, as a reader sees it: the `active` file in the old layout, else a key of settings.yml.
+export const selectedByText = (selection) => (selection.layout === "legacy" ? "the active file" : `settings.yml ${selection.selectedBy}`);
+
+// The layer of a record that has its home in each file; `host` and `kit` are no home.
+const LAYER_HOME = { repo: "repo", settings: "settings", profile: "profile" };
+
+// A file name of a layer record as a reader should see it: a path inside the checkout is relative, a recorded commit
+// keeps its label `origin/<branch>@<sha12>:<path>`.
+const fileName = (store, file) => (file && path.isAbsolute(file) && file.startsWith(store.root + path.sep) ? path.relative(store.root, file) : file);
+
+// The home of one leaf key, and the runtime override on it: { home, source, override }. `home` names the file that
+// holds the key (P2), whether a layer of that home sets it, and the value that layer sets. `source` is the layer that
+// wins when it is not the home (an old repository file, an old profile, the host layer), else null.
+function explainLeaf(store, resolved, key) {
+  const home = homeOf(key);
+  const chain = (resolved.sources.get(key) ?? []).filter((s) => !s.replaced);
+  const winner = chain.filter((s) => s.layer !== "kit" && s.layer !== "runtime").at(-1) ?? null;
+  const runtime = chain.at(-1)?.layer === "runtime" ? chain.at(-1) : null;
+  // The old layout reads report.language from settings.yml when preferences.json is absent: that host record is the settings home.
+  const inHome = (s) => LAYER_HOME[s.layer] === home || (s.layer === "host" && home === "settings" && s.file === settingsPath(store.env));
+  const own = chain.filter(inHome).at(-1);
+  const out = { layer: home, set: Boolean(own), value: own ? own.value : null, ...homeFileOf(store, resolved, home, own, key) };
+  const source = winner && !inHome(winner) ? { layer: badge(winner), file: fileName(store, winner.file) ?? null, ...(winner.profile ? { profile: winner.profile } : {}) } : null;
+  const override = runtime ? { id: runtime.id, until: runtime.until ?? null, by: runtime.by ?? null, reason: runtime.reason ?? "", value: runtime.value } : null;
+  return { home: out, source, override };
+}
+
+// The file of a home for this repository, and what names it: the section of settings.yml, the profile and its selection.
+function homeFileOf(store, resolved, home, own, key) {
+  const selection = store.selection();
+  if (home === "repo") {
+    const layer = resolved.layers.find((l) => l.layer === "repo");
+    return { file: layer ? fileName(store, layer.file) : HOME_FILES.repo.file };
+  }
+  if (home === "settings") {
+    // The old layout does not read settings.yml for a key other than report.language.
+    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" && key !== "report.language" ? { read: false } : {}) };
+  }
+  // A selected name that is no profile name has no file (the load reports it as an error); explain still answers.
+  let file = null;
+  try {
+    file = store.selectedProfileFile();
+  } catch (e) {
+    ignore("a name that is no profile name has no file", e);
+  }
+  return { file, profile: selection.name, ...(selection.selectedBy ? { selectedBy: selection.selectedBy } : {}) };
+}
+
+// The home and the override of a key, for `config explain`: a leaf gives one entry, a mapping gives one entry for each
+// leaf it holds (`homes`). Both are additions: `chain` and `leaves` of explain() stay.
+export function explainHome(store, resolved, key) {
+  const base = explain(resolved, key);
+  if (base.chain || (!Object.keys(base.leaves).length && homeOf(base.key))) return { ...base, ...explainLeaf(store, resolved, base.key) };
+  return { ...base, home: null, override: null, homes: Object.fromEntries(Object.keys(base.leaves).filter((k) => homeOf(k)).map((k) => [k, explainLeaf(store, resolved, k)])) };
+}
 
 // Checks the layers a maintainer writes, each on its own (for apm-flow config check): every profile, every
 // template, the repository config (run-policy keys there are recommendations, so only types count).
@@ -403,19 +466,49 @@ export function checkAll(store) {
       errors.push(e.message);
     }
   }
-  for (const name of store.localProfiles()) {
+  const selection = store.selection();
+  if (selection.layout === "machine") checkMachine(store, selection, { errors, warnings });
+  else {
+    for (const name of store.localProfiles()) {
+      try {
+        const r = resolveConfig(store, { profile: name, runtime: false });
+        errors.push(...r.errors.map((e) => (e.startsWith("profile") ? e : `profile ${name}: ${e}`)));
+        // The repository's own warnings are listed once above; keep the ones of the profile.
+        warnings.push(...r.warnings.filter((w) => w.startsWith("profile")));
+      } catch (e) {
+        errors.push(e.message);
+      }
+    }
+    const active = store.active();
+    if (active && !store.hasProfile(active)) errors.push(`active profile "${active}" does not exist (apm-flow profile use <name>)`);
+  }
+  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
+}
+
+// The new layout: settings.yml and every machine profile, each checked by its home. A profile that this repository
+// does not select is checked on its own, and its errors name it. The selected one must have a file.
+function checkMachine(store, selection, { errors, warnings }) {
+  const settings = readSettings(store.env);
+  errors.push(...settings.errors);
+  warnings.push(...settings.warnings);
+  const dir = machineProfilesDir(store.env);
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".yml") && PROFILE_NAME.test(f.slice(0, -4))).map((f) => f.slice(0, -4)).sort() : [];
+  for (const name of names) {
     try {
-      const r = resolveConfig(store, { profile: name, runtime: false });
-      errors.push(...r.errors.map((e) => (e.startsWith("profile") ? e : `profile ${name}: ${e}`)));
-      // The repository's own warnings are listed once above; keep the ones of the profile.
-      warnings.push(...r.warnings.filter((w) => w.startsWith("profile")));
+      const v = validateHomeFile(parseYamlFile(store.machineProfileFile(name), `profile ${name}`), { home: "profile", label: `profile ${name}` });
+      errors.push(...v.errors);
+      warnings.push(...v.warnings);
     } catch (e) {
       errors.push(e.message);
     }
   }
-  const active = store.active();
-  if (active && !store.hasProfile(active)) errors.push(`active profile "${active}" does not exist (apm-flow profile use <name>)`);
-  return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
+  if (selection.name && !names.includes(selection.name)) {
+    try {
+      store.readRef(selection.name);
+    } catch (e) {
+      errors.push(e.message);
+    }
+  }
 }
 
 export { misplacedKeys };
