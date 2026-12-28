@@ -1786,6 +1786,36 @@ test("apm server: config() is one config-page read and no CLI run (#1489)", asyn
   assert.deepEqual([view.repo, view.profile, view.revision, view.file], ["acme/widgets", "fast", "r1", "profiles/fast.yml"]);
 });
 
+test("apm server: config() passes the selection and the profile list's default and repos through; an older apm-flow sends neither (#2244)", async () => {
+  const selection = { name: "fast", layout: "machine", selectedBy: "profiles.repos.acme/widgets" };
+  const entry = { name: "fast", kind: "local", active: true, file: "profiles/fast.yml" };
+  const read = (extra: object, profile: object) => async () => ({ sources: { profile: { name: "fast" }, revision: "r1", config: {}, sources: {}, warnings: [], errors: [], ...extra }, profiles: { profiles: [profile] }, grants: [] });
+  const next = await createApm(fakes({ read: read({ selection }, { ...entry, default: true, repos: ["acme/widgets"] }) }).deps).config("acme/widgets");
+  assert.deepEqual(next.selection, selection);
+  assert.deepEqual([next.profiles[0].default, next.profiles[0].repos], [true, ["acme/widgets"]]);
+  const old = await createApm(fakes({ read: read({}, entry) }).deps).config("acme/widgets");
+  assert.deepEqual([old.selection, old.profiles[0].default, old.profiles[0].repos], [undefined, undefined, undefined]);
+});
+
+test("apm server: the profile switch always names this repository, and settings keys save with settings edit (#2244)", async () => {
+  const f = fakes();
+  const apm = createApm(f.deps);
+  await apm.use("acme/widgets", "fast");
+  await apm.use("acme/widgets", "fast", true);
+  await assert.rejects(apm.saveSettings("acme/widgets", {}), /Nothing to save/);
+  await assert.rejects(apm.saveSettings("acme/widgets", { branchPrefix: "x/" }), /repository fact/);
+  await assert.rejects(apm.saveSettings("acme/widgets", { "quota.pausePercent": "high" }), /pausePercent/);
+  assert.equal(f.calls.length, 2, "a refused change runs no command");
+  await apm.saveSettings("acme/widgets", { "quota.pausePercent": 80 });
+  await apm.saveSettings("acme/widgets", { "dispatch.permissionMode": null }, "acme/widgets");
+  assert.deepEqual(f.calls.map((c) => c.args), [
+    ["profile", "use", "fast", "--repo", "acme/widgets", "--by", "alice"],
+    ["profile", "use", "fast", "--repo", "acme/widgets", "--drain", "--by", "alice"],
+    ["settings", "edit", "--changes", JSON.stringify({ "quota.pausePercent": 80 }), "--by", "alice"],
+    ["settings", "edit", "--changes", JSON.stringify({ "dispatch.permissionMode": null }), "--repo", "acme/widgets", "--by", "alice"],
+  ]);
+});
+
 test("apm server: config() carries no permission lists, also when an older worker sends them (AC-4)", async () => {
   const base = {
     sources: { profile: { name: "fast" }, revision: "r1", config: {}, sources: {}, warnings: [], errors: [] },

@@ -9,7 +9,7 @@ import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
+  profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
 import { followUpEdit, followUpGet } from "./shared/follow-up-edit-rpc";
 import { followUpMissingGet, followUpMissingAnswer } from "./shared/follow-up-missing-rpc";
@@ -408,6 +408,7 @@ export default function contribute(server: PluginServerContext) {
   handle(profileUse, ({ repo, name, drain }) => apm.use(repo, name, drain));
   handle(profileNew, ({ repo, name, from }) => apm.newProfile(repo, name, from));
   handle(profileSave, ({ repo, name, changes }) => apm.save(repo, name, changes));
+  handle(settingsSave, ({ repo, changes, settingsRepo }) => apm.saveSettings(repo, changes, settingsRepo));
   handle(overrideAdd, ({ repo, key, value, for: f, reason }) => apm.override(repo, key, value, f, reason));
   handle(grantRevoke, ({ repo, id }) => apm.revoke(repo, id));
   handle(permissionEntryAdd, ({ repo, entry }) => apm.permissionAdd(repo, entry));

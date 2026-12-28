@@ -318,9 +318,13 @@ export const GROUPS = [
     view: "Setting menu", file: "ApmSettings.tsx", component: "RowMenu",
     sheets: [["Setting value sheet", '{r?.key ?? t("settings.apm.value")}']],
     controls: [
-      ["Menu", '{r ? t("settings.apm.actionsFor", { key: r.key }) : t("settings.apm.actions")}'], ["Change in profile", '{p.view.profile ? t("settings.apm.changeInProfileNamed", { name: p.view.profile }) : t("settings.apm.changeInProfile")}'], ["Override for a while", '{t("settings.apm.overrideWhile")}'],
+      ["Menu", '{r ? t("settings.apm.actionsFor", { key: r.key }) : t("settings.apm.actions")}'], ["Override for a while", '{t("settings.apm.overrideWhile")}'],
       ["Remove override or reset", '{r.source.layer === "runtime" ? t("settings.apm.removeOverride") : t("settings.apm.resetToBase")}'], ["Explain", '{t("settings.apm.explain")}'],
     ],
+  },
+  {
+    view: "Setting change item", file: "ApmSettings.tsx", component: "ChangeRow", note: "The first item of the Setting menu. It names the file that the change saves to: the profile, or settings.yml for a key of the new layout that has its home there.",
+    controls: [["Change in settings.yml", '{t("settings.apm.changeInSettings")}'], ["Change in profile", '{view.profile ? t("settings.apm.changeInProfileNamed", { name: view.profile }) : t("settings.apm.changeInProfile")}']],
   },
   { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", '{k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")}']] },
   { view: "Permissions group", file: "ApmSettings.tsx", component: "PermissionsGroup", note: "Reads the rules when it opens: at once from Settings › Permissions, else on a press.", controls: [["Show rules", '{t("settings.perm.open")}']] },
@@ -342,7 +346,7 @@ export const GROUPS = [
   },
   {
     view: "Save dialog", file: "ApmSettings.tsx", component: "SaveDialog",
-    sheets: [["Save dialog", '{done ? t("settings.apm.savedTo", { name }) : t("settings.apm.saveTitle", { count: keys.length, name })}']],
+    sheets: [["Save dialog", '{done ? t("settings.apm.savedTo", { name: done.name }) : t("settings.apm.saveTitle", { count: keys.length, name })}']],
     controls: [["Close", '{t("common.close")}'], ["Cancel", '{t("common.cancel")}'], ["Save", '{t("settings.apm.saveTo", { name })}']],
   },
   {

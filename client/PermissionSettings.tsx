@@ -5,7 +5,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
-import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type PermissionView, type ReplayPreview } from "../shared/contracts";
+import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, repoFileOf, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type PermissionView, type ReplayPreview } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
 import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
 import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
@@ -74,7 +74,7 @@ export function PermissionSettings({ repo, view, perm, toast, onChanged }: { rep
         <Btn kind="secondary" icon="Plus" label={t("settings.perm.add")} a11y={t("settings.perm.add")} onPress={() => setSheet({ entry: null })} />
         {hidden ? <Btn kind="quiet" label={showBuiltIn ? t("settings.perm.hideBuiltIn") : t("settings.perm.showBuiltIn", { n: hidden })} a11y={showBuiltIn ? t("settings.perm.hideBuiltIn") : t("settings.perm.showBuiltIn", { n: hidden })} expanded={showBuiltIn} onPress={() => setShowBuiltIn((v) => !v)} /> : null}
       </View>
-      {sheet ? <EntrySheet key={sheet.entry?.id ?? "new"} repo={repo} role={current.role} entry={sheet.entry} toast={toast} onClose={() => setSheet(null)} onDone={() => { setSheet(null); onChanged(); }} /> : null}
+      {sheet ? <EntrySheet key={sheet.entry?.id ?? "new"} repo={repo} file={repoFileOf(view)} role={current.role} entry={sheet.entry} toast={toast} onClose={() => setSheet(null)} onDone={() => { setSheet(null); onChanged(); }} /> : null}
     </View>
   );
 }
@@ -151,7 +151,7 @@ function useReplayPreview(repo: string, form: Form, ready: boolean): Preview {
   return answer?.key === key ? answer.preview : { state: "loading" };
 }
 
-function EntrySheet(p: { repo: string; role: string; entry: PermissionEntry | null; toast: ToastApi; onClose(): void; onDone(): void }) {
+function EntrySheet(p: { repo: string; file: string; role: string; entry: PermissionEntry | null; toast: ToastApi; onClose(): void; onDone(): void }) {
   const { c } = useUi();
   const t = useT();
   const add = useRpc(permissionEntryAdd);
@@ -199,7 +199,7 @@ function EntrySheet(p: { repo: string; role: string; entry: PermissionEntry | nu
       {group(t("settings.perm.roles"), pick.roles.map((r) => <Chip key={r} on={form.role === r} label={r === "*" ? t("settings.perm.allRoles") : r} onPress={() => set({ role: r })} />))}
       {label(t("settings.perm.scope"))}
       {group(t("settings.perm.scope"), pick.scopes.map((s) => <Chip key={s} on={form.scope === s} label={t(s === "local" ? "settings.perm.scopeLocal" : "settings.perm.scopeRepo")} onPress={() => set({ scope: s })} />))}
-      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t(p.entry ? "settings.perm.fixedNote" : scopeNote)}</Text>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t(p.entry ? "settings.perm.fixedNote" : scopeNote, { file: p.file })}</Text>
       {label(t("settings.perm.pattern"))}
       <SettingInput value={form.match} onChangeText={(v) => set({ match: v })} label={t("settings.perm.pattern")} mono autoFocus />
       {errors.includes("match") && form.match.length ? <InlineError text={t("settings.perm.err.match")} /> : null}

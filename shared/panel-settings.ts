@@ -35,7 +35,15 @@ export function sourceBadge(s: Source | "grant", now: number, tr: Translate = EN
 
 export const CONFIG_GROUPS = ["Providers and policy", "Roles and models", "Capacity", "Quota", "Review", "Permissions", "Engine and notify", "From the repository"] as const;
 export type ConfigGroup = (typeof CONFIG_GROUPS)[number];
-export type ConfigRow = { key: string; value: unknown; source: Source; editable: boolean; doc: string | null };
+// The file that holds a key (workflow/spec/config.md, P2): the repository file, settings.yml, or a machine profile.
+export type KeyHome = "repo" | "settings" | "profile";
+export type ConfigRow = { key: string; value: unknown; source: Source; editable: boolean; doc: string | null; home: KeyHome | null };
+
+// The home of a key from its schema node. A node with no home keeps the old rule: scope `repo` is a repository fact.
+export function homeOfKey(key: string): KeyHome | null {
+  const n = nodeAt(key);
+  return (n?.home as KeyHome | undefined) ?? (n?.scope === "repo" ? "repo" : null);
+}
 
 const GROUP_OF: [RegExp, ConfigGroup][] = [
   [/^dispatch\.(provider|providers)$|^providers\./, "Providers and policy"],
@@ -45,17 +53,59 @@ const GROUP_OF: [RegExp, ConfigGroup][] = [
   [/^review\./, "Review"],
   [/^permissions\.|^dispatch\.permissionMode$/, "Permissions"],
 ];
-export function groupOf(key: string): ConfigGroup {
-  if (nodeAt(key)?.scope === "repo") return "From the repository";
-  return GROUP_OF.find(([re]) => re.test(key))?.[1] ?? "Engine and notify";
+function groupIn(key: string, machine: boolean): ConfigGroup {
+  return (isRepoFact(key, machine) ? "From the repository" : GROUP_OF.find(([re]) => re.test(key))?.[1]) ?? "Engine and notify";
 }
-// Every value with its winning source, grouped; repository facts are read-only.
-export function configRows(view: Pick<ConfigView, "config" | "sources">): Map<ConfigGroup, ConfigRow[]> {
+// The group in the old layout, where the scope of a key decides which keys are repository facts.
+export const groupOf = (key: string): ConfigGroup => groupIn(key, false);
+// A key the repository file holds, read-only here. The new layout decides by the home of the key. The old layout decides by the
+// scope, so a key such as submit.language, which a profile may replace there, stays editable in it.
+const isRepoFact = (key: string, machine: boolean) => (machine ? homeOfKey(key) === "repo" : nodeAt(key)?.scope === "repo");
+// Every value with its winning source, grouped; a repository fact is read-only. A view with no `selection` (an older apm-flow) is the old layout.
+export function configRows(view: Pick<ConfigView, "config" | "sources" | "selection">): Map<ConfigGroup, ConfigRow[]> {
   const out = new Map<ConfigGroup, ConfigRow[]>(CONFIG_GROUPS.map((g) => [g, []]));
+  const machine = view.selection?.layout === "machine";
   for (const key of Object.keys(view.sources).sort()) {
     const n = nodeAt(key);
-    const row = { key, value: valueAt(view.config, key), source: view.sources[key], editable: !!n && n.scope !== "repo", doc: n?.doc ?? null };
-    out.get(groupOf(key))!.push(row);
+    const row = { key, value: valueAt(view.config, key), source: view.sources[key], editable: !!n && !isRepoFact(key, machine), doc: n?.doc ?? null, home: homeOfKey(key) };
+    out.get(groupIn(key, machine))!.push(row);
+  }
+  return out;
+}
+
+// The file the repository layer read: its path inside the checkout (a recorded commit `origin/<branch>@<sha>:<path>` keeps the
+// path only). It is the old `.github/apm.example.yml` while the repository still has it, else the new file. With no repository
+// layer in the view, the new path.
+export const REPO_FILE = ".github/apm/config.yml";
+export function repoFileOf(view: Pick<ConfigView, "sources">): string {
+  const file = Object.values(view.sources).find((s) => s.layer === "repo" && s.file)?.file;
+  return file ? file.replace(/^.*@[0-9a-f]+:/, "") : REPO_FILE;
+}
+// Where one key is saved. In the old layout, or when the view has no `selection` (an older apm-flow), every key goes to the
+// profile, as before: the old layout reads settings.yml only for report.language. In the new layout a settings key goes to
+// settings.yml, and to `repos.<owner/repo>` when that layer wins the key now.
+export type SaveTarget = { to: "profile" } | { to: "settings"; repo?: string };
+export function saveTargetOf(view: Pick<ConfigView, "selection" | "sources">, key: string): SaveTarget {
+  if (view.selection?.layout !== "machine" || homeOfKey(key) !== "settings") return { to: "profile" };
+  const s = view.sources[key];
+  return s?.layer === "settings" && s.repo ? { to: "settings", repo: s.repo } : { to: "settings" };
+}
+// The layer that "Reset to base" removes a key from: the override, the profile, or settings.yml (new layout only). null when
+// the row is read-only or its winning layer holds no value that a reset can remove.
+export function resetLayerOf(view: Pick<ConfigView, "selection" | "sources">, row: Pick<ConfigRow, "key" | "editable" | "source">): "runtime" | "profile" | "settings" | null {
+  const layer = row.source.layer;
+  if (!row.editable) return null;
+  if (layer === "settings") return saveTargetOf(view, row.key).to === "settings" ? "settings" : null;
+  return layer === "runtime" || layer === "profile" ? layer : null;
+}
+// One draft split into its writes: the profile keys, and the settings keys by repository ("" is the top level).
+export type SaveSplit = { profile: Record<string, unknown>; settings: Record<string, Record<string, unknown>> };
+export function splitSave(view: Pick<ConfigView, "selection" | "sources">, changes: Record<string, unknown>): SaveSplit {
+  const out: SaveSplit = { profile: {}, settings: {} };
+  for (const [key, value] of Object.entries(changes)) {
+    const t = saveTargetOf(view, key);
+    if (t.to === "profile") out.profile[key] = value;
+    else (out.settings[t.repo ?? ""] ??= {})[key] = value;
   }
   return out;
 }

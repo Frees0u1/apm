@@ -277,6 +277,33 @@ test("machine profiles select and drain each registered repository independently
   assert.match(ok(profile(root, "diff", ["top3", "repo:top3"])), /quota/);
 });
 
+// The board runs `profile use <name> --repo <its own repository>`. The next config load of that repository resolves the new
+// profile (the engine reads it at its next tick), and another registered repository keeps its profile. In the old layout the same
+// command writes `active`.
+test("profile use --repo <own repository>: the next config load follows, another repository keeps its profile, the old layout writes active (#2244)", async () => {
+  const { writeRegistry } = await import("../workflow/lib/repos.mjs");
+  const here = repo("board-here");
+  const other = repo("board-other");
+  const old = legacyRepo("board-old");
+  const [hereStore, otherStore, oldStore] = [here, other, old].map(storeFor);
+  writeRegistry({ repos: [other, old].map(storeFor).map(({ slug, root }) => ({ slug, path: root })) });
+  for (const [name, from] of [["board-a", "claude-only"], ["board-b", "codebuddy-only"]]) ok(profile(here, "new", [name], { from: `repo:${from}` }));
+  ok(profile(old, "new", ["local"]));
+  ok(profile(old, "new", ["second"]));
+  const loaded = (root) => JSON.parse(ok(config(root, "sources", undefined, { json: true }))).profile.name;
+  ok(cli(here, "profile", "use", "board-a"));
+  assert.deepEqual([loaded(here), loaded(other)], ["board-a", "board-a"]);
+  ok(cli(here, "profile", "use", "board-b", "--repo", hereStore.slug));
+  assert.deepEqual([loaded(here), loaded(other)], ["board-b", "board-a"]);
+  assert.equal(hereStore.selection().selectedBy, `profiles.repos.${hereStore.slug}`);
+  assert.equal(otherStore.selection().selectedBy, "profiles.default");
+  ok(cli(old, "profile", "use", "local", "--repo", oldStore.slug));
+  ok(cli(old, "profile", "use", "second", "--repo", oldStore.slug));
+  assert.equal(oldStore.active(), "second");
+  assert.equal(loaded(old), "second");
+  assert.equal(loaded(here), "board-b");
+});
+
 test("profile use from a checkout with its own selection says so, and another repository's commands name its checkout", async () => {
   const { writeRegistry } = await import("../workflow/lib/repos.mjs");
   const root = repo("here");
