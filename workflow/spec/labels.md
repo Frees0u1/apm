@@ -22,6 +22,8 @@ Use `Ready` for the current state. Keep `PendingPick` when you quote the old lab
 Translate ordinary descriptions of readiness or design work.
 In `brief.*` and `requests.*`, apply these rules to each label.
 For example, keep the runtime state name in `requests.preview.startState` and `requests.toast.filed`.
+The board key `agents.lane.blocked` names the `Blocked` state label. It shows `Blocked` in every language.
+`test/i18n-zh-CN.test.ts` checks it in `labelNames`.
 The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
 
 In zh-CN, `tasks.column.ready`, `tasks.column.working` and `tasks.column.pendingreview` show the exact state names.

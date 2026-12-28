@@ -114,6 +114,10 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | English | zh-CN | Context |
    |---|---|---|
    | Workspace | 工作区 | Paseo checkout source |
+   | For you | 需要你 | Tab, sidebar and profile back link |
+   | Push | 推送 | Notification channel |
+   | Inbox | 收件箱 | Notification channel |
+   | Off | 关闭 | Notification channel |
    | Pipeline | 流水线 | The Agents view calls this a line in English |
    | Token | Token | Usage count in Stats |
    | Draft | 草稿 | A request or PR in draft form |
@@ -138,12 +142,28 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
+   | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
+   | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
+   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
    The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
+
+   The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Slot | 名额 | A run place of a role |
+   | Quota | 额度 | Provider usage limit |
+   | Broker denial | 权限拒绝 | Runs diagnostics. Do not use 代理, which reads as Agent |
+   | Admitted | 待启动 | A job that starts at the next tick. Do not use 获准, which reads as approved (审批) |
+   | Suspended run | 等你处理 | A run that waits on you in Runs. Keep 挂起 for a hold (`agents.booth.holds`) |
+   | Backing off | {minutes} 分钟后重试 | The engine waits, then retries |
+
+   The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 
    The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
@@ -171,6 +191,7 @@ In requests, use 关闭提示 to dismiss a notification and 关闭 to close an i
 
 Reviewed batches:
 
+- **Board navigation and summaries (#2290).** The `shell.*`, `sidebar.*`, `board.*`, `docs.*` and `kept.*` keys in `client/i18n/zh-CN/shell.ts`. It also covers the client keys `kit.more`, `kit.ghSignedOut`, `kit.checkAgain`, `kit.copyCommand`, `kit.loadFailed` and `kit.closeA11y`.
 - **Needs you cards.** The `needsYou.*` keys in `client/i18n/zh-CN/for-you.ts` follow these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
@@ -178,6 +199,9 @@ Reviewed batches:
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
+- **Engine controls.** The `engine.*` keys of `client/i18n/zh-CN/apm.ts`: the APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status. Use 停用, 收尾 and 停止领取 as in the glossary. Do not use slang such as 不接新活 or the word 排空. `engine.pause.intro.noNew` is the only key that names workflow labels (`Ready`, `Backlog`), and `labelNames` checks it.
+  - The engine button shows the state with `engine.control.noNewState` (已停止领取) and `engine.control.draining` (正在收尾). The menu row, sheet title and confirm button use the action form (停止领取, 收尾).
+  - The shared state words in `shared/i18n/catalogs/zh-CN.mjs` (`kit.panel.status.state.no-new`, `kit.panel.status.header.noNew`, `kit.panel.status.state.stopped`) and `sidebar.engine.off` still use the older terms. The batches for the shared `kit.*` panel text (#2301, #2302) must align them with the glossary terms 停止领取, 收尾 and 停用.
 
 #### Catalogs and lookup
 

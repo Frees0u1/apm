@@ -86,7 +86,7 @@ test("init: writes the shared example and creates and activates your local profi
 
   const shown = cli(root, "config");
   assert.equal(shown.status, 0, shown.stderr);
-  assert.match(shown.stdout, /^# example: {2}\.github\/apm\.example\.yml\n# profile: {2}default \(.*default\.yml\), revision \w+\n/);
+  assert.match(shown.stdout, /^# example: {2}\.github\/apm\.example\.yml\n# profile: {2}default \(.*default\.yml\), selected by the active file, revision \w+\n/);
   assert.match(shown.stdout, /language: zh-CN/);
   assert.equal(JSON.parse(cli(root, "config", "--json").stdout).config.report.language, "zh-CN");
 });
