@@ -14,11 +14,47 @@ const tsOf = (iso) => {
   return Number.isFinite(t) ? t : -Infinity;
 };
 
-const statusOf = (state, note = null, at = null) => ({
+// `extra` may add `noteMsg` (the wire message of the note: the board localizes it and falls back to `note`) and `details`
+// (the raw text behind a plain note). Both stay off the object when absent.
+const statusOf = (state, note = null, at = null, extra = null) => ({
   state,
   note: note ? String(note) : null,
   at: at ?? null,
+  ...(extra?.noteMsg ? { noteMsg: extra.noteMsg } : {}),
+  ...(extra?.details ? { details: String(extra.details) } : {}),
 });
+
+// The plain card note of a PR that the supervisor did not approve: the message key and the English fallback text. The key
+// is `kit.forYou.supervisor.skipped` after a skip ack, else `kit.forYou.supervisor.approveFailed.<code>` of the gate code (`other` for a
+// code that is unknown or missing, as in an older outcome).
+export const SUPERVISOR_SKIP_NOTE = { key: "kit.forYou.supervisor.skipped", text: "The supervisor did not approve: {reason}. Review this PR." };
+export const SUPERVISOR_FAILED_NOTES = {
+  "verifier-proof": "The verifier proof is stale. Review this PR or wait for a new verifier run.",
+  "head-moved": "The PR head moved while the supervisor approved it. Review the new head.",
+  checks: "A check is not green. Wait for the checks, or review this PR.",
+  "not-mergeable": "The PR has a conflict and cannot merge. Resolve it, then review this PR.",
+  "changes-requested": "The PR has requested changes. Resolve them, then review this PR.",
+  "already-approved": "A maintainer approved this head already. The engine merges it.",
+  "self-authored": "The supervisor account wrote this PR and cannot approve it. Approve it yourself.",
+  other: "The supervisor could not approve this PR. Review this PR.",
+};
+
+// The message ends the reason with its own full stop, so the reason loses its trailing sentence punctuation. The ack's
+// own `reason`, when it has one, stays as the details.
+function skipStatus(skipApproval, ackReason, at) {
+  const reason = skipApproval.replace(/[\s.,;:!?。]+$/u, "") || skipApproval;
+  // A replacer function: a string would read `$&` or `$1` in a free-text reason as a pattern.
+  const text = SUPERVISOR_SKIP_NOTE.text.replace("{reason}", () => reason);
+  return statusOf("escalated", text, at, { noteMsg: { key: SUPERVISOR_SKIP_NOTE.key, vars: { reason } }, details: ackReason });
+}
+
+function failedPrStatus(outcome) {
+  const code = Object.hasOwn(SUPERVISOR_FAILED_NOTES, outcome.code) ? outcome.code : "other";
+  return statusOf("failed", SUPERVISOR_FAILED_NOTES[code], outcome.at ?? null, {
+    noteMsg: { key: `kit.forYou.supervisor.approveFailed.${code}` },
+    details: outcome.note ?? null,
+  });
+}
 
 // Prunes supervisor outcomes older than SUPERVISOR_OUTCOME_KEEP_MS (24h) and bounds total count.
 export function pruneSupervisorOutcomes(outcomes, now = Date.now()) {
@@ -87,6 +123,8 @@ function statusFromAck(acked) {
       return statusOf("out-of-scope", null, at);
     }
   }
+  const skip = typeof acked.skipApproval === "string" ? acked.skipApproval.trim() : "";
+  if (skip) return skipStatus(skip, typeof acked.reason === "string" ? acked.reason.trim() : "", at);
   return statusOf("escalated", acked.reason || null, at);
 }
 
@@ -170,8 +208,12 @@ function derivePrStatus(outcome, ledgerEntry, deadById) {
   if (outcome?.state === "handled") return statusOf("handled", outcome.note ?? null, outcome.at ?? null);
   const ledgerStatus = statusFromLedger(ledgerEntry, deadById);
   if (outcome?.state === "failed") {
-    if (ledgerStatus.state !== "pending" && tsOf(ledgerStatus.at) > tsOf(outcome.at)) return ledgerStatus;
-    return statusOf("failed", outcome.note ?? null, outcome.at ?? null);
+    // A newer ledger status wins, and the card keeps the raw gate text of the failed approve as its details.
+    if (ledgerStatus.state !== "pending" && tsOf(ledgerStatus.at) > tsOf(outcome.at)) {
+      const details = [ledgerStatus.details, outcome.note].filter(Boolean).join("\n");
+      return details ? { ...ledgerStatus, details } : ledgerStatus;
+    }
+    return failedPrStatus(outcome);
   }
   return ledgerStatus;
 }

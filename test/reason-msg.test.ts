@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyForYou } from "../shared/for-you.mjs";
 import { renderMessage } from "../shared/i18n/render.mjs";
-import { forYouSchema } from "../shared/panel.ts";
+import { forYouSchema, supervisorCardStatusSchema } from "../shared/panel.ts";
 import { placePrReview, type PrPlacementInput } from "../shared/review-placement.mjs";
 import { keptTermsIn } from "../client/i18n/glossary.ts";
+
+// The engine is plain JavaScript with no declarations: its module comes in as `any`.
+const load = async (file: string) => import(file);
+const { SUPERVISOR_FAILED_NOTES, SUPERVISOR_SKIP_NOTE } = await load("../workflow/lib/engine/supervisor-status.mjs");
 
 const H1 = "1111111111111111111111111111111111111111";
 const run = (role: string, state = "running") => ({ role, state, ref: { pr: 7 } });
@@ -87,6 +91,28 @@ test("each catalog key renders differently in zh-CN and keeps the glossary terms
     assert.notEqual(zh, en, key);
     for (const term of keptTermsIn(en)) assert.ok(keptTermsIn(zh).includes(term), `${key} keeps ${term}`);
   }
+});
+
+test("AC-7 (#2404): each supervisor note message is in both catalogs, and its English render is the server fallback text", () => {
+  const messages = [
+    { key: SUPERVISOR_SKIP_NOTE.key, vars: { reason: "a reason" }, text: SUPERVISOR_SKIP_NOTE.text.replace("{reason}", "a reason") },
+    ...Object.entries(SUPERVISOR_FAILED_NOTES).map(([code, text]) => ({ key: `kit.forYou.supervisor.approveFailed.${code}`, vars: undefined, text })),
+  ];
+  for (const { key, vars, text } of messages) {
+    const en = renderMessage("en", { key, vars }, "MISSING");
+    const zh = renderMessage("zh-CN", { key, vars }, "MISSING");
+    assert.equal(en, text, key);
+    assert.notEqual(zh, "MISSING", key);
+    assert.notEqual(zh, en, key);
+    for (const term of keptTermsIn(en)) assert.ok(keptTermsIn(zh).includes(term), `${key} keeps ${term}`);
+  }
+  assert.match(renderMessage("zh-CN", { key: SUPERVISOR_SKIP_NOTE.key, vars: { reason: "原因" } }, "MISSING"), /原因/);
+});
+
+test("the supervisor card status schema keeps noteMsg and details, and still parses an older status without them (#2404)", () => {
+  const full = { state: "failed", note: "n", at: null, noteMsg: { key: "kit.forYou.supervisor.approveFailed.other" }, details: "raw" };
+  assert.deepEqual(supervisorCardStatusSchema.parse(full), full);
+  assert.deepEqual(supervisorCardStatusSchema.parse({ state: "escalated", note: "old" }), { state: "escalated", note: "old", at: null });
 });
 
 test("held reasons carry the hold why as a value; syncing with pending CI has its own key", () => {
