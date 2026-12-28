@@ -6,14 +6,22 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { LANGUAGE_RULE, languageRule } from "../workflow/lib/engine/language-rule.mjs";
+import { LANGUAGE_RULE, TIME_ZONE_RULE, timeZoneRule, languageRule } from "../workflow/lib/engine/language-rule.mjs";
 import { promptHashes, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
 import { supervisorBrief, supervisorPrompt } from "../workflow/lib/engine/supervisor-agent.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
-const config = { ...base, root: "/repo", submit: { language: "ja" }, report: { language: "zh-CN" }, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 2 } } };
+const config = { ...base, root: "/repo", submit: { language: "ja" }, report: { timeZone: "Asia/Tokyo", language: "zh-CN" }, dispatch: { ...base.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 2 } } };
 const REPO = path.join(KIT_ROOT, "..");
+
+test("The zone rule uses the host zone for old configs and the layout hash reflects the zone", () => {
+  const host = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  assert.equal(timeZoneRule({}), `${TIME_ZONE_RULE} Resolved: \`report.timeZone\` = \`${host}\`.`);
+  const other = { ...config, report: { ...config.report, timeZone: "UTC" } };
+  assert.notEqual(promptHashes(config).layout, promptHashes(other).layout);
+  assert.deepEqual(promptHashes(config), promptHashes({ ...config }));
+});
 
 const JOBS = [
   { role: "implementer", issue: 12, pr: null, phase: "implement" },
@@ -42,6 +50,7 @@ test("language rule: every role prompt carries both resolved languages", () => {
   for (const job of JOBS) {
     const prompt = rolePrompt(job, "run-1", config);
     assert.ok(prompt.includes(languageRule(config)), `${job.role}${job.stablePromptPrefix ? " (stable prefix)" : ""}`);
+    assert.ok(prompt.includes(timeZoneRule(config)), job.role);
   }
 });
 
@@ -57,6 +66,13 @@ test("language rule: the supervisor brief and prompt carry both resolved languag
     const brief = supervisorBrief({ ...args, mode });
     assert.ok(brief.includes(languageRule({ submit: { language: "ja" }, report: { language: "zh-CN" } })), mode);
     assert.match(brief, /zh-CN, report\.language|in zh-CN \(report\.language\)/);
+  }
+  for (const mode of ["copilot", "autopilot"]) {
+    for (const authorized of [true, false]) {
+      const options = { ...args, mode, authorized, timeZone: config.report.timeZone };
+      assert.ok(supervisorBrief(options).includes(timeZoneRule(config)));
+      assert.ok(supervisorPrompt(options).includes(timeZoneRule(config)));
+    }
   }
   const unauthorized = supervisorBrief({ ...args, mode: "autopilot", authorized: false });
   assert.match(unauthorized, /zh-CN, report\.language/);
