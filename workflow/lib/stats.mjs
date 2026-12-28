@@ -285,7 +285,7 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
   const registry = registryOf(runRecords);
   const folderOf = new Map(registry.cwds.map((c) => [claudeSlug(c), c]));
   for (const dir of claudeDirs(root, worktreeDir, projects, registry.cwds)) {
-    const dirIssue = issueFromDir(dir) ?? null;
+    const dirIssue = issueFromDir(dir);
     // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
     const dirRecord = path.basename(dir) === claudeSlug(root) ? null : registry.cwd(folderOf.get(path.basename(dir)));
     for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
