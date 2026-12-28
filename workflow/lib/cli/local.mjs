@@ -2,6 +2,7 @@
 // `schedule`, `hooks`, `memory`, `lint`, `state` and `agy-settings`. bin/cli.mjs dispatches here from its
 // COMMAND_TABLE and passes the handler context (the parsed command line, fail, kit, print and the other shared helpers).
 import { loadChecked } from "../kit-intact.mjs";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -27,11 +28,49 @@ export async function repos(cli) {
   return print(json ? JSON.stringify(result, null, 2) : r.formatRepos(result));
 }
 
+// An unknown id or a bad field exits 1 with the message, as `show` does. Another error goes on.
+function exitOnFollowUpError(cli, e) {
+  if (e.code !== "INVALID_FOLLOW_UP" && e.code !== "NO_FOLLOW_UP") throw e;
+  return cli.emit("follow-up", () => { throw new Error(`apm-flow follow-up: ${e.message}`); });
+}
+const trialLine = (t, id) => (t.queued ? `queued a report run for ${id}` : `queued nothing: ${t.why}`);
+
+// `follow-up add`: the record first, then, with `--try`, one trial run. A refusal or an error of the trial never removes
+// the record, and the exit code stays 0.
+async function followUpAdd(cli, { fu, state, trial, by }) {
+  const { flag, option, options, fail, emit } = cli;
+  const json = flag("--json");
+  let f;
+  try {
+    const at = option("--at");
+    const days = option("--days");
+    if (at === undefined && days !== undefined) fail("apm-flow follow-up: --days needs --at <HH:MM>");
+    const schedule = at === undefined ? undefined : { time: at, days };
+    f = fu.addFollowUp(state, { title: option("--title"), question: option("--question"), subject: option("--subject"), hints: options("--hint"), until: option("--until"), schedule }, { by });
+  } catch (e) {
+    return exitOnFollowUpError(cli, e);
+  }
+  if (!flag("--try")) return emit("follow-up", () => (json ? { json: f } : { out: f.id }));
+  const t = await trial(f.id).catch((e) => ({ queued: false, why: `the trial failed: ${e.message}` }));
+  return emit("follow-up", () => (json ? { json: { ...f, trial: t } } : { out: `${f.id}\n${trialLine(t, f.id)}` }));
+}
+
 // `apm-flow follow-up`: the follow-up records in the engine state. Nothing here calls GitHub.
 export async function followUp(cli) {
-  const { sub, flag, option, options, arg, fail, emit, kit, env } = cli;
-  const [{ stateDir, primaryRoot, repoRoot }, fu, { stateOf }] = await Promise.all([kit(), lib("engine/follow-ups"), lib("engine/state/index")]);
-  const state = stateOf(stateDir(primaryRoot(repoRoot())));
+  const { sub, flag, option, arg, fail, emit, kit, env } = cli;
+  const [{ stateDir, primaryRoot, repoRoot, ctx, configStore }, fu, { stateOf }] = await Promise.all([kit(), lib("engine/follow-ups"), lib("engine/state/index")]);
+  const dir = stateDir(primaryRoot(repoRoot()));
+  const state = stateOf(dir);
+  // The engine as admission sees it (config, config store, state dir), for the quota gate of a trial run.
+  const trialEngine = () => {
+    const { config } = ctx();
+    return { dir, state, config, store: configStore(config.root) };
+  };
+  // One trial run, or the reason it queued nothing. An unknown id throws NO_FOLLOW_UP.
+  const trial = async (followUpId) => {
+    const res = await fu.tryFollowUpReport(trialEngine(), followUpId, { by });
+    return res.queued ? { queued: true } : { queued: false, why: res.why };
+  };
   const json = flag("--json");
   const by = option("--by", env.APM_ROLE || "maintainer");
   const id = arg(2);
@@ -44,15 +83,17 @@ export async function followUp(cli) {
       throw e;
     }
   });
-  if (sub === "add") {
-    return run(() => {
-      const at = option("--at");
-      const days = option("--days");
-      if (at === undefined && days !== undefined) fail("apm-flow follow-up: --days needs --at <HH:MM>");
-      const schedule = at === undefined ? undefined : { time: at, days };
-      const f = fu.addFollowUp(state, { title: option("--title"), question: option("--question"), subject: option("--subject"), hints: options("--hint"), until: option("--until"), schedule }, { by });
-      return json ? { json: f } : { out: f.id };
-    });
+  if (sub === "add") return followUpAdd(cli, { fu, state, trial, by });
+  if (sub === "try") {
+    // One trial run now: the quota rules of a scheduled run, then the refusals of `report`. An unknown id exits 1.
+    needId();
+    let t;
+    try {
+      t = await trial(id);
+    } catch (e) {
+      return exitOnFollowUpError(cli, e);
+    }
+    return emit("follow-up", () => (json ? { json: { ...t, followUp: id } } : { out: trialLine(t, id) }));
   }
   if (sub === "edit") {
     return emit("follow-up", () => {
@@ -185,10 +226,35 @@ export async function test(cli) {
   // commit is recorded or the recorded one cannot be read: the command then could be one the branch chose.
   const example = config.files.example;
   if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
+  const { stateDir } = await kit();
   return runTest({
     command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
     ...containerSettings(config),
+    onEnd: (record) => appendTestRun(() => path.join(stateDir(primaryRoot(root)), TEST_RUNS_FILE), () => ({ ...record, head: headOf(root) }), cli.stderr),
   });
+}
+
+// The run log of `apm-flow test`: one JSON line for each full run in the state directory of the primary checkout. The
+// host-load experiment reads it (scripts/host-load-experiment.mjs). A failed write prints one warning line and nothing else.
+const TEST_RUNS_FILE = "test-runs.jsonl";
+// `fileOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
+function appendTestRun(fileOf, recordOf, stderr) {
+  try {
+    const file = fileOf();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${JSON.stringify(recordOf())}\n`);
+  } catch (e) {
+    stderr.write(`warning: the test run log was not written (${e.code ?? e.message})\n`);
+  }
+}
+
+// The head of the checkout, or null when git cannot say.
+function headOf(root) {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function cleanup(cli) {

@@ -67,7 +67,7 @@ Setup
   rules add <text> [--for <dur>|--until <time>] [--scope <text>] | ls [--json] | rm|done <id>
                                             standing maintainer instructions
   follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>]
-                [--at <HH:MM> [--days daily|mon,tue,...]] [--by <who>]
+                [--at <HH:MM> [--days daily|mon,tue,...]] [--try] [--by <who>]
   follow-up edit <id> [--title <t>] [--question <q>] [--subject <n> | --no-subject]
       [--hint <text>... | --clear-hints] [--add-hint <text>]... [--until <YYYY-MM-DD> | --no-until] [--by <who>] [--json]
       Replace hints with --hint or clear them with --clear-hints. Use --add-hint to append.
@@ -75,6 +75,7 @@ Setup
   follow-up seen <id> [--at <report time>] [--by <who>]   mark the report as read (up to --at; default now)
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on
   follow-up report <id> [--json]            queue one read-only run that answers the question and stores its report
+  follow-up try <id> [--json] [--by <who>]  one trial run now: queues it, or says why not (a pause, no quota, a run live or queued)
                                             questions the maintainer wants answered again; kept in the engine state,
                                             never written to GitHub
   runtime ls [--json] [--all] | prune     every runtime entry with its expiry; prune drops expired ones
@@ -248,6 +249,9 @@ Work
   supervisor answer <run> <request> allow|deny|ask --reason <text>
                                             autopilot only: answer one waiting worker permission request once; ask
                                             leaves it pending and shows the reason on the board
+  supervisor grant <run> --pattern <command> --reason <text>
+                                            propose to the maintainer that one active run may run one command without
+                                            asking again; a card for the maintainer opens, and only their answer binds
   supervisor start [--force]                one command to start a supervisor session: claim (only supervisor-session.json changes;
                                             refused while another supervisor is online unless --force; the same Paseo
                                             session resumes its claim), then print the

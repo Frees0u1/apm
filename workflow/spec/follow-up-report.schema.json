@@ -11,12 +11,13 @@
     "needsYou",
     "items",
     "metrics",
+    "missing",
     "changes",
     "action"
   ],
   "properties": {
     "v": {
-      "const": 2
+      "const": 3
     },
     "run": {
       "type": "string",
@@ -172,6 +173,44 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 24
+          }
+        }
+      }
+    },
+    "missing": {
+      "type": "array",
+      "maxItems": 10,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "what",
+          "reason",
+          "provider",
+          "source"
+        ],
+        "properties": {
+          "what": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "source": {
+            "enum": [
+              "sandbox",
+              "broker",
+              "other"
+            ]
           }
         }
       }
