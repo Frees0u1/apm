@@ -129,6 +129,18 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
+
+   The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Slot | 名额 | A run place of a role |
+   | Quota | 额度 | Provider usage limit |
+   | Broker denial | 权限拒绝 | Runs diagnostics. Do not use 代理, which reads as Agent |
+   | Admitted | 已获准 | A job that starts at the next tick |
+   | Backing off | 后重试 | The engine waits, then retries |
+
+   The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.

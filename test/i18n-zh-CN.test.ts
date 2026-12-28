@@ -38,6 +38,7 @@ const labelNames = {
   "kit.decision.stageAccept.question": ["PendingReview"],
   "kit.decision.stageAccept.accept.effect": ["Ready"],
   "kit.cards.action.ready": ["Ready"],
+  "agents.lane.blocked": ["Blocked"],
 };
 
 function checkLabels(messages: Partial<Record<string, Message>>) {
