@@ -963,11 +963,13 @@ test("paseo skillsLoaded: a Codex shell read through ~/, $HOME/ or a {a,b} list 
       sh("cat ~/.agents/skills/*/SKILL.md", "2026-12-28T10:00:07Z"),
       sh("cat ~/other/skills/outside/SKILL.md", "2026-12-28T10:00:08Z"),
       sh("cat /elsewhere/.agents/skills/outside2/SKILL.md", "2026-12-28T10:00:09Z"),
+      sh("cat ~/.agents/skills/slash-ok/SKILL.md /.agents/skills/slash-out/SKILL.md", "2026-12-28T10:00:10Z"),
+      sh('cat "$HOME/.agents/skills/{quoted-a,quoted-b}/SKILL.md"', "2026-12-28T10:00:11Z"),
     ]);
     const got = await paseoBackend(api).skillsLoaded({ agentId: "a1" }, { since: "2026-12-28T10:00:00Z", skillsDirs: ["~/.agents/skills"], provider: "codex" });
     assert.deepEqual(
       got.skills.map((s) => s.name),
-      ["apm-work-issue", "ponytail-review", "asd-ste100", "braced-home", "brace-a", "brace-b", "two-a", "two-b"],
+      ["apm-work-issue", "ponytail-review", "asd-ste100", "braced-home", "brace-a", "brace-b", "two-a", "two-b", "slash-ok"],
     );
     assert.ok(got.skills.every((s) => s.via === "skill-file"));
   } finally {

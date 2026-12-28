@@ -156,8 +156,10 @@ function museSkillName(content) {
 }
 
 // A skill part of a shell path: `a` stays `a`, `{a,b}` becomes [a, b]. No shell runs. A name that still holds a brace,
-// comma or glob character is no skill name and is dropped.
-function expandBraces(part) {
+// comma or glob character is no skill name and is dropped. A path that starts after a quote (`lead`) is quoted: the shell
+// expands no brace list in it, so the braces name a folder and no skill is recorded.
+function expandBraces(part, lead = "") {
+  if (part.includes("{") && (lead === '"' || lead === "'")) return [];
   const m = /^\{([^{}]*)\}$/.exec(part);
   const items = m ? m[1].split(",").map((s) => s.trim()) : [part];
   return items.filter((s) => s && !/[{},*?[\]]/.test(s));
@@ -218,13 +220,13 @@ function skillsIn(entries = [], { since = null, skillsDirs = [] } = {}) {
       const cmd = item.detail.command.replace(/\\/g, "/");
       for (const d of dirs) {
         const tail = d.split("/").slice(-2).join("/");
-        const forms = [escapeRe(d), `\\.?/?${escapeRe(tail)}`];
+        const forms = [escapeRe(d), `(?:\\./)?${escapeRe(tail)}`];
         if (home && d.startsWith(`${home}/`)) {
           const rel = escapeRe(d.slice(home.length + 1));
           forms.push(`~/${rel}`, `\\$HOME/${rel}`, `\\$\\{HOME\\}/${rel}`);
         }
-        const re = new RegExp(`(?:^|[\\s"'=])(?:${forms.join("|")})/([^/\\s"']+)/SKILL\\.md\\b`, "g");
-        for (const m of cmd.matchAll(re)) shellNames.push(...expandBraces(m[1]));
+        const re = new RegExp(`(^|[\\s"'=])(?:${forms.join("|")})/([^/\\s"']+)/SKILL\\.md\\b`, "g");
+        for (const m of cmd.matchAll(re)) shellNames.push(...expandBraces(m[2], m[1]));
       }
       if (shellNames.length) via = "skill-file";
     }
