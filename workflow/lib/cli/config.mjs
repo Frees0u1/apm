@@ -39,7 +39,12 @@ export async function config(cli) {
   const rel = (f) => (f ? path.relative(root, f) || f : "none");
   if (flag("--json")) return cli.print(JSON.stringify({ files, profile: repoConfig.v2.profile, revision: repoConfig.v2.revision, config: effective }, null, 2));
   for (const w of repoConfig.v2.warnings) cli.errPrint(`warning: ${w}`);
-  return cli.print(`# example:  ${rel(files.example)}\n# profile:  ${repoConfig.v2.profile.name} (${files.profile}), revision ${repoConfig.v2.revision}\n${YAML.stringify(effective)}`);
+  const { store } = v2ctx();
+  const selection = store.selection();
+  const header = [`# example:  ${rel(files.example)}`];
+  if (files.settings) header.push(`# settings: ${files.settings}`);
+  header.push(`# profile:  ${repoConfig.v2.profile.name} (${files.profile}), selected by ${v2.selectedByText(selection)}, revision ${repoConfig.v2.revision}`);
+  return cli.print(`${header.join("\n")}\n${YAML.stringify(effective)}`);
 }
 
 // The compiled policy of one role, or every role, for a provider (default: the dispatch provider).
