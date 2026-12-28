@@ -33,7 +33,7 @@ export default {
     "kit.decision.stalled.retryResume.effect": "恢复 #{issue} 的当前会话并重试",
     "kit.decision.stalled.retryResumeOn.effect": "在 {model} 上恢复 #{issue} 的当前会话并重试",
     "kit.decision.stalled.retryReviewer.label": "补跑评审",
-    "kit.decision.stalled.retryReviewer.effect": "在验证前重新运行 PR #{pr} 上缺失的 reviewer",
+    "kit.decision.stalled.retryReviewer.effect": "在验证前重新运行 PR #{pr} 上缺失的评审",
     "kit.decision.stalled.retryMerge.label": "重试合并",
     "kit.decision.stalled.retryMerge.effect": "如果 PR #{pr} 仍处于就绪状态，将在下次检查时重试合并",
     "kit.decision.stalled.retryOrphan.label": "恢复工作",
