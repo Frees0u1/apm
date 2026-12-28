@@ -71,7 +71,7 @@ export const GROUPS = [
   { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at), status: statusText(r.status, t) })}']] },
   {
     view: "Report", file: "FollowUps.tsx", component: "ScheduleRow",
-    controls: [["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}']],
+    controls: [["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit", '{t("followUp.editA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}']],
   },
   {
     view: "Schedule", file: "FollowUpForms.tsx", component: "ScheduleFields",
@@ -86,6 +86,20 @@ export const GROUPS = [
     controls: [
       ["Cancel", '{t("common.cancel")}'], ["Add", '{t("followUp.add.submitA11y")}'], ["Add and try now", '{t("followUp.add.tryNowA11y")}'],
       ["Title", '{t("followUp.form.title")}'], ["Issue or PR", '{t("followUp.form.subject")}'], ["Question", '{t("followUp.form.question")}'],
+    ],
+  },
+  {
+    view: "Edit follow-up", file: "FollowUpForms.tsx", component: "EditFollowUpSheet",
+    sheets: [["Edit follow-up sheet", '{t("followUp.edit.title")}']],
+    controls: [
+      ["Cancel", '{t("common.cancel")}'], ["Save", '{t("followUp.edit.saveA11y", { title: row.title })}'],
+    ],
+  },
+  {
+    view: "Edit follow-up", file: "FollowUpForms.tsx", component: "EditFieldsForm",
+    controls: [
+      ["Title", '{t("followUp.form.title")}'], ["Issue or PR", '{t("followUp.form.subject")}'], ["Question", '{t("followUp.form.question")}'],
+      ["Hints", '{t("followUp.form.hints")}'], ["End date", '{t("followUp.form.until")}'],
     ],
   },
   {

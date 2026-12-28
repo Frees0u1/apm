@@ -179,6 +179,8 @@ const out = {
   "apm.follow-up.add": { ok: true, id: "fu-6", message: "Added fu-6." },
   "apm.follow-up.schedule": { ok: true, message: "Updated schedule." },
   "apm.follow-up.seen": { ok: true, message: "ok" },
+  "apm.follow-up.edit": { ok: true, message: "Updated fu-1." },
+  "apm.follow-up.get": { title: "Do all queued PRs appear on the board?", question: "Does every PR in the merge queue show on the board within one tick?", subject: 12, hints: ["Compare apm-flow merge-queue with the board", "Check the queue after a restart"], until: "2027-02-28" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
   // The match count of the entry editor on a permission card (`--open "Edit entry"` shows it open).
