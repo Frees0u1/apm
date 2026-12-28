@@ -852,7 +852,8 @@ export function createApm(deps: ApmDeps) {
     },
     // The follow-up actions: each runs `apm-flow follow-up`. The board keeps no follow-up record of its own.
     // `add` and `schedule` pass `--json` and return concise messages so raw CLI text never leaves the server.
-    async followUpAdd(repo: string, input: { title: string; question: string; subject?: number; at?: string; days?: string }) {
+    // With `try`, one trial run is queued after the add; a refusal (a pause, no quota) keeps the record and says why in `trial`.
+    async followUpAdd(repo: string, input: { title: string; question: string; subject?: number; at?: string; days?: string; try?: boolean }) {
       const args = [
         "follow-up", "add",
         "--title", input.title.trim(),
@@ -860,12 +861,16 @@ export function createApm(deps: ApmDeps) {
         ...(input.subject !== undefined ? ["--subject", String(input.subject)] : []),
         ...(input.at !== undefined ? ["--at", input.at] : []),
         ...(input.days !== undefined ? ["--days", input.days] : []),
+        ...(input.try ? ["--try"] : []),
         "--json",
       ];
       const out = await writeRawIn(repo, await checkoutFor(repo), args);
-      const parsed = JSON.parse(out) as { id?: unknown };
+      const parsed = JSON.parse(out) as { id?: unknown; trial?: { queued?: unknown; why?: unknown } };
       if (typeof parsed?.id !== "string" || !/^fu-\d+$/.test(parsed.id)) throw new Error("apm-flow follow-up add returned no follow-up id.");
-      return { ok: true as const, id: parsed.id, message: `Added ${parsed.id}.` };
+      if (!input.try) return { ok: true as const, id: parsed.id, message: `Added ${parsed.id}.` };
+      const queued = parsed.trial?.queued === true;
+      const why = typeof parsed.trial?.why === "string" ? parsed.trial.why : undefined;
+      return { ok: true as const, id: parsed.id, message: queued ? `Added ${parsed.id} and queued a report run.` : `Added ${parsed.id}. Queued nothing: ${why ?? "no reason given"}`, trial: { queued, ...(why ? { why } : {}) } };
     },
     async followUpSchedule(repo: string, id: string, change: { at: string; days: string } | { on: boolean }) {
       const args = "on" in change
@@ -879,8 +884,9 @@ export function createApm(deps: ApmDeps) {
       return { ok: true as const, message };
     },
     // `report` queues one run. A refusal of the engine (a job or a live run for the item exists) is no error: `queued` is false.
-    async followUpReport(repo: string, id: string) {
-      const out = await writeRawIn(repo, await checkoutFor(repo), ["follow-up", "report", id, "--json"]);
+    // With `tryNow` (an item with no report yet) it runs `follow-up try`, which also applies the quota rules of a scheduled run.
+    async followUpReport(repo: string, id: string, tryNow?: boolean) {
+      const out = await writeRawIn(repo, await checkoutFor(repo), ["follow-up", tryNow ? "try" : "report", id, "--json"]);
       const parsed = JSON.parse(out) as { queued: boolean; why?: string };
       // The JSON is pretty-printed over several lines, so the message comes from the parsed answer, not the last line.
       const message = parsed.queued ? `Queued a report run for ${id}.` : (parsed.why ?? `Queued nothing for ${id}.`);

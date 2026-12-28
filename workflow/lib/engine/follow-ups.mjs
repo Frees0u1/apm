@@ -197,6 +197,17 @@ export async function queueFollowUpReport(state, id, { by, now = Date.now() } = 
   return { queued: true, job };
 }
 
+// A trial run: a person asks for one report now, before or without the schedule. It follows the rules of a scheduled run: it
+// queues nothing, and says why, while a pause or a quota gate stops every provider of the role (`noStartReason`), and
+// then the refusals of `queueFollowUpReport`. { queued: true, job } or { queued: false, why }. Throws NO_FOLLOW_UP for an
+// unknown id. `engine` is { state, config, store, dir }, built like the one of admission.
+export async function tryFollowUpReport(engine, id, { by, now = Date.now() } = {}) {
+  if (!getFollowUp(engine.state, id)) throw missing(id);
+  const why = await noStartReason(engine, now);
+  if (why) return { queued: false, why };
+  return queueFollowUpReport(engine.state, id, { by, now });
+}
+
 // ---- The schedule: the tick queues a report when a time is due ----
 
 // The first time strictly after `now` (ms) that matches `schedule` ({ time: "HH:MM", days }), in the local time zone of the
