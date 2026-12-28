@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { parse as parseYaml } from "yaml";
-import { BY, HOMES, cli, lib, ok, profile, repo, storeFor } from "./config-v2-cli-helper.mjs";
+import { BY, HOMES, cli, identitySettings, lib, loadConfig, ok, profile, repo, storeFor } from "./config-v2-cli-helper.mjs";
 import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
 import { loadKit } from "../workflow/lib/cli-kit.mjs";
 import { machineProfilesDir, settingsPath } from "../workflow/lib/config/paths.mjs";
@@ -211,25 +211,41 @@ test("quota set: the old layout still writes the active profile, backlog share i
   assert.equal(fs.existsSync(SETTINGS), false);
 });
 
-test("identity and appSlug go to settings.yml in the new layout and to the active profile in the old one", () => {
+test("identity and appSlug go below repos.<owner/repo> in the new layout and to the active profile in the old one", () => {
   fresh();
   const kitOf = (root) => loadKit({ option: () => undefined, fail: (m) => { throw new Error(m); }, env: process.env, cwd: root });
-  const root = repo("sw-ident");
-  const wrote = kitOf(root).setSettings(root, { identity: "app", appSlug: "my-bot" });
+  const x = repo("sw-ident-x");
+  const y = repo("sw-ident-y");
+  fs.writeFileSync(SETTINGS, "profiles:\n  default: top3\nrepos:\n  acme/sw-ident-x:\n    appSlug: old-bot\n");
+  machineProfile("top3", "dispatch:\n  capacity:\n    implementer: 2\n");
+  // Repository Y gets its own App; repository X is left alone.
+  const wrote = kitOf(y).setSettings(y, { identity: "app", appSlug: "y-bot" }, { perRepo: true });
   assert.equal(wrote.layout, "machine");
   assert.equal(wrote.file, SETTINGS);
-  assert.deepEqual(readSettings(ENV).raw, { identity: "app", appSlug: "my-bot" });
+  assert.equal(wrote.section, "repos.acme/sw-ident-y");
+  assert.equal(readSettings(ENV).raw.identity, undefined, "no machine-wide identity");
+  assert.deepEqual(identitySettings(y), { identity: "app" });
+  assert.equal(loadConfig(y).appSlug, "y-bot");
+  assert.deepEqual(identitySettings(x), { identity: "human" });
+  assert.equal(loadConfig(x).appSlug, "old-bot");
+  // An App that the repository section already names is replaced there, so the write has effect.
+  kitOf(x).setSettings(x, { identity: "app", appSlug: "new-bot" }, { perRepo: true });
+  assert.equal(loadConfig(x).appSlug, "new-bot");
+  assert.equal(loadConfig(y).appSlug, "y-bot");
+  assert.deepEqual(repoSettings(readSettings(ENV).raw, "acme/sw-ident-x"), { appSlug: "new-bot", identity: "app" });
   // The old layout: the loader does not read settings.yml for these keys, so the active profile keeps them.
   fresh();
   const old = repo("sw-ident-old");
   ok(profile(old, "new", ["mine"]));
   ok(profile(old, "use", ["mine"]));
-  const legacy = kitOf(old).setSettings(old, { identity: "app", appSlug: "my-bot" });
+  const legacy = kitOf(old).setSettings(old, { identity: "app", appSlug: "my-bot" }, { perRepo: true });
   assert.equal(legacy.layout, "legacy");
   assert.deepEqual(parseYaml(read(storeFor(old).profileFile("mine"))), { identity: "app", appSlug: "my-bot" });
   assert.equal(fs.existsSync(SETTINGS), false);
   // A refused write in the new layout stops the command with the reason, and writes nothing.
-  assert.throws(() => kitOf(root).setSettings(root, { identity: "robot" }), /identity/);
+  fs.writeFileSync(SETTINGS, "profiles:\n  default: top3\n");
+  assert.throws(() => kitOf(x).setSettings(x, { identity: "robot" }, { perRepo: true }), /identity/);
+  assert.equal(read(SETTINGS), "profiles:\n  default: top3\n");
 });
 
 test("settings set in the old layout writes the file and says this repository reads it only for report.language", () => {

@@ -63,14 +63,17 @@ export function loadKit({ option, fail, env, cwd }) {
   // Sets machine settings (identity, quota: the home `settings`). Where this repository reads the new layout they go to
   // settings.yml, under its lock. In the old layout (an `active` file) the loader does not read settings.yml for them, so
   // they stay in the active profile until apm-flow migrate. Returns the file written.
-  const setSettings = (root, values) => {
+  // perRepo: the values belong to this repository alone (identity, appSlug: an App is installed on one repository), so the
+  // new layout writes them below repos.<owner/repo>, which loads after the top level.
+  const setSettings = (root, values, { perRepo = false } = {}) => {
     const store = configStore(root);
     if (store.layout() === "legacy") {
       setPersonal(root, values);
       return { file: store.profileFile(activeProfile(root)), layout: "legacy" };
     }
     try {
-      return { file: store.editSettings(values, { by: actor({ env }) }).file, layout: "machine" };
+      const repo = perRepo ? store.slug : undefined;
+      return { file: store.editSettings(values, { repo, by: actor({ env }) }).file, layout: "machine", section: repo ? `repos.${repo}` : null };
     } catch (e) {
       return fail(e.message);
     }

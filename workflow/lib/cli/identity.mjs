@@ -115,7 +115,7 @@ async function guide(cli, { k, ident, repo }) {
       `      apm-flow identity keys --slug <the App's slug> --client-id <Client ID>`,
       `${done(facts?.installed)} 3. Install the App on ${slug} only (before or after step 2)${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
       `${done(perms && !perms.length)} 4. The installation has accepted those permissions${perms?.length ? ` (missing: ${ident.permissionLines(Object.fromEntries(perms.map((m) => [m.name, m.want]))).join(", ")}; when you change an App's permissions later, its owner accepts them on the installation's page)` : ""}.`,
-      `${done(config.identity === "app")} 5. identity: app and appSlug in ${k.configStore(repo.root).layout() === "legacy" ? "your active local profile" : "settings.yml"} (automatic: step 2 sets them).`,
+      `${done(config.identity === "app")} 5. identity: app and appSlug in ${k.configStore(repo.root).layout() === "legacy" ? "your active local profile" : `repos.${slug} in settings.yml`} (automatic: step 2 sets them).`,
       `${done(ghFirst)} 6. Agent sessions run the gh wrapper first: apm-flow identity session --shell (all providers) or --provider claude.`,
       `${done(gitViaGh)} 7. git pushes with gh's credentials: gh auth setup-git.`,
       "",
@@ -126,14 +126,17 @@ async function guide(cli, { k, ident, repo }) {
   );
 }
 
+// Where identity and appSlug went, for the output: the active profile (old layout), else the section of this repository.
+const wroteWhere = ({ file, layout, section }) => (layout === "legacy" ? "your active local profile" : `${section} in ${file}`);
+
 // Reuse already-saved keys for the same App (including private Apps, where GET /apps/<slug> returns 404).
 async function reuseSavedKeys(cli, { k, ident, repo }, appSlug) {
   const saved = ident.appDir(repo.slug);
   const facts = await ident.appFacts(repo.slug);
   if (facts.error === "keys") cli.fail(`${facts.detail}. Generate a new private key on github.com/settings/apps/${appSlug}, then run this again.`);
   if (facts.app && facts.app.slug !== appSlug) cli.fail(`the saved key belongs to App ${facts.app.slug}, not ${appSlug}; generate a key for ${appSlug}, then run this again`);
-  const { file, layout } = k.setSettings(repo.root, { identity: "app", appSlug });
-  return cli.print(`using the key already saved in ${saved}; ${layout === "legacy" ? "your active local profile" : file} now has identity: app, appSlug: ${appSlug}`);
+  const wrote = k.setSettings(repo.root, { identity: "app", appSlug }, { perRepo: true });
+  return cli.print(`using the key already saved in ${saved}; ${wroteWhere(wrote)} now has identity: app, appSlug: ${appSlug}`);
 }
 
 // The Client ID is public (GET /apps/<slug>), except for a private App.
@@ -178,8 +181,8 @@ async function keys(cli, { k, ident, repo }) {
   const dir = ident.appDir(slug);
   const { facts, rejected } = await ident.saveAppKeys(slug, { clientId, key, appSlug });
   if (rejected) cli.fail(`${rejected}; nothing was saved`);
-  const { file, layout } = k.setSettings(root, { identity: "app", appSlug });
-  cli.print(`saved the App's key in ${dir} (mode 600); ${layout === "legacy" ? "your active local profile" : file} now has identity: app, appSlug: ${appSlug}`);
+  const wrote = k.setSettings(root, { identity: "app", appSlug }, { perRepo: true });
+  cli.print(`saved the App's key in ${dir} (mode 600); ${wroteWhere(wrote)} now has identity: app, appSlug: ${appSlug}`);
   cli.print(`delete the downloaded key: rm ${JSON.stringify(pem)}`);
   if (facts.error) cli.print(`could not check the key with GitHub (${facts.detail}); run apm-flow doctor later`);
   else if (facts.installed === false) cli.print(`next: install the App on ${slug}: ${facts.installUrl}`);
