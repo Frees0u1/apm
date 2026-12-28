@@ -8,43 +8,62 @@ import { extractPlan, latestPlanItem, planOptions } from "./plan.mjs";
 // A cell that says the AC is not fully done. Matched in the table's cells only, never in the free text of the body.
 const PARTIAL = /\b(partial|partially|not done|not met|skipped)\b/i;
 const AC_HEADING = /^#{1,6}\s*\**\s*acceptance criteria\b/i;
-const DEVIATIONS_HEADING = /^#{1,6}\s*\**\s*deviations from the plan\b/i;
-// A bold line also names a section; these end the Deviations section when they are written in bold.
-const SECTION_NAME = /^\s*\*\*\s*(acceptance criteria|corrections|reviewer findings|self-review|verification|known limits|measurements|deviations from the plan)\b/i;
+// The Deviations label, as a heading or a bold line. The text after the label (and its colon) belongs to the section.
+const DEVIATIONS_LABEL = /^\s*(?:#{1,6}\s*)?\*{0,2}\s*deviations from the plan\s*\*{0,2}\s*:?\s*\*{0,2}\s*(.*)$/i;
+// A bold line that stands alone names a section, like a heading does.
+const BOLD_LINE = /^\s*\*\*[^*].*\*\*\s*:?\s*$/;
+const endsSection = (line) => isHeading(line) || BOLD_LINE.test(line);
+// In the Deviations section a bold line such as `**AC-2**` is content. Only a heading or a known section name ends it.
+const SECTION_NAME = /^\s*\*\*\s*(acceptance criteria|corrections|reviewer findings|self-review|verification|known limits|measurements|local checks)\b/i;
+const endsDeviations = (line) => isHeading(line) || SECTION_NAME.test(line);
 
 const asHeading = (line) => line.replace(/^\s*\*\*(.+?)\*\*\s*:?\s*$/, "## $1");
+
+// The lines with every fenced code block blanked, so an example in a fence is never read as the real section.
+function withoutFences(body) {
+  let fence = null;
+  return String(body || "").split(/\r?\n/).map((line) => {
+    const m = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fence) {
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length) fence = null;
+      return "";
+    }
+    if (m) {
+      fence = m[1];
+      return "";
+    }
+    return line;
+  });
+}
 
 // Whole-token match: `AC-1` does not match `AC-10` or `XAC-1`.
 const tokenRe = (id) => new RegExp(`(?<![A-Za-z0-9-])${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9-])`, "i");
 const AC_ID = /(?<![A-Za-z0-9-])AC-\d+(?![A-Za-z0-9-])/i;
 
-// The rows of the first Acceptance criteria table: [{ cells }], or null when the body has none.
+// The rows of the first Acceptance criteria table: [{ cells }], or null when the body has none. The table needs the
+// header `| AC | ... |` and the separator line right below it, and it must come before the next heading or bold line.
+// A table with the header and no data rows gives [].
 export function parseAcTable(body) {
-  const lines = String(body || "").split(/\r?\n/);
+  const lines = withoutFences(body);
   for (let i = 0; i < lines.length; i++) {
     if (!AC_HEADING.test(asHeading(lines[i]))) continue;
     let j = i + 1;
-    while (j < lines.length && !lines[j].trim().startsWith("|") && !isHeading(lines[j])) j++;
-    if (j >= lines.length || !lines[j].trim().startsWith("|")) continue;
-    let k = j + 1;
-    if (k < lines.length && isRule(lines[k])) k++;
+    while (j < lines.length && !lines[j].trim().startsWith("|") && !endsSection(lines[j])) j++;
+    if (j + 1 >= lines.length || !lines[j].trim().startsWith("|") || !/^ac\b/i.test(cells(lines[j])[0] || "") || !isRule(lines[j + 1])) continue;
     const rows = [];
-    for (; k < lines.length && lines[k].trim().startsWith("|"); k++) rows.push({ cells: cells(lines[k]) });
-    if (rows.length) return rows;
+    for (let k = j + 2; k < lines.length && lines[k].trim().startsWith("|"); k++) rows.push({ cells: cells(lines[k]) });
+    return rows;
   }
   return null;
 }
 
-// The text of the Deviations from the plan section, or "" when it is missing.
+// The text of the Deviations from the plan section (also the text after its label on the same line), or "" when it is missing.
 export function parseDeviations(body) {
-  const lines = String(body || "").split(/\r?\n/);
-  const start = lines.findIndex((l) => DEVIATIONS_HEADING.test(asHeading(l)));
+  const lines = withoutFences(body);
+  const start = lines.findIndex((l) => DEVIATIONS_LABEL.test(l));
   if (start < 0) return "";
-  const out = [];
-  for (let i = start + 1; i < lines.length; i++) {
-    if (isHeading(lines[i]) || SECTION_NAME.test(lines[i])) break;
-    out.push(lines[i]);
-  }
+  const out = [lines[start].match(DEVIATIONS_LABEL)[1]];
+  for (let i = start + 1; i < lines.length && !endsDeviations(lines[i]); i++) out.push(lines[i]);
   return out.join("\n");
 }
 

@@ -116,3 +116,41 @@ test("apm-flow artifacts --body-file: a partial row fails (exit 1), an old body 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("review-fix 1: bullets under the AC heading, then a bold section with a results table, give no AC rows", () => {
+  const body = "## Acceptance criteria\n\n- AC-1 done\n- AC-2 done\n\n**Verification**\n\n| Suite | Result |\n|---|---|\n| unit | 3 skipped |\n";
+  assert.equal(parseAcTable(body), null);
+  const r = coverageProblems({ body, planAcIds: null });
+  assert.deepEqual(r.problems, []);
+  assert.match(r.warnings[0], /no Acceptance criteria table/);
+});
+
+test("review-fix 1: a table whose header is not `AC` is not read", () => {
+  assert.equal(parseAcTable("## Acceptance criteria\n\n| Suite | Result |\n|---|---|\n| unit | skipped |\n"), null);
+});
+
+test("review-fix 2: a fenced example is skipped, for the table and for the Deviations section", () => {
+  const example = "```md\n## Acceptance criteria\n\n| AC | Done in | Evidence |\n|---|---|---|\n| AC-9 | x | partial |\n\n## Deviations from the plan\n\nnone\n```\n";
+  const body = `${example}\n${table("| AC-1 | a | ok |", "| AC-2 | b | partial |")}\n## Deviations from the plan\n\n- AC-2: half done.\n`;
+  assert.deepEqual(coverageProblems({ body, planAcIds: IDS }).problems, []);
+  assert.equal(parseAcTable(example), null);
+  assert.equal(parseDeviations(example), "");
+});
+
+test("review-fix 3: an entry on the same line as the bold label counts", () => {
+  const body = `${table("| AC-1 | a | ok |", "| AC-2 | b | partial |")}\n**Deviations from the plan**: AC-2 is partial because the API lacks the field.\n\n**Corrections**\n\nnone\n`;
+  assert.deepEqual(coverageProblems({ body, planAcIds: IDS }).problems, []);
+  assert.equal(coverageProblems({ body: body.replace("AC-2 is partial", "it is partial"), planAcIds: IDS }).problems.length, 1);
+});
+
+test("review-fix 3: a bold `**AC-2**` line inside Deviations is content", () => {
+  const body = `${table("| AC-1 | a | partial |")}\n**Deviations from the plan**\n\n**AC-1**\nonly half done\n`;
+  assert.deepEqual(coverageProblems({ body, planAcIds: ["AC-1"] }).problems, []);
+});
+
+test("review-fix 4: a recognized table with no data rows gives a missing-row problem per plan AC", () => {
+  const body = "## Acceptance criteria\n\n| AC | Done in | Evidence |\n|---|---|---|\n\nCloses #1\n";
+  assert.deepEqual(parseAcTable(body), []);
+  assert.equal(coverageProblems({ body, planAcIds: IDS }).problems.length, 2);
+  assert.deepEqual(coverageProblems({ body, planAcIds: null }).problems, []);
+});
