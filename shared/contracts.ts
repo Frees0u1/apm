@@ -15,11 +15,11 @@ import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, 
 export * from "./request.ts";
 export * from "./stats.ts";
 export * from "./panel.ts";
+export * from "./settings-save-rpc.ts";
 export * from "./permission-panel.ts";
 export * from "./follow-up-reports-rpc.ts";
 export * from "./engine-chips.ts";
-export * from "./cards.ts";
-export * from "./waiting.ts";
+export * from "./cards.ts"; export * from "./waiting.ts";
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
 

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-142 views, 403 sites.
+143 views, 404 sites.
 
 ## Board
 
@@ -1101,10 +1101,20 @@ Component `RowMenu` in `client/ApmSettings.tsx`.
 |---|---|
 | Setting value sheet | view |
 | Setting menu › Menu | control |
-| Setting menu › Change in profile | control |
 | Setting menu › Override for a while | control |
 | Setting menu › Remove override or reset | control |
 | Setting menu › Explain | control |
+
+## Setting change item
+
+Component `ChangeRow` in `client/ApmSettings.tsx`.
+
+The first item of the Setting menu. It names the file that the change saves to: the profile, or settings.yml for a key of the new layout that has its home there.
+
+| Name | Kind |
+|---|---|
+| Setting change item › Change in settings.yml | control |
+| Setting change item › Change in profile | control |
 
 ## Explain sheet
 

@@ -617,9 +617,9 @@ The maintainer answers each conflict in one of these ways:
 | `server/apm-paths.mjs` | `configHome`, `preferencesPath` | Adds the path of `settings.yml`. `preferencesPath` goes away after the window. |
 | `server/preferences.mjs` (`apm.preferences.get`, `apm.preferences.set`) | Reads and writes `preferences.json` | Reads and writes `report.language` in `settings.yml`. In the window, it reads in the order of the `host` layer: `preferences.json` alone while it exists (no language when it holds no valid tag), else `settings.yml`. A write also updates an existing `preferences.json`. In effect (#2243). |
 | `server/workflow.ts` | `WORKFLOW_FILES` | The new path first. |
-| `server/apm.ts` | `profile use <name> [--drain]`, `profile edit`, `override add`, `permissions entry` | `profile use <name> --repo <owner/repo> [--drain]`. A key with the home `settings` saves with `settings edit --changes`. |
+| `server/apm.ts` | `profile use <name> [--drain]`, `profile edit`, `override add`, `permissions entry` | `profile use <name> --repo <owner/repo> [--drain]`. A key with the home `settings` saves with `settings edit --changes`. In effect (#2244). |
 | `client/SettingsView.tsx` | The Language row | The same row. The source of the value is `settings.yml`. |
-| `client/ApmSettings.tsx` | The profile switch (`profileUse`) and the rows by layer | Section P9. |
+| `client/ApmSettings.tsx` | The profile switch (`profileUse`) and the rows by layer | Section P9. In effect (#2244). |
 | `client/i18n/settings-messages.ts`, `client/i18n/zh-CN/settings.ts` | Texts with `.github/apm.example.yml` and `.github/apm/profiles/{name}.yml` | The new paths. The text that proposes a repository template goes away. |
 | `scripts/screenshots/fixtures.ts`, `scripts/trace/scenarios.mjs` | Fixture paths | The new paths. |
 | `skills/apm-setup/SKILL.md` | `init`, shared settings in the old file, `migrate` | The new files and the step `layout`. |
@@ -640,6 +640,16 @@ The maintainer answers each conflict in one of these ways:
 - **APM configuration page.** Each row shows the home of its key and saves there. A profile key saves with `profile edit --changes`. A settings key saves with `settings edit --changes`. A repository key stays read-only, with the label that the page uses now and the new path: `Repository fact · .github/apm/config.yml`. The page keeps its current look and adds no helper text.
 - **The `host` layer and `preferences.json` go away.** The badge "board settings" becomes `settings.yml` (done in #2243: the badge names the file of the layer).
 - **No new view.** This draft changes no view. The item of the board gives Before and After screenshots.
+
+**State (#2244): the board does this.** The board reads the field `selection` (`{name, layout, selectedBy}`) of `config --sources --json`. A view with no `selection` (an older apm-flow) is the old layout.
+
+- **New layout.** The home of a key decides its row. A key with the home `repo` is read-only, in the group "From the repository". Its label names the file that the repository layer read. That file is `.github/apm/config.yml`, or the old path while the repository has it.
+- **Saves by home.** A profile key saves with `apm.profile.save` (`profile edit --changes`). A settings key saves with the new RPC `apm.settings.save` (`settings edit --changes`). If the winning layer of the key is `settings:<owner/repo>`, the save adds `--repo <owner/repo>`. Any other settings key saves at the top level.
+- **Old layout.** Every editable key saves to the active profile. The rows keep the rule of the scope, so `submit.language` stays editable.
+- **One draft, more than one write.** The confirm dialog shows the target of each key: the profile or `settings.yml`. The writes run one after the other. A failed write does not stop the next one. The keys of a write that succeeded leave the draft. The keys of a failed write stay in the draft with the error of their target.
+- **Reset to base.** It removes the key from the file of the winning layer.
+- **Switch and list.** `apm.profile.use` always sends `--repo <owner/repo>`, so a switch changes only the repository of the page. An apm-flow that refuses `--repo` (exit 2, "unknown flag") is older than the new layout. The board then runs the same switch once more without the flag. The picker marks the `default` profile and lists the repositories that use each profile (`profile ls --json`, fields `default` and `repos`).
+- **Compatibility.** The new fields of the config view are optional.
 
 ### P10. Permissions and #2114
 

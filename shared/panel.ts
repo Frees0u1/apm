@@ -11,8 +11,8 @@ import { permissionEntrySchema, ruleListSchema } from "./permission-panel.ts";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 export {
-  CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, isStepperKey, overrideUntil, parseValue, showValue, stepMin, stepText, stepValue, valueAt,
-  type ConfigGroup, type ConfigRow, type OverrideFor,
+  CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, homeOfKey, isStepperKey, overrideUntil, parseValue, REPO_FILE, repoFileOf, resetLayerOf, saveTargetOf, showValue, splitSave, stepMin, stepText, stepValue, valueAt,
+  type ConfigGroup, type ConfigRow, type KeyHome, type OverrideFor, type SaveSplit, type SaveTarget,
 } from "./panel-settings.ts";
 import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
 export {
@@ -623,7 +623,8 @@ export const sourceSchema = z.object({
 export type Source = z.infer<typeof sourceSchema>;
 export const grantSchema = z.object({ id: z.string(), role: z.string(), pattern: z.string(), by: z.string(), at: z.string(), reason: z.string().optional(), provider: z.string().optional() });
 export type Grant = z.infer<typeof grantSchema>;
-export const profileEntrySchema = z.object({ name: z.string(), kind: z.enum(["local", "template"]), active: z.boolean(), file: z.string() });
+// `default` and `repos` come from `profile ls --json` in the new layout: the profile settings.yml picks by default, and the repositories that use it.
+export const profileEntrySchema = z.object({ name: z.string(), kind: z.enum(["local", "template"]), active: z.boolean(), file: z.string(), default: z.boolean().optional(), repos: z.array(z.string()).optional() });
 export type ProfileEntry = z.infer<typeof profileEntrySchema>;
 // One entry of the notification log (`apm-flow notify log --json`), newest first. `at` is epoch milliseconds; `repo` and `ref` are null on an older entry.
 export const notifyLogEntrySchema = z.object({
@@ -633,8 +634,11 @@ export const notifyLogEntrySchema = z.object({
 });
 export type NotifyLogEntry = z.infer<typeof notifyLogEntrySchema>;
 export const notifyLogSchema = z.array(notifyLogEntrySchema);
+// The profile this repository runs (`config --sources --json`): the layout says where a key is saved. An older apm-flow sends none.
+export const selectionSchema = z.object({ name: z.string().nullable(), layout: z.enum(["legacy", "machine"]), selectedBy: z.string().nullable() });
+export type Selection = z.infer<typeof selectionSchema>;
 export const configViewSchema = z.object({
-  repo: z.string(), profile: z.string().nullable(), revision: z.string(), config: z.record(z.string(), z.unknown()),
+  repo: z.string(), profile: z.string().nullable(), selection: selectionSchema.optional(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
   profiles: z.array(profileEntrySchema), grants: z.array(grantSchema), file: z.string().nullable(),
 });
