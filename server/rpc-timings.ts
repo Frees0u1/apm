@@ -4,12 +4,12 @@
 // client and the server share. A part with no match, or with more than one possible call, has no server time (`null`).
 // The clock is injected, so tests run with a fake one.
 
-export const RING_SIZE = 500;
+const RING_SIZE = 500;
 // The longest time between the end of a part and the arrival of its record that still gives a match, in ms.
-export const MAX_LAG_MS = 10_000;
+const MAX_LAG_MS = 10_000;
 
-export type RpcCall = { name: string; startedAt: number; endedAt: number };
-export type RpcPart = { name: string; ms: number | null; status: string };
+type RpcCall = { name: string; startedAt: number; endedAt: number };
+type RpcPart = { name: string; ms: number | null; status: string };
 
 export function createRpcTimings(deps: { now(): number; size?: number } = { now: () => Date.now() }) {
   const size = deps.size ?? RING_SIZE;
