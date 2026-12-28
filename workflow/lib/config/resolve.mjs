@@ -187,7 +187,7 @@ export function resolveConfig(store, opts = {}) {
   const { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = opts;
   // An unsaved profile under validation (store.pending) is in no file, so it is never cached.
   // The same holds for settings.yml content that a writer checks before it writes (store.pendingSettings).
-  if (store.pending || store.pendingSettings) return resolveFresh(store, opts);
+  if (store.pending || store.pendingSettings || store.pendingLayout) return resolveFresh(store, opts);
   const selection = store.selection();
   const active = profile === undefined ? selection.name : profile;
   const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy, opts.local]);
@@ -260,7 +260,8 @@ function addLegacyLayers({ store, add, warnings }) {
 
 // The new layout (P5): the settings, then the section of this repository.
 function addSettingsLayers({ store, add, warnings, errors }) {
-  const st = store.pendingSettings ? checkSettings(store.pendingSettings, settingsPath(store.env)) : readSettings(store.env);
+  const planned = store.pendingSettings ?? store.pendingLayout?.settings;
+  const st = planned ? checkSettings(planned, settingsPath(store.env)) : readSettings(store.env);
   errors.push(...st.errors);
   warnings.push(...st.warnings);
   if (!st.raw) return;
@@ -292,9 +293,10 @@ function addProfileLayer({ store, add, warnings, errors }, ref, from, selected =
 // a record file, so the home check does not apply. Only a repository in the machine layout has this layer; the old layout
 // keeps its rules in the active profile.
 function addLocalRulesLayer({ store, add, errors }) {
-  if (!fs.existsSync(store.permissionsFile)) return;
+  const plannedRules = store.pendingLayout?.rules;
+  if (!plannedRules && !fs.existsSync(store.permissionsFile)) return;
   try {
-    const rules = parseYamlFile(store.permissionsFile, "permissions.yml").rules;
+    const rules = plannedRules ?? parseYamlFile(store.permissionsFile, "permissions.yml").rules;
     if (rules === undefined || rules === null) return;
     if (!isObj(rules)) {
       errors.push("permissions.yml: rules must be a mapping of role to a list of rules");

@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENTRY, RULE_DECISIONS, RUNTIME_KINDS, STALE_KEYS, splitKey, validateHomeFile, validateRuntimeEntry, validateValue } from "../../../shared/config-schema.mjs";
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
@@ -146,7 +147,8 @@ export class ConfigStore {
   readRef(ref, { machine = this.layout() === "machine" } = {}) {
     const repo = ref.startsWith("repo:");
     const name = repo ? ref.slice(5) : ref;
-    if (!repo && this.pending?.name === name) return { kind: "profile", name, file: machine ? this.machineProfileFile(name) : this.profileFile(name), raw: this.pending.raw };
+    const planned = this.#unsavedProfile(repo, machine, name);
+    if (planned) return planned;
     if (!repo && machine) {
       const file = PROFILE_NAME.test(name) ? this.machineProfileFile(name) : null;
       if (!file || !fs.existsSync(file)) throw new Error(`profile "${name}" has no file at ${file ?? machineProfilesDir(this.env)}. Use apm-flow profile use <name> --repo ${this.slug} or set profiles.repos.${this.slug} or profiles.default in settings.yml`);
@@ -155,6 +157,14 @@ export class ConfigStore {
     const file = repo ? this.templateFile(name) : this.hasProfile(name) ? this.profileFile(name) : null;
     if (!file) throw new Error(repo ? `no template "${name}" in ${TEMPLATES_DIR}` : `no local profile "${name}" (apm-flow profile ls)`);
     return { kind: repo ? "template" : "profile", name, file, raw: parseYamlFile(file, repo ? `${TEMPLATES_DIR}/${path.basename(file)}` : `profile ${name}`) };
+  }
+  // A profile that is not in a file yet, as readRef returns it, or null: the one under validation (pending) or a machine
+  // profile that `apm-flow migrate` plans (pendingLayout).
+  #unsavedProfile(repo, machine, name) {
+    if (repo) return null;
+    if (this.pending?.name === name) return { kind: "profile", name, file: machine ? this.machineProfileFile(name) : this.profileFile(name), raw: this.pending.raw };
+    const raw = machine ? this.pendingLayout?.profiles?.[name] : undefined;
+    return raw ? { kind: "profile", name, file: this.machineProfileFile(name), raw } : null;
   }
   active() {
     try {
@@ -167,7 +177,11 @@ export class ConfigStore {
 
   // --- layout (P7): a repository with an `active` file is not migrated and loads the old layers; one without it loads the
   // layers of section P5, with settings.yml and the machine profiles. A writer never moves a repository to the other layout.
+  // pendingLayout ({ settings?, profiles?, rules? }) is set by `apm-flow migrate` while it checks the new files of a repository
+  // that is still in the old layout, before and after they are written: the repository then loads as the new layout,
+  // from the planned values that the object holds and from the files for the rest.
   layout() {
+    if (this.pendingLayout) return "machine";
     return fs.existsSync(this.activeFile) ? "legacy" : "machine";
   }
   // The profile this repository runs: { name, layout, selectedBy }. name is null with no selection. selectedBy is "active"
@@ -175,7 +189,7 @@ export class ConfigStore {
   selection() {
     const layout = this.layout();
     if (layout === "legacy") return { name: this.active(), layout, selectedBy: "active" };
-    const picked = selectProfile(parseSettings(this.env).raw, this.slug);
+    const picked = selectProfile(this.pendingLayout?.settings ?? parseSettings(this.env).raw, this.slug);
     return { name: picked?.name ?? null, layout, selectedBy: picked?.selectedBy ?? null };
   }
   // A machine profile (`<config home>/profiles/<name>.yml`).
@@ -694,6 +708,21 @@ export class ConfigStore {
       this.#writeEntryDoc(target, doc);
       this.event("permission.entry.remove", { id: cur.id, entry: cur, by });
       return cur;
+    });
+  }
+
+  // Sets the `rules` map of permissions.yml (P10) under the store lock, in one validated, atomic write that keeps the
+  // other keys and the comments (apm-flow migrate). The file is not written when it holds this map already.
+  // Returns true when it wrote.
+  writeLocalRules(rules, { by } = {}) {
+    return withLock(this.dir, () => {
+      const target = this.#entryTarget("entries");
+      const doc = this.#entryDoc(target);
+      if (isDeepStrictEqual(doc.get("rules")?.toJSON?.() ?? doc.get("rules"), rules)) return false;
+      doc.set("rules", doc.createNode(rules));
+      this.#writeEntryDoc(target, doc);
+      this.event("permission.rules.migrate", { roles: Object.keys(rules), by });
+      return true;
     });
   }
 

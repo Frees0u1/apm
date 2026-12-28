@@ -12,6 +12,8 @@ import { repoSlug } from "../state.mjs";
 import { applyReady, formatReady, planReady } from "./migrate-ready.mjs";
 import { applyCapacity, capacityIsEmpty, formatCapacity, planCapacity } from "./migrate-capacity.mjs";
 import { applyLanguage, formatLanguage, languageIsEmpty, planLanguage } from "./migrate-language.mjs";
+import { formatLayout, planLayout } from "./migrate-layout.mjs";
+import { applyLayout, formatApplied, formatRefused, hasLayoutWork, layoutWork } from "./migrate-layout-apply.mjs";
 import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
 import { badge, checkAll, explainHome, getIn, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
@@ -747,6 +749,7 @@ export function grantRevoke(store, id, { by } = {}) {
 }
 
 // --- migrate
+const NO_LAYOUT_WORK = "layout: nothing to do";
 // The permission step: grants of permissions.yml to allow entries. Both modes warn about the older versions.
 export const GRANT_MIGRATION_WARNING = "warning: apm-flow before 0.7.4 reads only `grants` and ignores `entries`, so it loses the moved allows. Update every machine that reads this permissions.yml first.";
 function planPermissions(store) {
@@ -765,16 +768,36 @@ function formatPermissions(p, { applied = false } = {}) {
   const head = `${p.repo}: permission grants: ${p.items.length} ${applied ? "migrated" : "to migrate"} (${moves} to allow entries, ${merges} already entries)`;
   return [p.items.length || p.skipped.length ? head : null, ...lines, ...p.skipped.map((s) => `  ${s.id}  skipped: ${s.reason}`), ...p.errors.map((e) => `  ${p.repo}: ${e}`), p.items.length ? GRANT_MIGRATION_WARNING : null].filter(Boolean).join("\n");
 }
+// The answers of the step `layout` from the flags: --pick <key>=<source|kit>, --per-repo <key>, --rename <owner/repo>:<name>=<new>,
+// --default <name>. Only the syntax is checked here; planLayout checks each answer against the plan.
+export function parseLayoutAnswers({ pick = [], perRepo = [], rename = [], default: def } = {}) {
+  const answers = { pick: {}, perRepo: [...perRepo], rename: [] };
+  for (const p of pick) {
+    const at = String(p).indexOf("=");
+    if (at < 1 || at === String(p).length - 1) throw usage(`--pick ${p}: use --pick <key>=<source|kit>`);
+    answers.pick[p.slice(0, at)] = p.slice(at + 1);
+  }
+  for (const r of rename) {
+    const m = /^([^/\s:]+\/[^/\s:]+):([^=\s]+)=(\S+)$/.exec(String(r));
+    if (!m) throw usage(`--rename ${r}: use --rename <owner/repo>:<name>=<new name>`);
+    answers.rename.push({ repo: m[1], name: m[2], to: m[3] });
+  }
+  if (def !== undefined && !def) throw usage("--default: a profile name is needed");
+  if (def !== undefined) answers.default = def;
+  return answers;
+}
 const githubFor = (dir) => (repoSlug(dir).startsWith("local/") ? null : makeGh(dir));
 const storeOf = (r) => new ConfigStore({ root: r.path, slug: r.slug });
 // Two independent parts. The v1 import (profile, runtime, runs) runs unless a profile is active and no v1 file exists:
 // it would otherwise replace the maintainer's active profile with an empty one. The state rename (see migrate-ready.mjs)
 // runs for this repository, or for every registered one with all. It never loads the config, which is an error until
 // the rename is done. `ghFor(root)` and `repos` come from the caller (the CLI or a test).
-export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir, all = false, explicit = false, ghFor = githubFor, repos = null, storeFor = storeOf } = {}) {
+export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir, all = false, explicit = false, ghFor = githubFor, repos = null, storeFor = storeOf, answers = {}, stage } = {}) {
   // The v1 import runs when no profile is active, or when asked for with --name or --force: with a profile active it
   // would change the active run policy.
-  const wantV1 = !store.active() || explicit;
+  // A repository of the new layout that selects a profile (settings.yml) has no active file, and it has been converted: no v1 import.
+  const wantV1 = (!store.active() && !store.selection().name) || explicit;
+  const layoutGh = () => ghFor(primary || store.root);
   const targets = all ? (repos ?? readRegistry().repos.filter((r) => githubFor(r.path))).map((r) => ({ store: storeFor(r), root: r.path })) : [{ store, root: primary || store.root }]; // the primary checkout: a linked worktree's git dir is writable by its agent
   const ready = targets.map((t) => {
     const ctx = { store: t.store, stateDir: t.store.stateDir, gh: ghFor(t.root) };
@@ -797,8 +820,17 @@ export function migrate(store, { apply = false, force = false, name = "default",
       v1.blockers = [];
       v1.notes.push("the v1 import checks the config after the other migration steps");
     }
-    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l)), ...permissions.map((p) => formatPermissions(p))].filter(Boolean).join("\n");
-    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language, permissions, ...(permissions.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}) } } : { out };
+    // The layout step: a plan from the files as they are now. It writes nothing.
+    let layout = null;
+    let layoutText = "";
+    try {
+      layout = planLayout(store, { answers, gh: layoutGh() });
+      layoutText = hasLayoutWork(layoutWork(store, layout)) ? formatLayout(layout) : NO_LAYOUT_WORK;
+    } catch (e) {
+      layoutText = `layout: ${firstLine(e)}`;
+    }
+    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l)), ...permissions.map((p) => formatPermissions(p)), layoutText].filter(Boolean).join("\n");
+    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language, permissions, layout, ...(permissions.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}) } } : { out };
   }
   // The state rename first: the v1 import checks the config, which is invalid until the rename ran, and one failure
   // never stops the other.
@@ -868,10 +900,19 @@ export function migrate(store, { apply = false, force = false, name = "default",
       failed.push(`v1 import: ${e.message}`);
     }
   }
+  // The layout step last, so it sees the result of every step above. An open conflict or an error refuses it, with no write.
+  let layoutDone = null;
+  try {
+    layoutDone = applyLayout(store, { answers, gh: layoutGh(), by, stage });
+    if (layoutDone.status === "refused") failed.push(formatRefused(layoutDone.plan));
+    else lines.push(layoutDone.status === "nothing" ? NO_LAYOUT_WORK : formatApplied(layoutDone));
+  } catch (e) {
+    failed.push(`layout: ${e.message}`);
+  }
   if (failed.length && !all) throw new Error(failed.join("\n"));
   for (const x of failed) lines.push(`failed: ${x}`);
   if (!failed.length) lines.push("Next: apm-flow doctor, restart the agent sessions (they hold the old skills), then apm-flow resume (in each repository you paused).");
   else lines.push(`${failed.length} repository step(s) failed: fix the cause and run again; do not resume dispatch yet.`);
   const exit = failed.length ? 1 : 0;
-  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, language: languageDone, permissions: permissionsDone, ...(permissionsDone.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}), failed }, exit } : { out: lines.join("\n"), exit };
+  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, language: languageDone, permissions: permissionsDone, layout: layoutDone && layoutDone.status !== "refused" ? { status: layoutDone.status, ...(layoutDone.status === "applied" ? { backup: layoutDone.backup, written: layoutDone.written, switched: layoutDone.switched, moved: layoutDone.moved, preferences: layoutDone.preferences, renamed: layoutDone.renamed } : {}) } : null, ...(permissionsDone.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}), failed }, exit } : { out: lines.join("\n"), exit };
 }
