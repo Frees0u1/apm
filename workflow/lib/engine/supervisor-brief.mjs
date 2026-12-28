@@ -17,6 +17,10 @@ export const BRIEF_RETRY_MAX = 5;
 export const BRIEF_RETRY_BASE_MS = 60_000;
 
 export const briefQueueOf = (lock) => (Array.isArray(lock?.briefQueue) ? lock.briefQueue : []);
+export function permissionBrief(agentId, request, text, now) {
+  return { agentId, permission: true, id: messageId(agentId, `permission:${request}`), text, createdAt: now, ids: [], events: [], attempts: 0, deliveries: [] };
+}
+
 const briefIntentOf = (lock) => lock?.briefIntent ?? null;
 export const clearBriefs = (cur) => ({ ...(cur || {}), briefIntent: null, briefQueue: [] });
 
@@ -64,7 +68,7 @@ export function handleQuietPeriod(ctx) {
       const q = briefQueueOf(cur);
       if (!q.some((e) => e.id === quotaTurn)) return cur;
       const next = q.map((e) => (e.id === quotaTurn ? { ...e, events: [] } : e))
-        .filter((e) => (e.ids?.length ?? 0) || (e.events?.length ?? 0) || e.watch);
+        .filter((e) => e.permission || e.ids?.length || e.events?.length || e.watch);
       return { ...cur, briefIntent: null, briefQueue: next };
     })) return { result: { waiting: null } };
     ctx.lock = readSession(engine.dir);
@@ -198,7 +202,7 @@ async function sendEntry(ctx, entry, retry) {
       const nextQuota = { ...rejected, turn: entry.id, agentId, observedAt: new Date(now).toISOString() };
       ctx.quota = nextQuota;
       ackQuietPeriod(engine, entry.events ?? [], now);
-      removeQueued(ctx, entry.id);
+      if (!entry.permission) removeQueued(ctx, entry.id);
       stored((cur) => ({ ...cur, quota: nextQuota }));
       return { result: waitingResult(ctx) };
     }

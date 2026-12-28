@@ -24,7 +24,10 @@ import { brokerContext, buildAskRecord, holdIntake, holdsFiling, intakeLine, loc
 import { answerFiling, readFiling } from "./filings.mjs";
 import { repoSlug } from "../state.mjs";
 import { VERSION } from "../skills.mjs";
-import { answerTarget, checkAnswer } from "./answer-target.mjs";
+import { answerTarget, answersFor, checkAnswer } from "./answer-target.mjs";
+import { literalCommand } from "../broker.mjs";
+import { pendingHint } from "../explain.mjs";
+import { permissionBrief } from "./supervisor-brief.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
@@ -42,7 +45,7 @@ import { isEngineQuotaDispatchPause, profileProviders, readUsage } from "./quota
 import { activeDispatchPause } from "./work-stops.mjs";
 import { assistantQuotaRejection, quotaRejection, recordQuotaRejection, recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, listRuns } from "./runs.mjs";
-import { permissionKey } from "./signals.mjs";
+import { enqueue, permissionKey } from "./signals.mjs";
 import { brokerTarget } from "./broker-target.mjs";
 import {
   BRIEF_RETRY_BASE_MS,
@@ -361,6 +364,72 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
 // the broker leaves pending queues a `permission` signal. A maintainer's own claiming session is never brokered: it is
 // their chat. The decisions are kept in supervisor-session.json (`permissions`: { agentId, seen }) so a request is decided once.
 // Returns how many requests are still pending.
+const GRANT_MS = 24 * 60 * 60 * 1000;
+
+function updateCards(engine, change) {
+  editSession(engine.dir, change, engine.now(), 20);
+}
+
+// Reserve a literal line before the asynchronous send. Only the sender can release it.
+function claimCommand(engine, agentId, q, command, d) {
+  if (!command) return null;
+  let id;
+  updateCards(engine, (cur) => {
+    if (!isAuthorizedAgent(engine.dir, agentId)) return;
+    const cards = cur?.asyncCards ?? {};
+    const matchesLine = (c) => c.agentId === agentId && c.command === command;
+    const keys = Object.keys(cards);
+    id = keys.find((key) => matchesLine(cards[key]) && (cards[key].claim === q.id || cards[key].used === q.id));
+    if (id || Object.hasOwn(cards, q.id)) return;
+    id = keys.find((key) => matchesLine(cards[key]) && cards[key].expires > engine.now() && !cards[key].claim);
+    if (!id) return;
+    return { ...cur, asyncCards: { ...cards, [id]: { ...cards[id], claim: q.id } } };
+  });
+  if (!id) return null;
+  return {
+    ...d, decision: "approve", rule: "supervisor-once", response: { behavior: "allow", ...actionFor(q, "allow") },
+    finishClaim(sent) {
+      try {
+        updateCards(engine, (cur) => {
+          const card = cur.asyncCards?.[id];
+          if (card?.claim !== q.id) return;
+          const next = { ...card, claim: null };
+          if (sent || cur.permissions?.seen?.[q.id] === "approve") {
+            next.expires = null;
+            next.used = q.id;
+          }
+          return { ...cur, asyncCards: { ...cur.asyncCards, [id]: next } };
+        });
+      } catch (error) {
+        if (error.code !== "BUSY") throw error;
+        // The durable claim still reserves this ID. A later pass can replay it.
+        ignore("supervisor grant settlement is busy", error);
+      }
+    },
+  };
+}
+
+function holdRequest(engine, { agentId, provider, now }, q, d) {
+  const command = literalCommand(q, provider);
+  const held = d.held ?? "supervisor-async";
+  const ask = { ...buildAskRecord(q, { ...d, held }, provider, now), async: true, pattern: null };
+  if (command) ask.subject = command;
+  let card;
+  updateCards(engine, (cur) => {
+    card = cur?.asyncCards?.[q.id];
+    if (card) return;
+    const hint = command ? pendingHint(d, command, q, provider, "supervisor") : "";
+    const message = `Request ${q.id} is on hold. The maintainer will answer later. Continue your other work. ${hint}`.trim();
+    card = { agentId, ask, command, response: { behavior: "deny", ...actionFor(q, "deny"), message } };
+    return { ...cur, asyncCards: { ...cur?.asyncCards, [q.id]: card } };
+  });
+  if (!card.answer) enqueue(engineState(engine), {
+    key: permissionKey("supervisor", q.id), kind: "permission", ref: null,
+    text: permissionSignalText("the supervisor", q, card.ask),
+  }, now);
+  return { ...d, held: card.ask.held, async: true, decision: "deny", response: card.response };
+}
+
 export async function brokerSupervisor(engine, found, backend) {
   const supMode = supervisorModeOf(engine.config, engine.dir);
   if (supMode === "idle") return 0;
@@ -386,8 +455,8 @@ export async function brokerSupervisor(engine, found, backend) {
     return holdsFiling(d) ? holdIntake(engine, target, q, d, now) : d;
   };
   const appendEvent = (q, d, again) => {
-    const subject = d.decision === "deny" && !d.filing ? normalizeDenialShape(normalize(q, running), d) : d.subject;
-    engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(d.held ? { held: d.held } : {}), ...(again ? { again: true } : {}) }, now);
+    const subject = d.decision === "deny" && !d.filing && !d.async ? normalizeDenialShape(normalize(q, running), d) : d.subject;
+    engineState(engine).events.append({ kind: "permission", run: null, role: "supervisor", provider, agentId, request: q.id, decision: d.decision, rule: d.rule, tier: d.tier ?? null, subject, ...(d.held ? { held: d.held } : {}), ...(d.async ? { async: true } : {}), ...(again ? { again: true } : {}) }, now);
   };
   return brokerTarget(engine, {
     handle: found.handle,
@@ -411,7 +480,12 @@ export async function brokerSupervisor(engine, found, backend) {
     },
     decide: decideSup,
     decideFirst: (q) => {
-      const d = decideSup(q);
+      const command = authorized ? literalCommand(q, running) : null;
+      let d = decideSup(q);
+      if (authorized && d.decision === "pending" && !holdsFiling(d)) {
+        const grant = claimCommand(engine, agentId, q, command, d);
+        d = grant ?? holdRequest(engine, { agentId, provider: running, now }, q, d);
+      }
       appendEvent(q, d, false);
       return d;
     },
@@ -421,7 +495,13 @@ export async function brokerSupervisor(engine, found, backend) {
       editSession(engine.dir, (cur) => {
         const curPerms = cur?.permissions?.agentId === agentId ? cur.permissions : { agentId, seen: {}, asks: {} };
         const { permissions: nextSeen, asks: nextAsks } = apply(curPerms.seen, curPerms.asks);
-        return { ...(cur || {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
+        const asyncCards = { ...cur?.asyncCards };
+        for (const [id, card] of Object.entries(asyncCards)) {
+          if (card.agentId === agentId && card.claim && nextSeen[card.claim] === "approve") {
+            asyncCards[id] = { ...card, used: card.claim, claim: null, expires: null };
+          }
+        }
+        return { ...cur, ...(cur?.asyncCards ? { asyncCards } : {}), permissions: { agentId, seen: nextSeen, asks: nextAsks } };
       }, now);
     },
     result: (left) => left,
@@ -431,12 +511,48 @@ export async function brokerSupervisor(engine, found, backend) {
 // The maintainer's answer to a request the supervisor left pending (`engine permission supervisor <request> deny|once|always`,
 // or the board): the response goes to the supervisor's agent, the request is marked settled in supervisor-session.json, and
 // "always" writes a grant for the supervisor role.
+function answerHeldRequest(engine, request, answer, opts) {
+  const now = engine.now();
+  let card, answers;
+  updateCards(engine, (cur) => {
+    card = cur?.asyncCards?.[request];
+    if (!card || card.answer) throw Object.assign(new Error(`the supervisor has no pending request ${request}`), { code: "NOT_PENDING" });
+    answers = answersFor(card.ask, answer, opts.answers);
+    const subject = card.command ?? card.ask.subject;
+    const allowed = answer !== "deny" && !answers;
+    let text = `The maintainer denied ${subject}. ${opts.note ?? ""}`.trim();
+    if (answers) text = `The maintainer answered request ${request}. ${JSON.stringify(answers)}`;
+    if (allowed) {
+      const retry = card.command ? "Run it again now if you still need it." : "This approval gives no retry permission.";
+      text = `The maintainer allowed ${subject}. ${retry}`;
+    }
+    const brief = permissionBrief(card.agentId, request, text, now);
+    const expires = allowed && card.command ? now + GRANT_MS : null;
+    const asyncCards = { ...cur.asyncCards, [request]: { ...card, answer, answers, expires } };
+    if (answer === "deny" && card.command) {
+      for (const [id, other] of Object.entries(asyncCards)) {
+        if (other.agentId === card.agentId && other.command === card.command && other.expires) {
+          asyncCards[id] = { ...other, expires: null };
+        }
+      }
+    }
+    return { ...cur, asyncCards,
+      briefQueue: [...briefQueueOf(cur), brief] };
+  });
+  const result = { request, answer, ...(answers ? { answers } : {}), grant: null };
+  engineState(engine).events.append({ kind: "permission.answer", run: null, role: "supervisor", agentId: card.agentId,
+    provider: card.ask.provider, rule: card.ask.rule, held: card.ask.held, subject: card.ask.subject, by: opts.by, async: true, ...result }, now);
+  return result;
+}
+
 export async function answerSupervisorPermission(engine, requestId, answer, opts) {
   checkAnswer(answer);
   // A held filing is answered by the engine alone: no backend, and the supervisor session may be gone.
   const filing = readFiling(engineState(engine), "supervisor", requestId);
   if (filing) return answerFiling(engine, filing, answer, { by: opts.by, note: opts.note ?? null, draft: opts.draft ?? null });
-  const perms = readSession(engine.dir)?.permissions;
+  const session = readSession(engine.dir);
+  if (Object.hasOwn(session?.asyncCards ?? {}, requestId)) return answerHeldRequest(engine, requestId, answer, opts);
+  const perms = session?.permissions;
   if (perms?.seen?.[requestId] !== "pending") throw Object.assign(new Error(`the supervisor has no pending request ${requestId}`), { code: "NOT_PENDING" });
   // The supervisor's answerTarget() adapter: the record is supervisor-session.json (`seen` holds the decisions), "always"
   // writes a supervisor grant after a good send, and the event has no wait time.
@@ -671,7 +787,8 @@ async function resolveAutopilotBinding(ctx) {
 }
 
 function hasAnyDueWork(ctx) {
-  return Boolean(ctx.open.length || ctx.watchDue || ctx.supFresh.length || ctx.authorizePending);
+  const agentId = ctx.found?.handle.agentId ?? ctx.lock?.agent?.agentId;
+  return Boolean(ctx.open.length || ctx.watchDue || ctx.supFresh.length || ctx.authorizePending || briefQueueOf(ctx.lock).some((q) => q.agentId === agentId));
 }
 
 async function archivePendingRotated(ctx) {
@@ -683,14 +800,26 @@ async function archivePendingRotated(ctx) {
   }
 }
 
+function discardStaleAnswers(ctx) {
+  const bound = ctx.modeRec?.authorizedAgentId;
+  const stale = (q) => q.permission && q.agentId !== bound;
+  if (briefQueueOf(ctx.lock).some(stale)) {
+    if (!ctx.stored((cur) => ({ ...cur, briefQueue: briefQueueOf(cur).filter((q) => !stale(q)) }))) return { result: { waiting: bound ?? null } };
+    ctx.lock = readSession(ctx.engine.dir);
+  }
+  return null;
+}
+
 async function findAndBrokerStep(ctx) {
   const reset = await resetForAuthorizePending(ctx);
   if (reset) return reset;
+  const stale = discardStaleAnswers(ctx);
+  if (stale) return stale;
   const quiet = await evaluateAndCheckQuiet(ctx);
   if (quiet) return quiet;
   const binding = await resolveAutopilotBinding(ctx);
   if (binding) return binding;
-  if (!hasAnyDueWork(ctx)) return { result: null };
+  if (!hasAnyDueWork(ctx) && !(ctx.supMode === "autopilot" && ctx.found?.view.requests?.length)) return { result: null };
   ctx.watchMark = ctx.watchDue ? { digest: ctx.watch.digest, keys: ctx.watch.facts.map((f) => f.key), at: new Date(ctx.now).toISOString() } : null;
   if (ctx.supMode !== "autopilot" && !ctx.authorizePending) ctx.found = await findSupervisor(ctx.engine, ctx.backend, ctx.now);
   // In autopilot with nothing bound, never create an agent without the maintainer's click: wait (the maintainer was
