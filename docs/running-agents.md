@@ -61,7 +61,7 @@ At its next tick the engine binds the agent, so a later verifier fail or red CI 
 
 Paseo reports each provider account's usage windows. On every tick, the engine caches them in `usage.json`. Paseo reports no Muse usage, so the engine reads the Muse session and weekly windows from `muse usage --json` instead. The engine runs that command at most once every 5 minutes.
 
-When the quota guard is enabled (`apm-flow quota set --enabled true`):
+When the quota guard is enabled (`apm-flow quota set --enabled true`, which writes `quota` to `settings.yml`, or to your active local profile while the repository is in the old layout):
 
 - A provider over `quota.pausePercent` is paused until its window resets, and admission falls back to the next provider for that role.
 - For each guarded pool with fresh usage, subtract 5 percentage points from session headroom for each pending turn and each start that the provider read does not cover. Only a read strictly after the start covers it, even if the turn ended. Admission and Backlog require more than 5 points left. When counted starts refuse a job, or stop a Backlog issue that the engine could promote, the engine requests a fresh read of the held pool. It requests at most once per minute per pool. A start on another pool requests no read. Other providers can take the work.
