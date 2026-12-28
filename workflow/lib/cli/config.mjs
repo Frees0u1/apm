@@ -41,9 +41,10 @@ export async function config(cli) {
   for (const w of repoConfig.v2.warnings) cli.errPrint(`warning: ${w}`);
   const { store } = v2ctx();
   const selection = store.selection();
-  const header = [`# report.timeZone: ${repoConfig.v2.timeZoneSource}`, `# example:  ${rel(files.example)}`];
+  const header = [`# example:  ${rel(files.example)}`];
   if (files.settings) header.push(`# settings: ${files.settings}`);
   header.push(`# profile:  ${repoConfig.v2.profile.name} (${files.profile}), selected by ${v2.selectedByText(selection)}, revision ${repoConfig.v2.revision}`);
+  header.push(`# report.timeZone: ${repoConfig.v2.timeZoneSource}`);
   return cli.print(`${header.join("\n")}\n${YAML.stringify(effective)}`);
 }
 

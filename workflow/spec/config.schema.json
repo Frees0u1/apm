@@ -478,6 +478,10 @@
           "type": "string",
           "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$",
           "default": "en"
+        },
+        "timeZone": {
+          "type": "string",
+          "description": "IANA time zone or UTC. Default: host time zone."
         }
       },
       "x-apm-scope": "policy",

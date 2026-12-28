@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, notAKey, REPO_SETTINGS_KEYS, RETIRED_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
 import type { Home, SchemaNode } from "../shared/config-schema.mjs";
+import { hostTimeZone } from "../shared/time-zone.mjs";
 import { safeRelPath } from "../shared/safe-rel-path.mjs";
 
 // The kit's CLI module has no type declarations; only parseConfig is needed here.
@@ -15,6 +16,10 @@ const ROOT = path.resolve(import.meta.dirname, "..");
 test("config schema: kit defaults equal the defaults the old validator fills in", () => {
   const legacy = parseConfig("maintainers: [alice]\nlabels: []\n").config;
   const kit = kitDefaults();
+  // The host zone is available only at run time.
+  const report = legacy.report as { language: string; timeZone: string };
+  assert.deepEqual(legacy.report, { ...kit.report as object, timeZone: hostTimeZone() });
+  legacy.report = { language: report.language };
   // The old validator fills only permissions.trustedDomains (the one permissions default with no code fallback); the other permissions keys have code fallbacks.
   for (const key of Object.keys(legacy).filter((k) => !["maintainers", "labels", "permissions"].includes(k))) assert.deepEqual(kit[key], legacy[key], key);
   assert.deepEqual(legacy.permissions, { trustedDomains: (kit.permissions as { trustedDomains: string[] }).trustedDomains });
