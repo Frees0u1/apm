@@ -137,7 +137,8 @@ const snapshot = (dir) => {
   walk(dir);
   return out;
 };
-const run = (fx, opts = {}) => migrate(fx.store, { stateDir: fx.dir, ghFor: () => fx.gh, ...opts });
+// These tests cover the state rename. The layout step has its own tests (workflow-config-migrate-layout-apply.test.mjs).
+const run = (fx, opts = {}) => migrate(fx.store, { stateDir: fx.dir, ghFor: () => fx.gh, layout: false, ...opts });
 
 test("AC-3: a dry run lists every change and writes nothing to GitHub or to disk", (t) => {
   const fx = fixture(t);

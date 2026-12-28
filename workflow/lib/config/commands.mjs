@@ -792,7 +792,7 @@ const storeOf = (r) => new ConfigStore({ root: r.path, slug: r.slug });
 // it would otherwise replace the maintainer's active profile with an empty one. The state rename (see migrate-ready.mjs)
 // runs for this repository, or for every registered one with all. It never loads the config, which is an error until
 // the rename is done. `ghFor(root)` and `repos` come from the caller (the CLI or a test).
-export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir, all = false, explicit = false, ghFor = githubFor, repos = null, storeFor = storeOf, answers = {}, stage } = {}) {
+export function migrate(store, { apply = false, force = false, name = "default", json = false, by, primary, stateDir, all = false, explicit = false, ghFor = githubFor, repos = null, storeFor = storeOf, answers = {}, stage, layout: withLayout = true } = {}) {
   // The v1 import runs when no profile is active, or when asked for with --name or --force: with a profile active it
   // would change the active run policy.
   // A repository of the new layout that selects a profile (settings.yml) has no active file, and it has been converted: no v1 import.
@@ -824,8 +824,10 @@ export function migrate(store, { apply = false, force = false, name = "default",
     let layout = null;
     let layoutText = "";
     try {
-      layout = planLayout(store, { answers, gh: layoutGh() });
-      layoutText = hasLayoutWork(layoutWork(store, layout)) ? formatLayout(layout) : NO_LAYOUT_WORK;
+      if (withLayout) {
+        layout = planLayout(store, { answers, gh: layoutGh() });
+        layoutText = hasLayoutWork(layoutWork(store, layout)) ? formatLayout(layout) : NO_LAYOUT_WORK;
+      }
     } catch (e) {
       layoutText = `layout: ${firstLine(e)}`;
     }
@@ -903,9 +905,9 @@ export function migrate(store, { apply = false, force = false, name = "default",
   // The layout step last, so it sees the result of every step above. An open conflict or an error refuses it, with no write.
   let layoutDone = null;
   try {
-    layoutDone = applyLayout(store, { answers, gh: layoutGh(), by, stage });
-    if (layoutDone.status === "refused") failed.push(formatRefused(layoutDone.plan));
-    else lines.push(layoutDone.status === "nothing" ? NO_LAYOUT_WORK : formatApplied(layoutDone));
+    if (withLayout) layoutDone = applyLayout(store, { answers, gh: layoutGh(), by, stage });
+    if (layoutDone?.status === "refused") failed.push(formatRefused(layoutDone.plan));
+    else if (layoutDone) lines.push(layoutDone.status === "nothing" ? NO_LAYOUT_WORK : formatApplied(layoutDone));
   } catch (e) {
     failed.push(`layout: ${e.message}`);
   }
