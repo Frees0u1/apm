@@ -26,7 +26,7 @@ import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Se
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
-import { choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft, type OptionPart } from "./recommendation";
+import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft, type OptionPart } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -555,7 +555,8 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // A maintainer-only option on a card that is not maintainer-only says so in its accessible label, not in its visible one.
   const withOwner = (o: DecisionOption, a11y: string) => (o.maintainerOnly && !d.maintainerOnly ? `${a11y}. ${t("needsYou.decision.onlyYouA11y")}` : a11y);
   // `shown` is the visible text of the button when it differs from the option label (Reply other), so the name contains it.
-  const answerA11y = (o: DecisionOption, recommended = false, shown = optionLabel(o)) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: shown, effect: renderedEffect(o) }));
+  // An option that allows a command names it in full in its accessible label too, so a screen reader hears what the answer allows.
+  const answerA11y = (o: DecisionOption, recommended = false, shown = optionLabel(o)) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: shown, effect: [renderedEffect(o), allowsText(o.allows, t)].filter(Boolean).join(". ") }));
   // On compact widths the control sits below the option body instead of squeezing beside it.
   const optionRow = compact ? "column" as const : "row" as const;
   // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
@@ -563,6 +564,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     <View style={{ flex: 1, gap: optical }}>
       {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
       <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{renderedEffect(o)}</Text>
+      {o.allows ? <Meta text={allowsText(o.allows, t) ?? ""} /> : null}
       {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={t("needsYou.decision.pro", { text: pro })} />) : null}
       {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={t("needsYou.decision.con", { text: con })} />) : null}
     </View>
