@@ -20,6 +20,8 @@ For example, show `Epic:Parked` and `Area:影视` in full.
 Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
+In `brief.*` and `requests.*`, apply these rules to each label.
+For example, keep the runtime state name in `requests.preview.startState` and `requests.toast.filed`.
 
 ## Groups
 

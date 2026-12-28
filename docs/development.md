@@ -134,6 +134,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
 
+The guide covers `brief.*` and `requests.*`. In history, use 等待了 for a completed wait with a duration.
+In requests, use 关闭提示 to dismiss a notification and 关闭 to close an issue.
+
 #### Catalogs and lookup
 
 `client/i18n/` is the only i18n module of the board. Client code gets each string by a key from the catalog of the active language. The default language is English (`en`).

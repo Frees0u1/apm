@@ -85,6 +85,13 @@ test("ordinary ready, design and epic text can use Chinese", () => {
   });
 });
 
+test("request controls distinguish dismissal from closure and keep short button labels", () => {
+  assert.notEqual(zhMessages["requests.toast.dismiss"], zhMessages["requests.row.close"]);
+  for (const key of ["requests.preview.confirm", "requests.preview.regenerating", "requests.row.settingType"]) {
+    assert.match(String(zhMessages[key]), /^\p{Script=Han}{2,4}…?$/u, key);
+  }
+});
+
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
 const sharedKeys = new Set(Object.keys(sharedEn.messages));
 const clientKeys = Object.keys(en.messages).filter((k) => !sharedKeys.has(k));
