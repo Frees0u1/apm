@@ -6,6 +6,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
 import {
   TURN_ESTIMATE_PCT,
+  backlogBudget,
   learnedTurnEstimate,
   refreshBlockedUsage,
   runningTurnEstimate,
@@ -194,6 +195,19 @@ test("Admission with a learned 0.4% turn is available where the fixed 5% refuses
   const refused = usageProviderStatus(tight, usage, NOW, { runs: [...past, ...running], history: () => history })("agy:gemini", { admission: true });
   assert.equal(refused.available, false);
   assert.match(refused.detail, /estimate 2\.4% \(0\.6%\/turn, learned: 24 starts \+9\.6% in 1h\) \+ next 0\.6% = 76% >= 75%/);
+});
+
+test("Backlog budget uses the learned turn cost when it gets the history", () => {
+  const cfg = {
+    ...agyCfg,
+    dispatch: { ...agyCfg.dispatch, roles: { ...agyCfg.dispatch.roles, implementer: ["agy:gemini"] }, backlog: { ...agyCfg.dispatch.backlog, enabled: true, quotaPercent: 80 } },
+    quota: { ...agyCfg.quota, startWorkPercent: null },
+  };
+  const { history, runs: past } = learnFixture();
+  const running = [1, 2, 3, 4].map((n) => makeRun(`b${n}`, "agy:gemini"));
+  const usage = agyUsage({ gemini5h: 73 });
+  assert.equal(backlogBudget(cfg, usage, NOW, { runs: [...past, ...running], history }).ok, true);
+  assert.equal(backlogBudget(cfg, usage, NOW, { runs: [...past, ...running] }).ok, false);
 });
 
 test("Failed requests have a persistent per-pool retry interval", async (t) => {
