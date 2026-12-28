@@ -1,4 +1,4 @@
-import { profileCommand } from "../workflow/lib/config/commands.mjs";
+import { settingsCommand, profileCommand } from "../workflow/lib/config/commands.mjs";
 // The loader resolves a repository in the old layout (an `active` file) or in the new one (settings.yml and
 // machine profiles), sections P3, P4, P5 and P7 of workflow/spec/config.md.
 import assert from "node:assert/strict";
@@ -13,6 +13,29 @@ import { machineProfilesDir, preferencesPath, settingsPath } from "../workflow/l
 import { clearResolvedConfig, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { readSettings, selectProfile } from "../workflow/lib/config/settings.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+
+test("both layouts share the zone and follow host changes after unset", () => {
+  const m = machine();
+  const a = m.repo("acme/a").store;
+  const b = m.repo("acme/b").store;
+  legacy(a, "mine");
+  fs.writeFileSync(path.join(a.profilesDir, "mine.yml"), "report: {timeZone: UTC}\n");
+  settingsCommand(b, "set", ["report.timeZone", "Asia/Shanghai"]);
+  for (const store of [a, b]) assert.equal(resolveConfig(store).config.report.timeZone, "Asia/Shanghai");
+  assert.match(resolveConfig(a).warnings.join(" "), /report.timeZone.*settings.yml/);
+  settingsCommand(b, "unset", ["report.timeZone"]);
+  for (const store of [a, b]) assert.equal(resolveConfig(store).config.report.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const previous = process.env.TZ;
+  try {
+    for (const zone of ["UTC", "Asia/Tokyo"]) {
+      process.env.TZ = zone;
+      assert.equal(resolveConfig(b).config.report.timeZone, zone);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const REPO_FILE = "maintainers: [alice]\nlabels: []\n";
@@ -148,10 +171,11 @@ test("old layout: an active file keeps the old layers and gives W3, W4, W5 and W
   fs.writeFileSync(store.profileFile("mine"), "dispatch:\n  capacity:\n    implementer: 3\nidentity: app\n");
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
   fs.writeFileSync(preferencesPath(m.env), JSON.stringify({ language: "ja" }));
-  m.settings("report:\n  language: fr\n");
+  m.settings("report:\n  language: fr\n  timeZone: Asia/Shanghai\n");
   const r = resolveConfig(store, { runtime: false });
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "host", "profile"]);
+  assert.equal(r.config.report.timeZone, "Asia/Shanghai");
   assert.equal(r.config.report.language, "ja", "preferences.json is the host layer while it exists");
   assert.equal(r.config.identity, "app", "a profile key keeps its old effect");
   assert.deepEqual(r.warnings.filter((w) => /old location|has its home|retired/.test(w) && !/^\.github\/apm\.example\.yml/.test(w)).sort(), [

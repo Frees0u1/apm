@@ -16,6 +16,27 @@ import { homeOf } from "../shared/config-schema.mjs";
 import YAML from "yaml";
 import { useLocalProfile } from "./profile-helper.mjs";
 
+test("zone source follows the setting even when it equals the host zone", () => {
+  const m = setup();
+  const key = "report.timeZone";
+  const host = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  for (const value of [undefined, "bad", host, "Asia/Shanghai"]) {
+    if (value) m.settings(`report: {timeZone: "${value}"}\n`);
+    const layer = value && value !== "bad" ? "settings" : "host";
+    const expected = layer === "host" ? host : value;
+    const sources = configSources(m.store, { json: true }).json;
+    const explain = configExplain(m.store, key, { json: true }).json;
+    assert.equal(sources.sources[key].layer, layer);
+    assert.equal(sources.config.report.timeZone, expected);
+    assert.equal(explain.chain.at(-1).layer, layer);
+    assert.equal(explain.value, expected);
+    for (const out of [configSources(m.store).out, configExplain(m.store, key).out]) {
+      assert.ok(out.includes(expected) && out.includes(layer));
+      if (value === "bad") assert.match(out, /warning: .*report.timeZone/);
+    }
+  }
+});
+
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 const REPO_FILE = "maintainers: [alice]\nlabels: []\nsubmit:\n  language: en\n";
 const SLUG = "acme/widgets";

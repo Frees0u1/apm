@@ -160,10 +160,10 @@ function settingsParts(ctx) {
   const parts = [];
   for (const r of ctx.repos.values()) {
     const a = r.active ? r.profiles.get(r.active) : null;
-    if (a) parts.push({ repo: r.slug, leaves: new Map([...a.leaves].filter(([k]) => homeOf(k) === "settings")), info: a.info });
+    if (a) parts.push({ repo: r.slug, leaves: new Map([...a.leaves].filter(([k]) => k !== "report.timeZone" && homeOf(k) === "settings")), info: a.info });
   }
   if (ctx.machineStores.length || ctx.settingsExists) {
-    const own = new Map([...leaves(ctx.existing)].filter(([k]) => homeOf(k) === "settings"));
+    const own = new Map([...leaves(ctx.existing)].filter(([k]) => k !== "report.timeZone" && homeOf(k) === "settings"));
     parts.push({ repo: null, leaves: own, info: new Map([...own.keys()].map((k) => [k, { label: "settings.yml", byRepoFile: false }])) });
   }
   return parts;

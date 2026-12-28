@@ -88,7 +88,7 @@ export function configExplain(store, key, { json = false, primary } = {}) {
   if (json) return { json: e };
   const line = (s, win) => `  ${win ? "*" : " "} ${(s.layer === "runtime" ? s.layer : badge(s)).padEnd(22)} ${s.replaced ? `(replaced by ${s.replaced})` : show(s.value)}${s.file ? `  ${s.file}` : ""}${s.layer === "runtime" ? `  ${s.id} by ${s.by}${s.until ? ` until ${s.until}` : ""}${s.reason ? `: ${s.reason}` : ""}` : ""}`;
   const selection = store.selection();
-  const lines = [`${e.key} = ${show(e.value)}`];
+  const lines = [`${e.key} = ${show(e.value)}`, ...(e.warnings ?? []).map(w => `warning: ${w}`)];
   if (e.home) lines.push(...homeLines(e, selection));
   else for (const [k, h] of Object.entries(e.homes ?? {})) lines.push(` ${k}`, ...homeLines(h, selection, "   "));
   if (e.chain) e.chain.forEach((s, i) => lines.push(line(s, i === e.chain.length - 1)));
@@ -460,9 +460,9 @@ function settingsWrite(store, changes, { repo, by }) {
   const lines = Object.entries(changes).map(([k, v]) => `${repo ? `repos.${repo}.` : ""}${k} ${v === null ? "removed" : `= ${show(v)}`}`);
   lines.push(`${written ? "wrote" : "unchanged"} ${file}`);
   const own = !repo || repo === store.slug;
-  const readsIt = (k) => k === "report.language" || k.startsWith("report.language.");
+  const readsIt = (k) => k === "report.timeZone" || k === "report.language" || k.startsWith("report.language.");
   if (store.layout() === "legacy" && own && !Object.keys(changes).every(readsIt)) {
-    lines.push("note: this repository is in the old layout (an active file exists). It reads settings.yml only for report.language until apm-flow migrate.");
+    lines.push("note: this repository is in the old layout (an active file exists). It reads settings.yml only for report.language and report.timeZone until apm-flow migrate.");
   }
   return { out: lines.join("\n") };
 }

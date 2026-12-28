@@ -297,7 +297,7 @@ export class ConfigStore {
 
   // Sets or removes keys of settings.yml (or of repos.<repo>) under the settings lock, in one validated, atomic write.
   // Where this repository reads the new layout, the effective config must also get no error it did not have. In the old
-  // layout the loader reads only report.language from the file, so the schema check of the file is all there is.
+  // layout the loader reads only report.language and report.timeZone from the file, so the schema check of the file is all there is.
   editSettings(changes, { repo, by } = {}) {
     const check = this.layout() === "machine" ? (raw) => this.#newSettingsErrors(raw) : undefined;
     const result = editSettingsFile(changes, { repo, env: this.env, check });

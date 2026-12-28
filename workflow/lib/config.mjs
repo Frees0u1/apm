@@ -13,6 +13,7 @@ import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
 import { pickRepoConfig } from "../../shared/repo-config.mjs";
+import { resolveTimeZone } from "../../shared/time-zone.mjs";
 import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
 import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
@@ -134,6 +135,9 @@ export function validateConfig(input) {
   const { raw, warnings } = applyRenamedKeys(input);
   const c ={ ...DEFAULTS, ...raw };
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer", "supervisor"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  const zone = resolveTimeZone(c.report.timeZone);
+  c.report.timeZone = zone.timeZone;
+  if (zone.warning) warnings.push(zone.warning);
   c.supervisor.delivery = { ...DEFAULTS.supervisor.delivery, ...(isObj(raw.supervisor?.delivery) ? raw.supervisor.delivery : {}) };
   c.dispatch.backlog = { ...DEFAULTS.dispatch.backlog, ...(isObj(raw.dispatch?.backlog) ? raw.dispatch.backlog : {}) };
   c.dispatch.nonBlocking = { ...DEFAULTS.dispatch.nonBlocking, ...(isObj(raw.dispatch?.nonBlocking) ? raw.dispatch.nonBlocking : {}) };
@@ -567,7 +571,7 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   const { config, errors, warnings: own } = validateConfig(r.config);
   if (errors.length) throw invalid(errors);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
-  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, warnings: [...r.warnings, ...own] }, enumerable: false });
+  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, timeZoneSource: r.sources.get("report.timeZone").at(-1).layer, warnings: [...r.warnings, ...own] }, enumerable: false });
   return out;
 }
 

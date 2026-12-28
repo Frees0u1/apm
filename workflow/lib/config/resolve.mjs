@@ -11,6 +11,8 @@ import path from "node:path";
 import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
+import { resolveTimeZone, hostTimeZone } from "../../../shared/time-zone.mjs";
+import { overridesZone } from "../../../shared/config-schema.mjs";
 import { machineProfilesDir, preferencesPath, PROFILE_NAME, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
 import { isLanguageTag, readPreferencesFile } from "../../../server/preferences.mjs";
 import { checkSettings, readSettings, repoSettings, settingsValues } from "./settings.mjs";
@@ -191,7 +193,7 @@ export function resolveConfig(store, opts = {}) {
   const selection = store.selection();
   const active = profile === undefined ? selection.name : profile;
   const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy, opts.local]);
-  const stamp = sourcesOf(store, active, opts.local ? "legacy" : selection.layout, { runtime });
+  const stamp = hostTimeZone() + "|" + sourcesOf(store, active, opts.local ? "legacy" : selection.layout, { runtime });
   const now = store.now();
   const hit = resolved.get(key);
   if (hit && hit.stamp === stamp && now >= hit.at && now < hit.until) return structuredClone(hit.value);
@@ -259,9 +261,11 @@ function addLegacyLayers({ store, add, warnings }) {
 }
 
 // The new layout (P5): the settings, then the section of this repository.
-function addSettingsLayers({ store, add, warnings, errors }) {
+function addSettingsLayers(ctx) {
+  const { store, add, warnings, errors } = ctx;
   const planned = store.pendingSettings ?? store.pendingLayout?.settings;
   const st = planned ? checkSettings(planned, settingsPath(store.env)) : readSettings(store.env);
+  ctx.settings = st;
   errors.push(...st.errors);
   warnings.push(...st.warnings);
   if (!st.raw) return;
@@ -322,7 +326,7 @@ function resolveFresh(store, { local, includeKit = true, profile, runtime = true
     layers.push(src);
     mergeInto(config, sources, raw, src);
   };
-  const ctx = { store, add, warnings, errors };
+  const ctx = { store, add, warnings, errors, config, sources };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
   const repo = repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase });
@@ -340,11 +344,30 @@ function resolveFresh(store, { local, includeKit = true, profile, runtime = true
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings });
   followHandoverPreflight(config, sources);
-
+  applyTimeZone(ctx, repoOnly);
   const effective = validateValue(config);
   warnings.push(...effective.warnings.filter((w) => !warnings.some((x) => x.endsWith(w))));
   errors.push(...effective.errors, ...coherence(config));
   return { config, sources, layers, profile: profileInfo, warnings: [...new Set(warnings)], errors: [...new Set(errors)], revision: revisionOf(config) };
+}
+
+function applyTimeZone({ store, config, sources, warnings, settings }, repoOnly) {
+  const key = "report.timeZone";
+  if (sources.get(key)?.some(s => s.layer !== "settings" || s.repo)) {
+    warnings.push("Ignored report.timeZone outside the top level of settings.yml. Set it there.");
+  }
+  sources.delete(key);
+  if (repoOnly) {
+    if (config.report) delete config.report.timeZone;
+  } else {
+    const planned = store.pendingSettings ?? store.pendingLayout?.settings;
+    const st = settings ?? (planned ? checkSettings(planned, settingsPath(store.env)) : readSettings(store.env));
+    const zone = resolveTimeZone(st.raw?.report?.timeZone);
+    if (zone.warning) warnings.push(zone.warning);
+    config.report ??= {};
+    config.report.timeZone = zone.timeZone;
+    sources.set(key, [{ layer: zone.source, value: zone.timeZone, ...(zone.source === "settings" ? { file: st.file } : {}) }]);
+  }
 }
 
 // The kit default of skillPreflight follows handoverPreflight, the same rule as validateConfig (workflow/lib/config.mjs),
@@ -373,6 +396,10 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
     const key = RENAMED_KEYS[oldKey] ?? e.key;
     if (key !== e.key) warnings.push(`runtime ${e.id}: ${oldKey} is renamed to ${key}; its value is used as ${key}; run \`apm-flow migrate\` to drop the old override`);
     const n = nodeAt(key);
+    if (overridesZone(key, e.value)) {
+      warnings.push("Ignored runtime override. Set report.timeZone in settings.yml.");
+      continue;
+    }
     if (!n || n.scope === "repo") {
       warnings.push(`runtime ${e.id}: ${e.key} cannot be overridden; ignored`);
       continue;
@@ -440,8 +467,8 @@ function homeFileOf(store, resolved, home, own, key) {
     return { file: layer ? fileName(store, layer.file) : HOME_FILES.repo.file };
   }
   if (home === "settings") {
-    // The old layout does not read settings.yml for a key other than report.language.
-    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" && key !== "report.language" ? { read: false } : {}) };
+    // The old layout reads the language and time zone.
+    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" && key !== "report.language" && key !== "report.timeZone" ? { read: false } : {}) };
   }
   // A selected name that is no profile name has no file (the load reports it as an error); explain still answers.
   let file = null;
@@ -457,6 +484,7 @@ function homeFileOf(store, resolved, home, own, key) {
 // leaf it holds (`homes`). Both are additions: `chain` and `leaves` of explain() stay.
 export function explainHome(store, resolved, key) {
   const base = explain(resolved, key);
+  if (base.key === "report.timeZone") base.warnings = resolved.warnings.filter(w => w.includes(base.key));
   if (base.chain || (!Object.keys(base.leaves).length && homeOf(base.key))) return { ...base, ...explainLeaf(store, resolved, base.key) };
   return { ...base, home: null, override: null, homes: Object.fromEntries(Object.keys(base.leaves).filter((k) => homeOf(k)).map((k) => [k, explainLeaf(store, resolved, k)])) };
 }

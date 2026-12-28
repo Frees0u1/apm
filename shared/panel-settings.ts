@@ -82,10 +82,11 @@ export function repoFileOf(view: Pick<ConfigView, "sources">): string {
   return file ? file.replace(/^.*@[0-9a-f]+:/, "") : REPO_FILE;
 }
 // Where one key is saved. In the old layout, or when the view has no `selection` (an older apm-flow), every key goes to the
-// profile, as before: the old layout reads settings.yml only for report.language. In the new layout a settings key goes to
+// profile, as before: the old layout reads settings.yml for report.language and report.timeZone. In the new layout a settings key goes to
 // settings.yml, and to `repos.<owner/repo>` when that layer wins the key now.
 export type SaveTarget = { to: "profile" } | { to: "settings"; repo?: string };
 export function saveTargetOf(view: Pick<ConfigView, "selection" | "sources">, key: string): SaveTarget {
+  if (key === "report.timeZone") return { to: "settings" };
   if (view.selection?.layout !== "machine" || homeOfKey(key) !== "settings") return { to: "profile" };
   const s = view.sources[key];
   return s?.layer === "settings" && s.repo ? { to: "settings", repo: s.repo } : { to: "settings" };

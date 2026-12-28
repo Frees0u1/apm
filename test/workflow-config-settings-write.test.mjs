@@ -255,7 +255,7 @@ test("identity and appSlug go below repos.<owner/repo> in the new layout and to 
   assert.equal(read(SETTINGS), "profiles:\n  default: top3\n");
 });
 
-test("settings set in the old layout writes the file and says this repository reads it only for report.language", () => {
+test("settings set in the old layout writes the file and says this repository reads it only for report.language and report.timeZone", () => {
   fresh();
   const root = legacyRepo("sw-note");
   ok(profile(root, "new", ["mine"]));
@@ -263,6 +263,12 @@ test("settings set in the old layout writes the file and says this repository re
   assert.match(ok(settings(root, "set", ["quota.pausePercent", "80"])), /note: this repository is in the old layout .*only for report\.language/);
   assert.match(read(SETTINGS), /pausePercent: 80/);
   assert.doesNotMatch(ok(settings(root, "set", ["report.language", "zh-CN"])), /note:/);
+  assert.doesNotMatch(ok(settings(root, "set", ["report.timeZone", "Asia/Shanghai"])), /note:/);
+  const shown = JSON.parse(ok(cli(root, "config", "--json")));
+  assert.equal(shown.sources["report.timeZone"].layer, "settings");
+  assert.equal(shown.config.report.timeZone, "Asia/Shanghai");
+  assert.match(ok(cli(root, "config")), /report.timeZone: settings/);
+  assert.throws(() => storeFor(root).editSettings({ "report.timeZone": "UTC" }, { repo: "acme/sw-note" }), /report.timeZone/);
 });
 
 test("the selected profile of the new layout: a refused change leaves its file as it was, and no selection or no file is said plainly", () => {
