@@ -26,6 +26,7 @@ export const FLAGS = {
   defer: { "--reason": true, "--for": true, "--until": true, "--until-label": true, "--by": true },
   undefer: { "--by": true },
   "follow-up": { "--title": true, "--question": true, "--subject": true, "--hint": true, "--until": true, "--by": true, "--at": true, "--days": true, "--off": false, "--on": false, "--json": false },
+  "follow-up edit": { "--title": true, "--question": true, "--subject": true, "--no-subject": false, "--hint": true, "--clear-hints": false, "--add-hint": true, "--until": true, "--no-until": false, "--by": true, "--json": false },
   rules: { "--for": true, "--until": true, "--scope": true, "--reason": true, "--by": true, "--json": false },
   runtime: { "--json": false, "--all": false, "--by": true },
   "runtime allow": { "--run": true, "--role": true, "--for": true, "--until": true, "--reason": true },

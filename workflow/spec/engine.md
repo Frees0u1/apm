@@ -356,12 +356,14 @@ A follow-up is a question that the maintainer wants answered again and again. Th
 
 - **Document.** `{ v: 1, seq, followUps: [...] }`. `seq` counts the ids that the engine gave out. The engine never reuses an id after a remove.
 - **Record.** `id` (`fu-<seq>`), `title`, `question`, `subject` (an issue or PR number, or `null`), `hints` (a list of strings), `schedule` (`null`, or `{ time: "HH:MM", days: ["daily"] | ["mon", ...] }`), `scheduleOn`, `until` (`YYYY-MM-DD`, or `null`), `createdBy`, `createdAt`, `lastReportAt`, `nextReportAt`, `lastSkip`, `seenAt` and `reports`. A new record has `schedule: null`, `scheduleOn: false`, `lastSkip: null`, `seenAt: null` and no report. A record that `add --at` creates has the schedule and `scheduleOn: true`. `lastSkip` is `null` or `{ at, reason }`. `seenAt` is `null` or the ISO time at which the maintainer marked the reports as read. A record without `lastSkip` or `seenAt` counts as `null`. Each `schedule` change (`--at`, `--on`, `--off`) sets `nextReportAt` to `null`. The tick sets it (see "Schedule").
+- **Edit.** The record has `updatedBy` and `updatedAt` (ISO time). Missing fields read as null. Only a change sets them. The engine compares hints in order inside the lock. An unchanged edit writes nothing. A run keeps its launch copy. The next launch reads the current record. A late report preserves edits.
 - **Lock.** Each write runs inside `state.doc("follow-ups").update`, which holds the lock of the document. The CLI and the engine cannot overwrite each other. The in-memory backend serves the document, so a test needs no directory.
-- **Event.** `remove` appends one `follow-up.removed` event with `id`, `title` and `by`, inside the same lock. `add`, `schedule` and `seen` write no event.
+- **Event.** `remove` appends one `follow-up.removed` event with `id`, `title` and `by`, inside the same lock. `add`, `edit`, `schedule` and `seen` write no event.
 
 | Command | Does |
 |---|---|
 | `apm-flow follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>] [--at <HH:MM> [--days daily\|mon,tue,...]] [--by <who>]` | checks the fields and prints the new id. It refuses an empty title or question, a `--subject` that is not a positive integer and an `--until` that is not a real date. With `--at`, it also sets the schedule with the same checks as `schedule`, and sets `scheduleOn` to true. `--days` without `--at` exits 1. Without `--at`, the record has no schedule |
+| `apm-flow follow-up edit <id> [--title <t>] [--question <q>] [--subject <n>\|--no-subject] [--until <YYYY-MM-DD>\|--no-until] [--hint <text>...\|--clear-hints] [--add-hint <text>]... [--by <who>] [--json]` | changes only the specified fields. Repeat `--hint` to replace the list in order. Append each `--add-hint` after replacement or clearing. An unknown id, invalid value or conflict exits 1. The command prints the record. |
 | `apm-flow follow-up seen <id> [--at <time>] [--by <who>] [--json]` | sets `seenAt` to the current time, inside the lock. With `--at <ISO time>` (the time of the report that the maintainer opened), `seenAt` becomes the later of the stored `seenAt` and `<time>`: a report that is newer than `<time>` stays unseen, and a read never moves `seenAt` back. An invalid `--at`, or an `--at` later than the current time, exits 1 and stores nothing: a report is never newer than now, and a wrong year would hide every report. An unknown id exits 1. `--by` is accepted and not stored. The manifest gives the command to no worker role, so only the maintainer (by hand or from the board) marks a report as read |
 | `apm-flow follow-up list [--json]`, `show <id> [--json]` | print the records. An unknown id exits 1 |
 | `apm-flow follow-up schedule <id> --at <HH:MM> [--days daily\|mon,tue,...]` | sets the time and the days (default `daily`) and sets `scheduleOn` to true |
@@ -369,7 +371,7 @@ A follow-up is a question that the maintainer wants answered again and again. Th
 | `apm-flow follow-up remove <id> [--by <who>]` | removes the record and writes the event |
 | `apm-flow follow-up report <id> [--json]` | queues one `follow-up` job. An unknown id exits 1. It queues nothing, and says why, while a job or a live run for the same id exists |
 
-Every role can run `list` and `show`. Only the supervisor and the maintainer run `add`, `schedule`, `remove` and `report` ([permissions.md](permissions.md)).
+Every role can run `list` and `show`. Only the supervisor and the maintainer run `add`, `edit`, `schedule`, `remove` and `report` ([permissions.md](permissions.md)).
 
 ### Follow-up run
 

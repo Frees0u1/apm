@@ -68,6 +68,9 @@ Setup
                                             standing maintainer instructions
   follow-up add --title <t> --question <q> [--subject <n>] [--hint <text>]... [--until <YYYY-MM-DD>]
                 [--at <HH:MM> [--days daily|mon,tue,...]] [--by <who>]
+  follow-up edit <id> [--title <t>] [--question <q>] [--subject <n> | --no-subject]
+      [--hint <text>... | --clear-hints] [--add-hint <text>]... [--until <YYYY-MM-DD> | --no-until] [--by <who>] [--json]
+      Replace hints with --hint or clear them with --clear-hints. Use --add-hint to append.
   follow-up list [--json] | show <id> [--json] | remove <id> [--by <who>]
   follow-up seen <id> [--at <report time>] [--by <who>]   mark the report as read (up to --at; default now)
   follow-up schedule <id> --at <HH:MM> [--days daily|mon,tue,...] | --off | --on

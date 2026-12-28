@@ -54,6 +54,28 @@ export async function followUp(cli) {
       return json ? { json: f } : { out: f.id };
     });
   }
+  if (sub === "edit") {
+    return emit("follow-up", () => {
+      if (!id || arg(3) !== undefined) throw new Error("follow-up edit needs one id");
+      for (const name of ["--title", "--question", "--subject", "--until", "--by"]) {
+        if (options(name).length > 1) throw new Error(`Use ${name} only once.`);
+      }
+      const subject = option("--subject");
+      const until = option("--until");
+      const hints = options("--hint");
+      if (flag("--no-subject") && subject !== undefined) throw new Error("Use --subject or --no-subject.");
+      if (flag("--no-until") && until !== undefined) throw new Error("Use --until or --no-until.");
+      if (flag("--clear-hints") && hints.length) throw new Error("Use --hint or --clear-hints.");
+      const f = fu.editFollowUp(state, id, {
+        title: option("--title"), question: option("--question"),
+        subject: flag("--no-subject") ? null : subject,
+        until: flag("--no-until") ? null : until,
+        hints: hints.length || flag("--clear-hints") ? hints : undefined,
+        addHints: options("--add-hint"),
+      }, { by });
+      return json ? { json: f } : { out: fu.formatFollowUp(f) };
+    });
+  }
   if (sub === "seen") {
     // Marks the report as read by the maintainer. `--by` is accepted like on the other writes and is not stored.
     return run(() => {
