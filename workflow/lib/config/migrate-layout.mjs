@@ -16,7 +16,7 @@ import { parseYamlFile } from "./store.mjs";
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const KIT = "kit default";
 // The rollout rule of section P6, as `migrate` prints it.
-export const ROLLOUT = [
+const ROLLOUT = [
   "Every machine and every CI job of the repository runs a kit that reads both paths of the repository config.",
   "Every machine that runs the engine for the repository ran apm-flow migrate --apply. The rename PR removes the keys whose home is not repo, and a machine that did not migrate loses the values of these keys.",
 ];
