@@ -15,8 +15,8 @@ import { capacityFor, maxOpenIssuesFor } from "../workflow/lib/engine/admit.mjs"
 const NOW = Date.parse("2026-12-18T10:00:00Z");
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 
-// A valid repository config: the kit's template.
-const TEMPLATE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
+// A valid repository config: the kit's template, with the old `dispatch.capacity` of a repository file that these tests migrate.
+const TEMPLATE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]").replace("dispatch:\n", "dispatch:\n  capacity:\n    implementer: 5\n");
 
 test("capacity: insert after a block scalar before the next comment", () => {
   const example = "maintainers: [alice]    # Owners\ndispatch:\n  maxImplementers: 4    # Limit\n  capacity:\n    note: |\n      Text\n# Review\nreview: {}\n";

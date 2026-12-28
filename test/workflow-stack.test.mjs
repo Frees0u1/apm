@@ -97,7 +97,7 @@ test("stack: no marker file is an empty proposal, not an error", () => {
   const dir = fixture({ "README.md": "x" });
   try {
     const p = proposeBaseline(dir);
-    assert.deepEqual(p, { stacks: [], checks: {}, ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [], permissions: [] });
+    assert.deepEqual(p, { stacks: [], checks: {}, repoConfig: ".github/apm/config.yml", ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [], permissions: [] });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -282,6 +282,58 @@ test("init --ci writes the workflow only when missing unless --force", () => {
     assert.equal(fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8"), example);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+// The proposals write into and name the repository file that the checkout has: the new path first, then the old.
+test("init --checks, --propose and --ci use the repository file the checkout has (#2245 AC-5)", () => {
+  const OLD = ".github/apm.example.yml";
+  const NEW = ".github/apm/config.yml";
+  const header = (repo) => fs.readFileSync(path.join(repo, ".github", "workflows", "apm-checks.yml"), "utf8").split("\n")[0];
+  // New path only.
+  const fresh = repoWith({ "go.mod": "module x\n" });
+  try {
+    fs.mkdirSync(path.join(fresh, ".github", "apm"), { recursive: true });
+    fs.renameSync(path.join(fresh, OLD), path.join(fresh, NEW));
+    assert.match(cliIn(fresh, "init", "--propose").stdout, /writes them to \.github\/apm\/config\.yml\)/);
+    assert.equal(cliIn(fresh, "init", "--checks").status, 0);
+    assert.match(fs.readFileSync(path.join(fresh, NEW), "utf8"), /^# keep this comment[\s\S]*checks:\n\s+vet: go vet/);
+    assert.ok(!fs.existsSync(path.join(fresh, OLD)), "no second file");
+    assert.equal(cliIn(fresh, "init", "--ci").status, 0);
+    assert.match(header(fresh), /in \.github\/apm\/config\.yml\./);
+    assert.ok(!header(fresh).includes("apm.example.yml"));
+  } finally {
+    fs.rmSync(fresh, { recursive: true, force: true });
+  }
+  // Old path only: the old file is written and named.
+  const old = repoWith({ "go.mod": "module x\n" });
+  try {
+    assert.match(cliIn(old, "init", "--propose").stdout, /writes them to \.github\/apm\.example\.yml\)/);
+    assert.equal(cliIn(old, "init", "--checks").status, 0);
+    assert.match(fs.readFileSync(path.join(old, OLD), "utf8"), /checks:\n\s+vet: go vet/);
+    assert.ok(!fs.existsSync(path.join(old, NEW)));
+    assert.equal(cliIn(old, "init", "--ci").status, 0);
+    assert.match(header(old), /in \.github\/apm\.example\.yml\./);
+    // Both files: the new one wins, and the old one stays as it is.
+    fs.mkdirSync(path.join(old, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(old, NEW), "maintainers: [alice]\n");
+    const oldText = fs.readFileSync(path.join(old, OLD), "utf8");
+    assert.equal(cliIn(old, "init", "--checks").status, 0);
+    assert.match(fs.readFileSync(path.join(old, NEW), "utf8"), /checks:/);
+    assert.equal(fs.readFileSync(path.join(old, OLD), "utf8"), oldText);
+  } finally {
+    fs.rmSync(old, { recursive: true, force: true });
+  }
+  // Neither file: the proposals name the new path, and --checks asks for init first.
+  const none = repoWith({ "go.mod": "module x\n" });
+  try {
+    fs.rmSync(path.join(none, OLD));
+    assert.match(cliIn(none, "init", "--propose").stdout, /writes them to \.github\/apm\/config\.yml\)/);
+    const r = cliIn(none, "init", "--checks");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /\.github\/apm\/config\.yml is missing\. Run apm-flow init first/);
+  } finally {
+    fs.rmSync(none, { recursive: true, force: true });
   }
 });
 

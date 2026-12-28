@@ -47,7 +47,7 @@ test("cli v2: profile drop-provider refuses a role set by the repository config 
   ok(profile(root, "use", ["p"]));
   ok(profile(root, "edit", ["p"], { changes: JSON.stringify({ "dispatch.provider": "claude", "dispatch.providers": ["claude", "codex"] }) }));
   const exampleFile = path.join(root, ".github", "apm.example.yml");
-  fs.writeFileSync(exampleFile, fs.readFileSync(exampleFile, "utf8").replace("  roles: {}", "  roles: { reviewer: [codex] }"));
+  fs.writeFileSync(exampleFile, fs.readFileSync(exampleFile, "utf8").replace("dispatch:\n", "dispatch:\n  roles: { reviewer: [codex] }\n"));
   const file = path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "dropprovider2", "profiles", "p.yml");
   const before = fs.readFileSync(file, "utf8");
   // The reviewer role comes from the repository config: a profile write cannot remove it.

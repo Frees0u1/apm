@@ -17,7 +17,7 @@ import { explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-const BASE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]");
+const BASE = fs.readFileSync(new URL("../workflow/templates/apm.example.yml", import.meta.url), "utf8").replace("[octocat]", "[alice]") + "notify: []\n";
 const withNotify = (v) => BASE.replace("notify: []", `notify: [${v}]`);
 const tmp = (t) => {
   const d = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-base-refresh-")));

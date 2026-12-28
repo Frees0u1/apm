@@ -1,0 +1,72 @@
+# APM machine settings: settings.yml in the config home, shared by every repository on this machine. It lives outside
+# the checkout. Every key below is commented, so this file sets no value until you remove a "#".
+# Run policy (providers, roles, capacity, reviewers) is in a machine profile. This file also selects the profile of each
+# repository, under `profiles`. Change it with `apm-flow profile use <name>`; do not edit `profiles` by hand while an
+# engine runs. Set a value with `apm-flow settings set <key> <value>`. Reference: workflow/spec/config.md.
+
+# The board and the supervisor reports use this language (a BCP 47 tag such as en, zh-CN).
+# report:
+#   language: en
+
+# human: agents write through your own gh login (comments are told apart by markers and prefixes).
+# app: agents write as a GitHub App; see docs/bot-identity.md.
+# identity: human
+# With identity: app, the App's slug (github.com/apps/<slug>); only <slug>[bot] is trusted besides maintainers.
+# appSlug: my-agent-app
+
+# Permission mode for headless runs: accept-edits (default), auto, plan.
+# dispatch:
+#   permissionMode: accept-edits
+
+# Jobs `apm-flow schedule install` sets up (launchd on macOS, systemd user timers on Linux): report, audit.
+# Workers need no schedule: the engine in the APM board ticks every repository.
+# schedule:
+#   jobs: []
+#   intervalMinutes: 10
+
+# The quota guard. Edit it with `apm-flow quota set`.
+# quota:
+#   enabled: true
+#   pausePercent: 90
+#   # startWorkPercent: 75  # Optional earlier stop for starting new implementation work. The quota probe, the quota
+#   #                       # hand-off and the engine-wide pause handle a quota wall (#1208, #1826, #1849, #1851).
+#   weeklyAskPercent: 98    # ask the maintainer when the weekly window passes this value (the kit default)
+#   # Optional per-provider overrides:
+#   providers: { claude: { pausePercent: 98 }, "agy:gemini": { pausePercent: 90 } }
+
+# `apm-flow stats`: prices (USD per million tokens) for models its built-in Claude API list lacks, e.g. Codex or Gemini
+# models (a prefix such as gemini-4-neon covers gemini-4-neon-high).
+# stats:
+#   prices: { gpt-6.1-sol: { input: 1.25, output: 10, cacheRead: 0.125 } }
+
+# Desktop notifications from the report job. Placeholders: {title} {message}.
+# Pass title and message as arguments, never inside a script string: quotes in the text would break the command or run code.
+# macOS: [osascript, -e, "on run argv", -e, "display notification (item -1 of argv) with title (item 1 of argv)", -e, "end run", "{title}", "{message}"]
+# Linux: [notify-send, "{title}", "{message}"]
+# notify: []
+
+# Model tiers and commands of each provider adapter. The models, efforts and roles of a provider are in the machine
+# profile. The codex adapter has no built-in tiers: name the model ids that your account offers.
+# `command` lines are an opt-in, at your own risk: headless agents act on issue and PR text, which anyone who can
+# comment can influence, and these flags turn off every permission check (claude) or the sandbox (codex). Use them only
+# on a machine and repository you trust, never with secrets the agent can reach. Without them, allow the tools that
+# headless runs need in each provider's own settings (docs/headless-permissions.md). Placeholders: {prompt} {model}
+# {cwd}. An argument whose placeholder expands to an empty value is dropped.
+# providers:
+#   claude:
+#     tiers: { light: haiku, standard: sonnet, deep: opus }
+#     review: { skill: code-review, command: [claude, -p, "--model={model}", "--effort={effort}", "Review {base}...{head}, files {files}, focus {focus}"] }
+#     command: [claude, -p, "{prompt}", "--model={model}", "--effort={effort}", --dangerously-skip-permissions]
+#   codex:
+#     tiers: { light: <a small model id>, standard: <a model id>, deep: <a larger model id> }   # replace with real model ids
+#     command: [codex, exec, --dangerously-bypass-approvals-and-sandbox, -C, "{cwd}", "--model={model}", "{prompt}"]
+#   agy:   # Antigravity has two quota pools, agy:gemini and agy:claude-gpt; the built-in adapter names their models
+#     pools:
+#       gemini:
+#         tiers: { light: gemini-4-carbon-low, standard: gemini-4-neon-medium, deep: gemini-4-neon-high }
+#         models: { S: [gemini-4-neon-medium, gemini-4-carbon-high], M: [gemini-4-neon-medium, gemini-4-neon-high], L: [gemini-4-neon-xhigh, gemini-4-neon-high], default: M }
+#         roles: { verifier: [gemini-4-neon-medium], reviewer: [gemini-4-neon-medium], planner: [gemini-4-neon-high], setup: [gemini-4-carbon-low] }
+#       claude-gpt:
+#         tiers: { light: claude-sonnet-5-5-low, standard: claude-sonnet-5-5-high, deep: claude-opus-5-5-high }
+#         models: { S: [claude-sonnet-5-5-medium, claude-sonnet-5-5-low], M: [claude-sonnet-5-5-medium, claude-sonnet-5-5-high], L: [claude-opus-5-5-high], default: M }
+#         roles: { verifier: [claude-sonnet-5-5-high], reviewer: [claude-sonnet-5-5-high], planner: [claude-opus-5-5-high], setup: [claude-sonnet-5-5-low] }

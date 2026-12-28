@@ -8,13 +8,8 @@ dispatch:
   capacity: { implementer: 1, planner: 1, verifier: 1, reviewer: 1, setup: 1 }
   backlog:
     quotaPercent: 50   # the kit default is 70; a lower value leaves the backlog alone sooner
-quota:
-  enabled: true
-  # Early stop on purpose (the kit default has none). The quota probe and the quota hand-off (#1208, #1826, #1849,
-  # #1851) would handle a wall, but this profile never wants to reach one.
-  pausePercent: 80
-  startWorkPercent: 60
-  weeklyAskPercent: 98   # the kit default: ask the maintainer when the weekly window passes 98%
+# The quota guard is a machine setting, so it is not part of a profile: see the quota example in settings.yml. This
+# profile stops early on purpose: set quota.pausePercent 80 and quota.startWorkPercent 60 there.
 # One provider: the balancer has no effect until a second provider is added. loadWeight 50 and unknownHeadroom 50
 # are the values of our runs (the kit default loadWeight is 10).
 balancer: { enabled: true, loadWeight: 50, unknownHeadroom: 50 }

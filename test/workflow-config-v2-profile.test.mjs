@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import YAML from "yaml";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { BY, HOMES, cli, config, lib, loadConfig, ok, profile, legacyRepo, repo, runtimeGates, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
 
@@ -17,15 +18,18 @@ test("templates: the set is the one that docs name, and balanced is gone", () =>
 test("templates: each one copies, checks clean, sets the run-experience keys, and a <provider>-only one routes nowhere else (#1943)", () => {
   const root = legacyRepo("template-keys");
   for (const name of TEMPLATES) {
-    ok(profile(root, "new", [name], { from: `repo:${name}` }));
+    // In the old layout the copy runs without the keys that moved to settings.yml, and the output says so.
+    assert.match(ok(profile(root, "new", [name], { from: `repo:${name}` })), /note: the template holds no quota and no providers\.<name>\.tiers[\s\S]*apm-flow profile set /);
     ok(profile(root, "use", [name]));
     const checked = config(root, "check");
     assert.equal(checked.status, 0, `${name}: ${checked.stderr}`);
     assert.doesNotMatch(`${checked.stdout}${checked.stderr}`, /unknown key/i, name);
     const c = loadConfig(root);
     for (const role of ["implementer", "planner", "verifier", "reviewer", "setup"]) assert.ok(Number.isInteger(c.dispatch.capacity[role]), `${name}: capacity.${role}`);
-    assert.equal(c.quota.enabled, true, name);
-    for (const key of ["pausePercent", "startWorkPercent", "weeklyAskPercent"]) assert.equal(typeof c.quota[key], "number", `${name}: quota.${key}`);
+    // quota and the provider tiers are machine settings: a profile template holds neither of them.
+    const raw = YAML.parse(fs.readFileSync(path.join(TEMPLATE_DIR, `${name}.yml`), "utf8"));
+    assert.equal(raw.quota, undefined, `${name}: quota`);
+    for (const p of Object.values(raw.providers ?? {})) assert.equal(p.tiers, undefined, `${name}: tiers`);
     assert.equal(typeof c.dispatch.backlog.quotaPercent, "number", name);
     assert.equal(c.balancer.enabled, true, name);
     assert.ok(c.review.providers.length && c.review.maxReviewers >= 1, name);
@@ -274,7 +278,8 @@ test("machine profiles select and drain each registered repository independently
   ok(profile(root, "save", ["saved"]));
   assert.match(ok(profile(root, "export", ["copy"])), /profiles\/<name>.yml/);
   assert.match(ok(profile(root, "show")), /claude-only.yml/);
-  assert.match(ok(profile(root, "diff", ["top3", "repo:top3"])), /quota/);
+  // The template holds only profile keys now, so the machine copy equals it.
+  assert.match(ok(profile(root, "diff", ["top3", "repo:top3"])), /no difference/);
 });
 
 // The board runs `profile use <name> --repo <its own repository>`. The next config load of that repository resolves the new

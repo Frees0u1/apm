@@ -158,13 +158,12 @@ test("doctor: an oversize memory file warns, a missing section fails", () => {
 });
 
 test("template: uncommenting every provider override gives valid YAML, one block per provider", () => {
-  const lines = template.split("\n");
-  const at = lines.findIndex((l) => l.startsWith("providers: {}"));
-  const out = [...lines];
-  out[at] = "providers:";
-  for (let i = at + 1; i < out.length && out[i].startsWith("#"); i++) out[i] = out[i].replace(/^#/, "");
+  // The provider overrides are machine settings: their commented block is in the settings template.
+  const lines = fs.readFileSync(path.join(KIT_ROOT, "templates", "settings.yml"), "utf8").split("\n");
+  const at = lines.findIndex((l) => l.startsWith("# providers:"));
+  const out = lines.slice(at).map((l) => l.replace(/^# ?/, ""));
   const doc = YAML.parse(out.join("\n"));
-  assert.deepEqual(Object.keys(doc.providers), ["claude", "agy", "codex"]);
+  assert.deepEqual(Object.keys(doc.providers), ["claude", "codex", "agy"]);
   assert.ok(doc.providers.claude.command.includes("--dangerously-skip-permissions"));
   assert.ok(doc.providers.codex.command.includes("--dangerously-bypass-approvals-and-sandbox"));
 });

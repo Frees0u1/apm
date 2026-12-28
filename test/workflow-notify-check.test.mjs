@@ -34,9 +34,9 @@ test("notifyCheck warns for a placeholder inside a script string", () => {
   }
 });
 
-test("the notify example lines match in both example files", () => {
-  const lines = (file) => fs.readFileSync(path.join(PACKAGE_ROOT, file), "utf8").split("\n").filter((l) => /^#\s+(macOS|Linux):/.test(l));
+test("the notify example lines match in the example file and the settings template", () => {
+  const lines = (file) => fs.readFileSync(path.join(PACKAGE_ROOT, file), "utf8").split("\n").filter((l) => /^#\s+(macOS|Linux):/.test(l)).map((l) => l.replace(/^#\s+/, ""));
   const repo = lines(".github/apm.example.yml");
   assert.equal(repo.length, 2);
-  assert.deepEqual(repo, lines("workflow/templates/apm.example.yml"));
+  assert.deepEqual(repo, lines("workflow/templates/settings.yml"));
 });

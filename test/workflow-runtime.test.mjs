@@ -40,8 +40,9 @@ test("expandCommand: fills placeholders and drops arguments that expand to nothi
 });
 
 test("expandCommand: the template's macOS notify example keeps title and message as data", () => {
-  const line = template.split("\n").find((l) => l.startsWith("#  macOS: ["));
-  assert.ok(line, "the template must keep a commented macOS notify example");
+  const settingsTemplate = fs.readFileSync(path.join(skills.PACKAGE_ROOT, "workflow", "templates", "settings.yml"), "utf8");
+  const line = settingsTemplate.split("\n").find((l) => l.startsWith("# macOS: ["));
+  assert.ok(line, "the settings template must keep a commented macOS notify example");
   const example = YAML.parse(line.replace(/^#\s*macOS:\s*/, ""));
   assert.ok(!example.some((a) => /do shell script|run script/.test(a)), "the script must not shell out");
   const evil = 'x" & (do shell script "touch /tmp/probe") & "';

@@ -160,7 +160,7 @@ test("language: a submit that is not a mapping is an error to fix by hand, never
 });
 
 test("host layer: preferences.json gives report.language between the repository and the profile", () => {
-  const { store, env } = setup({ example: TEMPLATE.replace(/report:\n {2}language: en/, "report:\n  language: fr") });
+  const { store, env } = setup({ example: `${TEMPLATE}report:\n  language: fr\n` });
   // The host layer belongs to the old layout, which an `active` file selects.
   fs.writeFileSync(store.activeFile, "");
   const layerOf = (r) => r.layers.map((l) => l.layer);
