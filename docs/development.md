@@ -133,7 +133,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
    | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
-   | Profile | 配置档 | A named set of APM settings |
+   | Profile | 配置档 | A named set of APM settings. Also in the panel source badge (配置档：name) and in `kit.panel.status.provider.notInProfile` |
    | Override | 覆盖 | A temporary value that replaces a setting |
    | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
    | Kit | 套件 | The workflow kit, also in "Kit rules" (套件规则) |
@@ -156,16 +156,18 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Run | 运行 | A worker run. Keep the placeholder `{run}` |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
-   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
-   | Hold, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂 |
-   | Provider | 提供方 | A model provider such as claude. Not provider or 提供商 |
+   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes. The state reads 已停止领取 |
+   | Hold, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂. The engine does not start work on it until the hold ends |
+   | Provider | 提供方 | A model provider such as claude. Not provider, `Provider` or 提供商 |
    | Agent | agent | Kept in English, also in the decision cards. Not 代理 |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
    The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
-   A hold that ends is a status change. Describe it as 挂起已解除.
+   A hold that ends is a status change. Describe it as 挂起已解除. A suspended run never uses 挂起 or 休眠: it reads 等你处理 (see the Runs table below), and 等待状态已清除 when the suspension ends.
+
+   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use the same 等你处理 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The panel state words follow the engine control terms: `kit.panel.status.state.no-new` reads 已停止领取, and the off state, its header line and the hard-off text read 已停用 and 强制停用. The client keys `engine.provider.notInProfile`, `engine.profile.*` and `engine.providers.*` still say 配置档案. A later batch of `client/i18n/zh-CN/apm.ts` changes them to 配置档.
 
    The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
 

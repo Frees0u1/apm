@@ -30,6 +30,7 @@ The shared `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`
 `kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` use 已阻塞 in zh-CN, as `tasks.blocked.title` does.
 In zh-CN, these `kit.decision.*` keys keep the exact label name and have a `labelNames` entry: `option.block.effect` (Blocked), `option.giveUpWorker.effect`, `stalled.dropIssuePr.effect`, `stalled.dropIssue.effect` and `blocked.drop.effect` (Triage), `blocked.question`, `blocked.unblock.effect` and `merge.reply.effect` (Blocked), `handback.manual.effect` (Manual), `stageAccept.question` (PendingReview) and `stageAccept.accept.effect` (Ready).
 The other `kit.decision.*` keys name no label.
+The shared `kit.panel.*` messages (status words, holds, runs) name no label either. `kit.panel.status.until.labelled` shows a label name from a runtime value, and the board shows it as GitHub does.
 
 In zh-CN, `tasks.column.ready`, `tasks.column.working` and `tasks.column.pendingreview` show the exact state names.
 Use `Manual` in `tasks.tags.manualA11y`.

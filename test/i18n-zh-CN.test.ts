@@ -106,6 +106,37 @@ test("zh-CN For you card terms match the rest of the board", () => {
   }
 });
 
+test("zh-CN panel text keeps one term for hold, suspended run, provider and profile", () => {
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (!key.startsWith("kit.panel.")) continue;
+    const forms = typeof text === "string" ? [text] : Object.values(text);
+    for (const form of forms) {
+      assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
+      assert.doesNotMatch(form, /Provider|配置(?!档)/, `${key}: use 提供方 and 配置档`);
+    }
+    if (key.startsWith("kit.panel.holds.title")) {
+      assert.match(String(text), /已挂起/, key);
+      assert.doesNotMatch(String(text), /休眠|等你处理/, `${key}: a hold is not a suspended run`);
+    }
+    if (/suspend|slot\.suspended/.test(key)) {
+      assert.match(JSON.stringify(text), /等你处理/, `${key}: a suspended run reads 等你处理`);
+    }
+    if (/suspend|slot\.suspended|event\.clear/.test(key)) {
+      assert.doesNotMatch(JSON.stringify(text), /挂起|休眠/, `${key}: 挂起 is for a hold only`);
+    }
+  }
+  // The client keys that show a suspended run use the same term as the panel text.
+  for (const [key, text] of Object.entries(zhMessages)) {
+    if (!/^(runs\.suspended\.|brief\.suspended\.)/.test(key)) continue;
+    assert.doesNotMatch(JSON.stringify(text), /挂起|休眠/, `${key}: a suspended run reads 等你处理`);
+  }
+  // The panel state words follow the engine control terms (停止领取, 收尾, 停用).
+  assert.equal(sharedZh.messages["kit.panel.status.state.no-new"], zhMessages["engine.control.noNewState"]);
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (key.startsWith("kit.panel.")) assert.doesNotMatch(JSON.stringify(text), /新活|不接新|排空|关闭/, `${key}: use 停止领取, 收尾 and 停用`);
+  }
+});
+
 test("zh-CN cards, waiting, For you, notice and server text keep one term per meaning", () => {
   const groups = /^kit\.(cards|waiting|forYou\.reason|notify|server)\./;
   for (const [key, text] of Object.entries(sharedZh.messages)) {

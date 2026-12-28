@@ -46,8 +46,8 @@ test("holdTitle and holdMeta match English and translate to zh-CN", () => {
   assert.equal(holdMeta(stale), "approved bbbbbbb (stale) · #70");
   assert.equal(holdMeta(none), "#70");
 
-  assert.equal(holdTitle(approved, zh), "PR #7 已批准，已搁置：blocked");
-  assert.equal(holdTitle(stale, zh), "PR #7 已搁置：blocked");
+  assert.equal(holdTitle(approved, zh), "PR #7 已批准，已挂起：blocked");
+  assert.equal(holdTitle(stale, zh), "PR #7 已挂起：blocked");
   assert.equal(holdMeta(stale, zh), "已批准 bbbbbbb（已过期） · #70");
   assert.equal(holdMeta(noIssue, zh), "已批准 bbbbbbb（已过期）");
   assert.equal(holdMeta(none, zh), "#70");
@@ -108,7 +108,7 @@ test("runtimeWhat and runtimeAction match English and translate every kind to zh
 
   assert.equal(runtimeWhat(entries[0]!, zh), "capacity.implementer = 2");
   assert.equal(runtimeWhat(entries[1]!, zh), "claude 已暂停");
-  assert.equal(runtimeWhat(entries[2]!, zh), "引擎已关闭（强制关闭）");
+  assert.equal(runtimeWhat(entries[2]!, zh), "引擎已停用（强制停用）");
   assert.equal(runtimeWhat(entries[3]!, zh), "引擎收尾中");
   assert.equal(runtimeWhat(entries[4]!, zh), "调度已暂停");
   assert.equal(runtimeWhat(entries[5]!, zh), "#135");
@@ -146,7 +146,7 @@ test("slotWhere matches English and translates every branch to zh-CN", () => {
 
   assert.equal(slotWhere(slots, active, zh), "implementer，第 1/2 个名额");
   assert.equal(slotWhere(slots, queuedResume, zh), "implementer，已回答 — 等待名额空出后恢复");
-  assert.equal(slotWhere(slots, suspended, zh), "implementer，已挂起等待你处理（名额已释放）");
+  assert.equal(slotWhere(slots, suspended, zh), "implementer，等你处理（名额已释放）");
   assert.equal(slotWhere(slots, ended, zh), "已结束，未占用名额");
   assert.equal(slotWhere(slots, noSlot, zh), "implementer，未占用名额");
 });
@@ -187,12 +187,12 @@ test("eventText matches English and translates every event kind to zh-CN", () =>
   assert.equal(eventText(events[6]!, zh), "权限 allow：git status");
   assert.equal(eventText(events[7]!, zh), "权限 deny：rm -rf /（no-rm）");
   assert.equal(eventText(events[8]!, zh), "alice 已回答 once：npm test");
-  assert.equal(eventText(events[9]!, zh), "等待 15m 后已挂起等你处理（名额已释放）");
-  assert.equal(eventText(events[10]!, zh), "已挂起等你处理（名额已释放）");
+  assert.equal(eventText(events[9]!, zh), "等待 15m 后，等你处理（名额已释放）");
+  assert.equal(eventText(events[10]!, zh), "等你处理（名额已释放）");
   assert.equal(eventText(events[11]!, zh), "收到回答后已恢复（once）");
   assert.equal(eventText(events[12]!, zh), "收到回答后已恢复");
-  assert.equal(eventText(events[13]!, zh), "挂起已清除（state-changed）");
-  assert.equal(eventText(events[14]!, zh), "挂起已清除");
+  assert.equal(eventText(events[13]!, zh), "等待状态已清除（state-changed）");
+  assert.equal(eventText(events[14]!, zh), "等待状态已清除");
   assert.equal(eventText(events[15]!, zh), "由 alice 取消");
   assert.equal(eventText(events[16]!, zh), "由 bob 加入重试队列");
   assert.equal(eventText(events[17]!, zh), "custom.event");
@@ -216,12 +216,12 @@ test("sourceBadge matches English and translates every kind to zh-CN", () => {
     assert.deepEqual(sourceBadge(s, NOW, en), sourceBadge(s, NOW));
   }
 
-  assert.deepEqual(sourceBadge(sources[0]!, NOW, zh), { text: "授权 · 所有配置", kind: "grant" });
+  assert.deepEqual(sourceBadge(sources[0]!, NOW, zh), { text: "授权 · 所有配置档", kind: "grant" });
   assert.match(sourceBadge(sources[1]!, NOW, zh).text, /^覆盖 · 直到 \d\d:\d\d$/);
   assert.deepEqual(sourceBadge(sources[2]!, NOW, zh), { text: "覆盖 · 直到出现标签 ship", kind: "override" });
   assert.deepEqual(sourceBadge(sources[3]!, NOW, zh), { text: "覆盖 · 无期限", kind: "override" });
-  assert.deepEqual(sourceBadge(sources[4]!, NOW, zh), { text: "配置：codebuddy-only", kind: "profile" });
-  assert.deepEqual(sourceBadge(sources[5]!, NOW, zh), { text: "配置：?", kind: "profile" });
+  assert.deepEqual(sourceBadge(sources[4]!, NOW, zh), { text: "配置档：codebuddy-only", kind: "profile" });
+  assert.deepEqual(sourceBadge(sources[5]!, NOW, zh), { text: "配置档：?", kind: "profile" });
   assert.deepEqual(sourceBadge(sources[6]!, NOW, zh), { text: "看板设置", kind: "host" });
   assert.deepEqual(sourceBadge(sources[7]!, NOW, zh), { text: "kit", kind: "kit" });
   assert.deepEqual(sourceBadge(sources[8]!, NOW, zh), { text: "repo", kind: "repo" });
