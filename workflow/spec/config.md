@@ -303,9 +303,9 @@ providers:
 
 Without `agentsDir`, the verifier agent is installed as a skill and run in a separate session.
 
-## Planned layout: one home for each key (#2188)
+## One home for each key (#2188)
 
-**Status: planned, not in effect.** This section is a design draft. The kit does not work this way yet. The sections above describe the current behavior, and they stay true until the items of [#2188](https://github.com/Frees0u1/apm/issues/2188) land. Each item changes the sections above when it lands.
+**Status: in effect.** The loader, the writers, the board, the templates and `apm-flow migrate` use this layout (children A to L of [#2231](https://github.com/Frees0u1/apm/issues/2231)). The old locations still load for the window of section P7. Two items stay pending: the rename of the repository file in the checkout ([#2247](https://github.com/Frees0u1/apm/issues/2247)) and the end of the window ([#2248](https://github.com/Frees0u1/apm/issues/2248)). The sections above describe the keys. Where they name an old location, section P7 gives the window rule.
 
 `<config home>` is `${APM_CONFIG_HOME:-${XDG_CONFIG_HOME:-~/.config}/apm}`, as now.
 
@@ -501,7 +501,7 @@ The rules of "Where the `repo` layer is read from" above stay. Only the file nam
 
 When both files exist, the reader uses the new file and gives warning W2. A reader never merges the two files.
 
-**State (#2235).** The readers of the table below read both paths in this order. They are the loader, `doctor`, `apm-flow test`, `apm-flow request`, `apm-flow artifacts`, `apm-flow corrections`, the stale-branch notes, `apm-flow repos --scan`, the board in board-only mode, the verifier, and the file that holds the repository rules. The rest of the layout stays planned.
+**State (#2235).** The readers of the table below read both paths in this order. They are the loader, `doctor`, `apm-flow test`, `apm-flow request`, `apm-flow artifacts`, `apm-flow corrections`, the stale-branch notes, `apm-flow repos --scan`, the board in board-only mode, the verifier, and the file that holds the repository rules.
 
 | Reader | Today | Change |
 |---|---|---|
@@ -528,7 +528,7 @@ When both files exist, the reader uses the new file and gives warning W2. A read
 
 **The window.** For one formal release after the release of the new loader, the old locations still load, with a warning that names `apm-flow migrate`. The next formal release removes the reads of the old locations. After that, a load that finds only an old location fails closed with error E1. `apm-flow migrate` keeps the conversion after the window.
 
-**State (#2236): the loader does this.** `ConfigStore.layout()` returns `legacy` while the `active` file exists, and `machine` in the other case. The loader gives W3 to W8 as the texts below give them, with the real path in place of `<config home>`. W3, W4, W5 and W6 apply to the old layout only. W7 applies to the old repository file in both layouts. W8 applies to both layouts. `apm-flow override add` refuses a new override of a key whose home is `repo`, and an override that exists keeps its effect. The writers do not move a repository from one layout to the other. The CLI writes `active` only in the old layout. The rest of this section stays planned.
+**State (#2236): the loader does this.** `ConfigStore.layout()` returns `legacy` while the `active` file exists, and `machine` in the other case. The loader gives W3 to W8 as the texts below give them, with the real path in place of `<config home>`. W3, W4, W5 and W6 apply to the old layout only. W7 applies to the old repository file in both layouts. W8 applies to both layouts. `apm-flow override add` refuses a new override of a key whose home is `repo`, and an override that exists keeps its effect. The writers do not move a repository from one layout to the other. The CLI writes `active` only in the old layout.
 
 **State (#2241): the planner exists.** `planLayout(store, { answers, gh })` in `workflow/lib/config/migrate-layout.mjs` computes steps 1 to 10 of the step `layout` and writes nothing. It reads the old files and the new files of each registered repository and of the current checkout. It returns the sources, the old values, the planned `settings.yml`, the planned machine profiles, the selection, the planned `rules` maps, the dropped values, the notes of the repo part, the plan for the current checkout, the runtime overrides that W8 names, each open conflict and each error. The old values come from the resolver of the old loader, so the merge rules are not copied. `answers` holds `pick`, `perRepo`, `rename` and `default`. `plan.ready` is true when no conflict is open and no error exists. `formatLayout(plan)` prints the dry run. The planner writes no file.
 
@@ -689,9 +689,9 @@ The maintainer answers each conflict in one of these ways:
 
 - **#2118 and #2119.** The card answer of #2173 writes `entries` (scope `local`) or the repository file (scope `repo`). Only the name of the repository file changes, and the order of section P6 finds it. The proposal of #2175 writes the same `entries`. Its keys `permissions.repeatedAllows` get the home `settings`, as `permissions.repeatedDenials` does. The path of `permissions.yml` and the forms of `grants` and `entries` do not change.
 
-### P11. Proposed items (a proposal only)
+### P11. Items
 
-After the maintainer accepts this draft, a planner splits the work. This order is a proposal:
+The planner split the work into the children of [#2231](https://github.com/Frees0u1/apm/issues/2231). Items 1 to 4 are merged. Item 5 is the migration guide and the requests to the other repositories (#2246), then the rename PR of this repository (#2247). Item 6 is #2248. The list gives the order:
 
 1. **Schema and loader.** The attribute `home` in the schema, the files `settings.yml` and `<config home>/profiles/`, and the layers of section P5. Both paths of section P6 for each reader, the old layers in the window with W1 to W8, and `config explain`.
 2. **CLI writers.** `profile use --repo` and `--clear`, `apm-flow settings`, `quota set` and `identity keys` to `settings.yml`, refusals of keys outside their home, permission entries of scope `repo` to the new path. Depends on 1.
