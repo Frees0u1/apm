@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ciWord, ghCi, parseCpuTime, parseFseventsdPs, probeDelay, report, sample } from "../scripts/host-load-experiment.mjs";
+import { CONFIG_NOTE, ciWord, ghCi, parseCpuTime, parseFseventsdPs, probeDelay, report, sample, settingsOf } from "../scripts/host-load-experiment.mjs";
 
 const PS = [
   "  1024 0:01.50 /usr/libexec/logd",
@@ -63,6 +63,58 @@ test("sample: a probe that times out gives probeMs null; a missing fseventsd giv
   assert.equal(row.probeMs, null);
   assert.equal(row.rssMB, null);
   assert.equal(row.testRunner, "host");
+});
+
+// Two samples on a fake clock and a fake config file: the second sample writes the runner that applies then.
+test("sample: config() is read for each sample, so a runner switch shows in the next sample", async () => {
+  const file = { dispatch: { capacity: { implementer: 2 } }, engine: { hostLoad: { testSlots: 2, testRunner: "host" } } };
+  const lines = [];
+  const deps = {
+    ps: () => PS, watch: fakeWatch(), now: clock(Date.UTC(2026, 11, 28, 10)), load: () => ({ load5: 1, cores: 4 }),
+    config: () => settingsOf(file), append: (_f, line) => lines.push(JSON.parse(line)), file: "s",
+  };
+  await sample(deps);
+  file.engine.hostLoad.testRunner = "container";
+  file.dispatch.capacity = { implementer: 5 };
+  await sample(deps);
+  assert.deepEqual(lines.map((r) => r.testRunner), ["host", "container"]);
+  assert.deepEqual(lines.map((r) => r.capacity), [{ implementer: 2 }, { implementer: 5 }]);
+  assert.equal("note" in lines[0] || "note" in lines[1], false);
+});
+
+test("sample: a config that cannot be read gives the last good values and a fixed note; the next sample is normal", async () => {
+  let mode = "good";
+  let runner = "container";
+  const lines = [];
+  const deps = {
+    ps: () => PS, watch: fakeWatch(), now: clock(Date.UTC(2026, 11, 28, 10)), load: () => ({ load5: 1, cores: 4 }),
+    config: () => {
+      if (mode === "bad") throw new Error("/home/someone/.config/apm/profile.yml: bad YAML");
+      return { capacity: { implementer: 2 }, testSlots: 2, testRunner: runner };
+    },
+    append: (_f, line) => lines.push(line), file: "s",
+  };
+  await sample(deps);
+  mode = "bad";
+  await sample(deps);
+  mode = "good";
+  runner = "host";
+  await sample(deps);
+  const rows = lines.map((l) => JSON.parse(l));
+  assert.equal(rows[1].testRunner, "container");
+  assert.deepEqual(rows[1].capacity, { implementer: 2 });
+  assert.equal(rows[1].note, CONFIG_NOTE);
+  assert.equal(lines[1].includes("someone"), false);
+  assert.equal(rows[2].testRunner, "host");
+  assert.equal("note" in rows[2], false);
+});
+
+test("sample: a config that fails before any good read gives null settings, the host default and the note", async () => {
+  const row = await sample({
+    ps: () => "", watch: fakeWatch(), now: clock(0), load: () => ({ load5: 1, cores: 4 }),
+    config: () => { throw new Error("x"); }, append() {}, file: "s",
+  });
+  assert.deepEqual([row.capacity, row.testSlots, row.testRunner, row.note], [null, null, "host", CONFIG_NOTE]);
 });
 
 test("ciWord and ghCi: all success is success, one failure is failure, a run in progress or none is null; a failing gh gives null", () => {

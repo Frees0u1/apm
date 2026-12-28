@@ -69,7 +69,23 @@ async function dirWatch({ onEvent }, use) {
   }
 }
 
-// One sample, appended to `file` as a JSON line. deps: { ps(), watch, now(), load(), config, append(file, line), file }.
+export const CONFIG_NOTE = "config unreadable; last good values";
+
+// The settings of one sample: `deps.config` is a function (read for each sample) or a plain object (old form).
+// A function that throws gives the last good values of `deps.lastConfig` and the fixed note. The note holds no error text.
+function readSettings(deps) {
+  if (typeof deps.config !== "function") return { settings: deps.config ?? {} };
+  try {
+    const settings = deps.config() ?? {};
+    deps.lastConfig = settings;
+    return { settings };
+  } catch {
+    return { settings: deps.lastConfig ?? {}, note: CONFIG_NOTE };
+  }
+}
+
+// One sample, appended to `file` as a JSON line. deps: { ps(), watch, now(), load(), config() or config, append(file, line), file }.
+// `config()` is called for each sample, so a change of the config shows in the next sample.
 export async function sample(deps) {
   const ps = parseFseventsdPs(deps.ps());
   let probeMs = null;
@@ -79,10 +95,12 @@ export async function sample(deps) {
     probeMs = null;
   }
   const { load5, cores } = deps.load();
+  const { settings, note } = readSettings(deps);
   const row = {
     at: new Date(deps.now()).toISOString(),
     rssMB: ps?.rssMB ?? null, cpuSeconds: ps?.cpuSeconds ?? null, probeMs, load5, cores,
-    capacity: deps.config.capacity ?? null, testSlots: deps.config.testSlots ?? null, testRunner: deps.config.testRunner ?? "host",
+    capacity: settings.capacity ?? null, testSlots: settings.testSlots ?? null, testRunner: settings.testRunner ?? "host",
+    ...(note ? { note } : {}),
   };
   deps.append(deps.file, `${JSON.stringify(row)}\n`);
   return row;
@@ -201,12 +219,14 @@ async function pause(ms, stopped) {
   for (let left = ms; left > 0 && !stopped(); left -= 500) await new Promise((resolve) => setTimeout(resolve, Math.min(500, left)));
 }
 
+// The three settings that a sample records, from a loaded config.
+export const settingsOf = (config) => ({ capacity: config.dispatch?.capacity, testSlots: config.engine?.hostLoad?.testSlots ?? null, testRunner: config.engine?.hostLoad?.testRunner });
+
 async function runSample({ every }, { root, dir }, io) {
-  const config = loadConfig(root);
   const deps = {
     ps: () => (process.platform === "darwin" ? execFileSync("/bin/ps", ["-axo", "rss=,time=,comm="], { encoding: "utf8", timeout: 2000 }) : ""),
     watch: dirWatch, now: Date.now, load: () => ({ load5: round(os.loadavg()[1], 2), cores: os.availableParallelism() }),
-    config: { capacity: config.dispatch?.capacity, testSlots: config.engine?.hostLoad?.testSlots ?? null, testRunner: config.engine?.hostLoad?.testRunner },
+    config: () => settingsOf(loadConfig(root)),
     append: (file, line) => fs.appendFileSync(file, line), file: path.join(dir, SAMPLES_FILE),
   };
   let stop = false;

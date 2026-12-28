@@ -125,6 +125,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Needs you | 需要你 | The view title, the sidebar tile, the back button of the Follow-up view and the Supervisor outbox tag |
+   | Pending | 待处理 | The Supervisor status. Do not use it for Needs you |
+   | Follow-up | 长期追踪 | A tracked question with a schedule and reports |
+   | Supervisor | 监督者 | The agent that watches the repository |
+   | Supervisor swap | Agent 交接 | The engine replaces the supervisor agent (`supervisor.handoff`). It is not the worker model change 换用其他模型 |
+   | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
    | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
    | Profile | 配置档 | A named set of APM settings |
@@ -142,6 +148,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
+   | Hold, held | 挂起 | A held item. Do not use 搁置 |
+   | Provider | 提供方 | Also 监督者提供方 and 实现者提供方 |
+   | Implementer | 实现者 | In the shared kit text (cards, waiting, server). Decision cards keep `implementer` in English |
+   | Supervisor | 监督者 | Also in notices and server messages. The notice names the button as the board shows it (“创建新监督者”) |
+   | Engine, tick | 引擎, 周期 | One engine cycle. Keep `engine.hostLoad` and `apm-flow` commands as written |
+   | Run | 运行 | A worker run. Keep the placeholder `{run}` |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
@@ -168,7 +180,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 
-   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The decision keys `kit.decision.*` already use 挂起. The Needs you and the other kit batches move the remaining 已搁置 to 挂起 together.
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The `kit.decision.*` and `kit.forYou.reason.held*` keys now read 挂起. The held state still reads 已搁置 in `inFlight.stage.held` and `needsYou.item.held`, so the For you view shows both terms until the Needs you batch moves these two keys to 挂起.
 
    The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
@@ -181,6 +193,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
+   Add a plain word that looks like a label, such as the manual schedule `followUp.schedule.manual`, to the ordinary-word test in the same file.
 
    In Tasks, check `tasks.column.*` in the column, card and picker.
    In `tasks.blocked.title` and `tasks.blockedPreview.a11y`, describe the block. A repository can use a label such as `OnHold`.
@@ -188,6 +201,8 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Check the busy text and accessible name in `tasks.card.moving` and `tasks.card.moveA11y`.
    Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
    Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
+5. **Covered prefixes.** The audit covers `followUp.*` and `supervisor.*` in `client/i18n/zh-CN/for-you.ts`.
+   No key of these prefixes names a GitHub label, so none has a `labelNames` entry.
 
 The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
 In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
@@ -201,6 +216,10 @@ Reviewed batches:
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
   The test also fails when any zh-CN value uses the old name 待你处理 for the view. That includes the three `review.act.*` failure messages and `supervisor.outbox.needs`.
+- **Shared actions and notices.** The `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`, `kit.server.*` and `kit.sample.*` keys follow these terms. A test in `test/i18n-zh-CN.test.ts` fails when a value of these groups uses 搁置, 您, 检出副本, or an English `engine`, `tick`, `implementer`, `run`, `supervisor` or `provider`.
+  - `kit.sample.*` has no board use. Only tests read it, and it does not change. `kit.cards.engineError` passes the CLI text through.
+  - `kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` describe the state in words (已阻塞), as `tasks.blocked.title` does, because a repository can rename the state label. No value of this batch names a workflow label, so `labelNames` does not change. `kit.cards.action.ready` already has its entry.
+  - The held state reads 挂起 in all kit keys. `needsYou.item.held` and `inFlight.stage.held` still read 已搁置 until the Needs you batch changes them.
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
@@ -522,7 +541,7 @@ Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover 
   - **Tests.** Every test of this path injects a fake runtime. No test starts a container.
 - **Run log and host load experiment (#2322).** Use this procedure to compare the host runner with the container runner ([#2270](https://github.com/Frees0u1/apm/issues/2270)).
   - **Run log.** Each full run of `apm-flow test` adds one JSON line to `test-runs.jsonl` in the state directory of the primary checkout. The line holds `startedAt` (epoch ms, when the run holds its slot), `wallMs`, `runner` (`host` or `container`), `fallback` (the reason, only when a container run went to the host), `head` (the checkout `HEAD`, or null), `code` and `signal`. An empty `commands.test` writes no line. When the write fails, `apm-flow test` prints one `warning:` line. The exit code, the signal and the slot do not change.
-  - **Samples.** `npm run host-load-experiment -- sample` adds one line to `host-load-samples.jsonl` in the same folder: the time, the fseventsd memory (`rssMB`) and CPU time (`cpuSeconds`) from `ps`, `probeMs`, `load5`, `cores`, `capacity` (`dispatch.capacity`), `testSlots` and `testRunner`. `probeMs` is the time until a watcher sees the events of 3 files that the script writes in a new temporary folder. It is `null` after a timeout of 10 seconds. `--every <minutes>` repeats the sample until SIGINT or SIGTERM. The default is 5 minutes when `--every` has no value. Start it in a terminal that stays open for the whole experiment.
+  - **Samples.** `npm run host-load-experiment -- sample` adds one line to `host-load-samples.jsonl` in the same folder: the time, the fseventsd memory (`rssMB`) and CPU time (`cpuSeconds`) from `ps`, `probeMs`, `load5`, `cores`, `capacity` (`dispatch.capacity`), `testSlots` and `testRunner`. `probeMs` is the time until a watcher sees the events of 3 files that the script writes in a new temporary folder. It is `null` after a timeout of 10 seconds. Each sample reads the config at the time of the sample, so a runner switch in the procedure needs no restart of the sampler. If the config cannot be read for one sample, that line holds the last good values and the field `note` with the fixed text `config unreadable; last good values`. The sampler continues. `--every <minutes>` repeats the sample until SIGINT or SIGTERM. The default is 5 minutes when `--every` has no value. Start it in a terminal that stays open for the whole experiment.
   - **Procedure.** Do these steps for each window:
     1. Restart fseventsd (`sudo killall fseventsd`), so each window starts with the same daemon state.
     2. Keep `dispatch.capacity` and `engine.hostLoad.testSlots` the same in both windows.
