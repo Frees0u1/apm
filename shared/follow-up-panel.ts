@@ -5,8 +5,8 @@ import { z } from "zod";
 export const followUpId = z.string().regex(/^fu-\d+$/);
 const followUpTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const followUpDays = z.string().regex(/^(daily|(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun))*)$/);
-// bin/cli.mjs checkArgs refuses any option value matching /^--[a-z]|^-[a-zA-Z]$/ as an unexpected flag.
-const followUpText =z.string().trim().min(1).refine((s) => !/^--[a-z]|^-[a-zA-Z]$/.test(s), "Value cannot start with a CLI flag");
+// bin/cli.mjs checkArgs refuses any option value matching /^--[a-z]|^-[a-zA-Z]$/, or equal to `--`, as an unexpected flag.
+const followUpText = z.string().trim().min(1).refine((s) => !/^--[a-z]|^-[a-zA-Z]$|^--$/.test(s), "Value cannot start with a CLI flag");
 
 export const followUpAddShape = {
   title: followUpText,

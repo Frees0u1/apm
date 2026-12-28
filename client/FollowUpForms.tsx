@@ -9,7 +9,7 @@ import { followUpAdd, followUpSchedule } from "../shared/contracts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc";
 import type { FollowUpRow } from "../shared/panel.ts";
 import {
-  applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, editScheduleTurnsOn, expandDays, FOLLOW_UP_DAYS, isCliFlagText, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate, serializeDays, toggleDay,
+  applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, editScheduleTurnsOn, expandDays, FOLLOW_UP_DAYS, isCliFlagText, hintsToSend, normalizeLocalTime, parseSubjectNumber, parseUntilDate, serializeDays, toggleDay,
   type FollowUpDay,
 } from "./follow-ups";
 import { useT } from "./i18n";
@@ -292,11 +292,10 @@ export function EditScheduleSheet({ repo, row, onSaved, onClose }: {
 
 type EditFields = { title: string; subject: string; question: string; hints: string; until: string };
 
-function buildEditPayload(f: EditFields) {
+function buildEditPayload(f: EditFields, hints: string[]) {
   const title = f.title.trim();
   const question = f.question.trim();
   const subject = parseSubjectNumber(f.subject);
-  const hints = parseHintLines(f.hints);
   const until = parseUntilDate(f.until);
   if (!title || !question || isCliFlagText(title) || isCliFlagText(question) || !subject.ok || !until.ok || hints.some(isCliFlagText)) return null;
   return { title, question, subject: subject.value ?? null, hints, until: until.value };
@@ -313,12 +312,12 @@ function editFieldsOf(rec: { title: string; question: string; subject: number | 
   };
 }
 
-function editErrors(f: EditFields, t: ReturnType<typeof useT>): EditErrors {
+function editErrors(f: EditFields, hints: readonly string[], t: ReturnType<typeof useT>): EditErrors {
   return {
     title: textFieldError(f.title, "followUp.error.titleRequired", t),
     subject: !parseSubjectNumber(f.subject).ok ? t("followUp.error.subjectInvalid") : null,
     question: textFieldError(f.question, "followUp.error.questionRequired", t),
-    hints: parseHintLines(f.hints).some(isCliFlagText) ? t("followUp.error.flagPrefix") : null,
+    hints: hints.some(isCliFlagText) ? t("followUp.error.flagPrefix") : null,
     until: !parseUntilDate(f.until).ok ? t("followUp.error.untilInvalid") : null,
   };
 }
@@ -344,13 +343,14 @@ export function EditFollowUpSheet({ repo, row, onSaved, onClose }: {
   const [failure, setFailure] = useState<string | null>(null);
   const fields = record.data ? editFieldsOf(record.data, draft) : null;
   const set = (key: keyof EditFields) => (v: string) => setDraft((d) => ({ ...d, [key]: v }));
-  const errors = fields && submitted ? editErrors(fields, t) : {};
+  const hints = record.data ? hintsToSend(record.data.hints, draft.hints) : [];
+  const errors = fields && submitted ? editErrors(fields, hints, t) : {};
 
   const submit = async () => {
     if (!fields) return;
     setSubmitted(true);
     setFailure(null);
-    const payload = buildEditPayload(fields);
+    const payload = buildEditPayload(fields, hints);
     if (!payload) return;
     setBusy(true);
     try {

@@ -183,11 +183,14 @@ export function parseSubjectNumber(raw: string): { ok: true; value: number | und
   return { ok: true, value: n };
 }
 
-// Matches bin/cli.mjs checkArgs: option values starting with a CLI flag are rejected by the CLI parser.
-export const isCliFlagText = (raw: string): boolean => /^--[a-z]|^-[a-zA-Z]$/.test(raw.trim());
+// Matches bin/cli.mjs checkArgs: option values starting with a CLI flag, or equal to `--`, are rejected by the CLI parser.
+export const isCliFlagText = (raw: string): boolean => /^--[a-z]|^-[a-zA-Z]$|^--$/.test(raw.trim());
 
 // The Edit sheet: hints are one per line and blank lines are dropped; an empty end date means no end date.
 export const parseHintLines = (raw: string): string[] => raw.split("\n").map((l) => l.trim()).filter(Boolean);
+// The hints to save. Untouched hints go back as stored: a stored hint can hold a line break (the kit only trims it), and
+// splitting the joined text would turn it into two hints.
+export const hintsToSend = (stored: readonly string[], typed: string | undefined): string[] => (typed === undefined ? [...stored] : parseHintLines(typed));
 export function parseUntilDate(raw: string): { ok: true; value: string | null } | { ok: false } {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, value: null };

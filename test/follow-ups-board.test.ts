@@ -8,7 +8,7 @@ import { forYouOf } from "../server/for-you.ts";
 import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
-  applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
+  applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, hintsToSend, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
   historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
@@ -461,12 +461,12 @@ test("AC-6 (#2310): followUpEditArgs sends every field, and an empty one maps to
 
 test("AC-1, AC-2, AC-3 (#2310): followUpGet reads show --json and followUpEdit runs one edit command with a concise message", async () => {
   const calls: string[][] = [];
-  let refuse = false;
+  let refuse = "";
   const deps = {
     checkoutOf: async () => "/src/widgets", host: () => null, nudge: () => {}, checkRepo: async (r: string) => r, login: async () => "alice",
     cli: async (_c: string, args: string[]) => {
       calls.push(args);
-      if (refuse) throw new Error("unknown follow-up subcommand edit");
+      if (refuse) throw new Error(refuse);
       if (args[1] === "show") return JSON.stringify({ id: "fu-7", title: "T", question: "secret question" });
       return JSON.stringify({ id: "fu-7", question: "secret question" });
     },
@@ -480,13 +480,29 @@ test("AC-1, AC-2, AC-3 (#2310): followUpGet reads show --json and followUpEdit r
   const saved = await apm.followUpEdit(REPO, "fu-7", { title: "T", question: "Q", subject: null, hints: [], until: null });
   assert.deepEqual(saved, { ok: true, message: "Updated fu-7." });
   assert.deepEqual(calls[1], ["follow-up", "edit", "fu-7", "--title", "T", "--question", "Q", "--no-subject", "--clear-hints", "--no-until", "--json", "--by", "alice"]);
-  refuse = true;
-  await assert.rejects(apm.followUpEdit(REPO, "fu-7", { title: "T", question: "Q", subject: null, hints: [], until: null }), /unknown follow-up subcommand/);
+  // The two refusals of a real older kit: the unknown clear flag (an empty field), and the usage line (every field filled).
+  const oldKit = "This apm-flow has no follow-up edit. Update apm-flow.";
+  refuse = "follow-up: unknown flag --no-subject (put `--` before a value that starts with -)";
+  await assert.rejects(apm.followUpEdit(REPO, "fu-7", { title: "T", question: "Q", subject: null, hints: [], until: null }), { message: oldKit });
+  refuse = "Usage:";
+  await assert.rejects(apm.followUpEdit(REPO, "fu-7", { title: "T", question: "Q", subject: 3, hints: ["h"], until: "2027-01-31" }), { message: oldKit });
+  // Any other refusal passes through unchanged.
+  refuse = "apm-flow follow-up edit: no follow-up fu-9";
+  await assert.rejects(apm.followUpEdit(REPO, "fu-9", { title: "T", question: "Q", subject: null, hints: [], until: null }), { message: refuse });
 });
 
 test("AC-5 (#2310): the sheet helpers drop blank hint lines and read an empty end date as none", () => {
   assert.deepEqual(parseHintLines("a\n\n  b  \n \n"), ["a", "b"]);
   assert.deepEqual(parseHintLines(""), []);
+  // Untouched hints go back as stored, so a stored hint with a line break stays one hint; a typed box is split into lines.
+  assert.deepEqual(hintsToSend(["check CI\nthen ping", "b"], undefined), ["check CI\nthen ping", "b"]);
+  assert.deepEqual(hintsToSend(["check CI\nthen ping"], "a\nb"), ["a", "b"]);
+  assert.deepEqual(hintsToSend(["x"], ""), []);
+  // A value of exactly `--` is refused by the CLI parser, so the sheet and both write contracts refuse it first.
+  assert.equal(isCliFlagText("--"), true);
+  assert.equal(followUpEdit.input.safeParse({ repo: REPO, id: "fu-7", title: "--", question: "Q", subject: null, hints: [], until: null }).success, false);
+  assert.equal(followUpEdit.input.safeParse({ repo: REPO, id: "fu-7", title: "T", question: "Q", subject: null, hints: ["--"], until: null }).success, false);
+  assert.equal(followUpAdd.input.safeParse({ repo: REPO, title: "T", question: "--" }).success, false);
   assert.deepEqual(parseUntilDate(""), { ok: true, value: null });
   assert.deepEqual(parseUntilDate(" 2027-01-31 "), { ok: true, value: "2027-01-31" });
   assert.deepEqual(parseUntilDate("2027-01-31"), { ok: true, value: "2027-01-31" });

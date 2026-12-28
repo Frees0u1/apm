@@ -17,6 +17,10 @@ export function followUpEditArgs(id: string, f: FollowUpEditInput): string[] {
   ];
 }
 
+// What a kit with no `follow-up edit` prints for the edit args: the usage line (exit 2 keeps only its first line), or an unknown
+// flag error for a clear flag that its table lacks.
+const oldKitRefusal = (e: unknown): boolean => /^Usage:|unknown flag .*--(no-subject|clear-hints|no-until)/m.test(e instanceof Error ? e.message : String(e));
+
 type Io = {
   // `follow-up show <id> --json`, read only.
   show(repo: string, id: string): Promise<unknown>;
@@ -61,7 +65,11 @@ export function followUpActions(io: Io) {
       return followUpRecordSchema.parse(await io.show(repo, id));
     },
     async followUpEdit(repo: string, id: string, input: FollowUpEditInput) {
-      JSON.parse(await io.run(repo, followUpEditArgs(id, input)));
+      try {
+        JSON.parse(await io.run(repo, followUpEditArgs(id, input)));
+      } catch (e) {
+        throw oldKitRefusal(e) ? new Error("This apm-flow has no follow-up edit. Update apm-flow.") : e;
+      }
       return { ok: true as const, message: `Updated ${id}.` };
     },
     // `report` queues one run. A refusal of the engine (a job or a live run for the item exists) is no error: `queued` is false.
