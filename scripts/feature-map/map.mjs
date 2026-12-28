@@ -400,6 +400,10 @@ export const GROUPS = [
     controls: [["Language", "{t(\"settings.language.choose\")}"], ["Language choice", "{l.name}"]],
   },
   {
+    view: "Settings", file: "SettingsView.tsx", component: "TimeZoneSettings",
+    controls: [["Time zone", "{t(\"settings.timeZone.row\")}"], ["Time zone save", "{t(\"settings.timeZone.saveA11y\")}"], ["Time zone reset", "{t(\"settings.timeZone.resetA11y\", { zone: host })}"]],
+  },
+  {
     view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", '{picking === "model" ? t("settings.board.model") : t("settings.board.draftingAgent")}']],
     controls: [["Automatic", '{t("settings.board.automatic")}'], ["Drafting agent", '{t("settings.board.chooseAgentA11y")}'], ["Drafting model", '{t("settings.board.chooseModelA11y")}'], ["Agent choice", "{x.label}"], ["Provider default", '{t("settings.board.providerDefault")}'], ["Model choice", "{m.label}"]],
   },
