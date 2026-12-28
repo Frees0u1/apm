@@ -125,6 +125,20 @@ test("zh-CN cards, waiting, For you, notice and server text keep one term per me
   assert.equal(sharedZh.messages["kit.notify.issue.blocked.title"], zhMessages["tasks.blocked.title"]);
 });
 
+test("zh-CN decision cards use one term for hold, agent and provider", () => {
+  for (const [key, message] of Object.entries(sharedZh.messages)) {
+    if (!key.startsWith("kit.decision.")) continue;
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) assert.doesNotMatch(form.replace(/\{[^}]*\}/g, ""), /搁置|暂挂|代理|provider/, `${key}: use 挂起, agent and 提供方`);
+  }
+  assert.equal(sharedZh.messages["kit.decision.option.hold.label"], "挂起");
+  assert.equal(sharedZh.messages["kit.decision.verifierLoop.hold.label"], "挂起");
+  // Role words stay English on the cards; the close and new-agent buttons name their action.
+  assert.match(String(sharedZh.messages["kit.decision.stalled.retryReviewer.label"]), /reviewer/);
+  assert.match(String(sharedZh.messages["kit.decision.option.close.label"]), /关闭/);
+  assert.match(String(sharedZh.messages["kit.decision.quotaHandoff.fresh.label"]), /agent/);
+});
+
 test("label checks reject missing names, changed case and partial matches", () => {
   const key = "engine.pause.intro.noNew";
   for (const other of ["Backlog", "ready和Backlog", "NotReady和Backlog"]) {
@@ -148,6 +162,25 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
     "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
   });
+});
+
+test("request controls distinguish dismissal from closure and keep short button labels", () => {
+  assert.notEqual(zhMessages["requests.toast.dismiss"], zhMessages["requests.row.close"]);
+  for (const key of ["requests.preview.confirm", "requests.preview.regenerating", "requests.row.settingType"]) {
+    assert.match(String(zhMessages[key]), /^\p{Script=Han}{2,6}…?$/u, key);
+  }
+});
+
+test("one screen uses one term for a busy state, a finished wait and the thinking level", () => {
+  for (const key of ["requests.preview.regenerating", "requests.preview.filing", "requests.row.regenerating", "requests.row.drafting", "requests.row.filing", "requests.row.settingType", "requests.row.closing", "requests.row.clearing", "requests.row.retrying"]) {
+    assert.match(String(zhMessages[key]), /中…?$/u, key);
+  }
+  assert.equal(String(zhMessages["requests.preview.regenerating"]).replace("…", ""), zhMessages["requests.row.regenerating"]);
+  for (const key of ["brief.wait.gap", "brief.wait.approval", "brief.wait.answer"]) {
+    assert.match(String(zhMessages[key]), /^等待了/u, key);
+  }
+  assert.match(String(zhMessages["requests.compose.agentModelThinking"]), /思考强度 \{thinking\}/u);
+  assert.equal(zhMessages["requests.compose.suggestedMark"], "· 建议");
 });
 
 test("one term per meaning on Runs and Agents: 挂起 is a hold only, 获准 is not used for admission", () => {
