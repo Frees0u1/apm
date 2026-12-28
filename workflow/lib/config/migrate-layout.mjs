@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { applyRenamedKeys, HOME_FILES, homeOf, joinKey, keysOfHome, kitDefaults, misplacedByHome, nodeAt, REPO_SETTINGS_KEYS, splitKey, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
 import { readPreferences } from "../../../server/preferences.mjs";
 import { legacyPersonalFile, repoLayer, resolveConfig, revisionOf, setIn } from "./resolve.mjs";
 import { machineProfilesDir, PROFILE_NAME, stateDirOf } from "./paths.mjs";
@@ -127,8 +128,13 @@ function collectNew(ctx) {
   if (!fs.existsSync(dir)) return;
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".yml")).sort()) {
     const name = f.slice(0, -4);
-    const raw = PROFILE_NAME.test(name) ? readRaw(path.join(dir, f), `profile ${name}`) : null;
-    if (!raw) continue;
+    if (!PROFILE_NAME.test(name)) continue;
+    // A file that exists and does not parse is an error: the apply would skip it as "exists" and select it anyway.
+    const raw = readRaw(path.join(dir, f), `profile ${name}`);
+    if (!raw) {
+      ctx.errors.push(`${path.join("profiles", f)}: not a valid YAML mapping. Fix the file or move it aside, then run again`);
+      continue;
+    }
     ctx.machineProfiles.set(name, raw);
     ctx.sources.push({ repo: null, kind: "machine profile", name: `profile:${name}` });
   }
@@ -338,8 +344,19 @@ function planRepoPart(ctx) {
   }
 }
 
+// The open PRs whose branch still has the old repository path, as { list, note }. A GitHub failure is a note, never an error:
+// the list is advice. `apm-flow migrate --apply` reads it before it takes any lock, because GitHub is slow.
+export function listStale(gh) {
+  if (typeof gh?.openPrs !== "function") return { list: [], note: "GitHub is not available: the open PRs with the old path are not listed" };
+  try {
+    return { list: staleBranches(gh, (_text, found) => found.legacy), note: null };
+  } catch (e) {
+    return { list: [], note: `GitHub did not answer (${firstLine(e)}): the open PRs with the old path are not listed` };
+  }
+}
+
 // Step 9: the rename of the repository file in the current checkout.
-function planCheckout(ctx, gh) {
+function planCheckout(ctx, stale) {
   const { store } = ctx;
   const out = { repo: store.slug, rename: null, removed: [], rollout: ROLLOUT, staleBranches: [], notes: [] };
   const own = repoLayer(store.root, stateDirOf(store.slug, store.env));
@@ -348,8 +365,8 @@ function planCheckout(ctx, gh) {
     out.rename = { from: LEGACY_REPO_CONFIG_PATH, to: REPO_CONFIG_PATH };
     for (const key of misplacedByHome(applyRenamedKeys(own.raw).raw, "repo")) out.removed.push({ key, home: homeOf(key), file: HOME_FILES[homeOf(key)].file });
   } else if (own.rel && has(LEGACY_REPO_CONFIG_PATH)) out.notes.push(`${LEGACY_REPO_CONFIG_PATH} is ignored, because ${REPO_CONFIG_PATH} exists; remove the old file by PR`);
-  if (typeof gh?.openPrs === "function") out.staleBranches = staleBranches(gh, (_text, found) => found.legacy);
-  else out.notes.push("GitHub is not available: the open PRs with the old path are not listed");
+  out.staleBranches = stale.list;
+  if (stale.note) out.notes.push(stale.note);
   ctx.checkout = out;
 }
 
@@ -392,7 +409,8 @@ function settingsTarget(ctx) {
 
 // Plans the step `layout`. store: the ConfigStore of the current checkout. answers: { pick: {key: source|"kit"},
 // perRepo: [key], rename: [{repo, name, to}], default: name }. gh: the GitHub reader of stale-branches.mjs, or absent.
-export function planLayout(store, { answers = {}, gh } = {}) {
+// stale: a list that listStale(gh) gave earlier. A caller that holds a lock passes it, so the plan makes no GitHub call.
+export function planLayout(store, { answers = {}, gh, stale = listStale(gh) } = {}) {
   const stores = [...store.repositories().values()].sort((a, b) => a.slug.localeCompare(b.slug));
   const kit = leaves(kitDefaults());
   const ctx = {
@@ -412,7 +430,7 @@ export function planLayout(store, { answers = {}, gh } = {}) {
   planSelection(ctx);
   planRules(ctx);
   planRepoPart(ctx);
-  planCheckout(ctx, gh);
+  planCheckout(ctx, stale);
   planRuntime(ctx);
   const target = settingsTarget(ctx);
   // The check by home. The preflight of `--apply` is not part of the plan.

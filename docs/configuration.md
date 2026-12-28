@@ -143,6 +143,27 @@ The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implemente
 - It drops a runtime override on the old key. Add a new override on `dispatch.capacity.implementer` if you still need one.
 - A second run changes nothing. `--apply` for this step needs no pause.
 
+### Converting to the new layout
+
+`apm-flow migrate` converts every registered repository from the old layout to the new layout. The old layout has the `active` file, the local profiles and `preferences.json`. The new layout has `settings.yml` and the machine profiles. The step runs after the other steps of `migrate`. Run it as a dry run first, then with `--apply`:
+
+- The dry run prints the plan. The plan lists the sources, each conflict, the planned `settings.yml`, the planned machine profiles, the profile selection, the `rules` that move to `permissions.yml`, each value that the step does not copy, the changes to the current checkout and the rollout order. It changes no file. When nothing is left to convert, it prints `layout: nothing to do`. `--json` adds the field `layout`.
+- A conflict is a key with different values in two repositories. The step never picks a value for you. Answer each conflict with a flag. You can repeat each flag.
+  - `--pick <key>=<source>` uses the value of one source that the plan names, or `kit` for the kit default.
+  - `--per-repo <key>` keeps the kit default at the top level and puts the value of each repository into `repos.<owner/repo>`.
+  - `--rename <owner/repo>:<name>=<new name>` renames one of two profiles that have one name and different content.
+  - `--default <profile>` sets `profiles.default`. A tie between profiles needs this flag.
+- `--apply` with an open conflict or an error writes no file of this step. It lists each conflict and each error and exits with code 1.
+- `--apply` checks that each repository loads from the planned files, and writes nothing if a check fails. Then it copies each file that it replaces into `backup/<time>/` next to the file. Then it writes `settings.yml`, the machine profiles and the `rules` of each `permissions.yml`. It loads each repository again. Then it moves the `active` file and the old `profiles/` folder of each repository into `backup/<time>/` in the folder of the repository. At the end it moves `preferences.json` into `backup/<time>/` of the config home.
+- If you change a local profile, or run `profile use`, while the command runs, the command does not switch that repository and says so. Run it again. A changed profile can conflict with the machine profile that the first run wrote. The plan lists the conflict, and `--rename` answers it. The command writes the machine profiles before `settings.yml`, so a stop between two writes keeps every selection.
+- A GitHub failure only removes the list of open PRs with the old path from the output.
+- A second `--pick` for one key, or a second `--default`, is refused.
+- The move of the `active` file is the switch. Until it moves, a repository reads its old files. If a run stops, every repository still has a complete config. Run the same command with the same answers to finish the conversion.
+- At the end, the step renames `.github/apm.example.yml` to `.github/apm/config.yml` in the working tree of the current checkout. It removes the keys whose home is another file and keeps the comments. It does not commit the change, and it does not change the file of another repository. Commit the change by PR after the rollout order that the output prints.
+- A second run changes nothing and prints `layout: nothing to do`.
+
+The spec has the full order of the steps ([section P7](../workflow/spec/config.md#p7-migration-and-compatibility)).
+
 ### Migrating permission grants
 
 Since 0.7.4, a grant in `permissions.yml` is an old permission format. `apm-flow migrate` moves each grant to an `allow` item in `entries` of the same file. Run it as a dry run first, then with `--apply`:

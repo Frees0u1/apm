@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { machineProfilesDir } from "../workflow/lib/config/paths.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { upgradeProfiles } from "../workflow/lib/config/upgrade.mjs";
@@ -165,7 +166,8 @@ test("capacity migrate: apm-flow migrate lists the step in the dry run and appli
   store.addRuntime({ kind: "pause", reason: "away", by: "alice" });
   const applied = migrate(store, { ghFor, apply: true, by: "alice" });
   assert.match(applied.out, /move dispatch\.maxImplementers to dispatch\.capacity\.implementer in profile p\.yml/);
-  assert.match(read(store.profileFile("p")), /implementer: 2/);
+  // The layout step runs after the cap step: the profile moved to the machine profiles with the new key.
+  assert.match(read(path.join(machineProfilesDir(store.env), "p.yml")), /implementer: 2/);
   assert.match(migrate(store, { ghFor, by: "alice" }).out, /nothing to migrate for the implementer cap/);
 });
 

@@ -17,10 +17,14 @@ test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; 
   assert.match(refused.stderr, /run apm-flow migrate/);
   assert.match(ok(cli(root, "migrate")), /would write local profile default/);
   assert.equal(fs.existsSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "migrate", "active")), false);
-  assert.match(ok(cli(root, "migrate", "--apply")), /wrote local profile default/);
-  // With a profile active the v1 import is skipped unless asked for with --force or another --name.
-  assert.doesNotMatch(ok(cli(root, "migrate", "--apply")), /profile default/);
-  assert.match(ok(cli(root, "migrate", "--apply", "--force")), /profile default: already there \(same content\)/);
+  // The v1 import runs first, then the layout step moves the profile to the machine profiles.
+  const applied = ok(cli(root, "migrate", "--apply"));
+  assert.match(applied, /wrote local profile default/);
+  assert.match(applied, /layout: acme\/migrate: switched to the new layout/);
+  // With a profile selected the v1 import is skipped unless asked for with --force or another --name, and the layout step has nothing to do.
+  const again = ok(cli(root, "migrate", "--apply"));
+  assert.doesNotMatch(again, /profile default/);
+  assert.match(again, /layout: nothing to do/);
   fs.writeFileSync(path.join(root, ".github", "apm.yml"), "dispatch:\n  capacity:\n    implementer: 9\n");
   const c = loadConfig(root);
   assert.equal(c.dispatch.capacity.implementer, 2);
@@ -38,7 +42,7 @@ test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; 
 });
 
 test("cli v2: pause works when the config cannot load; resume warns when the base cannot be fetched and still resumes", () => {
-  const root = repo("unloadable");
+  const root = legacyRepo("unloadable");
   assert.throws(() => loadConfig(root), /no active local profile/);
   // A rejection still in force would arm the pause for it; with an unloadable config the pause is unarmed, as warned.
   stateOf(stateDirOf("acme/unloadable")).doc("quota-rejections").set({ agy: { retryAt: Date.now() + 3600_000 } });

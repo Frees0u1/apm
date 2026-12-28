@@ -119,9 +119,11 @@ execFileSync("git", ["init", "-q"], { cwd: root });
 execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/rules.git"], { cwd: root });
 fs.mkdirSync(path.join(root, ".github"), { recursive: true });
 fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), `${example}\npermissions:\n  rules:\n    implementer:\n      - { match: "command foo *", decision: allow }\n      - { match: "command shared *", decision: ask }\n`);
-fs.writeFileSync(path.join(root, ".github", "apm.yml"), "identity: app\nappSlug: acme-bot\n");
-ok(cli(root, "migrate", "--apply"));
-ok(cli(root, "profile", "set", "default", "permissions.rules.implementer", '[{match: "command shared *", decision: ask}, {match: "command mine *", decision: deny}]'));
+// A repository of the old layout: its local profile holds rules (the new layout keeps them in permissions.yml).
+const repoDir = path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "rules");
+fs.mkdirSync(path.join(repoDir, "profiles"), { recursive: true });
+fs.writeFileSync(path.join(repoDir, "profiles", "default.yml"), 'identity: app\nappSlug: acme-bot\npermissions:\n  rules:\n    implementer:\n      - {match: "command shared *", decision: ask}\n      - {match: "command mine *", decision: deny}\n');
+fs.writeFileSync(path.join(repoDir, "active"), "default\n");
 
 const rulesOf = (...args) => JSON.parse(ok(cli(root, "permissions", "rules", ...args, "--json")));
 const explainJson = (role, command) => JSON.parse(ok(cli(root, "permissions", "explain", role, command, "--json")));

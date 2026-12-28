@@ -97,7 +97,8 @@ Setup
                                             deny rules still hold); always expires
   runtime rm <id> | extend <id> --for <dur>|--until <time>
                                             release any runtime entry, or move its expiry
-  migrate [--apply] [--all] [--force] [--name <profile>] [--json]
+  migrate [--apply] [--all] [--force] [--name <profile>] [--json] [--pick <key>=<source|kit>]... [--per-repo <key>]...
+          [--rename <owner/repo>:<name>=<new>]... [--default <profile>]
                                             one-time migrations, a dry run unless --apply. The state rename (docs/configuration.md):
                                             the label, open issues and PRs, live engine state and config;
                                             --apply needs a dispatch-wide pause; --all does every registered repository.
@@ -107,6 +108,14 @@ Setup
                                             "default", made active), PAUSED*, deferred.txt, holds/ and override*.json
                                             into runtime entries, open agents.md lines into runs in state lost; dry
                                             run unless --apply; keeps a backup and never deletes the old files
+                                            The layout step (workflow/spec/config.md, P7) converts every registered repository
+                                            to settings.yml and machine profiles: the dry run prints the plan and each
+                                            conflict; --apply writes nothing while a conflict or an error is open. Answer a
+                                            conflict with --pick <key>=<source|kit> (the value of one source), --per-repo <key>
+                                            (a value for each repository), --rename <owner/repo>:<name>=<new> (two profiles
+                                            with one name) or --default <profile>; repeat a flag for more answers. The old
+                                            files are moved into backup/<time>/. A stopped run continues when you run it again
+                                            with the same answers.
   repos [list] [--json] [--scan <dir>]...   list APM repositories on this machine from the registry and optional scan roots
   repos prune [--dry-run] [--json]          remove the registry entries whose checkout path does not exist; keeps every
                                             entry that exists (a non-git folder, a checkout with no APM config)

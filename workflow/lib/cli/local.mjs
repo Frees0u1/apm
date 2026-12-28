@@ -210,7 +210,7 @@ export async function mcp(cli) {
 }
 
 export async function migrate(cli) {
-  const { cmd, flag, option, emit, kit } = cli;
+  const { cmd, flag, option, options, emit, kit } = cli;
   const [{ v2ctx, byLogin, stateDir }, v2] = await Promise.all([kit(), lib("config/commands")]);
   const { store, root, primary } = v2ctx();
   const apply = flag("--apply");
@@ -218,7 +218,10 @@ export async function migrate(cli) {
   const json = flag("--json");
   const name = option("--name", "default");
   const by = byLogin(root);
-  return emit(cmd, () => v2.migrate(store, { apply, force, json, name, by, explicit: force || name !== "default", primary, stateDir: stateDir(primary || root), all: flag("--all") }));
+  return emit(cmd, () => {
+    const answers = v2.parseLayoutAnswers({ pick: options("--pick"), perRepo: options("--per-repo"), rename: options("--rename"), default: options("--default") });
+    return v2.migrate(store, { apply, force, json, name, by, explicit: force || name !== "default", primary, stateDir: stateDir(primary || root), all: flag("--all"), answers });
+  });
 }
 
 export async function doctor(cli) {
