@@ -86,6 +86,14 @@ test("ordinary ready, design and epic text can use Chinese", () => {
   });
 });
 
+test("one term per meaning on Runs and Agents: 挂起 is a hold only, 获准 is not used for admission", () => {
+  const text = (v: Message) => (typeof v === "string" ? v : Object.values(v).join(" "));
+  for (const [key, value] of Object.entries(apm as Record<string, Message>)) {
+    if (key.startsWith("runs.")) assert.doesNotMatch(text(value), /挂起/, `${key}: 挂起 means a hold, not a suspended run`);
+    if (key.startsWith("runs.") || key.startsWith("agents.")) assert.doesNotMatch(text(value), /获准/, `${key}: 获准 reads as approved`);
+  }
+});
+
 // The English keys of the board client: all of them, minus the shared `kit.*` keys that the board server and engine own.
 const sharedKeys = new Set(Object.keys(sharedEn.messages));
 const clientKeys = Object.keys(en.messages).filter((k) => !sharedKeys.has(k));
