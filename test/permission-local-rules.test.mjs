@@ -195,6 +195,15 @@ test("a file with no rules, and a rules value that is no mapping", () => {
   assert.match(resolveConfig(store, { runtime: false }).errors.join(), /permissions\.yml: rules must be a mapping/);
 });
 
+test("a bad item in rules gives a load error that names permissions.yml", () => {
+  const { store } = setup({ rules: null });
+  fs.writeFileSync(store.permissionsFile, YAML.stringify({ rules: { implementer: [{ match: "command ls", decision: "alow" }] } }));
+  const errors = resolveConfig(store, { runtime: false }).errors;
+  assert.ok(errors.some((e) => /^permissions\.yml: permissions\.rules\.implementer\[0\]\.decision/.test(e)), errors.join("\n"));
+  fs.writeFileSync(store.permissionsFile, YAML.stringify({ rules: { implementr: [{ match: "command ls", decision: "allow" }] } }));
+  assert.ok(resolveConfig(store, { runtime: false }).errors.some((e) => e.startsWith("permissions.yml: ")));
+});
+
 test("rule list: rules of permissions.yml name their file as the source", () => {
   const { store } = setup();
   const layer = ruleLayers(store).find((l) => l.source === "local-rules");

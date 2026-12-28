@@ -300,6 +300,8 @@ function addLocalRulesLayer({ store, add, errors }) {
       errors.push("permissions.yml: rules must be a mapping of role to a list of rules");
       return;
     }
+    // The effective check at the end names no file, so each error of the list also gets its own label here.
+    errors.push(...validateValue({ permissions: { rules } }).errors.map((e) => `permissions.yml: ${e}`));
     add({ permissions: { rules } }, { layer: "local-rules", file: store.permissionsFile });
   } catch (e) {
     errors.push(e.message);
