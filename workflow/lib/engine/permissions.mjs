@@ -28,6 +28,7 @@ import { npmScriptsContext } from "./npm-scripts.mjs";
 import { registryConfigContext } from "./registry-config.mjs";
 import { BYPASS_MODES, providerFor } from "../providers/index.mjs";
 import { isTerminal, listRuns, readRun, transition, updateRun } from "./runs.mjs";
+import { activeDecisionGrants } from "./decision-grants.mjs";
 import { hasFreeRoleSlot } from "./non-blocking.mjs";
 import { editBinding, listBindings, readBinding, refusalOf } from "./implementers.mjs";
 import { stateFromAgent } from "./backend.mjs";
@@ -366,7 +367,9 @@ const decideFor = (engine, r, request, ctx) => {
   }
 };
 const decideOnce = (engine, r, request, ctx) => {
-  const full = { ...hostContext(ctx.repo), unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, verification: engine.config?.verification, skills: configuredSkills(engine.config), rules: roleRules(engine.config, r.role, engine.now?.()), now: engine.now?.(), state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], readable: readableDirs(engine.config), trustedDomains: engine.config?.permissions?.trustedDomains, loopbackPorts: engine.config?.permissions?.loopbackPorts, reservedPorts: reservedLoopbackPorts(), ...ctx };
+  // The decision grants of this run only, read from its record now (a run that ended has none in force).
+  const decisionGrants = activeDecisionGrants(readRun(engineState(engine), r.run) ?? r, engine.now?.() ?? Date.now());
+  const full = { ...hostContext(ctx.repo), decisionGrants, unattended: unattendedFor(engine, r), commands: engine.config?.commands, checks: engine.config?.checks, verification: engine.config?.verification, skills: configuredSkills(engine.config), rules: roleRules(engine.config, r.role, engine.now?.()), now: engine.now?.(), state: engine.dir, kit: r.provider ? kitReadPaths(engine.config, r.provider) : [], readable: readableDirs(engine.config), trustedDomains: engine.config?.permissions?.trustedDomains, loopbackPorts: engine.config?.permissions?.loopbackPorts, reservedPorts: reservedLoopbackPorts(), ...ctx };
   return decide({ run: { role: r.role, provider: r.provider }, policy: rolePolicy(engine.config, r.role), grants: localLayer(engine), request, ctx: withNpmScripts(full, request) });
 };
 

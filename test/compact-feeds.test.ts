@@ -227,10 +227,10 @@ test("compact for-you keeps only the newest report of a follow-up, chosen by tim
     at: AT, status: "needs-attention", v: 2, summary: "Two wait on you.", changes: ["PR 4 merged"], action: "Look at #9",
     needsYou: [{ ref: { kind: "pr" as const, number: 5 }, reason: "Approval waits", action: "Approve" }, { ref: null, reason: "No ref", action: "Decide" }],
     items: [{ ref: { kind: "issue" as const, number: 12 }, title: "Short", stage: "Working", blocker: null, next: "Review" }],
-    metrics: [{ label: "Asks", value: "4, down 2" }],
+    metrics: [{ label: "Asks", value: "4, down 2" }], missing: [],
   };
   const older = { ...v2, at: "2026-12-23T10:00:00.000Z", needsYou: [], items: [], metrics: [], changes: [], action: null };
-  const legacy = { at: "2026-12-22T10:00:00.000Z", status: "on-track", summary: "old", changes: ["c"], action: null, needsYou: [], items: [], metrics: [] };
+  const legacy = { at: "2026-12-22T10:00:00.000Z", status: "on-track", summary: "old", changes: ["c"], action: null, needsYou: [], items: [], metrics: [], missing: [] };
   for (const reports of [[legacy, older, v2], [v2, legacy, older], [older, v2, legacy]]) {
     const compact = forYouSchema.parse(compactForYou({ ...model, followUps: [{ ...model.followUps![0], reports }], needsYou: { ...model.needsYou, items: [] } }));
     assert.deepEqual(compact.followUps![0].reports, [followUpReportSchema.parse(v2)]);
@@ -249,7 +249,7 @@ test("compact for-you first event with 5 follow-ups of 20 reports each stays und
   const text = "本周有两个 PR 等你批准：#101 与 #102，CI 全绿但 verifier 尚未给出结论。".repeat(8);
   const reports = Array.from({ length: 20 }, (_, i) => ({
     at: new Date(Date.parse(AT) - i * 3_600_000).toISOString(), status: "needs-attention", v: 2, summary: text, changes: [text.slice(0, 200)], action: "Look at #101",
-    needsYou: [{ ref: { kind: "pr" as const, number: 101 }, reason: text.slice(0, 120), action: "Approve" }], items: [], metrics: [{ label: "Asks", value: "4" }],
+    needsYou: [{ ref: { kind: "pr" as const, number: 101 }, reason: text.slice(0, 120), action: "Approve" }], items: [], metrics: [{ label: "Asks", value: "4" }], missing: [],
   }));
   assert.ok(size(reports[0]) > 1200, `one report is ${size(reports[0])} B`);
   const followUps = Array.from({ length: 5 }, (_, i) => ({ ...model.followUps![0], id: `fu-${i + 1}`, title: `Follow-up ${i + 1}`, reports }));

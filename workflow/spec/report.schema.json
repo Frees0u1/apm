@@ -143,6 +143,12 @@
           "label",
           "does"
         ],
+        "not": {
+          "required": [
+            "allows",
+            "subscribe"
+          ]
+        },
         "properties": {
           "id": {
             "type": "string",
@@ -200,6 +206,25 @@
                     "type": "null"
                   }
                 ]
+              }
+            }
+          },
+          "allows": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "pattern",
+              "run"
+            ],
+            "properties": {
+              "pattern": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9._/:=%@+-]+(?: [ -~]*[!-~])?$"
+              },
+              "run": {
+                "const": "resume"
               }
             }
           }
@@ -456,6 +481,21 @@
         }
       },
       "then": {
+        "properties": {
+          "options": {
+            "items": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "allows"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        },
         "not": {
           "anyOf": [
             {
@@ -749,8 +789,17 @@
           "options": {
             "items": {
               "not": {
-                "required": [
-                  "subscribe"
+                "anyOf": [
+                  {
+                    "required": [
+                      "subscribe"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "allows"
+                    ]
+                  }
                 ]
               }
             }
@@ -846,8 +895,17 @@
           "options": {
             "items": {
               "not": {
-                "required": [
-                  "subscribe"
+                "anyOf": [
+                  {
+                    "required": [
+                      "subscribe"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "allows"
+                    ]
+                  }
                 ]
               }
             }

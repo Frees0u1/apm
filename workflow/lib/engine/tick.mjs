@@ -449,7 +449,8 @@ function routeFollowUp(ctx, r) {
     const eventId = ["needs-attention", "done"].includes(res.status) ? "follow-up.needs-you" : "follow-up.report";
     emitNotify(engine.config, eventId, { summary: res.summary, title: getFollowUp(engine.state, id)?.title ?? id }, { dir: engine.dir, now, repo: engine.repo, key: `${eventId} ${r.run}`, windowMs: 0 });
   }
-  finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next: "none" } }, now);
+  // `missing` sits on the run record next to `denials`. An `unknown` report, and a v1 or v2 report, has none: it stores [].
+  finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next: "none" }, missing: res.missing ?? [] }, now);
   routed.push({ run: r.run, next: "none" });
 }
 

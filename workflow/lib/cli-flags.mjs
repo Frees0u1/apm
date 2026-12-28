@@ -62,7 +62,7 @@ export const FLAGS = {
   "supervisor defect": { "--title": true }, "supervisor summary": { "--json": false, "--since": true },
   "supervisor mode": { "--by": true, "--json": false, "--authorize": false, "--bind-claim": false },
   "supervisor approve": { "--head": true, "--reason": true },
-  "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true },
+  "supervisor allow": { "--role": true, "--for": true, "--reason": true }, "supervisor answer": { "--reason": true }, "supervisor grant": { "--pattern": true, "--reason": true },
   merge: { "--paseo": false, "--json": false },
   admit: { "--role": true, "--issue": true, "--pr": true, "--phase": true, "--provider": true, "--model": true, "--effort": true, "--force": false, "--continue": false, "--start": false, "--json": false, "--dry-run": false },
   decide: { "--pattern": true, "--note": true, "--by": true, "--on": true },

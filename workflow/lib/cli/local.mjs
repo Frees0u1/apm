@@ -2,6 +2,7 @@
 // `schedule`, `hooks`, `memory`, `lint`, `state` and `agy-settings`. bin/cli.mjs dispatches here from its
 // COMMAND_TABLE and passes the handler context (the parsed command line, fail, kit, print and the other shared helpers).
 import { loadChecked } from "../kit-intact.mjs";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -163,10 +164,35 @@ export async function test(cli) {
   // commit is recorded or the recorded one cannot be read: the command then could be one the branch chose.
   const example = config.files.example;
   if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
+  const { stateDir } = await kit();
   return runTest({
     command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
     ...containerSettings(config),
+    onEnd: (record) => appendTestRun(() => path.join(stateDir(primaryRoot(root)), TEST_RUNS_FILE), () => ({ ...record, head: headOf(root) }), cli.stderr),
   });
+}
+
+// The run log of `apm-flow test`: one JSON line for each full run in the state directory of the primary checkout. The
+// host-load experiment reads it (scripts/host-load-experiment.mjs). A failed write prints one warning line and nothing else.
+const TEST_RUNS_FILE = "test-runs.jsonl";
+// `fileOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
+function appendTestRun(fileOf, recordOf, stderr) {
+  try {
+    const file = fileOf();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${JSON.stringify(recordOf())}\n`);
+  } catch (e) {
+    stderr.write(`warning: the test run log was not written (${e.code ?? e.message})\n`);
+  }
+}
+
+// The head of the checkout, or null when git cannot say.
+function headOf(root) {
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 export async function cleanup(cli) {
