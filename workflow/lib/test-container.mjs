@@ -85,8 +85,11 @@ const sh = (s) => `'${String(s).replaceAll("'", "'\\''")}'`;
 
 // The shell script that runs in the container. `dirs` is { gitdir, gitcommon } of the host checkout (git-dirs.mjs): in a
 // linked worktree `.git` is a file that points into the primary checkout, so the copy gets a repository of its own
-// whose objects come from the read-only mounted common dir.
-export function containerScript({ command, setup, dirs = {} }) {
+// whose objects come from the read-only mounted `objects` folder of the common dir. The host resolves HEAD (`head`, a
+// hex object id), so no git command in the container reads the host repository or its config.
+const HEX_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+export function containerScript({ command, setup, dirs = {}, head }) {
   const lines = [
     "set -e",
     `export npm_config_cache=${CACHE}`,
@@ -99,13 +102,16 @@ export function containerScript({ command, setup, dirs = {} }) {
     `cd ${WORK}`,
   ];
   if (dirs.gitdir && dirs.gitcommon) {
+    if (!HEX_ID.test(String(head))) throw new Error("the HEAD of the linked worktree is not a hex object id");
+    const objects = `${dirs.gitcommon}/objects`;
+    const fail = `test-slot: cannot make the copy of the linked worktree a git repository (alternates ${objects}); the container runtime must share that path and user 1000 must read it`;
     lines.push(
       "if [ -f .git ]; then",
       "  rm -f .git",
-      "  git init -q",
-      `  echo ${sh(`${dirs.gitcommon}/objects`)} > .git/objects/info/alternates`,
-      `  git update-ref HEAD "$(git --git-dir=${sh(dirs.gitdir)} rev-parse HEAD)"`,
-      "  git reset -q",
+      `  git init -q && echo ${sh(objects)} > .git/objects/info/alternates && git update-ref HEAD ${sh(head)} && git reset -q || {`,
+      `    echo ${sh(fail)} >&2`,
+      "    exit 1",
+      "  }",
       "fi",
     );
   }
@@ -119,8 +125,8 @@ export function runArgs({ name, image, cwd, dirs = {}, env, script }) {
   for (const p of [cwd, dirs.gitcommon].filter(Boolean)) if (p.includes(",")) throw new Error(`the path "${p}" has a comma, which a container mount cannot take`);
   const mount = (src, dst) => ["--mount", `type=bind,src=${src},dst=${dst},readonly`];
   const args = ["--name", name, "--init", "--user", "1000:1000", ...mount(cwd, SRC)];
-  if (dirs.gitcommon) args.push(...mount(dirs.gitcommon, dirs.gitcommon));
-  if (dirs.gitdir) args.push(...mount(dirs.gitdir, dirs.gitdir));
+  // Only the object store: the host config, hooks and refs never reach the container.
+  if (dirs.gitcommon && dirs.gitdir) args.push(...mount(`${dirs.gitcommon}/objects`, `${dirs.gitcommon}/objects`));
   args.push("--mount", `type=volume,src=${CACHE_VOLUME},dst=${CACHE}`);
   for (const [k, v] of Object.entries(env)) args.push("-e", `${k}=${v}`);
   args.push(image, "sh", "-c", script);
@@ -155,11 +161,28 @@ async function copyOutput({ runtime, name, cwd, out, warn }) {
   }
 }
 
+// The HEAD of the checkout, resolved on the host; null when git cannot tell.
+function headOf(cwd) {
+  try {
+    return spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).stdout.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+// The HEAD for the script of a linked worktree (undefined elsewhere). Throws when the host cannot give a hex object id.
+function linkedHead(dirs, cwd, head) {
+  if (!dirs.gitdir || !dirs.gitcommon) return undefined;
+  const sha = head ?? headOf(cwd);
+  if (!HEX_ID.test(String(sha))) throw new Error("the HEAD of the linked worktree cannot be resolved on the host");
+  return sha;
+}
+
 // Prepares one container run: asks the runtime, removes the containers of dead wrappers, gets the image. Returns
 // { ok: false, reason } when the run cannot happen in a container (the caller falls back to the host), else
 // { ok: true, name, start(), finish(code), stop() }. `start()` returns the child process of the run, with `pid`,
 // `exitCode`, `signalCode` and the events `exit` and `error`.
-export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env = process.env, runtime, pid = process.pid, signal, dirs, alive = isAlive }) {
+export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env = process.env, runtime, pid = process.pid, signal, dirs, head, alive = isAlive }) {
   const probe = await runtime.probe({ timeoutMs: PROBE_MS, signal });
   if (!probe.ok) return { ok: false, reason: `no container runtime answers (${probe.reason})` };
   let spec;
@@ -188,7 +211,7 @@ export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env
   const gd = dirs ?? gitDirs(cwd);
   let args;
   try {
-    args = runArgs({ name, image, cwd, dirs: gd, env: containerEnv(env), script: containerScript({ command, setup, dirs: gd }) });
+    args = runArgs({ name, image, cwd, dirs: gd, env: containerEnv(env), script: containerScript({ command, setup, dirs: gd, head: linkedHead(gd, cwd, head) }) });
   } catch (e) {
     return { ok: false, reason: e.message };
   }

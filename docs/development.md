@@ -114,6 +114,10 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | English | zh-CN | Context |
    |---|---|---|
    | Workspace | 工作区 | Paseo checkout source |
+   | For you | 需要你 | Tab, sidebar and profile back link |
+   | Push | 推送 | Notification channel |
+   | Inbox | 收件箱 | Notification channel |
+   | Off | 关闭 | Notification channel |
    | Pipeline | 流水线 | The Agents view calls this a line in English |
    | Token | Token | Usage count in Stats |
    | Draft | 草稿 | A request or PR in draft form |
@@ -138,6 +142,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
+   | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
+   | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
+   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
+   | Hold, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂 |
+   | Provider | 提供方 | A model provider such as claude. Not provider or 提供商 |
+   | Agent | agent | Kept in English, also in the decision cards. Not 代理 |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
@@ -145,7 +155,22 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 
-   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
+   The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Slot | 名额 | A run place of a role |
+   | Quota | 额度 | Provider usage limit |
+   | Broker denial | 权限拒绝 | Runs diagnostics. Do not use 代理, which reads as Agent |
+   | Admitted | 待启动 | A job that starts at the next tick. Do not use 获准, which reads as approved (审批) |
+   | Suspended run | 等你处理 | A run that waits on you in Runs. Keep 挂起 for a hold (`agents.booth.holds`) |
+   | Backing off | {minutes} 分钟后重试 | The engine waits, then retries |
+
+   The key `agents.lane.blocked` shows the state label `Blocked` exactly.
+
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The decision keys `kit.decision.*` already use 挂起. The Needs you and the other kit batches move the remaining 已搁置 to 挂起 together.
+
+   The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
@@ -164,8 +189,14 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Test both `tasks.move.failed*` messages. Only `failedBack` gives the restored state.
    Test the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved` with a custom name.
 
+The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
+In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
+In the drafting agent button, write 思考强度 and a space before the inserted thinking level.
+In requests, use 关闭提示 to dismiss a notification and 关闭 to close an issue.
+
 Reviewed batches:
 
+- **Board navigation and summaries (#2290).** The `shell.*`, `sidebar.*`, `board.*`, `docs.*` and `kept.*` keys in `client/i18n/zh-CN/shell.ts`. It also covers the client keys `kit.more`, `kit.ghSignedOut`, `kit.checkAgain`, `kit.copyCommand`, `kit.loadFailed` and `kit.closeA11y`.
 - **Needs you cards.** The `needsYou.*` keys in `client/i18n/zh-CN/for-you.ts` follow these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
@@ -173,6 +204,9 @@ Reviewed batches:
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
+- **Engine controls.** The `engine.*` keys of `client/i18n/zh-CN/apm.ts`: the APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status. Use 停用, 收尾 and 停止领取 as in the glossary. Do not use slang such as 不接新活 or the word 排空. `engine.pause.intro.noNew` is the only key that names workflow labels (`Ready`, `Backlog`), and `labelNames` checks it.
+  - The engine button shows the state with `engine.control.noNewState` (已停止领取) and `engine.control.draining` (正在收尾). The menu row, sheet title and confirm button use the action form (停止领取, 收尾).
+  - The shared state words in `shared/i18n/catalogs/zh-CN.mjs` (`kit.panel.status.state.no-new`, `kit.panel.status.header.noNew`, `kit.panel.status.state.stopped`) and `sidebar.engine.off` still use the older terms. The batches for the shared `kit.*` panel text (#2301, #2302) must align them with the glossary terms 停止领取, 收尾 and 停用.
 
 #### Catalogs and lookup
 
@@ -478,7 +512,7 @@ Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover 
 - **Sweep.** Each test file process first removes the folders of dead runs, in the system temporary folder (`apm-test-XXXXXX`) and in `.apm/tmp` (`test-XXXXXX`). The sweep removes a folder only when all of these are true: the name has exactly that form (it does not match `apm-test-slots-<uid>`), the entry is a real folder of the same user, neither the owner pid nor the test pid is alive, and the start time is more than 60 seconds ago. A folder with no owner record comes from an older version of the code. The sweep removes it only when its modification time is more than 24 hours ago. A run killed with SIGKILL thus leaves its folder only until the next run. A direct run of one file (`node … --test test/<file>`) does the same. `APM_TEST_REPO_TMP` replaces the `.apm/tmp` base (the tests of the setup use it, so they never list the real folder of the checkout). Folders in the system temporary folder with other names, from versions before the setup moved `TMPDIR`, stay. Remove them by hand once.
 - **Compile cache.** Node can keep compiled code between runs (#1866). The folder is `apm-test-compile-cache-<uid>` in the system temporary folder. It has mode 0700. `test/setup.mjs` sets `NODE_COMPILE_CACHE` to this folder with `??=`, for the processes that a test file starts, and it turns the cache on for the modules that the test file process loads after the setup (`module.enableCompileCache`). `apm-flow test` does not set the variable, so the runner process itself starts without the cache. The setup reads the system temporary folder before it changes `TMPDIR`, so the folder is outside the repository and outside the run folder. A value that is already set stays. The cache is never test state: Node checks each entry against the source and the V8 flags, so an old entry gives only a miss. Node keys each entry by the absolute path of the source file, so each new checkout path adds a full set of entries (about 450 000 files a day on a busy host). The limit: after it chooses the folder, `test/setup.mjs` calls `pruneCompileCache` (`scripts/test-tmp.mjs`). It removes the entry files that are older than 24 hours (by mtime, because Node writes an entry once) and the version folders that become empty. It runs at most once in each hour for all test file processes together: a stamp file and an exclusive-create lock file in the folder decide which process prunes. It uses `lstat` only, never follows a link, and skips folders and files of another user. It ignores each error. It never prunes a `NODE_COMPILE_CACHE` that the caller set. A second run within a day in the same checkout still hits the cache. A checkout with no run for more than a day gets one cold run. A test that needs a cold start sets its own `NODE_COMPILE_CACHE`. When the folder cannot be made, is a link, or belongs to another user, no cache is set and the run goes on without it. The sweep never removes the folder, because its name does not match `apm-test-XXXXXX`. Delete it by hand to start cold.
 - **Container runner.** Set `engine.hostLoad.testRunner: container` in a local profile (policy scope) to run `commands.test` in a Linux container (`workflow/lib/test-container.mjs`). The slot, the active-test marker, the exit code and the signal behavior do not change.
-  - **Copy.** The container mounts the checkout read-only at `/src`. It copies the checkout to a folder inside the container, without `node_modules` and `.apm`. In a linked worktree it also mounts the git common dir and the worktree git dir read-only, and it makes the copy a git repository of its own, so git works there. It runs `testContainer.setup` (default `commands.setup`, else `npm ci`) and then `commands.test`, as the user `1000:1000`. A named volume `apm-test-cache` keeps the npm cache between runs.
+  - **Copy.** The container mounts the checkout read-only at `/src`. It copies the checkout to a folder inside the container, without `node_modules` and `.apm`. In a linked worktree the host resolves `HEAD`. The container mounts only the `objects` folder of the git common dir, read-only, and makes the copy a git repository of its own with that folder as alternate object store, so git works there. No git command in the container reads the host git config, hooks or worktree git dir. If this git step fails, the container prints one `test-slot:` line to stderr. The line names the step and the prerequisite: the container runtime shares the `objects` path, and user `1000` can read it. If the host cannot resolve `HEAD`, the run falls back to the host with one warning. It runs `testContainer.setup` (default `commands.setup`, else `npm ci`) and then `commands.test`, as the user `1000:1000`. A named volume `apm-test-cache` keeps the npm cache between runs.
   - **Outputs.** After the run, the kit copies only the `testContainer.outputs` paths back with `docker cp` and removes the container. The run writes nothing to the checkout through a mount.
   - **Image.** `testContainer.image` names an image. `testContainer.dockerfile` is built with no build context. It must be a regular file inside the checkout: a link or a device is refused, and the run goes on the host with a warning. `testContainer.image` must be an image reference with no leading `-` and no whitespace. With neither, the kit builds `node:<major>` with `git` and `python3`. The tag is a hash of the Dockerfile text. The build gets no `--build-arg` and no host environment.
   - **Build permissions.** If Docker uses Buildx to build the image, Buildx must be able to write its activity record on the host. If the build fails, check the warning for the path that Docker could not write. The kit then runs the tests on the host.

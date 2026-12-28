@@ -26,6 +26,8 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];
 
 const labelNames = {
+  "board.manual.label": ["Manual"],
+  "board.manual.a11y": ["Manual"],
   "tasks.column.ready": ["Ready"],
   "tasks.column.working": ["Working"],
   "tasks.column.pendingreview": ["PendingReview"],
@@ -45,6 +47,7 @@ const labelNames = {
   "kit.decision.stageAccept.question": ["PendingReview"],
   "kit.decision.stageAccept.accept.effect": ["Ready"],
   "kit.cards.action.ready": ["Ready"],
+  "agents.lane.blocked": ["Blocked"],
 };
 
 test("Blocked controls describe the issue regardless of the repository label", () => {
@@ -103,6 +106,20 @@ test("zh-CN For you card terms match the rest of the board", () => {
   }
 });
 
+test("zh-CN decision cards use one term for hold, agent and provider", () => {
+  for (const [key, message] of Object.entries(sharedZh.messages)) {
+    if (!key.startsWith("kit.decision.")) continue;
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) assert.doesNotMatch(form.replace(/\{[^}]*\}/g, ""), /搁置|暂挂|代理|provider/, `${key}: use 挂起, agent and 提供方`);
+  }
+  assert.equal(sharedZh.messages["kit.decision.option.hold.label"], "挂起");
+  assert.equal(sharedZh.messages["kit.decision.verifierLoop.hold.label"], "挂起");
+  // Role words stay English on the cards; the close and new-agent buttons name their action.
+  assert.match(String(sharedZh.messages["kit.decision.stalled.retryReviewer.label"]), /reviewer/);
+  assert.match(String(sharedZh.messages["kit.decision.option.close.label"]), /关闭/);
+  assert.match(String(sharedZh.messages["kit.decision.quotaHandoff.fresh.label"]), /agent/);
+});
+
 test("label checks reject missing names, changed case and partial matches", () => {
   const key = "engine.pause.intro.noNew";
   for (const other of ["Backlog", "ready和Backlog", "NotReady和Backlog"]) {
@@ -126,6 +143,33 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
     "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
   });
+});
+
+test("request controls distinguish dismissal from closure and keep short button labels", () => {
+  assert.notEqual(zhMessages["requests.toast.dismiss"], zhMessages["requests.row.close"]);
+  for (const key of ["requests.preview.confirm", "requests.preview.regenerating", "requests.row.settingType"]) {
+    assert.match(String(zhMessages[key]), /^\p{Script=Han}{2,6}…?$/u, key);
+  }
+});
+
+test("one screen uses one term for a busy state, a finished wait and the thinking level", () => {
+  for (const key of ["requests.preview.regenerating", "requests.preview.filing", "requests.row.regenerating", "requests.row.drafting", "requests.row.filing", "requests.row.settingType", "requests.row.closing", "requests.row.clearing", "requests.row.retrying"]) {
+    assert.match(String(zhMessages[key]), /中…?$/u, key);
+  }
+  assert.equal(String(zhMessages["requests.preview.regenerating"]).replace("…", ""), zhMessages["requests.row.regenerating"]);
+  for (const key of ["brief.wait.gap", "brief.wait.approval", "brief.wait.answer"]) {
+    assert.match(String(zhMessages[key]), /^等待了/u, key);
+  }
+  assert.match(String(zhMessages["requests.compose.agentModelThinking"]), /思考强度 \{thinking\}/u);
+  assert.equal(zhMessages["requests.compose.suggestedMark"], "· 建议");
+});
+
+test("one term per meaning on Runs and Agents: 挂起 is a hold only, 获准 is not used for admission", () => {
+  const text = (v: Message) => (typeof v === "string" ? v : Object.values(v).join(" "));
+  for (const [key, value] of Object.entries(apm as Record<string, Message>)) {
+    if (key.startsWith("runs.")) assert.doesNotMatch(text(value), /挂起/, `${key}: 挂起 means a hold, not a suspended run`);
+    if (key.startsWith("runs.") || key.startsWith("agents.")) assert.doesNotMatch(text(value), /获准/, `${key}: 获准 reads as approved`);
+  }
 });
 
 // The Live updates flow: no value names a workflow label (the label checks above have no entry for it),

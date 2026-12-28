@@ -198,7 +198,7 @@ test("loadConfig and doctor name the path that was read, and apm-flow test's loa
   const old = repo({ [OLD]: cfg("old-test") });
   const oldChecks = configChecks(old.root).results;
   assert.match(oldChecks.find((x) => x.id === "config").detail, /^\.github\/apm\.example\.yml \(origin\/main@/);
-  assert.match(oldChecks.find((x) => x.id === "config.warn").detail, /old location of the repository config/);
+  assert.match(oldChecks.find((x) => x.id === "config.layout").detail, /old location of the repository config/);
 });
 
 test("doctor config.tree names the working-tree path when the PR's own new file is invalid", () => {
