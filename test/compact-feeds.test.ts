@@ -240,6 +240,12 @@ test("compact for-you keeps only the newest report of a follow-up, chosen by tim
   assert.deepEqual(wireOf([legacy]).map((r) => Object.keys(r).sort()), [["at", "changes", "status", "summary"]]);
   assert.deepEqual(wireOf([legacy, older]).map((r) => Object.keys(r).sort()), [["at", "status", "summary", "v"]]);
   assert.deepEqual(wireOf([]), []);
+  // The compact feed has no `details` text, and says `hasDetails: true` when there is some.
+  const [withDetails] = wireOf([{ ...v2, v: 4, details: "## Long text" }]);
+  assert.equal("details" in withDetails, false);
+  assert.equal(withDetails.hasDetails, true);
+  assert.equal("hasDetails" in wireOf([v2])[0], false);
+  assert.equal("hasDetails" in wireOf([{ ...v2, details: "" }])[0], false);
 });
 
 test("compact for-you first event with 5 follow-ups of 20 reports each stays under 10 KB (#2255)", () => {

@@ -3,9 +3,9 @@
 // (report, remove, seen) or the profile save (Pause all, Resume all). The report shows beside the list on a wide screen and in
 // a sheet on a phone.
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, Markdown, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useContext, useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Text, View, type TextStyle } from "react-native";
 import { configGet, followUpRemove, followUpReport, followUpSchedule, followUpSeen, profileSave } from "../shared/contracts";
 import { valueAt, type FollowUpRef, type FollowUpRow } from "../shared/panel.ts";
@@ -17,7 +17,7 @@ import { FeedRetry } from "./FeedGate";
 import { Btn, Empty, InlineError, MONO, msg, open, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { useFollowUpHistory } from "./useFollowUpHistory";
 import {
-  clockText, formatScheduleDays, isV2Report, latestReport, nextShown, REF_LABEL, refUrl, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, statusText, unseenCardKey, whenText,
+  clockText, formatScheduleDays, isV2Report, latestReport, linkRefs, nextShown, REF_LABEL, refUrl, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, splitTables, statusText, unseenCardKey, whenText,
   type FollowUpReport, type NextShown,
 } from "./follow-ups";
 import { EditFollowUpSheet, EditScheduleSheet } from "./FollowUpForms";
@@ -135,7 +135,7 @@ function ReportGroup({ title, children }: { title: string; children: ReactNode }
 
 // One report. A v2 report shows its headline, then Needs you, changes, items, metrics and the action, each in its own group and
 // with no group when it is empty. Text wraps: no line needs a horizontal scroll. A v1 entry shows its summary, changes and action.
-function ReportBody({ r, repo }: { r: FollowUpReport; repo: string }) {
+function ReportBody({ r, repo, loading }: { r: FollowUpReport; repo: string; loading: boolean }) {
   const { c } = useUi();
   const t = useT();
   const text = { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground } as const;
@@ -193,6 +193,27 @@ function ReportBody({ r, repo }: { r: FollowUpReport; repo: string }) {
         </ReportGroup>
       ) : null}
       {r.action ? <ReportGroup title={t("followUp.action")}><Text style={text}>{r.action}</Text></ReportGroup> : null}
+      {r.details || r.hasDetails ? <DetailsGroup details={r.details} loading={loading} repo={repo} /> : null}
+    </View>
+  );
+}
+
+// The long part of a v4 report (design 12.2): closed by default; the parent keys it by the report, so each report starts closed.
+// The compact feed has no text (`hasDetails`): the group shows a Skeleton until the history brings it. A table sits in its own
+// horizontal box, so a wide table never widens the page.
+function DetailsGroup({ details, loading, repo }: { details: string | null; loading: boolean; repo: string }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  const parts = useMemo(() => (details ? splitTables(linkRefs(details, repo)) : []), [details, repo]);
+  return (
+    <View style={{ gap: space[1], minWidth: 0 }}>
+      <View style={{ flexDirection: "row" }}>
+        <Btn kind="quiet" iconRight={open ? "ChevronDown" : "ChevronRight"} expanded={open} label={t("followUp.details")} a11y={t(open ? "followUp.hideDetailsA11y" : "followUp.showDetailsA11y")} onPress={() => setOpen((v) => !v)} />
+      </View>
+      {open && details === null && loading ? <Skeleton h={96} r={radius.panel} /> : null}
+      {open ? parts.map((p, i) => (p.table
+        ? <ScrollView key={i} horizontal showsHorizontalScrollIndicator><Markdown>{p.text}</Markdown></ScrollView>
+        : <View key={i} style={{ minWidth: 0 }}><Markdown>{p.text}</Markdown></View>)) : null}
     </View>
   );
 }
@@ -320,7 +341,7 @@ function ReportPane({ f, env, busy, locked, failure, onReport, onRemove, onToggl
           {shown ? <StatusTag status={shown.status} /> : null}
           {earlier ? <Btn kind="quiet" label={t("followUp.latest")} a11y={t("followUp.latestA11y")} onPress={() => setPicked(null)} /> : null}
         </View>
-        {shown ? <ReportBody r={shown} repo={env.repo} /> : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("followUp.noReports")}</Text>}
+        {shown ? <ReportBody key={shown.at} r={shown} repo={env.repo} loading={history.loading} /> : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("followUp.noReports")}</Text>}
       </View>
       <HistoryList reports={reports} shown={shown} history={history} onPick={setPicked} head={head} />
       <ScheduleRow f={f} next={next} off={busy || locked} onToggle={onToggleSchedule} onEdit={onEditSchedule} onEditFields={onEditFields} />
