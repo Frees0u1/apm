@@ -202,6 +202,15 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   assert.equal(ask.options[0].needsNote, true);
   assert.equal(ask.maintainerOnly, true);
   assert.equal(ask.notifySupervisor, true);
+  requestDecision(dir, {
+    kind: "follow-up-missing", key: "follow-up-missing:fu-1", target: "follow-up-missing:fu-1",
+    question: "Allow?", options: [{ id: "ignore", label: "Ignore", effect: "Ignore items" }, { id: "allow", label: "Allow", effect: "Allow items" }],
+    context: { followUp: "fu-1", items: [{ key: "git status" }] },
+  }, T0);
+  const input = { config, dir, store, now: T0 + 1000 };
+  for (const panel of [panelState(input), liveInboxPart(input)]) {
+    assert.deepEqual(panel.decisions.find((d) => d.kind === "follow-up-missing").context, { role: null, followUp: "fu-1" });
+  }
   // A decision the engine never briefs (the weekly-quota prompt) reports notifySupervisor false.
   requestDecision(dir, { kind: "quota", key: "quota:weekly", target: "quota", ref: null, maintainerOnly: true, notifySupervisor: false, question: "Quota?", options: [{ id: "wait", label: "Wait", effect: "waits" }, { id: "go", label: "Go", effect: "goes" }], context: { role: null } }, T0);
   const quotaDecision = panelState({ config, dir, store, now: T0 + 1000 }).decisions.find((d) => d.kind === "quota");

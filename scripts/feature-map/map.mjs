@@ -136,6 +136,15 @@ export const GROUPS = [
 
   // ── Needs you ────────────────────────────────────────────────
   // One group for each card kind (client/NeedsYou.tsx); a name stays unique inside the view.
+  {
+    view: "Missing permissions", file: "FollowUpMissingCard.tsx", component: "MissingRequest",
+    controls: [
+      ["Pattern checkbox", "{label}"],
+      ["Ignore", '{t("needsYou.missing.ignoreItem", { label })}'],
+      ["Allow", '{t("needsYou.missing.allow")}'],
+      ["Change question", '{t("needsYou.missing.edit")}'],
+    ],
+  },
   { view: "Needs you", file: "NeedsYou.tsx", component: "FilterRow", controls: [["Filter chip", "{`${t(chip.labelKey)}, ${chip.count}`}"]] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", '{t("needsYou.reviewPr", { n: it.pr })}']] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", '{t("needsYou.openReviewOf", { n: e.pr })}']] },

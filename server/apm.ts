@@ -853,6 +853,7 @@ export function createApm(deps: ApmDeps) {
     },
     // The follow-up actions (server/follow-up-actions.ts) run `apm-flow follow-up`; `remove` and `seen` need no JSON answer.
     ...followUpActions({
+      missing: async (repo, args) => (await readOnly(repo, args)).json,
       show: async (repo, id) => (await readOnly(repo, ["follow-up", "show", id, "--json"])).json,
       run: async (repo, args) => writeRawIn(repo, await checkoutFor(repo), args),
     }),

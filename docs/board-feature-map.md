@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-141 views, 399 sites.
+142 views, 403 sites.
 
 ## Board
 
@@ -434,6 +434,17 @@ Component `Pills` in `client/Board.tsx`.
 | Name | Kind |
 |---|---|
 | Column tabs › Column tab | control |
+
+## Missing permissions
+
+Component `MissingRequest` in `client/FollowUpMissingCard.tsx`.
+
+| Name | Kind |
+|---|---|
+| Missing permissions › Pattern checkbox | control |
+| Missing permissions › Ignore | control |
+| Missing permissions › Allow | control |
+| Missing permissions › Change question | control |
 
 ## Needs you
 

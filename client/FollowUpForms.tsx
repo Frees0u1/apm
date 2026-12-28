@@ -326,7 +326,7 @@ function editErrors(f: EditFields, hints: readonly string[], t: ReturnType<typeo
 // A refusal of the command (an older kit with no `follow-up edit`) shows inline and the sheet stays open.
 export function EditFollowUpSheet({ repo, row, onSaved, onClose }: {
   repo: string;
-  row: FollowUpRow;
+  row: Pick<FollowUpRow, "id" | "title">;
   onSaved(): void;
   onClose(): void;
 }) {

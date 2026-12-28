@@ -106,6 +106,37 @@ test("zh-CN For you card terms match the rest of the board", () => {
   }
 });
 
+test("zh-CN panel text keeps one term for hold, suspended run, provider and profile", () => {
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (!key.startsWith("kit.panel.")) continue;
+    const forms = typeof text === "string" ? [text] : Object.values(text);
+    for (const form of forms) {
+      assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
+      assert.doesNotMatch(form, /Provider|配置(?!档)/, `${key}: use 提供方 and 配置档`);
+    }
+    if (key.startsWith("kit.panel.holds.title")) {
+      assert.match(String(text), /已挂起/, key);
+      assert.doesNotMatch(String(text), /休眠|等你处理/, `${key}: a hold is not a suspended run`);
+    }
+    if (/suspend|slot\.suspended/.test(key)) {
+      assert.match(JSON.stringify(text), /等你处理/, `${key}: a suspended run reads 等你处理`);
+    }
+    if (/suspend|slot\.suspended|event\.clear/.test(key)) {
+      assert.doesNotMatch(JSON.stringify(text), /挂起|休眠/, `${key}: 挂起 is for a hold only`);
+    }
+  }
+  // The client keys that show a suspended run use the same term as the panel text.
+  for (const [key, text] of Object.entries(zhMessages)) {
+    if (!/^(runs\.suspended\.|brief\.suspended\.)/.test(key)) continue;
+    assert.doesNotMatch(JSON.stringify(text), /挂起|休眠/, `${key}: a suspended run reads 等你处理`);
+  }
+  // The panel state words follow the engine control terms (停止领取, 收尾, 停用).
+  assert.equal(sharedZh.messages["kit.panel.status.state.no-new"], zhMessages["engine.control.noNewState"]);
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (key.startsWith("kit.panel.")) assert.doesNotMatch(JSON.stringify(text), /新活|不接新|排空|关闭/, `${key}: use 停止领取, 收尾 and 停用`);
+  }
+});
+
 test("zh-CN cards, waiting, For you, notice and server text keep one term per meaning", () => {
   const groups = /^kit\.(cards|waiting|forYou\.reason|notify|server)\./;
   for (const [key, text] of Object.entries(sharedZh.messages)) {
@@ -237,6 +268,75 @@ test("a shared kit key is not a client key, so a part that holds one fails check
 
 test("each part keeps the kept terms and the placeholders of English", () => {
   for (const [name, part] of Object.entries(PARTS)) assert.deepEqual(formProblems(`zh-CN/${name}`, part.messages, en.messages), [], name);
+});
+
+// The batch record of the audit. Each key group names the issues that reviewed it.
+// Keep it in step with "Coverage record" in docs/development.md. A group is a client prefix, `kit` for the client keys
+// `kit.<name>`, or `kit.<group>` for a shared group.
+const batchCoverage: Record<string, number[]> = {
+  settings: [2292, 2293, 2294],
+  common: [2292],
+  i18n: [2292],
+  about: [2292],
+  needsYou: [2295],
+  review: [2296],
+  supervisor: [2297],
+  inFlight: [2296],
+  merged: [2296],
+  followUp: [2297],
+  tasks: [2288],
+  brief: [2289],
+  requests: [2289],
+  engine: [2298],
+  runs: [2299],
+  agents: [2299],
+  stats: [2291],
+  shell: [2290],
+  sidebar: [2290],
+  docs: [2290],
+  board: [2290],
+  kept: [2290],
+  kit: [2290],
+  "kit.decision": [2300],
+  "kit.panel": [2301],
+  "kit.cards": [2302],
+  "kit.waiting": [2302],
+  "kit.forYou": [2302],
+  "kit.notify": [2302],
+  "kit.server": [2302],
+  "kit.sample": [2302],
+};
+const groupOf = (key: string): string => {
+  const [first, second, third] = key.split(".");
+  return first === "kit" && third !== undefined ? `${first}.${second}` : first;
+};
+
+test("each key group of the board has a batch record", () => {
+  const groups = new Set([...Object.keys(en.messages), ...Object.keys(sharedEn.messages)].map(groupOf));
+  for (const group of groups) assert.ok(batchCoverage[group]?.length, `${group}: add it to batchCoverage and to the coverage record in docs/development.md`);
+  for (const group of Object.keys(batchCoverage)) assert.ok(groups.has(group), `${group}: no key has this group`);
+});
+
+test("no zh-CN value on the board uses 搁置 or 配置档案", () => {
+  for (const [key, message] of Object.entries(zhMessages)) {
+    const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
+    for (const form of forms) {
+      assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
+      assert.doesNotMatch(form, /配置档案/, `${key}: a profile reads 配置档`);
+    }
+  }
+});
+
+test("no active profile reads 没有活动配置档 in every view", () => {
+  for (const key of ["engine.providers.noActiveProfile", "followUp.noProfile", "settings.apm.noProfile", "settings.apm.noProfileNote", "settings.notifications.noProfile"]) {
+    assert.match(String(zhMessages[key]), /^没有活动配置档/, key);
+  }
+});
+
+test("the sidebar engine tile uses the engine state words 已启用 and 已停用", () => {
+  assert.equal(zhMessages["sidebar.engine.off"], "已停用");
+  assert.equal(zhMessages["sidebar.engine.on"], "已启用");
+  assert.match(String(zhMessages["sidebar.engine.someOn"]), /已启用$/);
 });
 
 test("each complete part has every English client key of its prefixes", () => {

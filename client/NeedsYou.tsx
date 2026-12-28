@@ -30,6 +30,7 @@ import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactL
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
+import { FollowUpMissingCard } from "./FollowUpMissingCard";
 
 type Confirmer = ReturnType<typeof useConfirm>;
 
@@ -69,7 +70,7 @@ const useRespondRpc = () => useRpc(permissionRespond);
 
 // What every card gets from NeedsYou. The state lives in NeedsYou, not in the cards: one busy flag turns off the buttons of
 // all cards, and what the user typed outlives a tab switch (client/kept.ts). A card reads and writes it through this object.
-type CardEnv = Rpcs & {
+export type CardEnv = Rpcs & {
   locked: boolean;
   repo: string;
   // The key of the card in the inbox, `repo:item key`: the key of every kept answer and busy flag.
@@ -805,6 +806,7 @@ function FollowUpCard({ p, it }: { p: CardEnv; it: FollowUpItem }) {
 // hold, a PR to review, or a follow-up report.
 function NeedsCardView({ p, it }: { p: CardEnv; it: ForYouItem }) {
   if (it.kind === "followUp") return <FollowUpCard p={p} it={it} />;
+  if (it.kind === "decision" && it.decision.kind === "follow-up-missing") return <FollowUpMissingCard p={p} decision={it.decision} />;
   if (it.kind === "decision") return <DecisionCard p={p} d={it.decision} />;
   if (it.kind === "mergeHold") return <MergeHoldCard p={p} e={it.entry} />;
   if (it.kind === "pr") return <PrCard p={p} it={it} />;

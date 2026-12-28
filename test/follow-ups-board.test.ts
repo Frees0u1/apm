@@ -3,6 +3,8 @@
 // Queued, and the actions through `apm-flow follow-up`. Pure and without network: the engine parts are fakes.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { followUpReportSchema } from "../shared/follow-up-report.ts";
 import { createApm, type ApmDeps } from "../server/apm.ts";
 import { forYouOf } from "../server/for-you.ts";
 import { createAnswered } from "../client/answered.ts";
@@ -12,7 +14,8 @@ import {
   historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
-import { followUpEditArgs } from "../server/follow-up-actions.ts";
+import { followUpActions, followUpEditArgs, followUpMissingArgs } from "../server/follow-up-actions.ts";
+import { followUpMissingGet } from "../shared/follow-up-missing-rpc.ts";
 import { followUpAdd, followUpRemove, followUpReport, followUpReports, followUpSchedule, followUpSeen, forYouFeedSchema, queuedJobSchema, runRowSchema, type ForYouFeed } from "../shared/contracts.ts";
 import { createI18n } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
@@ -23,6 +26,47 @@ const cliModule: string = "../workflow/lib/engine/cli.mjs";
 const { normalizeQueued } = (await import(cliModule)) as { normalizeQueued: (entries: unknown[]) => { followUp: string | null }[] };
 
 const REPO = "acme/widgets";
+test("A dash in an ignored key does not block the other proposals", () => {
+  const target = { repo: REPO, id: "fu-1" };
+  const key = "--version check of gh";
+  const items = [
+    { key, shape: key, grantable: false, pattern: null, count7d: 0 },
+    { key: "git status", shape: "git status", grantable: true, pattern: "git status", count7d: 1 },
+  ];
+  assert.deepEqual(followUpMissingGet.output.parse({ followUp: target.id, items }).items, items);
+  assert.deepEqual(followUpMissingArgs({ ...target, ignore: key }), ["follow-up", "missing", target.id, "--ignore", key, "--json"]);
+  assert.deepEqual(followUpMissingArgs({ ...target, ignore: "--" }), ["follow-up", "missing", target.id, "--ignore", "--", "--json"]);
+  assert.throws(() => followUpMissingArgs({ ...target, allow: [key] }));
+});
+
+test("Missing permissions keep exact keys and return only the unresolved items", async () => {
+  const target = { repo: REPO, id: "fu-1" };
+  const item = { key: "git log *", pattern: "git log *", shape: "git log", count7d: 2, grantable: true };
+  const io = followUpActions({
+    show: async () => null,
+    missing: async (repo, args) => {
+      assert.equal(repo, REPO);
+      if (args[2] === "fu-2") return { followUp: target.id, items: [] };
+      assert.deepEqual(args, ["follow-up", "missing", "fu-1", "--json"]);
+      return { followUp: target.id, items: [item] };
+    },
+    run: async (repo, args) => {
+      assert.equal(repo, REPO);
+      if (args.includes("--ignore")) throw new Error("refused");
+      assert.deepEqual(args, ["follow-up", "missing", "fu-1", "--allow", "git status", "--allow", "git diff *", "--json"]);
+      return JSON.stringify({ followUp: target.id, left: [item] });
+    },
+  });
+  assert.deepEqual((await io.followUpMissingGet(REPO, target.id)).items, [item]);
+  await assert.rejects(io.followUpMissingGet(REPO, "fu-2"), /Wrong follow-up/);
+  assert.deepEqual((await io.followUpMissingAnswer({ ...target, allow: ["git status", "git diff *"] })).left, [item]);
+  assert.deepEqual(followUpMissingArgs({ ...target, ignore: item.key }), ["follow-up", "missing", "fu-1", "--ignore", item.key, "--json"]);
+  await assert.rejects(io.followUpMissingAnswer({ ...target, ignore: item.key }), /refused/);
+  for (const allow of [[], ["--ignore"], [""]]) assert.throws(() => followUpMissingArgs({ ...target, allow }));
+  for (const bad of [{ count7d: -1 }, { grantable: false }, { pattern: null }, { sandboxNote: 1 }]) {
+    assert.throws(() => followUpMissingGet.output.parse({ followUp: target.id, items: [{ ...item, ...bad }] }));
+  }
+});
 const AT = "2026-12-27T10:00:00.000Z";
 const rep = (status: string, at: string) => ({ at, run: null, status, summary: `summary ${status}`, needsYou: [], items: [], metrics: [], missing: [], changes: ["c"], action: "act" });
 const row = (over: Partial<FollowUpRow> = {}): FollowUpRow => ({
@@ -358,6 +402,21 @@ test("report parts: reference links point at the selected repository, labels exi
   assert.equal(isV2Report(legacy), false);
   assert.equal(isV2Report({ ...legacy, v: 1 }), false);
   assert.equal(isV2Report({ ...legacy, v: 2 }), true);
+});
+
+test("The report shows Next step only for text", () => {
+  const view = readFileSync(new URL("../client/FollowUps.tsx", import.meta.url), "utf8");
+  assert.match(view, /\{it.next \? <Text .*followUp.nextStep.*\{it.next\}<\/Text> : null\}/);
+  for (const v of [2, 3]) {
+    const item = { ref: { kind: "pr", number: 1 }, title: "Fix", stage: "Merged", blocker: null };
+    const report = { ...rep("done", AT), v };
+    const limit = "x".repeat(99) + "🔴";
+    const items = [{ ...item, next: null }, { ...item, next: "Check" }, { ...item, next: limit }];
+    assert.deepEqual(followUpReportSchema.parse({ ...report, items }).items, items);
+    for (const next of ["", limit + "x"]) {
+      assert.equal(followUpReportSchema.safeParse({ ...report, items: [{ ...item, next }] }).success, false);
+    }
+  }
 });
 
 // A compact For you event carries only the latest report of each follow-up; the report view reads the history on demand.

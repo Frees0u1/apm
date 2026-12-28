@@ -30,6 +30,7 @@ The shared `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`
 `kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` use 已阻塞 in zh-CN, as `tasks.blocked.title` does.
 In zh-CN, these `kit.decision.*` keys keep the exact label name and have a `labelNames` entry: `option.block.effect` (Blocked), `option.giveUpWorker.effect`, `stalled.dropIssuePr.effect`, `stalled.dropIssue.effect` and `blocked.drop.effect` (Triage), `blocked.question`, `blocked.unblock.effect` and `merge.reply.effect` (Blocked), `handback.manual.effect` (Manual), `stageAccept.question` (PendingReview) and `stageAccept.accept.effect` (Ready).
 The other `kit.decision.*` keys name no label.
+The shared `kit.panel.*` messages (status words, holds, runs) name no label either. `kit.panel.status.until.labelled` shows a label name from a runtime value, and the board shows it as GitHub does.
 
 In zh-CN, `tasks.column.ready`, `tasks.column.working` and `tasks.column.pendingreview` show the exact state names.
 Use `Manual` in `tasks.tags.manualA11y`.
@@ -38,6 +39,8 @@ Translate the action in `tasks.block.*`. Use 无状态 for `tasks.state.none`.
 Keep the prior name in `tasks.move.failedBack` and the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved`.
 
 The audit of the zh-CN `settings.live.*` keys (the Live updates row and flow) found no value that names a workflow label. `labelNames` in `test/i18n-zh-CN.test.ts` has no entry for these keys. A value that later names a label needs an entry in the same change. The same test fixes two terms for these keys: a GitHub webhook delivery is 投递, and the Advanced switch is 高级选项.
+
+The final audit of epic #2283 (#2303) covered every client key group and every shared `kit.*` group, listed in "Coverage record" of [`docs/development.md`](../../docs/development.md). It found no new label reference. The `labelNames` entries above are the complete list. `test/i18n-zh-CN.test.ts` fails when a key group has no batch record.
 
 ## Groups
 
