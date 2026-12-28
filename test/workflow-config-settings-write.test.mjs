@@ -297,3 +297,19 @@ test("quota set: a backlog share that cannot be written leaves settings.yml as i
   assert.notEqual(r.status, 0);
   assert.equal(read(SETTINGS), "profiles:\n  default: top3\n");
 });
+
+test("settings: unset removes a retired key and the mappings it leaves empty; set of a retired key stays refused (#2378)", () => {
+  fresh();
+  const root = repo("sw-retired");
+  fs.writeFileSync(SETTINGS, "engine:\n  hostLoad:\n    testRunner: container\nquota:\n  pausePercent: 80 # keep\n");
+  const set = settings(root, "set", ["engine.hostLoad.testRunner", "host"]);
+  assert.notEqual(set.status, 0);
+  assert.match(set.stderr, /engine\.hostLoad\.testRunner: removed/);
+  assert.match(read(SETTINGS), /testRunner: container/, "a refused set changes nothing");
+  ok(settings(root, "unset", ["engine.hostLoad.testRunner"]));
+  assert.deepEqual(readSettings(ENV).raw, { quota: { pausePercent: 80 } });
+  assert.match(read(SETTINGS), /pausePercent: 80 # keep/);
+  const unknown = settings(root, "unset", ["engine.hostLoad.noSuchKey"]);
+  assert.notEqual(unknown.status, 0, "an unknown key is still refused");
+  assert.match(unknown.stderr, /not a config key/);
+});

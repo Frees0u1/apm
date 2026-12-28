@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
-import { HOME_FILES, homeOf, nodeAt, notAKey, REPO_SETTINGS_KEYS, splitKey, validateHomeFile } from "../shared/config-schema.mjs";
+import { HOME_FILES, homeOf, notAKey, REPO_SETTINGS_KEYS, splitKey, validateHomeFile, writableKey } from "../shared/config-schema.mjs";
 import { firstLine } from "../shared/helpers.mjs";
 import { configHome, settingsPath } from "./apm-paths.mjs";
 import { atomicWrite } from "./atomic-write.mjs";
@@ -73,7 +73,7 @@ function settingsPathOf(key, value, repo) {
   if (!repo && ["profiles", "repos"].includes(parts[0])) {
     throw new Error(`${key}: ${parts[0] === "profiles" ? "the profile selection is not a settings value. Use apm-flow profile use <name>" : "set a value for one repository with --repo <owner/repo>"}.`);
   }
-  if (!nodeAt(key)) throw new Error(notAKey(key, " (apm-flow config schema lists them)"));
+  if (!writableKey(key, value === null)) throw new Error(notAKey(key, " (apm-flow config schema lists them)"));
   if (repo) {
     if (!repoKeyAllowed(key)) throw new Error(`${key} is not a key that a repository can change in settings.yml. Set it without --repo, or in its own home.`);
   } else if (value !== null) {
@@ -85,7 +85,7 @@ function settingsPathOf(key, value, repo) {
 }
 
 // Drops the mappings that a removal left empty (`quota: {}`, an empty `repos.<owner/repo>`), up to the top level.
-function pruneEmpty(doc, at) {
+export function pruneEmpty(doc, at) {
   for (let n = at.length - 1; n >= 1; n--) {
     const node = doc.getIn(at.slice(0, n), true);
     if (!YAML.isMap(node) || node.items.length) return;

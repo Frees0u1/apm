@@ -231,7 +231,7 @@ testContainer:
   outputs: [coverage]    # repository-relative paths that the kit copies back after the run
 ```
 
-The machine key `engine.hostLoad.testRunner` is removed and has no effect. While a machine file still holds it, the config gives a warning. Add `testContainer` to the repository config by PR, then delete `engine.hostLoad.testRunner` from the machine settings and profiles. `apm-flow migrate` does not copy the key.
+The machine key `engine.hostLoad.testRunner` is removed and has no effect. While a machine file still holds it, the config gives a warning. Add `testContainer` to the repository config by PR. Then remove `engine.hostLoad.testRunner` with `apm-flow settings unset engine.hostLoad.testRunner` or `apm-flow profile unset <profile> engine.hostLoad.testRunner`. `apm-flow migrate` does not copy the key.
 
 With no `image` and no `dockerfile`, the kit builds `node:<major>` (from `engines.node` in `package.json`) with `git` and `python3`. See the container runner in [Test slots](development.md#test-slots).
 

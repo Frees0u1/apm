@@ -99,6 +99,7 @@ export const RETIRED_KEYS: Record<string, string>;
 export const RENAMED_KEYS: Record<string, string>;
 export function applyRenamedKeys<T>(raw: T): { raw: T; warnings: string[]; found: string[] };
 export function notAKey(key: string, hint?: string): string;
+export function writableKey(key: string | string[], removal: boolean): boolean;
 export function joinKey(parts: string[]): string;
 export function isBelow(child: string | string[], parent: string | string[]): boolean;
 export function nodeAt(key: string | string[], root?: SchemaNode): (SchemaNode & { scope?: Scope; home?: Home }) | null;
