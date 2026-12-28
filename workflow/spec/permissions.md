@@ -392,7 +392,7 @@ A `follow-up-missing` card ([engine.md](engine.md), "Missing-permission card") p
 
 The list is short on purpose. An allow entry is approved at tier 1, before the broker checks the options and paths of the command (tier 3). The pattern `<program> *` covers every argument form. A program such as `git branch` (`-D`), `git tag`, `git remote` (`set-url`), `git log` (`--output`), `git grep` (`-O`), `sort` (`-o`), `uniq` (a second operand is written) or `rg` (`--pre`) can write a file or run a program with an option, so it is not in the list. Tier 0 and the rules that name a command still apply to an entry.
 
-A write, a network call, a fetch, `gh-write`, `state`, a Tier 0 unit, a program outside the list, and a shape that the broker cannot classify give no proposal. The item stays on the card as "not grantable".
+A write, a network call, a fetch, `gh-write`, `state`, a Tier 0 unit, a program outside the list, and a shape that the broker cannot classify give no proposal. The item stays on the card as "not grantable". It shows its reason, and no Allow control and no 7-day count. An item with `source: "other"` is often no permission refusal. The card names permissions in its title only when every item is a `broker` or `sandbox` refusal ([engine.md](engine.md), "Missing-permission card").
 
 The filter runs when the card opens. It runs again when an answer is applied (the card or `apm-flow follow-up missing --allow`). If one pattern fails the second run, the engine writes no entry and records `rejected-unsafe`. The entry is local, with `by` set to the answerer and the reason `follow-up-missing decision <id>`. To undo it, run `apm-flow permissions entry remove <id>`.
 

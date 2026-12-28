@@ -63,7 +63,11 @@ test("Missing permissions keep exact keys and return only the unresolved items",
   assert.deepEqual(followUpMissingArgs({ ...target, ignore: item.key }), ["follow-up", "missing", "fu-1", "--ignore", item.key, "--json"]);
   await assert.rejects(io.followUpMissingAnswer({ ...target, ignore: item.key }), /refused/);
   for (const allow of [[], ["--ignore"], [""]]) assert.throws(() => followUpMissingArgs({ ...target, allow }));
-  for (const bad of [{ count7d: -1 }, { grantable: false }, { pattern: null }, { sandboxNote: 1 }]) {
+  // An item with no reason (an older engine, or a card from before the reason was kept) parses; a reason or null keeps its value.
+  for (const reason of [undefined, null, "GraphQL could not resolve the repository"]) {
+    assert.equal(followUpMissingGet.output.parse({ followUp: target.id, items: [{ ...item, reason }] }).items[0].reason, reason);
+  }
+  for (const bad of [{ count7d: -1 }, { grantable: false }, { pattern: null }, { sandboxNote: 1 }, { reason: 1 }]) {
     assert.throws(() => followUpMissingGet.output.parse({ followUp: target.id, items: [{ ...item, ...bad }] }));
   }
 });
