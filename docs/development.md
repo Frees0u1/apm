@@ -121,6 +121,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Verify | 验证 | The verifier station and the first-pass tile in Stats |
+   | Review | 评审 | The reviewer station and the findings tile in Stats |
+   | Checkout | 检出目录 | The repository copy on the host |
+
+   Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
+   The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
@@ -134,12 +140,15 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
 
-Covered batches:
+Reviewed batches:
 
-- `needsYou.*` in `client/i18n/zh-CN/for-you.ts` follows these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
+- **Needs you cards.** The `needsYou.*` keys in `client/i18n/zh-CN/for-you.ts` follows these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
   The test also fails when any zh-CN value uses the old name 待你处理 for the view. That includes the three `review.act.*` failure messages and `supervisor.outbox.needs`.
+- **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
+  - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
+  - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
 
 #### Catalogs and lookup
 
@@ -453,6 +462,15 @@ Start the real CLI (`spawnSync` of `bin/apm-flow.mjs`) when the test must cover 
   - **Signals.** On SIGINT, SIGTERM or SIGHUP, `apm-flow test` stops the container by name (`docker stop`), frees the slot and dies of the signal. A container `apm-test-<pid>` whose `apm-flow test` process is dead is removed before the next container run starts. The slot records the pid of the `docker run` client and the container name. A SIGKILL of `apm-flow test` alone keeps the slot taken while the container runs. When a tree kill ends both the wrapper and the client, the container goes on. The next run that frees that slot also removes the container (`docker rm -f`), so the slot count holds. Until then the active-test marker is already gone, so the engine does not see that test run.
   - **Fallback.** With no runtime that answers (`docker version` has a 5 second limit), a failed image build, or a container that does not start (`docker run` exit code 125 and `docker inspect` shows that the container never ran; a test command that exits with 125 is the result of the run), `apm-flow test` prints one `test-slot:` line that names the reason and runs the command on the host.
   - **Tests.** Every test of this path injects a fake runtime. No test starts a container.
+- **Run log and host load experiment (#2322).** Use this procedure to compare the host runner with the container runner ([#2270](https://github.com/Frees0u1/apm/issues/2270)).
+  - **Run log.** Each full run of `apm-flow test` adds one JSON line to `test-runs.jsonl` in the state directory of the primary checkout. The line holds `startedAt` (epoch ms, when the run holds its slot), `wallMs`, `runner` (`host` or `container`), `fallback` (the reason, only when a container run went to the host), `head` (the checkout `HEAD`, or null), `code` and `signal`. An empty `commands.test` writes no line. When the write fails, `apm-flow test` prints one `warning:` line. The exit code, the signal and the slot do not change.
+  - **Samples.** `npm run host-load-experiment -- sample` adds one line to `host-load-samples.jsonl` in the same folder: the time, the fseventsd memory (`rssMB`) and CPU time (`cpuSeconds`) from `ps`, `probeMs`, `load5`, `cores`, `capacity` (`dispatch.capacity`), `testSlots` and `testRunner`. `probeMs` is the time until a watcher sees the events of 3 files that the script writes in a new temporary folder. It is `null` after a timeout of 10 seconds. `--every <minutes>` repeats the sample until SIGINT or SIGTERM. The default is 5 minutes when `--every` has no value. Start it in a terminal that stays open for the whole experiment.
+  - **Procedure.** Do these steps for each window:
+    1. Restart fseventsd (`sudo killall fseventsd`), so each window starts with the same daemon state.
+    2. Keep `dispatch.capacity` and `engine.hostLoad.testSlots` the same in both windows.
+    3. Run the window for at least 24 hours with the sampler on.
+    4. At the end of the first window, set `engine.hostLoad.testRunner` to the other runner. Write down the time of the switch. Restart fseventsd again, then run the second window.
+  - **Report.** `npm run host-load-experiment -- report --switch <time> [--from <time>] [--to <time>]` prints the same figures for the window before and the window after the switch. The times are ISO times with an offset, such as `2026-12-28T10:00:00+08:00`. The figures: fseventsd memory and CPU (first, last, maximum and growth), the probe delay (p50, p95, maximum and timeouts), the number of full runs with the wall time p50 and p95, the load average, the number of handovers (implementer runs with the status `awaiting-approval`), the issues whose runs cross the switch, and the result of each full run against the CI conclusion for the same head (read with `gh`). The report marks a window where `capacity` or `testSlots` changed. It prints only counts, issue numbers, short SHAs, times and figures. The two logs have no size limit.
 - **No slot.** `npm test`, a test of one file (`node … --test test/<file>`), `npm run test:scans` and CI take no slot. CI runs `npm test` directly, and `apm-flow test` takes no slot when `CI` is set (and is not `false`). A maintainer who runs `npm test` by hand takes no slot either.
 
 ## Measuring Claude implementer context costs
