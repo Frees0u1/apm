@@ -80,6 +80,11 @@ test("trial: a trial job starts as a normal follow-up run and its report is stor
   assert.equal((await tick(s.engine)).started.length, 1);
   const r = liveRuns(s)[0];
   assert.deepEqual([r.role, r.ref.followUp], ["follow-up", f.id]);
+  // A second trial while the run is live queues nothing and says why.
+  const again = await tryFollowUpReport(s.engine, f.id, { now: s.engine.now() });
+  assert.equal(again.queued, false);
+  assert.match(again.why, /already live/);
+  assert.equal(readQueueLen(s), 0, "no second job for the same follow-up");
   s.mem.finish(r.run, answer(r.run, { summary: "Trial." }));
   await tick(s.engine);
   assert.deepEqual(getFollowUp(s.engine.state, f.id).reports.map((x) => x.summary), ["Trial."]);

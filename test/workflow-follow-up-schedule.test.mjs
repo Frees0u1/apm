@@ -98,6 +98,29 @@ test("the real quota guard: a normal reading queues, a high reading skips, and t
   assert.deepEqual(await scheduleStep(engine), [{ id: "fu-2", queued: true }]);
 });
 
+// A trial reads the same measured quota as the schedule. The readings are those of the test above (and so of
+// test/workflow-engine-quota-admission.test.mjs): 45% normal, 96% over the 90% pause threshold, reset by the clock only.
+test("trial: with the real quota guard a normal reading queues, a high reading refuses, and the reset allows it again with no change by hand (#2314 AC-1)", async () => {
+  const HOUR = 3600_000;
+  const config = { quota: { enabled: true, pausePercent: 90, startWorkPercent: null, providers: { claude: { enabled: true, pausePercent: 90 } } } };
+  const { state, engine } = setup({ config });
+  const usage = (usedPct, fetchedAt, resetsAt) => ({ v: 1, at: iso(fetchedAt), providers: { claude: { status: "available", fetchedAt: iso(fetchedAt), windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: iso(resetsAt) }], error: null } } });
+  addFollowUp(state, { title: "second", question: "q" });
+  const at = local(2026, 12, 28, 9, 5);
+  state.doc("usage").set(usage(45, at, at + 3 * HOUR));
+  assert.equal((await tryFollowUpReport(engine, "fu-1", { now: at })).queued, true, "a normal reading queues");
+  const high = local(2026, 12, 28, 10, 5);
+  const resetsAt = high + 25 * 60_000;
+  state.doc("usage").set(usage(96, high, resetsAt));
+  const refused = await tryFollowUpReport(engine, "fu-2", { now: high });
+  assert.equal(refused.queued, false);
+  assert.match(refused.why, /no quota: claude 5h 96% >= 90%, resets /);
+  assert.equal(queued(state).filter((e) => e.job.followUp === "fu-2").length, 0, "a refused trial queues nothing");
+  const after = resetsAt + 5 * 60_000;
+  assert.ok(after > resetsAt);
+  assert.equal((await tryFollowUpReport(engine, "fu-2", { now: after })).queued, true, "after the reset the trial queues, with nothing changed by hand");
+});
+
 test("a provider pause and a dispatch-wide pause skip with a reason (AC-2)", async () => {
   const entries = [{ kind: "pause", provider: "claude", by: "maintainer", reason: "holiday" }];
   const store = { runtime: () => entries };
