@@ -275,7 +275,7 @@ function finishSwitch({ store, from, to, before, after }, { by, drain, pinned })
       lines.push(`${provider}: ${issues.join(", ")} stay pinned to it (apm-flow engine handoff --from ${provider} moves them${finish})`);
     }
   }
-  return lines.map((line) => store.layout() === "legacy" ? line : `${store.slug}: ${line}`).join("\n");
+  return lines.map((line) => `${store.slug}: ${line}`).join("\n");
 }
 
 // The base providers a profile uses for any role.

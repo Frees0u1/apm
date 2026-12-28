@@ -42,15 +42,15 @@ Setup
                                             remove a provider from a profile everywhere (dispatch.provider,
                                             dispatch.providers, dispatch.roles, review.providers) in one validated
                                             write; prints the command that restores the old values
-  profile new <name> [--from repo:<template>|<local>] [--force]
+  profile new <name> [--from repo:<template>|<profile>] [--force]
                                             create a shared profile (local with active), empty or from a copy
   profile set <name> <key> <value> | unset <name> <key>
-                                            edit a local profile, validated before writing, comments kept
+                                            edit a profile, validated before writing, comments kept
   profile edit <name> --changes <json>      several keys in one validated write ({"key": value, "other": null};
                                             null removes a key)
   profile diff <a> [<b>] [--json]           compare two profiles (repo:<template> too), or one with the effective
                                             config now
-  profile save <name> [--force]             save what is in effect now (profile and overrides) as a local profile
+  profile save <name> [--force]             save the profile with its overrides
   profile export <name>                     print profile YAML and its storage location
   settings get [<key>] [--repo <owner/repo>] [--json]
                                             what settings.yml holds (the file, not the effective value; config get

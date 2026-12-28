@@ -782,9 +782,6 @@
   "workflow/lib/config/commands.mjs": {
     "complexity": {
       "count": 4
-    },
-    "no-nested-ternary": {
-      "count": 5
     }
   },
   "workflow/lib/config/migrate-capacity.mjs": {

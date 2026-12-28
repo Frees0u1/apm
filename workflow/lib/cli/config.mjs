@@ -189,6 +189,7 @@ export async function permissions(cli) {
 
 export async function profile(cli) {
   const { flag, option } = cli;
+  if (cli.options("--repo").length > 1) throw new Error("Use --repo once.");
   const [{ v2ctx, byLogin }, v2, { pinnedTo }] = await Promise.all([cli.kit(), lib("config/commands"), lib("engine/control")]);
   const { store, primary, root } = v2ctx();
   const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, repo: option("--repo"), clear: flag("--clear"), pinned: (dropped, target) => pinnedTo(target.stateDir, dropped) };
