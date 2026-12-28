@@ -29,6 +29,15 @@ export const USAGE_MAX_AGE_MS = 60 * 60_000;
 export const QUOTA_REASON = "quota:";
 // In-flight turn estimate and burst pacing constants (workflow/spec/engine.md, Quota).
 export const TURN_ESTIMATE_PCT = 5;
+// Learned turn cost: the period of usage history read, the least starts and span of samples that count, the safety
+// factor, and the floor of a learned value. The cap is TURN_ESTIMATE_PCT.
+export const LEARN_PERIOD_MS = 3 * 60 * 60_000;
+export const LEARN_MIN_STARTS = 10;
+export const LEARN_MIN_SPAN_MS = 30 * 60_000;
+export const LEARN_SAFETY = 1.5;
+export const LEARN_FLOOR_PCT = 0.5;
+// The run states of a completed turn (`ended` and the report states after it).
+const LEARN_DONE = ["ended", "reported", "published", "recorded"];
 
 export function quotaSettingsFor(config, target) {
   const { provider: base } = parseTarget(target);
@@ -185,8 +194,43 @@ export function sameQuotaPool(config, a, b) {
   return ga === gb || ga === "*" || gb === "*";
 }
 
-// A read covers a turn only if it is strictly later than the start.
-export function runningTurnEstimate(config, usage, target, runs, { excludeRun = null } = {}) {
+// The cost of one turn in one quota pool, learned from the usage history: the rise of the pool's session windows over the
+// last LEARN_PERIOD_MS divided by the same-pool run starts in the same sample intervals (a ratio of sums), times
+// LEARN_SAFETY, within LEARN_FLOOR_PCT and TURN_ESTIMATE_PCT. With too little history the cost is TURN_ESTIMATE_PCT.
+// `usage` names the windows of the pool (usageFor); `history` is readUsageHistory. -> { pct, source, starts, rise, hours }
+export function learnedTurnEstimate(config, usage, target, runs, { history = null, now = Date.now() } = {}) {
+  const fallback = { pct: TURN_ESTIMATE_PCT, source: "default", starts: 0, rise: 0, hours: 0 };
+  const u = history ? usageFor(config, usage, target, now) : null;
+  if (!u) return fallback;
+  const samples = history.providers?.[usageProviderId(parseTarget(target).provider)]?.windows || {};
+  // Only turns that completed count: a failed, lost, cancelled or unfinished run has no full cost in the rise.
+  const turns = (runs || [])
+    .filter((r) => LEARN_DONE.includes(r.state) && r.times?.started && r.times?.ended && sameQuotaPool(config, r.provider, target))
+    .map((r) => ({ started: Date.parse(r.times.started), ended: Date.parse(r.times.ended) }))
+    .filter((t) => Number.isFinite(t.started) && Number.isFinite(t.ended));
+  let best = null;
+  for (const w of u.windows) {
+    if (isLongWindow(w)) continue;
+    const list = (samples[w.id] || []).filter((s) => s.at > now - LEARN_PERIOD_MS && s.at <= now).sort((a, b) => a.at - b.at);
+    if (list.length < 2 || list[list.length - 1].at - list[0].at < LEARN_MIN_SPAN_MS) continue;
+    // A turn counts when it ended by the last sample, so its whole cost is in the rise.
+    const starts = turns.filter((t) => t.ended <= list[list.length - 1].at).map((t) => t.started);
+    let rise = 0;
+    let count = 0;
+    for (let i = 1; i < list.length; i++) {
+      rise += Math.max(0, list[i].usedPercent - list[i - 1].usedPercent);
+      count += starts.filter((t) => t > list[i - 1].at && t <= list[i].at).length;
+    }
+    if (count < LEARN_MIN_STARTS) continue;
+    const pct = Math.min(TURN_ESTIMATE_PCT, Math.max(LEARN_FLOOR_PCT, (rise / count) * LEARN_SAFETY));
+    if (!best || pct > best.pct) best = { pct, source: "learned", starts: count, rise, hours: (list[list.length - 1].at - list[0].at) / 3_600_000 };
+  }
+  return best || fallback;
+}
+
+// A read covers a turn only if it is strictly later than the start. With `history` (a value or a function, as
+// readUsageHistory returns it) each turn costs the learned estimate of the pool, else TURN_ESTIMATE_PCT.
+export function runningTurnEstimate(config, usage, target, runs, { excludeRun = null, history = null, now = Date.now() } = {}) {
   const read = providerFetchedAt(usage, target);
   const fetched = Date.parse(read);
   let started = 0;
@@ -198,8 +242,12 @@ export function runningTurnEstimate(config, usage, target, runs, { excludeRun = 
       if (!(fetched > Date.parse(run.times.started))) started++;
     } else if (holdsSlot(run)) pending++;
   }
-  return { read, started, pending, pct: (started + pending) * TURN_ESTIMATE_PCT };
+  const turn = learnedTurnEstimate(config, usage, target, runs, { history: resolveVal(history), now });
+  const perTurn = round1(turn.pct);
+  return { read, started, pending, perTurn, source: turn.source, learned: turn, pct: round1((started + pending) * turn.pct) };
 }
+
+const round1 = (n) => Math.round(n * 10) / 10;
 
 // { over, used, pct, resetsAt, detail } for a target against a threshold (percent used), over its session windows
 // (and weekly windows against weeklyPct, default 100); detail still names every window. When estimate is supplied and
@@ -223,11 +271,14 @@ export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
     return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${limitOf(w)}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
   }
   if (estimate) {
-    const total = estimate.pct + TURN_ESTIMATE_PCT;
+    const next = estimate.perTurn ?? TURN_ESTIMATE_PCT;
+    const total = estimate.pct + next;
     const estOver = u.windows.filter((w) => !isLongWindow(w) && w.usedPct + total >= pct);
     if (estOver.length) {
       const used = Math.max(...estOver.map((w) => w.usedPct));
-      const detail = `read ${estimate.read ?? "time unknown"}, measured ${used}%, ${estimate.started} turns, ${estimate.pending} pending, estimate ${estimate.pct}% + next ${TURN_ESTIMATE_PCT}% = ${used + total}% >= ${pct}%. This wait clears by itself`;
+      const l = estimate.learned;
+      const cost = estimate.source === "learned" ? ` (${next}%/turn, learned: ${l.starts} starts +${round1(l.rise)}% in ${round1(l.hours)}h)` : ` (${next}%/turn, default)`;
+      const detail = `read ${estimate.read ?? "time unknown"}, measured ${used}%, ${estimate.started} turns, ${estimate.pending} pending, estimate ${estimate.pct}%${cost} + next ${next}% = ${round1(used + total)}% >= ${pct}%. This wait clears by itself`;
       return { over: true, estimated: true, used, pct, resetsAt: null, detail };
     }
   }
@@ -247,13 +298,13 @@ export function usageAvailable(config, usage, target, now = Date.now()) {
 // estimate (skipped for resumeRun).
 const resolveVal = (v) => (typeof v === "function" ? v() : v);
 
-export function usageProviderStatus(config, usage, now = Date.now(), { runs = null, blocked = null } = {}) {
+export function usageProviderStatus(config, usage, now = Date.now(), { runs = null, blocked = null, history = null } = {}) {
   return (target, { startWork = false, admission = false, resumeRun = null } = {}) => {
     const s = quotaSettingsFor(config, target);
     if (!s.enabled) return { available: true, detail: "guard off" };
     const pct = startWork && s.startWorkPercent != null ? Math.min(s.pausePercent, s.startWorkPercent) : s.pausePercent;
     const runList = admission ? resolveVal(runs) ?? [] : null;
-    const estimate = runList ? runningTurnEstimate(config, usage, target, runList, { excludeRun: resumeRun }) : null;
+    const estimate = runList ? runningTurnEstimate(config, usage, target, runList, { excludeRun: resumeRun, history, now }) : null;
     const c = quotaCheck(config, usage, target, pct, { now, estimate });
     if (c.estimated && estimate.started) blocked?.add(target);
     if (c.over) return { available: false, detail: c.detail };
@@ -671,7 +722,7 @@ export function formatQuota(config, usage, pauses = {}, now = Date.now(), status
 // implementer provider is unpaused and under dispatch.backlog.quotaPercent (and quota.startWorkPercent when set) on
 // both session windows (including running-turn estimate) and weekly windows, so work already in flight keeps headroom.
 // Unknown usage or the guard off: cap only.
-export function backlogBudget(config, usage, now = Date.now(), { pausedProviders = {}, runs = null, blocked = null } = {}) {
+export function backlogBudget(config, usage, now = Date.now(), { pausedProviders = {}, runs = null, blocked = null, history = null } = {}) {
   const b = config.dispatch.backlog;
   if (!b.enabled) return { ok: false, note: "dispatch.backlog.enabled is false" };
   const checks = roleProviders(config, "implementer").map((t) => {
@@ -680,7 +731,7 @@ export function backlogBudget(config, usage, now = Date.now(), { pausedProviders
     const s = quotaSettingsFor(config, t);
     if (!s.enabled) return { t, ok: true, paused: false, limit: b.quotaPercent, detail: "guard off" };
     const limit = s.startWorkPercent != null ? Math.min(b.quotaPercent, s.pausePercent, s.startWorkPercent) : Math.min(b.quotaPercent, s.pausePercent);
-    const estimate = runningTurnEstimate(config, usage, t, runs);
+    const estimate = runningTurnEstimate(config, usage, t, runs, { history, now });
     const c = quotaCheck(config, usage, t, limit, { now, weeklyPct: limit, estimate });
     if (c.estimated && estimate.started) blocked?.add(t);
     return { t, ok: !c.over, paused: false, limit, detail: c.detail };

@@ -8,7 +8,7 @@ import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admi
 import { runTitle, stateFromAgent, withPr } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
-import { providerFetchedAt, readUsage, usageAvailable, usageProviderStatus } from "./quota.mjs";
+import { providerFetchedAt, readUsage, readUsageHistory, usageAvailable, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, QUOTA_RESUME_GONE, transition, updateRun } from "./runs.mjs";
 import { readBinding, requeueTurn, stallKey, unstallBinding } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
@@ -236,8 +236,10 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
   const st = engineState(engine);
   const usageData = readUsage(st);
   let cachedRuns = null;
+  let cachedHistory = null;
   const usage = engine.providerStatus ?? usageProviderStatus(engine.config, usageData, now, {
     runs: () => (cachedRuns ??= extraRuns.length ? [...listRuns(st), ...extraRuns] : listRuns(st)),
+    history: () => (cachedHistory ??= readUsageHistory(st)),
     blocked,
   });
   const rejections = st.doc(FILE).get({});
