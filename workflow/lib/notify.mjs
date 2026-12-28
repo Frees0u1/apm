@@ -7,6 +7,7 @@ import { openDecisions } from "./engine/decisions.mjs";
 import { readMergeQueue } from "./engine/merge-queue.mjs";
 import { filesState, stateOf } from "./engine/state/index.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
+import { hostTimeZone, localParts } from "../../shared/time-zone.mjs";
 import { notifyEvent, renderNotify } from "../../shared/notify-events.mjs";
 import { engineStale, readHealth, readQueue } from "./engine/tick.mjs";
 import { listBindings } from "./engine/implementers.mjs";
@@ -24,16 +25,17 @@ export const NOTIFY_WINDOW_MS = 30 * 60_000;
 // The inbox log keeps this many newest entries.
 const LOG_MAX = 200;
 
-const minutesOfDay = (at) => {
-  const d = new Date(at);
-  return d.getHours() * 60 + d.getMinutes();
+const minutesOfDay = (at, timeZone) => {
+  const { hour, minute } = localParts(at, timeZone);
+  return hour * 60 + minute;
 };
 const clock = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3));
 
-// True when `now` (machine local time) is inside quiet hours. A window with from > to crosses midnight; from = to is empty.
-const inQuietHours = (quiet, now) => {
+// True when `now` is inside quiet hours, read as local time in `timeZone` (default: the host zone). A window with
+// from > to crosses midnight; from = to is empty.
+const inQuietHours = (quiet, now, timeZone = hostTimeZone()) => {
   if (!quiet) return false;
-  const [from, to, m] = [clock(quiet.from), clock(quiet.to), minutesOfDay(now)];
+  const [from, to, m] = [clock(quiet.from), clock(quiet.to), minutesOfDay(now, timeZone)];
   return from <= to ? m >= from && m < to : m >= from || m < to;
 };
 
@@ -42,7 +44,7 @@ const inQuietHours = (quiet, now) => {
 export function resolveChannel(config, ev, { mode = null, now = Date.now() } = {}) {
   const rule = config.notifications?.events?.[ev.id];
   let channel = rule?.modes?.[mode]?.channel ?? rule?.channel ?? ev.channel;
-  if (channel === "push" && inQuietHours(config.notifications?.quietHours, now)) channel = "inbox";
+  if (channel === "push" && inQuietHours(config.notifications?.quietHours, now, config.report?.timeZone || undefined)) channel = "inbox";
   return channel;
 }
 

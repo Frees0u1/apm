@@ -2,6 +2,7 @@
 // again and again (one record in the `follow-ups` state document). The record lives in the engine state only: nothing
 // here reads or writes GitHub, because the text can be private.
 import { utcDay } from "../../../shared/helpers.mjs";
+import { addCalendarDays, hostTimeZone, localParts, localToInstant } from "../../../shared/time-zone.mjs";
 import { formatMissing } from "../denial-shape.mjs";
 import { listRuns, ownsTarget } from "./runs.mjs";
 import { readQueue } from "./store.mjs";
@@ -257,16 +258,18 @@ export async function tryFollowUpReport(engine, id, { by, now = Date.now() } = {
 // ---- The schedule: the tick queues a report when a time is due ----
 
 // The first time strictly after `now` (ms) that matches `schedule` ({ time: "HH:MM", days }), in the local time zone of the
-// host. A time that does not exist on a day (DST) moves to the valid time that Date picks. Returns an ISO string.
-export function nextOccurrence(schedule, now) {
-  const [h, m] = schedule.time.split(":").map(Number);
+// zone `timeZone` (default: the host zone). The calendar day and its weekday come from that zone. A time that does not
+// exist on a day (a spring gap) moves ahead by the gap. A time that occurs twice (an autumn overlap) means its first
+// occurrence only. Returns an ISO string.
+export function nextOccurrence(schedule, now, timeZone = hostTimeZone()) {
+  const [hour, minute] = schedule.time.split(":").map(Number);
   const wanted = schedule.days[0] === "daily" ? null : schedule.days;
-  const from = new Date(now);
+  const today = localParts(now, timeZone);
   for (let i = 0; i <= 7; i++) {
-    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + i);
-    if (wanted && !wanted.includes(DAYS[(day.getDay() + 6) % 7])) continue;
-    const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), h, m);
-    if (at.getTime() > now) return at.toISOString();
+    const day = addCalendarDays(today, i);
+    if (wanted && !wanted.includes(DAYS[(day.weekday + 6) % 7])) continue;
+    const at = localToInstant({ year: day.year, month: day.month, day: day.day, hour, minute }, timeZone);
+    if (at > now) return new Date(at).toISOString();
   }
   throw new Error(`no next time for schedule ${schedule.time} ${schedule.days.join(",")}`);
 }
@@ -294,32 +297,39 @@ async function noStartReason(engine, now) {
 
 // The tick step `follow-up-schedule`. For each record with its schedule on: a missing `nextReportAt` is set to the next
 // occurrence (no report then); a due one gets exactly one report, however many times passed, and moves to the next
-// occurrence after now. The move happens first, in the lock of the document, so a due time is never used twice. The
-// report is queued only when a provider of the role can start; else the record keeps `lastSkip` and the event
-// `follow-up.skipped` says why. `followUps.schedule: false` turns the step off (on-demand reports still run).
+// occurrence after now. The move happens first, in the lock of the document, so a due time is never used twice. All
+// times use `report.timeZone`. A future instant that differs from the next occurrence in the current zone (a zone
+// change) is replaced, with no report. The report is queued only when a provider of the role can start; else the record
+// keeps `lastSkip` and the event `follow-up.skipped` says why. `followUps.schedule: false` turns the step off
+// (on-demand reports still run).
 // Returns [{ id, queued, reason? }] for the records that were due.
 export async function scheduleStep(engine) {
   if (engine.dryRun || engine.config?.followUps?.schedule === false) return [];
   const st = engineState(engine);
   const now = engine.now?.() ?? Date.now();
+  const zone = engine.config?.report?.timeZone || hostTimeZone();
   const out = [];
   for (const rec of listFollowUps(st)) {
     if (!rec.schedule || !rec.scheduleOn) continue;
     let due = false;
     edit(st, (doc) => {
       const cur = doc.followUps.find((f) => f.id === rec.id);
-      if (!cur?.schedule || !cur.scheduleOn) return doc;
+      // undefined writes nothing: a tick that changes no record leaves follow-ups.json alone.
+      if (!cur?.schedule || !cur.scheduleOn) return undefined;
       const at = cur.nextReportAt == null ? NaN : Date.parse(cur.nextReportAt);
-      if (Number.isFinite(at) && at > now) return doc;
-      due = Number.isFinite(at);
-      return { ...doc, followUps: doc.followUps.map((f) => (f.id === rec.id ? { ...cur, nextReportAt: nextOccurrence(cur.schedule, now) } : f)) };
+      const next = nextOccurrence(cur.schedule, now, zone);
+      if (Number.isFinite(at) && at > now) {
+        // A future instant stays, unless a zone change made it obsolete. A due instant never reaches this branch.
+        if (cur.nextReportAt === next) return undefined;
+      } else due = Number.isFinite(at);
+      return { ...doc, followUps: doc.followUps.map((f) => (f.id === rec.id ? { ...cur, nextReportAt: next } : f)) };
     });
     if (!due) continue;
     const why = await noStartReason(engine, now);
     const queued = why ? { queued: false, why } : await queueFollowUpReport(st, rec.id, { by: "schedule", now });
     const lastSkip = queued.queued ? null : { at: new Date(now).toISOString(), reason: queued.why };
     edit(st, (doc) => {
-      if (!doc.followUps.some((f) => f.id === rec.id)) return doc;
+      if (!doc.followUps.some((f) => f.id === rec.id)) return undefined;
       if (lastSkip) st.events.append({ kind: "follow-up.skipped", id: rec.id, reason: lastSkip.reason }, now);
       return { ...doc, followUps: doc.followUps.map((f) => (f.id === rec.id ? { ...f, lastSkip } : f)) };
     });

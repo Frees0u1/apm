@@ -302,7 +302,7 @@ export const SCHEMA = setHomes(obj({
         }),
         { keys: NOTIFY_EVENT_IDS, default: {}, doc: "rules for each event of the catalog (workflow/spec/notify.md)" },
       ),
-      quietHours: union([obj({ from: str({ pattern: CLOCK_PATTERN }), to: str({ pattern: CLOCK_PATTERN }) }, { required: ["from", "to"] }), node("null")], { default: null, doc: "between from and to (HH:MM, machine local time, may cross midnight) a push goes to the inbox (null = no quiet hours)" }),
+      quietHours: union([obj({ from: str({ pattern: CLOCK_PATTERN }), to: str({ pattern: CLOCK_PATTERN }) }, { required: ["from", "to"] }), node("null")], { default: null, doc: "between from and to (HH:MM, local time in report.timeZone (default: host time zone), may cross midnight) a push goes to the inbox (null = no quiet hours)" }),
       mergeWindow: str({ default: "30m", pattern: DURATION_PATTERN, doc: "equal notifications inside this duration collapse into one (30s, 30m, 1h)" }),
       rateLimit: union([obj({ max: int({ min: 1 }), per: str({ pattern: DURATION_PATTERN }) }, { required: ["max", "per"] }), node("null")], { default: null, doc: "at most max pushes in each per duration; more go to the inbox (null = no limit)" }),
     },
