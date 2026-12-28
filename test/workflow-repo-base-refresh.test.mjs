@@ -9,11 +9,12 @@ import path from "node:path";
 import test from "node:test";
 import { configStore, EXAMPLE_PATH, loadConfig } from "../workflow/lib/config.mjs";
 import { resume } from "../workflow/lib/config/commands.mjs";
-import { stateDirOf } from "../workflow/lib/config/paths.mjs";
+import { machineProfilesDir, settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { loadWithBaseRefresh, readRepoBase, refreshRepoBase, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { configChecks } from "../workflow/lib/doctor.mjs";
 import { parseTick } from "../server/engine-host.ts";
 import { explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { REPO_CONFIG_PATH } from "../shared/repo-config.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -62,6 +63,42 @@ test("AC-1, AC-5: the refresh records the fetched tip, and the primary checkout 
   const after = resolveConfig(configStore(fx.root), { includeKit: false, runtime: false });
   assert.deepEqual(after.config.notify, ["renamed"]);
   assert.match(explain(after, "notify").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:`));
+});
+
+test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the effective values and reports the new path and commit", (t) => {
+  // The old base is an independent copy of the file before the rename (it still holds the machine keys). The new base
+  // is the real renamed file of this repository: a label or key that the rename drops shows in the comparison.
+  const before0 = fs.readFileSync(new URL("./fixtures/repo-config-before-rename.yml", import.meta.url), "utf8");
+  const renamed = fs.readFileSync(new URL("../.github/apm/config.yml", import.meta.url), "utf8");
+  const fx = fixture(t);
+  fx.push(before0);
+  git(fx.root, "rm", "-q", EXAMPLE_PATH);
+  fs.mkdirSync(path.dirname(path.join(fx.root, REPO_CONFIG_PATH)), { recursive: true });
+  fs.writeFileSync(path.join(fx.root, REPO_CONFIG_PATH), renamed);
+  git(fx.root, "add", "-A");
+  git(fx.root, "commit", "-qm", "rename");
+  git(fx.root, "push", "-q", "origin", "main");
+  const tip = git(fx.root, "rev-parse", "HEAD");
+  const oldCommit = git(fx.root, "rev-parse", "HEAD~1");
+  git(fx.root, "reset", "-q", "--hard", oldCommit); // the primary checkout is behind, as before the base refresh
+  writeRepoBase(fx.dir, { branch: "main", sha: oldCommit });
+  // The machine is migrated: no `active` file, a settings.yml and a machine profile hold the machine values (as after
+  // `migrate --apply`). Values differ from the defaults, so a value that reverts shows in the comparison.
+  const store = configStore(fx.root);
+  fs.rmSync(store.activeFile, { force: true });
+  fs.mkdirSync(machineProfilesDir(), { recursive: true });
+  fs.writeFileSync(path.join(machineProfilesDir(), "top3.yml"), "dispatch:\n  provider: claude\n  capacity:\n    implementer: 3\nreview:\n  maxReviewers: 3\n");
+  fs.writeFileSync(settingsPath(), "report: {language: en}\nidentity: app\nquota:\n  enabled: true\n  pausePercent: 85\nnotify: [say, \"{message}\"]\nschedule:\n  intervalMinutes: 7\nprofiles:\n  default: top3\n");
+  const before = resolveConfig(store, { runtime: false });
+  assert.deepEqual(before.errors, []);
+  assert.equal(before.config.quota.pausePercent, 85);
+  assert.equal(before.config.dispatch.capacity.implementer, 3);
+  assert.match(explain(before, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${oldCommit.slice(0, 12)}:\\.github/apm\\.example\\.yml$`));
+  assert.deepEqual(refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }), { branch: "main", sha: tip });
+  const after = resolveConfig(store, { runtime: false });
+  assert.deepEqual(after.errors, []);
+  assert.deepEqual(after.config, before.config, "the whole effective config is the same after the rename");
+  assert.match(explain(after, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:\\.github/apm/config\\.yml$`));
 });
 
 test("AC-1: a ref moved in the checkout is not recorded, and a failed fetch keeps the previous record", (t) => {

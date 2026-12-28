@@ -746,8 +746,8 @@ describe("kit facts moved into request.mjs", () => {
 
   it("the kit's config is read through gh from the kit repository, and a failure stops before any write", () => {
     const calls = [];
-    const text = fs.readFileSync(path.join(ROOT, ".github/apm.example.yml"), "utf8");
-    // The repository of this test still has the old file, so the new path answers 404 and the old path is read.
+    const text = fs.readFileSync(path.join(ROOT, ".github/apm/config.yml"), "utf8");
+    // This simulates a repository that still has the old path: the new path answers 404 and the old path is read. The text is the current file.
     const config = loadUpstreamConfig((args) => {
       calls.push(args);
       if (args[1].endsWith(".github/apm/config.yml")) throw new Error("gh: Not Found (HTTP 404)");
@@ -777,7 +777,7 @@ fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
 const a = args.join(" ");
 if (a.startsWith("api user")) console.log("tester");
 else if (a.includes("contents/.github/apm/config.yml")) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
-else if (a.includes("contents/")) process.stdout.write(fs.readFileSync(${JSON.stringify(path.join(ROOT, ".github/apm.example.yml"))}, "utf8"));
+else if (a.includes("contents/")) process.stdout.write(fs.readFileSync(${JSON.stringify(path.join(ROOT, ".github/apm/config.yml"))}, "utf8"));
 else if (args[1] === "-X" && args[2] === "POST") {
   ${failPost ? `console.error(${JSON.stringify(failPost)}); process.exit(1);` : `const p = JSON.parse(fs.readFileSync(args[args.indexOf("--input") + 1], "utf8")); fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(p)); console.log(JSON.stringify({ number: 5, html_url: "https://github.com/acme/widgets/issues/5" }));`}
 } else if (args[1] === "graphql") {
