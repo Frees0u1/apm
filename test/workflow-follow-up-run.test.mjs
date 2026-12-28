@@ -9,7 +9,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { reask } from "../workflow/lib/engine/delivery.mjs";
 import { engineRead } from "../workflow/lib/engine/reads.mjs";
-import { addFollowUp, formatFollowUp, getFollowUp, queueFollowUpReport, recordFollowUpReport, removeFollowUp, scheduleFollowUp, tryFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
+import { addFollowUp, editFollowUp, formatFollowUp, getFollowUp, queueFollowUpReport, recordFollowUpReport, removeFollowUp, scheduleFollowUp, tryFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
 import { capacityFor } from "../workflow/lib/engine/admit.mjs";
 import { continuationJobFromStopped, retryRun, stoppedSnapshot } from "../workflow/lib/engine/control.mjs";
 import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
@@ -47,6 +47,25 @@ function setup(t, { capacity = null } = {}) {
 const add = (s, title = "Does it land?") => addFollowUp(s.engine.state, { title, question: "Did the PR merge?", subject: "12", hints: ["check CI"] }, { by: "maintainer" });
 const liveRuns = (s) => runs.listRuns(s.dir).filter((r) => r.role === "follow-up");
 const notifyLog = (s) => filesState(s.dir).doc("notify").get({ log: [] }).log;
+
+test("a late report preserves edits and the next launch uses them", (t) => {
+  const s = setup(t);
+  const state = s.engine.state;
+  const f = add(s);
+  const launcher = createLauncher({ ...config, root: s.wt }, s.dir, {
+    checkout: () => s.wt, snapshot: () => ({ repo: s.engine.repo, issues: [], prs: [] }),
+  });
+  const job = { role: "follow-up", followUp: f.id };
+  const first = launcher.build(job, { job }, { run: "r1" });
+  const changed = editFollowUp(state, f.id, { question: "Is CI green?", subject: 23, hints: ["check logs"] });
+  recordFollowUpReport(state, f.id, { status: "done", summary: "Merged", changes: [], action: null }, { run: "r1" });
+  assert.match(first.prompt, /Did the PR merge\?[\s\S]*#12[\s\S]*check CI/);
+  const stored = getFollowUp(state, f.id);
+  assert.deepEqual(stored, { ...changed, reports: stored.reports, lastReportAt: stored.lastReportAt });
+  assert.equal(stored.reports.length, 1);
+  const second = launcher.build(job, { job }, { run: "r2" });
+  assert.match(second.prompt, /Is CI green\?[\s\S]*#23[\s\S]*check logs/);
+});
 
 test("queue: an unknown id throws; one job per id; a queued or live run queues nothing (AC-1)", async (t) => {
   const s = setup(t);

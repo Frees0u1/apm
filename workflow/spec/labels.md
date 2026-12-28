@@ -20,6 +20,13 @@ For example, show `Epic:Parked` and `Area:影视` in full.
 Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
+The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
+
+In zh-CN, `tasks.column.ready`, `tasks.column.working` and `tasks.column.pendingreview` show the exact state names.
+Use `Manual` in `tasks.tags.manualA11y`.
+Use 已阻塞 in `tasks.blocked.title` and `tasks.blockedPreview.a11y`. Each repository can set its own blocked label.
+Translate the action in `tasks.block.*`. Use 无状态 for `tasks.state.none`.
+Keep the prior name in `tasks.move.failedBack` and the destination in `tasks.reply.unblockA11y` and `tasks.reply.doneMoved`.
 
 The audit of the zh-CN `settings.live.*` keys (the Live updates row and flow) found no value that names a workflow label. `labelNames` in `test/i18n-zh-CN.test.ts` has no entry for these keys. A value that later names a label needs an entry in the same change. The same test fixes two terms for these keys: a GitHub webhook delivery is 投递, and the Advanced switch is 高级选项.
 
