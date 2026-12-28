@@ -123,12 +123,21 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Clear | 清除 | Remove an entry, such as a failed request |
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
    | Advanced | 高级 | Group title; use 高级选项 when the text names the switch or the options |
+   | Profile | 配置档 | A named set of APM settings |
+   | Override | 覆盖 | A temporary value that replaces a setting |
+   | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
+   | Kit | 套件 | The workflow kit, also in "Kit rules" (套件规则) |
+   | Entry | 条目 | One permission rule that a user adds |
+   | Grant | 授权 | A stored permission |
+   | Remove | 移除 | Delete an override or an entry |
+   | Decision | 处理方式 | Allow, ask or deny of a permission entry |
    | Verify | 验证 | The verifier station and the first-pass tile in Stats |
    | Review | 评审 | The reviewer station and the findings tile in Stats |
    | Checkout | 检出目录 | The repository copy on the host |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
+   The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
