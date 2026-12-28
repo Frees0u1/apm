@@ -34,7 +34,7 @@ import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, openDecisions } from "./decisions.mjs";
-import { languageRule } from "./language-rule.mjs";
+import { languageRule, timeZoneRule } from "./language-rule.mjs";
 import { emitNotify } from "../notify.mjs";
 import { clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf } from "../supervisor-mode.mjs";
 import { buildSupervisorPanel, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
@@ -209,12 +209,13 @@ export function pauseNotice(pause, liveRuns = 0) {
 }
 
 // The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", authorized = true }) {
+export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true }) {
   const notice = pauseNotice(pause, liveRuns);
   const isNew = new Set(fresh);
   return [
     `APM decisions for ${repo}.`,
     languageRule({ submit: { language: submitLanguage }, report: { language } }),
+    timeZoneRule({ report: { timeZone } }),
     ...(notice ? [notice] : []),
     rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
     ...decisions.map(describeDecision),
@@ -232,11 +233,11 @@ export function supervisorBrief({ repo, rules = [], decisions = [], pause = null
 }
 
 // The first prompt of a new supervisor agent: its role, then the brief.
-export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en" }) {
+export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized }) {
   return [
     `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
-    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage }),
+    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized }),
   ].join("\n\n");
 }
 

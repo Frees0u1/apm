@@ -2,6 +2,8 @@
 
 ## Report time zone
 
+Each role brief gives the resolved zone for the dates and times that the maintainer reads. See [Output language](report.md#output-language).
+
 Set `report.timeZone` at the top level of `settings.yml` for all repositories that share the config home. Both layouts read this key even when `preferences.json` supplies the language. A repository file, profile, repository section or runtime override cannot set the zone.
 
 Run `apm-flow settings set report.timeZone Asia/Shanghai` to select an IANA zone or use `UTC`. Run `apm-flow settings unset report.timeZone` to use the host zone. Invalid values, including numeric offsets, give a warning and use the host zone. The CLI warns when you save an invalid zone.
