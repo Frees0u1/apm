@@ -13,3 +13,4 @@ export type LocalParts = Required<LocalTime> & { weekday: number };
 export function localParts(instant: number | Date, timeZone: string): LocalParts;
 export function addCalendarDays(parts: LocalTime, days: number): LocalParts;
 export function localToInstant(parts: LocalTime, timeZone: string): number;
+export function dayStart(instant: number | Date, timeZone: string): number;

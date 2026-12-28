@@ -562,6 +562,38 @@ test("supervisor summary: asks for the local midnight, caches for a minute, and 
   assert.equal(calls.supervisor[2], `/work/acme ${midnight(1_000_000 + SUPERVISOR_TTL - 1 + 36 * 3_600_000)}`, "a new day asks for its own midnight");
 });
 
+test("supervisor summary: the report zone sets the instant, the cache follows a zone change, and the CLI gets the same ISO text", async () => {
+  let zone = "Asia/Tokyo";
+  const { stats, api, calls, tick } = fake({
+    timeZone: () => zone,
+    supervisor: async (cwd, since) => { calls.supervisor.push(`${cwd} ${since}`); return JSON.stringify({ ...day, since }); },
+  });
+  // The fixture clock is 1970; move it to 2026-12-28 04:00 UTC, which is 13:00 on the 28th in Tokyo.
+  tick(Date.parse("2026-12-28T04:00:00Z") - 1_000_000);
+  const tokyo = await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.deepEqual(calls.supervisor, ["/work/acme 2026-12-27T15:00:00.000Z"], "Tokyo midnight, whatever the host zone");
+  assert.equal(tokyo.status === "ok" && tokyo.day.since, "2026-12-27T15:00:00.000Z");
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.length, 1, "the same zone inside the minute: from the cache");
+  zone = "America/Los_Angeles";
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.at(-1), "/work/acme 2026-12-27T08:00:00.000Z", "a zone change misses the cache at once and asks for its own midnight");
+  zone = "Asia/Tokyo";
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.equal(calls.supervisor.length, 2, "back to the first zone inside the minute: its entry is still cached");
+});
+
+test("supervisor summary: the New York day of 2026-11-01 lasts 25 hours", async () => {
+  const { stats, api, calls, tick } = fake({ timeZone: () => "America/New_York" });
+  tick(Date.parse("2026-11-01T06:30:00Z") - 1_000_000);
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  tick(Date.parse("2026-11-02T04:59:00Z") - Date.parse("2026-11-01T06:30:00Z"));
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  tick(2 * 60_000);
+  await stats.supervisorSummary(api, { repo: "acme/widgets" });
+  assert.deepEqual(calls.supervisor.map((c) => c.split(" ")[1]), ["2026-11-01T04:00:00.000Z", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"]);
+});
+
 test("supervisor summary: no checkout, a failed run and a shape the schema refuses", async () => {
   const none = fake({}, []);
   assert.deepEqual(await none.stats.supervisorSummary(none.api, { repo: "acme/widgets" }), { status: "no-checkout" });
