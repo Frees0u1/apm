@@ -83,11 +83,16 @@ function statsFixture() {
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // queue-paused (the merge queue is paused with a long reason: its In flight rows say so), providers-none (no provider tile: the empty line),
 // supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers),
-// feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry).
+// feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry),
+// homes-machine and homes-legacy (the APM configuration page in the new and the old layout; use with --views apm-config).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
 const top3 = scenario === "providers-top3" || scenario === "providers-top3-paused-pool";
 const noProfile = scenario === "providers-no-profile";
 const activeProfile = top3 ? "Top3" : "claude-only";
+// homes-machine: the new layout (a repository selects its profile in settings.yml; each key saves to its home: a mixed draft writes the
+// profile and settings.yml). homes-legacy: the old layout, where every key saves to the active profile.
+const homesMachine = scenario === "homes-machine";
+const homesSelection = ({ "homes-machine": { name: activeProfile, layout: "machine", selectedBy: `profiles.repos.${REPO}` }, "homes-legacy": { name: activeProfile, layout: "legacy", selectedBy: "active" } } as Record<string, unknown>)[scenario];
 export const LOGIN_DELAY_MS = 3000;
 // A shared config that still has the renamed key intake.language (what the CLI reports and the board shows).
 const RENAMED_WARNING = ".github/apm.example.yml: intake.language: renamed to submit.language; its value is used as submit.language; run `apm-flow migrate` to rewrite the file";
@@ -140,15 +145,23 @@ const out = {
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
   [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
   [configGet.name]: {
-    repo: REPO, profile: activeProfile, revision: "r1", warnings: [RENAMED_WARNING], errors: [], file: `profiles/${activeProfile}.yml`,
+    repo: REPO, profile: activeProfile, revision: "r1",
+    ...(homesSelection ? { selection: homesSelection } : {}),
+    warnings: [RENAMED_WARNING], errors: [], file: `profiles/${activeProfile}.yml`,
     config: { dispatch: { capacity: { implementer: 2, planner: 1, verifier: 2 }, maxOpenIssues: null, provider: top3 ? "codex" : "claude", ...(top3 ? { providers: ["codex", "claude", "agy:gemini"] } : {}), permissionMode: "accept-edits", backlog: { enabled: true } }, quota: { enabled: true, pausePercent: 90 }, review: { maxReviewers: 1 }, maintainers: ["maintainer"], ...(scenario === "follow-ups-paused" ? { followUps: { schedule: false } } : {}), notifications: { events: { "pr.merged": { channel: "inbox" }, "report.status": { channel: "off" }, "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } } } } },
     sources: {
       "dispatch.capacity.implementer": { layer: "runtime", id: "o1", by: "maintainer", reason: "land one at a time", until: "2026-12-11T18:00:00Z" },
       "dispatch.capacity.planner": { layer: "profile", profile: activeProfile }, "dispatch.capacity.verifier": { layer: "kit" }, "dispatch.maxOpenIssues": { layer: "kit" },
       "dispatch.provider": { layer: "profile", profile: activeProfile }, "dispatch.backlog.enabled": { layer: "kit" }, "dispatch.permissionMode": { layer: "profile", profile: activeProfile },
-      "quota.enabled": { layer: "kit" }, "quota.pausePercent": { layer: "profile", profile: activeProfile }, "review.maxReviewers": { layer: "kit" }, maintainers: { layer: "repo", file: ".github/apm.example.yml" },
+      "quota.enabled": { layer: "kit" }, "quota.pausePercent": { layer: "profile", profile: activeProfile }, "review.maxReviewers": { layer: "kit" }, maintainers: { layer: "repo", file: homesMachine ? ".github/apm/config.yml" : ".github/apm.example.yml" },
+      // In the new layout these keys have their home in settings.yml: the top level, and the section of this repository.
+      ...(homesMachine ? { "quota.pausePercent": { layer: "settings" }, "dispatch.permissionMode": { layer: "settings", repo: REPO } } : {}),
     },
-    profiles: [{ name: activeProfile, kind: "local", active: true, file: `${activeProfile}.yml` }, { name: "repo:fast", kind: "template", active: false, file: "fast.yml" }],
+    profiles: [
+      { name: activeProfile, kind: "local", active: true, file: `${activeProfile}.yml`, ...(homesMachine ? { default: true, repos: [REPO] } : {}) },
+      ...(homesMachine ? [{ name: "fast", kind: "local", active: false, file: "fast.yml", repos: [REPO2] }] : []),
+      { name: "repo:fast", kind: "template", active: false, file: "fast.yml" },
+    ],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
   // The permission panel: the effective list of two roles and the user entries behind some of its rows. The name is a string so a --ref run still builds against a base without the RPC.
@@ -178,6 +191,7 @@ const out = {
     ],
   },
   "apm.profile.save": { ok: true },
+  "apm.settings.save": { ok: true, message: "ok" },
   "apm.follow-up.add": { ok: true, id: "fu-6", message: "Added fu-6." },
   "apm.follow-up.schedule": { ok: true, message: "Updated schedule." },
   "apm.follow-up.seen": { ok: true, message: "ok" },

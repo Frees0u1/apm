@@ -1,6 +1,8 @@
 // Pure logic of the APM configuration page (docs/design.md 9.4) that needs care: whether a profile choice asks first, the single-flight
 // guard of the write buttons, the timed Confirm revoke, and the focus move of Change in profile. No React, so node tests cover every branch.
 import type { FocusDoc, Focusable } from "./focus-opener";
+import { splitSave } from "../shared/panel-settings.ts";
+import type { ConfigView } from "../shared/panel.ts";
 
 // Choosing another profile while edits are unsaved asks first: the edits belong to the active profile.
 export const profileChoice = (edits: number): "ask" | "switch" => (edits > 0 ? "ask" : "switch");
@@ -69,4 +71,38 @@ export function focusRowControl(key: string, doc: FocusDoc | undefined, escape: 
   const el = doc?.querySelector(`[aria-label="${escape(key)}"]`) ?? doc?.querySelector(`[aria-label="${escape(increaseLabel)}"]`) ?? null;
   el?.focus();
   return el;
+}
+
+// Save one draft to the homes of its keys (workflow/spec/config.md, P9): the profile keys with `apm.profile.save`, the settings keys
+// with `apm.settings.save` (one write for the top level, one for each `repos.<owner/repo>` section). The writes run one after the
+// other and a failure does not stop the next one: each target answers for itself. `saved` lists the keys that are written, so the
+// page drops only those from the draft; the keys of a failed write stay in it, with the error of their target.
+type SaveRpcs = { profile(name: string, changes: Record<string, unknown>): Promise<unknown>; settings(changes: Record<string, unknown>, settingsRepo?: string): Promise<unknown> };
+type SaveOutcome = { saved: string[]; targets: string[]; failed: { target: string; keys: string[]; error: string }[] };
+const SETTINGS_FILE ="settings.yml";
+export async function runSaves(view: Pick<ConfigView, "profile" | "selection" | "sources">, edits: Record<string, unknown>, rpcs: SaveRpcs, errorText: (e: unknown) => string): Promise<SaveOutcome> {
+  const split = splitSave(view, edits);
+  const writes: { target: string; changes: Record<string, unknown>; run(): Promise<unknown> }[] = [];
+  if (Object.keys(split.profile).length) writes.push({ target: view.profile ?? "", changes: split.profile, run: () => rpcs.profile(view.profile ?? "", split.profile) });
+  for (const [section, changes] of Object.entries(split.settings).sort(([a], [b]) => a.localeCompare(b))) {
+    writes.push({ target: section ? `${SETTINGS_FILE} · ${section}` : SETTINGS_FILE, changes, run: () => rpcs.settings(changes, section || undefined) });
+  }
+  const out: SaveOutcome = { saved: [], targets: [], failed: [] };
+  for (const w of writes) {
+    try {
+      await w.run();
+      out.saved.push(...Object.keys(w.changes));
+      out.targets.push(w.target);
+    } catch (e) {
+      out.failed.push({ target: w.target, keys: Object.keys(w.changes), error: errorText(e) });
+    }
+  }
+  return out;
+}
+// A draft with a profile key and no selected profile cannot save: the profile keys have no file to go to.
+export const needsProfile = (view: Pick<ConfigView, "profile" | "selection" | "sources">, edits: Record<string, unknown>): boolean => !view.profile && Object.keys(splitSave(view, edits).profile).length > 0;
+// The names of the targets a draft saves to, as the footer and the confirm dialog show them: the profile, then settings.yml.
+export function saveTargets(view: Pick<ConfigView, "profile" | "selection" | "sources">, edits: Record<string, unknown>): string {
+  const split = splitSave(view, edits);
+  return [...(Object.keys(split.profile).length ? [view.profile ?? ""] : []), ...(Object.keys(split.settings).length ? [SETTINGS_FILE] : [])].join(", ");
 }

@@ -8,12 +8,12 @@ import { createRequestGuard } from "./requestGuard";
 import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
 import {
   canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, permissionsGet, profileDiff, profileExport,
-  profileNew, profileSave, profileUse, runtimeRelease, runtimeWhat, showValue, sourceBadge, stepMin, stepText, stepValue, untilText, valueAt,
+  profileNew, profileSave, profileUse, repoFileOf, resetLayerOf, runtimeRelease, runtimeWhat, saveTargetOf, settingsSave, showValue, sourceBadge, splitSave, stepMin, stepText, stepValue, untilText, valueAt,
   type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
-import { createFlight, focusRowControl, profileChoice, REVOKE_CONFIRM_MS, type Flight } from "./apm-config-actions";
+import { createFlight, focusRowControl, profileChoice, needsProfile, REVOKE_CONFIRM_MS, runSaves, saveTargets, type Flight } from "./apm-config-actions";
 import { useConfirm } from "./useConfirm";
 import { cssEscaper, type FocusDoc } from "./focus-opener";
 import { contentWidth, optical, radius, space, type } from "./tokens";
@@ -83,6 +83,9 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
   const backLabel = focus === "profile" ? t("settings.apm.backForYou") : t("settings.apm.backApm");
   const backA11y = focus === "profile" ? t("settings.apm.backForYouA11y") : t("settings.apm.backApmA11y");
   const changed = Object.keys(edits);
+  const targets = saveTargets(v, edits);
+  // The profile keys of the draft need a selected profile; the settings keys do not.
+  const noProfile = needsProfile(v, edits);
   const editKey = (r: ConfigRow, val: unknown) => setEdits((e) => {
     const next = { ...e };
     if (JSON.stringify(val) === JSON.stringify(r.value)) delete next[r.key];
@@ -140,16 +143,21 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
           <View style={{ flex: 1, minWidth: 0 }}>
             {changed.length ? (
               <>
-                <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{v.profile ? t("settings.apm.changesTo", { count: changed.length, profile: v.profile }) : t("settings.apm.noProfile")}</Text>
+                <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{noProfile ? t("settings.apm.noProfile") : t("settings.apm.changesTo", { count: changed.length, profile: targets })}</Text>
                 {compact ? null : <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{changed.join(" · ")}</Text>}
               </>
             ) : null}
           </View>
           <Btn kind="quiet" label={t("common.discard")} a11y={t("settings.apm.discardA11y")} disabled={!changed.length} onPress={clear} />
-          <Btn kind="accent" label={t("settings.apm.review")} a11y={t("settings.apm.reviewA11y")} disabled={!changed.length || !v.profile} onPress={() => setReview(true)} />
+          <Btn kind="accent" label={t("settings.apm.review")} a11y={t("settings.apm.reviewA11y")} disabled={!changed.length || noProfile} onPress={() => setReview(true)} />
         </View>
       </View>
-      <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={() => { clear(); void refresh(); }} />
+      <SaveDialog open={review} repo={repo} view={v} edits={edits} toast={toast} onClose={() => setReview(false)} onSaved={(keys) => {
+        // The keys that were written leave the draft; the keys of a failed write stay (with the dialog's error).
+        setEdits((e) => Object.fromEntries(Object.entries(e).filter(([k]) => !keys.includes(k))));
+        setGen((g) => g + 1);
+        void refresh();
+      }} />
       <RowMenu row={menu?.row ?? null} anchor={menu?.anchor ?? null} repo={repo} view={v} toast={toast} onClose={() => setMenu(null)} onResetDone={(k) => setMenu((m) => (m?.row.key === k ? null : m))} onChanged={refresh}
         onOverride={(r) => { setMenu(null); setOverriding({ row: r }); }} onExplain={(k) => { setMenu(null); setExplaining(k); }}
         onEdit={(k) => { setMenu(null); setTimeout(() => focusRowControl(k, focusDoc(), cssEscaper(globalThis), t("settings.apm.increase", { key: k })), 0); }} />
@@ -257,7 +265,7 @@ function Profiles({ view, toast, onChanged, edits, onDiscard }: { view: ConfigVi
         </SettingRow>
       </SettingGroup>
       <Sheet title={t("settings.apm.profile")} open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
-        {locals.map((p) => <PickRow key={p.name} label={p.name} current={p.active} onPress={() => { setPicking(false); if (profileChoice(edits) === "ask") setHolding(p.name); else ask(p.name); }} />)}
+        {locals.map((p) => <PickRow key={p.name} label={p.name} current={p.active} detail={p.default ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>{t("settings.apm.profileDefault")}</Text> : undefined} sub={p.repos?.length ? p.repos.join(", ") : undefined} onPress={() => { setPicking(false); if (profileChoice(edits) === "ask") setHolding(p.name); else ask(p.name); }} />)}
         {templates.map((p) => <PickRow key={p.name} label={t("settings.apm.createFromTemplate", { name: p.name.replace(/^repo:/, "") })} current={false} onPress={() => { setPicking(false); setCreating(p.name); }} />)}
         <PickRow label={t("settings.apm.suggest")} current={false} disabled={!view.profile} onPress={() => { setPicking(false); void suggest(); }} />
       </Sheet>
@@ -482,21 +490,32 @@ function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow
   );
 }
 
+// The first item of the menu: where the change is saved. A key whose home is settings.yml (new layout) has no profile to name.
+function ChangeRow({ view, k, onEdit }: { view: ConfigView; k: string; onEdit(k: string): void }) {
+  const t = useT();
+  if (saveTargetOf(view, k).to === "settings") return <PickRow label={t("settings.apm.changeInSettings")} current={false} onPress={() => onEdit(k)} />;
+  return <PickRow label={view.profile ? t("settings.apm.changeInProfileNamed", { name: view.profile }) : t("settings.apm.changeInProfile")} current={false} disabled={!view.profile} onPress={() => onEdit(k)} />;
+}
+
 // The row menu: Change in profile, Override for a while, Reset to base, Explain. Wide opens from the ⋯ trigger; compact is a bottom sheet.
 function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; view: ConfigView; toast: ToastApi; onClose(): void; onResetDone(key: string): void; onChanged(): void; onOverride(r: ConfigRow): void; onExplain(k: string): void; onEdit(k: string): void }) {
   const { c, compact } = useUi();
   const t = useT();
   const save = useRpc(profileSave);
+  const saveSettings = useRpc(settingsSave);
   const release = useRpc(runtimeRelease);
   const flight = useFlight();
   const r = p.row;
   const resetId = r ? `reset:${r.key}` : "";
+  // Reset removes the key from the file whose layer wins it now: the override, the profile, or settings.yml (new layout only).
+  const resetLayer = r ? resetLayerOf(p.view, r) : null;
   const reset = async () => {
     if (!r) return;
     try {
       const ran = await flight.run(resetId, async () => {
-        if (r.source.layer === "runtime" && r.source.id) await release({ repo: p.repo, id: r.source.id });
-        else if (r.source.layer === "profile" && p.view.profile) await save({ repo: p.repo, name: p.view.profile, changes: { [r.key]: null } });
+        if (resetLayer === "runtime" && r.source.id) await release({ repo: p.repo, id: r.source.id });
+        else if (resetLayer === "profile" && p.view.profile) await save({ repo: p.repo, name: p.view.profile, changes: { [r.key]: null } });
+        else if (resetLayer === "settings") await saveSettings({ repo: p.repo, changes: { [r.key]: null }, ...(r.source.repo ? { settingsRepo: r.source.repo } : {}) });
       });
       if (!ran) return;
       p.toast.show(t("settings.apm.reset", { key: r.key }), { variant: "success" });
@@ -506,16 +525,16 @@ function RowMenu(p: { row: ConfigRow | null; anchor: Box | null; repo: string; v
       p.toast.error(msg(e));
     }
   };
-  const resettable = !!r && r.editable && (r.source.layer === "runtime" || (r.source.layer === "profile" && !!p.view.profile));
+  const resettable = resetLayer === "runtime" || resetLayer === "settings" || (resetLayer === "profile" && !!p.view.profile);
   const items = r ? (
     <>
       {r.editable ? (
         <>
-          <PickRow label={p.view.profile ? t("settings.apm.changeInProfileNamed", { name: p.view.profile }) : t("settings.apm.changeInProfile")} current={false} disabled={!p.view.profile} onPress={() => p.onEdit(r.key)} />
+          <ChangeRow view={p.view} k={r.key} onEdit={p.onEdit} />
           <PickRow label={t("settings.apm.overrideWhile")} current={false} onPress={() => p.onOverride(r)} />
           <PickRow label={r.source.layer === "runtime" ? t("settings.apm.removeOverride") : t("settings.apm.resetToBase")} current={false} disabled={!resettable || flight.busy(resetId)} onPress={() => void reset()} />
         </>
-      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>{t("settings.apm.repoFact")}</Text>}
+      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted, padding: space[2] }}>{t("settings.apm.repoFact", { file: repoFileOf(p.view) })}</Text>}
       <PickRow label={t("settings.apm.explain")} current={false} onPress={() => p.onExplain(r.key)} />
     </>
   ) : null;
@@ -596,36 +615,48 @@ function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigVi
 // What was saved, kept when the dialog switches to its confirmed state: the edits are cleared and the config refetched by then.
 type Saved = { k: string; a: unknown; b: unknown }[];
 
-function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: Edits; toast: ToastApi; onClose(): void; onSaved(): void }) {
+function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: Edits; toast: ToastApi; onClose(): void; onSaved(keys: string[]): void }) {
   const { c } = useUi();
   const t = useT();
-  const save = useRpc(profileSave);
+  const saveProfile = useRpc(profileSave);
+  const saveSettings = useRpc(settingsSave);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [done, setDone] = useState<Saved | null>(null);
+  const [done, setDone] = useState<{ rows: Saved; name: string } | null>(null);
   const keys = Object.keys(p.edits);
   const errors = Object.fromEntries(keys.map((k) => [k, changeErrors(k, p.edits[k])]));
   const bad = keys.some((k) => errors[k].length);
-  const name = p.view.profile ?? "";
-  const rows: Saved = done ?? keys.map((k) => ({ k, a: valueAt(p.view.config, k), b: p.edits[k] === null ? undefined : p.edits[k] }));
+  // Each key saves to its home: the profile badge or the settings.yml badge shows where.
+  const name = saveTargets(p.view, p.edits) || (p.view.profile ?? "");
+  const rows: Saved = done?.rows ?? keys.map((k) => ({ k, a: valueAt(p.view.config, k), b: p.edits[k] === null ? undefined : p.edits[k] }));
+  const badgeOf = (k: string): Source => {
+    const target = saveTargetOf(p.view, k);
+    return target.to === "profile" ? { layer: "profile", profile: p.view.profile ?? "" } : { layer: "settings", ...(target.repo ? { repo: target.repo } : {}) };
+  };
   const submit = async () => {
     setBusy(true);
     setError(null);
     const snapshot = rows;
+    const shown = name;
     try {
-      await save({ repo: p.repo, name, changes: p.edits });
-      p.toast.show(t("settings.apm.savedTo", { name }), { variant: "success" });
-      setDone(snapshot);
-      p.onSaved();
-    } catch (e) {
-      setError(msg(e));
+      const out = await runSaves(p.view, p.edits, {
+        profile: (profile, changes) => saveProfile({ repo: p.repo, name: profile, changes }),
+        settings: (changes, settingsRepo) => saveSettings({ repo: p.repo, changes, ...(settingsRepo ? { settingsRepo } : {}) }),
+      }, msg);
+      if (out.saved.length) {
+        p.toast.show(t("settings.apm.savedTo", { name: out.targets.join(", ") }), { variant: "success" });
+        p.onSaved(out.saved);
+      }
+      // Part of the draft can be written while another part fails: the dialog keeps the failed keys, each target with its own error.
+      if (out.failed.length) setError(out.failed.map((f) => `${f.target}: ${f.error}`).join("; "));
+      else setDone({ rows: snapshot, name: shown });
     } finally {
       setBusy(false);
     }
   };
   const close = () => { setDone(null); setError(null); p.onClose(); };
   return (
-    <Sheet title={done ? t("settings.apm.savedTo", { name }) : t("settings.apm.saveTitle", { count: keys.length, name })} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={
+    <Sheet title={done ? t("settings.apm.savedTo", { name: done.name }) : t("settings.apm.saveTitle", { count: keys.length, name })} open={p.open} onOpenChange={(o) => { if (!o) close(); }} contentContainerStyle={{ gap: space[3] }} footer={
       <>
         {error ? <InlineError text={t("settings.apm.notSaved", { error })} onRetry={() => void submit()} /> : null}
         <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
@@ -644,14 +675,14 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
           <View key={r.k} style={{ paddingHorizontal: space[3], paddingVertical: space[2], gap: space[1], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
               <Text style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{r.k}</Text>
-              {done ? <Icon name="Check" size={14} color={c.statusSuccess} /> : <SourceBadge source={{ layer: "profile", profile: name }} />}
+              {done ? <Icon name="Check" size={14} color={c.statusSuccess} /> : <SourceBadge source={badgeOf(r.k)} />}
             </View>
             <OldNew a={r.a} b={r.b} />
             {!done && errors[r.k]?.length ? <InlineError text={errors[r.k].join("; ")} /> : null}
           </View>
         ))}
       </View>
-      {p.view.file ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{p.view.file}</Text> : null}
+      {p.view.file && (done || Object.keys(splitSave(p.view, p.edits).profile).length) ? <Text selectable style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{p.view.file}</Text> : null}
     </Sheet>
   );
 }

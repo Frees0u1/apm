@@ -704,10 +704,10 @@ export function createApm(deps: ApmDeps) {
     async config(repo: string): Promise<ConfigView> {
       const view = (await pollRead(repo, "config-page")) as { sources: unknown; profiles: unknown; grants: unknown };
       const { profiles, grants } = view;
-      const s = view.sources as { profile: { name: string } | null; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
+      const s = view.sources as { profile: { name: string } | null; selection?: unknown; revision: string; config: Record<string, unknown>; sources: Record<string, unknown>; warnings: string[]; errors: string[] };
       const list = (profiles as { profiles: { name: string; kind: string; active: boolean; file: string }[] }).profiles;
       return configViewSchema.parse({
-        repo, profile: s.profile?.name ?? null, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors, profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
+        repo, profile: s.profile?.name ?? null, selection: s.selection, revision: s.revision, config: s.config, sources: s.sources, warnings: s.warnings, errors: s.errors, profiles: list, grants, file: list.find((p) => p.active)?.file ?? null,
       });
     },
     // The permission panel's lists. The one-shot fallback prints the whole config view, so only the two keys are taken.
@@ -815,12 +815,30 @@ export function createApm(deps: ApmDeps) {
     },
     release: (repo: string, id: string) => write(repo, ["runtime", "rm", id]),
     extend: (repo: string, id: string, forWhat: string) => write(repo, ["runtime", "extend", id, "--for", forWhat]),
-    use: (repo: string, name: string, drain?: boolean) => write(repo, ["profile", "use", name, ...(drain ? ["--drain"] : [])]),
+    // `--repo` always names the repository on this page: the switch changes only that repository (the new layout writes
+    // profiles.repos.<owner/repo>, the old one writes `active`), never the default profile of the others.
+    // An apm-flow older than `profile use --repo` refuses the flag (exit 2, "unknown flag --repo"). That CLI has only the old layout, where the
+    // switch writes `active` for the one repository of the checkout, so the same switch without the flag is the right one.
+    async use(repo: string, name: string, drain?: boolean) {
+      const tail = drain ? ["--drain"] : [];
+      try {
+        return await write(repo, ["profile", "use", name, "--repo", repo, ...tail]);
+      } catch (e) {
+        if (!/unknown flag[^\n]*--repo/.test(`${(e as Error).message}\n${(e as { stderr?: string }).stderr ?? ""}`)) throw e;
+        return write(repo, ["profile", "use", name, ...tail]);
+      }
+    },
     newProfile: (repo: string, name: string, from?: string) => write(repo, ["profile", "new", name, ...(from ? ["--from", from] : [])]),
     async save(repo: string, name: string, changes: Record<string, unknown>) {
       if (!Object.keys(changes).length) throw fail("kit.server.nothing-to-save", undefined, "Nothing to save.");
       for (const [k, v] of Object.entries(changes)) checkValue(k, v);
       return write(repo, ["profile", "edit", name, "--changes", JSON.stringify(changes)]);
+    },
+    // The keys whose home is settings.yml. `settingsRepo` writes the `repos.<owner/repo>` section, else the top level.
+    async saveSettings(repo: string, changes: Record<string, unknown>, settingsRepo?: string) {
+      if (!Object.keys(changes).length) throw fail("kit.server.nothing-to-save", undefined, "Nothing to save.");
+      for (const [k, v] of Object.entries(changes)) checkValue(k, v);
+      return write(repo, ["settings", "edit", "--changes", JSON.stringify(changes), ...(settingsRepo ? ["--repo", settingsRepo] : [])]);
     },
     async override(repo: string, key: string, value: unknown, forWhat: string, reason: string) {
       checkValue(key, value);
