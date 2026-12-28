@@ -57,7 +57,12 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // A-F) and `recommend` (the id of one option). `needs` stays the one-line question.
 // An option may also carry `pros` and `cons` (1-3 short strings each), and the report `recommendWhy` (the decisive
 // trade-off behind `recommend`). The engine stores them on the decision card.
-const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend", "recommendWhy", "subscribe"];
+// The optional `sameAs` (an implementer's or verifier's needs-user report): the id of an open ask card on the same PR
+// or issue that holds the same question. The engine opens no second card and one answer settles both.
+const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend", "recommendWhy", "subscribe", "sameAs"];
+export const SAME_AS_ROLES = ["implementer", "verifier"];
+export const SAME_AS = /^d-\d+$/;
+const allowsSameAs = (r) => SAME_AS_ROLES.includes(r?.role) && r.status === "needs-user";
 const REVIEWER_KEYS = ["focus", "findings"];
 export const OPTION_ROLES = ["implementer", "planner", "verifier"];
 export const OPTION_IDS = ["A", "B", "C", "D", "E", "F"];
@@ -177,6 +182,10 @@ export function validateReport(r) {
     if (r.status === "reviewed" || "findings" in r) errors.push(...findingErrors(r.findings));
   }
   errors.push(...optionErrors(r));
+  if ("sameAs" in r) {
+    if (!allowsSameAs(r)) errors.push("sameAs is only on a needs-user report of the implementer or the verifier");
+    else if (typeof r.sameAs !== "string" || !SAME_AS.test(r.sameAs)) errors.push("sameAs is the id of an open decision card, such as d-12");
+  }
   if ("subscribe" in r) {
     if (!allowsSubscribe(r)) errors.push("subscribe is only on a failed report of the planner, the reviewer or the verifier");
     else if (!validSubscribe(r.subscribe)) errors.push(`subscribe is { signal (${SIGNALS.join(", ")}), target }: a positive integer target, none for main-green`);
@@ -189,14 +198,14 @@ export function validateReport(r) {
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  const { head, focus, findings, options, recommend, recommendWhy, subscribe, ...rest } = r;
+  const { head, focus, findings, options, recommend, recommendWhy, subscribe, sameAs, ...rest } = r;
   // A null head, focus, findings, options, recommend or recommendWhy (Codex's strict schema makes every key required) is
   // none, and so is an empty options list or recommend string, which Codex may send instead of null. The same holds for an
   // option's null or empty subscribe, pros and cons.
   const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || ((k === "recommend" || k === "recommendWhy") && v === "") ? {} : { [k]: v });
   const absent = (k, v) => v == null || (k === "subscribe" || k === "allows" ? false : Array.isArray(v) ? !v.length : v === "");
   const cleanOption = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !(["subscribe", "allows", ...OPTION_LISTS].includes(k) && absent(k, v)))) : o);
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map(cleanOption) : options), ...set("recommend", recommend), ...set("recommendWhy", recommendWhy), ...set("subscribe", subscribe) };
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map(cleanOption) : options), ...set("recommend", recommend), ...set("recommendWhy", recommendWhy), ...set("subscribe", subscribe), ...(sameAs === null || sameAs === undefined || sameAs === "" ? {} : { sameAs }) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -402,6 +411,7 @@ export function reportSchema() {
       },
       recommend: { type: "string", pattern: OPTION_ID.source },
       recommendWhy: { type: "string", minLength: 1 },
+      sameAs: { type: "string", pattern: SAME_AS.source },
       subscribe: {
         type: "object", additionalProperties: false, required: ["signal"],
         properties: { signal: { enum: SIGNALS }, target: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] } },
@@ -420,7 +430,7 @@ export function reportSchema() {
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
           ...(needsHead({ role, status }) ? { required: role === "reviewer" ? ["head", "findings"] : ["head"] } : {}),
           ...(() => {
-            const barred = [...(allowsOptions({ role, status }) ? [] : ["options", "recommend", "recommendWhy"]), ...(allowsSubscribe({ role, status }) ? [] : ["subscribe"])];
+            const barred = [...(allowsOptions({ role, status }) ? [] : ["options", "recommend", "recommendWhy"]), ...(allowsSubscribe({ role, status }) ? [] : ["subscribe"]), ...(allowsSameAs({ role, status }) ? [] : ["sameAs"])];
             return barred.length ? { not: { anyOf: barred.map((k) => ({ required: [k] })) } } : {};
           })(),
         })),

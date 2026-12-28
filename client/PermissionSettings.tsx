@@ -6,7 +6,9 @@ import { type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import { permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionReplay, PERMISSION_DECISIONS, repoFileOf, type ConfigView, type PermissionDecision, type PermissionEntry, type PermissionEntryInput, type PermissionView, type ReplayPreview } from "../shared/contracts";
+import { localDate, localDateTime } from "../shared/time-zone.mjs";
 import { useT, type MessageKey } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
 import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
 import { createRequestGuard } from "./requestGuard";
@@ -20,6 +22,8 @@ const OWNER_TEXT = {
   repo: "settings.perm.repository", local: "settings.perm.machine", runtime: "settings.perm.temporary",
   kit: "settings.perm.layer.kit", unknown: "settings.perm.unavailable",
 } as const;
+// A runtime override's `until` in the row note is an ISO instant or a label; only an instant moves to the board zone.
+const ISO_INSTANT = /^\d{4}-\d\d-\d\dT\d\d:\d\d/;
 const EXPIRY_TEXT: Record<Exclude<Expiry, "keep">, MessageKey> = { none: "settings.perm.expiryNone", "1h": "settings.perm.expiry1h", "1d": "settings.perm.expiry1d", "7d": "settings.perm.expiry7d" };
 const PREVIEW_DELAY_MS = 400;
 
@@ -94,15 +98,17 @@ export function Chip({ on, label, onPress, disabled }: { on: boolean; label: str
 function RuleLine({ item, expiry, decision, roleText, busyId, armed, onEdit, onRemove }: { item: PanelRow; expiry?: string; decision: PermissionDecision; roleText(r: string): string; busyId: string | null; armed: boolean; onEdit(e: PermissionEntry): void; onRemove(e: PermissionEntry): void }) {
   const { c } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const { row, entry } = item;
   const busy = busyId !== null;
   const decisionText = t(DECISION_TEXT[decision]);
   const [expanded, setExpanded] = useState(false);
   const unavailable = t("settings.perm.unavailable");
+  const expiryText = expiry && ISO_INSTANT.test(expiry) ? localDateTime(expiry, timeZone) : expiry;
   const allRoles = appliesToAll(item);
   const who = entry ? roleText(entry.role) : "";
-  const runtimeNote = row.source === "runtime" ? t("settings.perm.until", { time: expiry ?? unavailable }) : row.note;
-  const note = entry ? [entry.reason, entry.until ? `→ ${entry.until.slice(0, 16).replace("T", " ")}` : null, entry.by].filter(Boolean).join(" · ") : runtimeNote;
+  const runtimeNote = row.source === "runtime" ? t("settings.perm.until", { time: expiryText ?? unavailable }) : row.note;
+  const note = entry ? [entry.reason, entry.until ? `→ ${localDateTime(entry.until, timeZone)}` : null, entry.by].filter(Boolean).join(" · ") : runtimeNote;
   return (
     <View style={{ gap: space[1], paddingVertical: space[2] }}>
       <Pressable style={{ minWidth: 0 }} accessibilityRole="button" accessibilityLabel={row.pattern} accessibilityState={{ expanded }} onPress={() => setExpanded(!expanded)}>
@@ -154,6 +160,7 @@ function useReplayPreview(repo: string, form: Form, ready: boolean): Preview {
 function EntrySheet(p: { repo: string; file: string; role: string; entry: PermissionEntry | null; toast: ToastApi; onClose(): void; onDone(): void }) {
   const { c } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const add = useRpc(permissionEntryAdd);
   const edit = useRpc(permissionEntryEdit);
   const [form, setForm] = useState<Form>(() => (p.entry ? formOf(p.entry) : emptyForm(p.role)));
@@ -207,7 +214,7 @@ function EntrySheet(p: { repo: string; file: string; role: string; entry: Permis
       {lim.noExpiry ? null : (
         <>
           {label(t("settings.perm.expiry"))}
-          {group(t("settings.perm.expiry"), pick.expiries.map((x) => <Chip key={x} on={form.expiry === x} label={x === "keep" ? t("settings.perm.expiryKeep", { until: (p.entry?.until ?? "").slice(0, 10) }) : t(EXPIRY_TEXT[x])} onPress={() => set({ expiry: x })} />))}
+          {group(t("settings.perm.expiry"), pick.expiries.map((x) => <Chip key={x} on={form.expiry === x} label={x === "keep" ? t("settings.perm.expiryKeep", { until: p.entry?.until ? localDate(p.entry.until, timeZone) : "" }) : t(EXPIRY_TEXT[x])} onPress={() => set({ expiry: x })} />))}
         </>
       )}
       {errors.includes("repoExpiry") ? <InlineError text={t("settings.perm.err.repoExpiry")} /> : null}

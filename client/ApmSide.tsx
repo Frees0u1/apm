@@ -14,6 +14,7 @@ import { useBoardSubscription } from "./board-subscription";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { useT } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { Btn, InlineError, open, Skeleton, TABULAR, useUi } from "./kit";
 import { Group, Row, Title } from "./panel-kit";
 import { radius, space, type } from "./tokens";
@@ -25,6 +26,7 @@ import { useWebhookStatus } from "./useWebhookStatus";
 export function Runtime({ repo, entries: serverEntries, error, gate, a: actIn }: { repo: string; entries: RuntimeEntry[] | null; error: string | null; gate?: FeedGateState; a: Act }) {
   const { c } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   // On kept data +1 h and Release are off: the end time is computed from a kept `until` (client/kept-locks.ts).
   const a = useLockedAct(actIn, surfaceLocked("runtime", { runtime: gate }));
   const release = useRpc(runtimeRelease);
@@ -53,7 +55,7 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a: actIn }:
             {holds.map((e, i) => (
               <Row key={e.id} first={i === 0} icon="Pause" title={[runtimeWhat(e, t), e.title].filter(Boolean).join(" · ")}
                 meta={[e.reason, holdWho(e, t)].filter(Boolean).join(" · ")} right={actions(e)}>
-                <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{holdRelease(e, now, t)}</Text>
+                <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{holdRelease(e, now, t, timeZone)}</Text>
               </Row>
             ))}
           </Group>
@@ -67,7 +69,7 @@ export function Runtime({ repo, entries: serverEntries, error, gate, a: actIn }:
             {entries.map((e, i) => (
               <Row key={e.id} first={i === 0} icon={e.kind === "override" ? "SlidersHorizontal" : "Pause"} iconColor={e.kind === "override" && !e.expired ? c.statusWarning : undefined}
                 title={runtimeWhat(e, t)} strike={e.expired} tag={e.kind}
-                meta={[e.reason, e.expired ? t("engine.runtime.expired") : untilText(e.until, now, t), t("engine.runtime.by", { who: e.by })].filter(Boolean).join(" · ")}
+                meta={[e.reason, e.expired ? t("engine.runtime.expired") : untilText(e.until, now, t, timeZone), t("engine.runtime.by", { who: e.by })].filter(Boolean).join(" · ")}
                 right={e.expired ? undefined : actions(e)} />
             ))}
           </Group>
