@@ -121,11 +121,11 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
-   | Needs you | 待你处理 | The view title, the back button of the Follow-up view and the Supervisor outbox tag |
+   | Needs you | 待你处理 | The view title, the back button of the Follow-up view and the Supervisor outbox tag. The 3-character sidebar tile `sidebar.tile.needsYou` (需要你) is the one exception |
    | Pending | 待处理 | The Supervisor status. Do not use it for Needs you |
    | Follow-up | 长期追踪 | A tracked question with a schedule and reports |
    | Supervisor | 监督者 | The agent that watches the repository |
-   | Swap | 换用模型 | The supervisor changes the model of a worker |
+   | Supervisor swap | Agent 交接 | The engine replaces the supervisor agent (`supervisor.handoff`). It is not the worker model change 换用其他模型 |
    | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
    | Verify | 验证 | The verifier station and the first-pass tile in Stats |
    | Review | 评审 | The reviewer station and the findings tile in Stats |

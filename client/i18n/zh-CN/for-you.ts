@@ -1,6 +1,6 @@
 // zh-CN: the For you part. Keys of the prefixes needsYou., review., supervisor., inFlight., merged. and followUp.
 // AI, Agent, PR and Rebase stay in English, and so do the tab name For you and the name APM. A plural value has one form, `other`.
-// Terms: Supervisor 监督者, Needs you 待你处理, Follow-up 长期追踪, Issue Issue, In flight 进行中, Recently merged 最近合并.
+// Terms: Supervisor 监督者, Supervisor swap Agent 交接, Needs you 待你处理, Follow-up 长期追踪, Issue Issue, In flight 进行中, Recently merged 最近合并.
 import type { MessageKey } from "../index.ts";
 import type { Message } from "../catalogs/en.ts";
 
@@ -279,7 +279,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "supervisor.status.escalated": "已上报",
   "supervisor.status.failed": "失败",
   "supervisor.day.title": "监督者今日概况",
-  "supervisor.day.swaps": "换用模型",
+  "supervisor.day.swaps": "Agent 交接",
   "supervisor.day.permApproved": "已批准的权限",
   "supervisor.day.permEscalated": "已上报的权限",
   "supervisor.day.codeApproved": "已批准的代码",
