@@ -1,4 +1,4 @@
-// The For you tab's Supervisor today (docs/design.md section 9): what the supervisor did on the board machine's local day, from
+// The For you tab's Supervisor today (docs/design.md section 9): what the supervisor did on the report day (the calendar day of the report time zone), from
 // `apm-flow supervisor summary`. Six counts in one pressable card; a press opens a popup with the process-defect issues it filed.
 // It reads on its own (`apm.supervisor.summary`), so it never holds back Needs you or In flight.
 import { useRpc } from "@getpaseo/plugin/client";
@@ -12,6 +12,8 @@ import { InlineError, msg, open, Press, Sheet, Skeleton, TABULAR, useUi } from "
 import { radius, space, type } from "./tokens";
 import { keptOptions, keptSince, readKept } from "./kept-read";
 import { KeptMark } from "./KeptMark";
+import { pickDay, readDay, staleDay } from "./report-day.ts";
+import { useReportDay } from "./useReportDay.ts";
 
 const FOR_YOU_VIEW: readonly string[] = ["reviews"];
 export const SUPERVISOR_DAY_KEY = ["apm", "supervisor-day"] as const;
@@ -73,20 +75,28 @@ export function SupervisorDay({ repo }: { repo: string }) {
   const t = useT();
   const read = useRpc(supervisorSummary);
   const [popup, setPopup] = useState(false);
-  const key = [...SUPERVISOR_DAY_KEY, repo] as const;
+  const { waiting, zone, start } = useReportDay();
+  const since = new Date(start).toISOString();
+  // The key holds the zone and the day start: a new day or a changed zone is another query, so no answer of the old day shows
+  // for it. The prefix SUPERVISOR_DAY_KEY still reaches every one of them (a manual refresh).
+  const key = [...SUPERVISOR_DAY_KEY, repo, zone ?? "", since] as const;
   const q = useQuery({
     queryKey: key,
+    enabled: !waiting,
     queryFn: async (ctx) => {
-      const r = await readKept(ctx, { repo, contract: supervisorSummary, views: FOR_YOU_VIEW, good: (v) => v.status === "ok" }, () => read({ repo, refresh: forceNext || undefined }));
+      // An answer of another day is never kept.
+      const asked = () => readDay((refresh) => read({ repo, refresh }), since, forceNext);
+      const r = await readKept(ctx, { repo, contract: supervisorSummary, views: FOR_YOU_VIEW, good: (v) => v.status === "ok" && !staleDay(v.day.since, since) }, asked);
       // A failed summary is an error with its message, so Retry reads again.
       if (r.status === "error") throw new Error(r.message);
       return r;
     },
     refetchInterval: REFRESH_MS,
-    ...keptOptions({ key, repo, name: supervisorSummary.name, schema: supervisorSummary.output, staleMs: 0 }),
+    ...keptOptions({ key, repo, name: supervisorSummary.name, schema: supervisorSummary.output, staleMs: 0, pick: pickDay(since) }),
   });
   const keptAt = keptSince(key, q);
   const shell = { gap: space[2], marginTop: space[3] } as const;
+  if (waiting) return <View style={shell}><Title text={t("supervisor.day.title")} /><Skeleton h={72} r={radius.panel} /></View>;
   if (q.error && !q.data) {
     return (
       <View style={shell}>
