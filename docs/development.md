@@ -109,12 +109,13 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Dialog | One sentence per question | 是否放弃草稿？ |
    | Error | Short sentences with cause and recovery | 无法起草请求。请重试。 |
 
+   Keep glossary terms such as `For you` as written, even if they exceed the length limit.
+
 3. **Use one term for each meaning.** Check all uses on the same screen.
 
    | English | zh-CN | Context |
    |---|---|---|
    | Workspace | 工作区 | Paseo checkout source |
-   | For you | 需要你 | Tab, sidebar and profile back link |
    | Push | 推送 | Notification channel |
    | Inbox | 收件箱 | Notification channel |
    | Off | 关闭 | Notification channel |
@@ -128,7 +129,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Needs you | 需要你 | The view title, the sidebar tile, the back button of the Follow-up view and the Supervisor outbox tag |
    | Pending | 待处理 | The Supervisor status. Do not use it for Needs you |
    | Follow-up | 长期追踪 | A tracked question with a schedule and reports |
-   | Supervisor | 监督者 | The agent that watches the repository |
+   | Supervisor | 监督者 | The Agent that watches the repository. Use 监督者 in notices and server messages. Use the board button name “创建新监督者” in the notice |
    | Supervisor swap | Agent 交接 | The engine replaces the supervisor agent (`supervisor.handoff`). It is not the worker model change 换用其他模型 |
    | Issue | Issue | Keep the English word, as in the placeholder Issue 编号 |
    | Delivery | 投递 | A GitHub webhook delivery in Live updates |
@@ -149,18 +150,15 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
-   | Hold, held | 挂起 | A held item. Do not use 搁置 |
-   | Provider | 提供方 | Also 监督者提供方 and 实现者提供方 |
    | Implementer | 实现者 | In the shared kit text (cards, waiting, server). Decision cards keep `implementer` in English |
-   | Supervisor | 监督者 | Also in notices and server messages. The notice names the button as the board shows it (“创建新监督者”) |
    | Engine, tick | 引擎, 周期 | One engine cycle. Keep `engine.hostLoad` and `apm-flow` commands as written |
    | Run | 运行 | A worker run. Keep the placeholder `{run}` |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes. The state reads 已停止领取 |
-   | Hold, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂. The engine does not start work on it until the hold ends |
-   | Provider | 提供方 | A model provider such as claude. Not provider, `Provider` or 提供商 |
-   | Agent | agent | Kept in English, also in the decision cards. Not 代理 |
+   | Hold, held, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂. The engine does not start work on it until the hold ends |
+   | Provider | 提供方 | A model provider such as claude. Also use 监督者提供方 and 实现者提供方. Do not use provider, `Provider` or 提供商 |
+   | Agent | Agent | Kept in English, also in the decision cards. Not 代理 |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
@@ -188,7 +186,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
-   Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
+   Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, For you, PR and Rebase.
    Follow the [label rules](../workflow/spec/labels.md) for literal and runtime names.
    Keep `Backlog`, `Triage`, `Ready`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`,
    `Explore`, `Design`, `Manual`, `Epic` and `Epic:Parked` exactly as written.
@@ -207,7 +205,9 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 5. **Covered prefixes.** The audit covers `followUp.*` and `supervisor.*` in `client/i18n/zh-CN/for-you.ts`.
    No key of these prefixes names a GitHub label, so none has a `labelNames` entry.
 
-The guide covers `brief.*` and `requests.*`. In history, use 等待了 for every completed wait with a duration, including maintainer waits (等待了你的批准).
+The guide covers `brief.*` and `requests.*`. In history, use 已等待 for each completed wait with a duration.
+Use the same form for maintainer waits, for example 已等待你的批准.
+In permission lines, put a verb after `{who}`. Use 允许了一次, 设为始终允许 or 拒绝了.
 In requests, write a busy state as the X中 form (重新生成中, 关闭中, 清除中, 重试中, 提交中), with the same term in the row and in the preview.
 In the drafting agent button, write 思考强度 and a space before the inserted thinking level.
 In requests, use 关闭提示 to dismiss a notification and 关闭 to close an issue.
@@ -266,7 +266,7 @@ The rules for all batches are in #2287.
 - **Fallback**: For a key, the lookup tries the exact tag (`zh-CN`), the base language (`zh`), the first regional catalog of that base language (`zh-TW` gets `zh-CN` when only `zh-CN` exists), then English. A key that no catalog has gives the key. `setLanguage` with an unknown tag selects English. A tag in a catalog must be canonical (`zh-CN`, not `zh_CN`), and a test checks this. The English fallback is a safety net at run time. The test in `test/i18n.test.ts` keeps each catalog complete, so the fallback does not show in a released board.
 - **Language and hook**: `getLanguage`, `setLanguage` and `availableLanguages` act on one store. `useT()` renders the component again when the language changes, with no reload.
 - **Language at start**: `useBoardLanguage` (`client/language.ts`, called in `client/Screen.tsx`) reads `apm.preferences.get` once and calls `setLanguage` with the stored tag. With no stored tag, or a failed read, the board stays in English. The **Language** row in Settings saves with `apm.preferences.set`, then calls `setLanguage`. The store is `report.language` in `settings.yml` of the config home (`server/preferences.mjs`, written with `editSettings` under the settings lock). While the old `preferences.json` exists, the module reads it alone (the order of the `host` layer) and keeps its `language` in step. The config resolver reads only the old file through `readPreferencesFile`.
-- **Glossary**: `client/i18n/glossary.ts` lists the terms that stay in English in every language: `AI`, `Agent`, `PR` and `Rebase`. Add a term there, not in a catalog. `keptTermsIn(text)` returns the glossary terms that occur in a text as whole words. A word boundary is any character that is not a Latin letter, a digit or `_`. So `打开PR` has the term `PR`, and `PRAISE` does not. `test/i18n.test.ts` fails when a translated value drops a term that the English value has. For a plural value, the test compares each form with the English form of the same name, or with the English `other` form.
+- **Glossary**: `client/i18n/glossary.ts` lists the terms that stay in English in every language: `AI`, `Agent`, `For you`, `PR` and `Rebase`. Add a term there, not in a catalog. `keptTermsIn(text)` returns the glossary terms that occur in a text as whole words. A word boundary is any character that is not a Latin letter, a digit or `_`. So `打开PR` has the term `PR`, and `PRAISE` does not. `test/i18n.test.ts` fails when a translated value drops a term that the English value has. For a plural value, the test compares each form with the English form of the same name, or with the English `other` form.
 - **Engine text**: The engine and the board server attach a message `{ key, vars }` to text that the board shows. Shared catalogs in `shared/i18n/catalogs/` (`en.mjs`, `zh-CN.mjs`, each with a `.d.mts`) hold these keys under the `kit.*` namespace. Decision cards use `kit.decision.*` as the first namespace. Each value is a string or a plural object, with the same shape as `client/i18n/catalogs/en.ts`. Node renders a message with `renderMessage(tag, msg, fallback)` from `shared/i18n/render.mjs`. Both Node and `client/i18n/index.ts` use the same lookup core, fallback order and plural rule. `renderMessage` returns `fallback` when `msg` is missing, when `msg.key` is not a string, or when no catalog has the key. `client/i18n/catalogs/index.ts` merges the shared messages into each client catalog with the same tag, so `t` and `useT` render `kit.*` keys too. On the client, call `t.message(msg, fallback)` from `useT()` (or `t.message` outside React) to render an engine `{ key, vars }` message. It returns `fallback` when `msg` is missing or the client catalog lacks the key. A shared tag with no client catalog adds no language to `availableLanguages()`. To add a key, add it to `shared/i18n/catalogs/en.mjs` and `en.d.mts` first, then add it to each other shared catalog and its `.d.mts`. Typecheck refuses a key in `zh-CN.d.mts` that English lacks. `test/i18n-shared.test.ts` checks that each `.d.mts` key list matches its `.mjs` file and keeps the glossary terms. Each For you item and In flight row carries `reasonMsg` next to `reason`, with a `kit.forYou.reason.*` key. The `mergeHold` item has no `reasonMsg` when its reason is the free text of the hold. The CLI status output reads only `reason` and stays English.
   - **Translate object**: `shared/panel.ts` (engine status words, header, holds, runtime and run details under `kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) and `shared/run-pill.ts` use a third pattern. The helper takes an optional `Translate` as its last parameter (`{ message(msg, fallback) }` from `shared/i18n/render.mjs`). The default is `ENGLISH`, which returns the English fallback. Each helper builds its English text first. It sends the message with the parts already rendered with the same `Translate`. The client passes `t` from `useT()`, which has the same `message` method. A pure client module takes `t` as a parameter. Do not remove " ago" from a helper result. Use `age()` for an age with no "ago". The **Shared helper** bullet below gives the other two patterns, with `tr` in `shared/cards.ts`.
   - **Result messages**: A result of `server/apm.ts` that the board server writes itself has two fields. `message` holds the English text. `msg` holds `{ key, vars }` under `kit.server.*`. The client shows the result with `t.message(r.msg, r.message)`. A result that carries the last output line of the CLI has no `msg`, and the board shows that line as the CLI wrote it.
