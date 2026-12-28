@@ -258,6 +258,10 @@ test("AC-8: a plan writes nothing, and migrated values stay with no conflict", (
   assert.equal(plan.settings.target.profiles.default, "top3");
   assert.deepEqual(plan.settings.target.profiles.repos, { "acme/x": "p" });
   assert.equal(conflictOf(plan, "engine.intervalSeconds"), undefined);
+  // A stale entry of a repository that still has the old layout would select a profile after the switch: it is not kept.
+  w.settings("engine:\n  intervalSeconds: 45\nprofiles:\n  default: top3\n  repos:\n    acme/x: top3\n    acme/y: top3\n");
+  const stale = w.plan(x, { answers: { pick: { identity: "kit" } } });
+  assert.deepEqual(stale.settings.target.profiles.repos, { "acme/x": "p", "acme/y": "top3" });
   // The module imports no helper that writes.
   const source = fs.readFileSync(new URL("../workflow/lib/config/migrate-layout.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(source, /atomicWrite|withFileLock|withLock|editSettings|writeFileSync|renameSync|copyFileSync|mkdirSync/);

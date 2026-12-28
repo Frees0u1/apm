@@ -363,6 +363,8 @@ function settingsTarget(ctx) {
     for (const [key, value] of entries) setIn(repos[slug], key, structuredClone(value));
   }
   const profiles = structuredClone(isObj(ctx.settingsRaw.profiles) ? ctx.settingsRaw.profiles : {});
+  // The loader ignored `profiles` for a repository of the old layout. An entry left there would select a profile after the switch.
+  for (const slug of ctx.repos.keys()) if (isObj(profiles.repos)) delete profiles.repos[slug];
   if (ctx.selection.default) profiles.default = ctx.selection.default;
   if (Object.keys(ctx.selection.repos).length) profiles.repos = { ...profiles.repos, ...ctx.selection.repos };
   return { ...target, ...(Object.keys(profiles).length ? { profiles } : {}), ...(Object.keys(repos).length ? { repos } : {}) };
