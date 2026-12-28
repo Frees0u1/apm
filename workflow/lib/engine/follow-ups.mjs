@@ -297,10 +297,11 @@ async function noStartReason(engine, now) {
 
 // The tick step `follow-up-schedule`. For each record with its schedule on: a missing `nextReportAt` is set to the next
 // occurrence (no report then); a due one gets exactly one report, however many times passed, and moves to the next
-// occurrence after now. All times use `report.timeZone`. A future instant that differs from the next occurrence in the
-// current zone (a zone change) is replaced, with no report. The move happens first, in the lock of the document, so a due time is never used twice. The
-// report is queued only when a provider of the role can start; else the record keeps `lastSkip` and the event
-// `follow-up.skipped` says why. `followUps.schedule: false` turns the step off (on-demand reports still run).
+// occurrence after now. The move happens first, in the lock of the document, so a due time is never used twice. All
+// times use `report.timeZone`. A future instant that differs from the next occurrence in the current zone (a zone
+// change) is replaced, with no report. The report is queued only when a provider of the role can start; else the record
+// keeps `lastSkip` and the event `follow-up.skipped` says why. `followUps.schedule: false` turns the step off
+// (on-demand reports still run).
 // Returns [{ id, queued, reason? }] for the records that were due.
 export async function scheduleStep(engine) {
   if (engine.dryRun || engine.config?.followUps?.schedule === false) return [];
