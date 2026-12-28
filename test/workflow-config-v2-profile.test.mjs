@@ -19,7 +19,7 @@ test("templates: each one copies, checks clean, sets the run-experience keys, an
   const root = legacyRepo("template-keys");
   for (const name of TEMPLATES) {
     // In the old layout the copy runs without the keys that moved to settings.yml, and the output says so.
-    assert.match(ok(profile(root, "new", [name], { from: `repo:${name}` })), /note: the template holds no quota and no providers\.<name>\.tiers[\s\S]*apm-flow settings set/);
+    assert.match(ok(profile(root, "new", [name], { from: `repo:${name}` })), /note: the template holds no quota and no providers\.<name>\.tiers[\s\S]*apm-flow profile set /);
     ok(profile(root, "use", [name]));
     const checked = config(root, "check");
     assert.equal(checked.status, 0, `${name}: ${checked.stderr}`);

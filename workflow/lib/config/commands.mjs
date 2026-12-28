@@ -367,14 +367,18 @@ export function profileNew(store, name, { from, force = false, by } = {}) {
     text = src.kind === "template" ? `# Local profile ${name}, copied from the template ${from} on ${utcDay(store.now())}.\n${body}` : body;
     keep = applyRenamedKeys(src.raw).found;
   }
+  // The kit templates carry no quota and no providers.<name>.tiers. A provider with no built-in tiers (codex) then passes
+  // the tier names (standard, deep, light) on as literal model ids until the tiers are set, so the output says where.
+  const fromTemplate = from?.startsWith("repo:");
   if (store.layout() === "machine") {
-    if (from?.startsWith("repo:")) text = YAML.stringify(profileValues(store.readRef(from).raw));
+    if (fromTemplate) text = YAML.stringify(profileValues(store.readRef(from).raw));
     const file = store.writeMachineProfile(name, text, { by, replace: force, event: "profile.new" });
-    return { out: `wrote ${file}` };
+    const note = fromTemplate ? "\nnote: the template holds no quota and no providers.<name>.tiers: they are machine settings. Set them with apm-flow settings set <key> <value>, for example providers.codex.tiers. Until then a provider with no built-in tiers (codex) gets the tier names as model ids." : "";
+    return { out: `wrote ${file}${note}` };
   }
   const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new", keep });
-  // The kit templates no longer carry the keys whose home is settings.yml: a copy in the old layout runs without them.
-  const moved = from?.startsWith("repo:") ? "\nnote: the template holds no quota and no providers.<name>.tiers: they have their home in settings.yml. Set them with apm-flow settings set <key> <value>; in the old layout the value goes to the active profile." : "";
+  // In the old layout settings.yml is not read for these keys: they stay in the profile.
+  const moved = fromTemplate ? `\nnote: the template holds no quota and no providers.<name>.tiers. In the old layout they stay in your profile: set them with apm-flow profile set ${name} <key> <value> (for example providers.codex.tiers), and quota with apm-flow quota set. Until then a provider with no built-in tiers (codex) gets the tier names as model ids.` : "";
   return { out: `wrote ${file}${store.selection().name ? "" : `\nactivate it with apm-flow profile use ${name}`}${moved}` };
 }
 

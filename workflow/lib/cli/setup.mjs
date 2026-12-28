@@ -273,12 +273,16 @@ function writeMachineFiles(cli, k, { root, atomicWrite, settings, paths, prefs }
     store.writeMachineProfile("default", fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), "utf8"), { by: actor(), event: "profile.new" });
     cli.print(`wrote machine profile default (${profile}; yours, outside the checkout)`);
   }
-  const { name } = store.selection();
-  if (name) cli.print(`profile ${name} is selected for ${store.slug}, kept`);
-  else {
-    settings.selectMachineProfile(env, undefined, "default");
+  // The check runs under the settings lock, on the file as it is then: a selection that someone made since the first
+  // read (the board, profile use) is never replaced. A refusal from the check means the selection stays.
+  const KEPT = "a profile is already selected";
+  try {
+    settings.selectMachineProfile(env, undefined, "default", (raw, old) => (settings.selectProfile(old, store.slug) ? [KEPT] : []));
     store.event("profile.use", { profile: "default", by: actor() });
     cli.print(`selected profile default (profiles.default in ${file})`);
+  } catch (e) {
+    if (!e.message.includes(KEPT)) throw e;
+    cli.print(`profile ${store.selection().name} is selected for ${store.slug}, kept`);
   }
   return true;
 }

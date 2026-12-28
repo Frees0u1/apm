@@ -156,6 +156,59 @@ test("init adds only the missing pieces: another selection stays, comments stay 
   }
 });
 
+test("init keeps a per-repository selection and leaves profiles.default unwritten", () => {
+  const m = machine();
+  const root = repo();
+  try {
+    fs.mkdirSync(path.dirname(m.profile("work")), { recursive: true });
+    fs.writeFileSync(m.profile("work"), "dispatch:\n  provider: claude\n");
+    const settings = "profiles:\n  repos:\n    acme/gadgets: work\n";
+    fs.writeFileSync(m.settings, settings);
+    const r = init(m, root);
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(read(m.settings), settings);
+    assert.match(r.stdout, /profile work is selected for acme\/gadgets, kept/);
+  } finally {
+    cleanup(m.base, root);
+  }
+});
+
+test("profile new --from a template names where quota and tiers are set, in both layouts, and the advice works", () => {
+  const run = (m, root, ...args) => spawnSync(process.execPath, [BIN, ...args], { cwd: root, env: m.env, encoding: "utf8" });
+  const tiers = '{"light":"m-small","standard":"m-mid","deep":"m-big"}';
+  // New layout: the note names settings set, and the tiers then resolve.
+  const m = machine();
+  const root = repo();
+  try {
+    assert.equal(init(m, root).status, 0);
+    const made = run(m, root, "profile", "new", "c", "--from", "repo:codex-only");
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(made.stdout, /note: .*apm-flow settings set <key> <value>, for example providers\.codex\.tiers/);
+    assert.equal(run(m, root, "profile", "use", "c").status, 0);
+    const set = run(m, root, "settings", "set", "providers.codex.tiers", tiers);
+    assert.equal(set.status, 0, set.stderr);
+    assert.equal(loadConfig(root, { env: m.env }).providers.codex.tiers.standard, "m-mid");
+  } finally {
+    cleanup(m.base, root);
+  }
+  // Old layout: the note names profile set, and that command puts the tiers where the old layout reads them.
+  const m2 = machine();
+  const root2 = repo("acme/old");
+  try {
+    oldLayout(m2, root2);
+    const made = run(m2, root2, "profile", "new", "c", "--from", "repo:codex-only");
+    assert.equal(made.status, 0, made.stderr);
+    assert.match(made.stdout, /apm-flow profile set c <key> <value> \(for example providers\.codex\.tiers\), and quota with apm-flow quota set/);
+    assert.equal(run(m2, root2, "profile", "use", "c").status, 0);
+    const set = run(m2, root2, "profile", "set", "c", "providers.codex.tiers", tiers);
+    assert.equal(set.status, 0, set.stderr);
+    assert.equal(loadConfig(root2, { env: m2.env }).providers.codex.tiers.deep, "m-big");
+    assert.ok(!fs.existsSync(m2.settings), "nothing went to settings.yml");
+  } finally {
+    cleanup(m2.base, root2);
+  }
+});
+
 test("init in the old layout writes no machine file (#2245 AC-3)", () => {
   const m = machine();
   const root = repo();
