@@ -128,12 +128,18 @@ test("Exact headroom waits and measured limits do not request a refresh", () => 
 
 // 12 five-minute intervals ending 10 minutes ago: `perInterval` starts on `provider` in each, and the window rising
 // `riseEach` points in each interval. Returns { history, runs } (the runs started inside the intervals, ended).
-const learnFixture = ({ perInterval = 2, riseEach = 0.8, provider = "agy:gemini", base = 60, windowId = "gemini_5h" } = {}) => {
+const learnFixture = ({ perInterval = 2, riseEach = 0.8, provider = "agy:gemini", base = 60, windowId = "gemini_5h", state = "ended" } = {}) => {
   const t0 = NOW - 70 * MIN;
   const list = [];
   const rows = [];
   for (let i = 0; i <= 12; i++) rows.push({ at: t0 + i * 5 * MIN, usedPercent: base + i * riseEach });
-  for (let i = 1; i <= 12; i++) for (let k = 0; k < perInterval; k++) list.push(makeRun(`l${provider}${i}-${k}`, provider, "ended", { startedAt: t0 + i * 5 * MIN - (k + 1) * MIN }));
+  for (let i = 1; i <= 12; i++) {
+    for (let k = 0; k < perInterval; k++) {
+      const run = makeRun(`l${provider}${i}-${k}`, provider, state, { startedAt: t0 + i * 5 * MIN - (k + 1) * MIN });
+      run.times.ended = iso(t0 + i * 5 * MIN - (k + 1) * MIN + MIN / 2);
+      list.push(run);
+    }
+  }
   return { history: { v: 1, providers: { antigravity: { windows: { [windowId]: rows } } } }, runs: list };
 };
 const learn = (history, list) => learnedTurnEstimate(agyCfg, agyUsage({ gemini5h: 73 }), "agy:gemini", list, { history, now: NOW });
@@ -195,6 +201,28 @@ test("Admission with a learned 0.4% turn is available where the fixed 5% refuses
   const refused = usageProviderStatus(tight, usage, NOW, { runs: [...past, ...running], history: () => history })("agy:gemini", { admission: true });
   assert.equal(refused.available, false);
   assert.match(refused.detail, /estimate 2\.4% \(0\.6%\/turn, learned: 24 starts \+9\.6% in 1h\) \+ next 0\.6% = 76% >= 75%/);
+});
+
+test("learnedTurnEstimate counts only completed turns that ended by the last sample", () => {
+  const { history, runs: done } = learnFixture();
+  const flat = (state) => learnFixture({ riseEach: 0, state }).runs;
+  // Failed, lost and cancelled starts have no cost in the rise: they add no start.
+  for (const state of ["failed", "lost", "no_report", "cancelled", "running"]) {
+    assert.deepEqual(learn(history, [...done, ...flat(state).map((r) => ({ ...r, run: `x-${r.run}` }))]), learn(history, done), state);
+  }
+  // A turn still running at the last sample (or ended after it) adds no start.
+  const late = done.map((r) => ({ ...r, run: `late-${r.run}`, times: { ...r.times, ended: iso(NOW - MIN) } }));
+  assert.deepEqual(learn(history, [...done, ...late]), learn(history, done));
+  assert.equal(learn(history, late).source, "default");
+});
+
+test("A wait with the learned turn cost lifts by itself when a later read covers the starts", () => {
+  const cfg = { ...agyCfg, quota: { ...agyCfg.quota, providers: { ...agyCfg.quota.providers, "agy:gemini": { enabled: true, pausePercent: 75 } } } };
+  const { history, runs: past } = learnFixture();
+  const running = [1, 2, 3, 4].map((n) => makeRun(`w${n}`, "agy:gemini"));
+  const status = (fetchedAt) => usageProviderStatus(cfg, agyUsage({ gemini5h: 73, fetchedAt }), NOW, { runs: [...past, ...running], history })("agy:gemini", { admission: true });
+  assert.equal(status(iso(NOW - 5 * MIN)).available, false);
+  assert.equal(status(iso(NOW - MIN)).available, true);
 });
 
 test("Backlog budget uses the learned turn cost when it gets the history", () => {

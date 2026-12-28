@@ -36,6 +36,8 @@ export const LEARN_MIN_STARTS = 10;
 export const LEARN_MIN_SPAN_MS = 30 * 60_000;
 export const LEARN_SAFETY = 1.5;
 export const LEARN_FLOOR_PCT = 0.5;
+// The run states of a completed turn (`ended` and the report states after it).
+const LEARN_DONE = ["ended", "reported", "published", "recorded"];
 
 export function quotaSettingsFor(config, target) {
   const { provider: base } = parseTarget(target);
@@ -201,15 +203,18 @@ export function learnedTurnEstimate(config, usage, target, runs, { history = nul
   const u = history ? usageFor(config, usage, target, now) : null;
   if (!u) return fallback;
   const samples = history.providers?.[usageProviderId(parseTarget(target).provider)]?.windows || {};
-  const starts = (runs || [])
-    .filter((r) => r.times?.started && sameQuotaPool(config, r.provider, target))
-    .map((r) => Date.parse(r.times.started))
-    .filter(Number.isFinite);
+  // Only turns that completed count: a failed, lost, cancelled or unfinished run has no full cost in the rise.
+  const turns = (runs || [])
+    .filter((r) => LEARN_DONE.includes(r.state) && r.times?.started && r.times?.ended && sameQuotaPool(config, r.provider, target))
+    .map((r) => ({ started: Date.parse(r.times.started), ended: Date.parse(r.times.ended) }))
+    .filter((t) => Number.isFinite(t.started) && Number.isFinite(t.ended));
   let best = null;
   for (const w of u.windows) {
     if (isLongWindow(w)) continue;
     const list = (samples[w.id] || []).filter((s) => s.at > now - LEARN_PERIOD_MS && s.at <= now).sort((a, b) => a.at - b.at);
     if (list.length < 2 || list[list.length - 1].at - list[0].at < LEARN_MIN_SPAN_MS) continue;
+    // A turn counts when it ended by the last sample, so its whole cost is in the rise.
+    const starts = turns.filter((t) => t.ended <= list[list.length - 1].at).map((t) => t.started);
     let rise = 0;
     let count = 0;
     for (let i = 1; i < list.length; i++) {
