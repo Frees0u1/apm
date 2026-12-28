@@ -313,12 +313,13 @@ export async function scheduleStep(engine) {
     let due = false;
     edit(st, (doc) => {
       const cur = doc.followUps.find((f) => f.id === rec.id);
-      if (!cur?.schedule || !cur.scheduleOn) return doc;
+      // undefined writes nothing: a tick that changes no record leaves follow-ups.json alone.
+      if (!cur?.schedule || !cur.scheduleOn) return undefined;
       const at = cur.nextReportAt == null ? NaN : Date.parse(cur.nextReportAt);
       const next = nextOccurrence(cur.schedule, now, zone);
       if (Number.isFinite(at) && at > now) {
         // A future instant stays, unless a zone change made it obsolete. A due instant never reaches this branch.
-        if (cur.nextReportAt === next) return doc;
+        if (cur.nextReportAt === next) return undefined;
       } else due = Number.isFinite(at);
       return { ...doc, followUps: doc.followUps.map((f) => (f.id === rec.id ? { ...cur, nextReportAt: next } : f)) };
     });
@@ -327,7 +328,7 @@ export async function scheduleStep(engine) {
     const queued = why ? { queued: false, why } : await queueFollowUpReport(st, rec.id, { by: "schedule", now });
     const lastSkip = queued.queued ? null : { at: new Date(now).toISOString(), reason: queued.why };
     edit(st, (doc) => {
-      if (!doc.followUps.some((f) => f.id === rec.id)) return doc;
+      if (!doc.followUps.some((f) => f.id === rec.id)) return undefined;
       if (lastSkip) st.events.append({ kind: "follow-up.skipped", id: rec.id, reason: lastSkip.reason }, now);
       return { ...doc, followUps: doc.followUps.map((f) => (f.id === rec.id ? { ...f, lastSkip } : f)) };
     });

@@ -248,12 +248,26 @@ test("nextOccurrence: a spring gap advances by the gap, an autumn overlap uses t
   assert.equal(nextOccurrence(sched("01:30"), at("2026-11-01T06:30:00Z"), ny), "2026-11-02T06:30:00.000Z");
 });
 
+// The write results of the follow-ups document: true when an update returned a value (a write), false for undefined.
+function spyWrites(state) {
+  const writes = [];
+  const doc = state.doc.bind(state);
+  state.doc = (name, ...rest) => {
+    const d = doc(name, ...rest);
+    if (name !== "follow-ups") return d;
+    return { ...d, update: (fn) => d.update((cur) => { const next = fn(cur); writes.push(next !== undefined); return next; }) };
+  };
+  return writes;
+}
+
 test("a zone change replaces a future instant with no report, and a record with no instant only sets its time (#2382 AC-3)", async () => {
   const { state, engine } = setup({ clock: at("2026-12-26T10:00:00Z"), config: { report: { timeZone: "Asia/Tokyo" } } });
   scheduleFollowUp(state, "fu-1", { time: "09:00" });
   assert.deepEqual(await scheduleStep(engine), []);
   assert.equal(getFollowUp(state, "fu-1").nextReportAt, "2026-12-27T00:00:00.000Z", "no instant: only the next time is set");
+  const writes = spyWrites(state);
   assert.deepEqual(await scheduleStep(engine), []);
+  assert.deepEqual(writes, [false], "a second tick before the time is due writes nothing");
   assert.equal(getFollowUp(state, "fu-1").nextReportAt, "2026-12-27T00:00:00.000Z", "the same zone changes nothing");
   engine.config.report.timeZone = "America/New_York"; // an earlier instant
   assert.deepEqual(await scheduleStep(engine), []);
