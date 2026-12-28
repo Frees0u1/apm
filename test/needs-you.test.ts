@@ -10,6 +10,12 @@ import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou, countNeedsYou } from "../shared/for-you.mjs";
 import { decisionSchema, type ForYou } from "../shared/panel.ts";
 
+test("A refused permission answer clears the selection and reads the current items", () => {
+  const source = readFileSync(new URL("../client/FollowUpMissingCard.tsx", import.meta.url), "utf8");
+  assert.match(source, /setFailure\(message\);\s*setSelected\(\[\]\);\s*void list.refetch\(\)/);
+  assert.match(source, /disabled = .*list.isFetching/);
+});
+
 test("Missing permissions require the panel ID and never use a generic answer", () => {
   const d = { id: "d-1", at: "now", kind: "follow-up-missing", ref: null };
   for (const followUp of [undefined, "--allow", "fu-1"]) {

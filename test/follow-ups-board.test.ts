@@ -24,6 +24,19 @@ const cliModule: string = "../workflow/lib/engine/cli.mjs";
 const { normalizeQueued } = (await import(cliModule)) as { normalizeQueued: (entries: unknown[]) => { followUp: string | null }[] };
 
 const REPO = "acme/widgets";
+test("A dash in an ignored key does not block the other proposals", () => {
+  const target = { repo: REPO, id: "fu-1" };
+  const key = "--version check of gh";
+  const items = [
+    { key, shape: key, grantable: false, pattern: null, count7d: 0 },
+    { key: "git status", shape: "git status", grantable: true, pattern: "git status", count7d: 1 },
+  ];
+  assert.deepEqual(followUpMissingGet.output.parse({ followUp: target.id, items }).items, items);
+  assert.deepEqual(followUpMissingArgs({ ...target, ignore: key }), ["follow-up", "missing", target.id, "--ignore", key, "--json"]);
+  assert.throws(() => followUpMissingArgs({ ...target, ignore: "--" }));
+  assert.throws(() => followUpMissingArgs({ ...target, allow: [key] }));
+});
+
 test("Missing permissions keep exact keys and return only the unresolved items", async () => {
   const target = { repo: REPO, id: "fu-1" };
   const item = { key: "git log *", pattern: "git log *", shape: "git log", count7d: 2, grantable: true };

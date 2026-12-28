@@ -2,7 +2,8 @@ import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { followUpId } from "./follow-up-panel.ts";
 
-const key = z.string().min(1).refine((value) => value.trim() !== "" && !/^\s*-|\0/.test(value));
+const key = z.string().min(1).refine((value) => value.trim() !== "" && !value.includes("\0"));
+const allowKey = key.refine((value) => !/^\s*-/.test(value));
 const item = z.object({
   key,
   shape: z.string().min(1),
@@ -15,8 +16,8 @@ const item = z.object({
 const items = z.array(item).refine((list) => new Set(list.map((i) => i.key)).size === list.length);
 const target = { repo: z.string().min(1), id: followUpId };
 export const missingAnswer = z.union([
-  z.object({ ...target, allow: z.array(key).min(1) }).strict(),
-  z.object({ ...target, ignore: key }).strict(),
+  z.object({ ...target, allow: z.array(allowKey).min(1) }).strict(),
+  z.object({ ...target, ignore: key.refine((value) => value !== "--") }).strict(),
 ]);
 export type MissingAnswer = z.infer<typeof missingAnswer>;
 

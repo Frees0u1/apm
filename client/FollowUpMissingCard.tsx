@@ -42,9 +42,15 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
       const result = await write({ repo, id, ...choice });
       cache.setQueryData(queryKey, { followUp: id, items: result.left });
       setSelected([]);
-      if ("allow" in choice) void cache.invalidateQueries({ queryKey: ["apm", "permissions", repo] });
       return {};
-    }, undefined, setFailure);
+    }, undefined, (message) => {
+      setFailure(message);
+      setSelected([]);
+      void list.refetch();
+    }).then(() => {
+      // The CLI may have written the entry before the reply failed validation.
+      if ("allow" in choice) void cache.invalidateQueries({ queryKey: ["apm", "permissions", repo] });
+    });
   };
   if (list.data && !items.length) return null;
   const notice = () => {
@@ -78,7 +84,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
                     </Press>
                   ) : description}
                   <Btn kind="quiet" label={t("needsYou.missing.ignore")} a11y={t("needsYou.missing.ignoreItem", { label })}
-                    disabled={disabled} onPress={() => answer({ ignore: item.key })} />
+                    disabled={disabled || item.key === "--"} onPress={() => answer({ ignore: item.key })} />
                 </View>
               );
             })}
