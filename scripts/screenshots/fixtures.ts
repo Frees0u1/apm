@@ -98,7 +98,7 @@ const SWAP_AGES = [1, 4, 9, 13, 19, 24];
 const countFrom = (ages: number[], start: number) => ages.filter((h) => Date.now() - h * HOUR >= start).length;
 // What the server answers for a start: the sidebar totals counted from it, with the start named in the event.
 export const sidebarToday = (start: number) => ({ dayStart: start, todayOpened: countFrom(OPENED_AGES, start), todayMerged: countFrom(MERGED_AGES, start) });
-export const zoneDayStart = () => {
+const zoneDayStart = () => {
   const { year, month, day } = localParts(Date.now(), reportZone.zone);
   return localToInstant({ year, month, day }, reportZone.zone);
 };
