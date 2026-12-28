@@ -156,6 +156,10 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 Reviewed batches:
 
 - **Board navigation and summaries (#2290).** The `shell.*`, `sidebar.*`, `board.*`, `docs.*` and `kept.*` keys in `client/i18n/zh-CN/shell.ts`. It also covers the client keys `kit.more`, `kit.ghSignedOut`, `kit.checkAgain`, `kit.copyCommand`, `kit.loadFailed` and `kit.closeA11y`.
+- **Needs you cards.** The `needsYou.*` keys in `client/i18n/zh-CN/for-you.ts` follow these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
+  The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
+  Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
+  The test also fails when any zh-CN value uses the old name 待你处理 for the view. That includes the three `review.act.*` failure messages and `supervisor.outbox.needs`.
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
