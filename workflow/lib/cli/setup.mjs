@@ -73,7 +73,7 @@ function checkGitHub({ ok, stop }, { repoRoot, repoSlug }, firstLine) {
 function writeConfig({ ok, stop }, { loadConfig, setSelectedProfile }, { root, providers, dryRun, parseTarget, self, repoConfig }) {
   const have = repoConfig.pickRepoConfig((rel) => fs.existsSync(path.join(root, rel))).path;
   const freshExample = !have;
-  if (dryRun) ok("config", freshExample ? `would run apm-flow init: writes ${repoConfig.REPO_CONFIG_PATH} (shared), settings.yml and the machine profile default in your config home (each only when missing), issue forms and a PR template` : `${have} exists; would run apm-flow init for anything missing (settings.yml and the machine profile default, each only when missing)`);
+  if (dryRun) ok("config", freshExample ? `would run apm-flow init: writes ${repoConfig.REPO_CONFIG_PATH} (shared), settings.yml and the machine profile default in your config home (each only when missing), issue forms and a PR template` : `${have} exists; would run apm-flow init for anything missing (in the new layout: settings.yml and the machine profile default, each only when missing)`);
   else {
     const r = self(["init"]);
     if (r.status !== 0) stop("apm-flow init failed", r.stderr || r.stdout);
