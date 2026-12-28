@@ -17,7 +17,7 @@ const items = z.array(item).refine((list) => new Set(list.map((i) => i.key)).siz
 const target = { repo: z.string().min(1), id: followUpId };
 export const missingAnswer = z.union([
   z.object({ ...target, allow: z.array(allowKey).min(1) }).strict(),
-  z.object({ ...target, ignore: key.refine((value) => value !== "--") }).strict(),
+  z.object({ ...target, ignore: key }).strict(),
 ]);
 export type MissingAnswer = z.infer<typeof missingAnswer>;
 

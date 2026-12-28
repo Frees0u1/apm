@@ -84,7 +84,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
                     </Press>
                   ) : description}
                   <Btn kind="quiet" label={t("needsYou.missing.ignore")} a11y={t("needsYou.missing.ignoreItem", { label })}
-                    disabled={disabled || item.key === "--"} onPress={() => answer({ ignore: item.key })} />
+                    disabled={disabled} onPress={() => answer({ ignore: item.key })} />
                 </View>
               );
             })}

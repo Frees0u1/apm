@@ -47,6 +47,10 @@ async function checkArgs(cmd, args, print) {
     else if (allowed[a]) {
       // An option's value never looks like a flag: `--title --dry-run` must not eat --dry-run (it once filed for real).
       const v = args[i + 1];
+      if (cmd === "follow-up" && args[0] === "missing" && a === "--ignore" && v !== undefined) {
+        i++;
+        continue;
+      }
       if (v === undefined || v === "--" || /^--[a-z]|^-[a-zA-Z]$/.test(v)) invalidValue(`apm-flow ${cmd}: ${a} needs a value${v === undefined || v === "--" ? "" : `, not the flag ${v}`}\n${await usage(cmd)}`);
       i++;
     }
