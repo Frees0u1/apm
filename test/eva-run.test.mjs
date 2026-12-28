@@ -129,22 +129,30 @@ test("the deadline cancels a worker that ignores the abort and drops its late wr
   let release;
   const gate = new Promise((r) => (release = r));
   let lateError = null;
+  let started = 0;
+  let lateAttempted;
+  const lateDone = new Promise((r) => (lateAttempted = r));
   const stubborn = {
     id: "s",
     run: async (ctx) => {
+      started++;
       await gate; // ignores ctx.signal
       try {
         ctx.scratch("late.txt", "x");
       } catch (e) {
         lateError = e;
       }
+      lateAttempted();
       return "late";
     },
   };
-  const r = await run([stubborn], { limits: { maxElapsedMs: 20 } });
+  // A frozen budget clock: slow setup under load cannot spend the budget before admission.
+  // Only the deadline timer ends the run.
+  const r = await run([stubborn], { limits: { maxElapsedMs: 20 }, now: () => 0 });
+  assert.equal(started, 1);
   assert.deepEqual([r.collectors[0].status, r.collectors[0].reason], ["cancelled", "budget:maxElapsedMs"]);
   release();
-  await new Promise((res) => setTimeout(res, 10));
+  await lateDone;
   assert.match(lateError.message, /no longer part of this run/);
   assert.equal(fs.existsSync(reportPath()), false);
   assert.deepEqual(fs.readdirSync(scratchRoot), []);
