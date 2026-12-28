@@ -9,7 +9,8 @@
 //     folder only until the next run;
 //   - git reads an empty global config of its own and no system config, and commits with a fixed identity, so no test
 //     depends on (or changes) the machine's git setup, and never looks above the temporary directory for a repository;
-//   - APM_IDENTITY=human, so the git calls of the fixtures never go through the identity wrappers of an agent session;
+//   - the identity wrapper folders are removed from PATH, so no git or gh call of a fixture goes through a wrapper, and
+//     APM_IDENTITY=human is a second guard for a test that puts a wrapper back on PATH;
 //   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
 //     ~/.config/apm or ~/.local/state/apm. The caller's own APM_CONFIG_HOME or XDG_STATE_HOME does not count: the setup
 //     replaces it. A test that sets either variable itself later still wins. At exit, a guard reads the caller's real
@@ -147,6 +148,13 @@ Object.assign(process.env, {
   // `apm-flow identity run` sets app. A test that needs app or an agent session sets it in the child's own env.
   APM_IDENTITY: "human",
 });
+
+// No test process, and no child of one, goes through an identity wrapper: each wrapper call is a shell with extra work, and a
+// full run makes thousands of git calls. A test of the wrappers builds the PATH it needs (it names WRAPPER_DIR itself).
+process.env.PATH = (process.env.PATH ?? "")
+  .split(path.delimiter)
+  .filter((entry) => !/\/workflow\/identity\/bin\/*$/.test(entry))
+  .join(path.delimiter);
 
 process.env.APM_CONFIG_HOME = path.join(tmp, "config");
 process.env.XDG_STATE_HOME = path.join(tmp, "state");

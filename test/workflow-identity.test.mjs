@@ -564,3 +564,103 @@ test("identity wrapper: a good quick token file gives the token with no Node pro
   writeQuickToken(root, { token: "t", expires_at: new Date(now + 8 * 60_000).toISOString() }, now, env);
   assert.equal(fs.readFileSync(file, "utf8").split("\n")[0], String(Math.floor((now + 3 * 60_000) / 1000)));
 });
+
+// The wrappers find themselves, the kit and the real command with shell builtins only.
+const fakeReal = (dir, cmd, label) => {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, cmd), `#!/bin/sh\necho "${label}"\n`, { mode: 0o755 });
+  return dir;
+};
+
+test("identity wrappers: find the real command with a PATH of spaces, an empty entry, a trailing slash, a repeated or second wrapper folder and a linked kit (#2339)", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-path-")));
+  const link = path.join(tmp, "linked kit");
+  fs.symlinkSync(PACKAGE_ROOT, link);
+  const second = path.join(tmp, "second", "workflow", "identity", "bin");
+  const spaced = path.join(tmp, "a dir with spaces");
+  const sep = path.delimiter;
+  for (const cmd of ["git", "gh"]) {
+    fs.mkdirSync(second, { recursive: true });
+    fs.copyFileSync(path.join(WRAPPER_DIR, cmd), path.join(second, cmd));
+    fs.chmodSync(path.join(second, cmd), 0o755);
+    const real = fakeReal(path.join(tmp, `real-${cmd}`), cmd, `REAL_${cmd}`);
+    fakeReal(spaced, cmd, `SPACED_${cmd}`);
+    const cwdWithCmd = fakeReal(path.join(tmp, `cwd-${cmd}`), cmd, `CWD_${cmd}`);
+    const run = (wrapperPath, entries, cwd = tmp) =>
+      spawnSync(wrapperPath, ["--version"], { cwd, encoding: "utf8", timeout: 10_000, env: { PATH: entries.join(sep), HOME: tmp, APM_IDENTITY: "human" } });
+    const cases = {
+      "repeated wrapper folder": [[WRAPPER_DIR, WRAPPER_DIR, real], `REAL_${cmd}`],
+      "trailing slashes": [[`${WRAPPER_DIR}//`, `${second}/`, real], `REAL_${cmd}`],
+      "second wrapper copy": [[second, WRAPPER_DIR, real], `REAL_${cmd}`],
+      "folder with spaces": [[WRAPPER_DIR, spaced, real], `SPACED_${cmd}`],
+      "folder with a glob character": [[WRAPPER_DIR, path.join(tmp, "no*such"), real], `REAL_${cmd}`],
+    };
+    for (const [name, [entries, want]] of Object.entries(cases)) {
+      const r = run(path.join(WRAPPER_DIR, cmd), entries);
+      assert.equal(r.status, 0, `${cmd}: ${name}: ${r.stderr}`);
+      assert.equal(r.stdout.trim(), want, `${cmd}: ${name}`);
+    }
+    // An empty entry is the current directory.
+    const empty = run(path.join(WRAPPER_DIR, cmd), [WRAPPER_DIR, "", real], cwdWithCmd);
+    assert.equal(empty.stdout.trim(), `CWD_${cmd}`);
+    // The wrapper reached through a link to the kit, and by a relative path.
+    const linked = path.join(link, "workflow", "identity", "bin");
+    assert.equal(run(path.join(linked, cmd), [linked, real]).stdout.trim(), `REAL_${cmd}`);
+    assert.equal(run(path.join("workflow", "identity", "bin", cmd), [WRAPPER_DIR, real], PACKAGE_ROOT).stdout.trim(), `REAL_${cmd}`);
+    // Only wrapper folders on PATH: no real command.
+    const none = run(path.join(WRAPPER_DIR, cmd), [WRAPPER_DIR, second]);
+    assert.equal(none.status, 127);
+    assert.match(none.stderr, new RegExp(`apm-flow: ${cmd} not found on PATH`));
+  }
+});
+
+test("identity wrappers: reach the real command with no external program on PATH, and run no command substitution before the identity check (#2339)", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-bare-")));
+  const nodeBin = path.join(tmp, "nodebin");
+  fs.mkdirSync(nodeBin);
+  fs.symlinkSync(process.execPath, path.join(nodeBin, "node"));
+  for (const cmd of ["git", "gh"]) {
+    const real = fakeReal(path.join(tmp, `real-${cmd}`), cmd, `REAL_${cmd}`);
+    // Only the wrapper folder, the fake command and node (the privacy guard of a gh call in an agent session): dirname, tr, grep
+    // and paste are not found.
+    const env = { PATH: [WRAPPER_DIR, real, nodeBin].join(path.delimiter), HOME: tmp, XDG_CONFIG_HOME: path.join(tmp, "cfg") };
+    for (const session of [{ APM_IDENTITY: "human" }, { CLAUDECODE: "1" }]) {
+      const r = spawnSync(path.join(WRAPPER_DIR, cmd), cmd === "git" ? ["status"] : ["--version"], { cwd: tmp, encoding: "utf8", timeout: 10_000, env: { ...env, ...session } });
+      assert.equal(r.status, 0, `${cmd} ${JSON.stringify(session)}: ${r.stderr}`);
+      assert.equal(r.stdout.trim(), `REAL_${cmd}`);
+    }
+    // No `$(` and no backtick in the code above the identity check.
+    const source = fs.readFileSync(path.join(WRAPPER_DIR, cmd), "utf8");
+    const head = source.slice(0, source.indexOf('if [ "$APM_IDENTITY"'));
+    assert.ok(head.length > 0);
+    const code = head.split("\n").filter((l) => !l.trimStart().startsWith("#")).join("\n");
+    assert.doesNotMatch(code, /\$\(|`/, `${cmd}: command substitution before the identity check`);
+  }
+});
+
+test("identity wrappers: an agent call through a wrapper folder linked under another name finds the kit; a trailing slash does not hide the wrapper from itself (#2339)", () => {
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-wrap-binlink-")));
+  const link = path.join(tmp, "wrap");
+  fs.symlinkSync(WRAPPER_DIR, link);
+  const repo = skewedRepo("app");
+  const sep = path.delimiter;
+  for (const [cmd, args] of [["gh", ["api", "user"]], ["git", ["ls-remote", "origin"]]]) {
+    const real = fakeReal(path.join(tmp, `real-${cmd}`), cmd, `REAL_${cmd}`);
+    const env = { PATH: [link, real, process.env.PATH].join(sep), HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" };
+    const r = spawnSync(path.join(link, cmd), args, { cwd: repo, encoding: "utf8", timeout: 20_000, env });
+    // Fails closed in the minting step: node found the privacy guard and apm-flow through the physical kit path.
+    assert.equal(r.status, 1, `${cmd}: ${r.stderr}`);
+    assert.match(r.stderr, /could not mint a GitHub App token|no GitHub App token was minted/, cmd);
+    assert.doesNotMatch(r.stdout, /REAL_/);
+    // `dir//cmd` in $0: the wrapper skips its own folder, so the first exec goes to the real command.
+    const trace = spawnSync("sh", ["-x", `${link}//${cmd}`, "--version"], { cwd: tmp, encoding: "utf8", timeout: 10_000, env: { PATH: [`${link}/`, real, "/usr/bin", "/bin"].join(sep), HOME: tmp, APM_IDENTITY: "human" } });
+    assert.equal(trace.status, 0, trace.stderr);
+    assert.ok(trace.stderr.includes(`exec ${real}/${cmd} --version`), `${cmd}: ${trace.stderr}`);
+  }
+});
+
+test("test setup: PATH holds no identity wrapper folder (#2339)", () => {
+  const entries = (process.env.PATH ?? "").split(path.delimiter);
+  assert.ok(!entries.includes(WRAPPER_DIR));
+  assert.ok(!entries.some((e) => isWrapperDir(e)));
+});
