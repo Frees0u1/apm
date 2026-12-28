@@ -26,6 +26,8 @@ const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
 const complete = ["settings", "tasks", "for-you", "apm", "shell"];
 
 const labelNames = {
+  "board.manual.label": ["Manual"],
+  "board.manual.a11y": ["Manual"],
   "tasks.column.ready": ["Ready"],
   "tasks.column.working": ["Working"],
   "tasks.column.pendingreview": ["PendingReview"],
@@ -45,6 +47,7 @@ const labelNames = {
   "kit.decision.stageAccept.question": ["PendingReview"],
   "kit.decision.stageAccept.accept.effect": ["Ready"],
   "kit.cards.action.ready": ["Ready"],
+  "agents.lane.blocked": ["Blocked"],
 };
 
 test("Blocked controls describe the issue regardless of the repository label", () => {
@@ -140,6 +143,14 @@ test("ordinary ready, design and epic text can use Chinese", () => {
     "tasks.epic.parkFailed": "无法暂停史诗 #{number}。{error}",
     "tasks.epic.releaseFailed": "无法放行史诗 #{number}。{error}",
   });
+});
+
+test("one term per meaning on Runs and Agents: 挂起 is a hold only, 获准 is not used for admission", () => {
+  const text = (v: Message) => (typeof v === "string" ? v : Object.values(v).join(" "));
+  for (const [key, value] of Object.entries(apm as Record<string, Message>)) {
+    if (key.startsWith("runs.")) assert.doesNotMatch(text(value), /挂起/, `${key}: 挂起 means a hold, not a suspended run`);
+    if (key.startsWith("runs.") || key.startsWith("agents.")) assert.doesNotMatch(text(value), /获准/, `${key}: 获准 reads as approved`);
+  }
 });
 
 // The Live updates flow: no value names a workflow label (the label checks above have no entry for it),

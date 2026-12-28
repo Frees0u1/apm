@@ -114,6 +114,10 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | English | zh-CN | Context |
    |---|---|---|
    | Workspace | 工作区 | Paseo checkout source |
+   | For you | 需要你 | Tab, sidebar and profile back link |
+   | Push | 推送 | Notification channel |
+   | Inbox | 收件箱 | Notification channel |
+   | Off | 关闭 | Notification channel |
    | Pipeline | 流水线 | The Agents view calls this a line in English |
    | Token | Token | Usage count in Stats |
    | Draft | 草稿 | A request or PR in draft form |
@@ -151,6 +155,19 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    A hold that ends is a status change. Describe it as 挂起已解除.
 
+   The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
+
+   | English | zh-CN | Context |
+   |---|---|---|
+   | Slot | 名额 | A run place of a role |
+   | Quota | 额度 | Provider usage limit |
+   | Broker denial | 权限拒绝 | Runs diagnostics. Do not use 代理, which reads as Agent |
+   | Admitted | 待启动 | A job that starts at the next tick. Do not use 获准, which reads as approved (审批) |
+   | Suspended run | 等你处理 | A run that waits on you in Runs. Keep 挂起 for a hold (`agents.booth.holds`) |
+   | Backing off | {minutes} 分钟后重试 | The engine waits, then retries |
+
+   The key `agents.lane.blocked` shows the state label `Blocked` exactly.
+
    The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The decision keys `kit.decision.*` already use 挂起. The Needs you and the other kit batches move the remaining 已搁置 to 挂起 together.
 
    The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
@@ -174,6 +191,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 Reviewed batches:
 
+- **Board navigation and summaries (#2290).** The `shell.*`, `sidebar.*`, `board.*`, `docs.*` and `kept.*` keys in `client/i18n/zh-CN/shell.ts`. It also covers the client keys `kit.more`, `kit.ghSignedOut`, `kit.checkAgain`, `kit.copyCommand`, `kit.loadFailed` and `kit.closeA11y`.
 - **Needs you cards.** The `needsYou.*` keys in `client/i18n/zh-CN/for-you.ts` follow these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
