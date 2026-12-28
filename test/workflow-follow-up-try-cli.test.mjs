@@ -3,6 +3,7 @@
 // and a window whose reset time has passed no longer counts. No network: the gh stub of the scratch answers `[]`.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { recordFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
 import { readQueue } from "../workflow/lib/engine/store.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { scratch } from "./engine-cli-helper.mjs";
@@ -65,4 +66,24 @@ test("cli: try on an unknown id exits 1 and queues nothing (#2314 AC-1)", (t) =>
   assert.equal(r.status, 1);
   assert.match(r.stderr, /no follow-up fu-9/);
   assert.equal(jobs(dir).length, 0);
+});
+
+test("cli: follow-up missing lists the items, --allow adds a follow-up entry that show marks, --ignore stores the key (#2315 AC-4)", (t) => {
+  const { dir, run } = guarded(scratch(t));
+  run(...addArgs);
+  const item = (what) => ({ what, reason: "no rule", provider: "claude", source: "broker" });
+  const report = { v: 3, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], missing: [item("head"), item("wc")], changes: [], action: null };
+  recordFollowUpReport(filesState(dir), "fu-1", report, { run: "r1" });
+  const listed = run("follow-up", "missing", "fu-1", "--json");
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout).items.map((i) => i.key), ["head *", "wc *"]);
+  assert.match(run("follow-up", "missing", "fu-1").stdout, /head \* {2}allows head \*, 0 in 7d/);
+  assert.notEqual(run("follow-up", "missing", "fu-1", "--allow", "nope").status, 0);
+  const allowed = run("follow-up", "missing", "fu-1", "--allow", "head *", "--by", "alice");
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.match(run("follow-up", "show", "fu-1").stdout, /missing: head \(.*\(allowed\)/);
+  assert.equal(JSON.parse(run("follow-up", "show", "fu-1", "--json").stdout).reports[0].missing[0].allowed, true);
+  assert.equal(run("follow-up", "missing", "fu-1", "--ignore", "wc *").status, 0);
+  assert.deepEqual(JSON.parse(run("follow-up", "show", "fu-1", "--json").stdout).ignoredMissing, ["wc *"]);
+  assert.match(run("follow-up", "missing", "fu-1").stdout, /no unresolved missing items/);
 });

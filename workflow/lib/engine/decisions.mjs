@@ -21,7 +21,7 @@ import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { checkedSubscription, parseOn } from "./subscription.mjs";
 import { stateOf } from "./state/index.mjs";
 
-export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota", "quota-handoff", "rule-gap", "host-fault"];
+export const DECISION_KINDS = ["implementer-handoff", "stalled", "ask", "quota", "quota-handoff", "rule-gap", "host-fault", "follow-up-missing"];
 const OPTION = /^[A-Za-z][\w-]{0,31}$/;
 const err = (message, code) => Object.assign(new Error(message), { code });
 
@@ -140,11 +140,18 @@ export const failureText = (f) => [
 // The decision's target as the brief and the history name it: the ref, then its quoted title.
 export const decisionTarget = (d) => (d.title ? `${where(d.ref)} "${d.title}"` : where(d.ref));
 
+// A follow-up-missing card names each item and its pattern, so an answer from the CLI never allows a pattern unseen.
+const itemsText = (d) => {
+  const items = d.kind === "follow-up-missing" ? d.context?.items : null;
+  if (!Array.isArray(items) || !items.length) return "";
+  return ` Items: ${items.map((i) => `${i.key} (${i.pattern ? `allows \`${i.pattern}\`, ${i.count7d} in 7d` : "not grantable"})`).join("; ")}.`;
+};
+
 // The brief the engine sends the supervisor (and `apm-flow decide list` prints): what happened, the facts, each option
 // with its effect, the supervisor's recommendation, and the command.
 export function describeDecision(d) {
   const f = d.facts || {};
-  const facts = d.kind === "ask" || d.kind === "rule-gap" || d.kind === "host-fault" ? "" : ` Facts: ${[
+  const facts = d.kind === "ask" || d.kind === "rule-gap" || d.kind === "host-fault" || d.kind === "follow-up-missing" ? "" : ` Facts: ${[
     `original model ${f.original ?? "-"}`,
     `proposed model ${f.proposed ?? "-"}`,
     `quota now: ${f.quota ?? "unknown"}`,
@@ -157,7 +164,7 @@ export function describeDecision(d) {
   const who = d.maintainerOnly ? " Maintainer only; the supervisor may recommend with `apm-flow decide recommend " + d.id + " <option> --why <text>`."
     : d.options.some((o) => o.maintainerOnly) ? " Options marked maintainer only are the maintainer's; the supervisor may recommend one with `apm-flow decide recommend " + d.id + " <option> --why <text>`." : "";
   const target = decisionTarget(d);
-  return `Decision ${d.id} (${d.kind}, ${target}): ${d.question}${facts}${failure} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
+  return `Decision ${d.id} (${d.kind}, ${target}): ${d.question}${itemsText(d)}${facts}${failure} Options: ${options}.${rec}${who} Answer with \`apm-flow decide ${d.id} <${d.options.map((o) => o.id).join("|")}> [--note ...]\`.`;
 }
 
 const optionOf = (d, option) => {
