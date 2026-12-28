@@ -4,7 +4,7 @@
 import { countNeedsYou } from "../shared/for-you.mjs";
 import type { ForYou, ForYouItem, SupervisorCardState, SupervisorCardStatus } from "../shared/panel.ts";
 import type { PermissionDecision, PermissionScope } from "../shared/permission-panel.ts";
-import type { MessageKey, Translate } from "./i18n/index.ts";
+import type { MessageKey, Translate, Translator } from "./i18n/index.ts";
 
 export function actionsLocked(source: { stale?: boolean; inboxStale?: boolean }) {
   return !!(source.stale || source.inboxStale);
@@ -64,10 +64,17 @@ export const SUPERVISOR_STATUS_TAG: Record<SupervisorCardState, { labelKey: Mess
   failed: { labelKey: "supervisor.status.failed", icon: "CircleX", tone: "statusDanger", emphasis: true },
 };
 
+// The note of a status in the language of the board: the localized `noteMsg` when the server sent one, else `note`.
+export const supervisorNoteText = (status: SupervisorCardStatus, t: Translate | Translator): string | null => {
+  if (!status.note) return null;
+  return "message" in t ? t.message(status.noteMsg, status.note) : status.note;
+};
+
 // The accessible name of a tag: the label, then the note when there is one.
-export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate): string => {
+export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate | Translator): string => {
   const state = t(SUPERVISOR_STATUS_TAG[status.state].labelKey);
-  return status.note ? t("supervisor.tag.aboutNote", { state, note: status.note }) : t("supervisor.tag.about", { state });
+  const note = supervisorNoteText(status, t);
+  return note ? t("supervisor.tag.aboutNote", { state, note }) : t("supervisor.tag.about", { state });
 };
 
 // A decision card hides the status note only when a visible choice shows the same reason in its recommendation mark. The mark

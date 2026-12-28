@@ -315,6 +315,15 @@ type Messages = {
   readonly "kit.forYou.reason.awaiting-approval": string;
   readonly "kit.forYou.reason.stale-approval": string;
   readonly "kit.forYou.reason.verifier-question": string;
+  readonly "kit.forYou.supervisor.skipped": string;
+  readonly "kit.forYou.supervisor.approveFailed.verifier-proof": string;
+  readonly "kit.forYou.supervisor.approveFailed.head-moved": string;
+  readonly "kit.forYou.supervisor.approveFailed.checks": string;
+  readonly "kit.forYou.supervisor.approveFailed.not-mergeable": string;
+  readonly "kit.forYou.supervisor.approveFailed.changes-requested": string;
+  readonly "kit.forYou.supervisor.approveFailed.already-approved": string;
+  readonly "kit.forYou.supervisor.approveFailed.self-authored": string;
+  readonly "kit.forYou.supervisor.approveFailed.other": string;
   readonly "kit.cards.engineError": string;
   readonly "kit.cards.noCheckout": string;
   readonly "kit.cards.refusal.paused": string;

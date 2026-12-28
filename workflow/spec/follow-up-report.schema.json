@@ -13,11 +13,12 @@
     "metrics",
     "missing",
     "changes",
-    "action"
+    "action",
+    "details"
   ],
   "properties": {
     "v": {
-      "const": 3
+      "const": 4
     },
     "run": {
       "type": "string",
@@ -237,6 +238,18 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 100
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "details": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20000
         },
         {
           "type": "null"
