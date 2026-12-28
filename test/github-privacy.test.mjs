@@ -229,6 +229,58 @@ test("pr-assets accepts a screenshot inside the worktree and stops only at the m
   fs.writeFileSync(path.join(dir, ".apm/tmp/shot.png"), PNG);
   assert.throws(() => pushPrAssets({ cwd: dir, root: dir, pr: 1, files: [".apm/tmp/shot.png"] }), /no `origin` remote/);
 });
+
+// A git first in PATH, as the identity wrapper is in an agent session: it records the working folder of each fetch and
+// push (the wrapper takes the repository from it), and with FAIL_FETCH it fails like the wrapper does when no App
+// token is minted (two lines, the cause first).
+function wrappedGit(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-assets-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+  const bin = path.join(dir, "bin");
+  const record = path.join(dir, "record");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh
+case "$3" in fetch|push) echo "$1 $3 $(pwd -P)" >> "${record}" ;; esac
+if [ "$3" = fetch ] && [ -n "$FAIL_FETCH" ]; then
+  echo "apm-flow identity: could not mint a GitHub App token: the cause" >&2
+  echo "apm-flow: git fetch not run: no GitHub App token" >&2
+  exit 1
+fi
+exec "${realGit}" "$@"
+`, { mode: 0o755 });
+  const saved = { PATH: process.env.PATH, FAIL_FETCH: process.env.FAIL_FETCH };
+  process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+  t.after(() => {
+    process.env.PATH = saved.PATH;
+    if (saved.FAIL_FETCH === undefined) delete process.env.FAIL_FETCH;
+    else process.env.FAIL_FETCH = saved.FAIL_FETCH;
+  });
+  const work = path.join(dir, "work");
+  const remote = path.join(dir, "acme", "repo.git");
+  fs.mkdirSync(work);
+  for (const args of [["init", "-q"], ["init", "-q", "--bare", remote], ["remote", "add", "origin", remote]]) assert.equal(spawnSync(realGit, args, { cwd: work }).status, 0);
+  fs.writeFileSync(path.join(work, "shot.png"), PNG);
+  const logs = [];
+  const push = () => pushPrAssets({ cwd: work, pr: 1, files: ["shot.png"], log: (m) => logs.push(m), runOptimizer: () => ({ status: 1 }) });
+  const calls = () => fs.readFileSync(record, "utf8").trim().split("\n");
+  return { realGit, remote, logs, push, calls, work: fs.realpathSync(work) };
+}
+
+test("pr-assets fetches and pushes from the worktree folder, so the identity wrappers see this repository (#2392)", (t) => {
+  const { realGit, remote, push, calls, work } = wrappedGit(t);
+  assert.deepEqual(push(), ["https://github.com/acme/repo/blob/pr-assets/pr-1/shot.png?raw=true"]);
+  assert.deepEqual(calls(), [`--git-dir fetch ${work}`, `--git-dir push ${work}`]);
+  assert.equal(spawnSync(realGit, ["--git-dir", remote, "cat-file", "-e", "pr-assets:pr-1/shot.png"]).status, 0);
+});
+
+test("a failed pr-assets fetch reports every line of the git error, so the wrapper's cause is not lost (#2392)", (t) => {
+  const { logs, push, calls } = wrappedGit(t);
+  process.env.FAIL_FETCH = "1";
+  assert.throws(push, /could not mint a GitHub App token: the cause \| apm-flow: git fetch not run: no GitHub App token/);
+  assert.equal(calls().length, 3);
+  assert.ok(logs.some((m) => m.startsWith("fetch attempt 1 of 3 failed: apm-flow identity: could not mint")));
+});
 test("pr-assets refuses a key file, a wrong type and a file outside the worktree without echoing the path", (t) => {
   const dir = tmpDir(t);
   const outside = tmpDir(t);
