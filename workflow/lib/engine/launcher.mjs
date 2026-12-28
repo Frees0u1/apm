@@ -183,6 +183,14 @@ function taskLines(job, config) {
       // The last report in one line. A v2 report adds what waited on the maintainer; an old entry (no `v`) has the v1 fields.
       const lastReportLine = (r) => `Last report (${r.at}): status ${r.status}; ${r.summary}${r.needsYou?.length ? `; needs you: ${r.needsYou.map((n) => n.reason).join(" / ")}` : ""}${r.action ? `; action: ${r.action}` : ""}`;
       // The role brief: a follow-up run needs no skill. job.followUpRecord is the record the launcher read.
+      const now = new Date();
+      const clock = new Intl.DateTimeFormat("en-GB", {
+        dateStyle: "short", timeStyle: "short", hourCycle: "h23",
+      });
+      const zone = clock.resolvedOptions().timeZone;
+      const offset = new Intl.DateTimeFormat("en", { timeZoneName: "longOffset" })
+        .formatToParts(now).find((part) => part.type === "timeZoneName").value.slice(3) || "+00:00";
+      const timeRule = `Engine host time zone: ${zone} (UTC${offset}). Local time: ${clock.format(now)}. Use this zone for every day and time in the report. Include the end time for each partial day in the metric label.`;
       const f = job.followUpRecord ?? {};
       const last = f.reports?.at(-1);
       const missingProvider = parseTarget(job.provider ?? "").provider ? `"${parseTarget(job.provider).provider}"` : "the name of your provider";
@@ -193,10 +201,11 @@ function taskLines(job, config) {
         ...(f.hints?.length ? ["Hints:", ...f.hints.map((h) => `- ${h}`)] : []),
         last ? lastReportLine(last) : "Last report: none, this is the first.",
         "You are in your own checkout of the default branch. Read only: write nothing to GitHub (no comment, label, review or issue), edit no file, run no `apm-flow request file`. Use `gh` and `git` to read.",
+        timeRule,
         "If you find a new problem, put it in `action`. Do not file it yourself.",
         `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v3. The maintainer reads it on a phone, so keep every line short and put the numbers in the parts, not in prose.`,
         `Parts: \`summary\` is one headline of one line (no line break) and at most ${L.summary} characters. \`needsYou\` lists at most ${L.needsYou} things that wait on the maintainer, each with a \`reason\` and an \`action\` (at most ${L.reason} and ${L.action} characters) and a \`ref\` (\`{ kind: "issue" or "pr", number }\`, or null).`,
-        `\`items\` lists at most ${L.items} issues or PRs, each with \`ref\`, \`title\` (at most ${L.title}), \`stage\` (${L.stage}), \`blocker\` (${L.blocker}, or null) and \`next\` (${L.next}). Never repeat a full issue title: shorten it. \`metrics\` lists at most ${L.metrics} figures, each \`label\` (${L.label}) and \`value\` (${L.value}, with its unit or trend).`,
+        `\`items\` lists at most ${L.items} issues or PRs, each with \`ref\`, \`title\` (at most ${L.title}), \`stage\` (${L.stage}), \`blocker\` (${L.blocker}, or null) and \`next\` (${L.next}, or null when the item has no next step). Never use filler text for \`next\`. Never repeat a full issue title: shorten it. \`metrics\` lists at most ${L.metrics} figures, each \`label\` (${L.label}) and \`value\` (${L.value}, with its unit or trend).`,
         `\`missing\` lists at most ${L.missing} things you could not read. Put in it every command or read that was refused, also a refusal by the sandbox of your provider, not only in your text. Each item has \`what\` (at most ${L.what} characters), \`reason\` (${L.reason}), \`provider\` (${L.provider}; give ${missingProvider}) and \`source\`: \`sandbox\` for a refusal by the sandbox of your provider, \`broker\` for a denial by an APM permission, \`other\` for any other refusal. Give an empty list when nothing was refused.`,
         `\`changes\` lists at most ${L.changes} lines of ${L.change} characters: what changed since the last report, or empty. Each array can be empty. A limit counts characters. A report over a limit is refused.`,
       ];
