@@ -152,6 +152,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Translate ordinary words such as ready in 草稿已就绪 and design in 评审设计.
    Add each corrected label reference to `labelNames` in `test/i18n-zh-CN.test.ts` in the same change.
 
+Reviewed batches:
+
+- **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
+  - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
+  - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
+
 #### Catalogs and lookup
 
 `client/i18n/` is the only i18n module of the board. Client code gets each string by a key from the catalog of the active language. The default language is English (`en`).
