@@ -154,3 +154,8 @@ test("review-fix 4: a recognized table with no data rows gives a missing-row pro
   assert.equal(coverageProblems({ body, planAcIds: IDS }).problems.length, 2);
   assert.deepEqual(coverageProblems({ body, planAcIds: null }).problems, []);
 });
+
+test("self-review: a prose line that starts like the label does not hide the real Deviations section", () => {
+  const body = `Deviations from the plan are listed below.\n\n${table("| AC-1 | a | partial |")}\n## Deviations from the plan\n\n- AC-1: half done.\n`;
+  assert.deepEqual(coverageProblems({ body, planAcIds: ["AC-1"] }).problems, []);
+});

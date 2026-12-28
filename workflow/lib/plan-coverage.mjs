@@ -60,10 +60,14 @@ export function parseAcTable(body) {
 // The text of the Deviations from the plan section (also the text after its label on the same line), or "" when it is missing.
 export function parseDeviations(body) {
   const lines = withoutFences(body);
-  const start = lines.findIndex((l) => DEVIATIONS_LABEL.test(l));
-  if (start < 0) return "";
-  const out = [lines[start].match(DEVIATIONS_LABEL)[1]];
-  for (let i = start + 1; i < lines.length && !endsDeviations(lines[i]); i++) out.push(lines[i]);
+  // Every label starts a section: a prose line that begins with the same words must not hide the real section.
+  const out = [];
+  lines.forEach((line, start) => {
+    const m = line.match(DEVIATIONS_LABEL);
+    if (!m) return;
+    out.push(m[1]);
+    for (let i = start + 1; i < lines.length && !endsDeviations(lines[i]); i++) out.push(lines[i]);
+  });
   return out.join("\n");
 }
 
