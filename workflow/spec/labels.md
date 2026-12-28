@@ -21,6 +21,8 @@ Keep the actual suffix and each custom name.
 Use `Ready` for the current state. Keep `PendingPick` when you quote the old label.
 Translate ordinary descriptions of readiness or design work.
 The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
+In zh-CN, these `kit.decision.*` keys keep the exact label name and have a `labelNames` entry: `option.block.effect` (Blocked), `option.giveUpWorker.effect`, `stalled.dropIssuePr.effect`, `stalled.dropIssue.effect` and `blocked.drop.effect` (Triage), `blocked.question`, `blocked.unblock.effect` and `merge.reply.effect` (Blocked), `handback.manual.effect` (Manual), `stageAccept.question` (PendingReview) and `stageAccept.accept.effect` (Ready).
+The other `kit.decision.*` keys name no label.
 
 In zh-CN, `tasks.column.ready`, `tasks.column.working` and `tasks.column.pendingreview` show the exact state names.
 Use `Manual` in `tasks.tags.manualA11y`.

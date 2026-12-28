@@ -141,9 +141,15 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
    The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
+   | Hold, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂 |
+   | Provider | 提供方 | A model provider such as claude. Not provider or 提供商 |
+   | Agent | agent | Kept in English, also in the decision cards. Not 代理 |
+
    A hold that ends is a status change. Describe it as 挂起已解除.
 
-   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The decision keys `kit.decision.*` already use 挂起. The Needs you and the other kit batches move the remaining 已搁置 to 挂起 together.
+
+   The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
