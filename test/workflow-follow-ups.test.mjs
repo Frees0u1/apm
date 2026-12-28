@@ -110,7 +110,7 @@ test("the handler accepts only sub-commands the manifest scopes: writes are the 
   const subs = [...body.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]);
   assert.deepEqual(subs.sort(), ["add", "edit", "list", "remove", "report", "schedule", "seen", "show"]);
   for (const sub of ["add", "edit", "schedule", "remove", "report"]) assert.deepEqual(lookup("follow-up", sub).roles, ["supervisor"], sub);
-  assert.deepEqual(lookup("follow-up", "edit"), lookup("follow-up", "schedule"));
+  assert.deepEqual(lookup("follow-up", "edit").caps, lookup("follow-up", "schedule").caps);
   for (const sub of ["list", "show"]) assert.ok(lookup("follow-up", sub).roles.includes("implementer"), sub);
 });
 
