@@ -34,11 +34,13 @@ export const readDecision = (st, id) => stateOf(st).decisions.get(id);
 // A test "is the ask card of this run settled?" (answered, superseded or dismissed: its status is not open). A run
 // with no card is not settled. Reads the decisions once; null when the engine has no state (tests of the gate alone).
 // A card answered with "drop" (Give up) is not settled: the engine closes the PR next, so no verifier must start.
-// A run linked to a card (`context.linked`, linkAsk) is settled when that card is. An answer counts only once askStep has
-// carried it out (`answer.applied`): before that a linked implementer is not yet woken, and a verifier must not run beside it.
+// A run linked to a card (`context.linked`, linkAsk) is settled when that card is. On a card with linked runs an answer
+// counts only once askStep has carried it out (`answer.applied`): before that the implementer is not yet woken, and a
+// verifier must not run beside it.
 export function askSettledOf(st) {
   if (!st) return null;
-  const runs = new Set(allDecisions(st).filter((d) => d.kind === "ask" && d.status !== "open" && (d.status !== "answered" || d.answer?.applied) && d.answer?.option !== "drop").flatMap((d) => [d.run, ...(d.context?.linked ?? []).map((l) => l.run)]).filter(Boolean));
+  const carriedOut = (d) => d.status !== "answered" || Boolean(d.answer?.applied) || !d.context?.linked?.length;
+  const runs = new Set(allDecisions(st).filter((d) => d.kind === "ask" && d.status !== "open" && carriedOut(d) && d.answer?.option !== "drop").flatMap((d) => [d.run, ...(d.context?.linked ?? []).map((l) => l.run)]).filter(Boolean));
   return (run) => Boolean(run) && runs.has(run);
 }
 
