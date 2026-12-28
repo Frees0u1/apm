@@ -11,7 +11,7 @@ import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
   applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, hintsToSend, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
-  historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
+  clockText, whenText, historyState, mergeHistory, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
 import { followUpActions, followUpEditArgs, followUpMissingArgs } from "../server/follow-up-actions.ts";
@@ -567,4 +567,15 @@ test("AC-5 (#2310): the sheet helpers drop blank hint lines and read an empty en
   assert.deepEqual(parseUntilDate("2027-01-31"), { ok: true, value: "2027-01-31" });
   assert.deepEqual(parseUntilDate("2027-02-30"), { ok: false }, "a date that does not exist is refused");
   assert.deepEqual(parseUntilDate("27-1-31"), { ok: false });
+});
+
+test("report and due times show in the board zone (#2384)", () => {
+  const at = "2026-12-19T16:30:00Z"; // Dec 20 01:30 in Tokyo, Dec 19 11:30 in New York
+  assert.match(whenText(at, "Asia/Tokyo"), /20.*01:30|01:30.*20/);
+  assert.match(whenText(at, "America/New_York"), /19.*11:30|11:30.*19/);
+  assert.match(clockText(at, "Asia/Tokyo"), /01:30/);
+  assert.equal(clockText(at, "UTC"), new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }));
+  // No zone from the server: the zone of the runtime, as before.
+  assert.equal(whenText(at), new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+  assert.equal(clockText(at), new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
 });

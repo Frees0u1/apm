@@ -12,6 +12,8 @@ import {
   type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
+import { useBoardTimeZone } from "./language";
+import { localDate } from "../shared/time-zone.mjs";
 import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
 import { createFlight, focusRowControl, profileChoice, needsProfile, REVOKE_CONFIRM_MS, runSaves, saveTargets, type Flight } from "./apm-config-actions";
 import { useConfirm } from "./useConfirm";
@@ -188,7 +190,7 @@ export function DiscardEditsDialog({ leaving, onKeep, onDiscard, action }: { lea
 export function SourceBadge({ source }: { source: Source | "grant" }) {
   const { c } = useUi();
   const t = useT();
-  const b = sourceBadge(source, useNow(), t);
+  const b = sourceBadge(source, useNow(), t, useBoardTimeZone());
   return (
     <View accessibilityLabel={t("common.source", { origin: b.text })} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2, borderWidth: 1, borderColor: b.kind === "override" ? c.statusWarning : "transparent" }}>
       <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: b.kind === "override" ? c.statusWarning : b.kind === "kit" || b.kind === "repo" || b.kind === "host" ? c.foregroundMuted : c.foreground }}>{b.text}</Text>
@@ -397,6 +399,7 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
   const t = useT();
   const release = useRpc(runtimeRelease);
   const now = useNow();
+  const timeZone = useBoardTimeZone();
   const flight = useFlight();
   const entries: RuntimeEntry[] = Object.entries(view.sources)
     .filter(([, s]) => s.layer === "runtime" && s.id)
@@ -408,7 +411,7 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
         <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
           trailing={<Btn kind="quiet" label={t("settings.apm.remove")} a11y={t("settings.apm.removeA11y", { key: e.key ?? "" })} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
             onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show(t("settings.apm.overrideRemoved"), { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
-          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e, t), untilText(e.until, now, t), t("settings.apm.by", { name: e.by }), e.reason].filter(Boolean).join(" · ")}</Text>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e, t), untilText(e.until, now, t, timeZone), t("settings.apm.by", { name: e.by }), e.reason].filter(Boolean).join(" · ")}</Text>
         </SettingRow>
       ))}
     </SettingGroup>
@@ -588,6 +591,7 @@ function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigVi
   const { c } = useUi();
   const t = useT();
   const revoke = useRpc(grantRevoke);
+  const timeZone = useBoardTimeZone();
   const flight = useFlight();
   const confirm = useConfirm(REVOKE_CONFIRM_MS);
   const sure = confirm.armed;
@@ -602,7 +606,7 @@ function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigVi
               if (confirm.press(g.id) !== "confirm") return;
               void flight.run(`revoke:${g.id}`, () => revoke({ repo, id: g.id })).then((ran) => { if (ran) { toast.show(t("settings.apm.revoked"), { variant: "success" }); onChanged(); } }, (e) => toast.error(msg(e)));
             }} />}
-          note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{[t("settings.apm.by", { name: g.by }), g.at.slice(0, 10), g.reason].filter(Boolean).join(" · ")}</Text>}>
+          note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{[t("settings.apm.by", { name: g.by }), localDate(g.at, timeZone), g.reason].filter(Boolean).join(" · ")}</Text>}>
           <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{g.pattern}</Text>
         </SettingRow>
       ))}
@@ -699,6 +703,7 @@ function OverrideDialog(p: OverrideProps) {
 function OverrideBody(p: OverrideProps & { row: ConfigRow }) {
   const { c } = useUi();
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const add = useRpc(overrideAdd);
   const [text, setText] = useState<string | null>(null);
   const [choice, setChoice] = useState<OverrideFor>("2h");
@@ -711,14 +716,14 @@ function OverrideBody(p: OverrideProps & { row: ConfigRow }) {
   const value = parseValue(text ?? start, r.key);
   const errors = changeErrors(r.key, value);
   const now = useNow();
-  const until = overrideUntil(choice, custom, now);
+  const until = overrideUntil(choice, custom, now, timeZone);
   const label = choice === "custom" ? (custom.trim() ? t("settings.apm.overrideFor", { text: custom.trim() }) : t("settings.apm.override")) : choice === "tomorrow" ? t("settings.apm.overrideUntil") : t("settings.apm.overrideFor", { text: t(FOR_TEXT[choice]) });
   const close = p.onClose;
   const submit = async () => {
     setBusy(true);
     setError(null);
     try {
-      await add({ repo: p.repo, key: r.key, value, for: overrideUntil(choice, custom, nowMs()), reason: reason.trim() });
+      await add({ repo: p.repo, key: r.key, value, for: overrideUntil(choice, custom, nowMs(), timeZone), reason: reason.trim() });
       p.toast.show(t("settings.apm.overridden", { key: r.key }), { variant: "success" });
       p.onDone();
     } catch (e) {

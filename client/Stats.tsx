@@ -415,7 +415,11 @@ function Note({ unpriced }: { unpriced: boolean }) {
 // Started when the summary opens, beside the summary's own query, so a slow read never holds it back.
 export function usePrAgents(repo: string, pr: number, enabled: boolean) {
   const fetch = useRpc(agentStats);
-  return useQuery({ queryKey: [...STATS_KEY, "pr", repo, pr], queryFn: () => fetch({ repo, window: "all", pr, refresh: forceNext || undefined }), enabled, retry: false });
+  return useQuery({
+    queryKey: [...STATS_KEY, "pr", repo, pr], queryFn: () => fetch({ repo, window: "all", pr, refresh: forceNext || undefined }), enabled, retry: false,
+    // The server answered with its saved read while it reads fresh figures: ask again, silently, until they arrive.
+    refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
+  });
 }
 
 // Left out when there are no runs, no checkout or an error: the Stats view says why figures are missing.
@@ -428,6 +432,8 @@ export function PrAgents({ data }: { data: Result | undefined }) {
   return (
     <View style={{ gap: space[1] }}>
       <Text accessibilityRole="header" style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{t("stats.prAgents.title")}</Text>
+      {/* Saved figures say they are old until the fresh read replaces them. */}
+      <KeptMark at={data.stale ? Date.parse(data.computedAt) : null} inset={false} tight />
       <Text style={{ ...small, color: c.foregroundMuted }}>{t("stats.prAgents.summary", { cost: money(tot.costUsd, tot.unpriced), time: minutes(tot.activeMs), runs: t("stats.runs", { count: tot.runs }) })}</Text>
       {data.byRole.map((r) => (
         <View key={r.key} accessible accessibilityLabel={rowLabel(roleName(r.key), r, t)} style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>

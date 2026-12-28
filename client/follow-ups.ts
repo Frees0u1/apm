@@ -116,9 +116,9 @@ export function unseenCardKey(f: Pick<FollowUpRow, "id" | "reports" | "seenAt">)
 // The words of a report status; a status the board does not know shows as the engine wrote it.
 export const statusText = (status: string, t: Translate): string => (STATUS_LABEL[status] ? t(STATUS_LABEL[status]) : status);
 
-// Local date and time of a report or a due time (design 12.2 uses local days and time).
-export const whenText = (iso: string): string => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-export const clockText = (iso: string): string => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+// Date and time of a report or a due time, in the board zone (design 12.2). Undefined zone: the browser zone.
+export const whenText = (iso: string, timeZone?: string): string => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone });
+export const clockText = (iso: string, timeZone?: string): string => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone });
 
 // Day-set and form helpers (design 12.2): expand engine schedule days, toggle individual days, apply Daily or Weekdays
 // shortcuts, serialize 7 days as "daily" and 1..6 days in week order, format stored day sets, and validate time and subject.

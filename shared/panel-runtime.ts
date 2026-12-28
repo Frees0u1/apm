@@ -46,7 +46,7 @@ export const holdWho = (e: RuntimeEntry, tr: Translate = ENGLISH) => (e.decision
 const holdWork = (e: RuntimeEntry) => (e.pr ? `PR #${e.pr}` : `#${e.issue}`);
 
 // What releasing does and when it is safe, from what the hold records (release signal, time or waitFor); else says none is recorded.
-export function holdRelease(e: RuntimeEntry, now: number, tr: Translate = ENGLISH): string {
+export function holdRelease(e: RuntimeEntry, now: number, tr: Translate = ENGLISH, timeZone?: string): string {
   const work = holdWork(e);
   if (e.release) {
     return e.release.target
@@ -54,7 +54,7 @@ export function holdRelease(e: RuntimeEntry, now: number, tr: Translate = ENGLIS
       : say(tr, "kit.panel.holds.release.signal", `Releasing lets the engine start work on ${work} again. Lifts itself when ${e.release.signal}.`, { work, signal: e.release.signal });
   }
   if (typeof e.until === "string") {
-    return say(tr, "kit.panel.holds.release.until", `Releasing lets the engine start work on ${work} again. Lifts itself at ${clock(e.until, now)}.`, { work, at: clock(e.until, now, tr) });
+    return say(tr, "kit.panel.holds.release.until", `Releasing lets the engine start work on ${work} again. Lifts itself at ${clock(e.until, now, ENGLISH, timeZone)}.`, { work, at: clock(e.until, now, tr, timeZone) });
   }
   if (e.waitFor?.length && !e.closing) {
     const list = e.waitFor.map((n) => `#${n}`).join(", ");

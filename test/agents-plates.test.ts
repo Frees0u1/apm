@@ -8,7 +8,7 @@ import type { LineData } from "../shared/agents-line.ts";
 import { laneGroups, type LaneIssue } from "../client/agents-line.ts";
 
 const plates = (s: Parameters<typeof platesRaw>[0], now: number) => platesRaw(s, now, t);
-const booth = (st: Parameters<typeof boothRaw>[0], rt: Parameters<typeof boothRaw>[1], live: boolean | null, now: number) => boothRaw(st, rt, live, now, t);
+const booth = (st: Parameters<typeof boothRaw>[0], rt: Parameters<typeof boothRaw>[1], live: boolean | null, now: number, timeZone?: string) => boothRaw(st, rt, live, now, { t, timeZone });
 const liveLine = (data: LineData, s: Parameters<typeof liveLineRaw>[1], live: boolean | null, now: number, issues?: ReadonlyMap<number, LaneIssue>) => liveLineRaw(data, s, t, { live, now, issues });
 
 const NOW = Date.parse("2026-12-11T14:05:00Z");
@@ -459,4 +459,13 @@ test("liveLine: waitsOnYou and paused-plate checks do not compare translated str
   assert.equal(idleOf(out, 2)?.reason, "[alt:agents.plate.paused]");
   assert.equal(idleOf(out, 2)?.status, "[alt:agents.lane.queued]");
   assert.equal(idleOf(out, 2)?.queued, true);
+});
+
+test("booth: the chips and the header line show the board zone", () => {
+  const until = new Date(NOW + 12 * 3600_000).toISOString(); // Sat 02:05 in UTC, Sat 11:05 in Tokyo
+  const paused = status({ pauses: [pause({ hard: true, until })] });
+  const label = (zone: string, key: string) => (booth(paused, [], null, NOW, zone).chips ?? []).find((c) => c.key === key)?.label;
+  assert.equal(label("Asia/Tokyo", "until"), "Until Sat 11:05");
+  assert.equal(label("UTC", "until"), "Until Sat 02:05");
+  assert.match(booth(paused, [], null, NOW, "Asia/Tokyo").facts[0] ?? "", /until Sat 11:05$/);
 });
