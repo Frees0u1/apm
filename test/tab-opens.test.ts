@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { logTabOpens, tabOpenPayload } from "../client/tab-open-log.ts";
 import { createTabTimings, TAB } from "../client/tab-timings.ts";
 import { createTabOpenLog, type TabOpenFs } from "../server/tab-opens.ts";
-import { dayFile, expiredDays, KEEP_DAYS, MAX_PER_DAY, sanitizeTabOpen, summarizeTabOpens, TAB_LABELS } from "../shared/tab-opens.mjs";
+import { createRpcTimings } from "../server/rpc-timings.ts";
+import { dayFile, expiredDays, KEEP_DAYS, MAX_PER_DAY, sanitizeTabOpen, summarizeTabOpens, tabOpenLags, TAB_LABELS } from "../shared/tab-opens.mjs";
 import { tabOpenRecord } from "../shared/tab-open-contract.ts";
 
 const REPO = "acme/board";
@@ -95,7 +96,113 @@ test("server: an accepted record is one line in the day file with a server time"
   const file = `/state/acme-board/tab-opens/${dayFile(T0)}`;
   const lines = (ffs.files.get(file) ?? "").trim().split("\n");
   assert.equal(lines.length, 1);
-  assert.deepEqual(JSON.parse(lines[0]), { at: new Date(T0).toISOString(), ...good() });
+  // No timer is wired here, so every RPC part has an unknown server time.
+  assert.deepEqual(JSON.parse(lines[0]), { at: new Date(T0).toISOString(), ...good({ rpcs: [{ name: "apm.board.prs", ms: 250, status: "ok", serverMs: null }] }) });
+});
+
+// A server with a timer: calls in the ring, and a record that arrives at T0.
+function timedWriter(calls: { name: string; start: number; end: number }[]) {
+  const now = { t: T0 };
+  const timings = createRpcTimings({ now: () => now.t });
+  for (const c of calls) { now.t = c.start; const done = timings.time(c.name, () => { now.t = c.end; return 1; }); done(); }
+  now.t = T0;
+  const ffs = fakeFs(["/state/acme-board"]);
+  const record = createTabOpenLog({ stateDir: () => "/state/acme-board", fs: ffs, now: () => now.t, timings });
+  const stored = () => (ffs.files.get(`/state/acme-board/tab-opens/${dayFile(T0)}`) ?? "").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  return { record, stored };
+}
+const part = (name: string, over: Record<string, unknown> = {}) => ({ name, ms: 250, status: "ok", sinceEndMs: 100, ...over });
+
+test("server: an RPC part with one matching handler call gets its server time; the lag field is not stored", () => {
+  const { record, stored } = timedWriter([{ name: "apm.board.prs", start: T0 - 400, end: T0 - 300 }]);
+  assert.equal(record(REPO, good({ rpcs: [part("apm.board.prs")] })), true);
+  assert.deepEqual(stored()[0].rpcs, [{ name: "apm.board.prs", ms: 250, status: "ok", serverMs: 100 }]);
+});
+
+test("server: no match, two matches, a cached or pending part, no lag or a call outside the window give null", () => {
+  const two = timedWriter([{ name: "apm.a", start: T0 - 400, end: T0 - 300 }, { name: "apm.a", start: T0 - 390, end: T0 - 310 }, { name: "apm.b", start: T0 - 400, end: T0 - 300 }]);
+  two.record(REPO, good({ rpcs: [
+    part("apm.a"), // two calls fit: unknown, not a guess
+    part("apm.none"), // no call of that name
+    part("apm.b", { status: "cached", ms: 0 }), part("apm.b", { status: "pending", ms: null }), // no answer from the server
+    part("apm.b", { sinceEndMs: undefined }), // an older client sends no lag
+  ] }));
+  assert.deepEqual(two.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null, null, null, null, null]);
+  // A record that comes later than MAX_LAG_MS after the answer, a call that ended after the part, and a call longer than the round trip.
+  const late = timedWriter([{ name: "apm.late", start: T0 - 20_000, end: T0 - 19_900 }, { name: "apm.after", start: T0 - 50, end: T0 - 10 }, { name: "apm.long", start: T0 - 900, end: T0 - 300 }]);
+  late.record(REPO, good({ rpcs: [part("apm.late"), part("apm.after"), part("apm.long")] }));
+  assert.deepEqual(late.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null, null, null]);
+});
+
+test("server: a fast read matches although whole-ms clocks make the call 1 ms longer than its round trip", () => {
+  const { record, stored } = timedWriter([{ name: "apm.fast", start: T0 - 305, end: T0 - 300 }]);
+  record(REPO, good({ rpcs: [part("apm.fast", { ms: 4 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [5]);
+});
+
+test("server: a call matches one part at most", () => {
+  const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 400, end: T0 - 300 }]);
+  record(REPO, good({ rpcs: [part("apm.a"), part("apm.a")] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [100, null]);
+});
+
+test("server: an error part gets null, also when a call of another client with the same name fits", () => {
+  // The part failed before its handler ran (no own call in the ring). The one call in the window belongs to another board.
+  const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 400, end: T0 - 300 }]);
+  record(REPO, good({ rpcs: [part("apm.a", { status: "error", ms: 500 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null]);
+});
+
+test("server: a call that ends 1 ms past the estimated end of the part still matches; 3 ms past does not", () => {
+  const near = timedWriter([{ name: "apm.a", start: T0 - 150, end: T0 - 99 }]);
+  near.record(REPO, good({ rpcs: [part("apm.a", { ms: 60 })] }));
+  assert.deepEqual(near.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [51]);
+  const far = timedWriter([{ name: "apm.a", start: T0 - 150, end: T0 - 97 }]);
+  far.record(REPO, good({ rpcs: [part("apm.a", { ms: 60 })] }));
+  assert.deepEqual(far.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null]);
+});
+
+test("server: the window bounds the transport time, not a late send: a record sent 30 s after the answer still matches", () => {
+  const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 30_200, end: T0 - 30_100 }]);
+  record(REPO, good({ rpcs: [part("apm.a", { sinceEndMs: 30_000 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [100]);
+});
+
+test("sanitizer: sinceEndMs and a client serverMs never reach the record; tabOpenLags reads the lag in range only", () => {
+  const raw = good({ rpcs: [{ name: "apm.a", ms: 5, status: "ok", sinceEndMs: 40, serverMs: 1 }, { name: "apm.b", ms: 5, status: "ok", sinceEndMs: -3, serverMs: 2 }, { name: "apm.c", ms: 5, status: "ok" }] });
+  const r = sanitizeTabOpen(raw, REPO)!;
+  assert.deepEqual(r.rpcs, [{ name: "apm.a", ms: 5, status: "ok" }, { name: "apm.b", ms: 5, status: "ok" }, { name: "apm.c", ms: 5, status: "ok" }]);
+  assert.deepEqual(tabOpenLags(raw), [40, undefined, undefined]);
+  // A client that forges serverMs gets null from the server, not its own number.
+  const { record, stored } = timedWriter([]);
+  record(REPO, raw);
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null, null, null]);
+});
+
+test("rpc timings: the real clock is monotonic, so a time is never negative", () => {
+  const real = createRpcTimings();
+  const run = real.time("apm.x", () => 1);
+  for (let i = 0; i < 50; i++) run();
+  assert.deepEqual(real.match([{ name: "apm.x", ms: 1000, status: "ok" }], [0]).map((v) => v === null || v >= 0), [true]);
+  // The default clock is performance.now: a step of Date.now cannot move it.
+  const realDateNow = Date.now;
+  Date.now = () => realDateNow() - 3_600_000;
+  try {
+    for (let i = 0; i < 5; i++) run();
+    assert.ok(real.match([{ name: "apm.x", ms: 1000, status: "ok" }], [0]).every((v) => v === null || (v >= 0 && v < 1000)));
+  } finally {
+    Date.now = realDateNow;
+  }
+});
+
+test("rpc timings: a handler keeps its value, rejection and synchronous throw; the ring is bounded", async () => {
+  const clock = { t: 0 };
+  const timings = createRpcTimings({ now: () => clock.t, size: 3 });
+  assert.equal(await timings.time("apm.ok", async (x: number) => { clock.t += 7; return x + 1; })(1), 2);
+  await assert.rejects(timings.time("apm.bad", async () => { clock.t += 5; throw new Error("no"); })(), /no/);
+  assert.throws(() => timings.time("apm.sync", () => { throw new Error("sync"); })(), /sync/);
+  assert.equal(timings.time("apm.plain", () => "v")(), "v");
+  assert.equal(timings.size(), 3);
 });
 
 test("server: no state directory means no log, and none is created", () => {
@@ -235,6 +342,28 @@ test("client: each finished open is sent once; a rejected or throwing send chang
   assert.ok(sanitizeTabOpen(tabOpenPayload(tt.snapshot()[0]), "a/b"));
 });
 
+test("client: the payload carries sinceEndMs for each ended RPC part, none for a cached or pending part", () => {
+  const clock = { t: 1000 };
+  const tt = createTabTimings({ now: () => clock.t });
+  tt.ensure("tasks|a/b", TAB.tasks, "a/b", "tasks");
+  const id = tt.currentId()!;
+  const ok = tt.startRpc("apm.board.prs", ["tasks"]);
+  tt.startRpc("apm.never", ["tasks"]);
+  tt.startRpc("apm.kept", ["tasks"], true);
+  const bad = tt.startRpc("apm.bad", ["tasks"]);
+  clock.t += 200; ok.end();
+  clock.t += 50; bad.end("error");
+  tt.markReady(id);
+  tt.markDrawn(id);
+  clock.t += 30;
+  const payload = tabOpenPayload(tt.snapshot()[0], () => clock.t);
+  const byName = Object.fromEntries(payload.rpcs.map((p) => [p.name, p]));
+  assert.equal((byName["apm.board.prs"] as { sinceEndMs?: number }).sinceEndMs, 80);
+  assert.equal((byName["apm.bad"] as { sinceEndMs?: number }).sinceEndMs, 30);
+  assert.ok(!("sinceEndMs" in byName["apm.never"]) && !("sinceEndMs" in byName["apm.kept"]));
+  assert.ok(sanitizeTabOpen(payload, "a/b"));
+});
+
 test("summary: p50 and p90 per tab, cold, warm, kept and live counts, in tab order", () => {
   const rec = (tab: string, totalMs: number, cold = false, first = "live") => sanitizeTabOpen(good({ tab, totalMs, cold, first }), REPO)!;
   const records = [
@@ -244,8 +373,14 @@ test("summary: p50 and p90 per tab, cold, warm, kept and live counts, in tab ord
   const s = summarizeTabOpens(records);
   assert.equal(s.count, 11);
   assert.deepEqual(s.tabs.map((t) => t.tab), ["For you", "Tasks"]);
-  assert.deepEqual(s.tabs[1], { tab: "Tasks", count: 10, p50Ms: 500, p90Ms: 900, cold: 1, warm: 9, kept: 3, live: 7 });
+  assert.deepEqual(s.tabs[1], { tab: "Tasks", count: 10, p50Ms: 500, p90Ms: 900, serverP50Ms: null, serverP90Ms: null, serverOpens: 0, cold: 1, warm: 9, kept: 3, live: 7 });
   assert.deepEqual(summarizeTabOpens([]), { count: 0, tabs: [] });
+});
+
+test("summary: the server time of an open is the largest known serverMs; an open with none does not count", () => {
+  const withServer = (totalMs: number, ...ms: (number | null)[]) => ({ ...sanitizeTabOpen(good({ totalMs }), REPO)!, rpcs: ms.map((serverMs) => ({ name: "apm.x", ms: 1, status: "ok" as const, serverMs })) });
+  const s = summarizeTabOpens([withServer(100, 10, 30, null), withServer(200, 20), withServer(300, null), withServer(400, 50), sanitizeTabOpen(good({ totalMs: 500 }), REPO)!]);
+  assert.deepEqual([s.tabs[0].serverP50Ms, s.tabs[0].serverP90Ms, s.tabs[0].serverOpens], [30, 50, 3]);
 });
 
 test("the plugin sources of the log import only client, server and shared; the shared module uses no Node built-in", () => {

@@ -204,11 +204,12 @@ function taskLines(job, config) {
         "You are in your own checkout of the default branch. Read only: write nothing to GitHub (no comment, label, review or issue), edit no file, run no `apm-flow request file`. Use `gh` and `git` to read. A refused write or edit is expected: do not list it in `missing`. If you run in plan mode, write no plan file: put the report in your final message.",
         timeRule,
         "If you find a new problem, put it in `action`. Do not file it yourself.",
-        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v3. The maintainer reads it on a phone, so keep every line short and put the numbers in the parts, not in prose.`,
+        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v4. The maintainer reads it on a phone, so keep every line short and put the numbers in the parts, not in prose.`,
         `Parts: \`summary\` is one headline of one line (no line break) and at most ${L.summary} characters. \`needsYou\` lists at most ${L.needsYou} things that wait on the maintainer, each with a \`reason\` and an \`action\` (at most ${L.reason} and ${L.action} characters) and a \`ref\` (\`{ kind: "issue" or "pr", number }\`, or null).`,
         `\`items\` lists at most ${L.items} issues or PRs, each with \`ref\`, \`title\` (at most ${L.title}), \`stage\` (${L.stage}), \`blocker\` (${L.blocker}, or null) and \`next\` (${L.next}, or null when the item has no next step). Never use filler text for \`next\`. Never repeat a full issue title: shorten it. \`metrics\` lists at most ${L.metrics} figures, each \`label\` (${L.label}) and \`value\` (${L.value}, with its unit or trend).`,
         `\`missing\` lists at most ${L.missing} things you could not read. Put in it only a command or read that your answer needed and that was refused, also a refusal by the sandbox of your provider, not only in your text. Never put a write, an edit or a plan file in it. Each item has \`what\` (at most ${L.what} characters), \`reason\` (${L.reason}), \`provider\` (${L.provider}; give ${missingProvider}) and \`source\`: \`sandbox\` for a refusal by the sandbox of your provider, \`broker\` for a denial by an APM permission, \`other\` for any other refusal. Give an empty list when nothing was refused.`,
         `\`changes\` lists at most ${L.changes} lines of ${L.change} characters: what changed since the last report, or empty. Each array can be empty. A limit counts characters. A report over a limit is refused.`,
+        `\`details\` is Markdown of 1 to ${L.details} characters, or null. Write it when the question asks for a full list, a change log or a check of an effect. For a check, name each data source or command and its result. Write each line break in it as \\n in the JSON string. Otherwise give null.`,
       ];
     }
     default:
@@ -323,7 +324,7 @@ export function reportContract(job, run, stablePrefix = false) {
       "## Your answer",
       "",
       "Nothing you write goes to GitHub: the engine reads your answer and stores it. Use repository-relative paths; put no token or private machine detail in it.",
-      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; v is 3; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; give every field of the schema: summary, needsYou, items, metrics, missing, changes and action (null when there is no new problem). Obey each length and count limit.`,
+      `Your final message ends with exactly one \`\`\`${FOLLOW_UP_FENCE} fenced JSON block, nothing after it. Set "run": "${run}"; v is 4; status is one of ${FOLLOW_UP_STATUSES.join(", ")}; give every field of the schema: summary, needsYou, items, metrics, missing, changes, action (null when there is no new problem) and details (null when the question needs no long answer). Obey each length and count limit.`,
       ...(job.continued ? [] : ["The block follows this JSON Schema:", "", "```json", JSON.stringify(FOLLOW_UP_SCHEMA), "```"]),
     ].join("\n");
   }
@@ -354,10 +355,10 @@ export function reportContract(job, run, stablePrefix = false) {
 // drops it for the others). Its strict mode needs every property required and no conditional keywords, so this is the
 // role's envelope flattened: one role, its statuses, run fixed.
 export function codexOutputSchema(job, run) {
-  // Strict mode: every property required, no conditional keywords, run fixed. A follow-up's `action` is nullable already.
+  // Strict mode: every property required, no conditional keywords, run fixed. A follow-up's `action` and `details` are nullable already.
   if (job.role === "follow-up") {
     const { $schema, title, ...schema } = FOLLOW_UP_SCHEMA;
-    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [3] }, run: { type: "string", enum: [run] } } };
+    return { ...schema, properties: { ...schema.properties, v: { type: "integer", enum: [4] }, run: { type: "string", enum: [run] } } };
   }
   const routes = ROUTES[job.role];
   const nullable = (type) => ({ type: [type, "null"] });

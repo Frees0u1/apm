@@ -19,5 +19,7 @@ export const followUpReportSchema = z.object({
   metrics: z.array(z.object({ label: z.string(), value: z.string() })).default([]),
   // Format v3: what the run could not read. An entry of format v1 or v2 has none: it defaults to an empty list.
   missing: z.array(z.object({ what: z.string(), reason: z.string(), provider: z.string(), source: z.enum(["sandbox", "broker", "other"]) })).default([]),
-  changes: z.array(z.string()).default([]), action: z.string().nullable().default(null), error: z.string().optional(),
+  changes: z.array(z.string()).default([]), action: z.string().nullable().default(null),
+  // Format v4: the long Markdown answer. Only the newest 5 stored entries keep it; any other entry defaults to null.
+  details: z.string().nullable().default(null), error: z.string().optional(),
 });

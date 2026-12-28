@@ -49,6 +49,12 @@ function parts(list) {
   return out;
 }
 
+// The time from the end of each RPC part to the send of the record, as the client measured it (`sinceEndMs`), one entry for each
+// part of `raw.rpcs`, `undefined` when the client sent none or a value out of range. The server uses it to match a part to a
+// handler call (server/rpc-timings.ts). Call it on a record that sanitizeTabOpen accepted, so the two lists have the same length.
+// The sanitizer never stores `sinceEndMs`, and never stores a `serverMs` that the client sent: only the server sets that field.
+export const tabOpenLags = (raw) => (Array.isArray(raw?.rpcs) ? raw.rpcs.map((p) => (p && typeof p === "object" ? num(p.sinceEndMs) ?? undefined : undefined)) : []);
+
 // One record from the client, cut to the allowlist, or null when any allowed field fails its check. Other fields are dropped.
 // `repo` is the repository whose state directory takes the line: a record of another repository is refused. The server sets `at`.
 export function sanitizeTabOpen(raw, repo) {
@@ -71,7 +77,15 @@ export function sanitizeTabOpen(raw, repo) {
 // Nearest-rank percentile of a sorted list.
 const rank = (sorted, p) => sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)];
 
-// p50 and p90 of totalMs per tab, with the cold, warm, kept and live counts. Tabs come in the order of TAB_LABELS.
+// The server time of one open: the largest known `serverMs` of its RPC parts, or null when no part has one (a record of an older
+// board has no field at all).
+const serverTime = (r) => {
+  const known = (r.rpcs ?? []).map((p) => p.serverMs).filter((v) => typeof v === "number");
+  return known.length ? Math.max(...known) : null;
+};
+
+// p50 and p90 of totalMs per tab, with the cold, warm, kept and live counts, and the p50 and p90 of the server time of the opens
+// that have one (`serverOpens` counts them). Tabs come in the order of TAB_LABELS.
 export function summarizeTabOpens(records) {
   const by = new Map();
   for (const r of records) {
@@ -82,11 +96,15 @@ export function summarizeTabOpens(records) {
   const tabs = [...by.keys()].sort((a, b) => order(a) - order(b) || a.localeCompare(b)).map((tab) => {
     const rs = by.get(tab);
     const totals = rs.map((r) => r.totalMs).sort((a, b) => a - b);
+    const servers = rs.map(serverTime).filter((v) => v !== null).sort((a, b) => a - b);
     return {
       tab,
       count: rs.length,
       p50Ms: rank(totals, 50),
       p90Ms: rank(totals, 90),
+      serverP50Ms: servers.length ? rank(servers, 50) : null,
+      serverP90Ms: servers.length ? rank(servers, 90) : null,
+      serverOpens: servers.length,
       cold: rs.filter((r) => r.cold).length,
       warm: rs.filter((r) => !r.cold).length,
       kept: rs.filter((r) => r.first === "kept").length,
