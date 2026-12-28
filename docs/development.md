@@ -149,6 +149,8 @@ Reviewed batches:
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
 - **Engine controls.** The `engine.*` keys of `client/i18n/zh-CN/apm.ts`: the APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status. Use 停用, 收尾 and 停止领取 as in the glossary. Do not use slang such as 不接新活 or the word 排空. `engine.pause.intro.noNew` is the only key that names workflow labels (`Ready`, `Backlog`), and `labelNames` checks it.
+  - The engine button shows the state with `engine.control.noNewState` (已停止领取) and `engine.control.draining` (正在收尾). The menu row, sheet title and confirm button use the action form (停止领取, 收尾).
+  - The shared state words in `shared/i18n/catalogs/zh-CN.mjs` (`kit.panel.status.state.no-new`, `kit.panel.status.header.noNew`, `kit.panel.status.state.stopped`) and `sidebar.engine.off` still use the older terms. The batches for the shared `kit.*` panel text (#2301, #2302) must align them with the glossary terms 停止领取, 收尾 and 停用.
 
 #### Catalogs and lookup
 

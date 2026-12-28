@@ -27,6 +27,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.provider.notInProfile": "不在配置档案中",
   "engine.provider.quotaError": "额度：{error}",
   "engine.control.noNew": "停止领取",
+  "engine.control.noNewState": "已停止领取",
   "engine.control.draining": "正在收尾",
   "engine.control.turnOff": "停用",
   "engine.control.menuA11y": "引擎开关菜单",
