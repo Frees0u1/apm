@@ -175,7 +175,7 @@ function ReportBody({ r, repo }: { r: FollowUpReport; repo: string }) {
                 <Text style={muted}>{it.stage}</Text>
               </View>
               {it.blocker ? <Text style={{ ...muted, color: c.statusWarning }}>{t("followUp.blocker")}  {it.blocker}</Text> : null}
-              <Text style={muted}>{t("followUp.nextStep")}  {it.next}</Text>
+              {it.next ? <Text style={muted}>{t("followUp.nextStep")}  {it.next}</Text> : null}
             </View>
           ))}
         </ReportGroup>

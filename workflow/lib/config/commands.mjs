@@ -16,6 +16,7 @@ import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
 import { badge, checkAll, explainHome, getIn, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
 import { describeEntry } from "./runtime.mjs";
+import { parseSettings } from "./settings.mjs";
 import { ConfigStore, parseUntil } from "./store.mjs";
 import { isActive, legacyEntries } from "./permission-entries.mjs";
 import { effectiveRules, ruleLayers } from "../rule-list.mjs";
@@ -333,6 +334,58 @@ export function profileUnset(store, name, key, { by } = {}) {
   if (!name || !key) throw usage("profile unset <name> <key>");
   store.editProfile(name, key, undefined, { by });
   return { out: `profile ${name}: ${key} removed` };
+}
+
+// `apm-flow settings <sub> [args]`: the machine settings in settings.yml (P1, P4). get prints what the file holds, not the
+// effective value (config get does that). A write is validated, locked and atomic (editSettings of the store).
+export function settingsCommand(store, sub, [key, value] = [], { json = false, repo, changes, by } = {}) {
+  switch (sub) {
+    case "get":
+      return settingsGet(store, key, { json, repo });
+    case "set":
+      if (!key || value === undefined) throw usage("settings set <key> <value> [--repo <owner/repo>]");
+      return settingsWrite(store, { [key]: parseValue(value) }, { repo, by });
+    case "unset":
+      if (!key) throw usage("settings unset <key> [--repo <owner/repo>]");
+      return settingsWrite(store, { [key]: null }, { repo, by });
+    case "edit": {
+      if (!changes) throw usage("settings edit --changes '{\"key\": value, \"other\": null}' [--repo <owner/repo>]");
+      let parsed;
+      try {
+        parsed = JSON.parse(changes);
+      } catch (e) {
+        throw new Error(`--changes: not JSON (${e.message})`);
+      }
+      if (!isObj(parsed)) throw new Error("--changes: a JSON object of key -> value (null removes the key)");
+      return settingsWrite(store, parsed, { repo, by });
+    }
+    default:
+      throw usage("get|set|unset|edit");
+  }
+}
+
+function settingsGet(store, key, { json, repo }) {
+  const { raw, file, error } = parseSettings(store.env);
+  if (error) throw new Error(error);
+  let scope = raw ?? {};
+  if (repo) scope = isObj(scope.repos?.[repo]) ? scope.repos[repo] : {};
+  const value = key ? getIn(scope, key) : scope;
+  if (key && value === undefined && !nodeAt(key)) throw new Error(`${key}: not a config key`);
+  if (json) return { json: value ?? null };
+  if (value === undefined || (!key && !Object.keys(scope).length)) return { out: `(nothing in ${file}${repo ? ` for ${repo}` : ""})` };
+  return { out: isObj(value) || Array.isArray(value) ? YAML.stringify(value).trimEnd() : String(value ?? "") };
+}
+
+function settingsWrite(store, changes, { repo, by }) {
+  const { file, written } = store.editSettings(changes, { repo, by });
+  const lines = Object.entries(changes).map(([k, v]) => `${repo ? `repos.${repo}.` : ""}${k} ${v === null ? "removed" : `= ${show(v)}`}`);
+  lines.push(`${written ? "wrote" : "unchanged"} ${file}`);
+  const own = !repo || repo === store.slug;
+  const readsIt = (k) => k === "report.language" || k.startsWith("report.language.");
+  if (store.layout() === "legacy" && own && !Object.keys(changes).every(readsIt)) {
+    lines.push("note: this repository is in the old layout (an active file exists). It reads settings.yml only for report.language until apm-flow migrate.");
+  }
+  return { out: lines.join("\n") };
 }
 
 // Leaf differences between two profiles' effective configs, or between one and the effective config now.
