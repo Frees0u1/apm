@@ -6,7 +6,7 @@ export const followUpId = z.string().regex(/^fu-\d+$/);
 const followUpTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const followUpDays = z.string().regex(/^(daily|(mon|tue|wed|thu|fri|sat|sun)(,(mon|tue|wed|thu|fri|sat|sun))*)$/);
 // bin/cli.mjs checkArgs refuses any option value matching /^--[a-z]|^-[a-zA-Z]$/ as an unexpected flag.
-export const followUpText = z.string().trim().min(1).refine((s) => !/^--[a-z]|^-[a-zA-Z]$/.test(s), "Value cannot start with a CLI flag");
+const followUpText =z.string().trim().min(1).refine((s) => !/^--[a-z]|^-[a-zA-Z]$/.test(s), "Value cannot start with a CLI flag");
 
 export const followUpAddShape = {
   title: followUpText,
@@ -25,7 +25,7 @@ export const followUpAtDays = { at: followUpTime, days: followUpDays };
 
 // The fields of the Edit sheet (`apm-flow follow-up edit`). An empty value is `null` or `[]`, never left out:
 // the CLI keeps a field that no flag names, so the write always sends the full set.
-export const followUpUntil = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const followUpUntil =z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const followUpFields = {
   title: followUpText,
   question: followUpText,
