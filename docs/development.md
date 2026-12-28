@@ -121,17 +121,32 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Archive | 归档 | Archive a session |
    | Reset | 重置 | Restore a setting or reset a quota |
    | Clear | 清除 | Remove an entry, such as a failed request |
+   | Profile | 配置档 | A named set of APM settings |
+   | Override | 覆盖 | A temporary value that replaces a setting |
+   | Layer | 层级 | One source in the settings order (Kit, repository, profile, override) |
+   | Kit | 套件 | The workflow kit, also in "Kit rules" (套件规则) |
+   | Entry | 条目 | One permission rule that a user adds |
+   | Grant | 授权 | A stored permission |
+   | Remove | 移除 | Delete an override or an entry |
+   | Decision | 处理方式 | Allow, ask or deny of a permission entry |
    | Verify | 验证 | The verifier station and the first-pass tile in Stats |
    | Review | 评审 | The reviewer station and the findings tile in Stats |
    | Checkout | 检出目录 | The repository copy on the host |
+   | Verifier | 验证者 | The agent that checks a PR, in the review sheet |
+   | Verdict | 验证结论 | The result of the verifier |
+   | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
+   | Backing off | 等待重试 | A run that waits before a retry |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
 
    Do not use the English role words verifier and reviewer in a Stats label. Use 验证 and 评审, as the Agents view does.
    The Stats keys `stats.*` follow this guide. A button that clears the path and uses the found checkout reads 恢复自动.
+   The keys `settings.apm.*` and `settings.perm.*` follow this table.
 
    A hold that ends is a status change. Describe it as 挂起已解除.
+
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The Needs you and kit batches move all of them to 挂起 together.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, PR and Rebase.
@@ -145,6 +160,10 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
 Reviewed batches:
 
+- **Needs you cards.** The `needsYou.*` keys in `client/i18n/zh-CN/for-you.ts` follow these rules. No `needsYou.*` value names a workflow label, so `labelNames` has no entry for it.
+  The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
+  Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
+  The test also fails when any zh-CN value uses the old name 待你处理 for the view. That includes the three `review.act.*` failure messages and `supervisor.outbox.needs`.
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
