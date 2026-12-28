@@ -1,3 +1,4 @@
+import { profileCommand } from "../workflow/lib/config/commands.mjs";
 // The loader resolves a repository in the old layout (an `active` file) or in the new one (settings.yml and
 // machine profiles), sections P3, P4, P5 and P7 of workflow/spec/config.md.
 import assert from "node:assert/strict";
@@ -110,7 +111,7 @@ test("layers: kit, repo, settings, settings of the repository, profile, runtime,
   assert.match(resolveConfig(store, { runtime: false }).errors.join(), /profile top3: identity has its home in settings\.yml/);
 });
 
-test("selection errors: no profile, or a selected profile with no file, fail that repository only and name the settings key, not profile use", () => {
+test("selection errors: no profile, or a selected profile with no file, fail that repository only and name the settings key and profile use", () => {
   const m = machine();
   m.settings("profiles:\n  default: top3\n  repos:\n    acme/gone: missing\n");
   m.profile("top3", "dispatch:\n  capacity:\n    implementer: 2\n");
@@ -120,12 +121,12 @@ test("selection errors: no profile, or a selected profile with no file, fail tha
   const e = resolveConfig(gone, { runtime: false }).errors.join();
   assert.match(e, /profile "missing" has no file/);
   assert.match(e, /profiles\.repos\.acme\/gone or profiles\.default in settings\.yml/);
-  assert.doesNotMatch(e, /profile use/, "profile use would write active and move the repository to the old layout");
+  assert.match(e, /missing.yml.*profile use/);
   // No selection in an existing settings.yml: the load refuses with NO_PROFILE and names the key to edit.
   m.settings("identity: app\n");
   const root = tmp("apm-ml-git-");
   spawnSync("git", ["init", "-q"], { cwd: root });
-  assert.throws(() => loadConfig(root, { env: m.env }), (err) => err.code === "NO_PROFILE" && /profiles\.default/.test(err.message) && !/profile use/.test(err.message));
+  assert.throws(() => loadConfig(root, { env: m.env }), (err) => err.code === "NO_PROFILE" && /profiles\.default/.test(err.message) && /profile use/.test(err.message));
   // No selection and no settings.yml: the old message stays, because profile new and profile use are the way to a profile.
   fs.rmSync(settingsPath(m.env));
   assert.throws(() => loadConfig(root, { env: m.env }), (err) => err.code === "NO_PROFILE" && /apm-flow profile use <name>/.test(err.message));
@@ -284,21 +285,18 @@ test("identitySettings and activeProfile follow the selection, with only setting
   assert.equal(store.layout(), "machine");
 });
 
-test("writers do not move a repository: profile new and profile use still write the old files", () => {
+test("writers do not move a repository: profile new and profile use write machine files", () => {
   const m = machine();
   m.settings("profiles:\n  default: top3\n");
   m.profile("top3", "dispatch:\n  capacity:\n    implementer: 2\n");
   const { store } = m.repo("acme/widgets");
-  store.writeProfileText("mine", "dispatch:\n  capacity:\n    implementer: 3\n", { by: "alice" });
-  assert.ok(fs.existsSync(store.profileFile("mine")));
+  profileCommand(store, "new", ["mine"]);
+  profileCommand(store, "set", ["mine", "dispatch.capacity.implementer", "3"]);
+  profileCommand(store, "use", ["mine"]);
   assert.equal(store.layout(), "machine");
-  store.use("mine", "alice");
-  assert.ok(fs.existsSync(store.activeFile));
-  assert.equal(store.layout(), "legacy");
-  const r = resolveConfig(store, { runtime: false });
-  assert.equal(r.config.dispatch.capacity.implementer, 3);
-  assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "profile"]);
-  assert.ok(!fs.existsSync(path.join(machineProfilesDir(m.env), "mine.yml")));
+  assert.equal(store.selection().name, "mine");
+  assert.equal(resolveConfig(store).config.dispatch.capacity.implementer, 3);
+  assert.ok(fs.existsSync(store.machineProfileFile("mine")));
 });
 
 test("the panel contract accepts the settings layer and badges it in en and zh-CN", () => {

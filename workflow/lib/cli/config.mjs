@@ -189,9 +189,9 @@ export async function permissions(cli) {
 
 export async function profile(cli) {
   const { flag, option } = cli;
-  const [{ v2ctx, byLogin, primaryRoot, statePath }, v2, { pinnedTo }] = await Promise.all([cli.kit(), lib("config/commands"), lib("engine/control")]);
+  const [{ v2ctx, byLogin }, v2, { pinnedTo }] = await Promise.all([cli.kit(), lib("config/commands"), lib("engine/control")]);
   const { store, primary, root } = v2ctx();
-  const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, pinned: (dropped) => pinnedTo(statePath(primaryRoot(root)), dropped) };
+  const opts = { json: flag("--json"), force: flag("--force"), from: option("--from"), changes: option("--changes"), drain: flag("--drain"), yes: flag("--yes"), by: byLogin(root), primary, repo: option("--repo"), clear: flag("--clear"), pinned: (dropped, target) => pinnedTo(target.stateDir, dropped) };
   return cli.emit(cli.cmd, () => v2.profileCommand(store, cli.sub, cli.positional(2), opts));
 }
 

@@ -16,6 +16,7 @@ import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { pickRepoConfig } from "../../../shared/repo-config.mjs";
 import { firstLine, sameName } from "../../../shared/helpers.mjs";
+import { readRegistry } from "../repos.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 import { appendEventLine } from "../engine/store.mjs";
 import { withFileLock } from "../mutex.mjs";
@@ -154,11 +155,10 @@ export class ConfigStore {
   readRef(ref, { machine = this.layout() === "machine" } = {}) {
     const repo = ref.startsWith("repo:");
     const name = repo ? ref.slice(5) : ref;
-    if (!repo && this.pending?.name === name) return { kind: "profile", name, file: this.profileFile(name), raw: this.pending.raw };
+    if (!repo && this.pending?.name === name) return { kind: "profile", name, file: machine ? this.machineProfileFile(name) : this.profileFile(name), raw: this.pending.raw };
     if (!repo && machine) {
       const file = PROFILE_NAME.test(name) ? this.machineProfileFile(name) : null;
-      // No `profile use` hint: until the writers change, it would write `active` and move this repository to the old layout.
-      if (!file || !fs.existsSync(file)) throw new Error(`profile "${name}" has no file in ${machineProfilesDir(this.env)}: create ${name}.yml there, or select another profile with profiles.repos.${this.slug} or profiles.default in settings.yml`);
+      if (!file || !fs.existsSync(file)) throw new Error(`profile "${name}" has no file at ${file ?? machineProfilesDir(this.env)}. Use apm-flow profile use <name> --repo ${this.slug} or set profiles.repos.${this.slug} or profiles.default in settings.yml`);
       return { kind: "profile", name, file, raw: parseYamlFile(file, `profile ${name}`) };
     }
     const file = repo ? this.templateFile(name) : this.hasProfile(name) ? this.profileFile(name) : null;
@@ -199,6 +199,16 @@ export class ConfigStore {
     return layout === "legacy" ? this.profileFile(name) : this.machineProfileFile(name);
   }
 
+  repositories() {
+    const targets = new Map();
+    for (const { slug, path: root } of readRegistry({ env: this.env }).repos) {
+      targets.set(slug, new ConfigStore({ root, slug, env: this.env, now: this.now }));
+    }
+    targets.set(this.slug, this);
+    return targets;
+  }
+
+  // Local operations for init, import and repositories with an active file.
   use(name, by) {
     if (!this.hasProfile(name)) throw new Error(`no local profile "${name}"; create it with apm-flow profile new ${name}`);
     return withLock(this.dir, () => {
@@ -248,8 +258,8 @@ export class ConfigStore {
   // blocks a write.
   // machine: the profile is the selected machine profile, so the check runs on the selection and not on a local profile.
   #newEffectiveErrors(name, raw, { machine = false } = {}) {
-    const opts = machine ? { runtime: false } : { profile: name, runtime: false };
-    const before = machine || this.hasProfile(name) ? safeErrors(() => resolveConfig(this, opts)) : [];
+    const opts = { profile: name, runtime: false, local: !machine };
+    const before = (machine ? fs.existsSync(this.machineProfileFile(name)) : this.hasProfile(name)) ? safeErrors(() => resolveConfig(this, opts)) : [];
     this.pending = { name, raw };
     try {
       const after = safeErrors(() => resolveConfig(this, opts));
@@ -302,6 +312,36 @@ export class ConfigStore {
     const { name, layout } = this.selection();
     if (!name) throw new Error(layout === "legacy" ? NO_PROFILE_TEXT : `no profile is selected for ${this.slug}: set profiles.repos.${this.slug} or profiles.default in settings.yml`);
     if (layout === "legacy") return this.editProfileMany(name, changes, { by });
+    return this.editMachineProfile(name, changes, { by });
+  }
+
+  writeMachineProfile(name, text, { by, replace = false, event } = {}) {
+    const file = this.machineProfileFile(name);
+    return withLock(machineProfilesDir(this.env), () => {
+      if (!replace && fs.existsSync(file)) throw new Error(`profile ${name} exists; not replaced`);
+      const raw = YAML.parse(text) ?? {};
+      this.checkMachineProfile(name, raw);
+      atomicWrite(file, text.endsWith("\n") ? text : `${text}\n`);
+      this.event(event, { profile: name, by });
+      return file;
+    });
+  }
+
+  checkMachineProfile(name, raw, old) {
+    const label = this.machineProfileFile(name);
+    const validate = (value) => validateHomeFile(value, { home: "profile", label }).errors;
+    const known = new Set(old ? validate(old) : []);
+    const errors = validate(raw).filter((e) => !known.has(e));
+    if (!errors.length) {
+      for (const target of this.repositories().values()) {
+        if (target.layout() !== "machine" || (target !== this && target.selection().name !== name)) continue;
+        errors.push(...target.#newEffectiveErrors(name, raw, { machine: true }).map((e) => `${target.slug}: ${e}`));
+      }
+    }
+    if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
+  }
+
+  editMachineProfile(name, changes, { by } = {}) {
     const keys = Object.keys(changes || {});
     if (!keys.length) throw new Error("no changes");
     for (const k of keys) if (!nodeAt(k)) throw new Error(notAKey(k, " (apm-flow config schema lists them)"));
@@ -317,10 +357,7 @@ export class ConfigStore {
         else doc.setIn(splitKey(k), changes[k]);
       }
       const raw = doc.toJS() ?? {};
-      const known = new Set(validateHomeFile(old, { home: "profile", label }).errors);
-      const errors = validateHomeFile(raw, { home: "profile", label }).errors.filter((e) => !known.has(e));
-      if (!errors.length) errors.push(...this.#newEffectiveErrors(name, raw, { machine: true }));
-      if (errors.length) throw new Error(`not written:\n- ${errors.join("\n- ")}`);
+      this.checkMachineProfile(name, raw, old);
       const text = String(doc);
       atomicWrite(file, text.endsWith("\n") ? text : `${text}\n`);
       this.event("profile.edit", { profile: name, by });

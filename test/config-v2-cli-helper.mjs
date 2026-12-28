@@ -25,7 +25,6 @@ export const { stateDirOf } = await import("../workflow/lib/config/paths.mjs");
 export const { stateOf } = await import("../workflow/lib/engine/state/index.mjs");
 const v2 =await import("../workflow/lib/config/commands.mjs");
 const { pinnedTo } = await import("../workflow/lib/engine/control.mjs");
-const { statePath } = await import("../workflow/lib/state.mjs");
 
 const example =fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
 // migrate asks GitHub about the label; a stub gh answers an empty list, so no test reaches the network.
@@ -35,6 +34,14 @@ fs.writeFileSync(path.join(stubBin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o7
 // refreshes the recorded base) fails at once and never reaches the network.
 const NO_NETWORK = { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "url.file:///apm-test-no-such-origin/.insteadOf", GIT_CONFIG_VALUE_0: "https://github.com/" };
 export const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd, encoding: "utf8", env: { ...process.env, ...HOMES, ...NO_NETWORK, PATH: `${stubBin}${path.delimiter}${process.env.PATH}` } });
+export function legacyRepo(name) {
+  const root = repo(name);
+  const store = storeFor(root);
+  fs.mkdirSync(store.profilesDir, { recursive: true });
+  fs.writeFileSync(store.activeFile, "");
+  return root;
+}
+
 export function repo(name) {
   const root = tmp(`apm-cli-${name}-`);
   execFileSync("git", ["init", "-q"], { cwd: root });
@@ -78,5 +85,5 @@ export const config = (root, sub, key, { json = false } = {}) => {
 // `apm-flow profile <sub> ...args` with the options the handler passes (workflow/lib/cli/config.mjs, profile).
 export const profile = (root, sub, args = [], opts = {}) => {
   const primary = primaryRoot(root);
-  return inProcess(() => v2.profileCommand(storeFor(root), sub, args, { by: BY, primary, pinned: (dropped) => pinnedTo(statePath(primary), dropped), ...opts }));
+  return inProcess(() => v2.profileCommand(storeFor(root), sub, args, { by: BY, primary, pinned: (dropped, target) => pinnedTo(target.stateDir, dropped), ...opts }));
 };

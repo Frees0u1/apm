@@ -17,7 +17,7 @@ export const FLAGS = {
   "profile new": { "--from": true, "--force": false, "--by": true },
   "profile save": { "--force": false, "--by": true },
   "profile edit": { "--changes": true, "--by": true },
-  "profile use": { "--drain": false, "--by": true },
+  "profile use": { "--repo": true, "--clear": false, "--drain": false, "--by": true },
   "profile drain": { "--yes": false, "--by": true },
   "profile drop-provider": { "--by": true },
   settings: { "--json": false, "--repo": true, "--by": true },

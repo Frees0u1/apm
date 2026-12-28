@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
-import { BY, HOMES, cli, config, lib, loadConfig, ok, profile, repo, runtimeGates, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
+import { BY, HOMES, cli, config, lib, loadConfig, ok, profile, legacyRepo, repo, runtimeGates, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
 
 // Read from the directory, so a new template is checked at once.
 const TEMPLATE_DIR = path.join(PACKAGE_ROOT, "workflow", "templates", "profiles");
@@ -15,7 +15,7 @@ test("templates: the set is the one that docs name, and balanced is gone", () =>
 });
 
 test("templates: each one copies, checks clean, sets the run-experience keys, and a <provider>-only one routes nowhere else (#1943)", () => {
-  const root = repo("template-keys");
+  const root = legacyRepo("template-keys");
   for (const name of TEMPLATES) {
     ok(profile(root, "new", [name], { from: `repo:${name}` }));
     ok(profile(root, "use", [name]));
@@ -38,7 +38,7 @@ test("templates: each one copies, checks clean, sets the run-experience keys, an
 });
 
 test("cli v2: profile new --from a template copies it once; use, set, diff against the template, override, explain and sources", () => {
-  const root = repo("profiles");
+  const root = legacyRepo("profiles");
   assert.match(ok(cli(root, "profile", "ls")), /no local profiles[\s\S]*templates[\s\S]*repo:agy-only[\s\S]*repo:top3/);
   const noLocal = cli(root, "profile", "use", "claude-only");
   assert.equal(noLocal.status, 1);
@@ -86,7 +86,7 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
 });
 
 test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
-  const root = repo("recommended");
+  const root = legacyRepo("recommended");
   for (const name of TEMPLATES) {
     ok(profile(root, "new", [name], { from: `repo:${name}` }));
     ok(profile(root, "use", [name]));
@@ -118,7 +118,7 @@ test("cli v2: every template makes a valid profile, and codebuddy-only routes no
 const CODEX_ONLY = JSON.stringify({ "dispatch.provider": "codex", "dispatch.providers": ["codex"], "review.providers": ["codex"] });
 
 test("cli v2: profile use turns off the providers it drops; --drain and profile drain --yes let one finish its remaining work", () => {
-  const root = repo("drain");
+  const root = legacyRepo("drain");
   ok(profile(root, "new", ["codex-only"], { from: "repo:codebuddy-only" }));
   ok(profile(root, "edit", ["codex-only"], { changes: CODEX_ONLY }));
   ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" }));
@@ -140,7 +140,7 @@ test("cli v2: profile use turns off the providers it drops; --drain and profile 
 });
 
 test("cli v2: profile use names the issues pinned to a dropped provider, read-only, and only those", () => {
-  const root = repo("pinned");
+  const root = legacyRepo("pinned");
   ok(profile(root, "new", ["codex-only"], { from: "repo:codebuddy-only" }));
   ok(profile(root, "edit", ["codex-only"], { changes: CODEX_ONLY }));
   ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" }));
@@ -148,7 +148,7 @@ test("cli v2: profile use names the issues pinned to a dropped provider, read-on
   // No binding: the output is the one before this change.
   const dir = stateDirOf("acme/pinned");
   const plain = ok(profile(root, "use", ["claude-only"]));
-  assert.doesNotMatch(plain, /pinned/);
+  assert.doesNotMatch(plain, /stay pinned/);
   ok(profile(root, "use", ["codex-only"]));
   const state = stateOf(dir);
   const bind = (issue, provider, extra = {}) => state.bindings.update(issue, () => ({ v: 1, issue, provider, ...extra }));
@@ -170,7 +170,7 @@ test("cli v2: profile use names the issues pinned to a dropped provider, read-on
 
 test("cli v2: submit.language is the repository default; a profile and an override replace it and explain names the layer (#2128)", async () => {
   const { languageRule } = await import("../workflow/lib/engine/language-rule.mjs");
-  const root = repo("submit-language");
+  const root = legacyRepo("submit-language");
   // The repository value alone, with a profile that has no submit key: the value stays and nothing warns.
   ok(profile(root, "new", ["plain"], { from: "repo:claude-only" }));
   ok(profile(root, "use", ["plain"]));
@@ -198,4 +198,81 @@ test("cli v2: submit.language is the repository default; a profile and an overri
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /submit\.language/);
   assert.equal(lib(root, "overrideAdd", "submit.language", "Chinese", { for: "2h", reason: "x", by: BY }).status, 1);
+});
+
+test("machine profiles select and drain each registered repository independently", async () => {
+  const { writeRegistry } = await import("../workflow/lib/repos.mjs");
+  const root = repo("first");
+  const second = repo("second");
+  const own = repo("own");
+  const old = legacyRepo("old");
+  const stores = [root, second, own, old].map(storeFor);
+  writeRegistry({ repos: stores.slice(1).map(({ slug, root: path }) => ({ slug, path })) });
+  const use = (...args) => cli(root, "profile", "use", ...args);
+  for (const name of ["claude-only", "codebuddy-only", "top3"]) {
+    ok(profile(root, "new", [name], { from: `repo:${name}` }));
+  }
+  ok(profile(old, "new", ["local"]));
+  ok(use("claude-only", "--repo", "acme/own"));
+  assert.equal(stores[0].selection().name, null);
+  ok(use("--repo", "acme/own", "--clear"));
+  assert.equal(stores[2].selection().name, null);
+  ok(use("codebuddy-only", "--repo", "acme/own"));
+  ok(use("claude-only"));
+  const settings = path.join(HOMES.APM_CONFIG_HOME, "settings.yml");
+  const before = fs.readFileSync(settings, "utf8");
+  for (const args of [["missing"], ["repo:top3"], ["top3", "--clear"], ["--clear"], ["top3", "--repo", "bad"], ["top3", "--repo", "acme/absent"]]) {
+    assert.notEqual(use(...args).status, 0);
+    assert.equal(fs.readFileSync(settings, "utf8"), before);
+  }
+  assert.match(ok(use("local", "--repo", "acme/old")), /apm-flow migrate/);
+  assert.equal(fs.readFileSync(settings, "utf8"), before);
+  assert.equal(stores[3].active(), "local");
+  for (const [i, t] of stores.entries()) {
+    const state = stateOf(t.stateDir);
+    state.bindings.update(i + 1, () => ({ v: 1, issue: i + 1, provider: "claude" }));
+    state.bindings.update(99, () => ({ v: 1, issue: 99, provider: "claude", split: { at: "2026-01-01T00:00:00Z" } }));
+  }
+  const output = ok(use("codebuddy-only", "--drain"));
+  assert.match(output, /acme\/first: claude: #1 .*handoff/);
+  assert.match(output, /acme\/second: claude: #2 .*handoff/);
+  assert.doesNotMatch(output, /#99|acme\/own|acme\/old|profile drain claude/);
+  assert.deepEqual(stores.map((t) => t.runtime({ kind: "drain" }).length), [1, 1, 0, 0]);
+  for (const t of stores.slice(0, 2)) {
+    const dir = path.join(t.stateDir, "events");
+    const events = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl")).flatMap((f) => fs.readFileSync(path.join(dir, f), "utf8").trim().split("\n").map(JSON.parse));
+    const change = events.find((e) => e.type === "profile.use" && e.profile === "codebuddy-only");
+    assert.equal(change.from, "claude-only");
+    assert.equal(change.by, BY);
+  }
+  const back = ok(use("claude-only"));
+  assert.match(back, /acme\/second: active profile/);
+  assert.deepEqual(stores.map((t) => t.runtime({ kind: "drain" }).length), [0, 0, 0, 0]);
+  const list = JSON.parse(ok(cli(root, "profile", "list", "--json")));
+  assert.equal(list.active, "claude-only");
+  assert.deepEqual(list.profiles.find((p) => p.default).repos, ["acme/first", "acme/second"]);
+  assert.match(ok(profile(root, "ls")), /claude-only \(default\): acme\/first, acme\/second/);
+  ok(use("--repo", "acme/own", "--clear"));
+  assert.equal(stores[2].selection().name, "claude-only");
+  assert.ok(stores.slice(0, 3).every((t) => !fs.existsSync(t.activeFile)));
+  const file = stores[0].machineProfileFile("top3");
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /^quota:/m);
+  ok(profile(root, "new", ["copy"], { from: "top3" }));
+  ok(profile(root, "set", ["copy", "dispatch.capacity.implementer", "3"]));
+  ok(profile(root, "unset", ["copy", "dispatch.capacity.implementer"]));
+  ok(profile(root, "edit", ["copy"], { changes: '{"dispatch.capacity.implementer":4}' }));
+  const copy = stores[0].machineProfileFile("copy");
+  fs.writeFileSync(copy, "# shared\n" + fs.readFileSync(copy, "utf8"));
+  ok(profile(second, "set", ["copy", "dispatch.capacity.implementer", "4"]));
+  const text = fs.readFileSync(copy, "utf8");
+  assert.match(text, /^# shared/);
+  const bad = profile(root, "edit", ["copy"], { changes: '{"dispatch.capacity.implementer":5,"quota.enabled":true,"labels":[]}' });
+  assert.match(bad.stderr, /settings.yml.*settings set/s);
+  assert.match(bad.stderr, /config.yml.*PR/s);
+  assert.equal(fs.readFileSync(copy, "utf8"), text);
+  ok(profile(root, "drop-provider", ["claude", "copy"]));
+  ok(profile(root, "save", ["saved"]));
+  assert.match(ok(profile(root, "export", ["copy"])), /profiles\/<name>.yml/);
+  assert.match(ok(profile(root, "show")), /claude-only.yml/);
+  assert.match(ok(profile(root, "diff", ["top3", "repo:top3"])), /quota/);
 });
