@@ -4,13 +4,13 @@
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
 // --lang <tag> sets the board language before the render (canonical BCP 47 tag, e.g. zh-CN) for both the main harness and agents.html.
 // The agents page (--views agents, --frames agents) is built from the ref's own client, shared, harness, fixtures and shims.
-// Views: tasks, reviews, apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents-sheet (the agents list of a card), agent-profile (one agent's profile from that list), agents, sidebar.
+// Views: tasks, reviews, in-flight (For you › In flight), recently-merged (For you › Recently merged), apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents-sheet (the agents list of a card), agent-profile (one agent's profile from that list), agents, sidebar.
 // --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
 // <name>-<size>-<theme>-<NN>.png every ~40 ms, with frames.json (the time of each frame in ms from the start of the action). press holds
-// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, follow-up-report opens the follow-up list and its report (the `follow-ups` scenario), follow-up-add opens the Add follow-up sheet and then the report of an item with no report, move moves a card to another state
-// through the Move sheet, count answers a decision so the Reviews count changes, agents types issue 219 in the Agents footer's
+// a button down and lets go, view switches to the tab --to names (default Stats) from the tab --from names (default For you), settings opens the gear pane, sheet opens and closes New request, follow-up-report opens the follow-up list and its report (the `follow-ups` scenario), follow-up-add opens the Add follow-up sheet and then the report of an item with no report, move moves card 43 from Ready to In progress
+// through the Move sheet (MOVE_FRAME in move-frame.mjs; the run fails when the card does not get there), count answers a decision so the Reviews count changes, agents types issue 219 in the Agents footer's
 // Issue history and opens its task brief (agents-<size>-NN.png: the line has one theme, so the name has none). The sheet frames show the screenshot stand-in, not
 // the Paseo host sheet.
 import { execFileSync } from "node:child_process";
@@ -23,6 +23,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
+import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
 
 // An Agents shot waits until every crate, lane, robot box, stamp and mark has stopped moving (only the robot bob differs).
@@ -64,7 +65,7 @@ const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", 
 const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm: "shell.tab.apm", stats: "shell.tab.stats", docs: "shell.tab.docs" };
 // settings opens the gear; apm-config and stats-checkout open from the APM and Stats views. Before a ref that predates them,
 // each falls back to where the same thing lived (the gear's APM pane, the Agent statistics group), so Before and After show one subject.
-// review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
+// in-flight, recently-merged: For you scrolled to that section (the base client has both). review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed.
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
@@ -85,7 +86,41 @@ const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settin
 // In a compact window the first PR card is far down the Needs you list: the PRs filter chip brings the PR cards up.
 async function pickPrFilter(page, compact) {
   if (!compact) return;
-  await page.getByRole("tab", { name: /^PRs/ }).first().click({ timeout: 3000 }).catch(optionalStep);
+  const chip = patternFromTemplate(await tr(page, "needsYou.filter.prs", "PRs"), {}, false);
+  await page.getByRole("tab", { name: new RegExp(`^${chip.source}`) }).first().click({ timeout: 3000 }).catch(optionalStep);
+  await page.waitForTimeout(300);
+}
+
+// For you sections below Needs you: the header text, and the control that opens the section when it is collapsed.
+const SECTIONS = {
+  // row: the accessible names of a first row's control, each [key, English fallback]; one of them must be on the page.
+  "in-flight": { title: ["inFlight.title", "In flight"], expand: ["inFlight.expand", "Expand In flight"], collapse: ["inFlight.collapse", "Collapse In flight"],
+    row: [["inFlight.row.openAgent", "Open the agent on PR #{pr}{title}"], ["inFlight.row.openReview", "Open review of PR #{pr}{title}"], ["inFlight.row.openGithub", "Open on GitHub PR #{pr}{title}"]] },
+  "recently-merged": { title: ["merged.title", "Recently merged"], expand: ["merged.expand", "Expand Recently merged"], collapse: ["merged.collapse", "Collapse Recently merged"],
+    row: [["merged.followUpA11y", "Add a follow-up for PR #{pr}"]] },
+};
+
+// The in-flight and recently-merged views, from a fresh page: For you, the section opened, its header at the top of the
+// viewport. A section with no header or no collapse control fails the run: the picture would show another part of the page.
+async function openForYouSection(page, failures, what, view) {
+  const section = SECTIONS[view];
+  await page.reload();
+  await page.waitForTimeout(800);
+  await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+  await page.waitForTimeout(400);
+  const expand = page.getByRole("button", { name: await tr(page, ...section.expand), exact: true }).first();
+  if (await expand.count()) { await expand.click({ timeout: 3000 }); await page.waitForTimeout(400); }
+  const open = await page.getByRole("button", { name: await tr(page, ...section.collapse), exact: true }).first().waitFor({ timeout: 3000 }).then(() => true, () => false);
+  const header = page.getByText(await tr(page, ...section.title), { exact: true }).first();
+  if (!open || !(await header.count())) { failures.push(`${what}: the ${view} section is not on the page`); return; }
+  // The first row: the section must hold at least one row, or the picture shows an empty frame.
+  const rows = [];
+  for (const [key, fallback] of section.row) rows.push(patternFromTemplate(await tr(page, key, fallback, { pr: "__NUM__", title: "__TITLE__" }), { __NUM__: "\\d+", __TITLE__: ".*" }, false).source);
+  if (!(await page.getByRole("button", { name: new RegExp(rows.join("|")) }).first().count()) && !(await page.getByLabel(new RegExp(rows.join("|"))).first().count())) {
+    failures.push(`${what}: the ${view} section has no row`);
+    return;
+  }
+  await header.evaluate((el) => el.scrollIntoView({ block: "start", behavior: "instant" }));
   await page.waitForTimeout(300);
 }
 
@@ -248,14 +283,22 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await page.getByLabel("Open the report of Docs search usage").first().click({ timeout: 3000 });
     await shoot(14);
   } else if (name === "move") {
-    const inProgress = await tr(page, "tasks.column.working", "In progress");
-    const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
+    // Card MOVE_FRAME.number moves from its column to MOVE_FRAME.to. The row of the card's own state is inert, so the sheet row is picked inside the dialog.
+    const columnKey = (state) => `tasks.column.${state.toLowerCase()}`;
+    const fromCol = await tr(page, columnKey(MOVE_FRAME.from), MOVE_FRAME.from);
+    const toCol = await tr(page, columnKey(MOVE_FRAME.to), MOVE_FRAME.to);
+    const moveBtn = page.getByRole("button", { name: await tr(page, "tasks.card.moveA11y", `Move #${MOVE_FRAME.number}`, { number: MOVE_FRAME.number }), exact: true }).first();
     await tab("Tasks"); await page.waitForTimeout(800);
-    if (s.compact) { await page.getByText(inProgress, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); } // a phone shows one column at a time
+    if (s.compact) { await page.getByText(fromCol, { exact: true }).first().click({ timeout: 3000 }); await page.waitForTimeout(800); } // a phone shows one column at a time
+    const before = await moveBtn.boundingBox({ timeout: 3000 });
     await shoot(1);
-    await click(moveRe); await page.waitForTimeout(500);
-    await page.getByText(inProgress, { exact: true }).last().click({ timeout: 3000 });
+    await moveBtn.click({ timeout: 3000 }); await page.waitForTimeout(500);
+    await page.getByRole("dialog").getByText(toCol, { exact: true }).first().click({ timeout: 3000 });
     await shoot(30); // the 600 ms round trip, then the move and the settle
+    // On a phone the board stays on the source column: open the destination to show the card there. On wide the card changes column, so its button moves sideways.
+    if (s.compact) { await page.getByText(toCol, { exact: true }).first().click({ timeout: 3000 }); await page.waitForTimeout(400); await shoot(3); }
+    const after = await moveBtn.boundingBox({ timeout: 3000 }).catch(() => null);
+    if (!after || (!s.compact && after.x === before?.x)) failures.push(`move-${size}-${theme}: card #${MOVE_FRAME.number} did not reach ${toCol}`);
   } else if (name === "move-sheet") {
     const inProgress = await tr(page, "tasks.column.working", "In progress");
     const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
@@ -392,6 +435,8 @@ try {
           await page.getByRole("button", { name: confirmRe }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
         }
+      } else if (SECTIONS[view]) {
+        await openForYouSection(page, failures, `${view} ${size} ${theme}`, view);
       } else if (view === "request") {
         // From a fresh page (an earlier view may have left Settings or a sheet open); a missing button fails the run.
         await page.reload();

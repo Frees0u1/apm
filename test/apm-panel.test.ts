@@ -2216,9 +2216,9 @@ test("apm server: result messages carry a kit key beside the English text, and e
   assert.equal((sup as { msg?: { key: string } }).msg?.key, "kit.server.supervisor.next-tick");
   // The result's msg renders to its English text and to zh-CN.
   assert.equal(renderMessage("en", en.msg, en.message), "The engine ticks within a few seconds.");
-  assert.equal(renderMessage("zh-CN", en.msg, en.message), "engine 将在几秒内运行一次 tick。");
+  assert.equal(renderMessage("zh-CN", en.msg, en.message), "引擎将在几秒内运行下一个周期。");
   assert.equal(renderMessage("en", sup.msg, sup.message), sup.message);
-  assert.match(renderMessage("zh-CN", sup.msg, sup.message), /engine 会在下一次 tick 启动 supervisor/);
+  assert.match(renderMessage("zh-CN", sup.msg, sup.message), /引擎会在下一个周期启动监督者/);
   // The English error with no language, the zh-CN one when the board language is zh-CN.
   await assert.rejects(createApm(f.deps).closeWork("acme/widgets", 5, "  "), /^Error: Closing needs a reason\.$/);
   const zh = fakes({ language: () => "zh-CN" });
