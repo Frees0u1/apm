@@ -206,7 +206,7 @@ export const FOLLOW_UP_SCHEMA = {
     status: { enum: FOLLOW_UP_STATUSES },
     summary: { ...str(L.summary), pattern: "^[^\\r\\n]+$" },
     needsYou: list(shape(["ref", "reason", "action"], { ref: { anyOf: [REF, { type: "null" }] }, reason: str(L.reason), action: str(L.action) }), L.needsYou),
-    items: list(shape(["ref", "title", "stage", "blocker", "next"], { ref: REF, title: str(L.title), stage: str(L.stage), blocker: nullableStr(L.blocker), next: str(L.next) }), L.items),
+    items: list(shape(["ref", "title", "stage", "blocker", "next"], { ref: REF, title: str(L.title), stage: str(L.stage), blocker: nullableStr(L.blocker), next: nullableStr(L.next) }), L.items),
     metrics: list(shape(["label", "value"], { label: str(L.label), value: str(L.value) }), L.metrics),
     missing: list(shape(["what", "reason", "provider", "source"], { what: str(L.what), reason: str(L.reason), provider: str(L.provider), source: { enum: MISSING_SOURCES } }), L.missing),
     changes: list(str(L.change), L.changes),
@@ -351,7 +351,7 @@ function listProblems(x, name, max, each) {
 const V2_FIELDS = ["v", "run", "status", "summary", "needsYou", "items", "metrics", "changes", "action"];
 const V2_LISTS = {
   needsYou: [L.needsYou, { ref: [orNull(refOk), REF_MSG], reason: within("reason", L.reason), action: within("action", L.action) }],
-  items: [L.items, { ref: [refOk, REF_MSG], title: within("title", L.title), stage: within("stage", L.stage), blocker: orNullWithin("blocker", L.blocker), next: within("next", L.next) }],
+  items: [L.items, { ref: [refOk, REF_MSG], title: within("title", L.title), stage: within("stage", L.stage), blocker: orNullWithin("blocker", L.blocker), next: orNullWithin("next", L.next) }],
   metrics: [L.metrics, { label: within("label", L.label), value: within("value", L.value) }],
 };
 // Format v3 is v2 plus the `missing` list.

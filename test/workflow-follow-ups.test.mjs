@@ -171,6 +171,13 @@ test("format v3: `missing` items validate; v2 stays valid; limits, source and sh
   const { validateFollowUpReport } = await import("../workflow/lib/engine/follow-ups.mjs");
   const v2 = { v: 2, run: "r1", status: "on-track", summary: "s", needsYou: [], items: [], metrics: [], changes: [], action: null };
   const v3 = { ...v2, v: 3, missing: [] };
+  for (const report of [v2, v3]) {
+    const item = { ref: { kind: "pr", number: 1 }, title: "Fix", stage: "Merged", blocker: null };
+    for (const next of [null, "Check"]) {
+      assert.deepEqual(validateFollowUpReport({ ...report, items: [{ ...item, next }] }), []);
+    }
+    assert.ok(validateFollowUpReport({ ...report, items: [{ ...item, next: "" }] }).length);
+  }
   const m = { what: "gh pr list", reason: "network blocked", provider: "codex", source: "sandbox" };
   const n = (k) => "x".repeat(k);
   const accepted = [v2, v3, { ...v3, missing: [m, { ...m, source: "broker" }, { ...m, source: "other" }] }, { ...v3, missing: Array(10).fill({ what: n(100), reason: n(100), provider: n(32), source: "other" }) }];

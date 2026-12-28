@@ -3,6 +3,8 @@
 // Queued, and the actions through `apm-flow follow-up`. Pure and without network: the engine parts are fakes.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
+import { followUpReportSchema } from "../shared/follow-up-report.ts";
 import { createApm, type ApmDeps } from "../server/apm.ts";
 import { forYouOf } from "../server/for-you.ts";
 import { createAnswered } from "../client/answered.ts";
@@ -358,6 +360,16 @@ test("report parts: reference links point at the selected repository, labels exi
   assert.equal(isV2Report(legacy), false);
   assert.equal(isV2Report({ ...legacy, v: 1 }), false);
   assert.equal(isV2Report({ ...legacy, v: 2 }), true);
+});
+
+test("The report shows Next step only for text", () => {
+  const view = readFileSync(new URL("../client/FollowUps.tsx", import.meta.url), "utf8");
+  assert.match(view, /\{it.next \? <Text .*followUp.nextStep.*\{it.next\}<\/Text> : null\}/);
+  for (const v of [2, 3]) {
+    const item = { ref: { kind: "pr", number: 1 }, title: "Fix", stage: "Merged", blocker: null };
+    const items = [{ ...item, next: null }, { ...item, next: "Check" }];
+    assert.deepEqual(followUpReportSchema.parse({ ...rep("done", AT), v, items }).items, items);
+  }
 });
 
 // A compact For you event carries only the latest report of each follow-up; the report view reads the history on demand.

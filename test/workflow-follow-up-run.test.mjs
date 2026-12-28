@@ -303,6 +303,20 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   assert.match(first, /Last report: none/);
 });
 
+test("The follow-up brief uses the host clock and permits a null next step", (t) => {
+  const saved = process.env.TZ;
+  t.after(() => {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  });
+  process.env.TZ = "Asia/Shanghai";
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-28T06:05:00Z") });
+  const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", provider: "claude" }, "r1", config);
+  assert.match(prompt, /Asia\/Shanghai \(UTC\+08:00\). Local time: 28\/12\/2026, 14:05/);
+  assert.match(prompt, /every day and time in the report. Include the end time for each partial day/);
+  assert.match(prompt, /null when the item has no next step\). Never use filler text/);
+});
+
 test("launcher: build gives a follow-up job the record, a default-branch checkout and the strict output schema", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fu-l-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -314,6 +328,7 @@ test("launcher: build gives a follow-up job the record, a default-branch checkou
   assert.deepEqual(seen, [{ branch: "main" }]);
   assert.equal(built.cwd, "/tmp/co");
   assert.match(built.prompt, /Question: Q\?/);
+  assert.deepEqual(built.outputSchema.properties.items.items.properties.next.anyOf.map((s) => s.type), ["string", "null"]);
   assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action"]);
   assert.deepEqual(built.outputSchema.properties.run.enum, ["r9"]);
   assert.deepEqual(built.outputSchema.properties.v.enum, [3]);
