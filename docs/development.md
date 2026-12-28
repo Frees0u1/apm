@@ -148,6 +148,12 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Verdict | 验证结论 | The result of the verifier |
    | Revise, request changes | 请求修改 | The action. The state after it is 待修改 |
    | Backing off | 等待重试 | A run that waits before a retry |
+   | Hold, held | 挂起 | A held item. Do not use 搁置 |
+   | Provider | 提供方 | Also 监督者提供方 and 实现者提供方 |
+   | Implementer | 实现者 | In the shared kit text (cards, waiting, server). Decision cards keep `implementer` in English |
+   | Supervisor | 监督者 | Also in notices and server messages. The notice names the button as the board shows it (“创建新监督者”) |
+   | Engine, tick | 引擎, 周期 | One engine cycle. Keep `engine.hostLoad` and `apm-flow` commands as written |
+   | Run | 运行 | A worker run. Keep the placeholder `{run}` |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
    | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes |
@@ -174,7 +180,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    The key `agents.lane.blocked` shows the state label `Blocked` exactly.
 
-   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The held state still reads 已搁置 in `inFlight.stage.held`, `needsYou.item.held` and `kit.forYou.reason.held*`, so one screen uses one term. The decision keys `kit.decision.*` already use 挂起. The Needs you and the other kit batches move the remaining 已搁置 to 挂起 together.
+   The `review.*`, `inFlight.*` and `merged.*` keys of `client/i18n/zh-CN/for-you.ts` follow these terms. No key of that batch is a new label reference, so `labelNames` does not change. The `kit.decision.*` and `kit.forYou.reason.held*` keys now read 挂起. The held state still reads 已搁置 in `inFlight.stage.held` and `needsYou.item.held`, so the For you view shows both terms until the Needs you batch moves these two keys to 挂起.
 
    The `kit.decision.*` keys follow these terms. Option labels use two to four characters. A label keeps more only when it holds a placeholder, such as `解除阻塞并移至 {state}`, or when a shorter form loses who acts or reads as another action, such as `我来更新分支` and `关闭（未计划）`. The decision cards keep the role words (verifier, reviewer, implementer, worker, planner) in English in every key, so `补跑 reviewer` and `重跑 {role}` match. The decision keys that name a label (Blocked, Triage, Ready, PendingReview, Manual) are all in `labelNames`.
 4. **Preserve technical text.** Keep commands and CLI flags such as `apm-flow engine quiesce --wait`.
@@ -210,6 +216,10 @@ Reviewed batches:
   The view name Needs you is 需要你 in the title, the filter label and the sidebar. Keep `worker` in English, as the shared kit text does.
   Write 权限 broker for the permission broker. A test in `test/i18n-zh-CN.test.ts` checks these terms.
   The test also fails when any zh-CN value uses the old name 待你处理 for the view. That includes the three `review.act.*` failure messages and `supervisor.outbox.needs`.
+- **Shared actions and notices.** The `kit.cards.*`, `kit.waiting.*`, `kit.forYou.reason.*`, `kit.notify.*`, `kit.server.*` and `kit.sample.*` keys follow these terms. A test in `test/i18n-zh-CN.test.ts` fails when a value of these groups uses 搁置, 您, 检出副本, or an English `engine`, `tick`, `implementer`, `run`, `supervisor` or `provider`.
+  - `kit.sample.*` has no board use. Only tests read it, and it does not change. `kit.cards.engineError` passes the CLI text through.
+  - `kit.forYou.reason.blocked` and `kit.notify.issue.blocked.title` describe the state in words (已阻塞), as `tasks.blocked.title` does, because a repository can rename the state label. No value of this batch names a workflow label, so `labelNames` does not change. `kit.cards.action.ready` already has its entry.
+  - The held state reads 挂起 in all kit keys. `needsYou.item.held` and `inFlight.stage.held` still read 已搁置 until the Needs you batch changes them.
 - **Common controls and board settings.** The `common.*`, `i18n.*`, `about.*`, `settings.board.*`, `settings.web.*`, `settings.notifications.*`, `settings.about.*`, `settings.language.*` and `settings.legacyImport.*` keys. No key in this batch names a workflow label. The label names that the About view shows (`settings.about.unblockTo`, `settings.about.landIn`) are runtime values, and the view shows them as GitHub does.
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.

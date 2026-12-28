@@ -106,6 +106,25 @@ test("zh-CN For you card terms match the rest of the board", () => {
   }
 });
 
+test("zh-CN cards, waiting, For you, notice and server text keep one term per meaning", () => {
+  const groups = /^kit\.(cards|waiting|forYou\.reason|notify|server)\./;
+  for (const [key, text] of Object.entries(sharedZh.messages)) {
+    if (!groups.test(key)) continue;
+    const forms = typeof text === "string" ? [text] : Object.values(text);
+    for (const raw of forms) {
+      // A placeholder, a config key and a command stay as written.
+      const form = raw.replace(/\{[^}]*\}|engine\.hostLoad|apm-flow(?: [a-z-]+)+/g, "");
+      assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
+      assert.doesNotMatch(form, /您|检出副本|Supervisor|supervisor|\bengine\b|\btick\b|\bimplementer\b|\brun\b|provider/i, `${key}: use 你, 检出目录, 监督者, 引擎, 周期, 实现者, 运行 and 提供方`);
+    }
+  }
+  // The notice names the button as the zh-CN board shows it.
+  assert.match(String(sharedZh.messages["kit.notify.supervisor.reauth-needed.message"]), new RegExp(`“${zhMessages["engine.banner.createSupervisor"]}”`));
+  // Blocked names the state in words: the state label of a repository can have another name, so no labelNames entry applies.
+  assert.equal(sharedZh.messages["kit.forYou.reason.blocked"], zhMessages["tasks.blocked.title"]);
+  assert.equal(sharedZh.messages["kit.notify.issue.blocked.title"], zhMessages["tasks.blocked.title"]);
+});
+
 test("zh-CN decision cards use one term for hold, agent and provider", () => {
   for (const [key, message] of Object.entries(sharedZh.messages)) {
     if (!key.startsWith("kit.decision.")) continue;
