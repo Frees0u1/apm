@@ -348,7 +348,9 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord, provider: "claude" }, "r1", config);
   for (const part of ["Did it merge?", "issue or PR #12", "check CI", "status on-track; Waiting for CI.; action: Re-run CI", "```apm-follow-up", '"run": "r1"', "Read only", "$schema"]) assert.ok(prompt.includes(part), part);
   assert.ok(!prompt.includes("apm-report"), "no apm-report envelope");
-  for (const part of ["format v3", "one line (no line break)", "at most 100 characters", "at most 5 things", "at most 12 issues or PRs", "at most 5 figures", "A report over a limit is refused", "v is 3"]) assert.ok(prompt.includes(part), part);
+  for (const part of ["format v4", "one line (no line break)", "at most 100 characters", "at most 5 things", "at most 12 issues or PRs", "at most 5 figures", "A report over a limit is refused", "v is 4", "and details (null when the question needs no long answer)"]) assert.ok(prompt.includes(part), part);
+  // The `details` rule: when to write it, what a check names, the \n escape, and null otherwise.
+  for (const part of ["`details` is Markdown of 1 to 20000 characters, or null", "a full list, a change log or a check of an effect", "name each data source or command and its result", "as \\n in the JSON string", "Otherwise give null"]) assert.ok(prompt.includes(part), part);
   // AC-6: the `missing` list, the sandbox case and the run's provider.
   for (const part of ["`missing` lists at most 10 things you could not read", "also a refusal by the sandbox of your provider", "`source`: `sandbox`", "give \"claude\""]) assert.ok(prompt.includes(part), part);
   const v2Last = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord: { ...followUpRecord, reports: [{ at: "2026-12-26T10:00:00.000Z", status: "needs-attention", summary: "Two wait.", needsYou: [{ ref: null, reason: "Approve #5", action: "approve" }], action: null }] }, provider: "claude" }, "r3", config);
@@ -384,9 +386,11 @@ test("launcher: build gives a follow-up job the record, a default-branch checkou
   assert.equal(built.cwd, "/tmp/co");
   assert.match(built.prompt, /Question: Q\?/);
   assert.deepEqual(built.outputSchema.properties.items.items.properties.next.anyOf.map((s) => s.type), ["string", "null"]);
-  assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action"]);
+  assert.deepEqual(built.outputSchema.required, ["v", "run", "status", "summary", "needsYou", "items", "metrics", "missing", "changes", "action", "details"]);
   assert.deepEqual(built.outputSchema.properties.run.enum, ["r9"]);
-  assert.deepEqual(built.outputSchema.properties.v.enum, [3]);
+  assert.deepEqual(built.outputSchema.properties.v.enum, [4]);
+  assert.deepEqual(built.outputSchema.properties.details.anyOf.map((s) => s.type), ["string", "null"]);
+  assert.equal(built.outputSchema.properties.details.anyOf[0].maxLength, 20000);
   assert.deepEqual(built.outputSchema.properties.missing.items.properties.source.enum, ["sandbox", "broker", "other"]);
   assert.equal(built.outputSchema.properties.missing.maxItems, 10);
   assert.equal(built.outputSchema.additionalProperties, false);
