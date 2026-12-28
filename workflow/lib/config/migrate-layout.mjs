@@ -191,6 +191,20 @@ function answerConflict(ctx, m, key, groups, conflict) {
   } else ctx.conflicts.push(conflict);
 }
 
+// identity and appSlug: the App belongs to one repository. A value goes to that repository, never to the top level, where
+// every repository (also a scratch folder) would read it. It is never a conflict. A top-level value that settings.yml
+// already holds stays as it is; the doctor check config.identityScope warns about it. A repository whose value (the kit
+// default when it sets none) differs from the value that stays gets its own entry.
+function routePerRepo(ctx, all, key, settle) {
+  const top = all.find((p) => !p.repo && p.leaves.has(key));
+  const staying = top ? top.leaves.get(key) : ctx.kitLeaves.get(key);
+  for (const p of all.filter((x) => x.repo)) {
+    const value = p.leaves.has(key) ? p.leaves.get(key) : ctx.kitLeaves.get(key);
+    if (value !== undefined && !same(value, staying)) ctx.perRepoEntries.set(p.repo, (ctx.perRepoEntries.get(p.repo) ?? new Map()).set(key, value));
+  }
+  if (!top) settle(key, ctx.kitLeaves.get(key));
+}
+
 // Steps 3 and 4: the settings parts of the active profiles and of settings.yml, merged key by key.
 function mergeSettings(ctx) {
   const pick = ctx.answers.pick ?? {};
@@ -206,14 +220,9 @@ function mergeSettings(ctx) {
   const settle = (key, value) => ctx.decided.set(key, { set: value !== undefined && (!same(value, ctx.kitLeaves.get(key)) || explicit(key)), value });
   const m = { all, affected, settle };
   const conflictKeys = new Set();
-  const topHas = (key) => all.some((p) => !p.repo && p.leaves.has(key));
   for (const key of [...new Set(all.flatMap((p) => [...p.leaves.keys()]))].sort()) {
     if (PER_REPO_ALWAYS.includes(key)) {
-      // The App belongs to one repository: a value that differs from the kit default goes to that repository, never
-      // to the top level, where every repository (also a scratch folder) would read it. It is never a conflict.
-      for (const p of parts) if (p.leaves.has(key) && !same(p.leaves.get(key), ctx.kitLeaves.get(key))) ctx.perRepoEntries.set(p.repo, (ctx.perRepoEntries.get(p.repo) ?? new Map()).set(key, p.leaves.get(key)));
-      // A top-level value that settings.yml already holds stays as it is; the doctor check config.identityScope warns about it.
-      if (!topHas(key)) settle(key, ctx.kitLeaves.get(key));
+      routePerRepo(ctx, all, key, settle);
       continue;
     }
     const groups = groupValues(all, key, ctx.kitLeaves.get(key));
@@ -224,7 +233,7 @@ function mergeSettings(ctx) {
     }
   }
   for (const key of Object.keys(pick)) {
-    if (PER_REPO_ALWAYS.includes(key)) ctx.errors.push(`--pick ${key}: refused. ${key} is per repository since #2393: each repository that sets it gets it in repos.<owner/repo>.`);
+    if (PER_REPO_ALWAYS.includes(key)) ctx.errors.push(`--pick ${key}: refused. ${key} is per repository since #2393: each repository that sets it gets it in repos.<owner/repo>. Remove --pick identity (or --pick appSlug) from the command and run again.`);
     else if (!conflictKeys.has(key)) ctx.errors.push(`--pick ${key}: no conflict for this key`);
   }
   // --per-repo identity and --per-repo appSlug stay accepted: they ask for what the plan does anyway.

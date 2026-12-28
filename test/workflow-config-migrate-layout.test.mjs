@@ -121,11 +121,29 @@ test("AC-1 and AC-2 (#2393): identity and appSlug of one repository go to repos.
   assert.equal(explicit.settings.target.repos["acme/f"].identity, "app");
 });
 
+test("review (#2393): a top-level identity: app that settings.yml holds stays, and a legacy repository without the App keeps human", () => {
+  const w = world();
+  w.settings("identity: app\n");
+  const y = w.legacy("acme/y", { profiles: { p: "" } });
+  const plan = w.plan(y);
+  assert.deepEqual(plan.errors, []);
+  assert.equal(plan.settings.target.identity, "app", "the existing top-level value stays");
+  assert.deepEqual(plan.settings.target.repos, { "acme/y": { identity: "human" } });
+});
+
+test("review (#2393): --pick of an unknown source for a key that still conflicts says no such source", () => {
+  const w = world();
+  const x = w.legacy("acme/x", { profiles: { p: "engine:\n  intervalSeconds: 45\n" } });
+  w.legacy("acme/y", { profiles: { p: "" } });
+  assert.match(w.plan(x, { answers: { pick: { "engine.intervalSeconds": "acme/q:p" } } }).errors.join("\n"), /--pick engine\.intervalSeconds=acme\/q:p: no such source/);
+});
+
 test("AC-4 (#2393): --pick identity and --pick appSlug are refused, --per-repo stays accepted", () => {
   const w = world();
   const x = w.legacy("acme/x", { profiles: { p: "identity: app\nappSlug: x-bot\n" } });
   assert.match(w.plan(x, { answers: { pick: { identity: "kit" } } }).errors.join("\n"), /--pick identity: refused\. identity is per repository since #2393/);
   assert.match(w.plan(x, { answers: { pick: { appSlug: "acme/x:p" } } }).errors.join("\n"), /--pick appSlug: refused/);
+  assert.match(w.plan(x, { answers: { pick: { identity: "kit" } } }).errors.join("\n"), /Remove --pick identity \(or --pick appSlug\) from the command and run again\./);
   const ok = w.plan(x, { answers: { perRepo: ["identity", "appSlug"] } });
   assert.deepEqual(ok.errors, []);
   assert.deepEqual(ok.settings.target.repos, { "acme/x": { identity: "app", appSlug: "x-bot" } });
