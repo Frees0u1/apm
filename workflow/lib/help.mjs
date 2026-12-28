@@ -245,6 +245,9 @@ Work
   supervisor answer <run> <request> allow|deny|ask --reason <text>
                                             autopilot only: answer one waiting worker permission request once; ask
                                             leaves it pending and shows the reason on the board
+  supervisor grant <run> --pattern <command> --reason <text>
+                                            propose to the maintainer that one active run may run one command without
+                                            asking again; a card for the maintainer opens, and only their answer binds
   supervisor start [--force]                one command to start a supervisor session: claim (only supervisor-session.json changes;
                                             refused while another supervisor is online unless --force; the same Paseo
                                             session resumes its claim), then print the
@@ -257,8 +260,11 @@ Work
   supervisor say --now <text> --stuck <text> --needs <text>
                                             the supervisor's status for the maintainer, in plain words: what runs, what
                                             is stuck and why, what the maintainer needs to do (the board's APM panel)
-  supervisor ack <id...> [--reason <text>]  record that a briefed event is handled; the engine never briefs an acked
-                                            event again (an unknown or acked id is no error)
+  supervisor ack <id...> [--reason <text>] [--skip-approval <reason>]
+                                            record that a briefed event is handled; the engine never briefs an acked
+                                            event again (an unknown or acked id is no error). A verified review whose
+                                            brief says approvedOnHead false is refused (nothing acked) unless
+                                            --skip-approval gives a reason; run supervisor approve for it first
   supervisor defect <issue> --title <text>  record a process-defect issue the supervisor filed (the summary counts an issue once)
   supervisor summary [--json] [--since <iso>]
                                             the supervisor's work since then (default 1d): swaps, permissions, code, defects

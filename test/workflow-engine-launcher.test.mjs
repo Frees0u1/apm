@@ -269,8 +269,9 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // Literals taken from main before the switch existed (the experiment's freeze rule). They moved once when the report
   // schema in the prompt gained option pros/cons and recommendWhy, once more when a verifier's needs-user began to require
   // head, once more when the preflight gained the ponytail-review and remerge-diff lines, and once more when the prompt gained the
-  // output-language rule; the switch itself still changes nothing.
-  const PINNED = { template: "72413ceb5be0bd90", layout: "72413ceb5be0bd90", preflightTemplate: "cfef3becdb9d52d3", preflight: "0b56ff8213fe0fbf" };
+  // output-language rule, and once more when the report schema in the prompt gained the option `allows`; the switch itself
+  // still changes nothing.
+  const PINNED = { template: "013bd0b525a71316", layout: "013bd0b525a71316", preflightTemplate: "427759f5ccc17bb5", preflight: "0b56ff8213fe0fbf" };
   const cfg = { ...config, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,

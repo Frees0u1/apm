@@ -78,6 +78,8 @@ export function normalizePr(n) {
       ...reviews.map((r) => ({ ...item(r, r.submittedAt), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit?.oid ?? null, ...(r.databaseId != null ? { reviewId: String(r.databaseId) } : r.id != null ? { reviewId: String(r.id) } : {}) })),
       ...inline,
     ].sort(byAt),
+    // Whether `reviewItems` holds every review (a long comment thread does not make it incomplete).
+    reviewsComplete: (n.reviews?.totalCount ?? 0) <= (n.reviews?.nodes?.length ?? 0),
     headAt: headCommit?.committedDate ?? null,
     statusCheckRollup: headCommit?.statusCheckRollup?.contexts?.nodes || [],
     checkState: headCommit?.statusCheckRollup?.state ?? null,

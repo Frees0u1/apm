@@ -23,6 +23,15 @@ export function decisionTitleText(
   return render(d.titleMsg, d.title ?? "") || null;
 }
 
+// The command an option lets a run repeat, and for which run (workflow/spec/permissions.md, "Decision grants"): the full
+// pattern, never cut, so the maintainer reads exactly what the answer allows. A worker's option applies to the run that the
+// answer starts (`resume`); a supervisor's proposal names its run. Null for an option with no `allows`.
+export function allowsText(allows: { pattern: string; run: string } | null | undefined, t: Translate): string | null {
+  if (!allows) return null;
+  const scope = allows.run === "resume" ? t("needsYou.decision.allowsResume") : t("needsYou.decision.allowsRun", { run: allows.run });
+  return t("needsYou.decision.allows", { pattern: allows.pattern, scope });
+}
+
 // Who recommends: the overseer or supervisor is "Supervisor"; any other role is named; nobody named gives "Recommended".
 export function recAttribution(by: string | null, t: Translate): string {
   if (!by) return t("review.rec.recommended");

@@ -7,13 +7,14 @@ import * as supervisorMode from "./supervisor-mode.mjs";
 import { allowWorkerGated, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
 import { ackSupervisorEvents } from "./engine/supervisor.mjs";
+import { proposeGrant } from "./engine/decision-grants.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { parseSince, supervisorDay, SUPERVISOR_LOOKBACK_MS } from "./stats.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { withBackend } from "./engine/backends/factory.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
-const USAGE = "supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | defect <issue> --title <t> | summary [--json] [--since <iso>] | dead-letters [--json] | watch [--json]";
+const USAGE = "supervisor start [--force] | mode [idle|copilot|autopilot] [--authorize] | approve <pr> --head <sha> [--reason <t>] | allow --role <worker> [--for <dur>] [--reason <t>] | answer <run> <request> allow|deny|ask --reason <t> | grant <run> --pattern <command> --reason <t> | checkpoint | claim [--id <yours>] [--force] | release <id> | status | ack <id...> [--reason <t>] | say --now <t> --stuck <t> --needs <t> | defect <issue> --title <t> | summary [--json] [--since <iso>] | dead-letters [--json] | watch [--json]";
 
 function readConfigSafe(ctx) {
   try {
@@ -110,6 +111,21 @@ async function answer({ dir, root, rest, paseoAgentId, option, fail, ctx, config
   }
 }
 
+// `grant <run> --pattern <command> --reason <t>`: a proposal to the maintainer to let one active run run one command
+// without asking again. It opens a maintainer-only card; the supervisor's own answer never binds it. Idle: refused.
+function grant({ dir, rest, paseoAgentId, option, fail, print }) {
+  const run = rest.find((a, i) => !a.startsWith("--") && !["--pattern", "--reason"].includes(rest[i - 1]));
+  if (!run) return fail("supervisor grant <run> --pattern <command> --reason <text>");
+  if (supervisorMode.supervisorModeOf(null, dir) === "idle") return fail("the supervisor is idle: it proposes nothing");
+  try {
+    const by = paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || null);
+    const { decision, created } = proposeGrant(stateOf(dir), { run, pattern: option("--pattern", ""), reason: option("--reason", ""), by });
+    return print(`${created ? "proposed" : "already proposed"} decision ${decision.id} for run ${run}; only the maintainer can answer it`);
+  } catch (e) {
+    return fail(e.message);
+  }
+}
+
 function start(c) {
   const { root, dir, paseoAgentId, flag, ctx, configStore, runPreflight, defaultProbe, print } = c;
   const { config, gh } = ctx();
@@ -194,11 +210,19 @@ function summary({ dir, flag, option, fail, print }) {
 
 // `ack <id...> [--reason <t>]`: an event that was handled is never briefed again. Always exits 0: an id that is acked
 // already, or that the ledger does not know, is no error.
+// An id that is a verified review with no maintainer approval on its head is refused (exit 1, nothing acked) unless
+// `--skip-approval <reason>` is given.
 function ack({ dir, rest, paseoAgentId, option, fail, print }) {
-  const ids = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
-  if (!ids.length) return fail("supervisor ack <id...> [--reason <t>]");
+  const ids = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason" && rest[i - 1] !== "--skip-approval");
+  if (!ids.length) return fail("supervisor ack <id...> [--reason <t>] [--skip-approval <reason>]");
   const by = paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || "maintainer");
-  const res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", "") });
+  let res;
+  try {
+    res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", ""), skipApproval: option("--skip-approval", ""), enforceApproval: true });
+  } catch (e) {
+    if (e?.code === "SKIP_APPROVAL_REQUIRED") return fail(e.message);
+    throw e;
+  }
   // An id with no live entry may be mistyped: it is kept 10 minutes in case its event comes, and named apart.
   return print(`acked: ${res.acked.join(" ") || "none"}; already acked: ${res.already.join(" ") || "none"}${res.unknown.length ? `; no such event now (kept 10 min): ${res.unknown.join(" ")}` : ""}`);
 }
@@ -228,6 +252,7 @@ const SUB_COMMANDS = {
   approve,
   allow,
   answer,
+  grant,
   start,
   checkpoint: checkpointSub,
   claim,

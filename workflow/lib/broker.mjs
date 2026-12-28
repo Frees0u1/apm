@@ -20,7 +20,7 @@ import { SPAWN_AGENT, SPAWN_AGENT_TEXT, apmFlowCommand, classify, classifyPart, 
 import { cdTarget, expands, inMemoryDir, inRecordedWorktree, inTree, knownOutside, ownProjectDir, readTarget, readable } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
 import { isActive } from "./config/permission-entries.mjs";
-import { covers, isNativeQuestion, normalize, reportQuestion } from "./broker-request.mjs";
+import { covers, isNativeQuestion, isPlain, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
 import { cleanHost, hostIn } from "./fetch-host.mjs";
 import { allows } from "./manifest.mjs";
@@ -33,7 +33,7 @@ import { needsRule } from "./needs-rule.mjs";
 import { DENY_HINTS, KIT_RULES, UNREADABLE_COMMAND, firstRule, invariant, optionCommands, plainTiming, runs, scanText, throughXargs, withoutWrappers, wrapsCodeString } from "./rules.mjs";
 
 export { expandLoop };
-export { MAX_GRANT_PATTERN, covers, isNativeQuestion, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
+export { MAX_GRANT_PATTERN, covers, isNativeQuestion, literalCommand, normalize, patternFor, reportQuestion, tooSpecific } from "./broker-request.mjs";
 export { apmFlowCommand, classify };
 export { ownProjectDir, pathWords, readableEntry, readableMatch } from "./broker-paths.mjs";
 
@@ -458,7 +458,23 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
   const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && coversEntry(g, run, req, units)));
-  return viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+  const res = viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+  return viaDecisionGrant(res, { run, req, units, ctx }, out) ?? res;
+}
+
+// Tier 1b, after every deny: a decision grant (a maintainer's answer that allows one command for this run, engine/decision-grants.mjs)
+// settles a wait, never a deny. Tier 0, a deny entry or rule, the kit's and the manifest's denies, and every held wait
+// except two stay as they are: the user's own `ask`, and `escapes-worktree` (a plain command that names a path outside
+// the worktree). The maintainer's answer names that command and is newer than the wait. It covers
+// one plain command only: a line that joins commands, redirects or hides one (`$(...)`, a backtick), an edit, a read,
+// a fetch or another tool matches nothing. The pattern is matched against the request as the agent sent it.
+function viaDecisionGrant(res, { run, req, units, ctx }, out) {
+  const grants = ctx.decisionGrants ?? [];
+  // `deniedBy`: the wait stands in for a kit deny (the `loopback-curl no-q` hint under a user `ask`); a deny is never settled.
+  if (res.decision !== "pending" || res.deniedBy || !grants.length || (res.held && res.held !== "user-ask" && res.held !== "escapes-worktree")) return null;
+  if (req.kind !== "command" || !isPlain(req.command) || units.length !== 1 || units[0].kind !== "command") return null;
+  const g = grants.find((x) => typeof x.until === "number" && now(ctx) < x.until && covers({ pattern: x.pattern, role: "*" }, run, req));
+  return g ? out("approve", `decision:${g.decision}`, { tier: 1, cap: res.cap ?? null }) : null;
 }
 
 export function coversEntry(entry, run, req, units) {
@@ -481,7 +497,7 @@ function viaLocalLayer(hit, env, out) {
   const res = settle(env, out);
   // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins,
   // except the `loopback-curl no-q` hint: its corrected command would wait on the same ask, so the ask stays.
-  if (hit && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
+  if (hit && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.decision === "deny" ? { deniedBy: res.rule } : {}), ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
   return res;
 }
 

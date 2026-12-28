@@ -443,6 +443,70 @@ test("supervisor: a busy supervisor lock defers creating the supervisor instead 
   assert.equal(supervisors(mem).length, 1);
 });
 
+test("a busy supervisor receives the held answer when idle", async (t) => {
+  const { dir, engine, mem } = setup(t);
+  setMode(dir, "autopilot", { authorize: true, now: T0 });
+  const { agentId } = await briefSupervisor(engine);
+  const agent = mem.agents.get(agentId);
+  agent.status = "running";
+  agent.requests.push({ id: "tool", name: "mcp__example__send", input: {} });
+  await briefSupervisor(engine);
+  const claim = claimSession(dir, { now: T0, force: true, paseoAgentId: agentId });
+  assert.ok(readSession(dir).asyncCards.tool);
+  await answerSupervisorPermission(engine, "tool", "deny", { by: "alice" });
+  releaseSession(dir, claim.lock.id, T0);
+  assert.ok(readSession(dir).asyncCards.tool);
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).briefQueue.length, 1);
+  idle(mem, agentId);
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).briefQueue.length, 0);
+  assert.ok(mem.sent.some((s) => s.text?.includes("The maintainer denied")));
+});
+
+test("quota preserves permission briefs and replacement removes the old agent's brief", async (t) => {
+  const { dir, engine, mem } = setup(t);
+  setMode(dir, "autopilot", { authorize: true, now: T0 });
+  const { agentId } = await briefSupervisor(engine);
+  idle(mem, agentId);
+  const agent = mem.agents.get(agentId);
+  agent.requests.push({ id: "tool", name: "mcp__example__send", input: {} });
+  await briefSupervisor(engine);
+  await answerSupervisorPermission(engine, "tool", "deny", {});
+  mem.send = () => { throw new Error("quota exceeded"); };
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).briefQueue.length, 1);
+  editSession(dir, (cur) => ({ ...cur, quota: null }), T0);
+  setMode(dir, "autopilot", { now: T0 });
+  await briefSupervisor(engine);
+  assert.equal(readSession(dir).briefQueue.length, 0);
+});
+
+test("bound supervisor holds a read substitution before sending the deny and retries the same card", async (t) => {
+  const { dir, engine } = setup(t);
+  setMode(dir, "autopilot", { authorize: true, now: T0 });
+  bindAuthorizedAgent(dir, "sup", { now: T0 });
+  const q = { id: "q1", name: "Bash", input: { command: 'gh api "repos/o/r/pulls/$(gh pr view 2275 --json number -q .number)"' }, actions: [{ id: "reject", behavior: "deny" }] };
+  const found = { handle: { agentId: "sup" }, view: { labels: { "apm.role": "supervisor" }, requests: [q] } };
+  const backend = { async respondToPermission(_handle, id, response) {
+    assert.ok(readSession(dir).asyncCards[id]);
+    assert.equal(response.selectedActionId, "reject");
+    assert.match(response.message, /q1.*later.*Continue.*Assign/);
+    throw new Error("offline");
+  } };
+  assert.equal(await brokerSupervisor(engine, found, backend), 1);
+  const sent = [];
+  backend.respondToPermission = async (_handle, _id, response) => sent.push(response);
+  assert.equal(await brokerSupervisor(engine, found, backend), 0);
+  assert.equal(sent[0].behavior, "deny");
+  found.view.requests = [];
+  await brokerSupervisor(engine, found, backend);
+  assert.deepEqual(Object.keys(readSession(dir).asyncCards), ["q1"]);
+  assert.equal(pendingSignals(dir).filter((s) => s.kind === "permission").length, 1);
+  const event = engine.state.events.read({ kind: "permission" })[0];
+  assert.ok(event.held && event.async);
+});
+
 test("supervisor: an unattended-allow entry for the role settles its pending requests, within the usual limits (#575)", async (t) => {
   const { dir, engine, store } = setup(t);
   claimSession(dir, { now: T0, paseoAgentId: "ag1" });
