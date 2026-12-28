@@ -10,7 +10,7 @@ import { applyRenamedKeys, GRANT, misplacedKeys, nodeAt, notAKey, PERMISSION_ENT
 import { activeEntries, normalizeEntries, selectEntry, validateEntry } from "./permission-entries.mjs";
 import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, machineProfilesDir, repoConfigDir, stateDirOf } from "./paths.mjs";
 // A cycle with settings.mjs (it uses parseYamlFile), used only at call time.
-import { editSettings as editSettingsFile, parseSettings, selectProfile } from "./settings.mjs";
+import { editSettings as editSettingsFile, parseSettings, selectProfile, withSettingsLock } from "./settings.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
 import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -317,7 +317,7 @@ export class ConfigStore {
 
   writeMachineProfile(name, text, { by, replace = false, event } = {}) {
     const file = this.machineProfileFile(name);
-    return withLock(machineProfilesDir(this.env), () => {
+    return this.#underProfileLocks(() => {
       if (!replace && fs.existsSync(file)) throw new Error(`profile ${name} exists; not replaced`);
       const raw = YAML.parse(text) ?? {};
       this.checkMachineProfile(name, raw);
@@ -325,6 +325,12 @@ export class ConfigStore {
       this.event(event, { profile: name, by });
       return file;
     });
+  }
+
+  // The settings lock, then the profiles-directory lock (always this order): profile use reads the profile file and
+  // the selections under the settings lock alone, so a profile write must hold it too.
+  #underProfileLocks(fn) {
+    return withSettingsLock(this.env, () => withLock(machineProfilesDir(this.env), fn));
   }
 
   checkMachineProfile(name, raw, old) {
@@ -348,7 +354,7 @@ export class ConfigStore {
     const file = this.machineProfileFile(name);
     if (!fs.existsSync(file)) throw new Error(`profile "${name}" has no file in ${machineProfilesDir(this.env)}: create ${name}.yml there`);
     const label = `profile ${name}`;
-    return withLock(machineProfilesDir(this.env), () => {
+    return this.#underProfileLocks(() => {
       const doc = YAML.parseDocument(fs.readFileSync(file, "utf8"));
       if (doc.errors.length) throw new Error(`not written: ${label}: not valid YAML: ${firstLine(doc.errors[0])}`);
       const old = doc.toJS() ?? {};

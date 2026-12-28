@@ -276,3 +276,37 @@ test("machine profiles select and drain each registered repository independently
   assert.match(ok(profile(root, "show")), /claude-only.yml/);
   assert.match(ok(profile(root, "diff", ["top3", "repo:top3"])), /quota/);
 });
+
+test("profile use from a checkout with its own selection says so, and another repository's commands name its checkout", async () => {
+  const { writeRegistry } = await import("../workflow/lib/repos.mjs");
+  const root = repo("here");
+  const other = repo("there");
+  const stores = [root, other].map(storeFor);
+  writeRegistry({ repos: [{ slug: stores[1].slug, path: stores[1].root }] });
+  ok(profile(root, "new", ["note-claude"], { from: "repo:claude-only" }));
+  ok(profile(root, "new", ["note-codebuddy"], { from: "repo:codebuddy-only" }));
+  ok(cli(root, "profile", "use", "note-claude"));
+  ok(cli(root, "profile", "use", "note-codebuddy", "--repo", "acme/here"));
+  stateOf(stores[1].stateDir).bindings.update(7, () => ({ v: 1, issue: 7, provider: "claude" }));
+  const out = ok(cli(root, "profile", "use", "note-codebuddy"));
+  assert.match(out, /acme\/here keeps its own selection note-codebuddy and does not change; to switch it: apm-flow profile use note-codebuddy --repo acme\/here/);
+  assert.match(out, /acme\/there: claude: #7 stay pinned to it \(in the checkout of acme\/there: apm-flow engine handoff --from claude moves them/);
+  const own = ok(cli(root, "profile", "use", "note-claude", "--repo", "acme/here"));
+  assert.doesNotMatch(own, /keeps its own selection/);
+});
+
+test("a machine profile write holds the settings lock, so profile use never checks a profile that is about to change", () => {
+  const root = repo("lock-order");
+  ok(profile(root, "new", ["shared"], { from: "repo:claude-only" }));
+  const lock = path.join(HOMES.APM_CONFIG_HOME, "settings.yml.lock");
+  const store = storeFor(root);
+  const seen = [];
+  const check = store.checkMachineProfile.bind(store);
+  store.checkMachineProfile = (...args) => {
+    seen.push(fs.existsSync(lock));
+    return check(...args);
+  };
+  store.editMachineProfile("shared", { "dispatch.capacity.implementer": 2 }, { by: BY });
+  store.writeMachineProfile("shared", fs.readFileSync(store.machineProfileFile("shared"), "utf8"), { by: BY, replace: true, event: "profile.save" });
+  assert.deepEqual(seen, [true, true]);
+});

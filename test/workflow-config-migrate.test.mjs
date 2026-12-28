@@ -69,6 +69,8 @@ test("migrate: apply writes a backup, the profile, activates it and records runt
   const { root, state, store } = setup();
   const done = applyMigration(store, planMigration(store, { stateDir: state }), { by: "alice", stateDir: state });
   assert.ok(fs.existsSync(done.backup));
+  // The imported profile holds report.language, a settings-home key: it is checked as a local profile, so the import still activates it.
+  assert.match(fs.readFileSync(store.profileFile("default"), "utf8"), /language: zh-CN/);
   assert.equal(store.active(), "default");
   assert.equal(store.runtime().length, 3);
   const r = resolveConfig(store);

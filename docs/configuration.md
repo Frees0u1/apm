@@ -15,7 +15,7 @@ Both layouts give W7 for each key of `.github/apm.example.yml` whose home is ano
 
 The read-only commands explain both layouts. `apm-flow config explain <key>` names the home file of the key, the layer that sets it and any runtime override. `apm-flow config --sources` names each layer and the key that selects the profile. `apm-flow config check` checks `settings.yml` and each machine profile by home. `apm-flow doctor` names the files that it read. It gives the warning `config.layout` that lists each old location in use (W1 to W4 and W6) and names `apm-flow migrate`.
 
-In the new layout, `profile use` sets the default in `settings.yml`. Use `--repo` to select a profile for one registered repository. Use `--clear` with `--repo` to remove that choice. Without a default, that repository has no run policy.
+In the new layout, `profile use` sets the default in `settings.yml`. Use `--repo` to select a profile for one registered repository. Use `--clear` with `--repo` to remove that choice. Without a default, that repository has no run policy. Without `--repo`, the command changes only the default. A repository with its own selection does not change, and the output names `--repo` for it. For a repository other than the current checkout, the follow-up lines name its checkout, because `profile drain` and `engine handoff` act on the current checkout.
 
 Each edit to a machine profile affects all its users. Check `profile ls` for the default and the repositories that use each profile. A template copy keeps only profile keys. Use `profile export <name>` to print YAML for the machine profiles folder.
 

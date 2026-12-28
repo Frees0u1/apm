@@ -40,7 +40,9 @@ export function checkSettings(raw, file = settingsPath()) {
 
 // Every write of settings.yml holds this lock: the board and the CLI never lose each other's change. The lock file is
 // settings.yml.lock in the config home, apart from the `.lock` of a repository folder and the one of repositories.json.
-function withSettingsLock(env, fn) {
+// A machine profile write takes this lock first and the profiles-directory lock second, so a selection check and a
+// profile write never interleave.
+export function withSettingsLock(env, fn) {
   return withFileLock(configHome(env), "settings.yml.lock", fn, {
     tries: 101,
     waitMs: 20,

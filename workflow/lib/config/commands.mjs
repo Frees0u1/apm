@@ -229,7 +229,10 @@ export function profileUse(store, name, { by, drain = false, pinned = null, repo
     target.use(name, by);
     return { out: [switches.length ? finishSwitch(switches[0], { by, drain, pinned }) : `profile ${name} is already active`, warning].join("\n") };
   }
+  let ownSelection = null;
   selectMachineProfile(store.env, repo, clear ? null : name, (raw, old) => {
+    const own = selectProfile(raw, store.slug);
+    if (!repo && store.layout() === "machine" && own?.selectedBy === `profiles.repos.${store.slug}`) ownSelection = own.name;
     if (name && !repo) {
       const errors = validateHomeFile(store.readRef(name).raw, { home: "profile", label: store.machineProfileFile(name) }).errors;
       if (errors.length) throw new Error(errors.join("\n"));
@@ -243,12 +246,13 @@ export function profileUse(store, name, { by, drain = false, pinned = null, repo
     return [];
   });
   const lines = [repo ? `${repo}: ${clear ? "removed selection" : name}` : `default profile: ${name}`];
+  if (ownSelection) lines.push(`${store.slug} keeps its own selection ${ownSelection} and does not change; to switch it: apm-flow profile use ${name} --repo ${store.slug}`);
   const errors = [];
   for (const change of switches) {
     const { store: t, from, to } = change;
     t.event("profile.use", { profile: to, from, by });
     try {
-      lines.push(finishSwitch(change, { by, drain, pinned }));
+      lines.push(finishSwitch(change, { by, drain, pinned, current: store }));
     } catch (e) {
       errors.push(`${t.slug}: ${e.message}`);
     }
@@ -257,22 +261,25 @@ export function profileUse(store, name, { by, drain = false, pinned = null, repo
   return { out: lines.join("\n") };
 }
 
-function finishSwitch({ store, from, to, before, after }, { by, drain, pinned }) {
+// The commands that finish a switch act on the repository of the current checkout. For another repository, a line
+// names its checkout, so the maintainer does not drain or hand off the wrong repository.
+function finishSwitch({ store, from, to, before, after }, { by, drain, pinned, current = store }) {
   const dropped = before.filter((p) => !after.includes(p));
+  const run = (command) => (store.slug === current.slug ? command : `in the checkout of ${store.slug}: ${command}`);
   const lines = [`active profile: ${to ?? "none"}${from ? ` (was ${from})` : ""}; takes effect at the next command or tick`];
   // A provider the new profile uses again needs no drain entry.
   store.removeRuntime((e) => e.kind === "drain" && after.includes(e.provider), { by, reason: `profile ${to} uses it` });
   if (dropped.length && drain) {
     for (const provider of dropped) store.addRuntime({ kind: "drain", provider, reason: `profile switched from ${from} to ${to}`, by }, { replace: (x) => x.kind === "drain" && x.provider === provider });
-    lines.push(`${dropped.join(", ")} finish${dropped.length === 1 ? "es" : ""} the remaining work and take${dropped.length === 1 ? "s" : ""} no new work (apm-flow runtime rm <id> stops it)`);
-  } else if (dropped.length) lines.push(`${dropped.join(", ")} turned off: its remaining work waits until a profile uses it again (apm-flow profile drain <provider> lets it finish)`);
+    lines.push(`${dropped.join(", ")} finish${dropped.length === 1 ? "es" : ""} the remaining work and take${dropped.length === 1 ? "s" : ""} no new work (${run("apm-flow runtime rm <id>")} stops it)`);
+  } else if (dropped.length) lines.push(`${dropped.join(", ")} turned off: its remaining work waits until a profile uses it again (${run("apm-flow profile drain <provider>")} lets it finish)`);
   if (dropped.length && pinned) {
     const rows = pinned(dropped, store) ?? [];
     for (const provider of dropped) {
       const issues = rows.filter((x) => x.provider === provider).map((x) => `#${x.issue}`);
       if (!issues.length) continue;
-      const finish = drain ? "" : `; apm-flow profile drain ${provider} --yes lets it finish them`;
-      lines.push(`${provider}: ${issues.join(", ")} stay pinned to it (apm-flow engine handoff --from ${provider} moves them${finish})`);
+      const finish = drain ? "" : `; ${run(`apm-flow profile drain ${provider} --yes`)} lets it finish them`;
+      lines.push(`${provider}: ${issues.join(", ")} stay pinned to it (${run(`apm-flow engine handoff --from ${provider}`)} moves them${finish})`);
     }
   }
   return lines.map((line) => `${store.slug}: ${line}`).join("\n");
