@@ -22,6 +22,7 @@ Use `Ready` for the current state. Keep `PendingPick` when you quote the old lab
 Translate ordinary descriptions of readiness or design work.
 The board key `agents.lane.blocked` names the `Blocked` state label. It shows `Blocked` in every language.
 `test/i18n-zh-CN.test.ts` checks it in `labelNames`.
+The `needsYou.*` messages of the For you view name no label, so they have no `labelNames` entry.
 
 ## Groups
 
