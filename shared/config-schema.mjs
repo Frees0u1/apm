@@ -190,11 +190,11 @@ export const SCHEMA = setHomes(obj({
   skillPreflight: bool({ scope: "repo", default: true, doc: "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)" }),
   testContainer: obj({
-    image: str({ min: 1, doc: "the container image that runs `commands.test` when `engine.hostLoad.testRunner` is `container`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3" }),
+    image: str({ min: 1, doc: "the container image that runs `commands.test`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3" }),
     dockerfile: str({ min: 1, doc: "a repository-relative Dockerfile the kit builds for the test container; not together with `image`" }),
     setup: str({ min: 1, doc: "the command that installs the dependencies in the container before `commands.test`; default `commands.setup`, else `npm ci`" }),
-    outputs: list(str({ min: 1 }), { default: [], doc: "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back" }),
-  }, { scope: "repo", doc: "the test container of `apm-flow test` (used when `engine.hostLoad.testRunner` is `container`)" }),
+    outputs: list(str({ min: 1 }), { doc: "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back; default none" }),
+  }, { scope: "repo", doc: "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host" }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
   worktreeSeeds: list(
@@ -317,7 +317,7 @@ export const SCHEMA = setHomes(obj({
       holdMinutes: int({ default: 10, min: 1, doc: "how long the engine's host load pause lasts; the engine extends it while the host stays overloaded and removes it when the host recovers" }),
       fseventsdMaxMB: int({ default: 1024, min: 0, doc: "the resident memory of the macOS fseventsd daemon, in MB, above which apm-flow doctor and the board warn that `sudo killall fseventsd` is needed; a signal only, it pauses nothing; 0 turns the warning off" }),
       testSlots: union([int({ min: 0 }), node("null")], { default: null, doc: "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1" }),
-      testRunner: oneOf(["host", "container"], { default: "host", doc: "where `apm-flow test` runs `commands.test`: `host` runs it in the checkout; `container` runs it in a Linux container on a copy of the checkout (the repository setting `testContainer` tunes the image); a container runtime that does not answer falls back to the host with a warning" }),
+      testRunner: oneOf(["host", "container"], { doc: "deprecated: the repository key `testContainer` selects the container runner. `container` here still runs the tests of a repository without `testContainer` in the container until the key is removed" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
   state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
@@ -689,6 +689,14 @@ export function validateHomeFile(raw, { home, label }) {
   }
   return { errors, warnings };
 }
+
+// Deprecated: the repository key testContainer selects the container runner of `apm-flow test`, because only the
+// repository knows whether its tests can run in a Linux container. The machine key engine.hostLoad.testRunner still
+// applies to a repository without testContainer until a later change removes it.
+export const TEST_RUNNER_DEPRECATED = "engine.hostLoad.testRunner: deprecated. The repository key testContainer selects the container runner of apm-flow test. Add testContainer to the repository config by PR (an empty mapping uses the default image), then delete engine.hostLoad.testRunner from the machine settings and profiles.";
+
+// The warnings of deprecated keys in a merged config.
+export const deprecationWarnings = (config) => (config?.engine?.hostLoad?.testRunner !== undefined ? [TEST_RUNNER_DEPRECATED] : []);
 
 // Run-policy coherence (4.3): a role's provider is allowed; review providers are allowed; parseOnly providers never
 // receive work. `config` is the merged config (defaults filled or not). Returns error strings.

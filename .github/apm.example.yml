@@ -65,6 +65,10 @@ commands:
   # For a separate deploy flow; the engine's merge never runs it (workflow/spec/merge.md). Empty means none.
   deploy: ""
 
+# The tests of this repository can run in a Linux container. With this key, apm-flow test runs commands.test in a
+# container on a copy of the checkout (the default image: node:<major> with git and python3). Without it, on the host.
+testContainer: {}
+
 # The repository's own checks, name to one plain command (no &&, ||, ;, |, backticks, redirects or parentheses). The
 # implementer's policy pre-allows each one (a command followed by arguments too), the broker treats them as tests, and
 # the implementer runs them before each push. A name may stand in a PR body's Check cell (`typecheck: test/x.test.ts`).

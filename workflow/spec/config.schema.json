@@ -63,7 +63,7 @@
         "image": {
           "type": "string",
           "minLength": 1,
-          "description": "the container image that runs `commands.test` when `engine.hostLoad.testRunner` is `container`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3"
+          "description": "the container image that runs `commands.test`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3"
         },
         "dockerfile": {
           "type": "string",
@@ -81,13 +81,12 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back",
-          "default": []
+          "description": "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back; default none"
         }
       },
       "x-apm-scope": "repo",
       "x-apm-home": "repo",
-      "description": "the test container of `apm-flow test` (used when `engine.hostLoad.testRunner` is `container`)"
+      "description": "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host"
     },
     "branchPrefix": {
       "type": "string",
@@ -1310,8 +1309,7 @@
                 "host",
                 "container"
               ],
-              "description": "where `apm-flow test` runs `commands.test`: `host` runs it in the checkout; `container` runs it in a Linux container on a copy of the checkout (the repository setting `testContainer` tunes the image); a container runtime that does not answer falls back to the host with a warning",
-              "default": "host"
+              "description": "deprecated: the repository key `testContainer` selects the container runner. `container` here still runs the tests of a repository without `testContainer` in the container until the key is removed"
             }
           },
           "description": "the host load guard: no new work while the host is overloaded"

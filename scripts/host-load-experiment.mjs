@@ -13,6 +13,7 @@ import { pathToFileURL } from "node:url";
 import { loadConfig, primaryRoot } from "../workflow/lib/config.mjs";
 import { stateDir } from "../workflow/lib/state.mjs";
 import { listRuns } from "../workflow/lib/engine/runs.mjs";
+import { containerSettings } from "../workflow/lib/test-slot.mjs";
 import { percentile } from "../workflow/lib/flow-stats.mjs";
 import { shortSha } from "../shared/helpers.mjs";
 
@@ -219,8 +220,9 @@ async function pause(ms, stopped) {
   for (let left = ms; left > 0 && !stopped(); left -= 500) await new Promise((resolve) => setTimeout(resolve, Math.min(500, left)));
 }
 
-// The three settings that a sample records, from a loaded config.
-export const settingsOf = (config) => ({ capacity: config.dispatch?.capacity, testSlots: config.engine?.hostLoad?.testSlots ?? null, testRunner: config.engine?.hostLoad?.testRunner });
+// The three settings that a sample records, from a loaded config. testRunner is the runner that `apm-flow test` selects
+// (the repository key testContainer, else the deprecated engine.hostLoad.testRunner).
+export const settingsOf = (config) => ({ capacity: config.dispatch?.capacity, testSlots: config.engine?.hostLoad?.testSlots ?? null, testRunner: containerSettings(config).runner });
 
 async function runSample({ every }, { root, dir }, io) {
   const deps = {
