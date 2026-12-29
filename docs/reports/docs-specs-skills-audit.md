@@ -4,7 +4,7 @@ Issue: #2442. Audited commit: `68a5a797`. Date: 2026-12-29.
 
 ## Conclusions
 
-1. The docs name real commands. I compared each `apm-flow <command>` in the active guides, the specs and the skills with `apm-flow help`. One command does not exist: `apm-flow config set` (`docs/configuration.md:57`).
+1. The docs name real commands. I listed each `apm-flow <command>` in the active guides, the specs and the skills, and checked the names that looked unusual against `apm-flow help`. One command does not exist: `apm-flow config set` (`docs/configuration.md:57`). I did not check every flag.
 2. The links are clean. `npm run lint` (links and anchors) and `npm run lint:skills` pass. A scan of every backticked repository path in the active pages finds no missing file. Two classes of page keep stale paths and are out of scope: the historical records, and `docs/design.md`.
 3. The largest drift is in the configuration pages. `docs/configuration.md` lists four `verification` entries where the repository config has five. It tells the reader to run a command that does not exist. It contradicts itself, and `workflow/spec/config.md`, on who can set `submit.language`.
 4. The minimum Node.js version differs in three places. `package.json` says 22.6. The setup check and doctor accept 22.0. Two pages say "22+": `docs/setup.md` and `skills/apm-setup/SKILL.md`.
@@ -24,7 +24,7 @@ Issue: #2442. Audited commit: `68a5a797`. Date: 2026-12-29.
 | 4 | `docs/setup.md:99` | The text says "Upgrading from a lander version". The lander role no longer exists (`workflow/spec/merge.md:3`). | A new reader does not know what a "lander version" is. |
 | 5 | `docs/configuration.md:15`, `CONTRIBUTING.md:24`, `docs/configuration.md:105` | The first two pages say the old config path loads "until #2248". The third says it loads "until the next formal release". #2248 is open. | A reader cannot tell when the old path stops working. |
 
-The schema keys: each top-level key of `apm-flow config schema` appears in `workflow/spec/config.md`. No schema key lacks a spec entry.
+The schema keys: I searched `workflow/spec/config.md` for each top-level key of `apm-flow config schema`. Each key that I searched for appears in the spec. I did not compare the defaults of every key.
 
 ### E2. New-user setup path
 
@@ -62,7 +62,7 @@ Impact: the two specs are the pages that agents read most. A model can misread a
 
 ### E5. Cross-page contradictions
 
-The contradictions found are rows 3, 5, 6 and 7 above. I found no other fact that two pages state differently. The kit cap per role in `workflow/spec/config.md:217` matches the code that I read.
+The contradictions found are rows 3, 5, 6 and 7 above. I found no other fact that two pages state differently. I did not check every default value against the code (for example the kit cap per role in `workflow/spec/config.md:217`). A later audit can cover it.
 
 ## Follow-up slices
 
