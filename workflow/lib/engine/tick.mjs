@@ -78,7 +78,7 @@ import { pruneRunLeftovers } from "./leftovers.mjs";
 import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { recordReused } from "./worktree-start.mjs";
 import { defaultGit, worktreeLeftovers } from "./worktrees.mjs";
-import { autoResumeUnpushed, boundHandle, UNKNOWN, endTurn, listBindings, markSplit, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding } from "./implementers.mjs";
+import { autoResumeUnpushed, boundHandle, browserPinned, UNKNOWN, endTurn, listBindings, markSplit, readBinding, recordHandover, requeueTurn, settleHandover, stallBinding } from "./implementers.mjs";
 import { enqueue } from "./signals.mjs";
 import { settleSignals } from "./signal-expiry.mjs";
 import { failedChecks, isRateLimitError, readSnapshot, snapshotGh } from "./snapshot.mjs";
@@ -424,7 +424,7 @@ function resumeUnpushed(engine, r, closedRuns, now) {
 function retryNext(ctx, r, res, bound) {
   const { engine, closedRuns, skillsDrift, jobs, now } = ctx;
   if (bound && resumeUnpushed(engine, r, closedRuns, now)) return "retry";
-  if (bound) return closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}${denialsClause(r)}`, now, { run: r.run }), "stall");
+  if (bound) return closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, bound, `the implementer reported failed (run ${r.run}): ${res.summary || "no summary"}${denialsClause(r)}`, now, { run: r.run, ...(browserPinned(readBinding(engine.state, bound)) ? { ask: "implementer-handoff" } : {}) }), "stall");
   if (r.role === "reviewer") return null;
   return doctorRetryJob(engine, r, res, skillsDrift, jobs) ? "retry" : res.subscribe ? "wait" : retryOrStall(engine, r, `reported failed: ${res.summary || "no summary"}`, jobs, now);
 }

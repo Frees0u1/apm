@@ -99,7 +99,8 @@ test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the 
   assert.deepEqual(after.errors, []);
   // `testContainer` selects the test runner of this repository. A runner experiment adds or removes it in the real
   // file, so the comparison leaves it out.
-  const withoutRunner = (config) => Object.fromEntries(Object.entries(config).filter(([key]) => key !== "testContainer"));
+  // `verification[].browser` (#2459) was added after the rename: the old copy has none, so the comparison leaves it out.
+  const withoutRunner = (config) => Object.fromEntries(Object.entries({ ...config, verification: config.verification.map(({ browser, ...entry }) => entry) }).filter(([key]) => key !== "testContainer"));
   assert.deepEqual(withoutRunner(after.config), withoutRunner(before.config), "the whole effective config is the same after the rename");
   assert.match(explain(after, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:\\.github/apm/config\\.yml$`));
 });

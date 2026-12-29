@@ -113,6 +113,21 @@ Run `apm-flow permissions init <provider>` to create a local profile outside Git
 
 APM applies these profiles to engine-started runs, or when you launch a provider with `apm-flow permissions run <claude|codebuddy|codex|muse> -- <native arguments>`.
 
+### Browser work and Codex
+
+A Codex run in the `workspace-write` sandbox cannot start Chrome. Playwright fails with `browserType.launch: Target page, context or browser has been closed`, and the Chrome process gets `SIGABRT`. This stops commands such as `npm run screenshots`.
+
+APM did not find a setting that fixes this and keeps the sandbox. The Codex profile keys that APM sets (`networkAccess`, `allowGitMetadata`) do not change it. Opening the sandbox (`danger-full-access`) is not a fix, and APM does not do it.
+
+Instead, APM treats Codex as a provider that cannot run a browser (`capabilities.browser: "none"`):
+
+- Set `browser: true` on each `verification` entry whose command starts a browser ([configuration](configuration.md)). This repository sets it on `screenshots` and `motion`.
+- New implementer work whose plan touches the paths of such an entry does not start on Codex. It starts on another provider of the profile. If no provider of the profile can run a browser, admission refuses the start and says why.
+- If the work is already pinned to Codex and the implementer stops, the stall card offers a move only to a provider that can run a browser. `apm-flow engine handoff` does the same.
+- A repository that does not set `browser` on its `verification` entries gets no routing and no warning.
+
+`apm-flow doctor` lists `browser none` for Codex under `provider.capabilities`. This is a known limit, not a fault.
+
 ## Provider defaults and setup
 
 Unattended runs use each provider's safe default: Claude Code and CodeBuddy Code with `--permission-mode acceptEdits`, Codex with `--sandbox workspace-write`, and Antigravity CLI (`agy`) with the repository's rules.

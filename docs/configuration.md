@@ -64,9 +64,12 @@ Run `apm-flow config` to print the effective result. `apm-flow init` writes `.gi
 
 A repository with a web UI and no `verification` entry gets a proposal from `apm-flow init --propose` (printed only, with placeholder `artifact` and `command`: the repository must add the capture script). `apm-flow doctor` warns (`verification.ui`) until an entry's `paths` match the UI. The planner asks the maintainer before work starts when a screenshot criterion has no matching entry.
 
-This repository's `verification` list has four entries:
+An entry can set `browser: true` (default `false`) when its command starts a browser. New implementer work whose plan touches the paths of such an entry does not start on a provider that cannot run a browser (Codex). A config without the key keeps working, but it gets no routing. See [headless permissions](headless-permissions.md#browser-work-and-codex).
+
+This repository's `verification` list has five entries. `screenshots` and `motion` set `browser: true`:
 
 - `screenshots` (`client/**`): before and after screenshots (`npm run screenshots`).
+- `motion` (`client/**`, `docs/design/**`): motion check and frame screenshots (`npm run motion-check`).
 - `engine-trace` (`workflow/lib/engine/**`, `workflow/lib/broker*.mjs`): engine run trace and diff (`npm run trace -- --ref origin/main --out .apm/tmp/trace`).
 - `policy-diff` (`workflow/lib/permissions.mjs`, `workflow/lib/policy.mjs`, `workflow/lib/rules.mjs`, `workflow/lib/providers/**`): compiled permission policy diff across every role and provider (`npm run policy-diff -- --ref origin/main --out .apm/tmp/policy`, writing `policy.diff`). `--ref` extracts every folder that the compiler reads (`POLICY_PATHS` in `scripts/policy-paths.mjs`, `skills/` included). A tree and its ref with the same code give the same policy.
 - `state-chart` (`workflow/spec/states.md`, `shared/contracts.ts`, `workflow/lib/lifecycle.mjs`): regenerated lifecycle chart (`npm run state-chart`).
@@ -80,7 +83,7 @@ commands:
 checks:                           # your own check commands, one plain command each; pre-allowed for the implementer
   typecheck: npm run typecheck    # a Go repository: go vet ./...
   lint: npm run lint
-verification:                     # paths that need an artifact in the PR body: [{name, paths, artifact, command}]
+verification:                     # paths that need an artifact in the PR body: [{name, paths, artifact, command, browser?}]
   - name: screenshots
     paths: ["client/**"]
     artifact: "labeled Before and After screenshots"

@@ -294,6 +294,18 @@ Gates, in order (the order of `reasons[]`: the capacity and open-issues reasons 
 
 Model and thinking come from the issue's labels for implementers, and from `providers.<name>.roles` for the other roles; `--model` and `--effort` override. `paseo` holds the same in Paseo terms (provider `agy` is `antigravity`, `codebuddy` is `codebuddy-code`, `opencode` and `muse` keep their names; accept-edits is OpenCode's `build`; Claude aliases resolve to full ids; agy's effort suffix becomes the thinking level; CodeBuddy thinking is `enabled` or `high`; Muse models take no thinking option, so effort runs as the model's default). `permission` is `{ policy, caps, mode }`: the role's policy (`read`, `review`, `implement`, `setup`, `supervisor`), its capabilities with the active profile's override, and the mode the policy compiler chooses for the provider ([permissions.md](permissions.md)).
 
+### Browser work
+
+A provider adapter declares `capabilities.browser`: `"supported"` or `"none"`. Codex is `"none"`: Chrome stops with `SIGABRT` in its `workspace-write` sandbox, and no setting that keeps the sandbox is known (the cause is in [headless-permissions](../../docs/headless-permissions.md)). Every other built-in provider is `"supported"`. A provider with no adapter is unknown and counts as able to run a browser.
+
+The plan gate marks a plan as browser work when a planned path overlaps the `paths` of a `verification` entry with `browser: true` ([config.md](config.md)). For a new implementer start of such a plan:
+
+1. Provider choice (gate 5) removes each provider that cannot run a browser before it balances. It adds the note `<provider> skipped: cannot run a browser`. A named provider, a forced start, a `--provider` start and the turns of a bound implementer do not change.
+2. When no provider is left, admission refuses the start with a reason that says the issue needs a browser and names the providers that cannot run one. The refusal does not clear by itself.
+3. The decision records `browser: true`, and the binding keeps it.
+
+When a binding with `browser: true` stalls on a pinned provider that cannot run a browser (a failed implementer run, for example), the stall asks `implementer-handoff`. The card offers only providers that can run a browser. `apm-flow engine handoff` and the board mark the other targets as unavailable (`cannot run a browser`), so the default target skips them. A maintainer can still name such a target with `--to`.
+
 ## Signal queue
 
 `signals/` holds one file per key: `{ key, kind, text, ref, at, queued, ack }`. Kinds: `github`, `run`, `decision`, `ready`, `quota`, `engine`, `permission` (a request the broker left for the maintainer, [permissions.md](permissions.md)), `merged`.

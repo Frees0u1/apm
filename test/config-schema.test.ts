@@ -131,6 +131,8 @@ test("config schema: verification entries need paths, an artifact and one plain 
   assert.ok(validateValue({ verification: [{ ...entry, name: "Bad Name" }] }).errors.length, "a name is lowercase words and dashes");
   assert.equal(coherence({ verification: [entry, { ...entry, paths: ["y/**"] }] }).length, 1, "a duplicate name is refused");
   assert.deepEqual(coherence({ verification: [entry, { ...entry, name: "other" }] }), []);
+  assert.deepEqual(validateValue({ verification: [{ ...entry, browser: true }] }), { errors: [], warnings: [] }, "browser is an optional boolean (#2459)");
+  assert.ok(validateValue({ verification: [{ ...entry, browser: "yes" }] }).errors.length, "browser must be a boolean");
   assert.ok(validateValue({ verification: [{ artifact: "x", command: "x" }] }).errors.length, "paths are required");
   assert.ok(validateValue({ verification: [{ ...entry, paths: [] }] }).errors.length, "paths need an entry");
   for (const command of ["npm run a && rm -rf /", "x; y", "x | y", "x $(id)", "x > f"]) assert.equal(coherence({ verification: [{ ...entry, command }] }).length, 1, command);

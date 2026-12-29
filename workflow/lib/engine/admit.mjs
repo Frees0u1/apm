@@ -26,7 +26,8 @@ import { readWorks } from "./work.mjs";
 import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { readQueue } from "./store.mjs";
 import { filesState } from "./state/index.mjs";
-import { isSplit, issueSize, planState } from "../plan.mjs";
+import { isSplit, issueSize, needsBrowser, planState } from "../plan.mjs";
+import { canRunBrowser } from "../providers/index.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the role takes these kit
 // defaults.
@@ -227,11 +228,24 @@ function pickFrom(job, ctx, checked, avoid) {
   return { apart, picked, hit: picked?.target ? pool.find((c) => c.t === picked.target) : pool[0] };
 }
 
+// Whether a start is new implementer work that the plan says needs a browser.
+const browserWork = (job, ctx) => job.role === "implementer" && isNewWork(job) && ctx.plan?.ok === true && ctx.plan.browser === true;
+
 // No provider fixed: the preferred one when it can take work, else the first available in the role's list, or the
 // balancer's pick.
 function pickedProvider(job, ctx, { refuse, notes }, prefer = null) {
   const role = job.role;
-  const checked = checkedProviders(job, ctx);
+  let checked = checkedProviders(job, ctx);
+  // New implementer work that starts a browser never goes to a provider that cannot run one.
+  if (browserWork(job, ctx)) {
+    const skipped = checked.filter((c) => !canRunBrowser(c.t));
+    checked = checked.filter((c) => canRunBrowser(c.t));
+    notes.push(...skipped.map((c) => `${c.t} skipped: cannot run a browser`));
+    if (!checked.length) {
+      refuse(`#${job.issue} needs a browser (its plan touches a verification entry with browser: true), but no ${role} provider can run one (${skipped.map((c) => c.t).join(", ") || "none listed"})`);
+      return { provider: null, providerReason: null, pinWait: null };
+    }
+  }
   const wanted = prefer ? checked.find((c) => c.t === prefer) ?? null : null;
   if (wanted?.st.available) return { provider: wanted.t, providerReason: null, pinWait: null };
   // A job that carries no `avoid` (a preference queued before `avoid` was written with it) keeps the reviewer apart from
@@ -356,7 +370,7 @@ export function admit(job, ctx) {
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
-  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, pinWait, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, pinWait, notes, paseo, ...(browserWork(job, ctx) ? { browser: true } : {}), job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
 // Whether pinned work (a bound implementer's turn, a suspended run) may run on target: the active profile uses its
@@ -531,7 +545,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
       }
     }
     const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
-    plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
+    plan = st.ok ? { ...st, split: isSplit(st.plan, config), browser: needsBrowser(st.plan, config) } : st;
   }
   const openDecision = job.issue
     ? openDecisions(state).find((d) => ["ask", "stalled"].includes(d.kind) && !String(d.target).startsWith("pr-") && d.ref?.issue === job.issue) ?? null

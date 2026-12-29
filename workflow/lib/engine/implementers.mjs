@@ -25,6 +25,7 @@
 // drops waits: admit.mjs providerEnabled; other profile changes affect new issues only); every loop is bounded
 // (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that the maintainer's next comment lifts.
 import { shortSha } from "../../../shared/helpers.mjs";
+import { canRunBrowser } from "../providers/index.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { listRuns, transition } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
@@ -392,8 +393,10 @@ export function boundHandle(b, backend) {
 // Binds a (new) session to the issue: the agent (with the provider and model it runs on), and on the first binding the
 // pinned provider, model and thinking. how: "create" (the first session), "fork" (a replacement carrying the
 // conversation) or "github" (a replacement that reads its context from GitHub).
-export function bindAgent(state, issue, { agent, provider, model, thinking, worktree = null, worktreeKey = null, pr = null }, how, now = Date.now()) {
+export function bindAgent(state, issue, { agent, provider, model, thinking, worktree = null, worktreeKey = null, pr = null, browser = false }, how, now = Date.now()) {
   return editBinding(state, issue, (b) => {
+    // The plan of the issue needs a browser (admission saw it on the first start): a later handoff keeps to providers that can run one.
+    if (browser) b.browser = true;
     b.agent = { ...agent, provider: provider ?? null, model: model ?? null };
     // An external session (the maintainer's own, hand-back card) runs on its own provider and model: the pin follows it.
     if (!b.provider || agent?.external === true) Object.assign(b, { provider: provider ?? null, model: model ?? null, thinking: thinking ?? null });
@@ -509,6 +512,9 @@ export function markSplit(state, issue, pr = null, now = Date.now()) {
     return b;
   }, now);
 }
+
+// Whether the binding's work needs a browser and its pinned provider cannot run one: only a handoff ends a stall of it.
+export const browserPinned = (b) => b?.browser === true && !canRunBrowser(b.provider);
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
 // `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).

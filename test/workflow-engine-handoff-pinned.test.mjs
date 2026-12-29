@@ -3,12 +3,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runHandoffCli } from "../workflow/lib/engine/cli.mjs";
-import { handOffIssues, pinnedHandoffs } from "../workflow/lib/engine/control.mjs";
+import { handOffIssues, handoffTargets, pickHandoffTarget, pinnedHandoffs } from "../workflow/lib/engine/control.mjs";
+import * as decisions from "../workflow/lib/engine/decisions.mjs";
+import { handoffDecision } from "../workflow/lib/engine/stalled.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
-import { attachStore, issue, setup } from "./engine-tick-helper.mjs";
+import { attachStore, issue, report, setup } from "./engine-tick-helper.mjs";
 
 const LONG = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h0m0s.";
 const profile = (engine, providers) => (engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: providers[0], providers, roles: {} } });
@@ -180,4 +182,53 @@ test("a target outside the profile is refused before any move", async (t) => {
   profile(engine, ["claude"]);
   assert.throws(() => handOffIssues(engine, { from: "agy", to: "codex", by: "alice" }), { code: "NO_TARGET" });
   assert.equal(bindingOf(dir).provider, "agy:gemini");
+});
+
+// Issue 12 started on `providers[0]`; its plan needs a browser (admission saw it on the first start: binding.browser).
+async function browserIssue(t, providers) {
+  const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
+  profile(ctx.engine, providers);
+  const run = (await tick(ctx.engine)).started[0].run;
+  const b = bindingOf(ctx.dir);
+  implementers.bindAgent(filesState(ctx.dir), 12, { agent: b.agent, provider: b.provider, model: b.model, browser: true }, "create", ctx.engine.now());
+  return { ...ctx, run };
+}
+
+test("a failed implementer on a provider without a browser opens an implementer-handoff card that offers only browser providers (#2459)", async (t) => {
+  const { dir, mem, engine, run, advance } = await browserIssue(t, ["codex", "claude", "agy:gemini"]);
+  assert.equal(bindingOf(dir).provider, "codex");
+  mem.finish(run, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "Chrome stopped" }));
+  advance(30_000);
+  await tick(engine);
+  const [d] = decisions.openDecisions(dir);
+  assert.equal(d.kind, "implementer-handoff");
+  assert.deepEqual(Object.values(d.context.targets), ["claude", "agy:gemini"]);
+});
+
+test("a stall of browser work on a provider that can run a browser keeps the plain stalled card (#2459)", async (t) => {
+  const { dir, mem, engine, run, advance } = await browserIssue(t, ["claude", "codex"]);
+  mem.finish(run, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "tests would not run" }));
+  advance(30_000);
+  await tick(engine);
+  assert.equal(decisions.openDecisions(dir)[0].kind, "stalled");
+});
+
+test("handoff of browser work never offers or defaults to a provider that cannot run a browser (#2459)", async (t) => {
+  const { dir, engine } = await browserIssue(t, ["claude", "codex", "agy:gemini"]);
+  const s = { key: "implementer:12", kind: "implementer", issue: 12, provider: "claude", reason: "stopped", at: new Date(engine.now()).toISOString() };
+  const d = handoffDecision(engine, s);
+  assert.deepEqual(Object.values(d.context.targets), ["agy:gemini"], "codex is not offered");
+  const row = { issue: 12, provider: "claude", role: "implementer" };
+  const targets = handoffTargets(engine, row, engine.now(), { browser: true });
+  assert.deepEqual(targets.find((x) => x.target === "codex"), { target: "codex", available: false, detail: "cannot run a browser" });
+  assert.equal(pickHandoffTarget(engine, row).target, "agy:gemini", "the default skips codex");
+  assert.equal(pickHandoffTarget(engine, row, "codex").target, "codex", "a maintainer's explicit --to still names it");
+  assert.equal(bindingOf(dir).provider, "claude");
+});
+
+test("work with no browser hands off as before (#2459)", async (t) => {
+  const { engine } = await suspendedOnAgy(t, { quota: false });
+  profile(engine, ["claude", "codex"]);
+  const row = { issue: 12, provider: "claude", role: "implementer" };
+  assert.equal(pickHandoffTarget(engine, row).target, "codex");
 });
