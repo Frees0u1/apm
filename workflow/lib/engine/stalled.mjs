@@ -220,18 +220,25 @@ function supersededStallReason(engine, snap, s, runs, queue, held) {
 // by hand), has no card and retries nothing: the issue stays wedged. Record it again with a new `at`, so the same pass
 // opens a fresh card (reviewer slots do the same in reviews.mjs, stallNeeded). Only a hold answer qualifies: a handoff
 // answered `wait` stays quiet, and an open or answered card, an active hold or a Manual label leaves the stall alone.
+// True when the newest of the stall's cards is applied as a hold and none is open or answered.
+function endsInHold(mine) {
+  if (!mine.length || mine.some((d) => d.status === "open" || d.status === "answered")) return false;
+  const last = mine[mine.length - 1];
+  const what = last.answer?.applied?.what;
+  return last.status === "applied" && typeof what === "string" && (what === "hold" || what.startsWith("hold:"));
+}
+
 function rerecordHeldImplementerStalls(engine, snap, held, now) {
   const { state } = engine;
   const cards = allDecisions(stateOf(engine.dir));
   for (const s of readStalls(state)) {
     if (s.kind !== "implementer" || !s.issue) continue;
-    const mine = cards.filter((d) => d.key === stallDecisionKey(s));
-    if (!mine.length || mine.some((d) => d.status === "open" || d.status === "answered")) continue;
-    const what = mine[mine.length - 1].answer?.applied?.what;
-    if (mine[mine.length - 1].status !== "applied" || typeof what !== "string" || !(what === "hold" || what.startsWith("hold:"))) continue;
-    if (held.some((h) => h.issue === s.issue || (s.pr && h.pr === s.pr))) continue;
+    if (!endsInHold(cards.filter((d) => d.key === stallDecisionKey(s)))) continue;
+    // The binding learns its PR after the stall was recorded: take the PR from it, as stallOptions does.
+    const prNum = s.pr ?? readBinding(state, s.issue)?.pr ?? null;
+    if (held.some((h) => h.issue === s.issue || (prNum && h.pr === prNum))) continue;
     const issue = snap.issues.find((i) => i.number === s.issue);
-    const pr = s.pr ? snap.prs.find((p) => p.number === s.pr) : null;
+    const pr = prNum ? snap.prs.find((p) => p.number === prNum) : null;
     if (!issue || hasManualLabel(issue) || (pr && hasManualLabel(pr))) continue;
     const { at, ...rest } = s;
     recordStall(state, rest, now);
@@ -245,7 +252,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const { state } = engine;
   const runs = snap ? listRuns(state) : [];
   const queue = snap ? readQueue(state) : [];
-  const held = snap && engine.store ? runtimeGates(engine.store).held : [];
+  const gates = snap && engine.store ? runtimeGates(engine.store) : null;
+  const held = gates?.held ?? [];
   for (const s of readStalls(state)) {
     const closed = snap && (s.kind === "implementer"
       ? Boolean(s.issue) && !snap.issues.some((i) => i.number === s.issue) && (!s.pr || !snap.prs.some((p) => p.number === s.pr))
@@ -261,7 +269,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
       dismissDecisions(stateOf(dir), (d) => d.key === stallDecisionKey(s), superseded, now);
     }
   }
-  if (snap) rerecordHeldImplementerStalls(engine, snap, held, now);
+  // Without readable runtime entries the engine cannot tell a released hold from an active one: record nothing.
+  if (gates && !String(gates.paused.all ?? "").startsWith("runtime entries unreadable:")) rerecordHeldImplementerStalls(engine, snap, held, now);
   const stalls = readStalls(state);
   const live = new Set(stalls.map(stallDecisionKey));
   dismissDecisions(stateOf(dir), (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);

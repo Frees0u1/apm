@@ -10,7 +10,7 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
-import { bindAgent, readBinding, stallBinding } from "../workflow/lib/engine/implementers.mjs";
+import { bindAgent, editBinding, readBinding, stallBinding } from "../workflow/lib/engine/implementers.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-29T10:00:00Z");
@@ -73,4 +73,25 @@ test("AC-2: an open card, a Manual label and an implementer-handoff answered wai
   applyDecision(h.engine, decisions.readDecision(h.dir, card), { authorized: true, now: T0 + 3000 });
   assert.deepEqual(h.tick(), []);
   assert.deepEqual(h.tick(), []);
+});
+
+test("review: unreadable runtime entries record nothing; a PR-level hold on the binding's PR and its Manual label keep the stall quiet", (t) => {
+  const s = setup(t);
+  const [card] = s.tick();
+  holdIt(s, decisions.readDecision(s.dir, card));
+  s.store.removeRuntime(() => true, { by: "maintainer" });
+  const before = readStalls(filesState(s.dir))[0].at;
+  const good = s.engine.store;
+  s.engine.store = { runtime() { throw new Error("bad json"); } };
+  assert.deepEqual(s.tick(), []);
+  assert.equal(readStalls(filesState(s.dir))[0].at, before, "the stall is untouched");
+  s.engine.store = good;
+
+  // The PR is known to the binding only, not to the stall record.
+  editBinding(filesState(s.dir), 7, (b) => { b.pr = 9; return b; }, T0);
+  good.addRuntime({ kind: "hold", pr: 9, by: "maintainer", reason: "parked" });
+  assert.deepEqual(s.tick(), [], "a hold on the binding's PR");
+  good.removeRuntime(() => true, { by: "maintainer" });
+  assert.deepEqual(s.tick({ ...SNAP, prs: [{ number: 9, labels: [{ name: "Manual" }] }] }), [], "Manual on the binding's PR");
+  assert.equal(s.tick({ ...SNAP, prs: [{ number: 9, labels: [] }] }).length, 1, "released: a fresh card");
 });
