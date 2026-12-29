@@ -5,6 +5,7 @@ import test from "node:test";
 import { runHandoffCli } from "../workflow/lib/engine/cli.mjs";
 import { handOffIssues, handoffTargets, pickHandoffTarget, pinnedHandoffs } from "../workflow/lib/engine/control.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
+import { slimRun } from "../workflow/lib/engine/panel.mjs";
 import { handoffDecision } from "../workflow/lib/engine/stalled.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
@@ -228,6 +229,16 @@ test("handoff of browser work never offers or defaults to a provider that cannot
   assert.equal(pickHandoffTarget(engine, row).target, "agy:gemini", "the default skips codex");
   assert.equal(pickHandoffTarget(engine, row, "codex").target, "codex", "a maintainer's explicit --to still names it");
   assert.equal(bindingOf(dir).provider, "claude");
+});
+
+test("the board's run handoff does not list a target that cannot run a browser for browser work (#2459)", async (t) => {
+  const { dir, engine, run } = await suspendedOnAgy(t);
+  profile(engine, ["agy:gemini", "claude", "codex"]);
+  const listed = () => slimRun(runs.readRun(dir, run), engine).handoff.map((x) => x.target);
+  assert.deepEqual(listed(), ["claude", "codex"], "work with no browser lists both");
+  const b = bindingOf(dir);
+  implementers.bindAgent(filesState(dir), 12, { agent: b.agent, provider: b.provider, model: b.model, browser: true }, "create", engine.now());
+  assert.deepEqual(listed(), ["claude"]);
 });
 
 test("work with no browser hands off as before (#2459)", async (t) => {
