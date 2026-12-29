@@ -56,6 +56,15 @@ function whyNotGrantable(raw, refusal, { covered, sandbox }) {
   return refusal;
 }
 
+function explanation(raw, code, id) {
+  if (!code) return {};
+  const whyMsg = { key: "kit.followUpMissing.why." + code, vars: { id: id ?? "<id>" } };
+  return {
+    whyMsg, why: renderMessage("en", whyMsg, ""),
+    ...(code === "sandbox" ? { sandboxNote: `the sandbox of ${clean(raw.provider)} refuses this command; an entry cannot change that` } : {}),
+  };
+}
+
 // The whole text goes through the privacy check first. A cut before it could split a private value so that no part matches.
 const clean = (text) => sanitizeDenialText(String(text ?? "").trim(), "(redacted)").slice(0, 100);
 
@@ -109,13 +118,11 @@ function buildItem(engine, raw, { coveredUnscoped, targets, now, id }) {
   const shown = clean(proposal ? proposal.shape : raw.text);
   const pattern = covered ? null : proposal?.pattern ?? null;
   const code = pattern ? null : whyNotGrantable(raw, refusal, { covered, sandbox });
-  const whyMsg = { key: "kit.followUpMissing.why." + code, vars: { id: id ?? "<id>" } };
   return {
     key: pattern ?? shown, shape: shown, pattern, grantable: pattern !== null,
     count7d: pattern ? matchCount(engine, pattern, now) : 0, provider: raw.provider ? clean(raw.provider) : null, source: clean(raw.source),
     reason: cleanReason(raw.reason),
-    ...(code ? { whyMsg, why: renderMessage("en", whyMsg, "") } : {}),
-    ...(code === "sandbox" ? { sandboxNote: `the sandbox of ${clean(raw.provider)} refuses this command; an entry cannot change that` } : {}),
+    ...explanation(raw, code, id),
   };
 }
 

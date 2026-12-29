@@ -484,18 +484,18 @@ const WORD_INVARIANTS = [
   ["blocked-engine-only", (w, { role }) => role !== "supervisor" && setsBlocked(w)],
 ];
 
-// Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
-//   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 // Only explicit paths in free text. A bare directory name can be a search term.
 export function namesGuardedPath(text) {
   const words = withoutPatterns(String(text ?? "").trim().split(/\s+/));
   return words.some((word) => {
-    const path = word.replace(/["'\x60),，。:：]+$/g, "");
+    const path = word.replace(/^["'\x60(]+|["'\x60),，。:：]+$/g, "");
     if (!path.includes("/")) return false;
     return HOME_SECRETS.test(path) || (CREDENTIALS.test(path) && /(?:^|\/)\.(?:paseo|config\/apm|git\/(?:hooks|config))(?:\/|$)/.test(path));
   });
 }
 
+// Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
+//   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
   const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
   // `credCmd`: the line with its cat/tee heredoc bodies cut out (broker.mjs wholeLine), the text that is scanned for paths.

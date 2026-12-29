@@ -115,7 +115,7 @@ export default {
     "kit.decision.followUpMissing.ignore.label": "Ignore",
     "kit.decision.followUpMissing.ignore.effect": "Close the card. Do not ask again for these items",
     "kit.followUpMissing.why.tier0": "Tier 0 protects this path. No entry can allow it. Use `apm-flow follow-up edit {id}` to remove the need for this item, or ignore it.",
-    "kit.followUpMissing.why.sandbox": "The provider sandbox still blocks this command after an entry allowed it. No entry can allow it. Use `apm-flow follow-up edit {id}` to remove the need for this item, or ignore it.",
+    "kit.followUpMissing.why.sandbox": "The provider sandbox still blocks this command. An entry cannot override the sandbox. Use `apm-flow follow-up edit {id}` to remove the need for this item, or ignore it.",
     "kit.followUpMissing.why.write": "This command can write data. No entry can allow it. Use `apm-flow follow-up edit {id}` to remove the need for this item, or ignore it.",
     "kit.followUpMissing.why.network": "This operation uses the network or an external tool. No entry can allow it. Use `apm-flow follow-up edit {id}` to remove the need for this item, or ignore it.",
     "kit.followUpMissing.why.program": "This program is outside the read-only list. No entry can allow it. Use `apm-flow follow-up edit {id}` to remove the need for this item, or ignore it.",

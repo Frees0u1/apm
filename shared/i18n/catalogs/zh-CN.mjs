@@ -114,7 +114,7 @@ export default {
     "kit.decision.followUpMissing.ignore.label": "忽略",
     "kit.decision.followUpMissing.ignore.effect": "关闭此卡片；不再针对这些项询问",
     "kit.followUpMissing.why.tier0": "此路径受第 0 级规则保护。任何条目都无法放行。请用 `apm-flow follow-up edit {id}` 修改跟进任务，使其无需此项，或忽略此项。",
-    "kit.followUpMissing.why.sandbox": "已有条目允许此命令，但提供方的沙箱仍拒绝执行。任何条目都无法放行。请用 `apm-flow follow-up edit {id}` 修改跟进任务，使其无需此项，或忽略此项。",
+    "kit.followUpMissing.why.sandbox": "提供方的沙箱仍拒绝执行此命令。条目无法覆盖沙箱规则。请用 `apm-flow follow-up edit {id}` 修改跟进任务，使其无需此项，或忽略此项。"
     "kit.followUpMissing.why.write": "此命令可能写入数据。任何条目都无法放行。请用 `apm-flow follow-up edit {id}` 修改跟进任务，使其无需此项，或忽略此项。",
     "kit.followUpMissing.why.network": "此操作需要网络或外部工具。任何条目都无法放行。请用 `apm-flow follow-up edit {id}` 修改跟进任务，使其无需此项，或忽略此项。",
     "kit.followUpMissing.why.program": "此程序不在只读列表中。任何条目都无法放行。请用 `apm-flow follow-up edit {id}` 修改跟进任务，使其无需此项，或忽略此项。",
