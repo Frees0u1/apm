@@ -452,8 +452,8 @@ export function formatVerify(result) {
   return [header, obsLine, ...result.differences.map((d) => `- ${d.message}`)].join("\n");
 }
 
-// Load repository config for request check/verify: uses the active profile when present,
-// otherwise reads .github/apm.example.yml so read-only checks work in CI or fresh checkouts.
+// Load repository config for request check/verify: uses the active profile when present.
+// Otherwise it tries .github/apm/config.yml first and .github/apm.example.yml second (with a warning) so read-only checks work in CI or fresh checkouts.
 // The draft of `request check` and `request file`: the --file JSON with the option values put over it.
 export function mergeDraft(base, { title, body, type, state, labels = [] }) {
   return {

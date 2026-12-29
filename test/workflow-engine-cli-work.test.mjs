@@ -7,6 +7,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { scratch } from "./engine-cli-helper.mjs";
+import { run as runCli } from "../bin/cli.mjs";
 
 // admit and status keep their real starts: the exit codes, the refusals and the calls to GitHub are those of
 // bin/apm-flow.mjs and its handlers. The start tests are in workflow-engine-cli-start.test.mjs.
@@ -94,4 +95,141 @@ test("cli: without an active local profile, commands say to run apm-flow migrate
   assert.equal(r.status, 1);
   assert.match(r.stderr, /no active local profile for this repository: run apm-flow migrate/);
   assert.match(run("admit", "--role", "implementer", "--issue", "1").stderr, /apm-flow migrate/);
+});
+
+test("cli: status reports live, suspended, unrouted attention, waiting runs, and open decisions without reading unindexed run history or reading decisions twice (#2448)", async (t) => {
+  const { repo, dir, slug, env } = scratch(t);
+  const NOW = Date.now();
+  const OLD = Date.parse("2026-11-01T10:00:00Z");
+  const UNINDEXED = Date.parse("2026-10-20T10:00:00Z");
+  const handle = { kind: "paseo", agentId: "agent-1" };
+
+  writeSnapshot(dir, {
+    v: 1,
+    repo: slug,
+    at: new Date(NOW).toISOString(),
+    defaultBranch: "main",
+    issues: [{ number: 4, title: "Ready one", body: "", labels: [{ name: "Ready" }], items: [], complete: true }],
+    prs: [],
+  });
+
+  // Live running run.
+  runs.createRun(dir, runs.newRun({ issue: 11, role: "implementer", run: "r-live", provider: "claude" }, NOW), NOW);
+  runs.transition(dir, "r-live", "starting", {}, NOW + 1);
+  runs.transition(dir, "r-live", "running", { backend: handle }, NOW + 2);
+
+  // Suspended run from an earlier day.
+  runs.createRun(dir, runs.newRun({ issue: 12, role: "implementer", run: "r-susp", provider: "codex" }, OLD), OLD);
+  runs.transition(dir, "r-susp", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-susp", "suspended", {}, OLD + 2);
+
+  // Waiting-state run from an earlier day.
+  runs.createRun(dir, runs.newRun({ issue: 13, role: "implementer", run: "r-wait", provider: "claude" }, OLD), OLD);
+  runs.transition(dir, "r-wait", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-wait", "waiting", { backend: handle }, OLD + 2);
+
+  // Unrouted terminal attention runs from an earlier day.
+  runs.createRun(dir, runs.newRun({ issue: 14, role: "implementer", run: "r-lost" }, OLD), OLD);
+  runs.transition(dir, "r-lost", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-lost", "lost", { note: "backend gone" }, OLD + 2);
+
+  runs.createRun(dir, runs.newRun({ issue: 15, role: "implementer", run: "r-norep" }, OLD), OLD);
+  runs.transition(dir, "r-norep", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-norep", "ended", {}, OLD + 2);
+  runs.transition(dir, "r-norep", "no_report", { note: "missing block" }, OLD + 3);
+
+  runs.createRun(dir, runs.newRun({ issue: 16, role: "implementer", run: "r-fail" }, OLD), OLD);
+  runs.transition(dir, "r-fail", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-fail", "failed", { note: "start error" }, OLD + 2);
+
+  // Waiting planner, reviewer, and verifier runs (routed terminal runs with wait).
+  for (const [id, role, issueNo, prNo] of [
+    ["r-plan-w", "planner", 21, null],
+    ["r-rev-w", "reviewer", 22, 122],
+    ["r-ver-w", "verifier", 23, 123],
+  ]) {
+    runs.createRun(dir, runs.newRun({ issue: issueNo, pr: prNo, role, run: id }, OLD), OLD);
+    runs.transition(dir, id, "starting", {}, OLD + 1);
+    runs.transition(dir, id, "ended", {}, OLD + 2);
+    runs.transition(dir, id, "reported", {}, OLD + 3);
+    runs.transition(dir, id, "recorded", { routed: true, wait: { signal: "main-green", target: null, since: new Date(OLD + 3).toISOString(), by: role, why: "main red" } }, OLD + 4);
+  }
+
+  // Unindexed routed terminal run and archive file that status must not open.
+  runs.createRun(dir, runs.newRun({ issue: 98, role: "implementer", run: "r-old-done" }, UNINDEXED), UNINDEXED);
+  runs.transition(dir, "r-old-done", "starting", {}, UNINDEXED + 1);
+  runs.transition(dir, "r-old-done", "ended", {}, UNINDEXED + 2);
+  runs.transition(dir, "r-old-done", "reported", {}, UNINDEXED + 3);
+  runs.transition(dir, "r-old-done", "recorded", { routed: true }, UNINDEXED + 4);
+
+  const archiveDir = path.join(dir, "runs", "archive");
+  fs.mkdirSync(archiveDir, { recursive: true });
+  fs.writeFileSync(path.join(archiveDir, "2026-10-01.json"), JSON.stringify({
+    v: 1,
+    day: "2026-10-01",
+    runs: { "r-arch": { ...runs.newRun({ issue: 99, role: "implementer", run: "r-arch" }, Date.parse("2026-10-01T10:00:00Z")), state: "recorded", routed: true } },
+  }));
+
+  // Two open decisions in decisions/.
+  decisions.requestDecision(dir, { kind: "stalled", key: "k1", ref: { issue: 31 }, question: "planner for #31 stalled.", options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }] });
+  decisions.requestDecision(dir, { kind: "stalled", key: "k2", ref: { issue: 32 }, question: "verifier for #32 stalled.", options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }] });
+
+  const invoke = async (argv) => {
+    let out = "";
+    let err = "";
+    const code = await runCli({
+      argv,
+      env,
+      cwd: repo,
+      stdout: { write: (s) => { out += s; } },
+      stderr: { write: (s) => { err += s; } },
+    });
+    return { code, out, err };
+  };
+
+  const readCounts = new Map();
+  const touchedPaths = [];
+  const origRead = fs.readFileSync;
+  const origReaddir = fs.readdirSync;
+  t.mock.method(fs, "readFileSync", (p, ...rest) => {
+    const s = String(p);
+    touchedPaths.push(s);
+    readCounts.set(s, (readCounts.get(s) ?? 0) + 1);
+    return origRead.call(fs, p, ...rest);
+  });
+  t.mock.method(fs, "readdirSync", (p, ...rest) => {
+    touchedPaths.push(String(p));
+    return origReaddir.call(fs, p, ...rest);
+  });
+
+  const jsonRes = await invoke(["status", "--fast", "--json"]);
+  assert.equal(jsonRes.code, 0, jsonRes.err);
+  const js = JSON.parse(jsonRes.out);
+  assert.deepEqual(js.runs.map((r) => r.run).sort(), ["r-live", "r-susp", "r-wait"]);
+  assert.deepEqual(js.attention.map((r) => r.run).sort(), ["r-fail", "r-lost", "r-norep", "r-wait"]);
+  assert.deepEqual(js.waitingOn.map((w) => [w.role, w.issue, w.pr]).sort(), [["planner", 21, null], ["reviewer", 22, 122], ["verifier", 23, 123]]);
+  assert.deepEqual(js.decisions.map((d) => d.id).sort(), ["d-1", "d-2"]);
+
+  // Zero reads of unindexed day folders or runs/archive/*.json.
+  assert.equal(touchedPaths.some((p) => p.includes("2026-10-20") || p.includes(`${path.sep}archive`)), false, `unexpected run history reads: ${touchedPaths.join(", ")}`);
+
+  // Each file in decisions/ is read only once.
+  const decisionsPrefix = `${path.join(dir, "decisions")}${path.sep}`;
+  const decisionReads = [...readCounts.entries()].filter(([p]) => p.startsWith(decisionsPrefix));
+  assert.equal(decisionReads.length, 2, `expected 2 decision files read, got: ${JSON.stringify(decisionReads)}`);
+  for (const [file, count] of decisionReads) assert.equal(count, 1, `decision file ${file} read ${count} times`);
+
+  // Text output also includes the waiting roles, runs, attention runs, and decisions.
+  const textRes = await invoke(["status", "--fast"]);
+  assert.equal(textRes.code, 0, textRes.err);
+  assert.match(textRes.out, /r-live/);
+  assert.match(textRes.out, /r-susp/);
+  assert.match(textRes.out, /r-lost/);
+  assert.match(textRes.out, /r-norep/);
+  assert.match(textRes.out, /r-fail/);
+  assert.match(textRes.out, /planner of issue #21/);
+  assert.match(textRes.out, /reviewer of PR #122/);
+  assert.match(textRes.out, /verifier of PR #123/);
+  assert.match(textRes.out, /d-1/);
+  assert.match(textRes.out, /d-2/);
 });

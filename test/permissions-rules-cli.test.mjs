@@ -13,7 +13,7 @@ import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 const LAYER_ORDER = ["tier0", "grant", "config", "kit", "capability", "runtime"];
 const rule = (match, decision) => ({ match, decision });
 
-test("the Tier 0 list names every invariant that invariant() and tierZero() can return", () => {
+test("contract: the Tier 0 list names every invariant that invariant() and tierZero() can return", () => {
   const listed = new Set(TIER0_INVARIANTS.map((i) => i.name));
   const returned = [...invariant.toString().matchAll(/return "([a-z-]+)"/g)].map((m) => m[1]);
   assert.ok(returned.length > 5, "the scan finds the names");
