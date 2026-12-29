@@ -6,11 +6,11 @@ import { useQuery } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Animated, Text, View } from "react-native";
 import { followUpAdd, followUpSchedule } from "../shared/contracts";
-import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc";
+import { followUpEdit, followUpGet, followUpRewrite } from "../shared/follow-up-edit-rpc";
 import type { FollowUpRow } from "../shared/panel.ts";
 import {
   applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, editScheduleTurnsOn, expandDays, FOLLOW_UP_DAYS, isCliFlagText, hintsToSend, normalizeLocalTime, parseSubjectNumber, parseUntilDate, serializeDays, toggleDay,
-  type FollowUpDay,
+  diffChanged, lineDiff, proposalProblem, type FollowUpDay, type RewriteProposal,
 } from "./follow-ups";
 import { useT } from "./i18n";
 import { Btn, InlineError, INPUT_FONT_COMPACT, MONO, msg, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
@@ -324,9 +324,11 @@ function editErrors(f: EditFields, hints: readonly string[], t: ReturnType<typeo
 
 // Edit follow-up: the sheet loads the record with `apm.follow-up.get` and saves all five fields with `apm.follow-up.edit`.
 // A refusal of the command (an older kit with no `follow-up edit`) shows inline and the sheet stays open.
-export function EditFollowUpSheet({ repo, row, onSaved, onClose }: {
+export function EditFollowUpSheet({ repo, row, fromMissing = false, onSaved, onClose }: {
   repo: string;
   row: Pick<FollowUpRow, "id" | "title">;
+  // Opened from a `follow-up-missing` card: the rewrite agent also gets the items of the card.
+  fromMissing?: boolean;
   onSaved(): void;
   onClose(): void;
 }) {
@@ -335,16 +337,53 @@ export function EditFollowUpSheet({ repo, row, onSaved, onClose }: {
   const toast = useToast();
   const read = useRpc(followUpGet);
   const save = useRpc(followUpEdit);
+  const rewriteRpc = useRpc(followUpRewrite);
   const enter = useEnter(true, { appear: true, distance: 12, reduceMotion });
   const record = useQuery({ queryKey: ["apm", "follow-up", repo, row.id], queryFn: () => read({ repo, id: row.id }), gcTime: 0, retry: false });
   const [draft, setDraft] = useState<Partial<EditFields>>({});
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [instruction, setInstruction] = useState("");
+  const [rewriting, setRewriting] = useState(false);
+  const [rewriteFailure, setRewriteFailure] = useState<string | null>(null);
+  const [proposal, setProposal] = useState<RewriteOffer | null>(null);
+  // The inputs are uncontrolled: a new `version` mounts them again with the text of the draft.
+  const [version, setVersion] = useState(0);
   const fields = record.data ? editFieldsOf(record.data, draft) : null;
   const set = (key: keyof EditFields) => (v: string) => setDraft((d) => ({ ...d, [key]: v }));
   const hints = record.data ? hintsToSend(record.data.hints, draft.hints) : [];
   const errors = fields && submitted ? editErrors(fields, hints, t) : {};
+
+  // Nothing here saves: the proposal only waits beside the fields until Accept puts it into them, and Save stays the only write.
+  const rewrite = async () => {
+    if (!fields || !instruction.trim() || rewriting) return;
+    setRewriting(true);
+    setRewriteFailure(null);
+    const before = { question: fields.question, hints: hints.join("\n"), draftQuestion: draft.question, draftHints: draft.hints };
+    try {
+      const out = await rewriteRpc({ repo, id: row.id, instruction: instruction.trim(), question: fields.question, hints, fromMissing });
+      setProposal({ question: out.question.trim(), hints: out.hints.map((h) => h.trim()).filter(Boolean), before, accepted: false });
+    } catch (e) {
+      setRewriteFailure(msg(e));
+    } finally {
+      setRewriting(false);
+    }
+  };
+  const accept = () => {
+    if (!proposal || proposalProblem(proposal)) return;
+    setDraft((d) => ({ ...d, question: proposal.question, hints: proposal.hints.join("\n") }));
+    setVersion((v) => v + 1);
+    setProposal({ ...proposal, accepted: true });
+  };
+  const discard = () => {
+    // After Accept, Discard puts the text from before back; before Accept it only drops the proposal.
+    if (proposal?.accepted) {
+      setDraft(({ question: _q, hints: _h, ...rest }) => ({ ...rest, ...(proposal.before.draftQuestion !== undefined ? { question: proposal.before.draftQuestion } : {}), ...(proposal.before.draftHints !== undefined ? { hints: proposal.before.draftHints } : {}) }));
+      setVersion((v) => v + 1);
+    }
+    setProposal(null);
+  };
 
   const submit = async () => {
     if (!fields) return;
@@ -376,7 +415,11 @@ export function EditFollowUpSheet({ repo, row, onSaved, onClose }: {
       <Animated.View style={[enter.style, { gap: space[4] }]}>
         {record.isError ? <InlineError text={msg(record.error)} onRetry={() => void record.refetch()} retryLabel={t("common.retry")} /> : null}
         {record.isPending ? <Skeleton h={160} /> : null}
-        {fields ? <EditFieldsForm fields={fields} errors={errors} onChange={set} /> : null}
+        {fields ? (
+          <RewriteBox instruction={instruction} onInstruction={setInstruction} busy={rewriting} disabled={busy} onRewrite={() => void rewrite()}
+            failure={rewriteFailure} proposal={proposal} onAccept={accept} onDiscard={discard} />
+        ) : null}
+        {fields ? <EditFieldsForm key={version} fields={fields} errors={errors} onChange={set} /> : null}
         {failure ? <InlineError text={failure} /> : null}
       </Animated.View>
     </Sheet>
@@ -384,6 +427,68 @@ export function EditFollowUpSheet({ repo, row, onSaved, onClose }: {
 }
 
 type EditErrors = Partial<Record<keyof EditFields, string | null>>;
+
+// A proposal of the rewrite with the text it was made against (and the draft values to restore on Discard after Accept).
+type RewriteOffer = RewriteProposal & { before: { question: string; hints: string; draftQuestion?: string; draftHints?: string }; accepted: boolean };
+
+function DiffBlock({ label, before, after }: { label: string; before: string; after: string }) {
+  const { c } = useUi();
+  const t = useT();
+  const lines = lineDiff(before, after);
+  const look = {
+    add: { word: t("followUp.rewrite.added"), mark: "+ ", color: c.statusSuccess },
+    del: { word: t("followUp.rewrite.removed"), mark: "- ", color: c.statusDanger },
+    same: { word: t("followUp.rewrite.kept"), mark: "  ", color: c.foregroundMuted },
+  };
+  return (
+    <View style={{ gap: space[1] }}>
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{label}</Text>
+      {diffChanged(lines) ? lines.map((l, i) => (
+        <Text key={i} accessibilityLabel={`${look[l.kind].word}: ${l.text}`}
+          style={{ fontFamily: MONO, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: look[l.kind].color }}>
+          {`${look[l.kind].mark}${l.text}`}
+        </Text>
+      )) : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t("followUp.rewrite.unchanged")}</Text>}
+    </View>
+  );
+}
+
+// The instruction box and the proposal of the AI rewrite. The proposal shows as a change against the text it was made from.
+function RewriteBox({ instruction, onInstruction, busy, disabled, onRewrite, failure, proposal, onAccept, onDiscard }: {
+  instruction: string; onInstruction(v: string): void; busy: boolean; disabled: boolean; onRewrite(): void; failure: string | null;
+  proposal: RewriteOffer | null; onAccept(): void; onDiscard(): void;
+}) {
+  const { c, compact } = useUi();
+  const t = useT();
+  const problem = proposal ? proposalProblem(proposal) : null;
+  return (
+    <View style={{ gap: space[2] }}>
+      <Field label={t("followUp.rewrite.instruction")}>
+        <TextInput multiline numberOfLines={2} value={instruction} onChangeText={onInstruction} editable={!busy} accessibilityLabel={t("followUp.rewrite.instruction")}
+          placeholder={t("followUp.rewrite.placeholder")} placeholderTextColor={c.foregroundMuted} style={multilineStyle(c, compact, false, 56)} />
+      </Field>
+      <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
+        <Btn kind="secondary" icon="Sparkles" label={t("followUp.rewrite.run")} a11y={t("followUp.rewrite.runA11y")} state={busy ? "busy" : undefined}
+          disabled={busy || disabled || !instruction.trim()} onPress={onRewrite} />
+      </View>
+      {failure ? <InlineError text={failure} /> : null}
+      {proposal ? (
+        <View style={{ gap: space[3], padding: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
+          <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>
+            {proposal.accepted ? t("followUp.rewrite.accepted") : t("followUp.rewrite.proposal")}
+          </Text>
+          <DiffBlock label={t("followUp.form.question")} before={proposal.before.question} after={proposal.question} />
+          <DiffBlock label={t("followUp.form.hints")} before={proposal.before.hints} after={proposal.hints.join("\n")} />
+          {problem ? <InlineError text={t(problem === "questionRequired" ? "followUp.error.questionRequired" : "followUp.error.flagPrefix")} /> : null}
+          <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: space[2] }}>
+            <Btn kind="quiet" label={t("followUp.rewrite.discard")} a11y={t("followUp.rewrite.discardA11y")} disabled={disabled} onPress={onDiscard} />
+            {proposal.accepted ? null : <Btn kind="accent" label={t("followUp.rewrite.accept")} a11y={t("followUp.rewrite.acceptA11y")} disabled={disabled || !!problem} onPress={onAccept} />}
+          </View>
+        </View>
+      ) : null}
+    </View>
+  );
+}
 
 // The five inputs of Edit follow-up. They are uncontrolled (`defaultValue`) and mount once the record has loaded.
 function EditFieldsForm({ fields, errors, onChange }: { fields: EditFields; errors: EditErrors; onChange(key: keyof EditFields): (v: string) => void }) {

@@ -11,7 +11,7 @@ import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
   applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, hintsToSend, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
-  clockText, whenText, historyState, mergeHistory, linkRefs, splitTables, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
+  diffChanged, lineDiff, proposalProblem, clockText, whenText, historyState, mergeHistory, linkRefs, splitTables, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
 import { followUpActions, followUpEditArgs, followUpMissingArgs } from "../server/follow-up-actions.ts";
@@ -630,4 +630,16 @@ test("report and due times show in the board zone (#2384)", () => {
   // No zone from the server: the zone of the runtime, as before.
   assert.equal(whenText(at), new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
   assert.equal(clockText(at), new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+});
+
+test("The rewrite proposal shows as a line diff and runs the checks of a manual edit", () => {
+  assert.deepEqual(lineDiff("a\nb\nc", "a\nx\nc"), [{ kind: "same", text: "a" }, { kind: "del", text: "b" }, { kind: "add", text: "x" }, { kind: "same", text: "c" }]);
+  assert.deepEqual(lineDiff("", "a"), [{ kind: "add", text: "a" }]);
+  assert.deepEqual(lineDiff("a", ""), [{ kind: "del", text: "a" }]);
+  assert.equal(diffChanged(lineDiff("a\nb", "a\nb")), false);
+  assert.equal(diffChanged(lineDiff("a", "b")), true);
+  assert.equal(proposalProblem({ question: "Check CI", hints: ["a"] }), null);
+  assert.equal(proposalProblem({ question: "  ", hints: [] }), "questionRequired");
+  assert.equal(proposalProblem({ question: "--json", hints: [] }), "flagPrefix");
+  assert.equal(proposalProblem({ question: "ok", hints: ["fine", "-x"] }), "flagPrefix");
 });

@@ -11,7 +11,8 @@ import {
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
-import { followUpEdit, followUpGet } from "./shared/follow-up-edit-rpc";
+import { followUpEdit, followUpGet, followUpRewrite } from "./shared/follow-up-edit-rpc";
+import { createFollowUpRewrite } from "./server/follow-up-rewrite";
 import { followUpMissingGet, followUpMissingAnswer } from "./shared/follow-up-missing-rpc";
 import { readPreferences, readTimeZone, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
@@ -371,6 +372,16 @@ export default function contribute(server: PluginServerContext) {
     snapshot: repoSnapshot,
     titles: issueTitles,
   });
+  const followUpRewriter = createFollowUpRewrite({
+    checkRepo,
+    checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
+    settings: readSettings,
+    lightModels,
+    reports: (repo, id) => apm.followUpReports(repo, id),
+    missing: (repo, id) => apm.followUpMissingGet(repo, id),
+    log: (m) => console.warn(m),
+  });
+  handle(followUpRewrite, ({ repo, id, instruction, question, hints, fromMissing }, { paseo }) => followUpRewriter.rewrite(paseo, { repo, id, instruction, question, hints, fromMissing }));
   handle(decideRpc, ({ repo, id, option, note, pattern }) => apm.decide(repo, id, option, note, pattern));
   handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
   handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown, pattern, decision, role, scope }) => apm.permission(repo, run, request, answer, answers, note, draft, shown, { pattern, decision, role, scope }));

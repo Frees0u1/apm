@@ -324,6 +324,17 @@ Component `EditFieldsForm` in `client/FollowUpForms.tsx`.
 | Edit follow-up › Hints | control |
 | Edit follow-up › End date | control |
 
+## Edit follow-up
+
+Component `RewriteBox` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Edit follow-up › Instruction | control |
+| Edit follow-up › Rewrite | control |
+| Edit follow-up › Accept | control |
+| Edit follow-up › Discard | control |
+
 ## Schedule
 
 Component `EditScheduleSheet` in `client/FollowUpForms.tsx`.
