@@ -10,6 +10,8 @@ export type MergeQueueEntryLike = {
 };
 
 export type RunLike = {
+  title?: string | null;
+  agentId?: string | null;
   role?: string | null;
   state: string;
   ref?: { issue?: number | null; pr?: number | null } | null;

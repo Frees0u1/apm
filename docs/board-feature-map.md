@@ -154,11 +154,19 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 ## In flight row
 
-Component `InFlightRowView` in `client/InFlight.tsx`.
+Component `Row` in `client/InFlight.tsx`.
 
 | Name | Kind |
 |---|---|
 | In flight row › Open agent, review or GitHub | control |
+
+## In flight issue
+
+Component `IssueRow` in `client/InFlight.tsx`.
+
+| Name | Kind |
+|---|---|
+| In flight issue › Open agent or GitHub issue | control |
 
 ## Recently merged
 

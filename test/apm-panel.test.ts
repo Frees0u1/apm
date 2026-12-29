@@ -987,7 +987,7 @@ const decision = (id: string) => ({ id, kind: "stalled", question: "Retry?", fac
 // The sidebar's read of a repository (`panel-sidebar`), cut from a whole panel fixture.
 const counts = (needs: number, flight = 0) => ({
   needsYou: { items: [], handled: [], counts: { question: needs, approval: 0, run: 0, pr: 0 }, total: needs },
-  inFlight: Array<never>(flight), recentlyMerged: [],
+  inFlight: Array<never>(flight), inFlightIssues: [], recentlyMerged: [],
 });
 const side = (checkout: string, p: Panel) => ({ checkout, panel: null, side: partJson("panel-sidebar", p) as LiveSidebar, error: null });
 
@@ -995,7 +995,7 @@ test("sidebarOf: totals the repositories and counts today from dayStart", () => 
   const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { opened: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
   const b = panel({ supervisorMode: "autopilot", decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { opened: [NOW - 5], merged: [] }, runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", drain: false, hard: true }] });
   const s = sidebarOf([
-    { repo: "acme/widgets", forYou: counts(2, 1), read: side("/x", a), host: hostOf(false) },
+    { repo: "acme/widgets", forYou: { ...counts(2), inFlightIssues: [{ issue: 7, stage: "coding", title: null, agentId: null }] }, read: side("/x", a), host: hostOf(false) },
     { repo: "acme/gadgets", forYou: counts(1, 2), read: side("/y", b), host: hostOf(false) },
   ], DAY);
   assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, needsYou: 3, inFlight: 3, byRepo: [{ repo: "acme/widgets", needsYou: 2, inFlight: 1 }, { repo: "acme/gadgets", needsYou: 1, inFlight: 2 }], running: 2, todayOpened: 3, todayMerged: 1, errors: [] });
