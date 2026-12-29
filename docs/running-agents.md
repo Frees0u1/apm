@@ -109,7 +109,9 @@ Useful flags:
 - `--since 7d|12h|<date>|all`: set the time window (default `30d`; a bare date is UTC midnight).
 - `--json`: emit every run as JSON.
 
-`stats` reads existing local transcripts from Claude Code (`~/.claude/projects`) and Codex (`$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions`, default `~/.codex`) for the primary checkout, worktrees under `worktreeDir`, and the folders of the engine's run records (the Paseo worktrees of its runs). The run record also gives the role, issue and PR of an engine run. It records nothing and costs nothing until you run it. Antigravity (`agy`) keeps no readable transcript, so its runs are not counted.
+`stats` reads existing local transcripts from Claude Code (`~/.claude/projects`) and Codex (`$CODEX_HOME/sessions` and `$CODEX_HOME/archived_sessions`, default `~/.codex`) for the primary checkout, worktrees under `worktreeDir`, and the folders of the engine's run records (the Paseo worktrees of its runs). The run record also gives the role, issue and PR of an engine run. It runs only when you invoke it and leaves the state directory unchanged. Antigravity (`agy`) keeps no readable transcript, so its runs are not counted.
+
+`stats` caches a compact digest of each transcript file at `$XDG_CACHE_HOME/apm/stats/transcripts.json` (default `~/.cache/apm/stats/transcripts.json`), outside the state directory. Each entry stores the file's modification time, size, timestamps, prompt classifications, and token usage so repeated runs do not parse unchanged files again. The cache drops missing files, caps its entry count, and discards the file when the kit version or schema changes. Delete that file to clear the cache.
 
 Gemini models have no built-in prices; add them under `stats.prices` in your profile (a prefix such as `gemini-4-neon` covers `gemini-4-neon-high`). A subscription is not billed per token, so the cost is a comparison rather than a bill. A cost marked `*` includes tokens from a model without a price; add missing prices (such as Codex models) under `stats.prices`. The board shows the same figures in its Stats view ([board.md](board.md)). Background and limits: [docs/reports/agent-stats.md](reports/agent-stats.md).
 
@@ -123,6 +125,14 @@ Gemini models have no built-in prices; add them under `stats.prices` in your pro
 - Share of the other handovers that no verifier ran on.
 
 While a PR's reviewers are running, the engine holds a conflict's `sync-main` so it joins the `review-fix` turn instead of costing an extra turn and handover. Definitions: [workflow/spec/report.md](../workflow/spec/report.md) ("Flow metrics").
+
+### Slow RPC metrics
+
+`apm-flow stats --slow-rpc [--since <d>] [--method <prefix>] [--json]` reads `ws_slow_request` lines from Paseo's daemon log in the `apm-flow` process. The default for `--since` is `7d`.
+
+The command prints the time, the method name and the duration in milliseconds for each slow request, oldest first, plus a count line. It prints no other text from the log and no file path. Use `--method <prefix>` (for example `apm.`) to filter by method prefix. Use `--json` for machine-readable output.
+
+A follow-up run can run `stats --slow-rpc` next to `stats --tabs` with no access to `~/.paseo` and no permission ask. Definitions: [workflow/spec/report.md](../workflow/spec/report.md) ("Slow RPC metrics").
 
 ### Permission asking
 
