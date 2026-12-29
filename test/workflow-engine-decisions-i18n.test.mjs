@@ -6,6 +6,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { renderMessage } from "../shared/i18n/render.mjs";
+
+test("missing item explanations name the action in both languages", () => {
+  for (const code of ["tier0", "sandbox", "write", "network", "program", "unmatched"]) {
+    const msg = { key: "kit.followUpMissing.why." + code, vars: { id: "fu-1" } };
+    assert.match(renderMessage("en", msg, ""), /edit fu-1.*ignore/);
+    assert.match(renderMessage("zh-CN", msg, ""), /edit fu-1.*忽略/);
+  }
+});
 import { askStep, openAsk } from "../workflow/lib/engine/asks.mjs";
 import { blockedStep } from "../workflow/lib/engine/blocked.mjs";
 import { DECISION_KINDS, decide, describeDecision, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";

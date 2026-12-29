@@ -61,7 +61,7 @@ The kit's policies, and the roles that use them:
 | `setup` | read, write, git, push, gh-read, gh-write | setup |
 | `supervisor` | read, gh-read, gh-write, state | supervisor |
 
-The `follow-up` role ([engine.md](engine.md), Follow-up run) reads only. Its broker rules are the planner's read set with one change: `intake-file` is a plain deny, with no inline allow and no ask. It can run the read commands of every role. `apm-flow follow-up edit`, `apm-flow follow-up report` and `apm-flow follow-up try` are state writes that only the supervisor and the maintainer run. `apm-flow follow-up seen` is a state write that no worker role runs: only the maintainer runs it.
+The `follow-up` role ([engine.md](engine.md), Follow-up run) reads only. Its broker rules are the planner's read set with one change: `intake-file` is a plain deny, with no inline allow and no ask. It can run the read commands of every role. The `follow-up` role runs `apm-flow stats --slow-rpc` with no permission ask, and the Tier 0 guard of `~/.paseo` stays unchanged. `apm-flow follow-up edit`, `apm-flow follow-up report` and `apm-flow follow-up try` are state writes that only the supervisor and the maintainer run. `apm-flow follow-up seen` is a state write that no worker role runs: only the maintainer runs it.
 
 `primary`, `install`, `paseo-plugin` and `admin` are in no kit policy. There is no merge capability: no agent merges (the engine process does, [merge.md](merge.md)); Tier 0 refuses `gh pr merge`, the merge API and `apm-flow merge` to every role whatever its policy, in the broker and in each provider's compiled deny rules. A local profile replaces a policy's list with `permissions.policies.<policy>: [capabilities]` ([config.md](config.md)); a grant (section 4) allows one kind of request.
 
@@ -399,6 +399,10 @@ An answered card counts from its answer, also before the engine applies the answ
 Tier 0 invariant denials (`tier === 0` or `rule.startsWith("invariant:")`) and non-grantable shapes (`unrecognized command (...)`, `shell redirect`, compound `&&`, `Read`, `Edit`, `Fetch`, `sub_agent`, `question`, `other`, `mcp`, `sh`, `bash`, `zsh`, `sh -c`, `bash -c`, `zsh -c`, `node`, `node -e`, `python`, `python -c`, `python3`, `python3 -c`, `ruby`, `perl`, `sudo`, `su`) never raise a grantable `Allow` card. Permission events record `tier` alongside `rule` and `subject`.
 
 ## Follow-up proposals
+
+APM also identifies Tier 0 when the broker records an `invariant:` denial without a path or when a command violates a Tier 0 rule. The path check uses the command parser to exclude search terms. It treats repeated slashes and `/./` as one slash.
+
+For each item that cannot get an entry, APM explains the cause and gives two actions. Edit the follow-up with `apm-flow follow-up edit <id>` to remove the need for the item, or ignore the item. A Tier 0 path in the item or its reason takes priority over a sandbox refusal. APM excludes search terms and run worktrees from this path check. Otherwise, a repeat refusal by the provider sandbox takes priority when an entry already covers the item. Other causes include unmatched text, writes, network or tool calls and programs outside the read-only list.
 
 A `follow-up-missing` card ([engine.md](engine.md), "Missing-permission card") proposes `allow` entries for the role `follow-up`. The text of a `missing` item comes from an agent, so it is never a pattern by itself. `readOnlyProposal` (`engine/follow-up-missing.mjs`) gives a pattern only when all of these are true:
 
