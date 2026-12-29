@@ -323,6 +323,7 @@ type Messages = {
   readonly "kit.forYou.supervisor.approveFailed.changes-requested": string;
   readonly "kit.forYou.supervisor.approveFailed.already-approved": string;
   readonly "kit.forYou.supervisor.approveFailed.self-authored": string;
+  readonly "kit.forYou.supervisor.approveFailed.core-contract": string;
   readonly "kit.forYou.supervisor.approveFailed.other": string;
   readonly "kit.cards.engineError": string;
   readonly "kit.cards.noCheckout": string;

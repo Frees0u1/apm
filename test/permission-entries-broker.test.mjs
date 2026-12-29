@@ -15,7 +15,7 @@ const entry = (id, decision, pattern, over = {}) => ({ id, role: "implementer", 
 const ask = (command, grants = [], over = {}, role = "implementer") => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants, request: bash(command), ctx: { ...ctx, ...over } });
 const NOW = Date.parse("2026-12-26T10:00:00Z");
 
-test("AC-1: a Tier 0 invariant beats a local allow entry, a grant and a configured allow rule", () => {
+test("contract: AC-1: a Tier 0 invariant beats a local allow entry, a grant and a configured allow rule", () => {
   const d = ask("gh pr merge 1", [entry("e1", "allow", "gh pr merge *"), { id: "g1", role: "*", pattern: "gh pr merge *" }], { rules: [{ match: "command gh pr merge *", decision: "allow" }] });
   assert.equal(d.decision, "deny");
   assert.equal(d.tier, 0);

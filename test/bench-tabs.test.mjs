@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { jsonBytes, Missing, openSession } from "../scripts/bench-tabs/harness.ts";
 import { median, renderBytes, renderFirst, renderHeader, renderNotes, renderTable, summarize } from "../scripts/bench-tabs/format.mjs";
 import { resolveBenchIdentity } from "../scripts/bench-tabs/identity.mjs";
-import { FIRST_CONTENT, NOT_TIMED, SHELL, TAB_NAMES, TABS } from "../scripts/bench-tabs/reads.mjs";
+import { FIRST_CONTENT, NOT_TIMED, SHELL, TAB_NAMES, TABS, WORKER_READS } from "../scripts/bench-tabs/reads.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -194,6 +194,7 @@ test("openSession: every read of a ref without its method or export rejects with
     const s = await openSession({ root: dir, cli: "none", repo: "o/r", checkout: dir });
     const names = Object.keys(s.readsOf);
     assert.ok(names.includes("supervisorSummary") && names.includes("docsList"));
+    assert.ok(WORKER_READS.has("supervisorSummary"), "supervisorSummary runs through the warm worker");
     for (const name of names) await assert.rejects(s.readsOf[name](), Missing, `${name} is n/a`);
     s.stop();
   } finally {
