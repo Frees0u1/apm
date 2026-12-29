@@ -393,7 +393,7 @@ export type PlanIssue = {
   number: number; labels: { name: string }[]; items: { body: string; at: string; login: string; bot: boolean }[];
   complete?: boolean; lastEditedAt?: string | null; editor?: string | null; editorBot?: boolean;
 };
-const PLAN_KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check"];
+const PLAN_KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check", "browser"];
 const texts = (v: unknown, min = 0) => Array.isArray(v) && v.length >= min && v.every((s) => typeof s === "string" && s.trim());
 function reviewShapeOk(r: { reviewers?: unknown; why?: unknown } | null | undefined): boolean {
   if (!r || typeof r !== "object" || Array.isArray(r) || !Array.isArray(r.reviewers) || typeof r.why !== "string" || !r.why.trim()) return false;
@@ -405,6 +405,7 @@ function planShapeOk(p: Record<string, unknown>, sizes: string[]): boolean {
   if (!size || p.v !== 1 || Object.keys(p).some((k) => !PLAN_KEYS.includes(k))) return false;
   if (!texts(p.ac, 1) || !texts(p.nonGoals) || !texts(p.paths, 1)) return false;
   if (p.check !== undefined && !(typeof p.check === "string" && /^(lint|type|test|doctor|api|none):\s*\S/.test(p.check))) return false;
+  if (p.browser !== undefined && typeof p.browser !== "boolean") return false;
   const split = size === sizes.at(-1);
   if (split ? !Array.isArray(p.children) || p.children.length < 2 : p.children !== undefined) return false;
   return reviewShapeOk(p.review as { reviewers?: unknown; why?: unknown } | null | undefined);
