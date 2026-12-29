@@ -126,6 +126,14 @@ Gemini models have no built-in prices; add them under `stats.prices` in your pro
 
 While a PR's reviewers are running, the engine holds a conflict's `sync-main` so it joins the `review-fix` turn instead of costing an extra turn and handover. Definitions: [workflow/spec/report.md](../workflow/spec/report.md) ("Flow metrics").
 
+### Slow RPC metrics
+
+`apm-flow stats --slow-rpc [--since <d>] [--method <prefix>] [--json]` reads `ws_slow_request` lines from Paseo's daemon log in the `apm-flow` process. The default for `--since` is `7d`.
+
+The command prints the time, the method name and the duration in milliseconds for each slow request, oldest first, plus a count line. It prints no other text from the log and no file path. Use `--method <prefix>` (for example `apm.`) to filter by method prefix. Use `--json` for machine-readable output.
+
+A follow-up run can run `stats --slow-rpc` next to `stats --tabs` with no access to `~/.paseo` and no permission ask. Definitions: [workflow/spec/report.md](../workflow/spec/report.md) ("Slow RPC metrics").
+
 ### Permission asking
 
 Plain `apm-flow stats` also prints how permission requests were settled in the `--since` window (`permissions` in `--json`), per role and per day:
