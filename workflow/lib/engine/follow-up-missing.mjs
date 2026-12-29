@@ -56,6 +56,10 @@ function whyNotGrantable(raw, refusal, { covered, sandbox }) {
   return refusal;
 }
 
+export function missingExplanation(item, language) {
+  return renderMessage(language, item.whyMsg, item.why ?? item.sandboxNote ?? "");
+}
+
 function explanation(raw, code, id) {
   if (!code) return {};
   const whyMsg = { key: "kit.followUpMissing.why." + code, vars: { id: id ?? "<id>" } };

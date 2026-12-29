@@ -8,7 +8,7 @@ import { namesGuardedPath } from "../workflow/lib/rules.mjs";
 import { followUpMissing } from "../workflow/lib/cli/local.mjs";
 import { decide, describeDecision, openDecisions, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import {
-  answerMissingItems, collectMissingItems, currentMissingItems, markAllowed, openFollowUpMissingCard, readOnlyProposal,
+  answerMissingItems, collectMissingItems, currentMissingItems, markAllowed, missingExplanation, openFollowUpMissingCard, readOnlyProposal,
 } from "../workflow/lib/engine/follow-up-missing.mjs";
 import { addFollowUp, formatFollowUp, getFollowUp, ignoreMissing, listFollowUps, recordFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
@@ -58,7 +58,7 @@ it("explains missing items before the run text is sanitized", () => {
     assert.equal(namesGuardedPath("cat ~/.paseo/worktrees/id/../log"), true);
     engine.config.report = { language: "zh-CN" };
     const cli = { options: () => [] };
-    const args = { engine, id: "fu-1", fm: { currentMissingItems: () => items } };
+    const args = { engine, id: "fu-1", fm: { currentMissingItems: () => items, missingExplanation } };
     assert.match(followUpMissing(cli, args).out, /第 0 级规则/);
     assert.deepEqual(followUpMissing(cli, { ...args, json: true }).json.items, items);
   } finally {

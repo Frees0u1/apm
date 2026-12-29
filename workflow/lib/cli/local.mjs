@@ -5,7 +5,6 @@ import { loadChecked } from "../kit-intact.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { renderMessage } from "../../../shared/i18n/render.mjs";
 
 // Every module loads through `need`: a failed load exits 75 with the install marker, and the kit is checked after each
 // load, before the command acts (workflow/spec/engine.md, Kit guard).
@@ -65,7 +64,7 @@ export function followUpMissing(cli, { fm, engine, id, by, json }) {
     if (!allow.length && !ignore.length) {
       const items = fm.currentMissingItems(engine, id);
       const lines = items.map((i) => {
-        const why = renderMessage(engine.config.report?.language ?? "en", i.whyMsg, i.why ?? i.sandboxNote ?? "");
+        const why = fm.missingExplanation(i, engine.config.report?.language ?? "en");
         const status = i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable";
         return [i.key, status, i.reason && `reason: ${i.reason}`, why].filter(Boolean).join("  ");
       });
