@@ -319,7 +319,7 @@ test("approvePrGated refuses rewritten contract assertion, removed/renamed contr
 test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, invalid status, undefined content, and regex after if-condition", (t) => {
   const { dir, agentId, pr, head } = setupApproveEnv(t, { pr: 43 });
 
-  // Finding #1: head moves between initial view and file list read -> refused, no APPROVE posted.
+  // Head moves between initial view and file list read -> refused, no APPROVE posted.
   const callsRace = [];
   const ghHeadMoved = makeGh({
     files: [{ filename: "README.md", status: "modified" }],
@@ -332,7 +332,7 @@ test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, i
   );
   assert.ok(!callsRace.some((a) => a.includes("event=APPROVE")));
 
-  // Finding #1 (base moved): baseRefOid changes before recheck -> refused.
+  // Base moves between initial view and file list read -> refused.
   const ghBaseMoved = makeGh({
     files: [{ filename: "README.md", status: "modified" }],
     recheckView: { headRefOid: head, baseRefOid: "d".repeat(40) },
@@ -342,7 +342,7 @@ test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, i
     (err) => err.gateCode === "core-contract" && /base moved during check/.test(err.message),
   );
 
-  // Finding #2: missing changedFiles count -> fails closed.
+  // Missing changedFiles count -> fails closed.
   const ghNoCount = makeGh({
     files: [{ filename: "README.md", status: "modified" }],
     omitChangedFiles: true,
@@ -352,7 +352,7 @@ test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, i
     (err) => err.gateCode === "core-contract" && /changedFiles count is missing or invalid/.test(err.message),
   );
 
-  // Finding #2 (duplicate filenames): 2 entries for same file vs changedFiles=2 -> fails closed.
+  // Duplicate filenames: 2 entries for same file vs changedFiles=2 -> fails closed.
   const ghDupNames = makeGh({
     files: [
       { filename: "README.md", status: "modified" },
@@ -365,7 +365,7 @@ test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, i
     (err) => err.gateCode === "core-contract" && /count mismatch/.test(err.message),
   );
 
-  // Finding #3: missing or unknown status -> fails closed; rename without previous_filename -> fails closed.
+  // Missing or unknown status -> fails closed; rename without previous_filename -> fails closed.
   const ghMissingStatus = makeGh({
     files: [{ filename: "lib/a.mjs" }],
     changedFiles: 1,
@@ -383,7 +383,7 @@ test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, i
     (err) => err.gateCode === "core-contract" && /no previous_filename/.test(err.message),
   );
 
-  // Finding #4: undefined content from contents API -> fails closed; explicit "" for empty file succeeds.
+  // Undefined content from contents API -> fails closed; explicit "" for empty file succeeds.
   const ghUndefContent = makeGh({
     files: [{ filename: "test/deleted.test.mjs", status: "removed" }],
     baseContents: () => undefined,
@@ -399,7 +399,7 @@ test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, i
   const okEmpty = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghEmptyFile, now: T0 + 1070 });
   assert.equal(okEmpty.pr, pr);
 
-  // Finding #5: regex after `if (ok)` must not hide a following contract test (both TS parser and fallback scanner).
+  // Regex after `if (ok)` must not hide a following contract test (both TS parser and fallback scanner).
   const regexAfterIf = `
 if (ok) /[(]/.test(text);
 test("contract: after if regex", () => {
