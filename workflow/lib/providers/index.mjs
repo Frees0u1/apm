@@ -38,7 +38,8 @@
 //   keepsModelFrontmatter true: an installed agent .md keeps its `model:` key
 //   observableSkills true: Paseo timeline skill-load entries are understood by skillsIn() (false/omitted: skillsLoaded returns null)
 //   settingsBinary the command name that takes the kit's `--settings` rule file (agy)
-//   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it) or "none"
+//   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it),
+//                 "escalate" (only outside the provider sandbox, after the broker approves; codex browser) or "none"
 import agy from "./agy.mjs";
 import claude from "./claude.mjs";
 import codebuddy from "./codebuddy.mjs";
