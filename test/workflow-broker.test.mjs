@@ -3312,12 +3312,15 @@ test("broker: profile set|unset|edit and engine handoff stay pending as admin-as
       assert.deepEqual([rec.held, rec.pattern, rec.draft], ["admin-ask", null, undefined], `${role}: ${cmd}`);
     }
   }
-  // Wrappers, node bin/apm-flow.mjs, sh -c and joined commands stay pending as admin-ask even with grants.
+  // Wrappers, node bin/apm-flow.mjs, sh -c, xargs and joined commands stay pending as admin-ask even with grants and unattended mode.
   for (const cmd of [
     "env FOO=1 apm-flow profile set Top3 k v",
     "node bin/apm-flow.mjs engine handoff --issue 2441 --to claude",
     "sh -c 'apm-flow profile set Top3 k v'",
     "git status && apm-flow engine handoff --issue 2441 --to claude",
+    "echo set Top3 k v | xargs apm-flow profile",
+    "echo handoff --issue 1 | xargs apm-flow engine",
+    "echo profile set Top3 k v | xargs apm-flow",
   ]) {
     const d = decide({ run: { role: "implementer", provider: "codebuddy" }, policy: rolePolicy({}, "implementer"), grants, request: bash(cmd), ctx: richCtx });
     assert.deepEqual([d.decision, d.held], ["pending", "admin-ask"], cmd);

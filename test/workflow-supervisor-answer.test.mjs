@@ -431,6 +431,8 @@ test("#2460: supervisor answer refuses both allow and deny for admin-ask command
     { id: "p-punset", name: "Bash", input: { command: "apm-flow profile unset Top3 providers.codex.tiers.light" } },
     { id: "p-pedit", name: "Bash", input: { command: "apm-flow profile edit Top3 --changes '{}'" } },
     { id: "p-ehand", name: "Bash", input: { command: "apm-flow engine handoff --issue 2441 --to claude" } },
+    { id: "p-xprof", name: "Bash", input: { command: "echo set Top3 k v | xargs apm-flow profile" } },
+    { id: "p-xeng", name: "Bash", input: { command: "echo handoff --issue 2441 --to claude | xargs apm-flow engine" } },
   ];
   s.seedRun(adminCmds);
   for (const q of adminCmds) {

@@ -23,7 +23,7 @@ import { isActive } from "./config/permission-entries.mjs";
 import { covers, isNativeQuestion, isPlain, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
 import { cleanHost, hostIn } from "./fetch-host.mjs";
-import { allows } from "./manifest.mjs";
+import { allows, MANIFEST } from "./manifest.mjs";
 import { simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { isInside } from "./paths.mjs";
 import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
@@ -360,7 +360,13 @@ function narrowed(r, u, needsWrite, policy) {
 const INTAKE_MATCH = /^intake-file(?: |$)/;
 // Manifest admin commands marked `ask: true` (`profile set|unset|edit`, `engine handoff`): always wait for the
 // maintainer, never settled by an allow rule, grant or unattended-allow; a hard deny still wins.
-const isAdminAsk = (u) => Boolean(u.c?.apm?.ask && u.c.apm.caps.includes("admin"));
+// Behind `xargs`, stdin can supply the sub-command (`echo set ... | xargs apm-flow profile`, or bare `xargs apm-flow`),
+// so any `xargs` unit whose visible command can reach an admin-ask sub-command holds as `admin-ask` too.
+const hasAdminAskSub = (cmd) => Object.values(MANIFEST[cmd]?.subs || {}).some((x) => x.ask && x.caps.includes("admin"));
+const isAdminAsk = (u) => Boolean(
+  (u.c?.apm?.ask && u.c.apm.caps.includes("admin")) ||
+  (u.c?.xargs && u.c.apm && (u.c.apm.key === "help" || hasAdminAskSub(u.c.apm.key))),
+);
 // Exceptions that may match an unsafe unit: recognized figma-upload, loopback-curl, memory-write, or intake-file.
 function unsafeRuleOk(u, r) {
   const m = r?.match ?? "";
