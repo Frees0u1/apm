@@ -98,9 +98,9 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
   assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("agy"), { engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("muse"), { paths: "broker-only", engineRules: "broker-only" });
-  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only", browser: "none" });
+  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only", browser: "escalate" });
   for (const id of ["claude", "codebuddy", "agy", "muse", "opencode"]) assert.equal(providerFor(id).capabilities.browser, "supported", `${id} can run a browser`);
-  assert.equal(canRunBrowser("codex"), false);
+  assert.equal(canRunBrowser("codex"), true, "codex runs a browser outside its sandbox after the broker approves (#2466)");
   assert.equal(canRunBrowser("agy:pool"), true, "a target reads its base provider");
   assert.equal(canRunBrowser("my-custom-agent"), true, "an unknown provider is allowed");
   assert.deepEqual(capabilityGaps("my-custom-agent"), {});

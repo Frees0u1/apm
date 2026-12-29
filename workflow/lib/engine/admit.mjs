@@ -241,7 +241,7 @@ function pickList(job, ctx, { refuse, notes }) {
   notes.push(...skipped.map((c) => `${c.t} skipped: cannot run a browser`));
   const left = checked.filter((c) => canRunBrowser(c.t));
   if (left.length) return left;
-  refuse(`#${job.issue} needs a browser (its plan touches a verification entry with browser: true), but no ${job.role} provider can run one (${skipped.map((c) => c.t).join(", ") || "none listed"})`);
+  refuse(`#${job.issue} needs a browser (its plan is marked browser: true or touches a verification entry with browser: true), but no ${job.role} provider can run one (${skipped.map((c) => c.t).join(", ") || "none listed"})`);
   return null;
 }
 

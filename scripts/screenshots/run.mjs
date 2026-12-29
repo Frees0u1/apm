@@ -25,6 +25,7 @@ import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./r
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
 import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
+import { launchBrowser } from "./launch.mjs";
 
 // An Agents shot waits until every crate, lane, robot box, stamp and mark has stopped moving (only the robot bob differs).
 const settle = (page) => waitForSettled(() => page.evaluate(readPage));
@@ -439,7 +440,7 @@ try {
     await bundle("agents-harness.tsx", "agents.js", agentsHere);
     html("agents.html", "agents.js");
   }
-  browser = await chromium.launch({ executablePath: chrome });
+  browser = await launchBrowser(chromium, { executablePath: chrome });
   if (FRAMES.length) {
     for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" || name.startsWith("exit-") ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {

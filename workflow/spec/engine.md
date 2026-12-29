@@ -296,9 +296,9 @@ Model and thinking come from the issue's labels for implementers, and from `prov
 
 ### Browser work
 
-A provider adapter declares `capabilities.browser`: `"supported"` or `"none"`. Codex is `"none"`: Chrome stops with `SIGABRT` in its `workspace-write` sandbox, and no setting that keeps the sandbox is known (the cause is in [headless-permissions](../../docs/headless-permissions.md)). Every other built-in provider is `"supported"`. A provider with no adapter is unknown and counts as able to run a browser.
+A provider adapter declares `capabilities.browser`: `"supported"`, `"escalate"` or `"none"`. Codex is `"escalate"`: on macOS, Chrome stops with `SIGABRT` in its Seatbelt sandbox, so the run asks to run the browser command outside the sandbox (`sandbox_permissions: "require_escalated"`), and the broker decides the request (the cause is in [headless-permissions](../../docs/headless-permissions.md)). Every other built-in provider is `"supported"`. Only `"none"` cannot run a browser. No built-in provider is `"none"`. A provider with no adapter is unknown and counts as able to run a browser.
 
-The plan gate marks a plan as browser work when a planned path overlaps the `paths` of a `verification` entry with `browser: true` ([config.md](config.md)). For a new implementer start of such a plan:
+The plan gate marks a plan as browser work when the plan block has `browser: true` ([states.md](states.md), Plans), or when a planned path overlaps the `paths` of a `verification` entry with `browser: true` ([config.md](config.md)). For a new implementer start of such a plan:
 
 1. Provider choice (gate 5) removes each provider that cannot run a browser before it balances. It adds the note `<provider> skipped: cannot run a browser`. A named provider, a forced start, a `--provider` start and the turns of a bound implementer do not change.
 2. When no provider is left, admission refuses the start with a reason that says the issue needs a browser and names the providers that cannot run one. The refusal does not clear by itself.

@@ -272,7 +272,7 @@
           "browser": {
             "type": "boolean",
             "default": false,
-            "description": "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one (codex)"
+            "description": "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one"
           }
         },
         "required": [

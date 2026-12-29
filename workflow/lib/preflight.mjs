@@ -109,7 +109,7 @@ export function providerCapabilitiesCheck(config) {
     if (providerFor(p) === null) return [`${p}: not a built-in provider; the broker alone enforces its rules`];
     return g.length ? [`${p}: ${g.map(([k, v]) => `${k} ${v}`).join(", ")}${providerFor(p).capabilities.rules === "supported" ? "" : " (no compiled profile)"}`] : [];
   });
-  return check("provider.capabilities", !gaps.length, gaps.length ? gaps.join("; ") : `${providers.join(", ") || "no provider"}: no capability gaps`, "the broker alone enforces each gap named (workflow/spec/permissions.md, Providers); nothing to fix unless you need provider-side rules there", "warn");
+  return check("provider.capabilities", !gaps.length, gaps.length ? gaps.join("; ") : `${providers.join(", ") || "no provider"}: no capability gaps`, "the broker alone enforces each gap named (workflow/spec/permissions.md, Providers); browser escalate: the run asks to run a browser command outside the sandbox, and the broker decides; nothing to fix unless you need provider-side rules there", "warn");
 }
 
 export const GITHUB_RATE_LIMIT_WARN = 500;

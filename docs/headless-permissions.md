@@ -120,18 +120,19 @@ APM applies these profiles to engine-started runs, or when you launch a provider
 
 ### Browser work and Codex
 
-A Codex run in the `workspace-write` sandbox cannot start Chrome. Playwright fails with `browserType.launch: Target page, context or browser has been closed`, and the Chrome process gets `SIGABRT`. This stops commands such as `npm run screenshots`.
+On macOS, Chrome cannot start inside the Codex sandbox. Chrome registers a Mach service when its browser process starts (`bootstrap_check_in org.chromium.Chromium.MachPortRendezvousServer.<pid>`). The Codex Seatbelt policy refuses this with `Permission denied (1100)`, and Chrome stops with `SIGABRT`. Playwright then fails with `browserType.launch: Target page, context or browser has been closed`. The failure is in the browser process, so `--no-sandbox` and `chromiumSandbox: false` do not help. APM found no Codex setting that allows the Mach service and keeps the sandbox (it checked the permission profile keys of Codex 0.179.0). APM does not open the sandbox (`danger-full-access`).
 
-APM did not find a setting that fixes this and keeps the sandbox. The Codex profile keys that APM sets (`networkAccess`, `allowGitMetadata`) do not change it. Opening the sandbox (`danger-full-access`) is not a fix, and APM does not do it.
+A Codex run takes screenshots the same way as the other providers: it runs the browser command outside its sandbox, and the broker decides the request.
 
-Instead, APM treats Codex as a provider that cannot run a browser (`capabilities.browser: "none"`):
+- The run requests `sandbox_permissions: "require_escalated"` for the command. Codex sends the request to Paseo, and the broker judges the command as for any provider. A `verification` command is `test` for the implementer, so the broker allows it.
+- `apm-work-issue` tells the implementer to do this when the sandbox stops the browser. APM's own `npm run screenshots` says the same in its error when it runs inside the Codex sandbox (`CODEX_SANDBOX=seatbelt`).
+- `apm-flow doctor` lists `browser escalate` for Codex under `provider.capabilities`. This is a known limit, not a fault.
 
-- Set `browser: true` on each `verification` entry whose command starts a browser ([configuration](configuration.md)). This repository sets it on `screenshots` and `motion`.
-- New implementer work whose plan touches the paths of such an entry does not start on Codex. It starts on another provider of the profile. If no provider of the profile can run a browser, admission refuses the start and says why.
-- If the work is already pinned to Codex and the implementer stops, the stall card offers a move only to a provider that can run a browser. `apm-flow engine handoff` does the same.
-- A repository that does not set `browser` on its `verification` entries gets no routing and no warning.
+The engine also keeps browser work away from a provider whose adapter declares `capabilities.browser: "none"`. No built-in provider declares it.
 
-`apm-flow doctor` lists `browser none` for Codex under `provider.capabilities`. This is a known limit, not a fault.
+- Set `browser: true` on each `verification` entry whose command starts a browser ([configuration](configuration.md)). This repository sets it on `screenshots` and `motion`. The planner also marks a plan with `browser: true` when an acceptance criterion needs screenshots or a real browser.
+- New implementer work with such a plan does not start on a provider that cannot run a browser. It starts on another provider of the profile. If no provider of the profile can run a browser, admission refuses the start and says why.
+- If the work is already pinned to such a provider and the implementer stops, the stall card offers a move only to a provider that can run a browser. `apm-flow engine handoff` does the same.
 
 ## Provider defaults and setup
 

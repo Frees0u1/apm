@@ -64,7 +64,7 @@ Run `apm-flow config` to print the effective result. `apm-flow init` writes `.gi
 
 A repository with a web UI and no `verification` entry gets a proposal from `apm-flow init --propose` (printed only, with placeholder `artifact` and `command`: the repository must add the capture script). `apm-flow doctor` warns (`verification.ui`) until an entry's `paths` match the UI. The planner asks the maintainer before work starts when a screenshot criterion has no matching entry.
 
-An entry can set `browser: true` (default `false`) when its command starts a browser. New implementer work whose plan touches the paths of such an entry does not start on a provider that cannot run a browser (Codex). A config without the key keeps working, but it gets no routing. See [headless permissions](headless-permissions.md#browser-work-and-codex).
+An entry can set `browser: true` (default `false`) when its command starts a browser. New implementer work whose plan touches the paths of such an entry does not start on a provider that cannot run a browser. A plan can also carry the mark itself. Codex runs a browser command outside its sandbox after the broker approves the request. A config without the key keeps working. It gets no routing by `paths` until it sets the key, but a plan marked `browser: true` is still routed. See [headless permissions](headless-permissions.md#browser-work-and-codex).
 
 This repository's `verification` list has five entries. `screenshots` and `motion` set `browser: true`:
 
