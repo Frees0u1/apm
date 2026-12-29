@@ -4,7 +4,8 @@
 // broker decides as it does for every other provider. So the failure names that step instead of a bare Playwright error.
 import { firstLine } from "../../shared/helpers.mjs";
 
-// The hint for a Chrome start that failed in a provider sandbox, or null when the failure has another cause.
+// The hint for a Chrome start that failed inside the Codex sandbox, or null outside it. Any start failure there gets the
+// hint: the step it names (run outside the sandbox) is the right next step for each of them.
 export function sandboxLaunchHint(env = process.env) {
   if (env.CODEX_SANDBOX !== "seatbelt") return null;
   return [
