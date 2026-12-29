@@ -1,5 +1,7 @@
 // Single list of core contracts that require maintainer review before merge.
 // The planner skill, the verifier text, and `approvePrGated` all refer to this module.
+import { createRequire } from "node:module";
+import { ignore } from "../../shared/ignore.mjs";
 
 export const CONTRACT_MARK = "contract: ";
 
@@ -18,6 +20,19 @@ const REGEX_PREV_KEYWORDS = new Set([
   "return", "throw", "case", "in", "of", "typeof", "void", "delete",
   "await", "yield", "new", "else", "do",
 ]);
+const CONDITION_KEYWORDS = new Set(["if", "while", "for", "with"]);
+
+let cachedTs;
+function loadTypeScript() {
+  if (cachedTs !== undefined) return cachedTs;
+  try {
+    cachedTs = createRequire(import.meta.url)("typescript");
+  } catch (err) {
+    ignore("typescript is an optional devDependency; fall back to lexical scanner when absent", err);
+    cachedTs = null;
+  }
+  return cachedTs;
+}
 
 export function normalizeRepoPath(filePath) {
   return String(filePath || "").replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
@@ -45,6 +60,7 @@ function isIdentPart(ch) {
 
 function canPrecedeRegex(prevKind, prevValue) {
   if (!prevKind) return true;
+  if (prevKind === "cond-close") return true;
   if (prevKind === "punct") return !(")]}".includes(prevValue));
   if (prevKind === "ident") return REGEX_PREV_KEYWORDS.has(prevValue);
   return false;
@@ -235,6 +251,17 @@ function handleIdentifier(state) {
   state.prevValue = ident;
 }
 
+function handleParenClose(state) {
+  if (state.parenDepth > 0) state.parenDepth--;
+  const isCondition = state.parenStack.pop() ?? false;
+  if (state.activeTest && state.parenDepth === state.activeTest.targetParenDepth) {
+    recordBlock(state.blocks, state.activeTest.name, state.src.slice(state.activeTest.start, state.i));
+    state.activeTest = null;
+  }
+  state.prevKind = isCondition ? "cond-close" : "punct";
+  state.prevValue = ")";
+}
+
 function handleDelimiter(state, ch) {
   state.i++;
   if (ch === "{") {
@@ -247,13 +274,11 @@ function handleDelimiter(state, ch) {
       return;
     }
   } else if (ch === "(") {
+    state.parenStack.push(state.prevKind === "ident" && CONDITION_KEYWORDS.has(state.prevValue));
     state.parenDepth++;
   } else if (ch === ")") {
-    if (state.parenDepth > 0) state.parenDepth--;
-    if (state.activeTest && state.parenDepth === state.activeTest.targetParenDepth) {
-      recordBlock(state.blocks, state.activeTest.name, state.src.slice(state.activeTest.start, state.i));
-      state.activeTest = null;
-    }
+    handleParenClose(state);
+    return;
   } else if (ch === "[") {
     state.bracketDepth++;
   } else if (ch === "]") {
@@ -295,9 +320,7 @@ function stepScanner(state) {
   }
 }
 
-// Extracts top-level `test("contract: ...", ...)` blocks from JS/TS source text.
-// Returns a Map from contract test name to an array of exact block slices (normalized to LF).
-export function extractContractTests(source) {
+export function extractContractTestsFallback(source) {
   const src = String(source || "").replace(/\r\n/g, "\n");
   const state = {
     src,
@@ -305,6 +328,7 @@ export function extractContractTests(source) {
     braceDepth: 0,
     parenDepth: 0,
     bracketDepth: 0,
+    parenStack: [],
     templateBraceStack: [],
     prevKind: null,
     prevValue: null,
@@ -317,6 +341,44 @@ export function extractContractTests(source) {
     recordBlock(state.blocks, state.activeTest.name, src.slice(state.activeTest.start));
   }
   return state.blocks;
+}
+
+function unwrapTopLevelTestCall(ts, stmt) {
+  if (!ts.isExpressionStatement(stmt)) return null;
+  let expr = stmt.expression;
+  while (ts.isAwaitExpression(expr) || ts.isVoidExpression(expr)) {
+    expr = expr.expression;
+  }
+  if (!ts.isCallExpression(expr)) return null;
+  if (!ts.isIdentifier(expr.expression) || expr.expression.text !== "test") return null;
+  return expr;
+}
+
+function extractContractTestsWithTs(ts, src, filePath) {
+  const normalized = normalizeRepoPath(filePath || "file.ts");
+  const kind = /\.[jt]sx$/i.test(normalized) ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const sf = ts.createSourceFile(normalized, src, ts.ScriptTarget.Latest, true, kind);
+  const blocks = new Map();
+
+  for (const stmt of sf.statements) {
+    const call = unwrapTopLevelTestCall(ts, stmt);
+    if (!call || call.arguments.length === 0) continue;
+    const firstArg = call.arguments[0];
+    if (!ts.isStringLiteral(firstArg) && !ts.isNoSubstitutionTemplateLiteral(firstArg)) continue;
+    if (!firstArg.text.startsWith(CONTRACT_MARK)) continue;
+    recordBlock(blocks, firstArg.text, src.slice(call.getStart(sf), call.getEnd()));
+  }
+  return blocks;
+}
+
+// Extracts top-level `test("contract: ...", ...)` blocks from JS/TS source text.
+// Uses the TypeScript parser when available (falling back to the lexical scanner in dev-less installs).
+// Returns a Map from contract test name to an array of exact block slices (normalized to LF).
+export function extractContractTests(source, filePath = "file.ts") {
+  const src = String(source || "").replace(/\r\n/g, "\n");
+  const ts = loadTypeScript();
+  if (ts) return extractContractTestsWithTs(ts, src, filePath);
+  return extractContractTestsFallback(src);
 }
 
 function readSource(mapOrObj, filePath) {
@@ -349,10 +411,10 @@ function collectTestChanges(entry, baseText, headText, changes) {
   const basePath = status === "renamed" ? prevFilename : filename;
   if (!basePath || !isContractTestFile(basePath)) return;
 
-  const baseTests = extractContractTests(readSource(baseText, basePath));
+  const baseTests = extractContractTests(readSource(baseText, basePath), basePath);
   if (baseTests.size === 0) return;
 
-  const headTests = extractContractTests(removedAtHead ? "" : readSource(headText, filename));
+  const headTests = extractContractTests(removedAtHead ? "" : readSource(headText, filename), filename);
   for (const [name, baseBlocks] of baseTests.entries()) {
     if (!sameBlockMultiset(baseBlocks, headTests.get(name))) {
       changes.push({ kind: "test", file: basePath, name });

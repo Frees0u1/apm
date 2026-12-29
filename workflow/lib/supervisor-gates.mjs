@@ -55,6 +55,7 @@ function defaultGhExec(root, args) {
 }
 
 const MAX_PR_FILES_API = 3000;
+const VALID_PR_FILE_STATUSES = new Set(["added", "removed", "modified", "renamed", "copied", "changed", "unchanged"]);
 
 function encodeContentsPath(filePath) {
   return normalizeRepoPath(filePath).split("/").map(encodeURIComponent).join("/");
@@ -89,6 +90,31 @@ function parsePrFilesOutput(prNum, raw) {
   }
 }
 
+function validatePrFileEntries(prNum, files, changedFiles) {
+  if (!Number.isSafeInteger(changedFiles) || changedFiles < 0) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR changedFiles count is missing or invalid`);
+  }
+  if (changedFiles >= MAX_PR_FILES_API || files.length >= MAX_PR_FILES_API) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list was truncated (${files.length} files read)`);
+  }
+  const distinctNames = new Set();
+  for (const f of files) {
+    if (!f || typeof f !== "object" || typeof f.filename !== "string" || !normalizeRepoPath(f.filename)) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list entry was invalid`);
+    }
+    if (typeof f.status !== "string" || !VALID_PR_FILE_STATUSES.has(f.status)) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file ${f.filename} has invalid status ${JSON.stringify(f.status)}`);
+    }
+    if (f.status === "renamed" && (typeof f.previous_filename !== "string" || !normalizeRepoPath(f.previous_filename))) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: renamed entry ${f.filename} has no previous_filename`);
+    }
+    distinctNames.add(normalizeRepoPath(f.filename));
+  }
+  if (files.length !== changedFiles || distinctNames.size !== changedFiles) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list count mismatch (${distinctNames.size} distinct / ${files.length} read vs ${changedFiles} changedFiles)`);
+  }
+}
+
 function readPrFiles(prNum, slug, changedFiles, ghExec) {
   let raw;
   try {
@@ -103,19 +129,29 @@ function readPrFiles(prNum, slug, changedFiles, ghExec) {
     throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list could not be read: ${firstLine(e)}`);
   }
   const files = parsePrFilesOutput(prNum, raw);
-  if (!files.every((f) => f && typeof f === "object" && typeof f.filename === "string" && f.filename.length > 0)) {
-    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list entry was invalid`);
-  }
-  if (files.length >= MAX_PR_FILES_API || (changedFiles != null && (!Number.isSafeInteger(changedFiles) || files.length < changedFiles))) {
-    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list was truncated (${files.length} files read)`);
-  }
+  validatePrFileEntries(prNum, files, changedFiles);
   return files;
 }
 
-function readMergeBase(prNum, slug, baseRef, head, ghExec) {
+function recheckPrHeadAndBase(prNum, slug, expectedHead, expectedBaseOid, ghExec) {
+  let after;
+  try {
+    after = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "headRefOid,baseRefOid"]));
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR head/base could not be re-verified: ${firstLine(e)}`);
+  }
+  if (after?.headRefOid !== expectedHead) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR head moved during check (${after?.headRefOid} !== ${expectedHead})`);
+  }
+  if (after?.baseRefOid !== expectedBaseOid) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR base moved during check (${after?.baseRefOid} !== ${expectedBaseOid})`);
+  }
+}
+
+function readMergeBase(prNum, slug, baseOid, head, ghExec) {
   let out;
   try {
-    out = ghExec(["api", `repos/${slug}/compare/${encodeURIComponent(baseRef)}...${head}`, "--jq", ".merge_base_commit.sha"]);
+    out = ghExec(["api", `repos/${slug}/compare/${baseOid}...${head}`, "--jq", ".merge_base_commit.sha"]);
   } catch (e) {
     throw gateError("core-contract", `PR #${prNum} core-contract check failed: merge base could not be read: ${firstLine(e)}`);
   }
@@ -127,36 +163,40 @@ function readMergeBase(prNum, slug, baseRef, head, ghExec) {
 }
 
 function readFileAtRef(prNum, slug, filePath, ref, ghExec) {
+  let out;
   try {
-    return String(ghExec(["api", "-H", "Accept: application/vnd.github.raw", `repos/${slug}/contents/${encodeContentsPath(filePath)}?ref=${ref}`]) ?? "");
+    out = ghExec(["api", "-H", "Accept: application/vnd.github.raw", `repos/${slug}/contents/${encodeContentsPath(filePath)}?ref=${ref}`]);
   } catch (e) {
     throw gateError("core-contract", `PR #${prNum} core-contract check failed: could not read ${filePath} at ${shortSha(ref)}: ${firstLine(e)}`);
   }
+  if (typeof out !== "string") {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: missing content for ${filePath} at ${shortSha(ref)}`);
+  }
+  return out;
 }
 
-function assertNoCoreContractChanges({ prNum, slug, baseRef, head, changedFiles, ghExec }) {
+function assertNoCoreContractChanges({ prNum, slug, baseOid, head, changedFiles, ghExec }) {
+  if (!FULL_SHA.test(String(baseOid || ""))) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR baseRefOid is missing or invalid`);
+  }
   const files = readPrFiles(prNum, slug, changedFiles, ghExec);
+  recheckPrHeadAndBase(prNum, slug, head, baseOid, ghExec);
   const testEntries = files.filter((f) => {
-    const status = String(f.status || "modified");
-    if (status === "added" || status === "copied") return false;
-    const basePath = status === "renamed" ? f.previous_filename : f.filename;
-    if (status === "renamed" && !basePath) {
-      throw gateError("core-contract", `PR #${prNum} core-contract check failed: renamed entry ${f.filename} has no previous_filename`);
-    }
+    if (f.status === "added" || f.status === "copied") return false;
+    const basePath = f.status === "renamed" ? f.previous_filename : f.filename;
     return isContractTestFile(basePath);
   });
 
   const baseText = {};
   const headText = {};
   if (testEntries.length > 0) {
-    const mergeBase = readMergeBase(prNum, slug, baseRef, head, ghExec);
+    const mergeBase = readMergeBase(prNum, slug, baseOid, head, ghExec);
     for (const f of testEntries) {
-      const status = String(f.status || "modified");
-      const basePath = normalizeRepoPath(status === "renamed" ? f.previous_filename : f.filename);
+      const basePath = normalizeRepoPath(f.status === "renamed" ? f.previous_filename : f.filename);
       if (!Object.hasOwn(baseText, basePath)) {
         baseText[basePath] = readFileAtRef(prNum, slug, basePath, mergeBase, ghExec);
       }
-      if (status !== "removed" && status !== "renamed") {
+      if (f.status !== "removed" && f.status !== "renamed") {
         const headPath = normalizeRepoPath(f.filename);
         if (!Object.hasOwn(headText, headPath)) {
           headText[headPath] = readFileAtRef(prNum, slug, headPath, head, ghExec);
@@ -221,7 +261,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (!isMaintainer(login, maintainers)) throw new Error(`PR approval requires a configured maintainer account, not ${login}`);
 
     const slug = repoSlug(root);
-    const view = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "state,headRefOid,isDraft,isCrossRepository,baseRefName,mergeable,reviewDecision,labels,author,changedFiles"]));
+    const view = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "state,headRefOid,isDraft,isCrossRepository,baseRefName,baseRefOid,mergeable,reviewDecision,labels,author,changedFiles"]));
     const defaultBranch = readSnapOnce()?.defaultBranch || "main";
     const labels = labelNames(view);
 
@@ -252,7 +292,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
       throw gateError("checks", `PR #${prNum} has non-green checks: ${badChecks.map((c) => `${c.name}(${c.bucket || c.state})`).join(", ")}`);
     }
 
-    assertNoCoreContractChanges({ prNum, slug, baseRef: view.baseRefName, head, changedFiles: view.changedFiles, ghExec });
+    assertNoCoreContractChanges({ prNum, slug, baseOid: view.baseRefOid, head, changedFiles: view.changedFiles, ghExec });
 
     note = String(reason || "").trim();
     const body = `automated review: verified head ${head} (verifier run ${proof.run}).${note ? ` ${note}` : ""}`;

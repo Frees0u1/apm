@@ -434,7 +434,7 @@ test("contract: autopilot authorization: maintainer click archives copilot, bind
   const fakeGh = (args) => {
     ghCalls.push(args);
     if (args[0] === "api" && args[1] === "user") return "alice";
-    if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bob" } });
+    if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ state: "OPEN", headRefOid: head, baseRefOid: "0".repeat(40), isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bob" }, changedFiles: 0 });
     if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "test", bucket: "pass", state: "SUCCESS" }]);
     if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
     if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";
@@ -446,7 +446,7 @@ test("contract: autopilot authorization: maintainer click archives copilot, bind
   assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId, ghExec: fakeGh }), /configured maintainers/);
   const reviewsOf = (...rows) => (args) => (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate") ? rows.map((r) => r.join("\t")).join("\n") : fakeGh(args));
   const viewApproved = (inner) => (args) => (args[0] === "pr" && args[1] === "view"
-    ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [], author: { login: "bob" } })
+    ? JSON.stringify({ state: "OPEN", headRefOid: head, baseRefOid: "0".repeat(40), isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [], author: { login: "bob" }, changedFiles: 0 })
     : inner(args));
   // A signed-in account outside `maintainers` is refused before any write (its approval would never count at the merge gate).
   const writesBefore = ghCalls.length;
@@ -662,7 +662,7 @@ test("contract: approvePrGated records handled and failed outcomes + approve-fai
   const ghExec = (args) => {
     if (args[0] === "api" && args[1] === "user") return "alice";
     if (args[0] === "pr" && args[1] === "view") {
-      return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
+      return JSON.stringify({ state: "OPEN", headRefOid: head, baseRefOid: "0".repeat(40), isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" }, changedFiles: 0 });
     }
     if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
     if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";
@@ -688,7 +688,7 @@ test("approvePrGated approves after a same-head awaiting-approval handover (#240
   createRun(st, { v: 2, run: "v-79", role: "verifier", state: "recorded", ref: { issue: 9, pr: 79 }, targetHead: head, times: { admitted: new Date(T0 + 100).toISOString() }, result: { status: "pass", head } }, T0 + 100);
   createRun(st, { v: 2, run: "i-79", role: "implementer", state: "recorded", ref: { issue: 9, pr: 79 }, targetHead: head, times: { admitted: new Date(T0 + 200).toISOString() }, result: { status: "awaiting-approval", head } }, T0 + 200);
   const calls = [];
-  const view = (headRefOid) => JSON.stringify({ state: "OPEN", headRefOid, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
+  const view = (headRefOid) => JSON.stringify({ state: "OPEN", headRefOid, baseRefOid: "0".repeat(40), isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" }, changedFiles: 0 });
   const gh = (liveHead) => (args) => {
     calls.push(args);
     if (args[0] === "api" && args[1] === "user") return "alice";
@@ -721,7 +721,7 @@ test("reviewer finding #2 (#1910): a busy supervisor.json write after APPROVE PO
   const ghExec = (args) => {
     if (args[0] === "api" && args[1] === "user") return "alice";
     if (args[0] === "pr" && args[1] === "view") {
-      return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
+      return JSON.stringify({ state: "OPEN", headRefOid: head, baseRefOid: "0".repeat(40), isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" }, changedFiles: 0 });
     }
     if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
     if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";

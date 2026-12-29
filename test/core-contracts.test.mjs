@@ -10,6 +10,7 @@ import {
   CORE_CONTRACT_FILES,
   contractChanges,
   extractContractTests,
+  extractContractTestsFallback,
 } from "../workflow/lib/core-contracts.mjs";
 import { createRun } from "../workflow/lib/engine/runs.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
@@ -19,6 +20,7 @@ import { bindAuthorizedAgent, setMode } from "../workflow/lib/supervisor-mode.mj
 
 const T0 = Date.parse("2026-06-01T12:00:00Z");
 const HEAD = "a".repeat(40);
+const BASE_OID = "9".repeat(40);
 const MERGE_BASE = "b".repeat(40);
 
 function setupApproveEnv(t, { pr = 42, head = HEAD } = {}) {
@@ -41,14 +43,31 @@ function setupApproveEnv(t, { pr = 42, head = HEAD } = {}) {
   return { dir, st, agentId: "sup-agent-1", pr, head };
 }
 
-function makeGh({ head = HEAD, mergeBase = MERGE_BASE, files = [], changedFiles = null, baseContents = {}, headContents = {}, calls = [] } = {}) {
+function makeGh({
+  head = HEAD,
+  baseOid = BASE_OID,
+  recheckView = null,
+  mergeBase = MERGE_BASE,
+  files = [],
+  changedFiles = undefined,
+  omitChangedFiles = false,
+  baseContents = {},
+  headContents = {},
+  calls = [],
+} = {}) {
+  let viewCount = 0;
   return (args) => {
     calls.push(args);
     if (args[0] === "api" && args[1] === "user") return "alice";
     if (args[0] === "pr" && args[1] === "view") {
-      return JSON.stringify({
+      viewCount++;
+      if (viewCount > 1 && recheckView) {
+        return typeof recheckView === "function" ? recheckView(args) : JSON.stringify(recheckView);
+      }
+      const viewObj = {
         state: "OPEN",
         headRefOid: head,
+        baseRefOid: baseOid,
         isDraft: false,
         isCrossRepository: false,
         baseRefName: "main",
@@ -56,8 +75,11 @@ function makeGh({ head = HEAD, mergeBase = MERGE_BASE, files = [], changedFiles 
         reviewDecision: "REVIEW_REQUIRED",
         labels: [],
         author: { login: "bob" },
-        changedFiles: changedFiles ?? files.length,
-      });
+      };
+      if (!omitChangedFiles) {
+        viewObj.changedFiles = changedFiles !== undefined ? changedFiles : (Array.isArray(files) ? files.length : 0);
+      }
+      return JSON.stringify(viewObj);
     }
     if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
     if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
@@ -266,7 +288,7 @@ test("approvePrGated refuses rewritten contract assertion, removed/renamed contr
   });
   assert.throws(
     () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghTruncated, now: T0 + 700 }),
-    (err) => err.gateCode === "core-contract" && /truncated/.test(err.message),
+    (err) => err.gateCode === "core-contract" && /count mismatch/.test(err.message),
   );
 
   // 6. Unreadable merge base or file content -> fails closed with core-contract.
@@ -291,4 +313,107 @@ test("approvePrGated refuses rewritten contract assertion, removed/renamed contr
   assert.equal(approved.pr, pr);
   assert.equal(approved.head, head);
   assert.ok(callsOk.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
+  assert.ok(callsOk.some((a) => a[0] === "api" && String(a[1]).includes(`/compare/${BASE_OID}...${head}`)), "compare uses verified baseRefOid");
+});
+
+test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, invalid status, undefined content, and regex after if-condition", (t) => {
+  const { dir, agentId, pr, head } = setupApproveEnv(t, { pr: 43 });
+
+  // Finding #1: head moves between initial view and file list read -> refused, no APPROVE posted.
+  const callsRace = [];
+  const ghHeadMoved = makeGh({
+    files: [{ filename: "README.md", status: "modified" }],
+    recheckView: { headRefOid: "c".repeat(40), baseRefOid: BASE_OID },
+    calls: callsRace,
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghHeadMoved, now: T0 + 1000 }),
+    (err) => err.gateCode === "core-contract" && /head moved during check/.test(err.message),
+  );
+  assert.ok(!callsRace.some((a) => a.includes("event=APPROVE")));
+
+  // Finding #1 (base moved): baseRefOid changes before recheck -> refused.
+  const ghBaseMoved = makeGh({
+    files: [{ filename: "README.md", status: "modified" }],
+    recheckView: { headRefOid: head, baseRefOid: "d".repeat(40) },
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghBaseMoved, now: T0 + 1010 }),
+    (err) => err.gateCode === "core-contract" && /base moved during check/.test(err.message),
+  );
+
+  // Finding #2: missing changedFiles count -> fails closed.
+  const ghNoCount = makeGh({
+    files: [{ filename: "README.md", status: "modified" }],
+    omitChangedFiles: true,
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghNoCount, now: T0 + 1020 }),
+    (err) => err.gateCode === "core-contract" && /changedFiles count is missing or invalid/.test(err.message),
+  );
+
+  // Finding #2 (duplicate filenames): 2 entries for same file vs changedFiles=2 -> fails closed.
+  const ghDupNames = makeGh({
+    files: [
+      { filename: "README.md", status: "modified" },
+      { filename: "README.md", status: "modified" },
+    ],
+    changedFiles: 2,
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghDupNames, now: T0 + 1030 }),
+    (err) => err.gateCode === "core-contract" && /count mismatch/.test(err.message),
+  );
+
+  // Finding #3: missing or unknown status -> fails closed; rename without previous_filename -> fails closed.
+  const ghMissingStatus = makeGh({
+    files: [{ filename: "lib/a.mjs" }],
+    changedFiles: 1,
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghMissingStatus, now: T0 + 1040 }),
+    (err) => err.gateCode === "core-contract" && /invalid status/.test(err.message),
+  );
+  const ghRenameNoPrev = makeGh({
+    files: [{ filename: "lib/a.mjs", status: "renamed" }],
+    changedFiles: 1,
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghRenameNoPrev, now: T0 + 1050 }),
+    (err) => err.gateCode === "core-contract" && /no previous_filename/.test(err.message),
+  );
+
+  // Finding #4: undefined content from contents API -> fails closed; explicit "" for empty file succeeds.
+  const ghUndefContent = makeGh({
+    files: [{ filename: "test/deleted.test.mjs", status: "removed" }],
+    baseContents: () => undefined,
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghUndefContent, now: T0 + 1060 }),
+    (err) => err.gateCode === "core-contract" && /missing content/.test(err.message),
+  );
+  const ghEmptyFile = makeGh({
+    files: [{ filename: "test/empty.test.mjs", status: "removed" }],
+    baseContents: { "test/empty.test.mjs": "" },
+  });
+  const okEmpty = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghEmptyFile, now: T0 + 1070 });
+  assert.equal(okEmpty.pr, pr);
+
+  // Finding #5: regex after `if (ok)` must not hide a following contract test (both TS parser and fallback scanner).
+  const regexAfterIf = `
+if (ok) /[(]/.test(text);
+test("contract: after if regex", () => {
+  assert.equal(1, 1);
+});
+`;
+  assert.deepEqual([...extractContractTests(regexAfterIf, "test/re.test.mjs").keys()], ["contract: after if regex"]);
+  assert.deepEqual([...extractContractTestsFallback(regexAfterIf).keys()], ["contract: after if regex"]);
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "test/re.test.mjs", status: "modified" }],
+      baseText: { "test/re.test.mjs": regexAfterIf },
+      headText: { "test/re.test.mjs": "if (ok) /[(]/.test(text);\n" },
+    }),
+    [{ kind: "test", file: "test/re.test.mjs", name: "contract: after if regex" }],
+  );
 });
