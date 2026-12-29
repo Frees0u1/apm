@@ -126,6 +126,11 @@ test("#2468: only the bound supervisor can allow one fixture capture without a c
     await check(line, "manifest:supervisor answer");
   }
   engine.config.permissions.rules = {};
+  const schema = path.join(cwd, "shared/config-schema.mjs");
+  const original = fs.readFileSync(schema);
+  fs.appendFileSync(schema, "\n");
+  await check(line, "manifest:supervisor answer");
+  fs.writeFileSync(schema, original);
   fs.appendFileSync(path.join(cwd, "scripts/screenshots/run.mjs"), "\n");
   await check(line, "manifest:supervisor answer");
 });
