@@ -15,6 +15,7 @@
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
+import { screenshotAnswer } from "../supervisor-gates.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { actionFor, decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
@@ -342,6 +343,10 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
     if (authorized && isAutopilotGated(q)) {
       // A Tier 0 invariant and the user's own decisions (tier 1: an entry, a grant, a rule) still come first.
       const first = decide({ run: { role: "supervisor", provider: running }, policy: effectivePolicy, grants, request: q, ctx });
+      if (first.decision === "pending" && first.rule === "manifest:supervisor answer" && first.held === "admin-ask" &&
+          !first.userAsk && screenshotAnswer(engine, literalCommand(q, running))) {
+        return { decision: "approve", rule: "autopilot-screenshot", subject: first.subject, response: { behavior: "allow", ...actionFor(q, "allow") } };
+      }
       return first;
     }
     const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);
@@ -419,7 +424,7 @@ function holdRequest(engine, { agentId, provider, now }, q, d) {
     card = cur?.asyncCards?.[q.id];
     if (card) return;
     const hint = command ? pendingHint(d, command, q, provider, "supervisor") : "";
-    const warning = held === "admin-ask" ? "Autopilot now needs a maintainer answer for each administrative command. Retry the exact command once after approval." : hint;
+    const warning = held === "admin-ask" ? "Autopilot now needs a maintainer answer for this administrative command. Retry the exact command once after approval." : hint;
     const message = `Request ${q.id} is on hold. The maintainer will answer later. Continue your other work. ${warning}`.trim();
     card = { agentId, ask, command, response: { behavior: "deny", ...actionFor(q, "deny"), message } };
     return { ...cur, asyncCards: { ...cur?.asyncCards, [q.id]: card } };

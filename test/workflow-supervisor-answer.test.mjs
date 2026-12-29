@@ -52,16 +52,51 @@ function setup(t, mode = "autopilot") {
   setMode(dir, mode, { by: "alice", now: T0, authorize: mode === "autopilot" });
   if (mode === "autopilot") bindAuthorizedAgent(dir, AUTH, { now: T0 });
   const call = (over) => answerPermissionGated({ dir, config, store, run: "run-1", request: HOOK.id, answer: "allow", reason: "routine hook call", paseoAgentId: AUTH, backend, now: T0 + 1000, ...over });
-  const seedRun = (requests = [HOOK], { run = "run-1", agentId = "worker-1", ask = {} } = {}) => {
+  const seedRun = (requests = [HOOK], { run = "run-1", agentId = "worker-1", ask = {}, provider = "claude" } = {}) => {
     const permissions = Object.fromEntries(requests.map((q) => [q.id, "pending"]));
     const asks = Object.fromEntries(requests.map((q) => [q.id, { subject: "x", rule: "needs:net", pattern: null, at: new Date(T0).toISOString(), ...ask }]));
-    createRun(filesState(dir), { v: 2, run, role: "implementer", provider: "claude", state: "waiting", ref: { issue: 5 }, cwd: worktree, backend: { kind: "paseo", agentId }, times: { admitted: new Date(T0).toISOString() }, permissions, asks }, T0);
+    createRun(filesState(dir), { v: 2, run, role: "implementer", provider, state: "waiting", ref: { issue: 5 }, cwd: worktree, backend: { kind: "paseo", agentId }, times: { admitted: new Date(T0).toISOString() }, permissions, asks }, T0);
     agents.set(agentId, { status: "waiting", archived: false, requests, pendingPermissions: requests.length });
   };
   return { root, dir, worktree, config, store, agents, responses, backend, call, seedRun };
 }
 
 const answers = (dir) => readEvents(dir).filter((e) => e.kind === "permission.answer");
+
+test("#2468: Codex escalation delivers one answer only for the same live capture", async (t) => {
+  const s = setup(t);
+  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
+    fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
+  }
+  const subject = "npm run screenshots -- --out .apm/tmp/after";
+  const input = { command: subject, sandbox_permissions: "require_escalated" };
+  const q = { id: HOOK.id, name: "exec_command", kind: "tool", input };
+  s.seedRun([q], { provider: "codex", ask: { subject } });
+  filesState(s.dir).events.append({
+    kind: "permission", role: "supervisor", agentId: AUTH, rule: "autopilot-screenshot",
+    subject: 'apm-flow supervisor answer run-1 perm-hook allow --reason "routine hook call"',
+  }, T0);
+  for (const change of [{ command: "screencapture" }, { workdir: "/" }, { env: { CHROME_PATH: "other" } }]) {
+    q.input = { ...input, ...change };
+    await assert.rejects(s.call({}), /screenshot|broker denies|maintainer/);
+  }
+  q.input = input;
+  const worker = s.agents.get("worker-1");
+  worker.requests = [];
+  await assert.rejects(s.call({}), /no longer lists/);
+  worker.requests = [q];
+  fs.symlinkSync(s.root, path.join(s.worktree, ".apm"));
+  await assert.rejects(s.call({}), /screenshot/);
+  fs.unlinkSync(path.join(s.worktree, ".apm"));
+  assert.equal(s.responses.length, 0);
+  await s.call({});
+  await assert.rejects(s.call({}), /no pending/);
+  assert.equal(s.responses.length, 1);
+  assert.equal(answers(s.dir).length, 1);
+  assert.equal(answers(s.dir)[0].resolution, "supervisor:once");
+  assert.equal(answers(s.dir)[0].reason, "routine hook call");
+  assert.deepEqual(s.store.grants(), []);
+});
 
 test("AC-1: allow answers a pending run request once and records the supervisor, resolution and reason", async (t) => {
   const s = setup(t);
