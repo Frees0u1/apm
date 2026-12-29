@@ -546,7 +546,7 @@ async function cleanUp(engine, gh, rec, facts) {
   // remove is a leftover here and a board signal there; the issue is not clean until it is resolved.
   let cleaned = null;
   await step("clean up the issue", async () => {
-    const r = await cleanMerged(engine, rec.issue, { head: rec.head, binding: retired });
+    const r = await cleanMerged(engine, rec.issue, { head: rec.head, binding: retired, manual: hasManualLabel(issue) });
     cleaned = r.done;
     for (const l of r.left) leftovers.push(`${l.what}: ${l.why}`);
   });
