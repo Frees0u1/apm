@@ -33,9 +33,13 @@ const slowLine = (over = {}) => JSON.stringify({
 
 function withTempPaseo(fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "paseo-slow-rpc-"));
+  const prev = process.env.PASEO_HOME;
+  process.env.PASEO_HOME = dir;
   try {
     return fn(dir);
   } finally {
+    if (prev === undefined) delete process.env.PASEO_HOME;
+    else process.env.PASEO_HOME = prev;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
@@ -78,34 +82,36 @@ test("daemonLogFiles finds daemon.log, rotated siblings, and config.json log.fil
 });
 
 test("parseSlowRpcLines extracts method or requestType, supports ISO times, and counts malformed slow lines as skipped", () => {
-  const iso = new Date(T3).toISOString();
-  const text = [
-    JSON.stringify({ level: 30, time: T1, msg: "daemon_started", note: "ignored" }),
-    slowLine({ time: T1, method: "apm.stats", durationMs: 850 }),
-    slowLine({ time: iso, method: undefined, requestType: "workspace.list", durationMs: 510 }),
-    // Malformed lines containing ws_slow_request -> skipped.
-    "not json ws_slow_request",
-    JSON.stringify({ level: 40, time: T1, msg: "other", detail: "ws_slow_request" }),
-    JSON.stringify({ level: 40, msg: "ws_slow_request", method: "apm.stats", durationMs: 600 }),
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats", durationMs: "600" }),
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats", durationMs: -5 }),
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats with space", requestType: "safe.type", durationMs: 600 }),
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "a".repeat(201), durationMs: 600 }),
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "/private/notes", durationMs: 600 }),
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", requestType: "../notes", durationMs: 600 }),
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "foo/../bar", durationMs: 600 }),
-    // Oversized slow line -> skipped.
-    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.big", durationMs: 700, pad: "x".repeat(MAX_LINE_BYTES) }),
-    // Oversized non-slow line -> ignored, not skipped.
-    JSON.stringify({ level: 30, time: T1, msg: "other", pad: "y".repeat(MAX_LINE_BYTES) }),
-  ].join("\n");
+  withTempPaseo(() => {
+    const iso = new Date(T3).toISOString();
+    const text = [
+      JSON.stringify({ level: 30, time: T1, msg: "daemon_started", note: "ignored" }),
+      slowLine({ time: T1, method: "apm.stats", durationMs: 850 }),
+      slowLine({ time: iso, method: undefined, requestType: "workspace.list", durationMs: 510 }),
+      // Malformed lines containing ws_slow_request -> skipped.
+      "not json ws_slow_request",
+      JSON.stringify({ level: 40, time: T1, msg: "other", detail: "ws_slow_request" }),
+      JSON.stringify({ level: 40, msg: "ws_slow_request", method: "apm.stats", durationMs: 600 }),
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats", durationMs: "600" }),
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats", durationMs: -5 }),
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats with space", requestType: "safe.type", durationMs: 600 }),
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "a".repeat(201), durationMs: 600 }),
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "/private/notes", durationMs: 600 }),
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", requestType: "../notes", durationMs: 600 }),
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "foo/../bar", durationMs: 600 }),
+      // Oversized slow line -> skipped.
+      JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.big", durationMs: 700, pad: "x".repeat(MAX_LINE_BYTES) }),
+      // Oversized non-slow line -> ignored, not skipped.
+      JSON.stringify({ level: 30, time: T1, msg: "other", pad: "y".repeat(MAX_LINE_BYTES) }),
+    ].join("\n");
 
-  const { rows, skipped } = parseSlowRpcLines(text);
-  assert.deepEqual(rows, [
-    { at: new Date(T1).toISOString(), method: "apm.stats", durationMs: 850 },
-    { at: iso, method: "workspace.list", durationMs: 510 },
-  ]);
-  assert.equal(skipped, 11);
+    const { rows, skipped } = parseSlowRpcLines(text);
+    assert.deepEqual(rows, [
+      { at: new Date(T1).toISOString(), method: "apm.stats", durationMs: 850 },
+      { at: iso, method: "workspace.list", durationMs: 510 },
+    ]);
+    assert.equal(skipped, 11);
+  });
 });
 
 test("slowRpcReport and CLI read rotated siblings, filter by --since and --method, and leak no secret or path", () => {
@@ -220,11 +226,13 @@ test("APM_DEBUG does not leak config.json path or contents to stderr when config
 });
 
 test("the follow-up role runs stats --slow-rpc with no ask and the broker classifies it as a read", () => {
-  const { allow, ask } = apmRules("follow-up");
-  assert.ok(allow.includes("stats"));
-  assert.ok(!ask.includes("stats") && !ask.includes("stats --slow-rpc"));
-  const cls = classify({ kind: "command", command: "apm-flow stats --slow-rpc --method apm. --json" });
-  assert.ok(cls && "apm" in cls, "expected apm classification");
-  assert.deepEqual(cls.apm.caps, ["read"]);
-  assert.ok(cls.apm.roles.includes("follow-up"));
+  withTempPaseo(() => {
+    const { allow, ask } = apmRules("follow-up");
+    assert.ok(allow.includes("stats"));
+    assert.ok(!ask.includes("stats") && !ask.includes("stats --slow-rpc"));
+    const cls = classify({ kind: "command", command: "apm-flow stats --slow-rpc --method apm. --json" });
+    assert.ok(cls && "apm" in cls, "expected apm classification");
+    assert.deepEqual(cls.apm.caps, ["read"]);
+    assert.ok(cls.apm.roles.includes("follow-up"));
+  });
 });
