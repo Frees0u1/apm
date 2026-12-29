@@ -26,6 +26,7 @@ export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>
 // (a source the server could not read; the model holds what the other sources gave). `feedError` is why the subscription
 // failed or stalled before its first push; `retry` opens it again.
 export type ForYouShown = {
+  inFlightIssues?: import("../shared/panel.ts").InFlightIssueRow[];
   stale?: boolean;
   inboxStale?: boolean;
   gate?: FeedGateState;
@@ -93,6 +94,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
       gate: forYou.gate, inboxGate: snap.gates.inbox,
       needsYou: needs ? dropNeeds(needs, (it) => it.kind === "pr" && acted.has(it.pr)) : null,
       inFlight: feed?.forYou.inFlight ?? null,
+      inFlightIssues: feed?.forYou.inFlightIssues ?? [],
       recentlyMerged: feed?.forYou.recentlyMerged ?? [],
       followUps: feed?.forYou.followUps ?? [],
       acted: actedCards(needs, acted),
