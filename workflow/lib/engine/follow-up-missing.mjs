@@ -8,7 +8,8 @@ import { grantPatternForShape, sanitizeDenialText } from "../denial-shape.mjs";
 import { permissionMatch } from "../explain.mjs";
 import { proposalShape, proposalUnit } from "../proposal-shape.mjs";
 import { parseTarget, roleProviders } from "../providers.mjs";
-import { invariant } from "../rules.mjs";
+import { invariant, namesGuardedPath } from "../rules.mjs";
+import { renderMessage } from "../../../shared/i18n/render.mjs";
 import { dismissDecisions, openDecisions, requestDecision } from "./decisions.mjs";
 import { getFollowUp, ignoreMissing } from "./follow-ups.mjs";
 import { coverage } from "./rule-gaps.mjs";
@@ -33,13 +34,42 @@ const READ_PROGRAMS = new Set(["head", "tail", "wc", "cat", "ls", "stat", "cut",
 export function readOnlyProposal(shape) {
   if (typeof shape !== "string") return null;
   const proposal = proposalShape(shape, FOLLOW_UP_ROLE);
-  if (!proposal || !grantPatternForShape(proposal.shape) || !READ_PROGRAMS.has(proposal.shape.split(" ")[0])) return null;
-  if (proposal.shape.startsWith("mcp ") || proposal.shape.startsWith("fetch ")) return null;
-  if (invariant(proposalUnit(proposal.shape), FOLLOW_UP_ROLE)) return null;
-  const found = classify({ kind: "command", command: proposal.shape }, {});
+  return proposal && !proposalRefusal(proposal) ? proposal : null;
+}
+
+function proposalRefusal(proposal) {
+  const { shape } = proposal;
+  if (shape.startsWith("mcp ") || shape.startsWith("fetch ")) return "network";
+  const found = classify({ kind: "command", command: shape }, {});
   const caps = found?.parts ? found.parts.map((p) => p.cap) : [found?.cap];
-  if (!caps.length || !caps.every((c) => READ_ONLY.has(c)) || found?.redirect) return null;
-  return proposal;
+  if (found?.redirect) return "write";
+  if (caps.some((cap) => ["network", "fetch", "mcp"].includes(cap))) return "network";
+  if (!caps.length || !caps.every((cap) => READ_ONLY.has(cap))) return "write";
+  if (!READ_PROGRAMS.has(shape.split(" ")[0])) return "program";
+  return grantPatternForShape(shape) ? null : "unmatched";
+}
+
+function whyNotGrantable(raw, refusal, { covered, sandbox }) {
+  if (namesGuardedPath(raw.text) || namesGuardedPath(raw.reason)) return "tier0";
+  if (raw.source === "broker" && /^invariant:/.test(raw.reason ?? "")) return "tier0";
+  // proposalShape drops forbidden commands before classification. Check the original unit.
+  const rule = invariant(proposalUnit(raw.text), FOLLOW_UP_ROLE);
+  if (rule && rule !== "credentials") return "tier0";
+  if (covered && sandbox) return "sandbox";
+  return refusal;
+}
+
+export function missingExplanation(item, language) {
+  return renderMessage(language, item.whyMsg, item.why ?? item.sandboxNote ?? "");
+}
+
+function explanation(raw, code, id) {
+  if (!code) return {};
+  const whyMsg = { key: "kit.followUpMissing.why." + code, vars: { id: id ?? "<id>" } };
+  return {
+    whyMsg, why: renderMessage("en", whyMsg, ""),
+    ...(code === "sandbox" ? { sandboxNote: `the sandbox of ${clean(raw.provider)} refuses this command; an entry cannot change that` } : {}),
+  };
 }
 
 // The whole text goes through the privacy check first. A cut before it could split a private value so that no part matches.
@@ -67,7 +97,7 @@ export function collectMissingItems(engine, followUp, { missing, denials }, now 
   const targets = roleProviders(engine.config ?? {}, FOLLOW_UP_ROLE);
   const items = new Map();
   for (const raw of rawItems(missing, denials)) {
-    const item = buildItem(engine, raw, { coveredUnscoped, targets, now });
+    const item = buildItem(engine, raw, { coveredUnscoped, targets, now, id: followUp?.id });
     if (item && !ignored.has(item.key) && !items.has(item.key)) items.set(item.key, item);
   }
   return [...items.values()];
@@ -82,9 +112,11 @@ const matchCount = (engine, pattern, now) => {
 };
 
 // One item, or null when an active entry covers it (and no sandbox note applies).
-function buildItem(engine, raw, { coveredUnscoped, targets, now }) {
-  const proposal = readOnlyProposal(raw.text);
-  const shape = proposal?.shape ?? proposalShape(raw.text, FOLLOW_UP_ROLE)?.shape ?? null;
+function buildItem(engine, raw, { coveredUnscoped, targets, now, id }) {
+  const candidate = proposalShape(raw.text, FOLLOW_UP_ROLE);
+  const refusal = candidate ? proposalRefusal(candidate) : "unmatched";
+  const proposal = refusal ? null : candidate;
+  const shape = candidate?.shape ?? null;
   const covered = Boolean(shape) && coveredUnscoped(FOLLOW_UP_ROLE, shape);
   const sandbox = covered && raw.source === "sandbox" && Boolean(raw.provider)
     && targets.some((t) => t === raw.provider || baseProvider(t) === raw.provider);
@@ -92,11 +124,12 @@ function buildItem(engine, raw, { coveredUnscoped, targets, now }) {
   // An item with no read-only proposal shows its own (sanitized) text, never a cut-down shape that reads like a command.
   const shown = clean(proposal ? proposal.shape : raw.text);
   const pattern = covered ? null : proposal?.pattern ?? null;
+  const code = pattern ? null : whyNotGrantable(raw, refusal, { covered, sandbox });
   return {
     key: pattern ?? shown, shape: shown, pattern, grantable: pattern !== null,
     count7d: pattern ? matchCount(engine, pattern, now) : 0, provider: raw.provider ? clean(raw.provider) : null, source: clean(raw.source),
     reason: cleanReason(raw.reason),
-    ...(sandbox ? { sandboxNote: `the sandbox of ${clean(raw.provider)} refuses this command; an entry cannot change that` } : {}),
+    ...explanation(raw, code, id),
   };
 }
 

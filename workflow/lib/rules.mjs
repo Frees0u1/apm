@@ -484,6 +484,18 @@ const WORD_INVARIANTS = [
   ["blocked-engine-only", (w, { role }) => role !== "supervisor" && setsBlocked(w)],
 ];
 
+// Only explicit paths in free text. A bare directory name can be a search term.
+export function namesGuardedPath(text) {
+  const line = String(text ?? "");
+  const scanned = scanText(line) ?? line;
+  // Keep parent segments intact when a sentence ends with a period.
+  return scanned.split(/[^\w./~-]+/).some((word) => {
+    const path = tidy(word.replace(/(?<!\.)\.$/, ""));
+    if (!path.includes("/")) return false;
+    return HOME_SECRETS.test(path) || (CREDENTIALS.test(path) && /(?:^|\/)\.(?:paseo|config\/apm|git\/(?:hooks|config))(?:\/|$)/.test(path));
+  });
+}
+
 // Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
