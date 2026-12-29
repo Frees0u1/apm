@@ -34,6 +34,8 @@ test("A dash in an ignored key does not block the other proposals", () => {
     { key: "git status", shape: "git status", grantable: true, pattern: "git status", count7d: 1 },
   ];
   assert.deepEqual(followUpMissingGet.output.parse({ followUp: target.id, items }).items, items);
+  const explained = { ...items[0], why: "Tier 0", whyMsg: { key: "kit.followUpMissing.why.tier0", vars: { id: target.id } } };
+  assert.deepEqual(followUpMissingGet.output.parse({ followUp: target.id, items: [explained] }).items, [explained]);
   assert.deepEqual(followUpMissingArgs({ ...target, ignore: key }), ["follow-up", "missing", target.id, "--ignore", key, "--json"]);
   assert.deepEqual(followUpMissingArgs({ ...target, ignore: "--" }), ["follow-up", "missing", target.id, "--ignore", "--", "--json"]);
   assert.throws(() => followUpMissingArgs({ ...target, allow: [key] }));

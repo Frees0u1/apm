@@ -217,8 +217,9 @@ const out = {
   "apm.follow-up.missing.get": { followUp: "fu-1", items: [
     { key: "git status", pattern: "git status", shape: "git status", grantable: true, count7d: 4, reason: "The run could not read the working tree." },
     { key: "git log *", pattern: "git log *", shape: "git log *", grantable: true, count7d: 2, reason: null },
-    { key: "git fetch", pattern: null, shape: "git fetch", grantable: false, count7d: 0, sandboxNote: "The Codex sandbox refuses this command.", reason: "The sandbox has no network." },
-    { key: "gh issue view <n> --repo <owner>/<repo>", pattern: null, shape: "gh issue view <n> --repo <owner>/<repo>", grantable: false, count7d: 0, reason: "GraphQL could not resolve the repository" },
+    { key: "git fetch", pattern: null, shape: "git fetch", grantable: false, count7d: 0, sandboxNote: "The Codex sandbox refuses this command.", reason: "The sandbox has no network.", whyMsg: { key: "kit.followUpMissing.why.sandbox", vars: { id: "fu-1" } } },
+    { key: "Daemon log", pattern: null, shape: "Daemon log", grantable: false, count7d: 0, reason: "The run could not read ~/.paseo/daemon.log.", whyMsg: { key: "kit.followUpMissing.why.tier0", vars: { id: "fu-1" } } },
+    { key: "gh issue view <n> --repo <owner>/<repo>", pattern: null, shape: "gh issue view <n> --repo <owner>/<repo>", grantable: false, count7d: 0, reason: "GraphQL could not resolve the repository", whyMsg: { key: "kit.followUpMissing.why.unmatched", vars: { id: "fu-1" } } },
   ] },
   "apm.follow-up.rewrite": { question: "Does every PR in the merge queue show on the board within one tick? Read the tab open records, not the daemon log.", hints: ["Compare apm-flow merge-queue with the board", "Use the tab open records"] },
   "apm.follow-up.get": { title: "Do all queued PRs appear on the board?", question: "Does every PR in the merge queue show on the board within one tick?", subject: 12, hints: ["Compare apm-flow merge-queue with the board", "Check the queue after a restart"], until: "2027-02-28" },
