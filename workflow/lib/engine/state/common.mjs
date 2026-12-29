@@ -290,11 +290,14 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       if (decisionCache) decisionCache.set(id, clone(next));
       return next;
     }),
-    // While a runs.withCache scope is open, the folder is read once, at the first call.
+    // While a runs.withCache scope is open, the folder is read once, at the first call. A call made while the caller holds
+    // the decisions lock reads the files (and refreshes the cache): code that checks and then writes a card must see the
+    // answer another process wrote a moment ago.
     all: () => {
-      if (!scopes) return p.all("decisions").map(clone).sort((a, b) => a.seq - b.seq);
-      decisionCache ??= new Map(p.all("decisions").map((d) => [d.id, d]));
-      return [...decisionCache.values()].map(clone).sort((a, b) => a.seq - b.seq);
+      if (scopes && !held.has("decisions") && decisionCache) return [...decisionCache.values()].map(clone).sort((a, b) => a.seq - b.seq);
+      const records = p.all("decisions");
+      if (scopes) decisionCache = new Map(records.map((d) => [d.id, d]));
+      return records.map(clone).sort((a, b) => a.seq - b.seq);
     },
     open: () => decisions.all().filter((d) => d.status === "open"),
     // The highest seq ever issued: past every record and past the stored mark, which a prune keeps so an id it removed is

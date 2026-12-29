@@ -680,3 +680,15 @@ test("state/decisions cache: a prune clears the cache (AC-4)", () => {
     assert.equal(s.decisions.all().length, 0);
   });
 });
+
+test("state/decisions cache: a read under the decisions lock sees a card another process wrote (AC-4)", () => {
+  const { state: s, docs } = decisionState();
+  s.decisions.put(card("d-1", 1));
+  s.runs.withCache(() => {
+    assert.equal(s.decisions.open().length, 1);
+    docs.set("decisions/d-1", card("d-1", 1, "answered")); // another process answers the card
+    assert.equal(s.decisions.open().length, 1, "outside the lock the cache serves the tick");
+    s.lock("decisions", () => assert.equal(s.decisions.open().length, 0, "under the lock the files decide"));
+    assert.equal(s.decisions.open().length, 0, "the lock read refreshed the cache");
+  });
+});
