@@ -11,7 +11,7 @@ import { readBinding, refusalText } from "./implementers.mjs";
 import { duplicateOf, manualWaiver, prLink } from "./link.mjs";
 import { reviewGate } from "./reviews.mjs";
 import { CHECKS_GRACE_MS, ciState, LOCAL_DAY_MS } from "./snapshot.mjs";
-import { approvedViaOf } from "./approvals.mjs";
+import { approvedViaOf, supervisorApproveEvents } from "./approvals.mjs";
 import { askOpenOf,askSettledOf, openDecisions } from "./decisions.mjs";
 import { engineState } from "./state/index.mjs";
 import { supervisorModeOf } from "../supervisor-mode.mjs";
@@ -343,10 +343,11 @@ function escalatedReader(engine) {
 export function mergeQueue(engine, snap, { outcomes = [], items = new Map(), paused = null, now = engine.now() } = {}) {
   const gates = runtimeGates(engine.store ?? null);
   const pause = paused ?? gates.paused.all ?? null;
+  const records = readMerges(engine.state);
   const c = {
-    outcomes, items, pause, now, records: readMerges(engine.state), askSettled: askSettledOf(engine.state), askOpen: askOpenOf(engine.state),
+    outcomes, items, pause, now, records, askSettled: askSettledOf(engine.state), askOpen: askOpenOf(engine.state),
     held: new Set(gates.held.flatMap((h) => [h.issue, h.pr]).filter(Boolean)), dups: duplicateOf(snap, engine.config),
-    supervisorEvents: engine.state ? engine.state.events.read({ kind: "supervisor.approve" }) : [],
+    supervisorEvents: engine.state ? supervisorApproveEvents(engine.state, snap, records) : [],
     escalated: escalatedReader(engine),
   };
   const entries = [];

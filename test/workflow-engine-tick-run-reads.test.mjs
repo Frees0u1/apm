@@ -221,3 +221,31 @@ test("indexed: routed runs with an active wait or pending quota check stay in ac
     assert.equal(ids.includes("old-quota-fail"), false, "checked quota run leaves tick cache");
   }, { now: engine.now });
 });
+
+test("tick: an idle tick reads no whole event log (AC-5)", async (t) => {
+  const { engine } = setup(t, { issues: [issue(12, ["Backlog"])] });
+  await tick(engine); // a first tick settles what it settles
+  const whole = [];
+  const real = engine.state.events.read;
+  t.mock.method(engine.state.events, "read", (filter = {}) => {
+    if (filter.since == null) whole.push(filter);
+    return real(filter);
+  });
+  const result = await tick(engine);
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(whole, [], "no events.read without since");
+});
+
+test("tick: the decisions folder is read once per tick (AC-4)", async (t) => {
+  const { engine } = setup(t, { issues: [issue(12, ["Backlog"])] });
+  await tick(engine);
+  const reads = new Map();
+  const real = fs.readdirSync;
+  t.mock.method(fs, "readdirSync", (dir, ...rest) => {
+    if (typeof dir === "string" && /[\\/]decisions$/.test(dir)) reads.set(dir, (reads.get(dir) ?? 0) + 1);
+    return real(dir, ...rest);
+  });
+  await tick(engine);
+  assert.ok(reads.size >= 1, "the tick listed the decisions folder");
+  for (const [dir, n] of reads) assert.ok(n <= 1, `${dir} was listed ${n} times`);
+});

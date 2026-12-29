@@ -12,7 +12,7 @@
 import { sameName } from "../../../shared/helpers.mjs";
 import { isMaintainer, isRejectText, isSignalItem } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
-import { approvalOf } from "./merge.mjs";
+import { approvalOf, readMerges } from "./merge.mjs";
 import { engineState } from "./state/index.mjs";
 
 const byAt = (a, b) => String(a.at).localeCompare(String(b.at));
@@ -80,23 +80,51 @@ export function approvedViaOf(events, pr, approval) {
   return sup ? "supervisor" : "maintainer";
 }
 
-// The supervisor.approve records in the event log, newest first.
-const supervisorApprovals = (state) =>
-  state.events
-    .read({ kind: "supervisor.approve" })
+// The margin under every bounded event read: an event is written when the signal it records is posted, so it is never
+// older than that signal by more than clock skew.
+const EVENT_READ_MARGIN_MS = 86_400_000;
+
+// Where a read of supervisor.approve events starts (ms), or null when no open PR has an approval to look up. It is the
+// oldest approval time that approvedViaOf or matchesSupervisorApprove can see on an open PR in the snapshot (a review
+// or a carried approval of a merge record), minus the margin. `records` are the merge records by PR number.
+function supervisorApproveSince(snap, records = {}) {
+  let oldest = Infinity;
+  const note = (at) => {
+    const ms = Date.parse(at);
+    if (ms < oldest) oldest = ms;
+  };
+  for (const pr of snap?.prs || []) {
+    for (const r of pr.reviewItems || []) if (r.approved) note(r.at);
+    const carried = records?.[String(pr.number)]?.approval?.at;
+    if (carried) note(carried);
+  }
+  return Number.isFinite(oldest) ? oldest - EVENT_READ_MARGIN_MS : null;
+}
+
+// The supervisor.approve records of the open PRs' approvals, oldest first; no read when no PR has an approval.
+export const supervisorApproveEvents = (state, snap, records = {}) => {
+  const since = supervisorApproveSince(snap, records);
+  if (since == null) return [];
+  return state.events
+    .read({ kind: "supervisor.approve", since })
     .slice()
     .sort((a, b) => String(a.at).localeCompare(String(b.at)));
+};
 
-// Whether an approval event for this dedupe identity already exists.
-const hasApproval = (state, { pr, head, source }) =>
-  state.events
-    .read({ kind: "approval" })
+// Whether an approval event for this dedupe identity already exists. The engine writes the event after the signal it
+// records (decidedAt), so a duplicate is never older than decidedAt minus the margin; without decidedAt the log is read whole.
+const hasApproval = (state, { pr, head, source, decidedAt }) => {
+  const at = Date.parse(decidedAt);
+  const since = Number.isFinite(at) ? at - EVENT_READ_MARGIN_MS : null;
+  return state.events
+    .read({ kind: "approval", since })
     .some((e) => e.pr === pr && e.head === head && e.id === source);
+};
 
 // Record one approval event once. Returns the event or null when it exists.
 export function recordApprovalOnce(state, { pr, issue = null, head, by, actor, decision, reason, source, decidedAt }, now = Date.now()) {
   if (!pr || !head || !by || !source) return null;
-  if (hasApproval(state, { pr, head, source })) return null;
+  if (hasApproval(state, { pr, head, source, decidedAt })) return null;
   const event = {
     kind: "approval",
     pr,
@@ -122,7 +150,7 @@ export function recordApprovals(engine, snap, { now = engine.now() } = {}) {
   const state = engineState(engine);
   const config = engine.config ?? {};
   const out = [];
-  const approved = supervisorApprovals(state);
+  const approved = supervisorApproveEvents(state, snap, readMerges(state));
   for (const pr of snap?.prs || []) {
     const head = pr?.headRefOid;
     if (!head) continue;
