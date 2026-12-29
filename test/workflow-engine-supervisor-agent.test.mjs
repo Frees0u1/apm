@@ -107,6 +107,11 @@ test("#2468: only the bound supervisor can allow one fixture capture without a c
     await check(line.replace("allow", bad), "manifest:supervisor answer");
   }
   await check(line.replace("shot", "missing"), "manifest:supervisor answer");
+  for (const subject of ["", "npm run SCREENSHOTS", "npm run snapshot"]) {
+    runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
+    await check(line, "manifest:supervisor answer");
+  }
+  runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
   await check(line + " | cat", "autopilot-shell-meta");
   for (const held of ["escapes-worktree", "unreadable", "invariant-text", "agent-spawn", "user-ask", "intake-file", "admin-ask", "maintainer"]) {
     runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write", held } } });
@@ -687,7 +692,7 @@ test("supervisor: a rule of the maintainer for a gated command comes before the 
   assert.equal(engine.state.events.read({ kind: "permission" }).find((e) => e.request === "q-gated").rule, "rule:command apm-flow supervisor approve *");
 });
 
-test("supervisor: gated commands wait for the maintainer in plain form and refused with their cause otherwise (#1514 AC-2, AC-3)", async (t) => {
+test("supervisor: the bound agent can run plain gated commands (#1514 AC-2, AC-3)", async (t) => {
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });
@@ -698,15 +703,23 @@ test("supervisor: gated commands wait for the maintainer in plain form and refus
     const request = { id: `q${n++}`, name: "Bash", kind: "tool", input: { command } };
     await brokerSupervisor(engine, { handle: { agentId }, view: { labels: { "apm.role": "supervisor" }, requests: [request] } }, backend);
     const ev = engine.state.events.read({ kind: "permission" }).filter((e) => e.request === request.id);
-    return { response: out[0], rule: ev[0]?.rule };
+    return { response: out[0], rule: ev[0]?.rule, held: ev[0]?.held };
   };
   const approve = "apm-flow supervisor approve 12 --head abc123 --reason ok";
   const answer = "apm-flow supervisor answer r1 q1 allow --reason x";
-  for (const command of [approve, answer]) {
+  runs.createRun(dir, {
+    ...runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "claude", run: "r1" }, T0),
+    state: "waiting", permissions: { q1: "pending" }, asks: { q1: { subject: "npm test", rule: "needs:write" } },
+  }, T0);
+  const mode = await run("bound", "apm-flow supervisor mode copilot");
+  assert.equal(mode.held, "admin-ask");
+  assert.doesNotMatch(mode.response.message, /Autopilot now needs a maintainer answer/);
+  assert.equal((await run("bound", "apm-flow engine retry r1")).response.behavior, "deny");
+  const allow = "apm-flow supervisor allow --role implementer --for 6h --reason ok";
+  for (const command of [approve, allow, answer]) {
     const ok = await run("bound", command);
-    assert.equal(ok.response.behavior, "deny", command);
-    assert.equal(ok.rule, `manifest:supervisor ${command.split(" ")[2]}`);
-    assert.match(ok.response.message, /Autopilot now needs a maintainer answer/);
+    assert.equal(ok.response.behavior, "allow", command);
+    assert.equal(ok.rule, "autopilot-authorized");
     const other = await run("other", command);
     assert.equal(other.response.behavior, "deny", command);
     assert.equal(other.rule, "autopilot-unauthorized");
