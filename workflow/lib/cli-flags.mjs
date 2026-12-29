@@ -80,7 +80,7 @@ export const FLAGS = {
   "engine tick": { "--no-refresh": false, "--snapshot-max-age": true, "--paseo": false, "--json": false }, "engine quiesce": { "--for": true, "--reason": true, "--wait": false, "--timeout": true, "--off": false }, "engine non-blocking": { "--on": false, "--off": false, "--wait": true, "--by": true, "--json": false },
   "engine status": { "--json": false },
   "engine rebuild-line": {},
-  "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--attention": false, "--since": true, "--before": true, "--limit": true },
+  "engine runs": { "--all": false, "--range": false, "--state": true, "--json": false, "--rows": false, "--attention": false, "--recent-days": false, "--since": true, "--before": true, "--limit": true },
   "engine asks": { "--json": false }, "engine merge-queue": { "--json": false },
   "engine signals": { "--all": false, "--json": false },
   "engine line": { "--at": true, "--events": false, "--brief": false, "--since": true, "--issue": true, "--since-merge": true, "--json": false },

@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, fseventsdCheck, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, toolsOxipngCheck, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { atLeast, blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, fseventsdCheck, MIN_NODE, MIN_NODE_LABEL, nodeCheck, parseVersion, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, toolsOxipngCheck, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { checkTools } from "../workflow/lib/cli/setup.mjs";
 import { identityScopeCheck } from "../workflow/lib/doctor-identity-scope.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
@@ -510,4 +511,55 @@ test("identityScopeCheck: identity: app at the top level of settings.yml or in t
     fs.rmSync(home, { recursive: true, force: true });
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("minimum Node.js version: MIN_NODE matches package.json engines.node, doctor nodeCheck and setup checkTools reject 22.5.0 and accept 22.6.0 (#2455)", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8"));
+  const expectedEngine = `>=${MIN_NODE[0]}.${MIN_NODE[1]}${MIN_NODE[2] ? `.${MIN_NODE[2]}` : ""}`;
+  assert.equal(pkg.engines.node, expectedEngine);
+  assert.equal(MIN_NODE_LABEL, expectedEngine.slice(2));
+
+  const old = nodeCheck("22.5.0");
+  assert.deepEqual([old.id, old.ok, old.level], ["node", false, "error"]);
+  assert.equal(old.fix, `install Node.js ${MIN_NODE_LABEL} or newer`);
+
+  const ok = nodeCheck("22.6.0");
+  assert.deepEqual([ok.id, ok.ok, ok.fix], ["node", true, null]);
+
+  const repo = orderRepo("apm-doctor-node-ver-");
+  try {
+    const bad = byId(runDoctor({ cwd: repo, offline: true, probe: { ...orderProbe, nodeVersion: "22.5.0" } }), "node");
+    assert.equal(bad.ok, false);
+    assert.equal(bad.fix, `install Node.js ${MIN_NODE_LABEL} or newer`);
+    const good = byId(runDoctor({ cwd: repo, offline: true, probe: { ...orderProbe, nodeVersion: "22.6.0" } }), "node");
+    assert.equal(good.ok, true);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+
+  const stopped = [];
+  const STOP = Symbol("stop");
+  assert.throws(
+    () => checkTools(
+      { ok: () => {}, stop: (title, todo) => { stopped.push({ title, todo }); throw STOP; } },
+      { atLeast, parseVersion, MIN_NODE, MIN_NODE_LABEL },
+      { discoverableProviders: () => [], wanted: null, nodeVersion: "22.5.0" },
+    ),
+    (err) => err === STOP,
+  );
+  assert.equal(stopped.length, 1);
+  assert.equal(stopped[0].title, "Node.js 22.5.0 is too old");
+  assert.ok(stopped[0].todo.includes(`install Node.js ${MIN_NODE_LABEL} or newer`));
+
+  const accepted = [];
+  const DONE = Symbol("done");
+  assert.throws(
+    () => checkTools(
+      { ok: (title) => { accepted.push(title); throw DONE; }, stop: (title, todo) => { throw new Error(`unexpected stop: ${title}: ${todo}`); } },
+      { atLeast, parseVersion, MIN_NODE, MIN_NODE_LABEL },
+      { discoverableProviders: () => [], wanted: null, nodeVersion: "22.6.0" },
+    ),
+    (err) => err === DONE,
+  );
+  assert.deepEqual(accepted, ["Node.js 22.6.0"]);
 });
