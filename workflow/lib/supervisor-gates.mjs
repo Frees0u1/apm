@@ -23,6 +23,7 @@ import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
 import { approvedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
+import { contractChanges, isContractTestFile, normalizeRepoPath } from "./core-contracts.mjs";
 import { toolsFor } from "./providers/index.mjs";
 import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
@@ -50,7 +51,127 @@ const gateError = (gateCode, message) => Object.assign(new Error(message), { gat
 
 function defaultGhExec(root, args) {
   // PR approval always runs through the maintainer's own authenticated `gh` CLI, not the bot wrapper.
-  return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000 }).trim();
+  return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }).trim();
+}
+
+const MAX_PR_FILES_API = 3000;
+
+function encodeContentsPath(filePath) {
+  return normalizeRepoPath(filePath).split("/").map(encodeURIComponent).join("/");
+}
+
+function parsePrFilesOutput(prNum, raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return [];
+  if (text.startsWith("[")) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list could not be parsed: ${firstLine(e)}`);
+    }
+    if (!Array.isArray(parsed)) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list was not an array`);
+    }
+    if (parsed.length > 0 && Array.isArray(parsed[0])) {
+      if (!parsed.every(Array.isArray)) {
+        throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list pages were invalid`);
+      }
+      return parsed.flat();
+    }
+    return parsed;
+  }
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  try {
+    return lines.map((line) => JSON.parse(line));
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list could not be parsed: ${firstLine(e)}`);
+  }
+}
+
+function readPrFiles(prNum, slug, changedFiles, ghExec) {
+  let raw;
+  try {
+    raw = ghExec([
+      "api",
+      `repos/${slug}/pulls/${prNum}/files?per_page=100`,
+      "--paginate",
+      "--jq",
+      ".[] | {filename, status, previous_filename} | @json",
+    ]);
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list could not be read: ${firstLine(e)}`);
+  }
+  const files = parsePrFilesOutput(prNum, raw);
+  if (!files.every((f) => f && typeof f === "object" && typeof f.filename === "string" && f.filename.length > 0)) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list entry was invalid`);
+  }
+  if (files.length >= MAX_PR_FILES_API || (changedFiles != null && (!Number.isSafeInteger(changedFiles) || files.length < changedFiles))) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list was truncated (${files.length} files read)`);
+  }
+  return files;
+}
+
+function readMergeBase(prNum, slug, baseRef, head, ghExec) {
+  let out;
+  try {
+    out = ghExec(["api", `repos/${slug}/compare/${encodeURIComponent(baseRef)}...${head}`, "--jq", ".merge_base_commit.sha"]);
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: merge base could not be read: ${firstLine(e)}`);
+  }
+  const sha = String(out || "").trim();
+  if (!FULL_SHA.test(sha)) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: merge base SHA was invalid (${JSON.stringify(sha)})`);
+  }
+  return sha;
+}
+
+function readFileAtRef(prNum, slug, filePath, ref, ghExec) {
+  try {
+    return String(ghExec(["api", "-H", "Accept: application/vnd.github.raw", `repos/${slug}/contents/${encodeContentsPath(filePath)}?ref=${ref}`]) ?? "");
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: could not read ${filePath} at ${shortSha(ref)}: ${firstLine(e)}`);
+  }
+}
+
+function assertNoCoreContractChanges({ prNum, slug, baseRef, head, changedFiles, ghExec }) {
+  const files = readPrFiles(prNum, slug, changedFiles, ghExec);
+  const testEntries = files.filter((f) => {
+    const status = String(f.status || "modified");
+    if (status === "added" || status === "copied") return false;
+    const basePath = status === "renamed" ? f.previous_filename : f.filename;
+    if (status === "renamed" && !basePath) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: renamed entry ${f.filename} has no previous_filename`);
+    }
+    return isContractTestFile(basePath);
+  });
+
+  const baseText = {};
+  const headText = {};
+  if (testEntries.length > 0) {
+    const mergeBase = readMergeBase(prNum, slug, baseRef, head, ghExec);
+    for (const f of testEntries) {
+      const status = String(f.status || "modified");
+      const basePath = normalizeRepoPath(status === "renamed" ? f.previous_filename : f.filename);
+      if (!Object.hasOwn(baseText, basePath)) {
+        baseText[basePath] = readFileAtRef(prNum, slug, basePath, mergeBase, ghExec);
+      }
+      if (status !== "removed" && status !== "renamed") {
+        const headPath = normalizeRepoPath(f.filename);
+        if (!Object.hasOwn(headText, headPath)) {
+          headText[headPath] = readFileAtRef(prNum, slug, headPath, head, ghExec);
+        }
+      }
+    }
+  }
+
+  const changes = contractChanges({ files, baseText, headText });
+  if (changes.length > 0) {
+    const summary = changes
+      .map((c) => (c.kind === "file" ? c.file : `${c.file} (${c.name})`))
+      .join(", ");
+    throw gateError("core-contract", `PR #${prNum} changes a core contract: ${summary}`);
+  }
 }
 
 // True when a maintainer's newest Approve/Request-changes review on commit `head` is an approval (merge.mjs approvalOf).
@@ -100,7 +221,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (!isMaintainer(login, maintainers)) throw new Error(`PR approval requires a configured maintainer account, not ${login}`);
 
     const slug = repoSlug(root);
-    const view = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "state,headRefOid,isDraft,isCrossRepository,baseRefName,mergeable,reviewDecision,labels,author"]));
+    const view = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "state,headRefOid,isDraft,isCrossRepository,baseRefName,mergeable,reviewDecision,labels,author,changedFiles"]));
     const defaultBranch = readSnapOnce()?.defaultBranch || "main";
     const labels = labelNames(view);
 
@@ -130,6 +251,8 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (badChecks.length) {
       throw gateError("checks", `PR #${prNum} has non-green checks: ${badChecks.map((c) => `${c.name}(${c.bucket || c.state})`).join(", ")}`);
     }
+
+    assertNoCoreContractChanges({ prNum, slug, baseRef: view.baseRefName, head, changedFiles: view.changedFiles, ghExec });
 
     note = String(reason || "").trim();
     const body = `automated review: verified head ${head} (verifier run ${proof.run}).${note ? ` ${note}` : ""}`;
@@ -200,7 +323,7 @@ function pendingTarget(state, run, request) {
 // Pin the reviewed fixture harness and its bundled sources. A browser verification entry alone
 // cannot establish what a worker's script loads. Any change needs a new review.
 // Review changes to the harness and bundled code before updating this pin.
-export const REVIEWED_CAPTURE_DIGEST = "b5a59cfac9ae3cf840f71c3e0fd1d33419effc03def9272e806d55d27c2c59be";
+export const REVIEWED_CAPTURE_DIGEST = "2cff023053ce2b9a39aed873619330b1a3ee65e312a31337531e50238459e4ec";
 
 export function captureDigest(root) {
   const hash = createHash("sha256");

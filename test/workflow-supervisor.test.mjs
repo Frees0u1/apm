@@ -388,7 +388,7 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
   assert.equal(rRetry.due.length, 1, "2nd delivery attempt still fires after earlier busy alert");
 });
 
-test("autopilot authorization: maintainer click archives copilot, binds authorizedAgentId, never auto-recreates on crash, and gates approve/allow", async (t) => {
+test("contract: autopilot authorization: maintainer click archives copilot, binds authorizedAgentId, never auto-recreates on crash, and gates approve/allow", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-auth-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const mem = memoryBackend();
@@ -437,13 +437,14 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
     if (args[0] === "pr" && args[1] === "view") return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bob" } });
     if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "test", bucket: "pass", state: "SUCCESS" }]);
     if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
+    if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";
     return "{}";
   };
   const maintainers = ["alice"];
   assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: "rogue", ghExec: fakeGh }), /maintainer-authorized/);
   assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: null, env: { CLAUDECODE: "1" }, ghExec: fakeGh }), /maintainer-authorized/);
   assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, paseoAgentId: auto.agentId, ghExec: fakeGh }), /configured maintainers/);
-  const reviewsOf = (...rows) => (args) => (args[0] === "api" && args.includes("--paginate") ? rows.map((r) => r.join("\t")).join("\n") : fakeGh(args));
+  const reviewsOf = (...rows) => (args) => (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate") ? rows.map((r) => r.join("\t")).join("\n") : fakeGh(args));
   const viewApproved = (inner) => (args) => (args[0] === "pr" && args[1] === "view"
     ? JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "APPROVED", labels: [], author: { login: "bob" } })
     : inner(args));
@@ -455,7 +456,7 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
   assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: viewApproved(reviewsOf(["alice", "APPROVED", head])) }), new RegExp(`already APPROVED on head ${head.slice(0, 7)}`));
   // AC-3: a failed reviews read refuses and posts nothing.
   const callsBefore = ghCalls.length;
-  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: viewApproved((args) => { if (args[0] === "api" && args.includes("--paginate")) throw new Error("boom"); return fakeGh(args); }) }), /reviews could not be read/);
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 99, head, maintainers, paseoAgentId: auto.agentId, ghExec: viewApproved((args) => { if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) throw new Error("boom"); return fakeGh(args); }) }), /reviews could not be read/);
   assert.ok(!ghCalls.slice(callsBefore).some((a) => a.includes("event=APPROVE")));
   // AC-1: reviewDecision stays APPROVED from an older commit; the current head has no maintainer approval, so it is approved.
   const older = "1b3a57b0000000000000000000000000000000aa";
@@ -497,7 +498,7 @@ function authSetup(t) {
 }
 const reauthEvents = (dir) => readEvents(dir).filter((e) => e.kind === "supervisor.reauth-needed");
 
-test("autopilot rights: a closed bound agent keeps its binding and is briefed, an archived one is continued once", async (t) => {
+test("contract: autopilot rights: a closed bound agent keeps its binding and is briefed, an archived one is continued once", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   engine.config.report = { ...engine.config.report, timeZone: "Pacific/Chatham" };
   ask("stall:a");
@@ -524,7 +525,7 @@ test("autopilot rights: a closed bound agent keeps its binding and is briefed, a
   assert.deepEqual(mem.list({ labels: { "apm.role": "supervisor" } }).filter((v) => !v.archived).map((v) => v.handle.agentId), [bound]);
 });
 
-test("autopilot rights: a live agent that is not the bound one gets no brief and no rights; a failed lookup keeps the binding", async (t) => {
+test("contract: autopilot rights: a live agent that is not the bound one gets no brief and no rights; a failed lookup keeps the binding", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
@@ -550,7 +551,7 @@ test("autopilot rights: a live agent that is not the bound one gets no brief and
   assert.ok(bound && bound !== auto.agentId && bound !== other.agentId, "the engine's successor is bound");
 });
 
-test("autopilot rights: the bound agent is found before a fresh claiming session; a pending click survives a clear", async (t) => {
+test("contract: autopilot rights: the bound agent is found before a fresh claiming session; a pending click survives a clear", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
@@ -566,7 +567,7 @@ test("autopilot rights: the bound agent is found before a fresh claiming session
   assert.equal(readMode(dir).authorizePending, true);
 });
 
-test("autopilot rights: the click archives a label-only supervisor agent but never a claiming chat; the panel flags missing rights", async (t) => {
+test("contract: autopilot rights: the click archives a label-only supervisor agent but never a claiming chat; the panel flags missing rights", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0 });
@@ -583,7 +584,7 @@ test("autopilot rights: the click archives a label-only supervisor agent but nev
   assert.equal(panelState({ config: engine.config, dir, store: engine.store, now: T0 }).supervisor.needsAuthorization, undefined);
 });
 
-test("autopilot rights: a deleted bound agent is continued; a label-only agent made by a retried create is not re-bound; a withdrawn click binds nothing", async (t) => {
+test("contract: autopilot rights: a deleted bound agent is continued; a label-only agent made by a retried create is not re-bound; a withdrawn click binds nothing", async (t) => {
   const { dir, mem, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
@@ -609,7 +610,7 @@ test("autopilot rights: a deleted bound agent is continued; a label-only agent m
   assert.equal(readMode(dir).authorizedAgentId, null);
 });
 
-test("approvePrGated records handled and failed outcomes + approve-failed event only for authorized autopilot agent (#1910)", async (t) => {
+test("contract: approvePrGated records handled and failed outcomes + approve-failed event only for authorized autopilot agent (#1910)", async (t) => {
   const { dir, engine, ask } = authSetup(t);
   ask("stall:a");
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
@@ -663,7 +664,8 @@ test("approvePrGated records handled and failed outcomes + approve-failed event 
     if (args[0] === "pr" && args[1] === "view") {
       return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
     }
-    if (args[0] === "api" && args.includes("--paginate")) return "";
+    if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
+    if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";
     if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
     if (args[0] === "api" && args.includes("POST")) return JSON.stringify({ id: 555 });
     throw new Error(`unexpected gh ${args.join(" ")}`);
@@ -691,7 +693,8 @@ test("approvePrGated approves after a same-head awaiting-approval handover (#240
     calls.push(args);
     if (args[0] === "api" && args[1] === "user") return "alice";
     if (args[0] === "pr" && args[1] === "view") return view(liveHead);
-    if (args[0] === "api" && args.includes("--paginate")) return "";
+    if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
+    if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";
     if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
     if (args[0] === "api" && args.includes("POST")) return JSON.stringify({ id: 1 });
     throw new Error(`unexpected gh ${args.join(" ")}`);
@@ -720,7 +723,8 @@ test("reviewer finding #2 (#1910): a busy supervisor.json write after APPROVE PO
     if (args[0] === "pr" && args[1] === "view") {
       return JSON.stringify({ state: "OPEN", headRefOid: head, isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", labels: [], author: { login: "bot" } });
     }
-    if (args[0] === "api" && args.includes("--paginate")) return "";
+    if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) return "";
+    if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";
     if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
     if (args[0] === "api" && args.includes("POST")) return JSON.stringify({ id: 777 });
     throw new Error(`unexpected gh ${args.join(" ")}`);
