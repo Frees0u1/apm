@@ -51,7 +51,7 @@ export default {
   paseoId: "muse",
   modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "promptUnmatched" }, bypass: ["allowAll"] },
   localProfile,
-  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only" },
+  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
   protectedPaths: () => [],
   // Muse models offer no thinking option through Paseo; effort only applies to headless `muse exec`.
   paseoModel: (model, thinking) => ({ model, thinking: null, notes: thinking ? [`muse effort ${thinking} runs as the model's default thinking`] : [] }),

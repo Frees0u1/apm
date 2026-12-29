@@ -12,7 +12,7 @@ import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
 import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
 import { capacityFor } from "./admit.mjs";
-import { configWarningsOf, handoffTargets } from "./control.mjs";
+import { configWarningsOf, handoffTargets, NO_BROWSER } from "./control.mjs";
 
 // The config warnings (a renamed key) as one preflight warn entry, read live from the config the panel was built with,
 // so they show before the first doctor run too. A cached doctor result with the same id already shows them.
@@ -86,7 +86,8 @@ export const slimRun = (r, engine, snap = null) => ({
   bypass: r.bypass ?? null,
   queueReason: r.queueReason ?? null,
   userWaitSuspended: r.userWaitSuspended ?? null,
-  handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()) : null,
+  // Work that needs a browser is not offered a target that cannot run one: the board's button would move it there.
+  handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()).filter((t) => t.detail !== NO_BROWSER) : null,
 });
 
 // The runs of the "All · 24 h" window, newest admitted first: live ones, ones that need attention, and those updated
