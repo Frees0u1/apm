@@ -236,7 +236,7 @@ export async function createAgent(engine, run, backend, built) {
   engineState(engine).events.append({ kind: "run.created", run: run.run, role: run.role, provider: decision.provider, model: decision.model, ...(decision.providerReason ? { why: decision.providerReason } : {}) }, engine.now());
   if (run.role === "implementer" && run.ref?.issue) {
     bindAgent(engine.state, run.ref.issue, {
-      agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch },
+      agent: { kind: backend.kind, agentId: handle.agentId, sessionKey: handle.sessionKey ?? null, ...(handle.workspaceId ? { workspaceId: handle.workspaceId } : {}), run: run.run, launch, ...(built.kitVersion ? { kitVersion: built.kitVersion } : {}) },
       provider: decision.provider, model: decision.model, thinking: decision.thinking, worktree: cwd, worktreeKey: built.worktreeKey ?? null, pr: run.ref.pr, browser: decision.browser === true,
     }, job.freshContext ? "fresh" : job.handoffFrom?.agentId ? (attachments ? "fork" : "github") : "create", engine.now());
     // Single writer: the replaced session must not go on working on the issue.

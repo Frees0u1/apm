@@ -12,7 +12,7 @@ import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import { reportSchema } from "../workflow/lib/report.mjs";
-import { rolePrompt } from "../workflow/lib/engine/launcher.mjs";
+import { createLauncher, rolePrompt } from "../workflow/lib/engine/launcher.mjs";
 import { droppedImplementer, LONG, suspendedVerifier, toClaude } from "./engine-quota-helper.mjs";
 import { attachStore, bare, issue, report, setup, stalledDecisions } from "./engine-tick-helper.mjs";
 
@@ -533,3 +533,43 @@ test("Slice 4: single-run pool probing and multi-provider isolation", async (t) 
   assert.deepEqual(t4.resumed, [{ run: sibling, to: "running" }]);
 });
 
+
+test("a reused session is told to read the skill again after a kit version change, also when the send is quota-suspended first (#2479)", async (t) => {
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
+  engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  // The real launcher builds the prompt and the kit stamp; the kit version is the test's to change.
+  let kit = "kit-1";
+  engine.launcher.build = (job, decision, run) => {
+    const real = createLauncher(engine.config, dir, { backend: "memory", branchExists: () => false, snapshot: () => snapshot, checkout: () => "/tmp/c", kitVersion: kit }).build(job, decision, run);
+    return { prompt: real.prompt, kitVersion: real.kitVersion, cwd: "/tmp/wt", title: "Fix it", worktreeKey: "issue-12" };
+  };
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  assert.equal(implementers.readBinding(filesState(dir), 12).agent.kitVersion, "kit-1", "the first session records the kit version of its prompt");
+  assert.doesNotMatch(mem.byRun(first).spec.prompt, /The kit version changed/);
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  kit = "kit-2";
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const send = mem.send;
+  const refused = [];
+  mem.send = (...args) => {
+    if (args[1].includes("Continue in this issue's existing workspace")) {
+      refused.push(args[1]);
+      throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+    }
+    return send(...args);
+  };
+  const resumed = (await tick(engine)).started[0];
+  assert.equal(resumed.state, "suspended");
+  const line = /The kit version changed from kit-1 to kit-2 since your last turn\. Read the apm-work-issue skill again before any work/;
+  assert.match(refused[0], line);
+  assert.equal(implementers.readBinding(filesState(dir), 12).agent.kitVersion, "kit-1", "a refused send keeps the older version");
+  mem.send = send;
+  advance(61_000);
+  assert.deepEqual((await tick(engine)).resumed, [{ run: resumed.run, to: "running" }]);
+  const resumeText = mem.sent.filter((s) => s.text?.includes("Continue in this issue's existing workspace")).map((s) => s.text);
+  assert.equal(resumeText.length, 1);
+  assert.match(resumeText[0], line, "the quota resume repeats the line");
+  assert.equal(implementers.readBinding(filesState(dir), 12).agent.kitVersion, "kit-2", "a delivered turn records the new version");
+});

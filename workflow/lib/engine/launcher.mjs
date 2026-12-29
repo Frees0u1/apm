@@ -21,7 +21,8 @@ import { experimentVersion, hashText, PREFLIGHT_LINES } from "../handover-experi
 import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
-import { listRuns } from "./runs.mjs";
+import { listRuns, readRun } from "./runs.mjs";
+import { issueNeedsBrowser, issueTouchesUi } from "../plan.mjs";
 import { FOLLOW_UP_FENCE, FOLLOW_UP_SCHEMA, FOLLOW_UP_STATUSES, REPORT_LIMITS as L, getFollowUp } from "./follow-ups.mjs";
 import { skillHints, skillsOf } from "../skill-check.mjs";
 import { SIGNALS } from "./subscription.mjs";
@@ -143,6 +144,8 @@ function taskLines(job, config) {
         `You are in this issue's worktree${branch ? ` on branch ${job.heldBranch ?? branch}` : ""}. Do not switch the branch of the primary checkout.`,
         ...(job.turn ? ["", ...turnText(job.turn)] : []),
         ...(job.openAsks?.length ? ["", ...sameAsLines(job.openAsks)] : []),
+        ...kitVersionLines(job.kitVersionChange),
+        ...browserEscalationLines(job.provider, job.browser === true),
         ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
         ...loopbackLines(config),
         ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true }) : []),
@@ -226,6 +229,24 @@ function loopbackLines(config) {
   return [`To reach your own server on loopback port${ports.length > 1 ? "s" : ""} ${ports.join(", ")}, put \`-q\` first: \`curl -q -s http://127.0.0.1:${ports[0]}/…\`. A \`curl\` without \`-q\` or \`--disable\` as its first argument is denied.`];
 }
 
+// One stable label of the kit that built a prompt: the version, with the commit when the version does not name it.
+export function kitStamp({ version, commit } = {}) {
+  if (!version) return null;
+  return commit && !String(version).includes(commit) ? `${version} (${commit})` : String(version);
+}
+
+// A session that kept its conversation across a kit update still holds the old skill text: say so, and say what to do.
+function kitVersionLines(change) {
+  if (!change?.from || !change?.to) return [];
+  return ["", `The kit version changed from ${change.from} to ${change.to} since your last turn. Read the apm-work-issue skill again before any work: its text, and the files it names, may have changed.`];
+}
+
+// A Codex session runs in a sandbox that stops Chrome. The plan's browser command must then run outside it.
+function browserEscalationLines(provider, browser) {
+  if (!browser || providerFor(parseTarget(provider ?? "").provider)?.capabilities?.browser !== "escalate") return [];
+  return ["", "This plan runs a browser. When Chrome stops in the sandbox (for example `browserType.launch: Target page, context or browser has been closed`, or `SIGABRT`), run the same browser command of the plan again outside the sandbox: request `sandbox_permissions: \"require_escalated\"` and give a short reason. Do not report `failed` for that sandbox error."];
+}
+
 // The skill line of an implementer turn: which configured, installed skill to load for which kind of change, before the
 // first edit. hints: { design, docs } from skillHints (null or empty: no line). A turn that has no skill to name gets none.
 function skillLines(hints, wanted) {
@@ -236,7 +257,7 @@ function skillLines(hints, wanted) {
     ...(hints.design ? [`for design work, the \`${hints.design}\` skill`] : []),
     ...docs.map(([language, name]) => `for a repository document (docs/, workflow/spec/, README*, CONTRIBUTING.md, skills and agents files) in ${language}, the \`${name}\` skill`),
   ];
-  return ["", `Load before the first edit: ${parts.join("; ")}. A change with no repository document and no design work needs no skill. Name the skill you used for each kind of work, or the reason there was none, in your handover.`];
+  return ["", `Load each skill by name. Load before the first edit: ${parts.join("; ")}. A change with no repository document and no design work needs no skill. Name the skill you used for each kind of work, or the reason there was none, in your handover.`];
 }
 
 // The engine's facts for the verifier's process checks: the handover range the latest self-review must cover and the
@@ -421,7 +442,20 @@ export function promptHashes(config, { handoverPreflight = false, stablePromptPr
 
 // The launcher the engine host plugs into the engine: { backend, build(job, decision, run) }. deps: branchExists
 // (default: git in config.root), snapshot() (default: the engine's cached snapshot, for the title).
-export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), findWorktree = (issue) => findIssueWorktree(defaultGit, config.root, config.branchPrefix, issue), readLeftovers = (folder) => worktreeLeftovers(defaultGit, folder), snapshot = () => readSnapshot(dir), checkout = ensureCheckout, changedFiles = gitChangedFiles, runsOf = (issue) => listRuns(state).filter((r) => r.role === "implementer" && r.ref?.issue === issue) } = {}) {
+export function createLauncher(config, dir, { state = filesState(dir), backend = "paseo", branchExists = gitBranchExists(config.root), findWorktree = (issue) => findIssueWorktree(defaultGit, config.root, config.branchPrefix, issue), readLeftovers = (folder) => worktreeLeftovers(defaultGit, folder), snapshot = () => readSnapshot(dir), checkout = ensureCheckout, changedFiles = gitChangedFiles, runsOf = (issue) => listRuns(state).filter((r) => r.role === "implementer" && r.ref?.issue === issue), kitVersion = kitStamp({ version: VERSION, commit: COMMIT }) } = {}) {
+  // The kit version the session's last prompt came from, read in order: the binding (set when a turn reached the session),
+  // the previous run of the session, its first run (bindings and runs of older engines have no record: no line).
+  const kitChange = (binding, run, current, st) => {
+    const stamped = (id) => {
+      try {
+        return id ? kitStamp(readRun(st, id)?.experimentVersion) : null;
+      } catch {
+        return null;
+      }
+    };
+    const from = binding?.agent?.kitVersion ?? stamped(run?.session?.previousRun) ?? stamped(run?.session?.originRun);
+    return from && current && from !== current ? { from, to: current } : null;
+  };
   // The skill check for the verifier's prompt: the PR's changed files (base...head, read in the detached checkout), the
   // issue's labels and its implementer runs. A read error never stops the verifier: it gives { unavailable: true }.
   const verifierSkills = (job, cwd, snap, labels, head) => {
@@ -471,13 +505,21 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       }
       const issueLabels = labelNames((job.issue && snap?.issues?.find((i) => i.number === job.issue)) || item);
       const verify = job.role === "verifier" && job.pr ? { head: expectedHead, range: handoverRange(readBinding(state, job.issue)), reviews: reviewSummary(readReview(state, job.pr)), skills: verifierSkills(job, cwd, snap, issueLabels, expectedHead), decisions: verifierDecisions(job), asks: workerAsks(job) } : null;
-      const isDesign = issueLabels.includes("Design");
-      const hints = job.role === "implementer" && provider ? skillHints({ config, provider, design: isDesign }) : null;
+      const isImplementer = job.role === "implementer";
+      const issueItem = (job.issue && snap?.issues?.find((i) => i.number === job.issue)) || null;
+      const binding = isImplementer && job.issue ? readBinding(state, job.issue) : null;
+      // The plan needs a browser: the job, the admission decision, the binding or the issue's newest plan says so.
+      const browser = isImplementer && (job.browser === true || decision?.browser === true || binding?.browser === true || issueNeedsBrowser(issueItem, config) === true);
+      // The design skill goes to a Design issue and to a plan that runs a browser or touches UI paths.
+      const isDesign = issueLabels.includes("Design") || (isImplementer && (browser || issueTouchesUi(issueItem, config) === true));
+      const hints = isImplementer && provider ? skillHints({ config, provider, design: isDesign }) : null;
+      // A reused session got the kit's text when it started; say when the kit changed since its last prompt.
+      const kitVersionChange = isImplementer && (job.continued || run?.session) ? kitChange(binding, run, kitVersion, state) : null;
       const preflightOn = config.handoverPreflight === true;
       const followUpRecord = job.role === "follow-up" ? getFollowUp(state, job.followUp) : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(job.role === "implementer" ? { openAsks: workerAsks(job) } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
+          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(job.role === "implementer" ? { openAsks: workerAsks(job) } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(browser ? { browser: true } : {}), ...(kitVersionChange ? { kitVersionChange } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: preflightOn,
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
@@ -492,7 +534,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
       common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, ...promptHashes(config, { handoverPreflight: preflightOn }) });
-      return { ...common, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
+      return { ...common, kitVersion, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the
     // read of an earlier attempt, which the first attempt's own writes would change) and tells the session. Returns
