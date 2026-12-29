@@ -486,9 +486,11 @@ const WORD_INVARIANTS = [
 
 // Only explicit paths in free text. A bare directory name can be a search term.
 export function namesGuardedPath(text) {
-  const words = withoutPatterns(String(text ?? "").trim().split(/\s+/));
-  return words.some((word) => {
-    const path = word.replace(/^["'\x60(]+|["'\x60),，。:：]+$/g, "");
+  const line = String(text ?? "");
+  const scanned = scanText(line) ?? line;
+  // Keep parent segments intact when a sentence ends with a period.
+  return scanned.split(/[^\w./~-]+/).some((word) => {
+    const path = tidy(word.replace(/(?<!\.)\.$/, ""));
     if (!path.includes("/")) return false;
     return HOME_SECRETS.test(path) || (CREDENTIALS.test(path) && /(?:^|\/)\.(?:paseo|config\/apm|git\/(?:hooks|config))(?:\/|$)/.test(path));
   });

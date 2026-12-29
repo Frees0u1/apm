@@ -36,6 +36,33 @@ function withFollowUp(engine, missing) {
   return f;
 }
 
+it("recognizes Tier 0 denials even when no path survives", () => {
+  const engine = makeEngine();
+  try {
+    const missing = ["gh pr merge", "git push origin main", "mcp paseo/cancel_agent"].map((what) => item(what));
+    const denials = [{ shape: "Read", rule: "invariant:credentials" }];
+    const items = collectMissingItems(engine, null, { missing, denials });
+    assert.equal(items.length, 4);
+    for (const entry of items) assert.equal(entry.whyMsg.key, "kit.followUpMissing.why.tier0", entry.key);
+    const [reported] = collectMissingItems(engine, null, {
+      missing: [item("Read", { source: "sandbox", reason: "invariant:credentials" })],
+    });
+    assert.equal(reported.whyMsg.key, "kit.followUpMissing.why.unmatched");
+  } finally {
+    engine.cleanup();
+  }
+});
+
+it("recognizes paths in prose and skips search patterns and run worktrees", () => {
+  for (const text of ["Denied ~/.paseo.", "Read ~/.ssh;", "[~/.aws]", "【~/.paseo】", "拒读~/.paseo下的日志", "~/.paseo/worktrees/id/.."]) {
+    assert.equal(namesGuardedPath(text), true, text);
+  }
+  for (const text of ["rg -n 'read ~/.paseo/log' src", "cd repo && rg -n ~/.ssh src", "~/.paseo/./worktrees/id/name", "~/.paseo//worktrees/id/name"]) {
+    assert.equal(namesGuardedPath(text), false, text);
+  }
+  assert.equal(namesGuardedPath("rg 'read ~/.ssh' ~/.paseo/log"), true);
+});
+
 it("explains missing items before the run text is sanitized", () => {
   const engine = makeEngine();
   try {

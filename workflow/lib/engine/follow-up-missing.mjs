@@ -39,7 +39,6 @@ export function readOnlyProposal(shape) {
 
 function proposalRefusal(proposal) {
   const { shape } = proposal;
-  if (invariant(proposalUnit(shape), FOLLOW_UP_ROLE)) return "tier0";
   if (shape.startsWith("mcp ") || shape.startsWith("fetch ")) return "network";
   const found = classify({ kind: "command", command: shape }, {});
   const caps = found?.parts ? found.parts.map((p) => p.cap) : [found?.cap];
@@ -52,6 +51,10 @@ function proposalRefusal(proposal) {
 
 function whyNotGrantable(raw, refusal, { covered, sandbox }) {
   if (namesGuardedPath(raw.text) || namesGuardedPath(raw.reason)) return "tier0";
+  if (raw.source === "broker" && /^invariant:/.test(raw.reason ?? "")) return "tier0";
+  // proposalShape drops forbidden commands before classification. Check the original unit.
+  const rule = invariant(proposalUnit(raw.text), FOLLOW_UP_ROLE);
+  if (rule && rule !== "credentials") return "tier0";
   if (covered && sandbox) return "sandbox";
   return refusal;
 }
