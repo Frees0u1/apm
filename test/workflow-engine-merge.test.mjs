@@ -163,6 +163,41 @@ test("merge step: merges the approved green head pinned to it, cleans up, retire
   assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
 });
 
+test("merge step: the cleanup hands setState the labels it already read, the issue's and the PR's from the facts (#2446 AC-5)", async (t) => {
+  const gh = fakeGh();
+  const json = gh.json;
+  gh.json = (...a) => {
+    const r = json(...a);
+    if (a[0] === "pr" && a[1] === "view") return { ...r, labels: [{ name: "PendingReview" }] };
+    return a[0] === "api" && /issues\/12$/.test(a[1]) ? { ...r, labels: [{ name: "PendingReview" }, { name: "Size:M" }] } : r;
+  };
+  const given = [];
+  gh.setState = (n, _states, to, opts) => given.push([n, to, opts?.have]);
+  const { engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.deepEqual(given, [[12, null, ["PendingReview", "Size:M"]], [30, null, ["PendingReview"]]]);
+});
+
+test("apm-flow merge: one batched read gives the items, the default branch and the closing issues, so no per-issue read (#2446 AC-5)", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const calls = [];
+  const read = {
+    json: (...args) => {
+      calls.push(args.join(" "));
+      return args[0] === "pr"
+        ? { number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: "" }], closingIssuesReferences: [{ number: 12 }] }
+        : { state: "open", labels: [], behind_by: 0 };
+    },
+    prBundle: () => ({ parts: { comments: [report("pass")], reviews: [approve()], inline: [] }, defaultBranch: "main", closing: [{ number: 12, state: "open", labels: [{ name: "Ready" }] }] }),
+    prItems: () => { throw new Error("the bundle replaces prItems"); },
+    issueItems: () => { throw new Error("the bundle's comments replace issueItems"); },
+    defaultBranch: () => { throw new Error("the bundle holds the default branch"); },
+  };
+  assert.deepEqual(await mergeNow(engine, 30, { gh, read }), { pr: 30, state: "not-ready", why: "checks pending" });
+  assert.deepEqual(calls.filter((c) => c.startsWith("api")), [], "the closing issue's state and labels came with the bundle");
+});
+
 test("merge step: a PR with Refs and no closing reference keeps its issue open in Ready with one stage-accepted comment", async (t) => {
   const gh = fakeGh({ body: "Design.\n\nRefs #12", closes: [] });
   const { dir, engine, archived } = engineFor(t, gh);
