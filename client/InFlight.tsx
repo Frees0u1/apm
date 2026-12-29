@@ -1,6 +1,7 @@
 // For you › In flight (docs/design.md 2.3): every PR that moves toward merge and does not need the maintainer, as one
-// group in the server's order (shared/for-you.mjs). A row is one line: the queue position on a `next` row, `#n title`,
-// the merge facts, and the stage chip. A press opens the live agent, else the review sheet, else the PR on GitHub.
+// group in the server's order (shared/for-you.mjs). Each row has two lines: `#n title` on line 1, and the stage chip,
+// the queue position on a `next` row and the merge facts on line 2. A press opens the live agent, else the review
+// sheet, else the PR on GitHub.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Animated, Text, View } from "react-native";
@@ -102,14 +103,15 @@ function InFlightRowView({ item, first, now, pr, onOpenReview, openAgent }: {
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
-      style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-      {position ? <Position n={position} /> : null}
-      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
+      style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: space[1] }}>
+      <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
         <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{title ? ` ${title}` : ""}
       </Text>
-      {facts.length ? <Text numberOfLines={1} style={{ ...small, flexShrink: 2, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{facts.join(" · ")}</Text> : null}
-      <View style={{ flex: 1 }} />
-      <StageChip stage={row.stage} />
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minWidth: 0 }}>
+        <StageChip stage={row.stage} />
+        {position ? <Position n={position} /> : null}
+        {facts.length ? <Text numberOfLines={1} style={{ ...small, flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{facts.join(" · ")}</Text> : null}
+      </View>
     </Press>
   );
 }

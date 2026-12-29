@@ -116,3 +116,15 @@ test("AC-5 (#1882): a PR in Recently merged is no In flight row and no stand-in"
   assert.deepEqual(prs(inFlightShown(sources, new Set())).sort(), [1, 3]);
   assert.deepEqual(prs(inFlightShown([{ ...sources[0], recentlyMerged: [] }], new Set())).sort(), [1, 2, 3], "without a merge PR 2 stays");
 });
+
+test("#2435: InFlightRowView renders two lines (title on line 1; chip, position and facts on line 2)", () => {
+  const src = readFileSync(new URL("../client/InFlight.tsx", import.meta.url), "utf8");
+  const rowStart = src.indexOf("function InFlightRowView(");
+  const chipStart = src.indexOf("function StageChip(");
+  assert.ok(rowStart > 0 && chipStart > rowStart);
+  const rowBody = src.slice(rowStart, chipStart);
+  assert.match(rowBody, /<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}\s+style=\{\{ minHeight: 44,[^}]+\}\}>/);
+  assert.doesNotMatch(rowBody, /<Press[^>]*flexDirection:\s*"row"/, "outer Press stacks two lines vertically");
+  assert.doesNotMatch(rowBody, /<View style=\{\{ flex: 1 \}\} \/>/, "no flex spacer pushes the chip to the right");
+  assert.match(rowBody, /<Text numberOfLines=\{1\}[^>]*>\s*<Text[^>]*>#\{row\.pr\}<\/Text>\{title \? ` \$\{title\}` : ""\}\s*<\/Text>\s*<View style=\{\{ flexDirection: "row", alignItems: "center", gap: space\[2\], minWidth: 0 \}\}>\s*<StageChip stage=\{row\.stage\} \/>\s*\{position \? <Position n=\{position\} \/> : null\}\s*\{facts\.length \? <Text numberOfLines=\{1\} style=\{\{ \.\.\.small, flexShrink: 1, minWidth: 0,[^}]+\}\}>\{facts\.join\(" · "\)\}<\/Text> : null\}\s*<\/View>/);
+});
