@@ -34,12 +34,20 @@ function evaluate(text, cmd) {
   return hits.includes("forbidden") ? "forbidden" : hits.includes("prompt") ? "prompt" : hits.includes("allow") ? "allow" : null;
 }
 
-test("codex: every role's rules make `apm-flow request file` ask, and the grammar check accepts them", () => {
+test("codex: every role's rules make `apm-flow request file` and admin ask commands prompt, and the grammar check accepts them", () => {
   for (const role of POLICY_ROLES) {
     const text = rulesOf(role);
     for (const key of apmRules(role).ask) assert.equal(evaluate(text, `apm-flow ${key}`), "prompt", key);
     assert.equal(evaluate(text, "apm-flow request file --file .apm/tmp/draft.json"), "prompt", role);
     assert.equal(evaluate(text, "apm-flow request check --file .apm/tmp/draft.json"), null, role);
+    for (const cmd of [
+      "apm-flow profile set Top3 providers.codex.tiers.light gpt-6.2-sol",
+      "apm-flow profile unset Top3 providers.codex.tiers.light",
+      "apm-flow profile edit Top3 --changes '{}'",
+      "apm-flow engine handoff --issue 2441 --to claude",
+    ]) assert.equal(evaluate(text, cmd), "prompt", `${role}: ${cmd}`);
+    for (const cmd of ["apm-flow profile ls", "apm-flow engine status --json"]) assert.equal(evaluate(text, cmd), null, `${role}: ${cmd}`);
+    for (const cmd of ["apm-flow profile use Top3", "apm-flow engine cancel r1"]) assert.equal(evaluate(text, cmd), "prompt", `${role}: ${cmd}`);
     assert.deepEqual(validateRulesText(text), [], role);
   }
 });

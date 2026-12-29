@@ -288,8 +288,8 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
     rule: d.rule,
     tier: d.tier ?? null,
     provider: provider ?? null,
-    // A filing is answered once: "Always allow" writes no grant (no pattern).
-    pattern: isNativeQuestion(q) || intake || d.held === "maintainer" ? null : patternFor(q, provider),
+    // A filing or admin-ask command is answered once: "Always allow" writes no grant (no pattern).
+    pattern: isNativeQuestion(q) || intake || d.held === "admin-ask" ? null : patternFor(q, provider),
     at,
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     // A user's own ask: "Always allow" answers once (answer-target.mjs).
@@ -307,6 +307,9 @@ export function permissionSignalText(who, q, d) {
   if (isNativeQuestion(q)) {
     const first = extractQuestion(q).questions[0]?.question ?? d.subject ?? "a question";
     return `${who} asks a question (${first}); answer in APM`;
+  }
+  if (d.held === "admin-ask") {
+    return `${who} asks to run \`${d.subject}\` (${d.rule}); held (admin-ask): only the maintainer can answer`;
   }
   if (d.held && d.held !== "intake-file") {
     return `${who} asks to run \`${d.subject}\` (${d.rule}); held (${d.held}${d.heldWhy ? `: ${d.heldWhy}` : ""}): only the maintainer can allow; deny with a fix or leave it`;

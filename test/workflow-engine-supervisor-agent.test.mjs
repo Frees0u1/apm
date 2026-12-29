@@ -634,6 +634,7 @@ test("supervisor: gated commands wait for the maintainer in plain form and refus
     const ok = await run("bound", command);
     assert.equal(ok.response.behavior, "deny", command);
     assert.equal(ok.rule, `manifest:supervisor ${command.split(" ")[2]}`);
+    assert.match(ok.response.message, /Autopilot now needs a maintainer answer/);
     const other = await run("other", command);
     assert.equal(other.response.behavior, "deny", command);
     assert.equal(other.rule, "autopilot-unauthorized");

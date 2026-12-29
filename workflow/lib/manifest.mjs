@@ -57,7 +57,7 @@ export const MANIFEST = {
   hold: e(["state"], SUPERVISOR, { list: read, ls: read }),
   // The supervisor may pause one piece of work; only a maintainer resumes or closes it (engine/work.mjs).
   work: e(["state"], SUPERVISOR, { pause: e(["state"], SUPERVISOR), resume: admin, close: admin, handback: admin }),
-  supervisor: e(["state"], SUPERVISOR, { claim: admin, release: admin, "dead-letters": read, start: e(["state", "gh-read"], SUPERVISOR), mode: admin, approve: admin, allow: admin, answer: admin, grant: e(["state"], SUPERVISOR), checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR), ack: e(["state"], SUPERVISOR), defect: e(["state"], SUPERVISOR), summary: read }),
+  supervisor: e(["state"], SUPERVISOR, { claim: e(["state"], SUPERVISOR), release: e(["state"], SUPERVISOR), "dead-letters": read, start: e(["state", "gh-read"], SUPERVISOR), mode: admin, approve: admin, allow: admin, answer: admin, grant: e(["state"], SUPERVISOR), checkpoint: read, status: read, watch: read, say: e(["state"], SUPERVISOR), ack: e(["state"], SUPERVISOR), defect: e(["state"], SUPERVISOR), summary: read }),
   start: e(["state"], SUPERVISOR),
   // The maintainer's instruction to the bound implementer, through the engine's inbox. The command itself refuses any
   // caller that is not the supervisor session or a maintainer's own gh login (workflow/lib/engine/relay.mjs).

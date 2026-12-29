@@ -336,3 +336,12 @@ test("doctor: a repository file is checked as additions to the kit's rules", () 
   assert.match(c.detail, /groups\.git redefines the kit's group/);
   assert.match(agySettingsCheck(JSON.stringify(ownFile), "repository").detail, /kit's agy rules with \.github\/apm\/agy-settings\.json's additions/);
 });
+
+test("old agy parent rules name the approval conflict and a read replacement", () => {
+  for (const cmd of ["engine", "profile", "permissions", "settings"]) {
+    const spec = { groups: { old: { allow: [`command(apm-flow ${cmd})`] } }, roles: { verifier: ["old"] } };
+    const problems = additionProblems(spec, agyKitSpec());
+    assert.match(problems.join(), /require maintainer approval/);
+    assert.match(problems.join(), new RegExp(`command\\(apm-flow ${cmd} [a-z-]+\\)`));
+  }
+});

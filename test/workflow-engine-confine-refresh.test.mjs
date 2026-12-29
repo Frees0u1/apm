@@ -245,3 +245,48 @@ test("a tick leaves an invalid settings file of a live run untouched (AC-4)", as
   await tick(engine);
   assert.equal(fs.readFileSync(path.join(wt, SETTINGS), "utf8"), "{ not json");
 });
+
+test("a tick removes the four old admin denies from the primary checkout, adds their asks and keeps unrelated settings and required denies (#2460 AC-4)", async (t) => {
+  const ADMIN_RULES = [
+    "Bash(apm-flow profile set:*)",
+    "Bash(apm-flow profile unset:*)",
+    "Bash(apm-flow profile edit:*)",
+    "Bash(apm-flow engine handoff:*)",
+  ];
+  const root = repo(t);
+  const dir = tmp(t);
+  let clock = T0;
+  const mem = memoryBackend();
+  const snapshot = { v: 1, repo: "acme/widgets", at: new Date(clock).toISOString(), defaultBranch: "main", issues: [], prs: [] };
+  writeSnapshot(dir, snapshot);
+  const cfg = { ...config, root, dispatch: { ...config.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 1 } } };
+  const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".config"), XDG_STATE_HOME: path.join(dir, ".state") }, now: () => clock });
+  const engine = { dir, state: filesState(dir), config: cfg, store, repo: "acme/widgets", now: () => clock, backends: { memory: mem }, launcher: { backend: "memory", build: () => ({ prompt: "x", cwd: root, title: "x" }) }, github: { refresh: () => ({ ...snapshot, at: new Date(clock).toISOString() }) } };
+  requestDecision(dir, { kind: "stalled", key: "run:r1:lost", target: "run:r1:lost", ref: { issue: 12 }, question: "What?", options: [{ id: "retry", label: "Retry", effect: "runs again" }, { id: "hold", label: "Hold", effect: "holds" }] }, T0);
+  assert.equal((await briefSupervisor(engine)).created, true);
+  // Simulate an old primary-checkout settings file with all four rules under deny (not ask) plus unrelated keys.
+  const cur = read(root);
+  const customAllow = "Bash(my-local-tool:*)";
+  fs.writeFileSync(path.join(root, SETTINGS), JSON.stringify({
+    ...cur,
+    env: { CUSTOM_FLAG: "keep-me" },
+    permissions: {
+      ...cur.permissions,
+      allow: [...cur.permissions.allow, customAllow],
+      deny: [...cur.permissions.deny, ...ADMIN_RULES],
+      ask: (cur.permissions.ask ?? []).filter((r) => !ADMIN_RULES.includes(r)),
+    },
+  }, null, 2));
+  clock += 30_000;
+  await tick(engine);
+  const after = read(root);
+  for (const rule of ADMIN_RULES) {
+    assert.ok(!after.permissions.deny.includes(rule), `removed from deny: ${rule}`);
+    assert.ok(after.permissions.ask.includes(rule), `added to ask: ${rule}`);
+  }
+  assert.deepEqual(after.env, { CUSTOM_FLAG: "keep-me" }, "unrelated settings preserved");
+  assert.ok(after.permissions.allow.includes(customAllow), "maintainer allow entry preserved");
+  for (const required of ["Bash(gh pr merge:*)", "Bash(apm-flow merge:*)"]) {
+    assert.ok(after.permissions.deny.includes(required), `required deny preserved: ${required}`);
+  }
+});

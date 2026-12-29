@@ -262,6 +262,8 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
     if (d.held === "maintainer" || target.ask?.held === "maintainer") throw refuse("Only the maintainer can answer this request.");
     const filing = d.held === "intake-file" || target.ask?.held === "intake-file" || (brokerError && /\brequest\s+file\b/.test(String(d.subject ?? "")));
     if (filing) throw refuse("this request waits for the maintainer (intake-file); the supervisor cannot answer it");
+    const adminAsk = d.held === "admin-ask" || target.ask?.held === "admin-ask" || (brokerError && /\b(?:profile\s+(?:set|unset|edit)|engine\s+handoff)\b/.test(String(d.subject ?? "")));
+    if (adminAsk) throw refuse("this request waits for the maintainer (admin-ask); the supervisor cannot answer it");
     if (answer === "allow") {
       if (brokerError) throw refuse(`the broker could not judge this request (${d.rule}); only the maintainer can allow it`);
       if (d.held) throw refuse(`this request waits for the maintainer (${d.held}${d.heldWhy ? `: ${d.heldWhy}` : ""}); the supervisor can deny it but cannot allow it; do not send allow again, deny with the fix or answer ask`);

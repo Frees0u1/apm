@@ -65,7 +65,10 @@ export function additionProblems(own, kit) {
         if (typeof r !== "string" || !APM_RULE.test(r)) continue;
         const c = r.startsWith("command(regex:") ? null : apmFlowCommand(r.slice("command(".length, -1).trim());
         const entry = c && lookup(c[0], c[1]);
-        if (!entry || !allows(entry, role) || apmRules(role).ask.some((key) => key.startsWith(`${entry.key} `))) problems.push(`roles.${role}: "${r}" is an apm-flow command the command manifest does not give the ${role}`);
+        if (entry && allows(entry, role) && apmRules(role).ask.some((key) => key.startsWith(`${entry.key} `))) {
+          const reads = apmRules(role).allow.filter((key) => key.startsWith(`${entry.key} `));
+          problems.push(`roles.${role}: "${r}" covers actions that require maintainer approval. Replace it with specific read rules, such as command(apm-flow ${reads[0]}).`);
+        } else if (!entry || !allows(entry, role)) problems.push(`roles.${role}: "${r}" is an apm-flow command the command manifest does not give the ${role}`);
       }
   problems.push(...ruleProblems(allRules({ groups: ownGroups })));
   return problems;

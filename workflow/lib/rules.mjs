@@ -463,7 +463,7 @@ const WORD_INVARIANTS = [
     || apmFlowArgs(w)?.[0] === "merge"],
   ["paseo-control", (w) => w[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(w[1] || "")],
   ["privilege-escalation", (w) => {
-    const args = apmFlowArgs(w);
+    const args = apmFlowArgs(w)?.filter((word) => !word.startsWith("-"));
     // `permissions entry`: the CLI drops its flags and `--` before it reads the action, so the verb can come after them.
     if (args?.[0] === "permissions" && args[1] === "entry" && args.slice(2).some((a) => /^(?:add|edit|remove|rm)$/.test(a))) return true;
     return Boolean(args) && /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(args.join(" "));

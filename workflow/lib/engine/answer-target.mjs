@@ -161,9 +161,12 @@ function validateRepoEntry(entry, pattern, req) {
       !unitsOf(req, {}).some((unit) => matches(entry.match, unit))) throw invalid("repo requires a command pattern, one role and no expiry");
 }
 
+const canEditEntry = ({ ask, run }, answer, opts) =>
+  answer === "always" && Boolean(run) && !isQuestionAsk(ask) && ask?.held !== "intake-file" && ask?.held !== "admin-ask" && opts.resolutionBy !== "supervisor";
+
 function editedEntry(target, answer, opts) {
   const { ask, run } = target;
-  if (answer !== "always" || !run || isQuestionAsk(ask) || ask?.held === "intake-file" || opts.resolutionBy === "supervisor") throw invalid("entry flags require always on a worker permission");
+  if (!canEditEntry(target, answer, opts)) throw invalid("entry flags require always on a worker permission");
   const { role = run.role, pattern = ask?.pattern, decision = "allow", scope = "local", until } = opts.entry;
   const req = requestFromSubject(ask?.subject, { provider: run.provider, rule: ask?.rule });
   const entry = { role, decision, scope, until, by: opts.by, match: scope === "repo" ? `command ${pattern}` : pattern };
@@ -177,8 +180,9 @@ function editedEntry(target, answer, opts) {
 function grantPlan(engine, target, answer, opts) {
   const { ask } = target;
   const entry = opts.entry ? editedEntry(target, answer, opts) : null;
-  const blocked = isUserAsk(ask) && (!entry || entry.decision === "allow");
-  const notice = blocked && answer === "always" ? { notice: USER_ASK_NOTICE } : {};
+  const adminAsk = ask?.held === "admin-ask";
+  const blocked = (isUserAsk(ask) || adminAsk) && (!entry || entry.decision === "allow");
+  const notice = blocked && answer === "always" ? { notice: adminAsk ? ADMIN_ASK_NOTICE : USER_ASK_NOTICE } : {};
   const wantsGrant = answer === "always" && (entry || ask?.pattern !== null) && !blocked;
   const write = () => entry ? engine.store.addPermissionEntry(entry) : target.grant(ask, opts.by);
   return { entry, notice, wantsGrant, write };
@@ -213,3 +217,4 @@ export async function answerTarget(engine, target, id, answer, opts) {
 // A request that the user's own `ask` (a local entry or a configured rule) holds. `held` may name another reason as well.
 const isUserAsk = (ask) => ask?.held === "user-ask" || ask?.userAsk === true;
 const USER_ASK_NOTICE = "Answered once: your own ask entry or rule still asks next time, so no grant was written. Remove or change that entry to stop the question.";
+const ADMIN_ASK_NOTICE = "Answered once: this admin command always asks the maintainer, so no grant was written.";

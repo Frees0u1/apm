@@ -419,7 +419,8 @@ function holdRequest(engine, { agentId, provider, now }, q, d) {
     card = cur?.asyncCards?.[q.id];
     if (card) return;
     const hint = command ? pendingHint(d, command, q, provider, "supervisor") : "";
-    const message = `Request ${q.id} is on hold. The maintainer will answer later. Continue your other work. ${hint}`.trim();
+    const warning = held === "admin-ask" ? "Autopilot now needs a maintainer answer for each administrative command. Retry the exact command once after approval." : hint;
+    const message = `Request ${q.id} is on hold. The maintainer will answer later. Continue your other work. ${warning}`.trim();
     card = { agentId, ask, command, response: { behavior: "deny", ...actionFor(q, "deny"), message } };
     return { ...cur, asyncCards: { ...cur?.asyncCards, [q.id]: card } };
   });

@@ -23,7 +23,7 @@ import { isActive } from "./config/permission-entries.mjs";
 import { covers, isNativeQuestion, isPlain, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
 import { cleanHost, hostIn } from "./fetch-host.mjs";
-import { allows, lookup } from "./manifest.mjs";
+import { allows, lookup, MANIFEST } from "./manifest.mjs";
 import { simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { isInside } from "./paths.mjs";
 import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
@@ -327,7 +327,7 @@ function unwrapped(env, req, out) {
   const rule = tierZero(unitsOf(req, ctx), run, ctx);
   if (rule) return out("deny", rule, { tier: 0 });
   const res = decide({ run, policy, grants, request: withCommand(request, inner), ctx: { ...ctx, _unwrapped: true } });
-  return res.decision === "approve" || res.decision === "deny" ? { ...res, subject: req.subject } : null;
+  return res.decision === "approve" || res.decision === "deny" || res.held === "admin-ask" ? { ...res, subject: req.subject } : null;
 }
 
 // A local command, or a heredoc write (its body lands in a file a later `node f` runs), is judged with its whole line.
@@ -363,19 +363,28 @@ function narrowed(r, u, needsWrite, policy) {
 // One unit against the rules (configured, then the kit's), else against the manifest and the role's capabilities.
 // The rule `intake-file` and its forms (`intake-file inline`, `intake-file local`): a wait on any of them is a held filing.
 const INTAKE_MATCH = /^intake-file(?: |$)/;
+// Manifest admin commands marked `ask: true` (`profile set|unset|edit`, `engine handoff`): always wait for the
+// maintainer, never settled by an allow rule, grant or unattended-allow; a hard deny still wins.
+// Behind `xargs`, stdin can supply the sub-command (`echo set ... | xargs apm-flow profile`, or bare `xargs apm-flow`),
+// so any `xargs` unit whose visible command can reach an admin-ask sub-command holds as `admin-ask` too.
+const hasAdminAskSub = (cmd) => Object.values(MANIFEST[cmd]?.subs || {}).some((x) => x.ask && x.caps.includes("admin"));
+const isAdminAsk = (u) => Boolean(
+  (u.c?.apm?.ask && u.c.apm.key !== "request file" &&
+    (u.c.apm.key !== "engine non-blocking" || !nonBlockingRead(u, u.words))) ||
+  (u.c?.xargs && u.c.apm && (u.c.apm.key === "help" || hasAdminAskSub(u.c.apm.key))),
+);
+// Exceptions that may match an unsafe unit: recognized figma-upload, loopback-curl, memory-write, or intake-file.
+function unsafeRuleOk(u, r) {
+  const m = r?.match ?? "";
+  return (!!u.figma && m === "figma-upload") || (!!u.loopback && m === "loopback-curl") || (!!u.memory && m === "memory-write") || INTAKE_MATCH.test(m);
+}
 function unitDecision(u, rules, run, policy) {
   // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
   let r = firstRule(rules, u);
-  // The recognized Figma upload is the one exception, and only for its own rule (it needs the policy's `write` below).
-  const figma = !!u.figma && r?.match === "figma-upload";
-  // A loopback curl to a declared port passes only for its own rule (and needs the policy's `write` below).
-  const loopback = !!u.loopback && r?.match === "loopback-curl";
-  // The memory edit is the other: its `sed -i` unit is marked only after every file word passed (memorySed).
-  const memory = !!u.memory && r?.match === "memory-write";
-  // A filing that holds a substitution is still asked: a wait grants nothing, and the card shows the whole line.
-  const intake = INTAKE_MATCH.test(r?.match ?? "");
-  if (u.unsafe && r?.decision !== "deny" && !figma && !loopback && !memory && !intake) r = null;
-  r = narrowed(r, u, figma || loopback, policy);
+  if (isAdminAsk(u) && r?.decision !== "deny") r = null;
+  const needsWrite = (!!u.figma && r?.match === "figma-upload") || (!!u.loopback && r?.match === "loopback-curl");
+  if (u.unsafe && r?.decision !== "deny" && !unsafeRuleOk(u, r)) r = null;
+  r = narrowed(r, u, needsWrite, policy);
   if (!r) return { ...judge(u, run, policy), tier: 3 };
   return { decision: RULE_DECISION.get(r.decision) ?? "deny", rule: `rule:${r.match}`, cap: u.cap || null, tier: r.tier, fix: u.loopbackNoQ };
 }
@@ -395,9 +404,10 @@ const isAgentSpawn = (worst, units, req) =>
 // A filed issue is held too: only the maintainer answers its card, which shows the draft.
 // A wait that leaves the worktree is `escapes-worktree`; one the broker only cannot read (every escaping unit is `hidden`)
 // is `unreadable`, with `heldWhy` naming the construct. Both stay held.
-function heldWait(worst, { invariantText, spawn, escaping, intake }) {
+function heldWait(worst, { invariantText, spawn, escaping, intake, adminAsk }) {
   if (worst?.decision !== "pending") return null;
   if (intake) return { held: "intake-file" };
+  if (adminAsk) return { held: "admin-ask" };
   if (invariantText) return { held: "invariant-text" };
   if (spawn) return { held: "agent-spawn" };
   if (!escaping.length) return null;
@@ -425,10 +435,11 @@ function settle(env, out) {
   if (spawn && pending && (KIT_RULES[run.role] || []).some((r) => r.match === "spawn-agent" && r.decision === "deny")) return out("deny", "rule:spawn-agent");
   const escaping = units.filter((u, i) => u.escapes && ds[i].decision === "pending");
   const intake = ds.some((d) => d.decision === "pending" && INTAKE_MATCH.test(d.rule.replace(/^rule:/, "")));
+  const adminAsk = ds.some((d, i) => d.decision === "pending" && isAdminAsk(units[i]));
   // A configured `ask` rule is the user's own decision (tier 1; the kit's and the manifest's waits are tier 2 and 3): it stays a wait.
   const userAsk = pending && hasUserAsk(ds);
-  if (pending && ctx.unattended && !spawn && !escaping.length && !intake && !userAsk) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
-  const held = { ...(heldWait(worst, { invariantText, spawn, escaping, intake }) ?? (userAsk ? { held: "user-ask" } : {})), ...(userAsk ? { userAsk: true } : {}) };
+  if (pending && ctx.unattended && !spawn && !escaping.length && !intake && !userAsk && !adminAsk) return out("approve", "unattended-allow", { cap: worst.cap, tier: 3 });
+  const held = { ...(heldWait(worst, { invariantText, spawn, escaping, intake, adminAsk }) ?? (userAsk ? { held: "user-ask" } : {})), ...(userAsk ? { userAsk: true } : {}) };
   if (worst) return out(worst.decision, worst.rule, { cap: worst.cap, tier: worst.tier, fix: worst.fix, ...held });
   return out("approve", [...new Set(ds.map((d) => d.rule))].join(" + "), { cap: ds[0].cap, tier: Math.max(...ds.map((d) => d.tier)) });
 }
@@ -439,6 +450,12 @@ const trustedFetch = (url, domains = []) => {
   return { host, trusted: !!host && domains.some((d) => hostIn(host, d)) };
 };
 
+function nonBlockingRead(unit, words) {
+  if (unit.unsafe || unit.c?.xargs || unit.c?.redirect) return false;
+  const index = words.indexOf("non-blocking");
+  return index >= 0 && words.slice(index + 1).every((word) => word === "--json");
+}
+
 function maintainerDecision(env, hit, out) {
   const { units } = env;
   const admins = units.flatMap((u) => {
@@ -447,7 +464,7 @@ function maintainerDecision(env, hit, out) {
     return runs(u.words).map((words) => {
       const command = apmFlowCommand(words.join(" "));
       if (!command) return null;
-      if (command[0] === "engine" && command[1] === "non-blocking" && !words.some((w) => /^--(?:on|off|wait)(?:=|$)/.test(w))) return null;
+      if (command[0] === "engine" && command[1] === "non-blocking" && nonBlockingRead(u, words)) return null;
       return lookup(...command);
     });
   }).filter((entry) => entry?.ask && entry.key !== "request file");
@@ -458,7 +475,7 @@ function maintainerDecision(env, hit, out) {
     if (hit?.decision === "deny") return out("deny", `entry:${hit.id}`, { tier: 1 });
     const denied = settle(env, out);
     if (denied.decision === "deny") return denied;
-    return out("pending", `manifest:${admin.key}`, { held: "maintainer" });
+    return out("pending", `manifest:${admin.key}`, { held: "admin-ask" });
   }
   return null;
 }
@@ -523,13 +540,14 @@ export const coversUnit = (g, run, req, units) => (g.decision ?? "allow") !== "a
 
 // Tier 1a: what the strictest local item (a grant or a user entry) decides, else the rules and the manifest.
 function viaLocalLayer(hit, env, out) {
-  if (hit && !hit.entry) return out("approve", `grant:${hit.id}`, { grant: hit.id, tier: 1 });
-  if (hit?.decision === "allow") return out("approve", `entry:${hit.id}`, { tier: 1 });
+  const adminAsk = env.units.some(isAdminAsk);
   if (hit?.decision === "deny") return out("deny", `entry:${hit.id}`, { tier: 1 });
+  if (!adminAsk && hit && !hit.entry) return out("approve", `grant:${hit.id}`, { grant: hit.id, tier: 1 });
+  if (!adminAsk && hit?.decision === "allow") return out("approve", `entry:${hit.id}`, { tier: 1 });
   const res = settle(env, out);
   // A user's ask waits for the maintainer: no unattended-allow settles it. A deny of one unit (a kit rule, the manifest) still wins,
   // except the `loopback-curl no-q` hint: its corrected command would wait on the same ask, so the ask stays.
-  if (hit && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.decision === "deny" ? { deniedBy: res.rule } : {}), ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
+  if (hit?.decision === "ask" && (res.decision !== "deny" || res.rule === `rule:${NO_Q_RULE}`)) return out("pending", `entry:${hit.id}`, { tier: 1, held: res.held ?? "user-ask", userAsk: true, ...(res.decision === "deny" ? { deniedBy: res.rule } : {}), ...(res.heldWhy ? { heldWhy: res.heldWhy } : {}) });
   return res;
 }
 
@@ -552,8 +570,8 @@ function judge(u, run, policy) {
   if (!c) return out("pending", needsRule(u));
   if ("apm" in c) {
     if (!c.apm) return out("pending", "needs:command/apm-flow");
-    if (c.apm.key === "engine non-blocking" && !c.redirect && !c.xargs) return out("approve", "manifest:engine non-blocking");
-    if (c.apm.ask && c.apm.key !== "request file") return out("pending", `manifest:${c.apm.key}`);
+    if (c.apm.key === "engine non-blocking" && nonBlockingRead(u, u.words)) return out("approve", "manifest:engine non-blocking");
+    if (c.apm.ask && c.apm.key !== "request file") return out("pending", `manifest:${c.apm.key}`, "admin");
     if (!allows(c.apm, run.role)) return out("deny", `manifest:${c.apm.key}`);
 
     if (c.xargs) return out("pending", "needs:command/apm-flow");

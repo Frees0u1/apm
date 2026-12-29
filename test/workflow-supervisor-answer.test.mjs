@@ -424,6 +424,38 @@ test("ask: records a note on a run request, keeps it pending, sends nothing and 
   assert.equal(answers(s.dir).length, 0);
 });
 
+test("#2460: supervisor answer refuses both allow and deny for admin-ask commands, including on broker-error", async (t) => {
+  const s = setup(t);
+  const adminCmds = [
+    { id: "p-pset", name: "Bash", input: { command: "apm-flow profile set Top3 providers.codex.tiers.light gpt-6.2-sol" } },
+    { id: "p-punset", name: "Bash", input: { command: "apm-flow profile unset Top3 providers.codex.tiers.light" } },
+    { id: "p-pedit", name: "Bash", input: { command: "apm-flow profile edit Top3 --changes '{}'" } },
+    { id: "p-ehand", name: "Bash", input: { command: "apm-flow engine handoff --issue 2441 --to claude" } },
+    { id: "p-xprof", name: "Bash", input: { command: "echo set Top3 k v | xargs apm-flow profile" } },
+    { id: "p-xeng", name: "Bash", input: { command: "echo handoff --issue 2441 --to claude | xargs apm-flow engine" } },
+  ];
+  s.seedRun(adminCmds);
+  for (const q of adminCmds) {
+    await assert.rejects(s.call({ request: q.id, answer: "allow", reason: "ok" }), /admin-ask/, `${q.id} allow`);
+    await assert.rejects(s.call({ request: q.id, answer: "deny", reason: "no" }), /admin-ask/, `${q.id} deny`);
+  }
+  assert.equal(s.responses.length, 0);
+  // Stored admin-ask whose fresh decision throws (broker-error) still refuses allow and deny.
+  const s2 = setup(t);
+  const qStored = { id: "p-adm-err1", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return adminCmds[0].input; }, reads: 0 };
+  s2.seedRun([qStored], { ask: { rule: "manifest:profile set", held: "admin-ask" } });
+  await assert.rejects(s2.call({ request: qStored.id, answer: "deny", reason: "no" }), /admin-ask/);
+  await assert.rejects(s2.call({ request: qStored.id, answer: "allow", reason: "ok" }), /admin-ask/);
+  assert.equal(s2.responses.length, 0);
+  // Broker-error at arrival too (no stored held): command text still refuses allow and deny.
+  const s3 = setup(t);
+  const qText = { id: "p-adm-err2", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return adminCmds[3].input; }, reads: 0 };
+  s3.seedRun([qText], { ask: { rule: "broker-error: boom" } });
+  await assert.rejects(s3.call({ request: qText.id, answer: "deny", reason: "no" }), /admin-ask/);
+  await assert.rejects(s3.call({ request: qText.id, answer: "allow", reason: "ok" }), /admin-ask/);
+  assert.equal(s3.responses.length, 0);
+});
+
 test("ask: records a note on a bound implementer's request", async (t) => {
   const s = setup(t);
   const state = filesState(s.dir);
@@ -559,8 +591,8 @@ test("stored and fresh maintainer holds refuse both supervisor answers", async (
   for (const stored of [true, false]) {
     const s = setup(t);
     const request = stored ? HOOK : { ...HOOK, input: { command: "apm-flow profile set x y" } };
-    s.seedRun([request], { ask: stored ? { held: "maintainer" } : {} });
-    for (const answer of ["allow", "deny"]) await assert.rejects(s.call({ answer }), /Only the maintainer/);
+    s.seedRun([request], { ask: stored ? { held: "admin-ask" } : {} });
+    for (const answer of ["allow", "deny"]) await assert.rejects(s.call({ answer }), /admin-ask/);
     assert.equal(s.responses.length, 0);
   }
 });

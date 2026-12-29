@@ -122,7 +122,7 @@ function sameScript(script, tree, ctx) {
 // of any directory on purpose: the callers that deny or ask use it, where a broad match is safer. `classifyWords` approves
 // the node form only for a trusted script (`trustedApmScript`).
 export function apmFlowCommand(cmd) {
-  const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+([a-z][\w-]*))?/.exec(cmd);
+  const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+-\S+)*(?:\s+([a-z][\w-]*))?/.exec(cmd);
   return m ? [m[1] || "help", m[2] || null] : null;
 }
 const APM_VERSION = /^(?:apm-flow|node (?:\.\/)?bin\/apm-flow\.mjs) --version$/;
