@@ -140,7 +140,7 @@ function claudeUsageTuple(e) {
 
 // Since-independent digest of one Claude Code transcript: whether it ran the supervisor, plus compact rows
 // [timestampMs | null, classification?, [msgId, model, input, output, cacheRead, cacheWrite, cacheWrite1h]?].
-export function claudeDigest(entries) {
+function claudeDigest(entries) {
   let isSupervisor = false;
   const out = [];
   for (const e of entries) {
@@ -166,7 +166,7 @@ function startsNewClaudeRun(cur, c) {
   return c.phase !== cur.phase || Boolean(c.issue && c.issue !== cur.issue);
 }
 
-export function claudeRunsFromDigest(digest, base, prices = {}, since = 0) {
+function claudeRunsFromDigest(digest, base, prices = {}, since = 0) {
   const runs = [];
   let cur = null;
   const open = (c) => {
@@ -425,7 +425,7 @@ function codexTokenTuple(e, t) {
 
 // Since-independent digest of one Codex session transcript: session_meta cwd/id, prompt classification, last turn
 // model, cumulative token_count rows [timestampMs | null, input, output, cacheRead, cacheWrite], and entry timestamps.
-export function codexDigest(entries) {
+function codexDigest(entries) {
   let cwd = null;
   let id = null;
   let hasMeta = false;
@@ -457,7 +457,7 @@ export function codexDigest(entries) {
   };
 }
 
-export function codexRunFromDigest(digest, root, prices = {}, since = 0, registry = registryOf()) {
+function codexRunFromDigest(digest, root, prices = {}, since = 0, registry = registryOf()) {
   if (!digest?.cwd || !inRepo(digest.cwd, [root, ...registry.cwds])) return null;
   // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
   const record = registry.session(digest.id) ?? (digest.cwd === root ? null : registry.cwd(digest.cwd));

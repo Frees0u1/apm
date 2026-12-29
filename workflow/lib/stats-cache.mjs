@@ -8,7 +8,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { atomicWrite } from "./atomic-write.mjs";
 
 export const STATS_CACHE_SCHEMA = 1;
-export const STATS_CACHE_MAX_ENTRIES = 10_000;
+const STATS_CACHE_MAX_ENTRIES = 10_000;
 export const KIT_VERSION = JSON.parse(fs.readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version;
 
 const homeOf = (env) => env.HOME || os.homedir();
