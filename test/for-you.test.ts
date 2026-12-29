@@ -498,6 +498,18 @@ test("AC-6: placePrReview results include structured code, and queueCompare orde
   assert.deepEqual([...queue.prs].sort(queueCompare).map((e) => e.pr), [10, 20, 40]);
 });
 
+test("AC-5 (#2484): classifyForYou passes the optional row facts of the record and leaves an absent fact out", () => {
+  const out = classifyForYou({
+    mergeQueue: { prs: [], holds: [], merged: [
+      { pr: 8, title: "All", sha: null, at: "2026-12-24T10:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
+      { pr: 7, title: "Legacy", sha: "a".repeat(40), at: "2026-12-24T09:00:00Z" },
+    ] },
+  } as unknown as Parameters<typeof classifyForYou>[0]);
+  assert.deepEqual(out.recentlyMerged[0], { pr: 8, title: "All", sha: null, at: "2026-12-24T10:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 });
+  assert.deepEqual(Object.keys(out.recentlyMerged[1]), ["pr", "title", "sha", "at"], "a legacy record keeps its exact shape");
+  assert.deepEqual(forYouSchema.parse(out).recentlyMerged, out.recentlyMerged);
+});
+
 test("AC-2 (#1882): classifyForYou returns the 2 newest merges, newest first, and no merged PR is an In flight row", () => {
   const H = "a".repeat(40);
   const merged = (pr: number, at: string) => ({ pr, issue: null, title: `Change ${pr}`, sha: `${pr}`.repeat(7).slice(0, 40), at });

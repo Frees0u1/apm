@@ -233,6 +233,43 @@ test("merge step: the merged event carries the origin, size and domain of the cl
   assert.doesNotMatch(JSON.stringify(m), /secret/);
 });
 
+test("merge step: the merged event and the record carry the diff facts, priority, Epic and rework of the row (#2484)", async (t) => {
+  const gh = fakeGh();
+  gh.issue.number = 12;
+  gh.issue.body = "Part of #5.";
+  gh.issue.labels = [{ name: "Priority:P1" }];
+  const view = gh.json;
+  gh.json = (...args) => {
+    if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/issues/5") return { number: 5, state: "open", labels: [{ name: "Epic" }], body: "" };
+    const out = view(...args);
+    return args[0] === "pr" && args[1] === "view" ? { ...out, commits: [{}, {}, {}], additions: 120, deletions: 45 } : out;
+  };
+  const withPriority = { ...config, labels: [...config.labels.filter((l) => l.group !== "priority"), { name: "Priority:P1", group: "priority" }] };
+  const { dir, engine } = engineFor(t, gh, { config: withPriority });
+  const at = new Date(engine.now()).toISOString();
+  const rework = (run, phase, state) => runs.createRun(engine.dir, { v: 2, run, role: "implementer", phase, ref: { issue: 12, pr: 30 }, state, times: { admitted: at } }, engine.now());
+  rework("r1", "implement", "recorded");
+  rework("r2", "revise", "recorded");
+  rework("r3", "ci-fix", "published");
+  rework("r4", "revise", "failed");
+  engine.state.doc("merge-queue").set({ v: 2, prs: [], holds: [], recentMerged: [] });
+  await mergeStep(engine, snapOf([prOf()]));
+  const [m] = readEvents(dir, { kind: "merged" });
+  assert.deepEqual([m.commits, m.additions, m.deletions, m.priority, m.epic, m.rework], [3, 120, 45, "P1", true, 2], "rework counts the settled rework runs only");
+  const [entry] = queueView(engine.state, engine.now()).merged;
+  assert.deepEqual([entry.commits, entry.additions, entry.deletions, entry.priority, entry.epic, entry.rework], [3, 120, 45, "P1", true, 2]);
+});
+
+test("merge step: a merge with no facts keeps the legacy shape of the event and the record (#2484)", async (t) => {
+  const gh = fakeGh();
+  const { dir, engine } = engineFor(t, gh);
+  engine.state.doc("merge-queue").set({ v: 2, prs: [], holds: [], recentMerged: [] });
+  await mergeStep(engine, snapOf([prOf()]));
+  const [m] = readEvents(dir, { kind: "merged" });
+  for (const k of ["commits", "additions", "deletions", "priority", "epic", "rework"]) assert.equal(k in m, false, k);
+  assert.deepEqual(Object.keys(queueView(engine.state, engine.now()).merged[0]).sort(), ["at", "issue", "pr", "sha", "title"]);
+});
+
 test("merge step: a failed issue read still completes the merge and the event, with no delivery fields", async (t) => {
   const gh = fakeGh();
   const read = gh.json;

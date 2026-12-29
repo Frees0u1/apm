@@ -7,13 +7,12 @@ import { useEffect, useState } from "react";
 import { Animated, Text, View } from "react-native";
 import { mergedPage } from "../shared/contracts";
 import { MERGED_PAGE, type MergedRow } from "../shared/panel.ts";
-import { shortSha } from "../shared/helpers.mjs";
 import { age } from "./format";
-import { Btn, InlineError, open as openUrl, Press, TABULAR, MONO, useUi } from "./kit";
+import { Btn, Chip, InlineError, open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { useT } from "./i18n";
 import { Group, Title } from "./panel-kit";
-import { hasNewer, hasOlder, mergedRows, NO_MERGED, oldestAt, pageOf, withPage, type MergedState } from "./recently-merged";
+import { hasNewer, hasOlder, mergedDiff, mergedLabel, mergedRows, mergedTags, NO_MERGED, oldestAt, pageOf, withPage, type MergedState, type MergedTag } from "./recently-merged";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
@@ -91,22 +90,41 @@ function Pager({ icon, label, disabled, onPress }: { icon: string; label: string
   );
 }
 
+// One tag of line 2: the priority, `Epic`, or the rework mark with its count. The same chip as the task board tags.
+function TagChip({ tag }: { tag: MergedTag }) {
+  const t = useT();
+  if (tag.kind === "priority") return <Chip label={tag.text} />;
+  if (tag.kind === "epic") return <Chip label={t("merged.row.epicTag")} />;
+  return <Chip label={String(tag.count)} icon="RotateCcw" />;
+}
+
 function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; row: MergedRow; first: boolean; now: number; onFollowUp(row: MergedRow): void }) {
   const { c } = useUi();
   const t = useT();
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
-  const sha = row.sha ? shortSha(row.sha) : null;
-  const label = t(sha ? "merged.row.labelCommit" : "merged.row.label", { pr: row.pr, title: row.title ? ` ${row.title}` : "", sha: sha ?? "", age: age(row.at, now) });
+  const diff = mergedDiff(row);
+  const tags = mergedTags(row);
+  const label = mergedLabel(row, age(row.at, now), t);
+  const fact = (icon: string, n: number, color: string) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <Icon name={icon} size={12} color={color} />
+      <Text style={{ ...small, color, fontVariant: TABULAR }}>{n}</Text>
+    </View>
+  );
   return (
     <View style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2] }}>
       <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(`https://github.com/${repo}/pull/${row.pr}`)}
-        style={{ flex: 1, minWidth: 0, minHeight: 36, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
+        style={{ flex: 1, minWidth: 0, minHeight: 36, justifyContent: "center", gap: space[1] }}>
+        <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
           <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}
         </Text>
-        <View style={{ flex: 1 }} />
-        {sha ? <Text style={{ ...small, color: c.foregroundMuted, fontFamily: MONO }}>{sha}</Text> : null}
-        <Text style={{ ...small, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(row.at, now)}</Text>
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minWidth: 0 }}>
+          {diff ? fact("GitCommitHorizontal", diff.commits, c.foregroundMuted) : null}
+          {diff ? fact("Plus", diff.additions, c.statusSuccess) : null}
+          {diff ? fact("Minus", diff.deletions, c.statusDanger) : null}
+          {tags.map((x) => <TagChip key={x.kind} tag={x} />)}
+          <Text style={{ ...small, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(row.at, now)}</Text>
+        </View>
       </Press>
       <Btn kind="quiet" icon="Plus" label={t("merged.followUp")} a11y={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)} />
     </View>

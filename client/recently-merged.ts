@@ -1,6 +1,42 @@
 // For you › Recently merged as the client shows it (docs/design.md 2.3). The model carries the 2 newest merges. Older
 // pages come from GitHub (`apm.merged.page`) only when the user presses Older. These helpers join the two sources.
 import { MERGED_PAGE, type MergedRow } from "../shared/panel.ts";
+import type { Translator } from "./i18n";
+
+// The diff facts of a row, or null when the row has none (a record of an older engine). A count the record lacks reads as 0.
+type MergedDiff = { commits: number; additions: number; deletions: number };
+export function mergedDiff(row: MergedRow): MergedDiff | null {
+  if (row.commits == null && row.additions == null && row.deletions == null) return null;
+  return { commits: row.commits ?? 0, additions: row.additions ?? 0, deletions: row.deletions ?? 0 };
+}
+
+// The tags of a row, in order: the priority, `Epic`, and the rework count when the PR had 1 or more rework rounds. A tag
+// shows only when its fact exists.
+export type MergedTag = { kind: "priority"; text: string } | { kind: "epic" } | { kind: "rework"; count: number };
+export function mergedTags(row: MergedRow): MergedTag[] {
+  const out: MergedTag[] = [];
+  if (row.priority) out.push({ kind: "priority", text: row.priority });
+  if (row.epic) out.push({ kind: "epic" });
+  if (row.rework != null && row.rework >= 1) out.push({ kind: "rework", count: row.rework });
+  return out;
+}
+
+function tagLabel(x: MergedTag, t: Translator): string {
+  if (x.kind === "priority") return t("merged.row.priority", { text: x.text });
+  if (x.kind === "epic") return t("merged.row.epic");
+  return t("merged.row.rework", { n: x.count });
+}
+
+// The accessible label of a row: the PR and its age, then the facts in place of the merge SHA (commits, additions,
+// deletions, priority, epic, rework), each only when it exists.
+export function mergedLabel(row: MergedRow, age: string, t: Translator): string {
+  const diff = mergedDiff(row);
+  const facts = [
+    ...(diff ? [t("merged.row.commits", { n: diff.commits }), t("merged.row.additions", { n: diff.additions }), t("merged.row.deletions", { n: diff.deletions })] : []),
+    ...mergedTags(row).map((x) => tagLabel(x, t)),
+  ];
+  return [t("merged.row.label", { pr: row.pr, title: row.title ? ` ${row.title}` : "", age }), ...facts].join(", ");
+}
 
 // The state of one repository's section: the pages loaded from GitHub (flattened), whether GitHub has more, and the page shown.
 export type MergedState = { loaded: MergedRow[]; more: boolean; page: number };

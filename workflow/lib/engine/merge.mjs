@@ -34,7 +34,7 @@ import { signalOpts } from "../status.mjs";
 import { verdictInfoFor } from "../verdict.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { runtimeGates } from "./admit.mjs";
-import { deliveryFacts } from "./delivery-facts.mjs";
+import { deliveryFacts, priorityOf } from "./delivery-facts.mjs";
 import { postEvent, readBinding, refusalText, syncMainText, unbind } from "./implementers.mjs";
 import { closesOpenIssue, refersTo } from "./link.mjs";
 
@@ -42,7 +42,7 @@ import { closesOpenIssue, refersTo } from "./link.mjs";
 export const WAIVED_VERDICT = "approved without a verdict";
 // What the gate reports for a head the verifier failed and the maintainer overrode (Approve anyway). A sync carries it over.
 export const OVERRIDDEN_VERDICT = "failed, overridden by the maintainer";
-import { closeFinishedTracker } from "./trackers.mjs";
+import { closeFinishedTracker, epicOf } from "./trackers.mjs";
 export { closeFinishedTracker, finishTracker, trackerSweep, TRACKER_DEPTH } from "./trackers.mjs";
 import { ACTIVE_STATES, listRuns, ownsTarget, updateRun } from "./runs.mjs";
 import { externalLive } from "./stop.mjs";
@@ -210,18 +210,47 @@ export async function mergerOf(engine) {
   return g;
 }
 
+// The diff facts of a `gh pr view` read: `commits` (gh lists them), `additions` and `deletions`. A value gh does not
+// carry stays out, so a legacy record keeps its shape.
+const count = (n) => (Number.isInteger(n) && n >= 0 ? n : null);
+function diffFactsOf(p) {
+  const out = { commits: count(Array.isArray(p.commits) ? p.commits.length : p.commits), additions: count(p.additions), deletions: count(p.deletions) };
+  return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== null));
+}
+
+// The optional facts of the Recently merged row for the `merged` event and the record. The rework count never blocks the merge.
+function rowFactsOf(engine, { pr, issue, facts, shown }) {
+  const row = { ...diffFactsOf(facts), ...(shown?.priority ? { priority: shown.priority } : {}), ...(shown?.epic ? { epic: true } : {}) };
+  let rework = 0;
+  try {
+    rework = reworkOf(engine.state, { pr, issue });
+  } catch (e) {
+    ignore("the rework count never blocks the merge event: without it the row shows no rework mark", e);
+  }
+  return rework > 0 ? { ...row, rework } : row;
+}
+
+// The rounds of rework a PR had: the settled implementer runs of the PR or its issue in a rework phase. A crashed,
+// lost or cancelled run, and a run with no report, is no round.
+const REWORK_PHASES = ["revise", "review-fix", "ci-fix", "sync-main"];
+const SETTLED = ["reported", "published", "recorded"];
+export function reworkOf(state, { pr, issue }) {
+  return state.runs.indexed().filter((r) => r.role === "implementer" && REWORK_PHASES.includes(r.phase) && SETTLED.includes(r.state)
+    && ((pr != null && r.ref?.pr === pr) || (issue != null && r.ref?.issue === issue))).length;
+}
+
 // The facts of a merged PR from gh: { merged, sha, base, files, mergedAt } (merged false while it is open or closed
 // unmerged; mergedAt is GitHub's merge time, null when the read does not carry it).
 // `gh pr view --json files` stops at 100 files; a larger PR's files come from the paginated REST list.
 export function ghMergedFacts(gh) {
   return (pr) => {
-    const p = gh.json("pr", "view", String(pr), "--json", "state,title,body,mergeCommit,baseRefName,files,changedFiles,mergedAt,closingIssuesReferences");
+    const p = gh.json("pr", "view", String(pr), "--json", "state,title,body,mergeCommit,baseRefName,files,changedFiles,mergedAt,closingIssuesReferences,commits,additions,deletions");
     let files = (p.files || []).map((f) => f.path);
     if (p.state === "MERGED" && p.changedFiles > files.length) {
       const pages = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`, "--paginate", "--slurp") || [];
       files = pages.flat().map((f) => f.filename);
     }
-    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null };
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null, ...diffFactsOf(p) };
   };
 }
 const factsOf = async (engine, gh, pr) => (engine.mergedFacts ? engine.mergedFacts(pr) : ghMergedFacts(gh)(pr));
@@ -421,18 +450,21 @@ export async function retireBinding(engine, issue, pr, why) {
 // merge time when the facts carry it, else null; the line fold uses it for the Ship item and keeps the event time for
 // legacy readers.
 // `delivery` ({ origin, size, domain } from deliveryFacts) adds those fields; a value that is "unknown" is left out.
-export function recordMerged(engine, { pr, issue, facts, delivery = null }) {
+// `shown` ({ priority, epic }) and the diff facts of `facts` (commits, additions, deletions), with `rework`, are the
+// optional facts of the Recently merged row: a fact that is absent stays out of the event and the record.
+export function recordMerged(engine, { pr, issue, facts, delivery = null, shown = null }) {
   const now = engine.now();
   if (engine.state.events.read({ kind: "merged" }).some((e) => e.pr === pr && e.sha === facts.sha)) return false;
   const known = Object.fromEntries(Object.entries(delivery ?? {}).filter(([k, v]) => ["origin", "size", "domain"].includes(k) && typeof v === "string" && v !== "unknown"));
-  engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [], mergedAt: facts.mergedAt ?? null, ...known }, now);
+  const row = rowFactsOf(engine, { pr, issue, facts, shown });
+  engine.state.events.append({ kind: "merged", repo: engine.repo ?? null, pr, issue, title: facts.title ?? null, base: facts.base, sha: facts.sha, files: facts.files || [], mergedAt: facts.mergedAt ?? null, ...known, ...row }, now);
   const mqDoc = engine.state.doc("merge-queue");
   const mq = mqDoc.get(null);
   if (mq) {
     const cutoff = now - LOCAL_DAY_MS;
     const dayMerged = (Array.isArray(mq.dayMerged) ? mq.dayMerged : []).filter((t) => Number.isFinite(t) && t >= cutoff);
     dayMerged.push(now);
-    const entry = { pr, issue: issue ?? null, title: facts.title ?? null, sha: facts.sha ?? null, at: new Date(now).toISOString() };
+    const entry = { pr, issue: issue ?? null, title: facts.title ?? null, sha: facts.sha ?? null, at: new Date(now).toISOString(), ...row };
     mqDoc.set({ ...mq, dayMerged, recentMerged: addRecentMerged(mq.recentMerged, entry, now) });
   }
   enqueue(engine.state, { key: `merged:pr-${pr}`, kind: "merged", text: `PR #${pr}${issue ? ` (#${issue})` : ""} merged into ${facts.base} at ${short(facts.sha)}`, ref: { issue, pr } }, now);
@@ -542,7 +574,13 @@ async function finish(engine, gh, rec) {
   } catch (e) {
     ignore("the delivery facts never block the merge event: without them the fields stay out and Eva reads unknown", e);
   }
-  recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts, delivery });
+  let shown = null;
+  try {
+    shown = { priority: priorityOf(issue, engine.config), epic: issue ? epicOf(gh, issue) : false };
+  } catch (e) {
+    ignore("the row tags never block the merge event: without them the row shows no priority and no Epic tag", e);
+  }
+  recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts, delivery, shown });
   engine.state.events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, head: rec.head ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
   if (leftovers.length) enqueue(engine.dir, { key: `merge:pr-${rec.pr}:leftovers`, kind: "engine", text: `PR #${rec.pr} merged; cleanup left: ${leftovers.join("; ")}`, ref: { issue: rec.issue ?? null, pr: rec.pr } }, now);
   editMerge(engine.state, rec.pr, () => null);

@@ -164,7 +164,7 @@ export type ForYouModel = {
   };
   inFlight: InFlightRow[];
   /** The 2 newest merges of `mergeQueue.merged`, newest first; `at` is an ISO time. A PR in this list is not in `inFlight`. */
-  recentlyMerged: { pr: number; title: string | null; sha: string | null; at: string }[];
+  recentlyMerged: { pr: number; title: string | null; sha: string | null; at: string; commits?: number; additions?: number; deletions?: number; priority?: string; epic?: boolean; rework?: number }[];
 };
 
 export declare const FOR_YOU_CATEGORIES: readonly ForYouCategory[];

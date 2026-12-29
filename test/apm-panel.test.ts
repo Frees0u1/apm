@@ -2317,6 +2317,21 @@ test("apm server: mergedPage reads one batch from GitHub, cuts it at `before`, s
   assert.deepEqual([last.rows.length, last.more], [1, false]);
 });
 
+test("apm server: mergedPage rows carry the GitHub diff facts and the local priority, Epic and rework facts (#2484)", async () => {
+  const days: string[][] = [];
+  const pr = (number: number, mergedAt: string) => ({ number, title: `Change ${number}`, mergeCommit: null, mergedAt, commits: [{}, {}, {}], additions: 120, deletions: 45 });
+  const f = fakes({
+    gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z"), { ...pr(6, "2026-12-24T08:00:00Z"), commits: undefined, additions: undefined, deletions: undefined }]),
+    mergedLocal: (_repo: string, d: string[]) => { days.push(d); return [{ pr: 7, priority: "P1", epic: true, rework: 2 }]; },
+  });
+  const page = await createApm(f.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual(page.rows[0], { pr: 7, title: "Change 7", sha: null, at: "2026-12-24T09:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 });
+  assert.deepEqual(page.rows[1], { pr: 6, title: "Change 6", sha: null, at: "2026-12-24T08:00:00Z" }, "a row with no data keeps the old shape");
+  assert.ok(days[0].includes("2026-12-24") && days[0].includes("2026-12-25"), "the day of the merge and the next day are read");
+  const broken = fakes({ gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z")]), mergedLocal: () => { throw new Error("boom"); } });
+  assert.equal((await createApm(broken.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z")).rows[0].additions, 120, "a failed local read still gives the page");
+});
+
 test("apm server: result messages carry a kit key beside the English text, and errors follow the board language", async () => {
   const f = fakes();
   const en = await createApm(f.deps).tickNow("acme/widgets");

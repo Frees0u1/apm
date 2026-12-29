@@ -307,7 +307,7 @@ export const mergeQueueSchema = z.object({
   holds: z.array(mergeEntrySchema).default([]),
   // The PRs that left the queue in the last 15 minutes, with the reason.
   recent: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), reason: z.string(), at: z.union([z.string(), z.number()]) })).optional(),
-  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
+  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]), commits: z.number().optional(), additions: z.number().optional(), deletions: z.number().optional(), priority: z.string().optional(), epic: z.boolean().optional(), rework: z.number().optional() })).default([]),
 });
 export type MergeQueue = z.infer<typeof mergeQueueSchema>;
 
@@ -549,7 +549,12 @@ export const inFlightMergeSchema = z.object({
 });
 export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
 // One merged PR of the Recently merged section. A page of older merges (`apm.merged.page`) has the same rows.
-export const mergedRowSchema = z.object({ pr: z.number(), title: z.string().nullable(), sha: z.string().nullable(), at: z.string() });
+// The diff facts, the priority tag, the Epic tag and the rework count are optional: a feed or a record from an older engine has none.
+export const mergedRowSchema = z.object({
+  pr: z.number(), title: z.string().nullable(), sha: z.string().nullable(), at: z.string(),
+  commits: z.number().optional(), additions: z.number().optional(), deletions: z.number().optional(),
+  priority: z.string().optional(), epic: z.boolean().optional(), rework: z.number().optional(),
+});
 export type MergedRow = z.infer<typeof mergedRowSchema>;
 export const mergedPageSchema = z.object({ rows: z.array(mergedRowSchema), more: z.boolean() });
 export type MergedPage = z.infer<typeof mergedPageSchema>;
