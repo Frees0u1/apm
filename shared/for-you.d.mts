@@ -163,6 +163,7 @@ export type ForYouModel = {
     total: number;
   };
   inFlight: InFlightRow[];
+  inFlightIssues: import("./panel.ts").InFlightIssueRow[];
   /** The 2 newest merges of `mergeQueue.merged`, newest first; `at` is an ISO time. A PR in this list is not in `inFlight`. */
   recentlyMerged: { pr: number; title: string | null; sha: string | null; at: string }[];
 };

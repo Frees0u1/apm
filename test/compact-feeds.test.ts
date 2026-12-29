@@ -203,6 +203,10 @@ test("compact for-you leaves out what no view reads, parses with the schema and 
   assert.deepEqual(forYouSchema.parse(full), full);
   const empty = forYouSchema.parse({ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 } });
   assert.deepEqual(compactForYou(empty), { needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 } });
+  const issue = { issue: 3, stage: "planning" as const, title: "Plan", agentId: null };
+  const wire = compactForYou({ ...empty, inFlightIssues: [issue] });
+  assert.deepEqual(forYouSchema.parse(wire).inFlightIssues, [issue]);
+  assert.equal(JSON.stringify(wire).includes("agentId"), false);
   assert.doesNotThrow(() => forYouFeedSchema.parse({ repo: REPO, forYou: compactForYou(empty), error: null }));
 });
 
