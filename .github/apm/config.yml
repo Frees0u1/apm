@@ -60,7 +60,8 @@ commands:
 
 # The tests of this repository can run in a Linux container. With this key, apm-flow test runs commands.test in a
 # container on a copy of the checkout (the default image: node:<major> with git and python3). Without it, on the host.
-testContainer: {}
+# Window 2 of the runner comparison (#2270) runs the tests on the host, so this repository does not set the key now.
+# testContainer: {}
 
 # The repository's own checks, name to one plain command (no &&, ||, ;, |, backticks, redirects or parentheses). The
 # implementer's policy pre-allows each one (a command followed by arguments too), the broker treats them as tests, and
