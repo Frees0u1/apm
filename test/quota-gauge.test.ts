@@ -1,7 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialCentreRing,dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedChartSvg, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedChartSvg, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 type W = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null; pool?: string | null; blocked?: boolean };

@@ -17,7 +17,7 @@ import { space, type } from "./tokens";
 import { useLatest } from "./useLatest";
 import { compactHistoryStamp, isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed, type UsageSample } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
-import { gaugePosition, dialCentre, dialCentreRing,dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
+import { gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
 const METER_SIZE = 52;
 const METER_WIDTH = 64; // room for the reset countdown below the ring
