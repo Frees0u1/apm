@@ -32,9 +32,9 @@ function reporter(print, exit) {
 }
 
 // 1. Tools, all checked before anything is written. Returns the agent CLIs to set up.
-function checkTools({ ok, stop }, { atLeast, parseVersion }, { discoverableProviders, wanted }) {
-  if (!atLeast(parseVersion(process.versions.node), [22, 0, 0])) stop(`Node.js ${process.versions.node} is too old`, "install Node.js 22 or newer: https://nodejs.org (or your package manager), then install apm-flow again");
-  ok(`Node.js ${process.versions.node}`);
+export function checkTools({ ok, stop }, { atLeast, parseVersion, MIN_NODE, MIN_NODE_LABEL }, { discoverableProviders, wanted, nodeVersion = process.versions.node }) {
+  if (!atLeast(parseVersion(nodeVersion), MIN_NODE)) stop(`Node.js ${nodeVersion} is too old`, `install Node.js ${MIN_NODE_LABEL} or newer: https://nodejs.org (or your package manager), then install apm-flow again`);
+  ok(`Node.js ${nodeVersion}`);
   const git = version("git", ["--version"]);
   if (!git) stop("git is missing or does not run", "install git: https://git-scm.com/downloads (macOS: xcode-select --install)");
   ok(`git ${git}`);
