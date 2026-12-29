@@ -11,7 +11,7 @@ import { createLightAgent, type LightSpec } from "./drafting-agent.ts";
 
 type Api = Pick<PaseoApi, "agents" | "providers">;
 type Report = z.infer<typeof followUpReportSchema>;
-export type MissingItem = { key: string; grantable: boolean; reason?: string | null; sandboxNote?: string };
+type MissingItem = { key: string; grantable: boolean; reason?: string | null; sandboxNote?: string };
 
 export type RewriteInput = { repo: string; id: string; instruction: string; question: string; hints: string[]; fromMissing: boolean };
 export type RewriteDeps = {
@@ -27,19 +27,19 @@ export type RewriteDeps = {
   log?(message: string): void;
 };
 
-export const REWRITE_TIMEOUT_MS = 120_000;
+const REWRITE_TIMEOUT_MS = 120_000;
 export const USED_TOOL = "The agent used a tool; nothing was changed";
 
 // The agent answers with this JSON object: the whole proposal, not a patch.
-export const rewriteAnswer = z.object({ question: z.string(), hints: z.array(z.string()) });
-export const rewriteJsonSchema: Record<string, unknown> = {
+const rewriteAnswer = z.object({ question: z.string(), hints: z.array(z.string()) });
+const rewriteJsonSchema: Record<string, unknown> = {
   type: "object",
   properties: { question: { type: "string" }, hints: { type: "array", items: { type: "string" } } },
   required: ["question", "hints"],
   additionalProperties: false,
 };
 
-export type RewriteContext = {
+type RewriteContext = {
   instruction: string; question: string; hints: string[];
   summary: string | null; missing: { what: string; reason: string; provider: string; source: string }[];
   items: MissingItem[] | null;

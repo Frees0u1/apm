@@ -464,7 +464,7 @@ function RewriteBox({ instruction, onInstruction, busy, disabled, onRewrite, fai
   return (
     <View style={{ gap: space[2] }}>
       <Field label={t("followUp.rewrite.instruction")}>
-        <TextInput multiline numberOfLines={2} value={instruction} onChangeText={onInstruction} editable={!busy} accessibilityLabel={t("followUp.rewrite.instruction")}
+        <TextInput multiline numberOfLines={2} defaultValue={instruction} onChangeText={onInstruction} editable={!busy} accessibilityLabel={t("followUp.rewrite.instruction")}
           placeholder={t("followUp.rewrite.placeholder")} placeholderTextColor={c.foregroundMuted} style={multilineStyle(c, compact, false, 56)} />
       </Field>
       <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>

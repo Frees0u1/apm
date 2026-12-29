@@ -243,7 +243,7 @@ export function proposalProblem(p: RewriteProposal): "questionRequired" | "flagP
   if (!p.question.trim()) return "questionRequired";
   return isCliFlagText(p.question) || p.hints.some(isCliFlagText) ? "flagPrefix" : null;
 }
-export type DiffLine = { kind: "same" | "add" | "del"; text: string };
+type DiffLine = { kind: "same" | "add" | "del"; text: string };
 // A line diff of two texts (longest common subsequence). The proposal shows as the change against the current text.
 export function lineDiff(before: string, after: string): DiffLine[] {
   const a = before === "" ? [] : before.split("\n");

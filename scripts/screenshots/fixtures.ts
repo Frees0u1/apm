@@ -220,6 +220,7 @@ const out = {
     { key: "git fetch", pattern: null, shape: "git fetch", grantable: false, count7d: 0, sandboxNote: "The Codex sandbox refuses this command.", reason: "The sandbox has no network." },
     { key: "gh issue view <n> --repo <owner>/<repo>", pattern: null, shape: "gh issue view <n> --repo <owner>/<repo>", grantable: false, count7d: 0, reason: "GraphQL could not resolve the repository" },
   ] },
+  "apm.follow-up.rewrite": { question: "Does every PR in the merge queue show on the board within one tick? Read the tab open records, not the daemon log.", hints: ["Compare apm-flow merge-queue with the board", "Use the tab open records"] },
   "apm.follow-up.get": { title: "Do all queued PRs appear on the board?", question: "Does every PR in the merge queue show on the board within one tick?", subject: 12, hints: ["Compare apm-flow merge-queue with the board", "Check the queue after a restart"], until: "2027-02-28" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
