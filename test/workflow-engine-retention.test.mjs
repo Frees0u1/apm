@@ -50,7 +50,59 @@ for (const [failure, result] of [
   });
 }
 
+test("log locks protect appends and daily cleanup", (t) => {
+  const { st, done } = backends[1][1]();
+  t.after(done);
+  const state = filesState(st.dir, { lockTries: 1, now: () => NOW });
+  const record = { id: "old", deadAt: iso(2) };
+  state.deadLetters.append(record);
+  const log = path.join(st.dir, "test-runs.jsonl");
+  fs.writeFileSync(log, '{"startedAt":0}\n');
+  st.lock("dead-letters", () => {
+    assert.throws(() => state.deadLetters.append(record), { code: "BUSY" });
+    assert.throws(() => state.prune({ keepDays: 1 }), { code: "BUSY" });
+  });
+  assert.deepEqual(state.deadLetters.list(), [record]);
+  st.lock("test-runs", () => {
+    assert.throws(() => state.prune({ keepDays: 1 }), { code: "BUSY" });
+  });
+  assert.equal(fs.readFileSync(log, "utf8"), '{"startedAt":0}\n');
+});
+
 for (const [name, make] of backends) {
+  test(`daily cleanup protects live records (${name})`, (t) => {
+    const { st, done } = make();
+    t.after(done);
+    const at = iso(2);
+    for (const pr of [1, 2, 3, 4, 5, 6]) st.reviews.set(pr, { pr, at });
+    st.reviews.set(5, { pr: 5, at, released: { at: iso(1) } });
+    st.reviews.set(6, { pr: 6, at: "unknown" });
+    st.bindings.set(8, { issue: 8, pr: 3 });
+    st.runs.create({ ...run("active", 2, "running"), pr: 4 });
+    assert.equal(st.prune({ keepDays: 2 }).reviews, 0);
+    st.snapshot.set({ prs: [{ number: 2 }] });
+    for (const kind of ["github", "ready", "run"]) st.signals.put({ key: kind, kind }, Date.parse(at));
+    st.signals.put({ key: "acked", kind: "ready" }, Date.parse(at));
+    st.signals.ack(["acked"]);
+    st.signals.put({ key: "edge", kind: "github" }, Date.parse(iso(1)));
+    st.doc("supervisor").set({ ledger: { live: { dead: { at } }, acked: { dead: { at }, acked: {} } } });
+    for (const id of ["live", "acked"]) st.deadLetters.append({ id, deadAt: at });
+    st.deadLetters.append({ id: "old", deliveries: [at] });
+    st.deadLetters.append({ id: "unknown", deadAt: "bad" });
+    const log = st.dir && path.join(st.dir, "test-runs.jsonl");
+    if (log) fs.writeFileSync(log, `{"startedAt":${Date.parse(at)}}\n{"startedAt":${Date.parse(iso(1))}}\n{"startedAt":"bad"}\n`);
+    const removed = st.prune({ keepDays: 2 });
+    assert.equal(removed.signals, 2);
+    assert.equal(removed.reviews, 1);
+    assert.equal(removed.deadLetters, 2);
+    assert.equal(removed.testRuns, log ? 1 : 0);
+    assert.deepEqual(st.reviews.list().map(r => r.pr).sort(), [2, 3, 4, 5, 6]);
+    assert.deepEqual(st.deadLetters.list().map(r => r.id), ["live", "unknown"]);
+    assert.deepEqual(st.signals.all().map(s => s.key).sort(), ["acked", "edge", "run"]);
+    if (log) assert.equal(fs.readFileSync(log, "utf8"), `{"startedAt":${Date.parse(iso(1))}}\n{"startedAt":"bad"}\n`);
+    assert.equal(st.prune({ keepDays: 2, openPrs: new Set() }).reviews, 1);
+  });
+
   test(`prune (${name}): removes old events, runs and closed decisions, keeps newer and the bound day`, () => {
     const { st, done } = make();
     for (const d of [40, 31, 30, 29, 1]) st.events.append({ kind: "x", d }, Date.parse(iso(d)));

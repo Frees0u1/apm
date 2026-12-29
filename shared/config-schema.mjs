@@ -331,7 +331,7 @@ export const SCHEMA = setHomes(obj({
       testSlots: union([int({ min: 0 }), node("null")], { default: null, doc: "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
-  state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
+  state: obj({ keepDays: int({ default: 30, min: 1, doc: "UTC days to keep events, runs, closed decisions, logs, stale signals, closed PR reviews, dead letters and test runs" }) }, { scope: "policy" }),
   verifier: obj({
     timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }),
     failsTolerated: int({ default: 2, min: 0, doc: "how many verifier fails in a row on one PR the engine answers with a revise turn; the next fail opens a decision card (Rework, Approve anyway, Hold) in place of a revise turn; 0 opens the card on the first fail" }),
