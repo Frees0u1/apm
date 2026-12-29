@@ -394,6 +394,8 @@ export function markLifted(st, id) {
 // closed). Returns the ids closed.
 export function dismissDecisions(st, pick, reason, now = Date.now()) {
   const state = stateOf(st);
+  // Most calls close nothing: look first without the lock (the tick's cache), then pick again from the files under it.
+  if (!state.decisions.open().some(pick)) return [];
   return state.lock("decisions", () => {
     const ids = [];
     for (const d of state.decisions.open().filter(pick)) {
