@@ -251,22 +251,23 @@ export async function test(cli) {
   const example = config.files.example;
   if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
   const { stateDir } = await kit();
+  const { withFileLock } = await lib("mutex");
   return runTest({
     command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
     ...containerSettings(config),
-    onEnd: (record) => appendTestRun(() => path.join(stateDir(primaryRoot(root)), TEST_RUNS_FILE), () => ({ ...record, head: headOf(root) }), cli.stderr),
+    onEnd: (record) => appendTestRun(() => stateDir(primaryRoot(root)), () => ({ ...record, head: headOf(root) }), cli.stderr, withFileLock),
   });
 }
 
 // The run log of `apm-flow test`: one JSON line for each full run in the state directory of the primary checkout. The
 // host-load experiment reads it (scripts/host-load-experiment.mjs). A failed write prints one warning line and nothing else.
 const TEST_RUNS_FILE = "test-runs.jsonl";
-// `fileOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
-function appendTestRun(fileOf, recordOf, stderr) {
+// `dirOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
+function appendTestRun(dirOf, recordOf, stderr, withFileLock) {
   try {
-    const file = fileOf();
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(recordOf())}\n`);
+    const dir = dirOf();
+    const line = `${JSON.stringify(recordOf())}\n`;
+    withFileLock(dir, "test-runs.lock", () => fs.appendFileSync(path.join(dir, TEST_RUNS_FILE), line), { timeoutMs: 2000 });
   } catch (e) {
     stderr.write(`warning: the test run log was not written (${e.code ?? e.message})\n`);
   }

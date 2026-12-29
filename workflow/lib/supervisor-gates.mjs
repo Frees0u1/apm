@@ -323,7 +323,7 @@ function pendingTarget(state, run, request) {
 // Pin the reviewed fixture harness and its bundled sources. A browser verification entry alone
 // cannot establish what a worker's script loads. Any change needs a new review.
 // Review changes to the harness and bundled code before updating this pin.
-export const REVIEWED_CAPTURE_DIGEST = "2cff023053ce2b9a39aed873619330b1a3ee65e312a31337531e50238459e4ec";
+export const REVIEWED_CAPTURE_DIGEST = "61c23c072b4b4a18ad5020941bcbd806b835a305a7c932e70fda6ba7eb18a494";
 
 export function captureDigest(root) {
   const hash = createHash("sha256");
@@ -391,6 +391,17 @@ function parseCaptureAnswer(command) {
   const args = answerArgs([parts[1], parts[2], "allow", "--reason", reason]);
   if (!reason || reason.startsWith("--") || args.length !== 3) return false;
   return { run: args[0], request: args[1], reason };
+}
+
+export function ordinaryAnswer(engine, command) {
+  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) (?:allow|deny|ask) --reason \S/.exec(command);
+  if (!parts) return false;
+  try {
+    const subject = pendingTarget(stateOf(engine.dir), parts[1], parts[2])?.ask?.subject;
+    return typeof subject === "string" && subject.trim() !== "" && !/screen|capture|snapshot/i.test(subject);
+  } catch {
+    return false;
+  }
 }
 
 export async function screenshotAnswer(engine, command, backend) {

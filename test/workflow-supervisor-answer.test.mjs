@@ -211,7 +211,7 @@ test("AC-4: no supervisor answer writes a grant", async (t) => {
   assert.ok(answers(s.dir).every((e) => !e.grant));
 });
 
-test("AC-5: the bound agent needs a maintainer answer for `supervisor answer`", async (t) => {
+test("AC-5: the bound agent can answer an ordinary request in autopilot", async (t) => {
   const s = setup(t);
   const mem = memoryBackend();
   const engine = { dir: s.dir, config: s.config, store: s.store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
@@ -228,7 +228,8 @@ test("AC-5: the bound agent needs a maintainer answer for `supervisor answer`", 
   const other = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "p" });
   setMode(s.dir, "autopilot", { by: "alice", now: T0 + 1, authorize: true });
   bindAuthorizedAgent(s.dir, auth.agentId, { now: T0 + 1 });
-  assert.equal(await run(auth.agentId, cmd), "deny");
+  s.seedRun([HOOK], { ask: { subject: HOOK.input.command } });
+  assert.equal(await run(auth.agentId, cmd), "allow");
   assert.equal(await run(auth.agentId, `${cmd} && rm -rf /`), "deny");
   assert.equal(await run(auth.agentId, `${cmd}; echo x`), "deny");
   assert.notEqual(await run(other.agentId, cmd), "allow");
