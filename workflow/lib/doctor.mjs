@@ -13,7 +13,7 @@ import { configuredWrapperLocations, GH_HELPER_RE, isAgentSession, isWrapperDir,
 import { labelDrift } from "./labels.mjs";
 import { checkMemory } from "./memory.mjs";
 import { applyLocalPermissions, readPermissions, supportsLocalPermissions } from "./permissions.mjs";
-import { agyEffortProblem, commandPassesEffort, defaultDepthProblem, isMaintainer } from "./protocol.mjs";
+import { agyEffortProblem, commandPassesEffort, defaultDepthProblem, exploreLightProblem, isMaintainer } from "./protocol.mjs";
 import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode, HEADLESS_ACCESS, isUnsandboxed, parseTarget, PROVIDERS, resolveProvider, roleProviders } from "./providers.mjs";
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
@@ -515,7 +515,14 @@ function providerChecks(config, p, { root, read, dir, now }) {
   // Unsized work runs on models.default: warn when that is deeper than the M entry (it once ran everything on the
   // deepest tier).
   for (const target of implementerTargets) {
-    const problem = defaultDepthProblem(resolveProvider(config, target));
+    const provider = resolveProvider(config, target);
+    const explore = exploreLightProblem(provider);
+    if (explore) {
+      const key = `providers.${target.replace(":", ".pools.")}.models.Explore`;
+      const name = config.v2?.profile?.name || "<name>";
+      add(check(`models.explore.${target}`, false, explore, `apm-flow profile set ${name} ${key} standard`, "warn"));
+    }
+    const problem = defaultDepthProblem(provider);
     if (problem) add(check(`models.${target}`, false, problem, `set providers.${target.replace(":", ".pools.")}.models.default: M in your local profile (apm-flow profile set) (size picks the model list, efforts the depth), or label every issue with a size`, "warn"));
   }
   for (const target of workerTargets) {
