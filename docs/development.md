@@ -249,6 +249,7 @@ Each key group has a batch issue of epic #2283. `batchCoverage` in `test/i18n-zh
 | `stats.*` | `shell.ts` | #2291 |
 | `shell.*`, `sidebar.*`, `docs.*`, `board.*`, `kept.*`, client `kit.<name>` | `shell.ts` | #2290 |
 | `kit.decision.*` | shared catalog | #2300 |
+| `kit.followUpMissing.*` | shared catalog | #2492 |
 | `kit.panel.*` | shared catalog | #2301 |
 | `kit.cards.*`, `kit.waiting.*`, `kit.forYou.*`, `kit.notify.*`, `kit.server.*`, `kit.sample.*` | shared catalog | #2302 |
 
