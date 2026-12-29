@@ -1298,11 +1298,6 @@
       "count": 1
     }
   },
-  "workflow/lib/manifest.mjs": {
-    "max-depth": {
-      "count": 1
-    }
-  },
   "workflow/lib/mcp-auth.mjs": {
     "complexity": {
       "count": 1
