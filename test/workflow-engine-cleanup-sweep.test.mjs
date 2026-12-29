@@ -11,6 +11,51 @@ import { allSignals } from "../workflow/lib/engine/signals.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { NOW, PREFIX, git, listsWorktree, world } from "./engine-cleanup-helper.mjs";
 
+test("a new close gets a read before ten kept issues and retries after the last branch goes", async (t) => {
+  const w = world(t, { gh: { closed: [11], reasons: { 11: "not_planned" } } });
+  const kept = {};
+  for (let n = 1; n <= 10; n++) {
+    git(w.root, "branch", `${PREFIX}${n}`);
+    kept[n] = [{ what: "branch", why: "pending" }];
+  }
+  w.engine.state.doc("cleanup").set({ kept });
+  const wt = w.tree(11);
+  git(wt, "commit", "--allow-empty", "-m", "local");
+  const sha = git(wt, "rev-parse", "HEAD").trim();
+  w.engine.backends.memory.deleteProject = () => assert.fail("no project to delete");
+  w.engine.backends.memory.listProjects = () => { throw new Error("offline"); };
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.equal(fs.existsSync(wt), false);
+  assert.equal(allSignals(w.dir).some((s) => s.key === "cleanup:issue-11"), false);
+  w.engine.backends.memory.listProjects = () => [];
+  const [done] = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(done.branchTips, { "agent/issue-11": sha });
+});
+
+test("not planned removes both branches and preserves tips across a failed deletion", async (t) => {
+  const w = world(t, { gh: { closed: [1], reasons: { 1: "not_planned" } } });
+  const wt = w.tree(1);
+  git(wt, "commit", "--allow-empty", "-m", "local");
+  const sha = git(wt, "rev-parse", "HEAD").trim();
+  git(wt, "branch", "agent-issue-1");
+  const cleanup = w.engine.state.doc("cleanup");
+  w.engine.git = (cwd, ...args) => {
+    if (args[0] === "branch" && args[1] === "-D") {
+      assert.equal(cleanup.get({}).branchTips[1][args[2]], sha);
+      if (args[2] === "agent-issue-1") throw new Error("locked");
+    }
+    return git(cwd, ...args);
+  };
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.equal(fs.existsSync(wt), false);
+  assert.deepEqual(cleanup.get({}).branchTips[1], { "agent/issue-1": sha });
+  w.engine.git = git;
+  const [done] = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(done.branchTips, { "agent/issue-1": sha, "agent-issue-1": sha });
+  assert.deepEqual(done.branches, Object.keys(done.branchTips));
+  assert.deepEqual(cleanup.get({}).branchTips, {});
+});
+
 test("a closed issue with a clean pushed worktree: agents and every workspace archived, folder removed, one event", async (t) => {
   const w = world(t, { gh: { closed: [1] } });
   const wt = w.tree(1);
@@ -32,7 +77,7 @@ test("a closed issue with a clean pushed worktree: agents and every workspace ar
 });
 
 test("a worktree with uncommitted changes or unpushed commits is kept, reported once, and agents are still archived", async (t) => {
-  const w = world(t, { gh: { closed: [2, 3] } });
+  const w = world(t, { gh: { closed: [2, 3], reasons: { 2: "not_planned", 3: "completed" } } });
   const dirty = w.tree(2);
   fs.writeFileSync(path.join(dirty, "new.txt"), "work");
   const ahead = w.tree(3);
@@ -85,7 +130,7 @@ test("a squash-merged issue whose remote branch is gone is removed when HEAD is 
 
 test("open issues, open PRs, live runs, Manual and runtime holds are left alone", async (t) => {
   const store = { runtime: () => [{ kind: "hold", issue: 9, by: "alice" }] };
-  const w = world(t, { gh: { closed: [6, 7, 8, 9, 10] }, store });
+  const w = world(t, { gh: { closed: [6, 7, 8, 9, 10], reasons: { 7: "not_planned", 9: "not_planned", 10: "not_planned" } }, store });
   const trees = [6, 7, 8, 9, 10, 11].map((n) => w.tree(n));
   w.closedIssues.delete(11); // GitHub says open: a snapshot that lagged
   w.run(8, "implementer", { agentId: "i8", workspaceId: "ws-8", state: "running" });
@@ -101,8 +146,9 @@ test("open issues, open PRs, live runs, Manual and runtime holds are left alone"
 });
 
 test("without GitHub's answer the issue must stay gone for the grace; agents are archived, the worktree waits for an answer", async (t) => {
-  const w = world(t);
+  const w = world(t, { gh: { reasons: { 12: "not_planned" } } });
   const wt = w.tree(12);
+  git(wt, "commit", "--allow-empty", "-m", "local");
   w.run(12, "implementer", { agentId: "i12", workspaceId: "ws-12" });
   const answer = w.engine.gh;
   w.engine.gh = null;
@@ -115,6 +161,7 @@ test("without GitHub's answer the issue must stay gone for the grace; agents are
   assert.deepEqual(await cleanClosedIssues(w.engine, later), []);
   assert.deepEqual(w.archived, ["i12"]);
   assert.ok(fs.existsSync(wt), "no removal without GitHub saying closed");
+  assert.equal(allSignals(w.dir).some((s) => s.key === "cleanup:issue-12"), false);
   w.closedIssues.add(12);
   w.engine.gh = answer;
   assert.deepEqual((await cleanClosedIssues(w.engine, later)).map((x) => x.issue), [12]);
@@ -138,7 +185,7 @@ test("a reopened issue starts over: its earlier clean-up record is dropped and t
 });
 
 test("a kept worktree is removed only after GitHub says closed and not Manual", async (t) => {
-  const w = world(t, { gh: { closed: [14] } });
+  const w = world(t, { gh: { closed: [14], reasons: { 14: "not_planned" } } });
   const wt = w.tree(14);
   fs.writeFileSync(path.join(wt, "x.txt"), "wip");
   await cleanClosedIssues(w.engine, w.snap());

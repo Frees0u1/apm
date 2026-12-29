@@ -70,7 +70,7 @@ test("the merge pass keeps what it cannot remove, names it on the board and in t
 });
 
 test("a local branch with unpushed commits and no worktree is kept and named", async (t) => {
-  const w = world(t, { gh: { closed: [23] } });
+  const w = world(t, { gh: { closed: [23], reasons: { 23: "duplicate" } } });
   const wt = w.tree(23);
   fs.writeFileSync(path.join(wt, "a.txt"), "a");
   git(wt, "add", ".");
