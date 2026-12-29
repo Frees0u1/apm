@@ -35,6 +35,7 @@ function harness(over: Partial<ApmWorkerDeps> = {}, version = "1.0.0") {
           if (!state.respond) continue;
           // An older `engine serve` answers an op it does not know with this error reply.
           if (state.unknown.has(req.op)) { out.write(`${JSON.stringify({ id: req.id, ok: false, error: `unknown op ${req.op}` })}\n`); continue; }
+          if (req.op === "runs" && req.args?.recentDays && state.unknown.has("runs:recentDays")) { out.write(`${JSON.stringify({ id: req.id, ok: false, error: "runs: unknown arg recentDays" })}\n`); continue; }
           const json = req.op === "hello" ? { protocol: 4, version: state.version } : { op: req.op, args: req.args };
           out.write(`${JSON.stringify({ id: req.id, ok: true, json })}\n`);
         }
@@ -305,6 +306,17 @@ test("apm worker: an older engine serve that does not know supervisor-summary fa
   assert.equal(h.children.length, 1, "the worker stays; no restart");
   assert.equal(((await h.worker.read("/c", "merge-queue")) as { op: string }).op, "merge-queue");
   assert.equal(h.state.fallbackCalls.length, 1);
+  h.worker.stop();
+});
+
+test("apm worker: an older engine serve that does not know runs recentDays retries without recentDays on the same worker (#2450)", async () => {
+  const h = harness();
+  h.state.unknown.add("runs:recentDays");
+  const got = await h.worker.read("/c", "runs", { all: true, since: "24h", recentDays: true, limit: 50 }) as { op: string; args: Record<string, unknown> };
+  assert.equal(got.op, "runs");
+  assert.deepEqual(got.args, { all: true, since: "24h", limit: 50 });
+  assert.equal(h.children.length, 1, "the worker stays; no restart");
+  assert.deepEqual(h.state.fallbackCalls, [], "no one-shot fallback");
   h.worker.stop();
 });
 

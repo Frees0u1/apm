@@ -18,7 +18,7 @@ import { readQueueView, readRunRows } from "./reads.mjs";
 export const PROTOCOL = 5;
 
 // The keys `runs` accepts, and the `engine runs --rows` flag or option each one stands for.
-const RUN_FLAGS = { all: "--all", attention: "--attention" };
+const RUN_FLAGS = { all: "--all", attention: "--attention", recentDays: "--recent-days" };
 const RUN_OPTIONS = { since: "--since", before: "--before", limit: "--limit" };
 const OPS_WITH_ARGS = new Set(["runs", "supervisor-summary"]);
 
@@ -46,7 +46,7 @@ function runsArgs(args) {
   const unknown = Object.keys(args).filter((k) => !Object.hasOwn(RUN_FLAGS, k) && !Object.hasOwn(RUN_OPTIONS, k));
   if (unknown.length) throw bad(`runs: unknown arg ${unknown.join(", ")}`);
   const opt = (k) => (args[k] !== undefined && args[k] !== null ? String(args[k]) : null);
-  return { attention: args.attention === true, since: opt("since"), before: opt("before"), limit: opt("limit") };
+  return { attention: args.attention === true, recentDays: args.recentDays === true, since: opt("since"), before: opt("before"), limit: opt("limit") };
 }
 
 const panelInput = (d, root) => ({ config: d.loadConfig(root), dir: d.stateDir(d.primaryRoot(root)), store: d.configStore(root) });

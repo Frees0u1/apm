@@ -58,6 +58,7 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
     { id: 14, op: "config-page" },
     { id: 15, op: "supervisor-summary", args: { since: "2026-12-01T00:00:00.000Z" } },
     { id: 16, op: "supervisor-summary" },
+    { id: 17, op: "runs", args: { since: "24h", recentDays: true, limit: 5 } },
   ];
   const r = cli(["engine", "serve", "--stdio"], requests.map((q) => JSON.stringify(q)).join("\n") + "\n");
   assert.equal(r.status, 0, r.stderr);
@@ -92,6 +93,7 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
   // The `supervisor-summary` op returns the same JSON as `supervisor summary --json --since <iso>`.
   assert.deepEqual(by[15], one("supervisor", "summary", "--json", "--since", "2026-12-01T00:00:00.000Z"));
   assert.deepEqual(Object.keys(by[16]).sort(), ["code", "defects", "permissions", "since", "swaps"]);
+  assert.deepEqual(by[17], one("engine", "runs", "--rows", "--since", "24h", "--recent-days", "--limit", "5", "--json"));
 });
 
 test("serve: config-page loads no config and computes no rules; config-view still passes the config; permission-view gives {} when the config does not load (AC-1, AC-2)", () => {

@@ -4,10 +4,12 @@ import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 
 type Entry<T> = { at: number; value: Promise<T>; done: boolean };
 
-export function createPageCache({ ttlMs, max = 64, now }: { ttlMs: number; max?: number; now: () => number }) {
+export function createPageCache({ ttlMs, max = 64, now, checkRepo }: { ttlMs: number; max?: number; now: () => number; checkRepo: (repo: string) => Promise<unknown> }) {
   const entries = new Map<string, Entry<unknown>>();
 
-  function get<T>(key: string, load: () => Promise<T>): Promise<T> {
+  async function get<T>(repo: string, subkey: string, load: () => Promise<T>): Promise<T> {
+    await checkRepo(repo);
+    const key = `${repo}\n${subkey}`;
     const hit = entries.get(key) as Entry<T> | undefined;
     if (hit && (!hit.done || now() - hit.at < ttlMs)) return hit.value;
     const t = now();

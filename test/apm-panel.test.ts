@@ -377,6 +377,27 @@ test("apm server: runsPage compacts rows (passing runsPageSchema, carriesDiagnos
   assert.equal(f.calls.length, 6, "expired page reads again");
 });
 
+test("apm server: cached runsPage and attentionPage still run checkRepo on cache hits (#2450)", async () => {
+  let allowed = "Acme/Widgets";
+  const f = fakes({
+    checkoutOf: async () => "/work/acme",
+    checkRepo: async (repo) => {
+      if (repo !== allowed) throw new Error(`${repo} is not one of the configured repositories.`);
+    },
+  });
+  f.outputs["engine runs --rows --json --all --since 24h --limit 50"] = { runs: [run({ run: "f1" })], more: 0, cursor: "f1", restarted: false };
+  f.outputs["engine runs --rows --json --attention --limit 50"] = { runs: [run({ run: "w1" })], more: 0, cursor: "w1", restarted: false };
+  const apm = createApm(f.deps);
+  await apm.runsPage("Acme/Widgets");
+  await apm.attentionPage("Acme/Widgets");
+  assert.equal(f.calls.length, 2);
+  // Settings renames Acme/Widgets to acme/widgets without calling forgetRepo (case-equal).
+  allowed = "acme/widgets";
+  await assert.rejects(apm.runsPage("Acme/Widgets"), /not one of/);
+  await assert.rejects(apm.attentionPage("Acme/Widgets"), /not one of/);
+  assert.equal(f.calls.length, 2, "rejected before worker read");
+});
+
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
 
 test("apm server: lineAt reads the live engine line at now through the read-only CLI and parses it with the shared schema (#1030)", async () => {

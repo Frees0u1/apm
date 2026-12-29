@@ -348,7 +348,7 @@ export function createApm(deps: ApmDeps) {
   // One cache entry for each (repository, part): the key is `<repository>\n<part>`.
   const keyOf = (repo: string, part: ReadPart) => `${repo}\n${part}`;
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
-  const pageReads = createPageCache({ ttlMs: READ_TTL_MS, now: deps.now });
+  const pageReads = createPageCache({ ttlMs: READ_TTL_MS, now: deps.now, checkRepo: deps.checkRepo });
   const listeners = new Map<string, Set<() => void>>();
 
   // The last good read per (repository, part) (no error), with the time it ended. A new subscription gets it at once while
@@ -742,11 +742,9 @@ export function createApm(deps: ApmDeps) {
       if (snap.error) throw new Error(snap.error);
       return { windows: quotaWindowsOf(snap.panel?.providers?.find((p) => p.name === provider)) };
     },
-    // The first history page reads with no `before`; a `before` that names no stored run restarts at the first page.
-    // Rows are compacted with `compactRun` (stripping null fields and diagnostics that TaskBrief fetches via `apm.run.get`)
-    // and cached for `READ_TTL_MS` (cleared on `changed(repo)` and `forgetRepo(repo)`).
-    runsPage: (repo: string, before?: string): Promise<RunsPage> => pageReads.get(`${repo}\nruns\n${before ?? ""}`, async () => {
-      const parsed = runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE }));
+    // History page: compacted with `compactRun`, cached for `READ_TTL_MS` (cleared on `changed`/`forgetRepo`), `checkRepo` before hit.
+    runsPage: (repo: string, before?: string): Promise<RunsPage> => pageReads.get(repo, `runs\n${before ?? ""}`, async () => {
+      const parsed = runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", recentDays: true, ...(before ? { before } : {}), limit: RUNS_PAGE }));
       return { ...parsed, runs: parsed.runs.map(compactRun) } as unknown as RunsPage;
     }),
     // One older page of Recently merged (MERGED_PAGE rows): the merges before `before`, newest first. GitHub cannot sort by merge
@@ -767,8 +765,8 @@ export function createApm(deps: ApmDeps) {
         .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
       return mergedPageSchema.parse({ rows: rows.slice(0, MERGED_PAGE), more: rows.length > MERGED_PAGE || list.length >= MERGED_BATCH });
     },
-    // The attention rows of the live run set, newest first (`engine runs --rows --attention`): no history read, cached for `READ_TTL_MS`.
-    attentionPage: (repo: string, before?: string, limit?: number): Promise<AttentionPage> => pageReads.get(`${repo}\nattention\n${before ?? ""}\n${limit ?? RUNS_PAGE}`, async () =>
+    // Attention rows of the live run set (`engine runs --rows --attention`): no history read, cached for `READ_TTL_MS`.
+    attentionPage: (repo: string, before?: string, limit?: number): Promise<AttentionPage> => pageReads.get(repo, `attention\n${before ?? ""}\n${limit ?? RUNS_PAGE}`, async () =>
       attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
     ),
     watchLine,

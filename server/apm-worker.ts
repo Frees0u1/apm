@@ -12,7 +12,7 @@ import { isLoadFailure } from "./engine-host.ts";
 
 type PanelPartOp = "panel-status" | "panel-inbox" | "panel-runs" | "panel-runtime" | "panel-sidebar";
 export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "config-page" | "permission-view" | "supervisor-summary";
-export type RunsArgs = { all?: boolean; attention?: boolean; since?: string; before?: string; limit?: number };
+export type RunsArgs = { all?: boolean; attention?: boolean; recentDays?: boolean; since?: string; before?: string; limit?: number };
 type SupervisorSummaryArgs = { since?: string };
 export type ReadArgs = RunsArgs | SupervisorSummaryArgs | Record<string, never>;
 
@@ -232,6 +232,10 @@ export function createApmWorker(deps: ApmWorkerDeps) {
           // `config-view`, which also carries the lists (the schema drops them). Any other new op takes the one-shot CLI.
           const unknownOp = e instanceof WorkerReply && e.message === `unknown op ${op}`;
           if (unknownOp && op === "config-page") return read(checkout, "config-view", args);
+          if (op === "runs" && (args as RunsArgs).recentDays && e instanceof WorkerReply && e.message === "runs: unknown arg recentDays") {
+            const { recentDays: _dropped, ...compat } = args as RunsArgs;
+            return read(checkout, "runs", compat);
+          }
           if (unknownOp) {
             deps.log(`apm worker: ${(e as Error).message}; one-shot run`);
             break;

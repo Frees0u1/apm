@@ -88,15 +88,16 @@ export function attentionRunRows(runs, { before, limit }) {
 }
 
 // Reads one page for `engine runs --rows` (and `engine serve` op `runs`) without JSON round-tripping.
-// When `since` gives a lower bound, reads only the index plus day folders from `utcDay(lower)` onward (matching
+// The existing CLI form scans the full registry so a recently updated run admitted on an earlier day is never omitted.
+// When `recentDays` is set with `since`, reads only the index plus day folders from `utcDay(lower)` onward (matching
 // `panelState`), widening to the full registry only when `before` names a run outside that narrowed set.
-export function readRunRows(dir, { attention = false, since = null, before = null, limit = null, now = Date.now() } = {}) {
+export function readRunRows(dir, { attention = false, since = null, before = null, limit = null, recentDays = false, now = Date.now() } = {}) {
   if (attention) return attentionRunRows(liveRunSet(stateOf(dir)), { before, limit });
   const lower = parseSinceBound(since, now);
   parsePageLimit(limit);
   const state = stateOf(dir);
-  let runs = lower === null ? listRuns(state) : listRuns(state, { since: lower });
-  if (lower !== null && before !== null && !runs.some((r) => r.run === before)) {
+  let runs = recentDays && lower !== null ? listRuns(state, { since: lower }) : listRuns(state);
+  if (recentDays && lower !== null && before !== null && !runs.some((r) => r.run === before)) {
     runs = listRuns(state);
   }
   return runRows(runs, { since, before, limit, now });
@@ -137,8 +138,10 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     // views over one parse, so a second read gives the same value.
     const rows = flag("--rows");
     const attention = flag("--attention");
+    const recentDays = flag("--recent-days");
     if (attention && !rows) throw fail(`--attention: needs --rows`, true);
-    if (rows) return { out: json(readRunRows(dir, { attention, since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
+    if (recentDays && !rows) throw fail(`--recent-days: needs --rows`, true);
+    if (rows) return { out: json(readRunRows(dir, { attention, recentDays, since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
     const runs = listRuns(stateOf(dir), states || all ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : all || !ENDED.includes(r.state) || attentionRuns([r]).length);
     // --all reads the whole history, so the text says which days that is; --json stays an array unless --range asks for the envelope.
