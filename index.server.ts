@@ -31,7 +31,7 @@ import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
-import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
+import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, feedHandler, sidebarHandler, type Part } from "./server/apm";
@@ -100,6 +100,17 @@ export default function contribute(server: PluginServerContext) {
     registry.set(def.name, { def, fn });
     (server.handle as (d: WebHandlerDef, f: WebHandler["fn"]) => void)(def, fn);
   }) as PluginServerContext["handle"];
+  // Warm `engine serve --stdio` worker per checkout for poll reads (live panel, merge queue, run pages, config view,
+  // supervisor summary); a failed worker or unknown op falls back to one `runCli` run. Writes stay on `cli`.
+  const worker = createApmWorker({
+    spawn: (bin, args, opts) => spawn(bin, args, { ...opts, stdio: ["pipe", "pipe", "pipe"] }),
+    locate: () => locateEngineCli(),
+    versionAt: installedVersionOf,
+    fallback: async (checkout, args) => (await runCli(checkout, args)).stdout,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    log: (m) => console.warn(m),
+  });
   // Agent statistics (docs/design.md section 8).
   const stats = createStats({
     settings: readSettings,
@@ -107,7 +118,7 @@ export default function contribute(server: PluginServerContext) {
     primaryOf,
     registry: () => readRepoRegistry(),
     run: (cwd, window) => runBundled(cwd, window),
-    supervisor: (cwd, sinceIso) => runSupervisorSummary(cwd, sinceIso),
+    supervisor: (cwd, sinceIso) => worker.read(cwd, "supervisor-summary", { since: sinceIso }),
     titles: issueTitles,
     closingIssues: async (repo, pr) => {
       const out = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--jq", "[.closingIssuesReferences[].number]"]);
@@ -252,17 +263,6 @@ export default function contribute(server: PluginServerContext) {
     for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the engine's apm-flow in the checkout.
-  // The poll reads (live panel, merge queue, run pages, config view) go through one warm `engine serve --stdio` worker
-  // per checkout; a failed worker falls back to one `runCli` run. Writes stay on `cli`.
-  const worker = createApmWorker({
-    spawn: (bin, args, opts) => spawn(bin, args, { ...opts, stdio: ["pipe", "pipe", "pipe"] }),
-    locate: () => locateEngineCli(),
-    versionAt: installedVersionOf,
-    fallback: async (checkout, args) => (await runCli(checkout, args)).stdout,
-    setTimer: (fn, ms) => setTimeout(fn, ms),
-    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-    log: (m) => console.warn(m),
-  });
   // One worker per configured repository with a checkout on this host, from board server start until it stops: a board
   // that opens after a pause reads warm. A settings change adds the worker of a new repository and ends a removed one's.
   const warmWorkers = async () => {

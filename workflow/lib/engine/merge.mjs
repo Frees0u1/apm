@@ -246,13 +246,13 @@ function reworkOf(state, { pr, issue, now }) {
 // `gh pr view --json files` stops at 100 files; a larger PR's files come from the paginated REST list.
 export function ghMergedFacts(gh) {
   return (pr) => {
-    const p = gh.json("pr", "view", String(pr), "--json", "state,title,body,mergeCommit,baseRefName,files,changedFiles,mergedAt,closingIssuesReferences,commits,additions,deletions");
+    const p = gh.json("pr", "view", String(pr), "--json", "state,title,body,mergeCommit,baseRefName,files,changedFiles,mergedAt,closingIssuesReferences,labels,commits,additions,deletions");
     let files = (p.files || []).map((f) => f.path);
     if (p.state === "MERGED" && p.changedFiles > files.length) {
       const pages = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`, "--paginate", "--slurp") || [];
       files = pages.flat().map((f) => f.filename);
     }
-    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null, ...diffFactsOf(p) };
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null, ...(Array.isArray(p.labels) ? { labels: labelNames(p) } : {}), ...diffFactsOf(p) };
   };
 }
 const factsOf = async (engine, gh, pr) => (engine.mergedFacts ? engine.mergedFacts(pr) : ghMergedFacts(gh)(pr));
@@ -496,6 +496,9 @@ async function cleanUp(engine, gh, rec, facts) {
     });
   }
   let issue = null;
+  // The PR's labels from the facts just read: only on the first pass, since a retry's saved facts predate our own
+  // label writes (a label already removed would fail its DELETE).
+  const prLabels = !rec.facts && Array.isArray(facts.labels) ? { have: facts.labels } : {};
   // A merge of a stage: the PR refers to the issue (`Refs #n`) and does not close it, so the issue stays open and a
   // planner plans what is left (the same `apm:stage-accepted` record a stage card writes).
   // A closing keyword in the body counts too, so a lagging GitHub read of the closing references never keeps a finished issue open.
@@ -511,7 +514,7 @@ async function cleanUp(engine, gh, rec, facts) {
       if (stage && i?.state === "open") {
         const posted = gh.issueItems(rec.issue).some((c) => (c.body || "").includes(`Merged stage PR #${rec.pr} `) && /<!--\s*apm:stage-accepted\s*-->/.test(c.body || ""));
         if (!posted) gh.comment(rec.issue, `${marker("stage-accepted")}\nMerged stage PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine. It refers to #${rec.issue} without closing it: a planner plans the work that is left.`);
-        gh.setState(rec.issue, STATES, "Ready"); // lifecycle: merge-stage
+        gh.setState(rec.issue, STATES, "Ready", { have: labelNames(i) }); // lifecycle: merge-stage
         staged = true;
         return;
       }
@@ -519,11 +522,13 @@ async function cleanUp(engine, gh, rec, facts) {
         gh.comment(rec.issue, `${marker("done")}\nMerged in PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine.`);
         gh.gh("issue", "close", String(rec.issue));
       }
-      gh.setState(rec.issue, STATES, null); // lifecycle: merge-close
+      // `i` was read in this step: closing the issue changes no label, so its labels are what setState needs. A missing
+      // issue has none to pass, and setState reads for itself.
+      gh.setState(rec.issue, STATES, null, i ? { have: labelNames(i) } : {}); // lifecycle: merge-close
     });
     if (!staged) await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
   }
-  await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null)); // lifecycle: merge-close-pr
+  await step(`clear the state of PR #${rec.pr}`, () => gh.setState(rec.pr, STATES, null, prLabels)); // lifecycle: merge-close-pr
   let memory = null;
   await step("collect verifier memory", () => {
     memory = collectMemory(engine, gh.issueItems(rec.pr));
@@ -878,31 +883,41 @@ export async function mergeStep(engine, snap, { items: seen = null } = {}) {
   return out;
 }
 
-// `apm-flow merge <pr>`: the same gate and merge for one PR, read live from GitHub (gh), by a maintainer or the
-// polish-pr skill in a maintainer's session. A refused head may be tried again by hand. Returns the outcome, or
-// { state: "not-ready", why } when the gate does not pass.
-export async function mergeNow(engine, prNumber, { gh, read = gh }) {
-  const pr = readPr(read, prNumber, readSnapshot(engine.dir));
-  if (!pr) return { pr: prNumber, state: "not-ready", why: "not an open PR" };
-  const snap = { defaultBranch: read.defaultBranch?.() ?? null, issues: [] };
-  const n = issueNumberOf(pr, engine.config);
-  // The branch's issue, and the open issues the PR closes: the gate sees the same links as the engine's snapshot.
+// The branch's issue `n` and the open issues the PR closes: the gate sees the same links as the engine's snapshot.
+// The batched read (`bundle`) already holds the state and labels of the closing issues; any other issue is read on its
+// own. Returns { open: [{ number, labels }], unreadable: [numbers the PR closes that could not be read] }.
+function linkedIssues(read, pr, n, bundle) {
+  const open = [];
   const unreadable = [];
   for (const k of new Set([n, ...(pr.closes || [])].filter(Boolean))) {
     try {
-      const i = read.json("api", `repos/{owner}/{repo}/issues/${k}`);
-      if (i?.state === "open") snap.issues.push({ number: k, labels: i.labels || [] });
+      const i = bundle?.closing?.find((c) => c.number === k) ?? read.json("api", `repos/{owner}/{repo}/issues/${k}`);
+      if (i?.state === "open") open.push({ number: k, labels: i.labels || [] });
     } catch (e) {
       ignore("the linked issue cannot be read: the gate runs without it", e);
       // A closed issue we cannot read may be a normal one: do not let the Manual waiver apply on a partial view.
       if (k !== n) unreadable.push(k);
     }
   }
+  return { open, unreadable };
+}
+
+// `apm-flow merge <pr>`: the same gate and merge for one PR, read live from GitHub (gh), by a maintainer or the
+// polish-pr skill in a maintainer's session. A refused head may be tried again by hand. Returns the outcome, or
+// { state: "not-ready", why } when the gate does not pass.
+export async function mergeNow(engine, prNumber, { gh, read = gh }) {
+  const pr = readPr(read, prNumber, readSnapshot(engine.dir));
+  if (!pr) return { pr: prNumber, state: "not-ready", why: "not an open PR" };
+  const bundle = pr.bundle ?? null;
+  const snap = { defaultBranch: bundle?.defaultBranch ?? read.defaultBranch?.() ?? null, issues: [] };
+  const n = issueNumberOf(pr, engine.config);
+  const { open, unreadable } = linkedIssues(read, pr, n, bundle);
+  snap.issues.push(...open);
   if (unreadable.length && !hasManualLabel(pr) && snap.issues.some((i) => hasManualLabel(i))) {
     return { pr: prNumber, state: "not-ready", why: `cannot read issue #${unreadable[0]} that the PR closes: not merging on a partial view` };
   }
   const rec = readMerge(engine.state, prNumber);
-  const gate = mergeGate(pr, { config: engine.config, snap, items: read.issueItems(prNumber), now: engine.now(), sync: syncOf(rec, pr), override: verifierOverrideOf(engine.state, prNumber, pr.headRefOid), askSettled: askSettledOf(engine.state), askOpen: askOpenOf(engine.state) });
+  const gate = mergeGate(pr, { config: engine.config, snap, items: bundle ? bundle.parts.comments : read.issueItems(prNumber), now: engine.now(), sync: syncOf(rec, pr), override: verifierOverrideOf(engine.state, prNumber, pr.headRefOid), askSettled: askSettledOf(engine.state), askOpen: askOpenOf(engine.state) });
   if (!gate.ok) return { pr: prNumber, state: "not-ready", why: gate.why };
   const hold = implementerHold(engine, pr);
   if (hold) return { pr: prNumber, state: "not-ready", why: hold };
@@ -916,8 +931,10 @@ export async function mergeNow(engine, prNumber, { gh, read = gh }) {
 export function readPr(gh, n, snap = null) {
   const p = gh.json("pr", "view", String(n), "--json", "number,state,isDraft,headRefName,headRefOid,baseRefName,isCrossRepository,mergeable,author,labels,commits,statusCheckRollup,closingIssuesReferences");
   if (!p || p.state !== "OPEN") return null;
-  const items = gh.prItems(n);
-  return {
+  // One batched read when the gh layer has it (prBundle): its items, default branch and closing issues come together.
+  const bundle = typeof gh.prBundle === "function" ? gh.prBundle(n) : null;
+  const items = bundle ? Object.values(bundle.parts).flat() : gh.prItems(n);
+  const pr = {
     number: p.number, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, baseRefName: p.baseRefName,
     isCrossRepository: p.isCrossRepository, mergeable: p.mergeable ?? "UNKNOWN", author: { login: p.author?.login ?? "" }, labels: p.labels || [],
     closes: (p.closingIssuesReferences || []).map((c) => c.number),
@@ -927,6 +944,9 @@ export function readPr(gh, n, snap = null) {
     comments: items.filter((i) => i.approved === undefined),
     reviewItems: items.filter((i) => i.approved !== undefined),
   };
+  // The batched read stays with the PR for `mergeNow`, outside its JSON.
+  Object.defineProperty(pr, "bundle", { value: bundle, enumerable: false });
+  return pr;
 }
 
 // One line per outcome, for the CLI.

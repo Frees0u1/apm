@@ -19,10 +19,11 @@ import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/hea
 import { deltaSequencer } from "../shared/feed-delta.ts";
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
-import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
+import { compactInbox, compactRun, compactRuns, compactRuntime } from "./compact.ts";
+import { createPageCache } from "./page-cache.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type AttentionPage, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock, type RunsPage } from "../shared/panel.ts";
 import { followUpActions } from "./follow-up-actions.ts";
 import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
 import { quotaWindowsOf } from "./quota-history.ts";
@@ -351,6 +352,7 @@ export function createApm(deps: ApmDeps) {
   // One cache entry for each (repository, part): the key is `<repository>\n<part>`.
   const keyOf = (repo: string, part: ReadPart) => `${repo}\n${part}`;
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
+  const pageReads = createPageCache({ ttlMs: READ_TTL_MS, now: deps.now, checkRepo: deps.checkRepo });
   const listeners = new Map<string, Set<() => void>>();
 
   // The last good read per (repository, part) (no error), with the time it ended. A new subscription gets it at once while
@@ -412,6 +414,7 @@ export function createApm(deps: ApmDeps) {
     const repoOf = (key: string) => textFirstLine(key);
     for (const k of reads.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
     for (const k of lastGood.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
+    pageReads.clearRepo(repo);
     for (const k of writes.keys()) if (k.toLowerCase() === want) keys.add(k);
     for (const k of listeners.keys()) if (k.toLowerCase() === want) keys.add(k);
     for (const k of keys) {
@@ -426,6 +429,7 @@ export function createApm(deps: ApmDeps) {
     const want = repo.toLowerCase();
     const mine = (key: string) => textFirstLine(key).toLowerCase() === want;
     for (const map of [reads, lastGood, lastOut]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
+    pageReads.clearRepo(repo);
     for (const map of [writes, listeners, lineListeners, prLists, prsListeners]) for (const k of [...map.keys()]) if (k.toLowerCase() === want) map.delete(k);
     deps.line.forgetRepo(repo);
   };
@@ -742,8 +746,11 @@ export function createApm(deps: ApmDeps) {
       if (snap.error) throw new Error(snap.error);
       return { windows: quotaWindowsOf(snap.panel?.providers?.find((p) => p.name === provider)) };
     },
-    // The first history page reads with no `before`; a `before` that names no stored run restarts at the first page.
-    runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
+    // History page: compacted with `compactRun`, cached for `READ_TTL_MS` (cleared on `changed`/`forgetRepo`), `checkRepo` before hit.
+    runsPage: (repo: string, before?: string): Promise<RunsPage> => pageReads.get(repo, `runs\n${before ?? ""}`, async () => {
+      const parsed = runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", recentDays: true, ...(before ? { before } : {}), limit: RUNS_PAGE }));
+      return { ...parsed, runs: parsed.runs.map(compactRun) } as unknown as RunsPage;
+    }),
     // One older page of Recently merged (MERGED_PAGE rows): the merges before `before`, newest first. GitHub cannot sort by merge
     // time, so one batch is read, cut at `before` and sorted here. Runs only when the user turns the page.
     // `exclude` holds the PRs the client shows already (its times come from the engine's merge event, a little later than
@@ -757,8 +764,10 @@ export function createApm(deps: ApmDeps) {
       const list = JSON.parse(out) as MergedPr[];
       return mergedPageOf(list, { t, skip: new Set(exclude), size: MERGED_PAGE, batch: MERGED_BATCH, localOf: deps.mergedLocal ? (days) => deps.mergedLocal!(repo, days) : undefined });
     },
-    // The attention rows of the live run set, newest first (`engine runs --rows --attention`): no history read.
-    attentionPage: async (repo: string, before?: string, limit?: number) => attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
+    // Attention rows of the live run set (`engine runs --rows --attention`): no history read, cached for `READ_TTL_MS`.
+    attentionPage: (repo: string, before?: string, limit?: number): Promise<AttentionPage> => pageReads.get(repo, `attention\n${before ?? ""}\n${limit ?? RUNS_PAGE}`, async () =>
+      attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
+    ),
     watchLine,
     lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
     lineAt: async (repo: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo)); },

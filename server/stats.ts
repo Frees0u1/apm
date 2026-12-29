@@ -30,8 +30,8 @@ export type StatsDeps = {
   registry(): Promise<Record<string, string>>;
   // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show.
   run(cwd: string, window: StatsWindow): Promise<string>;
-  // stdout of `apm-flow supervisor summary --json --since <iso>` run in cwd; rejects with the message to show.
-  supervisor(cwd: string, sinceIso: string): Promise<string>;
+  // Parsed JSON (warm worker) or stdout string of `apm-flow supervisor summary --json --since <iso>` run in cwd; rejects with the message to show.
+  supervisor(cwd: string, sinceIso: string): Promise<unknown>;
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
   closingIssues(repo: string, pr: number): Promise<number[]>;
   now(): number;
@@ -242,7 +242,8 @@ export function createStats(deps: StatsDeps) {
       const sinceIso = new Date(since).toISOString();
       try {
         const day = await supervisorReads(`${found.path}\0${sinceIso}`, refresh, async () => {
-          const parsed = supervisorDaySchema.safeParse(JSON.parse(await deps.supervisor(found.path, sinceIso)));
+          const raw = await deps.supervisor(found.path, sinceIso);
+          const parsed = supervisorDaySchema.safeParse(typeof raw === "string" ? JSON.parse(raw) : raw);
           if (!parsed.success) throw new Error("apm-flow supervisor summary printed a shape the board does not know. Update the board and apm-flow together.");
           return { computedAt: new Date(deps.now()).toISOString(), day: parsed.data };
         });

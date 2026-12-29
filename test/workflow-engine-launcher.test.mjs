@@ -10,12 +10,13 @@ import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
 import { recordVersion } from "../workflow/lib/engine/recovery.mjs";
 import { skillsReport } from "../workflow/lib/skill-check.mjs";
-import { codexOutputSchema, createLauncher, issueOfPr, promptHashes, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
+import { bindAgent as implementersBind } from "../workflow/lib/engine/implementers.mjs";
+import { codexOutputSchema, createLauncher, issueOfPr, kitStamp, promptHashes, queueStart, rolePrompt, startJob, verifierRules, worktreeFor } from "../workflow/lib/engine/launcher.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { reask, readQueue, tick } from "../workflow/lib/engine/tick.mjs";
 import { extractReport, reportSchema } from "../workflow/lib/report.mjs";
-import { planItem } from "./plan-helper.mjs";
+import { PLAN, planItem } from "./plan-helper.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { experimentVersion, PREFLIGHT_LINES } from "../workflow/lib/handover-experiment.mjs";
 
@@ -602,6 +603,71 @@ test("promptHashes do not change with configured skills (AC-4)", (t) => {
   const root = skillRoot(t, ["zz-design-1027", "zz-doc-1027"]);
   const cfg = { ...config, root, designSkills: { primary: "zz-design-1027", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
   assert.deepEqual(promptHashes(cfg), promptHashes({ ...config, designSkills: { primary: "", secondary: [] }, docSkills: {} }));
+});
+
+// The implementer prompt of issue 12 on `provider`, from a launcher on a temp state dir. opts: plan, kit, binding (a kitVersion the
+// session saw), previous (the experimentVersion of the session's previous run), turn (a continued turn).
+function implPrompt(t, cfg, provider, { plan, kit = "kit-2", binding, previous, continued = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-kit-2479-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const st = filesState(dir);
+  if (binding !== undefined || previous) {
+    const at = Date.parse("2026-12-10T10:00:00Z");
+    implementersBind(st, 12, { agent: { agentId: "ag", ...(binding ? { kitVersion: binding } : {}) }, provider, model: "m" }, "new", at);
+  }
+  if (previous) runs.createRun(st, { ...runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", run: "prev-1", backend: { kind: "memory" } }), experimentVersion: previous });
+  const issue = { number: 12, title: "T", body: "", labels: [{ name: "Working" }], items: plan ? [planItem({ plan })] : [], complete: true };
+  const launcher = createLauncher(cfg, dir, { state: st, backend: "paseo", branchExists: () => false, snapshot: () => snap({ issues: [issue] }), checkout: () => "/tmp/c", kitVersion: kit });
+  const run = { run: "r1", ...(continued ? { session: { previousRun: "prev-1", originRun: "prev-1" } } : {}) };
+  return launcher.build({ role: "implementer", issue: 12, ...(continued ? { continued: true } : {}) }, { provider, job: { phase: "implement" } }, run);
+}
+
+test("implementer prompt: a reused session is told to read the skill again only when the kit version changed (#2479 AC-1, AC-4)", (t) => {
+  const cfg = { ...config, docSkills: {}, designSkills: { primary: "" } };
+  const changed = implPrompt(t, cfg, "claude", { binding: "kit-1", continued: true });
+  assert.match(changed.prompt, /The kit version changed from kit-1 to kit-2 since your last turn\. Read the apm-work-issue skill again before any work/);
+  assert.equal(changed.kitVersion, "kit-2");
+  assert.doesNotMatch(implPrompt(t, cfg, "claude", { binding: "kit-2", continued: true }).prompt, /kit version changed/, "same version: no line");
+  assert.doesNotMatch(implPrompt(t, cfg, "claude", { continued: true }).prompt, /kit version changed/, "no prior version recorded: no line");
+  assert.doesNotMatch(implPrompt(t, cfg, "claude", { binding: "kit-1" }).prompt, /kit version changed/, "a new session reads the skill fresh: no line");
+  // A legacy binding has no kitVersion: the previous run's experimentVersion gives it.
+  const legacy = implPrompt(t, cfg, "claude", { binding: null, previous: { version: "1.0.0", commit: "abc1234" }, continued: true });
+  assert.match(legacy.prompt, /The kit version changed from 1\.0\.0 \(abc1234\) to kit-2 since/);
+  assert.doesNotMatch(implPrompt(t, cfg, "claude", { binding: null, previous: { version: "kit-2" }, continued: true }).prompt, /kit version changed/);
+});
+
+test("kitStamp names the version, with the commit when the version does not carry it", () => {
+  assert.equal(kitStamp({ version: "1.2.3", commit: "abc1234" }), "1.2.3 (abc1234)");
+  assert.equal(kitStamp({ version: "1.2.3-12.abc1234", commit: "abc1234" }), "1.2.3-12.abc1234");
+  assert.equal(kitStamp({ version: "1.2.3", commit: null }), "1.2.3");
+  assert.equal(kitStamp({}), null);
+});
+
+test("implementer prompt: a Codex run whose plan needs a browser gets the sandbox escalation step on every turn (#2479 AC-2)", (t) => {
+  const cfg = { ...config, docSkills: {}, designSkills: { primary: "" } };
+  const browserPlan = { ...PLAN, browser: true };
+  const escalation = /run the same browser command of the plan again outside the sandbox: request `sandbox_permissions: "require_escalated"`.*Do not report `failed` for that sandbox error/;
+  assert.match(implPrompt(t, cfg, "codex", { plan: browserPlan }).prompt, escalation);
+  assert.match(implPrompt(t, cfg, "codex", { plan: browserPlan, binding: "kit-2", continued: true }).prompt, escalation, "also a continued turn");
+  assert.doesNotMatch(implPrompt(t, cfg, "claude", { plan: browserPlan }).prompt, /require_escalated/, "another provider");
+  assert.doesNotMatch(implPrompt(t, cfg, "codex", { plan: PLAN }).prompt, /require_escalated/, "a plan with no browser");
+  const verification = { ...cfg, verification: [{ name: "ui", paths: ["web/**"], command: "npm run shots", artifact: "x", browser: true }] };
+  assert.match(implPrompt(t, verification, "codex", { plan: { ...PLAN, paths: ["web/app.js"] } }).prompt, escalation, "paths of a browser verification entry");
+});
+
+test("implementer prompt: a browser or UI plan names the design skill next to the writing skill (#2479 AC-3)", (t) => {
+  const root = skillRoot(t, ["zz-design-2479", "zz-doc-2479"]);
+  const cfg = { ...config, root, designSkills: { primary: "zz-design-2479", secondary: [] }, docSkills: { en: "zz-doc-2479" } };
+  const design = /Load each skill by name\. Load before the first edit: for design work, the `zz-design-2479` skill; for a repository document .* in en, the `zz-doc-2479` skill/;
+  assert.match(implPrompt(t, cfg, "claude", { plan: { ...PLAN, browser: true } }).prompt, design);
+  assert.match(implPrompt(t, cfg, "claude", { plan: { ...PLAN, paths: ["web/board.css"] } }).prompt, design, "a path of the frontend review domain");
+  assert.doesNotMatch(implPrompt(t, cfg, "claude", { plan: PLAN }).prompt, /design work,/, "a plan with no UI");
+});
+
+test("promptHashes stay the same with the kit lines in the build (#2479 AC-4)", () => {
+  const base = promptHashes(config);
+  assert.deepEqual(promptHashes({ ...config, verification: [{ name: "ui", paths: ["web/**"], command: "x", artifact: "x", browser: true }] }), base);
+  assert.equal(rolePrompt({ role: "implementer", issue: 1, phase: "implement", provider: "claude" }, "run", config).includes("kit version"), false);
 });
 
 test("the pre-check (skillsReport) reports what the verifier prompt carries for the same files, labels and runs", (t) => {
