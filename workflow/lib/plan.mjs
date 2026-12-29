@@ -10,7 +10,7 @@
 // Before an implementer starts, a maintainer comment or body edit newer than the plan makes it stale (the engine plans
 // again); once an implementer is bound to the issue the plan is frozen (later comments go to the implementer as turns).
 import path from "node:path";
-import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
+import { DEFAULT_CRITICAL_PATHS, DEFAULT_DOMAINS } from "../../shared/config-schema.mjs";
 import { hasMarker } from "../../shared/markers.mjs";
 import { isMaintainer, isSignalItem, isTrustedActor, marker } from "./protocol.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
@@ -74,6 +74,20 @@ export function issueNeedsBrowser(issue, config) {
   const item = latestPlanItem(issue?.items || [], config);
   const { plan } = item ? extractPlan(item.body, planOptions(config)) : {};
   return plan ? needsBrowser(plan, config) : null;
+}
+
+// Whether the plan's work touches UI: it needs a browser, or a planned path overlaps the globs of the `frontend` review domain.
+function touchesUi(plan, config) {
+  if (needsBrowser(plan, config)) return true;
+  const globs = (config?.review?.domains ?? DEFAULT_DOMAINS).filter((d) => d?.name === "frontend").flatMap((d) => d.paths ?? []);
+  return (plan?.paths || []).filter((p) => typeof p === "string").some((p) => globs.some((g) => pathsOverlap(p, g)));
+}
+
+// Whether the issue's newest plan touches UI: true or false, or null when the issue has no valid plan to read.
+export function issueTouchesUi(issue, config) {
+  const item = latestPlanItem(issue?.items || [], config);
+  const { plan } = item ? extractPlan(item.body, planOptions(config)) : {};
+  return plan ? touchesUi(plan, config) : null;
 }
 
 // The problems of a plan block (empty when it is valid). opts: { sizes, maxReviewers, criticalPaths }.
