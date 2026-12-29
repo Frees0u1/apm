@@ -120,7 +120,7 @@ APM applies these profiles to engine-started runs, or when you launch a provider
 
 ### Browser work and Codex
 
-On macOS, Chrome cannot start inside the Codex sandbox. Chrome registers a Mach service when its browser process starts (`bootstrap_check_in org.chromium.Chromium.MachPortRendezvousServer.<pid>`). The Codex Seatbelt policy refuses this with `Permission denied (1100)`, and Chrome stops with `SIGABRT`. Playwright then fails with `browserType.launch: Target page, context or browser has been closed`. The failure is in the browser process, so `--no-sandbox` and `chromiumSandbox: false` do not help. No Codex setting allows the Mach service and keeps the sandbox. APM does not open the sandbox (`danger-full-access`).
+On macOS, Chrome cannot start inside the Codex sandbox. Chrome registers a Mach service when its browser process starts (`bootstrap_check_in org.chromium.Chromium.MachPortRendezvousServer.<pid>`). The Codex Seatbelt policy refuses this with `Permission denied (1100)`, and Chrome stops with `SIGABRT`. Playwright then fails with `browserType.launch: Target page, context or browser has been closed`. The failure is in the browser process, so `--no-sandbox` and `chromiumSandbox: false` do not help. APM found no Codex setting that allows the Mach service and keeps the sandbox (it checked the permission profile keys of Codex 0.179.0). APM does not open the sandbox (`danger-full-access`).
 
 A Codex run takes screenshots the same way as the other providers: it runs the browser command outside its sandbox, and the broker decides the request.
 
