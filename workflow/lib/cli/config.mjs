@@ -84,7 +84,7 @@ async function permissionsReplay(cli, { config: repoConfig, store, dir, permExpl
   }
   const r = permExplain.replay({ config: repoConfig, grants: store.localPermissions(), dir, since: from });
   if (cli.flag("--json")) return cli.print(JSON.stringify({ ...r, allowed: [...r.allowed], denied: [...r.denied], granted: [...r.granted], entries: [...r.entries], unjudged: [...r.unjudged] }, null, 2));
-  return cli.print(permExplain.formatReplay(r, { profile: store.active() ?? "default", since }));
+  return cli.print(permExplain.formatReplay(r, { profile: store.selection().name ?? "default", since }));
 }
 
 // What the broker does with a request (design 7.5).

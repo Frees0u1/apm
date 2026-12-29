@@ -48,6 +48,22 @@ function setup(t) {
   return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
 }
 
+test("panel and live status show the profile selected for this repository (#2474)", (t) => {
+  const { dir, store, config } = setup(t);
+  const input = { dir, store, config, now: T0 };
+  const settings = path.join(store.env.APM_CONFIG_HOME, "settings.yml");
+  for (const [yaml, name] of [
+    ["profiles: { default: fast }", "fast"],
+    ["profiles: { default: fast, repos: { acme/widgets: slow } }", "slow"],
+    ["profiles: {}", null],
+    ["profiles: [", null],
+  ]) {
+    fs.writeFileSync(settings, yaml);
+    assert.equal(panelState(input).profile.name, name);
+    assert.equal(liveStatusPart(input).profile.name, name);
+  }
+});
+
 test("panel: supervisorDeadLetters counts the dead, unacked ledger entries of the log; retired or acked records stay history (#1155, #1294)", (t) => {
   const { dir, store, config, engine } = setup(t);
   assert.equal(panelState({ config, dir, store, now: T0 }).supervisorDeadLetters, 0);
