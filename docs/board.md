@@ -53,6 +53,8 @@ To add a feature:
 
 ## Using the board
 
+In **Settings › Permissions**, select a machine profile rule to see its source and file. The board hides **Edit** and **Remove** for these rules. Use `apm-flow profile edit` to change them.
+
 ### Content width
 
 The board uses two content widths. Each width has one left edge rule. The values are `contentWidth` in `client/tokens.ts`.

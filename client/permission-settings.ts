@@ -43,9 +43,10 @@ function entryOf(row: RuleRow, role: string, entries: PermissionEntry[], profile
 }
 
 // The three lists of one role, each in broker order (the order of the list).
-export function groupRules(list: RuleList, entries: PermissionEntry[], profile?: string | null): RoleLists {
+export function groupRules(list: RuleList, entries: PermissionEntry[], profile?: string | null, layout?: "machine" | "legacy"): RoleLists {
+  const editableProfile = layout === "machine" ? null : profile;
   const out: RoleLists = { allow: [], ask: [], deny: [] };
-  for (const row of [...list.entries].sort((a, b) => a.order - b.order)) out[row.decision].push({ row, entry: entryOf(row, list.role, entries, profile) });
+  for (const row of [...list.entries].sort((a, b) => a.order - b.order)) out[row.decision].push({ row, entry: entryOf(row, list.role, entries, editableProfile) });
   return out;
 }
 

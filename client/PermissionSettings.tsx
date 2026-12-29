@@ -39,7 +39,8 @@ export function PermissionSettings({ repo, view, perm, toast, onChanged }: { rep
   const [busy, setBusy] = useState<string | null>(null);
   const confirm = useConfirm(REVOKE_CONFIRM_MS);
   const current = lists.find((l) => l.role === role) ?? lists[0];
-  const grouped = useMemo(() => (current ? groupRules(current, entries, view.profile) : null), [current, entries, view.profile]);
+  const layout = view.selection?.layout;
+  const grouped = useMemo(() => (current ? groupRules(current, entries, view.profile, layout) : null), [current, entries, view.profile, layout]);
   if (!current || !grouped) return null;
   const roleText = (r: string) => (r === "*" ? t("settings.perm.allRoles") : r);
   const drop = (e: PermissionEntry) => {
