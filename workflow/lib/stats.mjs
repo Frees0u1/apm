@@ -11,6 +11,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { readEvents } from "./engine/store.mjs";
 import { askStats, durationMs } from "./engine/asktimeout.mjs";
 import { deliverySource } from "./engine/state/files.mjs";
+import { openStatsCache } from "./stats-cache.mjs";
 import os from "node:os";
 import path from "node:path";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
@@ -84,7 +85,9 @@ export function classify(text) {
 function promptText(e) {
   if (e.type !== "user") return "";
   const c = e.message?.content;
-  const text = typeof c === "string" ? c : Array.isArray(c) && !c.some((b) => b?.type === "tool_result") ? c.filter((b) => b?.type === "text").map((b) => b.text).join("\n") : "";
+  let text = "";
+  if (typeof c === "string") text = c;
+  else if (Array.isArray(c) && !c.some((b) => b?.type === "tool_result")) text = c.filter((b) => b?.type === "text").map((b) => b.text).join("\n");
   if (e.isMeta) return /^The coordinator sent a message\b/.test(text) ? text : "";
   return /^\s*<(task-notification|system-reminder|local-command)|^This session is being continued\b/.test(text) ? "" : text;
 }
@@ -126,40 +129,78 @@ function finishRun(run, prices) {
   };
 }
 
-// One Claude Code transcript (a session or a subagent) as runs. A prompt that names another role or issue starts a new
-// run, so an implementer called back to land counts its landing as a lander run. base: { id, role, issue, pr, label }
-// to use until a prompt says otherwise. Only entries at or after `since` count; earlier prompts still classify.
-export function claudeRuns(entries, base, prices = {}, since = 0) {
+function claudeUsageTuple(e) {
+  const m = e.message;
+  if (e.type !== "assistant" || !m?.usage || !m.model || m.model === "<synthetic>") return null;
+  const raw = m.usage;
+  const w1h = raw.cache_creation?.ephemeral_1h_input_tokens || 0;
+  const w5m = raw.cache_creation?.ephemeral_5m_input_tokens ?? Math.max(0, (raw.cache_creation_input_tokens || 0) - w1h);
+  return [m.id || e.uuid || null, m.model, raw.input_tokens || 0, raw.output_tokens || 0, raw.cache_read_input_tokens || 0, w5m, w1h];
+}
+
+// Since-independent digest of one Claude Code transcript: whether it ran the supervisor, plus compact rows
+// [timestampMs | null, classification?, [msgId, model, input, output, cacheRead, cacheWrite, cacheWrite1h]?].
+function claudeDigest(entries) {
+  let isSupervisor = false;
+  const out = [];
+  for (const e of entries) {
+    if (!isSupervisor && ranSupervisor(e)) isSupervisor = true;
+    const text = promptText(e);
+    const c = text ? classify(text) : null;
+    const tRaw = Date.parse(e.timestamp);
+    const t = Number.isFinite(tRaw) ? tRaw : null;
+    const u = claudeUsageTuple(e);
+    if (out.length === 0 || c !== null || t !== null) {
+      if (u) out.push([t, c, u]);
+      else if (c) out.push([t, c]);
+      else out.push([t]);
+    }
+  }
+  return { isSupervisor, entries: out };
+}
+
+function startsNewClaudeRun(cur, c) {
+  if (!c) return false;
+  if (c.role !== cur.role) return true;
+  if (!c.phase) return false;
+  return c.phase !== cur.phase || Boolean(c.issue && c.issue !== cur.issue);
+}
+
+function claudeRunsFromDigest(digest, base, prices = {}, since = 0) {
   const runs = [];
   let cur = null;
   const open = (c) => {
     cur = { provider: "claude", id: base.id, role: c.role, phase: c.phase || null, issue: c.issue ?? null, pr: c.pr ?? null, label: base.label || "", times: [], byModel: {}, messages: 0 };
     runs.push(cur);
   };
-  const seen = new Map(); // message id -> [run, usage]: one message spans several entries with the same usage
+  const seen = new Map(); // message id -> [run, model, usageTuple]: one message spans several entries with the same usage
   const supervisor = base.role === "supervisor" || base.role === "overseer";
-  for (const e of entries) {
-    const text = supervisor ? "" : promptText(e);
-    const c = text ? classify(text) : null;
+  for (const row of digest.entries) {
+    const t = row[0];
+    const c = supervisor ? null : (row[1] ?? null);
+    const u = row[2] ?? null;
     // base.fixed: the run registry named this session's role, so its first prompt does not override it.
     if (!cur) open(c && !base.fixed ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
     // A new role or phase starts a new run; a passing mention of another issue does not.
-    else if (c && (c.role !== cur.role || (c.phase && (c.phase !== cur.phase || (c.issue && c.issue !== cur.issue))))) open({ ...c, issue: c.issue ?? cur.issue, pr: c.pr ?? cur.pr });
-    const t = Date.parse(e.timestamp);
-    if (!Number.isFinite(t) || t < since) continue;
+    else if (startsNewClaudeRun(cur, c)) open({ ...c, issue: c.issue ?? cur.issue, pr: c.pr ?? cur.pr });
+    if (t === null || t < since) continue;
     cur.times.push(t);
-    const m = e.message;
-    if (e.type === "assistant" && m?.usage && m.model && m.model !== "<synthetic>") seen.set(m.id || e.uuid, [seen.get(m.id || e.uuid)?.[0] || cur, m.model, m.usage]);
+    if (u) seen.set(u[0], [seen.get(u[0])?.[0] || cur, u[1], u]);
   }
   for (const [run, model, u] of seen.values()) {
-    const w1h = u.cache_creation?.ephemeral_1h_input_tokens || 0;
-    const w5m = u.cache_creation?.ephemeral_5m_input_tokens ?? Math.max(0, (u.cache_creation_input_tokens || 0) - w1h);
-    const t = { input: u.input_tokens || 0, output: u.output_tokens || 0, cacheRead: u.cache_read_input_tokens || 0, cacheWrite: w5m, cacheWrite1h: w1h };
+    const t = { input: u[2], output: u[3], cacheRead: u[4], cacheWrite: u[5], cacheWrite1h: u[6] };
     addTokens((run.byModel[model] ||= zero()), t);
     run.messages++;
   }
   // A run without a model call (a harness entry before the first prompt, or only entries before `since`) is dropped.
   return runs.filter((r) => r.times.length && r.messages).map((r) => finishRun(r, prices));
+}
+
+// One Claude Code transcript (a session or a subagent) as runs. A prompt that names another role or issue starts a new
+// run, so an implementer called back to land counts its landing as a lander run. base: { id, role, issue, pr, label }
+// to use until a prompt says otherwise. Only entries at or after `since` count; earlier prompts still classify.
+export function claudeRuns(entries, base, prices = {}, since = 0) {
+  return claudeRunsFromDigest(claudeDigest(entries), base, prices, since);
 }
 
 const parse = (line) => {
@@ -172,12 +213,15 @@ const parse = (line) => {
 // A JSONL file's lines; entries() parses them one at a time, so a long transcript is never held parsed in memory.
 const jsonl = (file) => {
   let lines = [];
+  let ok = true;
   try {
     lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch (e) {
+    ok = false;
     ignore("a missing or unreadable log counts as no lines", e);
   }
   return {
+    ok,
     lines,
     *entries() {
       for (const l of lines) {
@@ -187,7 +231,6 @@ const jsonl = (file) => {
     },
   };
 };
-const readLines = (file) => [...jsonl(file).entries()];
 
 // The first line of a file, read in chunks, or "" (a Codex session starts with its session_meta).
 export function firstLine(file) {
@@ -272,41 +315,69 @@ export const ranSupervisor = (e) =>
 // The issue of a worktree: a Claude project directory (…-issue-12) or a Codex cwd (…/issue-12).
 export const issueFromDir = (dir) => Number(/[-/\\]issue-(\d+)$/.exec(dir)?.[1]) || null;
 // A file last written before `since` has nothing in the window. One that vanished mid-scan is skipped.
-const recent = (file, since) => {
+const statRecent = (file, since) => {
   try {
-    return !since || fs.statSync(file).mtimeMs >= since;
+    const st = fs.statSync(file);
+    return !since || st.mtimeMs >= since ? st : null;
   } catch {
-    return false;
+    return null;
   }
 };
 
-export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects, runRecords = [] } = {}) {
+function resolveCache(cache) {
+  if (cache === false || cache === null) return { store: null, own: false };
+  if (cache) return { store: cache, own: false };
+  return { store: openStatsCache(), own: true };
+}
+
+const isTimeOrNull = (v) => v === null || (typeof v === "number" && Number.isFinite(v));
+const isPromptClass = (v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && typeof v.role === "string");
+const isClaudeUsage = (u) => Array.isArray(u) && u.length === 7 && typeof u[1] === "string" && u.slice(2).every((n) => typeof n === "number");
+const isClaudeRow = (row) => Array.isArray(row) && row.length >= 1 && isTimeOrNull(row[0]) && (row[1] == null || isPromptClass(row[1])) && (row[2] == null || isClaudeUsage(row[2]));
+const isValidClaudeDigest = (d) => Boolean(d && typeof d === "object" && typeof d.isSupervisor === "boolean" && Array.isArray(d.entries) && d.entries.every(isClaudeRow));
+
+function readClaudeDigest(file, stat, cache, onParse) {
+  const hit = cache?.get(file, stat) ?? null;
+  if (isValidClaudeDigest(hit)) return hit;
+  onParse?.(file);
+  const log = jsonl(file);
+  const digest = claudeDigest(log.entries());
+  if (log.ok) cache?.set(file, stat, digest);
+  return digest;
+}
+
+export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects, runRecords = [], cache, onParse } = {}) {
   const runs = [];
   const registry = registryOf(runRecords);
   const folderOf = new Map(registry.cwds.map((c) => [claudeSlug(c), c]));
-  for (const dir of claudeDirs(root, worktreeDir, projects, registry.cwds)) {
-    const dirIssue = issueFromDir(dir);
-    // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
-    const dirRecord = path.basename(dir) === claudeSlug(root) ? null : registry.cwd(folderOf.get(path.basename(dir)));
-    for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
-      const file = path.join(dir, f);
-      const session = f.replace(/\.jsonl$/, "");
-      // The record of the session, else the only record of its folder: the engine's own word on role, issue and PR.
-      const record = registry.session(session) ?? dirRecord;
-      if (recent(file, since)) {
-        const t = jsonl(file);
-        // The supervisor is a long session in the primary checkout: one run for all of it, whatever it was asked.
-        const isSupervisor = t.lines.some((l) => /apm-flow (?:supervisor|overseer) claim|apm-(?:supervisor|overseer)/.test(l) && ranSupervisor(parse(l) || {}));
-        runs.push(...claudeRuns(t.entries(), sessionBase(session, { isSupervisor, record, dirIssue }), prices, since));
+  const { store, own } = resolveCache(cache);
+  try {
+    for (const dir of claudeDirs(root, worktreeDir, projects, registry.cwds)) {
+      const dirIssue = issueFromDir(dir);
+      // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
+      const dirRecord = path.basename(dir) === claudeSlug(root) ? null : registry.cwd(folderOf.get(path.basename(dir)));
+      for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"))) {
+        const file = path.join(dir, f);
+        const session = f.replace(/\.jsonl$/, "");
+        // The record of the session, else the only record of its folder: the engine's own word on role, issue and PR.
+        const record = registry.session(session) ?? dirRecord;
+        const st = statRecent(file, since);
+        if (st) {
+          const digest = readClaudeDigest(file, st, store, onParse);
+          // The supervisor is a long session in the primary checkout: one run for all of it, whatever it was asked.
+          runs.push(...claudeRunsFromDigest(digest, sessionBase(session, { isSupervisor: digest.isSupervisor, record, dirIssue }), prices, since));
+        }
+        runs.push(...subagentRuns(path.join(dir, session, "subagents"), { fallbackIssue: record?.issue ?? dirIssue, prices, since, cache: store, onParse }));
       }
-      runs.push(...subagentRuns(path.join(dir, session, "subagents"), record?.issue ?? dirIssue, prices, since));
     }
+  } finally {
+    if (own) store.save();
   }
   return runs;
 }
 
 // The runs of one session's subagents. fallbackIssue: the session's issue, for a subagent that names none.
-function subagentRuns(subDir, fallbackIssue, prices, since) {
+function subagentRuns(subDir, { fallbackIssue, prices, since, cache, onParse }) {
   if (!fs.existsSync(subDir)) return [];
   const runs = [];
   const subs = fs
@@ -327,11 +398,13 @@ function subagentRuns(subDir, fallbackIssue, prices, since) {
   // The issue a subagent worked on: its own description, else its parent's (a reviewer an implementer started).
   const issueOf = (x, depth = 0) => x.fromMeta?.issue ?? (depth < 5 && byId.get(x.meta.parentAgentId) ? issueOf(byId.get(x.meta.parentAgentId), depth + 1) : null);
   for (const x of subs) {
-    if (!recent(x.file, since)) continue;
+    const st = statRecent(x.file, since);
+    if (!st) continue;
     // A subagent of a subagent is a reviewer, or a helper of one (code-review fans out).
     const role = x.fromMeta?.role || ((x.meta.spawnDepth || 1) >= 2 ? "reviewer" : "other");
     const base = { id: x.id, role, issue: issueOf(x) ?? fallbackIssue, pr: x.fromMeta?.pr ?? null, label: x.meta.description || "" };
-    runs.push(...claudeRuns(jsonl(x.file).entries(), base, prices, since));
+    const digest = readClaudeDigest(x.file, st, cache, onParse);
+    runs.push(...claudeRunsFromDigest(digest, base, prices, since));
   }
   return runs;
 }
@@ -343,42 +416,86 @@ function sessionBase(session, { isSupervisor, record, dirIssue }) {
   return { id: session, role: "other", issue: dirIssue, pr: null, label: "" };
 }
 
-// The role of a Codex session from its first prompt that names one, else "other".
-function codexPromptClass(entries) {
-  const texts = entries
-    .filter((e) => e.type === "response_item" && e.payload?.role === "user")
-    .flatMap((e) => (e.payload.content || []).filter((b) => b.type === "input_text").map((b) => b.text))
-    .filter((t) => !/^\s*<|^# AGENTS\.md instructions\b/.test(t)); // environment context and the repository's AGENTS.md
-  return texts.map(classify).find(Boolean) || { role: "other", phase: null, issue: null, pr: null };
+function codexUserClass(e) {
+  if (e.type !== "response_item" || e.payload?.role !== "user") return null;
+  for (const b of e.payload.content || []) {
+    if (b?.type !== "input_text") continue;
+    if (/^\s*<|^# AGENTS\.md instructions\b/.test(b.text)) continue; // environment context and the repository's AGENTS.md
+    const c = classify(b.text);
+    if (c) return c;
+  }
+  return null;
+}
+
+function codexTokenTuple(e, t) {
+  const u = e.payload?.type === "token_count" ? e.payload.info?.total_token_usage : null;
+  if (!u) return null;
+  return [t, (u.input_tokens || 0) - (u.cached_input_tokens || 0), u.output_tokens || 0, u.cached_input_tokens || 0, u.cache_write_input_tokens || 0];
+}
+
+// Since-independent digest of one Codex session transcript: session_meta cwd/id, prompt classification, last turn
+// model, cumulative token_count rows [timestampMs | null, input, output, cacheRead, cacheWrite], and entry timestamps.
+function codexDigest(entries) {
+  let cwd = null;
+  let id = null;
+  let hasMeta = false;
+  let promptClass = null;
+  let lastTurnModel = null;
+  const counts = [];
+  const times = [];
+  for (const e of entries) {
+    if (!hasMeta && e.type === "session_meta") {
+      hasMeta = true;
+      cwd = e.payload?.cwd ?? null;
+      id = e.payload?.id || e.payload?.session_id || null;
+    }
+    if (!promptClass) promptClass = codexUserClass(e);
+    if (e.type === "turn_context") lastTurnModel = e.payload?.model || null;
+    const tRaw = Date.parse(e.timestamp);
+    const t = Number.isFinite(tRaw) ? tRaw : null;
+    if (t !== null) times.push(t);
+    const row = codexTokenTuple(e, t);
+    if (row) counts.push(row);
+  }
+  return {
+    cwd,
+    id,
+    promptClass: promptClass || { role: "other", phase: null, issue: null, pr: null },
+    model: lastTurnModel || "codex",
+    counts,
+    times,
+  };
+}
+
+function codexRunFromDigest(digest, root, prices = {}, since = 0, registry = registryOf()) {
+  if (!digest?.cwd || !inRepo(digest.cwd, [root, ...registry.cwds])) return null;
+  // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
+  const record = registry.session(digest.id) ?? (digest.cwd === root ? null : registry.cwd(digest.cwd));
+  const c = record || digest.promptClass;
+  const totals = (row) => (row ? { input: row[1], output: row[2], cacheRead: row[3], cacheWrite: row[4], cacheWrite1h: 0 } : zero());
+  let beforeRow = null;
+  let messages = 0;
+  for (const row of digest.counts) {
+    if (row[0] !== null && row[0] < since) beforeRow = row;
+    if (row[0] !== null && row[0] >= since) messages++;
+  }
+  const before = totals(beforeRow);
+  const t = totals(digest.counts.at(-1));
+  TOKEN_KEYS.forEach((k) => (t[k] = Math.max(0, t[k] - before[k])));
+  const times = digest.times.filter((x) => x >= since);
+  if (!times.length) return null;
+  const run = { provider: "codex", id: digest.id ?? undefined, ...c, issue: c.issue ?? issueFromDir(digest.cwd), label: "", times, byModel: { [digest.model]: t }, messages };
+  return finishRun(run, prices);
 }
 
 // One Codex session as a run, or null when it ran elsewhere or not since `since`. Token counts are cumulative: the
 // run's tokens are the last total less the last total before `since`.
 export function codexRun(entries, root, prices = {}, since = 0, registry = registryOf()) {
-  const meta = entries.find((e) => e.type === "session_meta")?.payload;
-  if (!meta?.cwd || !inRepo(meta.cwd, [root, ...registry.cwds])) return null;
-  // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
-  const record = registry.session(meta.id || meta.session_id) ?? (meta.cwd === root ? null : registry.cwd(meta.cwd));
-  const c = record || codexPromptClass(entries);
-  const counts = entries.filter((e) => e.payload?.type === "token_count" && e.payload.info?.total_token_usage);
-  const totals = (u) => (u ? { input: (u.input_tokens || 0) - (u.cached_input_tokens || 0), output: u.output_tokens || 0, cacheRead: u.cached_input_tokens || 0, cacheWrite: u.cache_write_input_tokens || 0, cacheWrite1h: 0 } : zero());
-  const before = totals(counts.filter((e) => Date.parse(e.timestamp) < since).at(-1)?.payload.info.total_token_usage);
-  const t = totals(counts.at(-1)?.payload.info.total_token_usage);
-  TOKEN_KEYS.forEach((k) => (t[k] = Math.max(0, t[k] - before[k])));
-  const model = entries.filter((e) => e.type === "turn_context").at(-1)?.payload?.model || "codex";
-  const times = entries.map((e) => Date.parse(e.timestamp)).filter((x) => Number.isFinite(x) && x >= since);
-  if (!times.length) return null;
-  const run = { provider: "codex", id: meta.id || meta.session_id, ...c, issue: c.issue ?? issueFromDir(meta.cwd), label: "", times, byModel: { [model]: t }, messages: counts.filter((e) => Date.parse(e.timestamp) >= since).length };
-  return finishRun(run, prices);
+  return codexRunFromDigest(codexDigest(entries), root, prices, since, registry);
 }
 
-// `sessions` holds YYYY/MM/DD/*.jsonl. Codex moves a finished session to `archived_sessions` (by default next to
-// `sessions`), which keeps its files in the top folder. A session in both folders counts once.
-export function readCodex(root, { since = 0, prices = {}, sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions"), archived = path.join(path.dirname(sessions), "archived_sessions"), runRecords = [] } = {}) {
-  const runs = new Map();
+function walkJsonlFiles(dirs) {
   const files = [];
-  const registry = registryOf(runRecords);
-  const roots = [root, ...registry.cwds];
   const walk = (dir, depth) => {
     let names = [];
     try {
@@ -392,16 +509,61 @@ export function readCodex(root, { since = 0, prices = {}, sessions = path.join(p
       else if (depth < 3) walk(p, depth + 1);
     }
   };
+  for (const dir of dirs) walk(dir, 0);
+  return files;
+}
+
+const isCodexCount = (row) => Array.isArray(row) && row.length === 5 && isTimeOrNull(row[0]) && row.slice(1).every((n) => typeof n === "number");
+const isValidCodexDigest = (d) =>
+  Boolean(
+    d &&
+      typeof d === "object" &&
+      (d.cwd === null || typeof d.cwd === "string") &&
+      (d.id === null || typeof d.id === "string") &&
+      isPromptClass(d.promptClass) &&
+      typeof d.model === "string" &&
+      Array.isArray(d.counts) &&
+      Array.isArray(d.times) &&
+      d.counts.every(isCodexCount) &&
+      d.times.every((t) => typeof t === "number" && Number.isFinite(t)),
+  );
+
+function readCodexDigest(file, stat, roots, store, onParse) {
+  const hit = store?.get(file, stat) ?? null;
+  if (isValidCodexDigest(hit)) {
+    return inRepo(hit.cwd, roots) ? hit : null;
+  }
+  if (!codexInRepo(file, roots)) return null;
+  onParse?.(file);
+  const log = jsonl(file);
+  const digest = codexDigest(log.entries());
+  if (log.ok) store?.set(file, stat, digest);
+  return digest;
+}
+
+// `sessions` holds YYYY/MM/DD/*.jsonl. Codex moves a finished session to `archived_sessions` (by default next to
+// `sessions`), which keeps its files in the top folder. A session in both folders counts once.
+export function readCodex(root, { since = 0, prices = {}, sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions"), archived = path.join(path.dirname(sessions), "archived_sessions"), runRecords = [], cache, onParse } = {}) {
+  const runs = new Map();
+  const registry = registryOf(runRecords);
+  const roots = [root, ...registry.cwds];
   // Every day directory: a session started long ago may still be written to. Files are then picked by mtime.
-  walk(sessions, 0);
-  walk(archived, 0);
-  for (const f of files) {
-    if (!recent(f, since) || !codexInRepo(f, roots)) continue;
-    const run = codexRun(readLines(f), root, prices, since, registry);
-    if (!run) continue;
-    // An archived copy of a session still in `sessions` is the same session: keep the one with more messages.
-    const key = run.id || f;
-    if (!runs.has(key) || run.messages > runs.get(key).messages) runs.set(key, run);
+  const files = walkJsonlFiles([sessions, archived]);
+  const { store, own } = resolveCache(cache);
+  try {
+    for (const f of files) {
+      const st = statRecent(f, since);
+      if (!st) continue;
+      const digest = readCodexDigest(f, st, roots, store, onParse);
+      if (!digest) continue;
+      const run = codexRunFromDigest(digest, root, prices, since, registry);
+      if (!run) continue;
+      // An archived copy of a session still in `sessions` is the same session: keep the one with more messages.
+      const key = run.id || f;
+      if (!runs.has(key) || run.messages > runs.get(key).messages) runs.set(key, run);
+    }
+  } finally {
+    if (own) store.save();
   }
   return [...runs.values()];
 }
@@ -419,10 +581,18 @@ export function parseSince(value, now = Date.now()) {
 // root: the primary checkout. Run from a linked worktree, config.root is that worktree, whose transcripts are a subset.
 // Each run counts only its activity at or after `since`.
 // runRecords: the engine's run records, which name the Paseo worktrees and sessions of this repository's runs.
-export function collect(config, { root = config.root, since = 0, projects, sessions, archived, runRecords = [] } = {}) {
+export function collect(config, { root = config.root, since = 0, projects, sessions, archived, runRecords = [], cache, onParse } = {}) {
   const prices = config.stats?.prices || {};
-  const runs = [...readClaude(root, config.worktreeDir, { since, prices, projects, runRecords }), ...readCodex(root, { since, prices, sessions, archived, runRecords })];
-  return runs.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  const { store, own } = resolveCache(cache);
+  try {
+    const runs = [
+      ...readClaude(root, config.worktreeDir, { since, prices, projects, runRecords, cache: store ?? false, onParse }),
+      ...readCodex(root, { since, prices, sessions, archived, runRecords, cache: store ?? false, onParse }),
+    ];
+    return runs.sort((a, b) => String(a.start).localeCompare(String(b.start)));
+  } finally {
+    if (own) store.save();
+  }
 }
 
 export function format(rows, by, { runs = [], since = 0 } = {}) {
@@ -483,6 +653,65 @@ export function permissionFlow(reqs, allows) {
   return f;
 }
 
+function recordPermissionEvent(reqs, e, key) {
+  const r = reqs.get(key);
+  if (r) {
+    if (e.rule === "unattended-allow") r.unattended = true;
+    // A re-decision settles what the first event left open; a later pending one settles nothing.
+    if (e.again && !r.settled) {
+      if (e.rule === "unattended-allow") r.settled = { kind: "unattended", at: at(e) };
+      else if (e.decision === "approve" || e.decision === "deny") r.settled = { kind: "later", decision: e.decision, at: at(e) };
+    }
+    return;
+  }
+  if (e.again) return;
+  const nr = { owner: e.run ?? `supervisor:${e.agentId ?? ""}`, day: String(e.at).slice(0, 10), role: e.role ?? "other", first: e.decision, unattended: e.rule === "unattended-allow", subject: e.subject ?? "", run: e.run ?? null, request: e.request ?? null, start: at(e), settled: null };
+  if (nr.unattended) nr.settled = { kind: "unattended", at: at(e) };
+  reqs.set(key, nr);
+}
+
+function settlementOf(e) {
+  if (e.kind === "permission.resolved") return { kind: "closed", at: at(e) };
+  if (String(e.resolution ?? "").startsWith("supervisor:")) return { kind: "autopilot", at: at(e) };
+  return { kind: "answer", to: ANSWERS[e.answer] ?? "answered", at: at(e) };
+}
+
+function applySettlements(reqs, all, settling) {
+  const byId = new Map();
+  for (const r of all) if (r.request != null) byId.set(r.request, [...(byId.get(r.request) || []), r]);
+  for (const e of settling) {
+    // Only a resolution in Paseo (or one that names none) is "closed in Paseo"; an archived or vanished session, or a run
+    // that covered it, ended the request without anyone answering, so it stays open or ended.
+    if (e.request == null || (e.kind === "permission.resolved" && e.resolution != null && e.resolution !== "paseo")) continue;
+    const only = byId.get(e.request)?.length === 1 ? byId.get(e.request)[0] : null;
+    const r = (e.run != null && reqs.get(`${e.run}\u0000${e.request}`)) || only;
+    if (!r || (r.settled && r.settled.at <= at(e)) || at(e) < r.start) continue;
+    // An answer from the Autopilot supervisor (resolution `supervisor:once|deny`) is autopilot, not the maintainer's.
+    r.settled = settlementOf(e);
+  }
+}
+
+function outcomeOf(r) {
+  if (r.unattended) return "unattended";
+  if (r.first === "approve") return "rule";
+  if (r.first === "deny") return "denied";
+  return "pending";
+}
+
+function summarizePermissions(items) {
+  const t = { requests: 0, rule: 0, denied: 0, pending: 0, unattended: 0 };
+  const runs = new Map();
+  for (const r of items) {
+    t.requests++;
+    const outcome = outcomeOf(r);
+    t[outcome]++;
+    runs.set(r.owner, runs.get(r.owner) || outcome === "pending" || outcome === "unattended");
+  }
+  const manual = t.pending + t.unattended;
+  const manualRuns = [...runs.values()].filter(Boolean).length;
+  return { ...t, manual, manualRate: rate(manual, t.requests), runs: runs.size, manualRuns, runRate: rate(manualRuns, runs.size) };
+}
+
 export function permissionStats(events, { top = 10 } = {}) {
   const reqs = new Map();
   const allows = [];
@@ -504,49 +733,13 @@ export function permissionStats(events, { top = 10 } = {}) {
     if (!from || String(e.at) < from) from = String(e.at);
     const owner = e.run ?? `supervisor:${e.agentId ?? ""}`;
     const key = e.request == null ? `#${n++}` : `${owner}\u0000${e.request}`;
-    const r = reqs.get(key);
-    if (r) {
-      if (e.rule === "unattended-allow") r.unattended = true;
-      // A re-decision settles what the first event left open; a later pending one settles nothing.
-      if (e.again && !r.settled) {
-        if (e.rule === "unattended-allow") r.settled = { kind: "unattended", at: at(e) };
-        else if (e.decision === "approve" || e.decision === "deny") r.settled = { kind: "later", decision: e.decision, at: at(e) };
-      }
-    } else if (!e.again) {
-      const nr = { owner, day: String(e.at).slice(0, 10), role: e.role ?? "other", first: e.decision, unattended: e.rule === "unattended-allow", subject: e.subject ?? "", run: e.run ?? null, request: e.request ?? null, start: at(e), settled: null };
-      if (nr.unattended) nr.settled = { kind: "unattended", at: at(e) };
-      reqs.set(key, nr);
-    }
+    recordPermissionEvent(reqs, e, key);
   }
   const all = [...reqs.values()];
   // Match each answer or resolution to its request, in time order; the first to settle one wins.
-  const byId = new Map();
-  for (const r of all) if (r.request != null) byId.set(r.request, [...(byId.get(r.request) || []), r]);
-  for (const e of settling) {
-    // Only a resolution in Paseo (or one that names none) is "closed in Paseo"; an archived or vanished session, or a run
-    // that covered it, ended the request without anyone answering, so it stays open or ended.
-    if (e.request == null || (e.kind === "permission.resolved" && e.resolution != null && e.resolution !== "paseo")) continue;
-    const only = byId.get(e.request)?.length === 1 ? byId.get(e.request)[0] : null;
-    const r = (e.run != null && reqs.get(`${e.run}\u0000${e.request}`)) || only;
-    if (!r || r.settled && r.settled.at <= at(e) || at(e) < r.start) continue;
-    // An answer from the Autopilot supervisor (resolution `supervisor:once|deny`) is autopilot, not the maintainer's.
-    r.settled = e.kind === "permission.resolved" ? { kind: "closed", at: at(e) } : String(e.resolution ?? "").startsWith("supervisor:") ? { kind: "autopilot", at: at(e) } : { kind: "answer", to: ANSWERS[e.answer] ?? "answered", at: at(e) };
-  }
+  applySettlements(reqs, all, settling);
   for (const r of all) r.escalated = r.unattended || (r.first !== "approve" && r.first !== "deny");
-  const sum = (items) => {
-    const t = { requests: 0, rule: 0, denied: 0, pending: 0, unattended: 0 };
-    const runs = new Map();
-    for (const r of items) {
-      t.requests++;
-      const outcome = r.unattended ? "unattended" : r.first === "approve" ? "rule" : r.first === "deny" ? "denied" : "pending";
-      t[outcome]++;
-      runs.set(r.owner, runs.get(r.owner) || outcome === "pending" || outcome === "unattended");
-    }
-    const manual = t.pending + t.unattended;
-    const manualRuns = [...runs.values()].filter(Boolean).length;
-    return { ...t, manual, manualRate: rate(manual, t.requests), runs: runs.size, manualRuns, runRate: rate(manualRuns, runs.size) };
-  };
-  const by = (field) => [...new Set(all.map((r) => r[field]))].sort().map((v) => ({ [field]: v, ...sum(all.filter((r) => r[field] === v)) }));
+  const by = (field) => [...new Set(all.map((r) => r[field]))].sort().map((v) => ({ [field]: v, ...summarizePermissions(all.filter((r) => r[field] === v)) }));
   const cmds = new Map();
   for (const r of all.filter((r) => r.unattended || r.first === "pending")) {
     const c = r.subject.split(/\s+/).filter(Boolean).slice(0, 2).join(" ") || "(none)";
@@ -555,7 +748,7 @@ export function permissionStats(events, { top = 10 } = {}) {
     cmds.set(c, x);
   }
   const topList = [...cmds.values()].sort((a, b) => b.count - a.count || a.command.localeCompare(b.command)).slice(0, top);
-  return { from, total: sum(all), flow: permissionFlow(all, allows), byDay: by("day"), byRole: by("role"), top: topList };
+  return { from, total: summarizePermissions(all), flow: permissionFlow(all, allows), byDay: by("day"), byRole: by("role"), top: topList };
 }
 
 // The permission events of the engine's state directory since `since` (epoch ms or null), as permissionStats. An answer
@@ -599,14 +792,34 @@ export function readSupervisorSummary(dir, sinceArg = "1d") {
   return supervisorDay(readEvents(dir, { since: since ? since - SUPERVISOR_LOOKBACK_MS : null }), { since });
 }
 
-export function readStatsState(dir, since) {
-  const source = deliverySource(dir);
+const STATS_EVENT_KINDS = new Set([...PERMISSION_KINDS, "supervisor.allow", "permission.timeout", "merged"]);
+
+function parseSinceMs(value) {
+  if (value == null) return null;
+  return typeof value === "string" ? Date.parse(value) : value;
+}
+
+export function readStatsState(dir, since, source = deliverySource(dir)) {
   const runRecords = source.runs();
+  const baseSince = parseSinceMs(since);
+  let read = source.events;
+  if (baseSince != null && Number.isFinite(baseSince)) {
+    const lowerBound = baseSince - MAX_ALLOW_MS;
+    const cached = source.events({ since: lowerBound, kinds: STATS_EVENT_KINDS });
+    read = ({ since: reqSince = null, kinds } = {}) => {
+      const reqFrom = parseSinceMs(reqSince);
+      if (Number.isNaN(reqFrom)) return [];
+      if (reqFrom == null || reqFrom < lowerBound || (kinds && [...kinds].some((k) => !STATS_EVENT_KINDS.has(k)))) {
+        return source.events({ since: reqSince, kinds });
+      }
+      return cached.filter((e) => (!kinds || kinds.has(e.kind)) && Date.parse(e.at) >= reqFrom);
+    };
+  }
   return {
     runRecords,
-    merged: source.merged,
-    permissions: readPermissionStats(dir, since, source.events),
-    asks: askStats(dir, { since, runRecords: () => runRecords, read: source.events }),
+    merged: (mSince) => read({ since: mSince, kinds: new Set(["merged"]) }),
+    permissions: readPermissionStats(dir, since, read),
+    asks: askStats(dir, { since, runRecords: () => runRecords, read }),
   };
 }
 

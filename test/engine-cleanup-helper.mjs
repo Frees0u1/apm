@@ -38,7 +38,7 @@ export function world(t, { gh = {}, store = null } = {}) {
       json: (...args) => {
         if (args[0] === "api") {
           const n = Number(args[1].split("/").at(-1));
-          return { number: n, state: closedIssues.has(n) ? "closed" : "open", labels: (gh.labels?.[n] ?? []).map((name) => ({ name })), repository_url: "https://api.github.com/repos/acme/widgets" };
+          return { number: n, state: closedIssues.has(n) ? "closed" : "open", state_reason: gh.reasons?.[n] ?? null, labels: (gh.labels?.[n] ?? []).map((name) => ({ name })), repository_url: "https://api.github.com/repos/acme/widgets" };
         }
         const branch = args[args.indexOf("--head") + 1];
         return (merged[branch] ?? []).map((headRefOid) => ({ headRefOid }));

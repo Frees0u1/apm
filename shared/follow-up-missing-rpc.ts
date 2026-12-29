@@ -1,6 +1,7 @@
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 import { followUpId } from "./follow-up-panel.ts";
+import { wireMessageSchema } from "./wire-message.ts";
 
 const key = z.string().min(1).refine((value) => value.trim() !== "" && !value.includes("\0"));
 const allowKey = key.refine((value) => !/^\s*-/.test(value));
@@ -11,6 +12,8 @@ const item = z.object({
   grantable: z.boolean(),
   count7d: z.number().int().nonnegative(),
   sandboxNote: z.string().min(1).optional(),
+  why: z.string().min(1).optional(),
+  whyMsg: wireMessageSchema.optional(),
   // Absent on an older engine and on a card that opened before the reason was kept.
   reason: z.string().nullable().optional(),
 }).refine((i) => i.grantable ? i.pattern === i.key : i.pattern === null && i.key === i.shape);

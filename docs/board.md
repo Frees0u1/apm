@@ -537,6 +537,8 @@ Each record holds only these fields. The server drops a record that fails one of
 
 To read the log, run `apm-flow stats --tabs [--since <d>] [--json]`. The default for `--since` is `14d`. The command reads the state directory only. It reads no GitHub data and writes nothing. It prints, for each tab, the number of opens, the p50 and p90 of the total time, the p50 and p90 of the server time, and the cold, warm, kept and live counts. The server time of an open is the largest known `serverMs` of its reads. An open with no known server time does not count for the server p50 and p90. A tab with no such open shows `unknown`. With no records, it prints one line that says so. The follow-up role can run the command with no permission ask, so a follow-up can compare the figures over days.
 
+To inspect slow RPCs on the Paseo daemon side next to `stats --tabs`, run `apm-flow stats --slow-rpc [--since <d>] [--method <prefix>] [--json]`. The default for `--since` is `7d`. The `apm-flow` process reads Paseo's daemon log and prints only the time, the method name and the duration in milliseconds for each `ws_slow_request` line, plus a count line. It prints no other log text and no file path. A follow-up run can run `stats --slow-rpc` with no permission ask and no access to `~/.paseo`.
+
 ### Kept data
 
 The board keeps the last good answer of some feeds and reads on the device. A tab can show this answer at once while the live answer is on its way. The store is `client/kept-data.ts`. The tabs use it for the reads in [Kept reads](#kept-reads). The five feeds use it too.
