@@ -11,9 +11,10 @@ import { ignore } from "../shared/ignore.mjs";
 import { isLoadFailure } from "./engine-host.ts";
 
 type PanelPartOp = "panel-status" | "panel-inbox" | "panel-runs" | "panel-runtime" | "panel-sidebar";
-export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "config-page" | "permission-view";
-export type RunsArgs = { all?: boolean; attention?: boolean; since?: string; before?: string; limit?: number };
-export type ReadArgs = RunsArgs | Record<string, never>;
+export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "config-page" | "permission-view" | "supervisor-summary";
+export type RunsArgs = { all?: boolean; attention?: boolean; recentDays?: boolean; since?: string; before?: string; limit?: number };
+type SupervisorSummaryArgs = { since?: string };
+export type ReadArgs = RunsArgs | SupervisorSummaryArgs | Record<string, never>;
 
 export const REQUEST_TIMEOUT_MS = 60_000;
 const STDERR_KEEP = 4096;
@@ -42,6 +43,10 @@ export function fallbackArgs(op: WorkerOp, args: ReadArgs = {}): string[] {
   if (op.startsWith("panel-")) return ["engine", "panel", "--live", "--part", op.slice("panel-".length), "--json"];
   if (op === "merge-queue") return ["engine", "merge-queue", "--json"];
   if (op === "config-view" || op === "config-page" || op === "permission-view") return ["config", "--view", "--json"];
+  if (op === "supervisor-summary") {
+    const a = args as SupervisorSummaryArgs;
+    return ["supervisor", "summary", "--json", ...(a.since !== undefined ? ["--since", a.since] : [])];
+  }
   const a = args as RunsArgs;
   return [
     "engine", "runs", "--rows", "--json",
@@ -227,6 +232,10 @@ export function createApmWorker(deps: ApmWorkerDeps) {
           // `config-view`, which also carries the lists (the schema drops them). Any other new op takes the one-shot CLI.
           const unknownOp = e instanceof WorkerReply && e.message === `unknown op ${op}`;
           if (unknownOp && op === "config-page") return read(checkout, "config-view", args);
+          if (op === "runs" && (args as RunsArgs).recentDays && e instanceof WorkerReply && e.message === "runs: unknown arg recentDays") {
+            const { recentDays: _dropped, ...compat } = args as RunsArgs;
+            return read(checkout, "runs", compat);
+          }
           if (unknownOp) {
             deps.log(`apm worker: ${(e as Error).message}; one-shot run`);
             break;

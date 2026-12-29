@@ -87,23 +87,6 @@ export async function openSession(t: Target): Promise<Session> {
   };
   const runCli = (checkout: string, args: string[]) => hostMod.runCli(checkout, args, { cli: t.cli, log: () => {} }) as Promise<{ stdout: string }>;
 
-  // index.server.ts `createStats`: titles and closing issues are not asked (the Stats view asks for no issue rows).
-  const stats = need<(deps: unknown) => Obj>(statsMod, "createStats", "server/stats.ts")({
-    settings: config.readSettings,
-    remoteOf,
-    primaryOf: statsMod.primaryOf,
-    registry: () => need<() => unknown>(statsMod, "readRepoRegistry", "server/stats.ts")(),
-    run: (cwd: string, window: string) => need<(cwd: string, window: string, cli: string) => unknown>(statsMod, "runBundled", "server/stats.ts")(cwd, window, t.cli),
-    supervisor: (cwd: string, sinceIso: string) => need<(cwd: string, sinceIso: string, cli?: string | null) => Promise<string>>(statsMod, "runSupervisorSummary", "server/stats.ts")(cwd, sinceIso, t.cli),
-    titles: async () => ({}),
-    closingIssues: async () => [],
-    now: Date.now,
-    // The saved read the board keeps (a ref before it has none, and its Stats open waits for the CLI).
-    ...(typeof statsMod.fileSavedReads === "function" ? { saved: statsMod.fileSavedReads() } : {}),
-  });
-  // No Paseo workspaces: the settings entry above answers first.
-  const paseo = { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) } };
-
   // index.server.ts `createApmWorker` and `createApm` (the poll reads through the warm worker, the line from this process).
   const worker = need<(deps: unknown) => Obj>(workerMod, "createApmWorker", "server/apm-worker.ts")({
     spawn: (bin: string, args: string[], opts: object) => spawn(bin, args, { ...opts, stdio: ["pipe", "pipe", "pipe"] }),
@@ -114,6 +97,26 @@ export async function openSession(t: Target): Promise<Session> {
     clearTimer: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
     log: (m: string) => workerLog.push(m),
   });
+  // Older refs without the `supervisor-summary` worker op keep the one-shot CLI path so `--ref` measures their real cost.
+  const workerHasSupervisor = typeof workerMod.fallbackArgs === "function" && (workerMod.fallbackArgs("supervisor-summary", { since: "1d" }) as string[])[0] === "supervisor";
+  // index.server.ts `createStats`: titles and closing issues are not asked (the Stats view asks for no issue rows).
+  const stats = need<(deps: unknown) => Obj>(statsMod, "createStats", "server/stats.ts")({
+    settings: config.readSettings,
+    remoteOf,
+    primaryOf: statsMod.primaryOf,
+    registry: () => need<() => unknown>(statsMod, "readRepoRegistry", "server/stats.ts")(),
+    run: (cwd: string, window: string) => need<(cwd: string, window: string, cli: string) => unknown>(statsMod, "runBundled", "server/stats.ts")(cwd, window, t.cli),
+    supervisor: workerHasSupervisor
+      ? (cwd: string, sinceIso: string) => need<(c: string, op: string, a?: unknown) => unknown>(worker, "read", "server/apm-worker.ts worker")(cwd, "supervisor-summary", { since: sinceIso })
+      : (cwd: string, sinceIso: string) => need<(cwd: string, sinceIso: string, cli?: string | null) => Promise<string>>(statsMod, "runSupervisorSummary", "server/stats.ts")(cwd, sinceIso, t.cli),
+    titles: async () => ({}),
+    closingIssues: async () => [],
+    now: Date.now,
+    // The saved read the board keeps (a ref before it has none, and its Stats open waits for the CLI).
+    ...(typeof statsMod.fileSavedReads === "function" ? { saved: statsMod.fileSavedReads() } : {}),
+  });
+  // No Paseo workspaces: the settings entry above answers first.
+  const paseo = { workspaces: { list: async () => ({ entries: [], pageInfo: { hasMore: false } }) } };
   // The board finds the checkout on every read (settings read, then git rev-parse); so do these reads.
   const checkoutOf = async (): Promise<string | null> => (await need<(p: unknown, repo: string) => Promise<unknown>>(stats, "checkout", "server/stats.ts stats")(paseo, t.repo)) as string | null;
   const apm = need<(deps: unknown) => Obj>(apmMod, "createApm", "server/apm.ts")({

@@ -11,14 +11,16 @@ import { configStore, loadConfig, primaryRoot } from "../config.mjs";
 import { configView, permissionPanel } from "../config/commands.mjs";
 import { assertKitIntact } from "../kit-intact.mjs";
 import { stateDir, statePath } from "../state.mjs";
+import { readSupervisorSummary } from "../stats.mjs";
 import { LIVE_PARTS, livePanelState } from "./panel.mjs";
-import { engineRead, readQueueView } from "./reads.mjs";
+import { readQueueView, readRunRows } from "./reads.mjs";
 
 export const PROTOCOL = 5;
 
 // The keys `runs` accepts, and the `engine runs --rows` flag or option each one stands for.
-const RUN_FLAGS = { all: "--all", attention: "--attention" };
+const RUN_FLAGS = { all: "--all", attention: "--attention", recentDays: "--recent-days" };
 const RUN_OPTIONS = { since: "--since", before: "--before", limit: "--limit" };
+const OPS_WITH_ARGS = new Set(["runs", "supervisor-summary"]);
 
 const bad = (message) => Object.assign(new Error(message), { reply: true });
 
@@ -31,22 +33,20 @@ const defaults = () => ({
   livePanelState,
   liveParts: LIVE_PARTS,
   readQueueView,
-  engineRead,
+  readRunRows,
+  readSupervisorSummary,
   configView,
   permissionPanel,
   assertKitIntact,
   version: "",
 });
 
-// A fresh flag/option/positional view of `args` for one `engineRead` call; `--rows` is always on.
-function runsShim(args) {
+// Validates and normalizes `args` for one `readRunRows` call.
+function runsArgs(args) {
   const unknown = Object.keys(args).filter((k) => !Object.hasOwn(RUN_FLAGS, k) && !Object.hasOwn(RUN_OPTIONS, k));
   if (unknown.length) throw bad(`runs: unknown arg ${unknown.join(", ")}`);
-  const flags = new Set(["--rows", "--json"]);
-  for (const [k, f] of Object.entries(RUN_FLAGS)) if (args[k] === true) flags.add(f);
-  const options = new Map();
-  for (const [k, f] of Object.entries(RUN_OPTIONS)) if (args[k] !== undefined && args[k] !== null) options.set(f, String(args[k]));
-  return { flag: (f) => flags.has(f), option: (f, fallback = null) => options.get(f) ?? fallback, positional: () => [] };
+  const opt = (k) => (args[k] !== undefined && args[k] !== null ? String(args[k]) : null);
+  return { attention: args.attention === true, recentDays: args.recentDays === true, since: opt("since"), before: opt("before"), limit: opt("limit") };
 }
 
 const panelInput = (d, root) => ({ config: d.loadConfig(root), dir: d.stateDir(d.primaryRoot(root)), store: d.configStore(root) });
@@ -58,8 +58,14 @@ const OPS = {
   ...Object.fromEntries(Object.keys(LIVE_PARTS).map((part) => [`panel-${part}`, (_args, { d, root }) => d.liveParts[part](panelInput(d, root))])),
   "merge-queue": (_args, { d, root }) => d.readQueueView(d.statePath(d.primaryRoot(root))),
   runs: (args, { d, root }) => {
-    const shim = runsShim(args);
-    return JSON.parse(d.engineRead("runs", d.stateDir(d.primaryRoot(root)), shim, "engine runs").out);
+    const opts = runsArgs(args);
+    return d.readRunRows(d.stateDir(d.primaryRoot(root)), opts);
+  },
+  "supervisor-summary": (args, { d, root }) => {
+    const unknown = Object.keys(args).filter((k) => k !== "since");
+    if (unknown.length) throw bad(`supervisor-summary: unknown arg ${unknown.join(", ")}`);
+    const since = args.since !== undefined && args.since !== null ? String(args.since) : "1d";
+    return d.readSupervisorSummary(d.stateDir(d.primaryRoot(root)), since);
   },
   // The config page's read: no resolved config, so no permission lists (`permission-view` gives those).
   "config-page": (_args, { d, root }) => d.configView(d.configStore(root), { primary: d.primaryRoot(root) }).json,
@@ -103,8 +109,7 @@ export function handleRequest(line, { root, deps = {} }) {
     const args = req.args ?? {};
     if (!args || typeof args !== "object" || Array.isArray(args)) throw bad("args must be an object");
     if (!Object.hasOwn(OPS, req.op)) throw bad(`unknown op ${req.op}`);
-    // Only `runs` takes args; any key on another op is an unknown key.
-    if (req.op !== "runs" && Object.keys(args).length) throw bad(`${req.op}: unknown arg ${Object.keys(args).join(", ")}`);
+    if (!OPS_WITH_ARGS.has(req.op) && Object.keys(args).length) throw bad(`${req.op}: unknown arg ${Object.keys(args).join(", ")}`);
     return { id, ok: true, json: OPS[req.op](args, { d, root }) };
   } catch (e) {
     return { id, ok: false, error: firstLine(e) };
