@@ -450,9 +450,10 @@ const providers = [
   { name: "codebuddy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
     { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: ago(-60 * minute), pool: null, blocked: false, history: samples([67, 74, 80, 85]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
-  // one reading only: no speed
+  // one reading only: no speed. The session has 87% left but the weekly window only 2%: the dial leads with the weekly window
   { name: "codex", allowed: true, running: [], pause: null, quota: { error: null, plan: "plus", windows: [
-    { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
+    { id: "five_hour", name: "Session", usedPercent: 13, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([13]) },
+    { id: "seven_day", name: "Weekly", usedPercent: 98, resetsAt: ago(-26 * 60 * minute), pool: null, blocked: false },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];
 const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs-") ? {

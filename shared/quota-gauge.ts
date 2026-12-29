@@ -52,9 +52,22 @@ export function quotaDials(p: ProviderBlock): Dial[] {
 // The rings a dial draws, outermost first.
 export const dialRings = (d: Dial): Ring[] => [d.weekly, d.session].filter((r): r is Ring => r != null);
 
-// The centre figure: the session's remaining percent, the weekly's when the dial has no session window; null when unknown.
+// The ring the centre, the reset caption and the label lead with: the window that runs out first. A used-up weekly window
+// wins. Otherwise the weekly ring wins only when it has less left than the session; a tie keeps the session. A ring with
+// unknown usage never beats a ring with known usage. With one ring, that ring.
+export function dialCentreRing(d: Dial): Ring | null {
+  if (d.spent) return d.weekly;
+  const s = d.session?.remainingPercent;
+  const w = d.weekly?.remainingPercent;
+  if (s != null && w != null) return w < s ? d.weekly : d.session;
+  if (w != null) return d.weekly;
+  if (s != null) return d.session;
+  return d.session ?? d.weekly;
+}
+
+// The centre figure: the remaining percent of the window that runs out first; null when unknown.
 export function dialCentre(d: Dial): number | null {
-  return (d.session ?? d.weekly)?.remainingPercent ?? null;
+  return dialCentreRing(d)?.remainingPercent ?? null;
 }
 
 // "Session 59% left", "Weekly 0% left, used up", "Fable 62% left"; a blocked ring says so.
@@ -85,16 +98,16 @@ export function resetIn(iso: string | null, now: number): string | null {
 // The tile title: the provider as the engine names it, with the pool when it has one ("agy:gemini", "claude").
 export const dialTitle = (provider: string, d: Dial): string => poolName(provider, d.label);
 
-// The reset the tile shows: the session's; the weekly's while the weekly quota is used up, and when the dial has no session window.
+// The reset the tile shows: the reset of the centre ring (`dialCentreRing`).
 export function dialReset(d: Dial): string | null {
-  if (d.spent || !d.session) return d.weekly?.resetsAt ?? null;
-  return d.session.resetsAt;
+  return dialCentreRing(d)?.resetsAt ?? null;
 }
 
 // "agy gemini: Session 72% left, resets in 1h 30m; Weekly 65% left, resets in 4d 0h; Fable 62% left". A used-up weekly quota
 // says "used up"; a blocked ring keeps "unusable".
 export const dialLabel = (provider: string, d: Dial, now: number): string => {
-  const parts = [d.session, d.weekly, d.fable].filter((r): r is Ring => r != null).map((r) => {
+  const weeklyFirst = dialCentreRing(d)?.kind === "weekly";
+  const parts = [...(weeklyFirst ? [d.weekly, d.session] : [d.session, d.weekly]), d.fable].filter((r): r is Ring => r != null).map((r) => {
     const t = r.kind === "fable" ? null : resetIn(r.resetsAt, now);
     return t ? `${ringText(r, d.spent)}, resets in ${t}` : ringText(r, d.spent);
   });
@@ -127,7 +140,13 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
     const track = arcPath(c, radius, RING_START, RING_START + RING_SWEEP, red ? colors.danger : colors.track, red ? ' stroke-opacity="0.35"' : "");
     if (!r.remainingPercent) return track;
     // a full ring is 270 degrees minus a hair, since an arc cannot start and end on the same point
-    return track + arcPath(c, radius, RING_START, RING_START + (RING_SWEEP * Math.min(r.remainingPercent, 99.999)) / 100, d.spent ? colors.unknown : colors[r.tone]);
+    const fill = d.spent ? colors.unknown : colors[r.tone];
+    const end = RING_START + (RING_SWEEP * Math.min(r.remainingPercent, 99.999)) / 100;
+    const arc = track + arcPath(c, radius, RING_START, end, fill);
+    if (r.remainingPercent >= 100) return arc;
+    // a partial fill ends in a round dot, so a 1% to 5% fill still reads as a marker
+    const [dx, dy] = polar(c, radius, end).split(" ");
+    return `${arc}<circle cx="${dx}" cy="${dy}" r="${STROKE / 2}" fill="${fill}"/>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}</svg>`;
 }

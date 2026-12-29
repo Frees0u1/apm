@@ -1,7 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedChartSvg, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialCentreRing,dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedChartSvg, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 type W = { id: string | null; name: string; usedPercent: number | null; resetsAt: string | null; pool?: string | null; blocked?: boolean };
@@ -60,8 +60,19 @@ test("unknown usage: no dial for no report, a grey ring for a window without a f
   assert.doesNotMatch(unknownDialSvg(colors), /stroke="#s"|stroke="#w"|stroke="#d"/);
 });
 
-test("the centre figure is the session's remaining percent, not the lowest", () => {
-  assert.equal(dialCentre(quotaDials(block([win("5h", "5h", 41), win("7d", "7d", 78)]))[0]), 59);
+test("the centre figure is the remaining percent of the window that runs out first; a tie keeps the session", () => {
+  assert.equal(dialCentre(quotaDials(block([win("5h", "5h", 13), win("7d", "7d", 98)]))[0]), 2, "weekly is lower");
+  assert.equal(dialCentre(quotaDials(block([win("5h", "5h", 60), win("7d", "7d", 30)]))[0]), 40, "session is lower");
+  const [tie] = quotaDials(block([win("5h", "5h", 40, { resetsAt: "2026-12-18T01:00:00Z" }), win("7d", "7d", 40, { resetsAt: "2026-12-20T00:00:00Z" })]));
+  assert.equal(dialCentreRing(tie)!.kind, "session");
+  const [spent] = quotaDials(block([win("5h", "5h", 100), win("7d", "7d", 100)]));
+  assert.equal(dialCentreRing(spent)!.kind, "weekly", "spent: the weekly ring, also when the session is used up too");
+  const [unknown] = quotaDials(block([win("5h", "5h", null), win("7d", "7d", 90)]));
+  assert.equal(dialCentreRing(unknown)!.kind, "weekly", "a known figure beats an unknown one");
+  assert.equal(dialCentre(unknown), 10);
+  const [unknownWeekly] = quotaDials(block([win("5h", "5h", 90), win("7d", "7d", null)]));
+  assert.equal(dialCentreRing(unknownWeekly)!.kind, "session");
+  assert.equal(dialCentreRing(quotaDials(block([win("5h", "5h", null), win("7d", "7d", null)]))[0])!.kind, "session");
 });
 
 test("spent: the weekly window at 100% used, not Fable's", () => {
@@ -90,10 +101,12 @@ test("the title is provider:pool, or the provider alone", () => {
   assert.equal(dialTitle("claude", quotaDials(block([win("a", "S", 1)]))[0]), "claude");
 });
 
-test("the reset is the session's; the weekly's while the weekly quota is used up, and with no session window", () => {
+test("the reset is the centre ring's: the session's, the weekly's when it runs out first or is used up, and with no session window", () => {
   const r1 = at(10 * MIN), r2 = at(90 * MIN);
-  const [normal] = quotaDials(block([win("5h", "Session", 10, { resetsAt: r1 }), win("7d", "Weekly", 99, { resetsAt: r2 })]));
+  const [normal] = quotaDials(block([win("5h", "Session", 10, { resetsAt: r1 }), win("7d", "Weekly", 5, { resetsAt: r2 })]));
   assert.equal(dialReset(normal), r1);
+  const [weeklyLow] = quotaDials(block([win("5h", "Session", 10, { resetsAt: r1 }), win("7d", "Weekly", 99, { resetsAt: r2 })]));
+  assert.equal(dialReset(weeklyLow), r2);
   const [spent] = quotaDials(block([win("5h", "Session", 10, { resetsAt: r1 }), win("7d", "Weekly", 100, { resetsAt: r2 })]));
   assert.equal(dialReset(spent), r2);
   // recovered: the next report shows the weekly window below 100% again and the session's reset returns
@@ -111,14 +124,16 @@ test("the Fable row says what is left, or a dash; no row without a Fable window"
 
 test("the label names Session and Weekly with percent and reset time, the used-up weekly state, unusable, and Fable", () => {
   const [d] = quotaDials(block([win("5h", "Session", 41, { resetsAt: at(90 * MIN) }), win("7d", "Weekly", 90, { blocked: true }), FABLE]));
-  assert.equal(dialLabel("claude", d, NOW), "claude: Session 59% left, resets in 1h 30m; Weekly 10% left, unusable; Fable 62% left");
+  assert.equal(dialLabel("claude", d, NOW), "claude: Weekly 10% left, unusable; Session 59% left, resets in 1h 30m; Fable 62% left", "the centre ring (weekly, lower) comes first");
+  const [sessionLow] = quotaDials(block([win("5h", "Session", 70, { resetsAt: at(90 * MIN) }), win("7d", "Weekly", 65, { resetsAt: at(1440 * 4 * MIN) }), FABLE]));
+  assert.equal(dialLabel("claude", sessionLow, NOW), "claude: Session 30% left, resets in 1h 30m; Weekly 35% left, resets in 4d 0h; Fable 62% left");
   // the engine marks a used-up weekly window blocked too: the label still says "used up", the word that explains the grey dial
   const [both] = quotaDials(block([win("5h", "Session", 41), win("7d", "Weekly", 100, { blocked: true, resetsAt: at(2 * 1440 * MIN) })]));
-  assert.equal(dialLabel("claude", both, NOW), "claude: Session 59% left; Weekly 0% left, used up, resets in 2d 0h");
+  assert.equal(dialLabel("claude", both, NOW), "claude: Weekly 0% left, used up, resets in 2d 0h; Session 59% left");
   // a Fable window the engine cannot use keeps its danger tone, which the tile draws in red
   assert.equal(quotaDials(block([win("weekly_model_fable", "Weekly · Fable", 100, { blocked: true })]))[0].fable!.tone, "danger");
   const [spent] = quotaDials(block([win("5h", "Session", 41, { resetsAt: at(90 * MIN) }), win("7d", "Weekly", 100, { resetsAt: at(2 * 1440 * MIN) })]));
-  assert.equal(dialLabel("claude", spent, NOW), "claude: Session 59% left, resets in 1h 30m; Weekly 0% left, used up, resets in 2d 0h");
+  assert.equal(dialLabel("claude", spent, NOW), "claude: Weekly 0% left, used up, resets in 2d 0h; Session 59% left, resets in 1h 30m");
   const [g] = quotaDials(block([win("5h", "Session", 28, { pool: "gemini", resetsAt: at(90 * MIN) })]));
   assert.equal(dialLabel("agy", g, NOW), "agy gemini: Session 72% left, resets in 1h 30m");
 });
@@ -132,7 +147,30 @@ test("the SVG draws the weekly ring outside the session ring, each a 270 degree 
   assert.match(svg, /A29\.5 29\.5 0 1 1[^>]*stroke="#t"/, "the outer track is the full 270 degrees (large arc)");
   assert.match(svg, /A29\.5 29\.5 0 0 1[^>]*stroke="#s"|A29\.5 29\.5 0 0 1[^>]*stroke="#w"/, "50% left is 135 degrees (small arc)");
   assert.match(svg, /A22\.5 22\.5 0 1 1[^>]*stroke="#s"/, "20% used leaves 216 degrees on the session ring");
-  assert.doesNotMatch(svg, /<circle|NaN/);
+  assert.equal((svg.match(/<circle /g) ?? []).length, 2, "a fill-end dot on each partial ring");
+  assert.doesNotMatch(svg, /NaN/);
+});
+
+test("a partial fill ends in a dot of the fill colour; full, empty and unknown rings draw none", () => {
+  const dots = (svg: string) => svg.match(/<circle [^>]*>/g) ?? [];
+  for (const used of [95, 96, 97, 98, 99]) {
+    const [d] = quotaDials(block([win("5h", "Session", used)]));
+    const dot = dots(dialSvg(d, colors, 64)).join("");
+    assert.match(dot, /r="2\.5" fill="#w"/, `${100 - used}% left`);
+    assert.doesNotMatch(dot, /NaN/);
+  }
+  // the dot sits on the arc end point of the outer ring (radius 29.5)
+  const [d1] = quotaDials(block([win("7d", "Weekly", 99)]));
+  const [, cx, cy] = dots(dialSvg(d1, colors, 64)).join("").match(/cx="([\d.]+)" cy="([\d.]+)"/)!;
+  assert.ok(Math.abs(Math.hypot(Number(cx) - 32, Number(cy) - 32) - 29.5) < 0.01);
+  for (const used of [0, 100, null]) {
+    const [d] = quotaDials(block([win("5h", "Session", used)]));
+    assert.deepEqual(dots(dialSvg(d, colors, 64)), [], `used ${used}`);
+  }
+  const [spent] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 100)]));
+  assert.match(dots(dialSvg(spent, colors, 64)).join(""), /fill="#u"/, "a spent dial keeps its dots grey");
+  assert.doesNotMatch(dots(dialSvg(spent, colors, 64)).join(""), /fill="#[swd]"/);
+  assert.doesNotMatch(dialSvg(d1, colors, 64), /stroke-linecap="round"/);
 });
 
 test("a ring with nothing left draws the track alone; a full ring draws no NaN", () => {
