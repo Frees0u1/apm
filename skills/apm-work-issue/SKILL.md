@@ -2,7 +2,7 @@
 name: apm-work-issue
 description: Carries one GitHub issue through the APM workflow without supervision. The implement phase claims the issue and reads the plan. The implement phase checks the problem and builds the change. The implement phase opens a PR and reviews the PR itself. The implement phase hands the PR to the maintainer. The revise phase applies maintainer feedback, a verifier fail, a red CI or a failed merge. The APM engine merges an approved PR itself. Use this skill when the APM engine starts a turn. Use this skill for a request to "work issue #123" or "revise PR #130".
 license: MIT
-compatibility: Requires Node.js 22+, git, GitHub CLI 2.48+, the apm-flow CLI and a repository configured for APM (apm-flow init).
+compatibility: Requires Node.js 22.6+, git, GitHub CLI 2.48+, the apm-flow CLI and a repository configured for APM (apm-flow init).
 ---
 
 # Work an issue

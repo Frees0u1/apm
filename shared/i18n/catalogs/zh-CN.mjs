@@ -289,6 +289,7 @@ export default {
     "kit.forYou.supervisor.approveFailed.changes-requested": "PR 有待处理的修改请求。请先处理，再审阅这个 PR。",
     "kit.forYou.supervisor.approveFailed.already-approved": "维护者已批准这个头提交。引擎会合并它。",
     "kit.forYou.supervisor.approveFailed.self-authored": "这个 PR 由监督者的账号提交，它不能批准。请你自己批准。",
+    "kit.forYou.supervisor.approveFailed.core-contract": "这个 PR 修改了核心契约。请你自己审阅。",
     "kit.forYou.supervisor.approveFailed.other": "监督者无法批准这个 PR。请审阅这个 PR。",
     "kit.forYou.reason.merging": "正在合并",
     "kit.forYou.reason.syncing-ci": "等待 CI",

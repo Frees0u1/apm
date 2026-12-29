@@ -53,6 +53,8 @@ To add a feature:
 
 ## Using the board
 
+In **Settings › Permissions**, select a machine profile rule to see its source and file. The board hides **Edit** and **Remove** for these rules. Use `apm-flow profile edit` to change them.
+
 ### Content width
 
 The board uses two content widths. Each width has one left edge rule. The values are `contentWidth` in `client/tokens.ts`.
@@ -158,7 +160,7 @@ With two or more repositories, the title shows the total Needs you count for the
 "Today" in the sidebar and **Supervisor today** (For you tab) start at the same instant: midnight of the report time zone. The report time zone is the zone in **Settings › Time zone** (`report.timeZone`). Without a saved zone, the host zone is the default. Both views use the calendar date in that zone, so a day can have 23, 24 or 25 hours. The start is never a fixed offset from the current time.
 
 - **Sidebar:** The client sends the start as `dayStart` (epoch ms) to the `apm.sidebar` subscription. The engine sends the raw times of the last 26 h (`day.opened` and `day.merged` in `apm-flow engine panel --live --json`). The merge times come from `dayMerged` of the merge queue. The board counts the times at or after `dayStart`. The 26 h window covers a full 25 h day. Each event names the `dayStart` it counted from.
-- **Supervisor today:** The board server reads the zone on each summary read. It passes the start to `apm-flow supervisor summary --json --since <ISO instant>` and uses the same instant in the cache key. The answer names the instant in `day.since`.
+- **Supervisor today:** The board server reads the zone on each summary read. It sends the start to the warm `apm-flow engine serve --stdio` worker through the `supervisor-summary` op and uses the same instant in the cache key. If an older worker replies `unknown op supervisor-summary`, the server runs one-shot `apm-flow supervisor summary --json --since <ISO instant>`. The answer names the instant in `day.since`.
 - **Clock:** The client checks the day each minute. The next check after midnight starts the new day in both views.
 - **Zone change:** After you save or reset the zone in Settings, the sidebar opens a new subscription with the new start. **Supervisor today** starts a new read. A zone change with the CLI shows on the next preference poll (60 s). Counts of the old zone do not come back. The sidebar ignores an event that names another `dayStart`. **Supervisor today** keeps each day and zone in its own query.
 - **Before the zone is known:** The first preference read has not answered, so both views show their loading state. If that read fails, or the server sends no zone (an older server), the views use the midnight of the browser, as before. After a first answer, a failed poll keeps the last known zone.
@@ -340,6 +342,8 @@ The supervisor also gives a list of cards that it handled in the last 10 minutes
 **Recently merged:** A separate group below In flight, with the same heading style, the same left edge and a chevron that folds it. It shows the 2 newest merges, newest first. A row is one line: `#n title`, the merged commit, the age, and a **Follow-up** button (**Recently merged row › Follow-up**). Press the row link to open the merged PR on GitHub. Press **Follow-up** to open **Add follow-up** with the PR number and title filled in. The two buttons under the rows go to **Older merges** and back to **Newer merges**, 2 rows for each page. **Older merges** reads GitHub only when you press it. It is disabled when no older merge exists. **Newer merges** is disabled on the first page. If the read fails, an error with **Retry** shows under the rows. A PR is never in In flight and in Recently merged together. The group is left out when no merge is known. The APM tab does not show it.
 
 **Providers** sits below In flight. The heading shows the active profile name and the tile count. Select the name to open **Profile** in **APM configuration** for that repository. If the repository has no active profile, the heading shows **No active profile**. The tiles still show targets from the effective configuration.
+
+In the machine layout, the heading shows the profile that `settings.yml` selects for the repository. The key `profiles.repos.<owner/repo>` takes priority over `profiles.default`. In the old layout, the heading shows the name in the `active` file.
 
 Each selected dispatch target gets one tile, such as `claude` or `agy:gemini`. A selected pool shows the quota windows that the engine uses for that pool. This can include all measured provider windows if the quota group matches none. When a provider has both a bare target and named pools (for example a default `agy` next to `agy:gemini`), only the pool tiles show: the pools already track the base's quota, pauses and runs separately, and each tile shows its own pool's live runs. The panel also shows providers that still have live runs after the profile drops them.
 

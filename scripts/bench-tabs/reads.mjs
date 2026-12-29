@@ -86,7 +86,7 @@ export const FIRST_CONTENT = { Tasks: ["boardIssuePreview", "boardIssues"] };
 
 // The reads that go through the warm worker (server/apm.ts `deps.read`). After a cold pass that ran one of them, a live
 // worker must exist; if it does not, the reads fell back to one CLI run each and the run says so.
-export const WORKER_READS = new Set(["engineStatus", "inbox", "forYouFeed", "runsFeed", "runtimeFeed", "sidebarSummary", "attentionPage", "runsPage", "configGet", "permissionsGet"]);
+export const WORKER_READS = new Set(["engineStatus", "inbox", "forYouFeed", "runsFeed", "runtimeFeed", "sidebarSummary", "attentionPage", "runsPage", "configGet", "permissionsGet", "supervisorSummary"]);
 
 // Reads that a tab starts and the script does not time, each with its reason. They are listed so the list stays whole.
 export const NOT_TIMED = [

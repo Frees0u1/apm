@@ -4,7 +4,7 @@ The quick-start commands are in [README.md](../README.md#quick-start). This guid
 
 ## Prerequisites and installation
 
-You need [Node.js](https://nodejs.org) 22+, [git](https://git-scm.com/downloads) and [Paseo](https://paseo.sh). The engine and the board run as a Paseo plugin, so APM cannot run its delivery loop without Paseo today; a standalone version is planned. `apm-flow setup` checks for everything else: [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and at least one agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), or [Muse](https://dev.meta.ai)).
+You need [Node.js](https://nodejs.org) 22.6+, [git](https://git-scm.com/downloads) and [Paseo](https://paseo.sh). The engine and the board run as a Paseo plugin, so APM cannot run its delivery loop without Paseo today; a standalone version is planned. `apm-flow setup` checks for everything else: [GitHub CLI](https://cli.github.com) 2.48+ signed in with `gh auth login`, and at least one agent CLI ([Claude Code](https://claude.com/claude-code), [CodeBuddy Code](https://codebuddy.ai), [Codex](https://github.com/openai/codex), Antigravity CLI (`agy`), [OpenCode](https://opencode.ai), or [Muse](https://dev.meta.ai)).
 
 Run these three commands:
 

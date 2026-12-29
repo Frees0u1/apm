@@ -760,6 +760,12 @@ export function supervisorDay(events, { since = 0 } = {}) {
   };
 }
 
+// Shared reader for CLI `supervisor summary` and `engine serve --stdio` op `supervisor-summary`.
+export function readSupervisorSummary(dir, sinceArg = "1d") {
+  const since = parseSince(sinceArg ?? "1d");
+  return supervisorDay(readEvents(dir, { since: since ? since - SUPERVISOR_LOOKBACK_MS : null }), { since });
+}
+
 const STATS_EVENT_KINDS = new Set([...PERMISSION_KINDS, "supervisor.allow", "permission.timeout", "merged"]);
 
 function parseSinceMs(value) {
