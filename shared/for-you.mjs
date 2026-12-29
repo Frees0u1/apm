@@ -2,7 +2,7 @@
 // Turns one repository's open PR facts and engine inbox, runs, queued jobs and noVerdict into
 // `{ needsYou: { items, counts, total }, inFlight }`.
 // Used by the board server, CLI status (`workflow/lib/status.mjs`) and shared panel helpers.
-import { placePrReview } from "./review-placement.mjs";
+import { LIVE_RUN_STATES, placePrReview } from "./review-placement.mjs";
 
 export const FOR_YOU_CATEGORIES = ["question", "approval", "run", "pr", "followUp"];
 
@@ -406,6 +406,20 @@ export function countNeedsYou(items) {
   return { counts, total };
 }
 
+function liveIssues(prs, runs) {
+  const linked = new Set(prs.flatMap(prIssuesOf));
+  const rows = new Map();
+  for (const { ref, role, state, title, agentId } of runs) {
+    const issue = ref?.issue;
+    if (!issue || ref.pr != null || linked.has(issue) || !LIVE_RUN_STATES.has(state)) continue;
+    if (role !== "planner" && role !== "implementer") continue;
+    if (rows.get(issue)?.stage === "coding") continue;
+    const stage = role === "implementer" ? "coding" : "planning";
+    rows.set(issue, { issue, stage, title: title ?? null, agentId: agentId ?? null });
+  }
+  return [...rows.values()].sort((a, b) => a.stage.localeCompare(b.stage) || a.issue - b.issue);
+}
+
 export function classifyForYou(input = {}) {
   const {
     prs = [],
@@ -464,6 +478,7 @@ export function classifyForYou(input = {}) {
   return {
     needsYou: { items, handled, counts, total },
     inFlight: sortInFlight(inFlightEntries.filter((e) => !mergedPrs.has(e.row.pr))),
+    inFlightIssues: liveIssues(prs, runs),
     recentlyMerged,
   };
 }

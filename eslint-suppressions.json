@@ -1070,7 +1070,7 @@
       "count": 2
     },
     "max-depth": {
-      "count": 5
+      "count": 3
     },
     "no-nested-ternary": {
       "count": 1
@@ -1457,9 +1457,6 @@
   "workflow/lib/stats.mjs": {
     "complexity": {
       "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 4
     }
   },
   "workflow/lib/status.mjs": {

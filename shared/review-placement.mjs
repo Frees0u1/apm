@@ -14,7 +14,7 @@ export const BLOCKED_STATE = "Blocked";
 export const DESIGN_STATE = "PendingDesign";
 export const WORKING_STATE = "Working";
 
-const LIVE_RUN_STATES = new Set(["starting", "running", "waiting-permission", "awaiting-decision"]);
+export const LIVE_RUN_STATES = new Set(["starting", "running", "waiting-permission", "awaiting-decision"]);
 const MERGE_QUEUE_STAGES = new Set(["merging", "syncing", "next", "backing-off", "held"]);
 
 function normalizeChecks(checks) {
