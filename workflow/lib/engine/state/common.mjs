@@ -316,7 +316,10 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     }
     const protectedPrs = new Set(openPrs);
     for (const binding of p.all("implementers")) protectedPrs.add(binding.pr);
-    for (const run of runs.indexed()) protectedPrs.add(run.pr);
+    for (const run of runs.indexed()) {
+      const pr = run.ref?.pr ?? run.pr;
+      if (pr != null) protectedPrs.add(pr);
+    }
     const old = rec => {
       if (!rec?.pr || protectedPrs.has(rec.pr)) return false;
       const times = [rec.at, rec.released?.at].map(toMs).filter(Number.isFinite);

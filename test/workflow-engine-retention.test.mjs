@@ -78,7 +78,7 @@ for (const [name, make] of backends) {
     st.reviews.set(5, { pr: 5, at, released: { at: iso(1) } });
     st.reviews.set(6, { pr: 6, at: "unknown" });
     st.bindings.set(8, { issue: 8, pr: 3 });
-    st.runs.create({ ...run("active", 2, "running"), pr: 4 });
+    st.runs.create({ ...run("active", 2, "running"), ref: { pr: 4 } });
     assert.equal(st.prune({ keepDays: 2 }).reviews, 0);
     st.snapshot.set({ prs: [{ number: 2 }] });
     for (const kind of ["github", "ready", "run"]) st.signals.put({ key: kind, kind }, Date.parse(at));
