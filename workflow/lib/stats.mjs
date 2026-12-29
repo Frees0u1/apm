@@ -213,12 +213,15 @@ const parse = (line) => {
 // A JSONL file's lines; entries() parses them one at a time, so a long transcript is never held parsed in memory.
 const jsonl = (file) => {
   let lines = [];
+  let ok = true;
   try {
     lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
   } catch (e) {
+    ok = false;
     ignore("a missing or unreadable log counts as no lines", e);
   }
   return {
+    ok,
     lines,
     *entries() {
       for (const l of lines) {
@@ -327,12 +330,19 @@ function resolveCache(cache) {
   return { store: openStatsCache(), own: true };
 }
 
+const isTimeOrNull = (v) => v === null || (typeof v === "number" && Number.isFinite(v));
+const isPromptClass = (v) => Boolean(v && typeof v === "object" && !Array.isArray(v) && typeof v.role === "string");
+const isClaudeUsage = (u) => Array.isArray(u) && u.length === 7 && typeof u[1] === "string" && u.slice(2).every((n) => typeof n === "number");
+const isClaudeRow = (row) => Array.isArray(row) && row.length >= 1 && isTimeOrNull(row[0]) && (row[1] == null || isPromptClass(row[1])) && (row[2] == null || isClaudeUsage(row[2]));
+const isValidClaudeDigest = (d) => Boolean(d && typeof d === "object" && typeof d.isSupervisor === "boolean" && Array.isArray(d.entries) && d.entries.every(isClaudeRow));
+
 function readClaudeDigest(file, stat, cache, onParse) {
   const hit = cache?.get(file, stat) ?? null;
-  if (hit && Array.isArray(hit.entries)) return hit;
+  if (isValidClaudeDigest(hit)) return hit;
   onParse?.(file);
-  const digest = claudeDigest(jsonl(file).entries());
-  cache?.set(file, stat, digest);
+  const log = jsonl(file);
+  const digest = claudeDigest(log.entries());
+  if (log.ok) cache?.set(file, stat, digest);
   return digest;
 }
 
@@ -503,15 +513,31 @@ function walkJsonlFiles(dirs) {
   return files;
 }
 
+const isCodexCount = (row) => Array.isArray(row) && row.length === 5 && isTimeOrNull(row[0]) && row.slice(1).every((n) => typeof n === "number");
+const isValidCodexDigest = (d) =>
+  Boolean(
+    d &&
+      typeof d === "object" &&
+      (d.cwd === null || typeof d.cwd === "string") &&
+      (d.id === null || typeof d.id === "string") &&
+      isPromptClass(d.promptClass) &&
+      typeof d.model === "string" &&
+      Array.isArray(d.counts) &&
+      Array.isArray(d.times) &&
+      d.counts.every(isCodexCount) &&
+      d.times.every((t) => typeof t === "number" && Number.isFinite(t)),
+  );
+
 function readCodexDigest(file, stat, roots, store, onParse) {
   const hit = store?.get(file, stat) ?? null;
-  if (hit && Array.isArray(hit.counts) && Array.isArray(hit.times)) {
+  if (isValidCodexDigest(hit)) {
     return inRepo(hit.cwd, roots) ? hit : null;
   }
   if (!codexInRepo(file, roots)) return null;
   onParse?.(file);
-  const digest = codexDigest(jsonl(file).entries());
-  store?.set(file, stat, digest);
+  const log = jsonl(file);
+  const digest = codexDigest(log.entries());
+  if (log.ok) store?.set(file, stat, digest);
   return digest;
 }
 

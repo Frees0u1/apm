@@ -660,3 +660,64 @@ test("readStatsState (AC-5): calls source.events once for non-null since with pe
   assert.equal(calls, 2);
   assert.equal(earlierMerged.length, 2);
 });
+
+test("stats cache: failed transcript read is not cached for Claude or Codex", () => withTempCache((cacheHome) => {
+  if (process.getuid?.() === 0) return;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  const { root, config, projects, sessions, archived, files } = makeTranscriptFixture(tmp);
+  const cacheFile = path.join(cacheHome, "apm", "stats", "transcripts.json");
+  const claudeStat = fs.statSync(files.claudeMain);
+  const codexStat = fs.statSync(files.codexLive);
+  try {
+    fs.chmodSync(files.claudeMain, 0o000);
+    fs.chmodSync(files.codexLive, 0o000);
+    collect(config, { root, projects, sessions, archived });
+    const cached = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    assert.equal(cached.entries[files.claudeMain], undefined);
+    assert.equal(cached.entries[files.codexLive], undefined);
+
+    fs.chmodSync(files.claudeMain, 0o644);
+    fs.chmodSync(files.codexLive, 0o644);
+    fs.utimesSync(files.claudeMain, claudeStat.atime, claudeStat.mtime);
+    fs.utimesSync(files.codexLive, codexStat.atime, codexStat.mtime);
+
+    const recovered = collect(config, { root, projects, sessions, archived });
+    const uncached = collect(config, { root, projects, sessions, archived, cache: false });
+    assert.deepEqual(recovered, uncached);
+    assert.ok(recovered.some((r) => r.id === "s1"));
+    assert.ok(recovered.some((r) => r.id === "cx-live"));
+  } finally {
+    if (fs.existsSync(files.claudeMain)) fs.chmodSync(files.claudeMain, 0o644);
+    if (fs.existsSync(files.codexLive)) fs.chmodSync(files.codexLive, 0o644);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}));
+
+test("stats cache: malformed Claude entries and Codex counts rows recover as cache misses", () => withTempCache((cacheHome) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  try {
+    const { root, config, projects, sessions, archived, files } = makeTranscriptFixture(tmp);
+    const cacheFile = path.join(cacheHome, "apm", "stats", "transcripts.json");
+    const uncached = collect(config, { root, projects, sessions, archived, cache: false });
+    collect(config, { root, projects, sessions, archived });
+
+    const data = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    data.entries[files.claudeMain].digest = { isSupervisor: false, entries: [null] };
+    data.entries[files.codexLive].digest = {
+      cwd: `${root}/.worktrees/issue-9`,
+      id: "cx-live",
+      promptClass: { role: "other", phase: null, issue: null, pr: null },
+      model: "gpt-6.1-sol",
+      counts: [null],
+      times: [],
+    };
+    fs.writeFileSync(cacheFile, JSON.stringify(data));
+
+    const reparsed = [];
+    const recovered = collect(config, { root, projects, sessions, archived, onParse: (f) => reparsed.push(f) });
+    assert.deepEqual(recovered, uncached);
+    assert.deepEqual(reparsed.sort(), [files.claudeMain, files.codexLive].sort());
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}));
