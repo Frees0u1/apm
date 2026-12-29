@@ -4,9 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { namesGuardedPath } from "../workflow/lib/rules.mjs";
+import { followUpMissing } from "../workflow/lib/cli/local.mjs";
 import { decide, describeDecision, openDecisions, readDecision } from "../workflow/lib/engine/decisions.mjs";
 import {
-  answerMissingItems, collectMissingItems, currentMissingItems, markAllowed, openFollowUpMissingCard, readOnlyProposal,
+  answerMissingItems, collectMissingItems, currentMissingItems, markAllowed, missingExplanation, openFollowUpMissingCard, readOnlyProposal,
 } from "../workflow/lib/engine/follow-up-missing.mjs";
 import { addFollowUp, formatFollowUp, getFollowUp, ignoreMissing, listFollowUps, recordFollowUpReport } from "../workflow/lib/engine/follow-ups.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
@@ -33,6 +35,63 @@ function withFollowUp(engine, missing) {
   recordFollowUpReport(engine.state, f.id, report(missing), { run: "r1", now: NOW });
   return f;
 }
+
+it("recognizes Tier 0 denials even when no path survives", () => {
+  const engine = makeEngine();
+  try {
+    const missing = ["gh pr merge", "git push origin main", "mcp paseo/cancel_agent"].map((what) => item(what));
+    const denials = [{ shape: "Read", rule: "invariant:credentials" }];
+    const items = collectMissingItems(engine, null, { missing, denials });
+    assert.equal(items.length, 4);
+    for (const entry of items) assert.equal(entry.whyMsg.key, "kit.followUpMissing.why.tier0", entry.key);
+    const [reported] = collectMissingItems(engine, null, {
+      missing: [item("Read", { source: "sandbox", reason: "invariant:credentials" })],
+    });
+    assert.equal(reported.whyMsg.key, "kit.followUpMissing.why.unmatched");
+  } finally {
+    engine.cleanup();
+  }
+});
+
+it("recognizes paths in prose and skips search patterns and run worktrees", () => {
+  for (const text of ["Denied ~/.paseo.", "Read ~/.ssh;", "[~/.aws]", "【~/.paseo】", "拒读~/.paseo下的日志", "~/.paseo/worktrees/id/.."]) {
+    assert.equal(namesGuardedPath(text), true, text);
+  }
+  for (const text of ["rg -n 'read ~/.paseo/log' src", "cd repo && rg -n ~/.ssh src", "~/.paseo/./worktrees/id/name", "~/.paseo//worktrees/id/name"]) {
+    assert.equal(namesGuardedPath(text), false, text);
+  }
+  assert.equal(namesGuardedPath("rg 'read ~/.ssh' ~/.paseo/log"), true);
+});
+
+it("explains missing items before the run text is sanitized", () => {
+  const engine = makeEngine();
+  try {
+    const missing = [
+      item("daemon log", { source: "sandbox", reason: "权限设置拒读 ~/.paseo 下的日志" }),
+      item("cat ~/.paseo/daemon.log"), item("rm"), item("fetch https://example.com"),
+      item("sort"), item("the team's board"), item("head"),
+    ];
+    const items = collectMissingItems(engine, null, { missing });
+    for (const [index, code] of ["tier0", "tier0", "write", "network", "program", "unmatched"].entries()) {
+      assert.equal(items[index].whyMsg.key, "kit.followUpMissing.why." + code);
+      assert.match(items[index].why, /follow-up edit .*ignore/);
+      assert.equal(items[index].sandboxNote, undefined);
+    }
+    assert.equal(items[6].why, undefined);
+    assert.equal(items[6].grantable, true);
+    assert.equal(namesGuardedPath("cat ~/.paseo/worktrees/id/name/log"), false);
+    assert.equal(namesGuardedPath("rg -n '.ssh' src"), false);
+    assert.equal(namesGuardedPath("cat src/example.paseo/log"), false);
+    assert.equal(namesGuardedPath("cat ~/.paseo/worktrees/id/../log"), true);
+    engine.config.report = { language: "zh-CN" };
+    const cli = { options: () => [] };
+    const args = { engine, id: "fu-1", fm: { currentMissingItems: () => items, missingExplanation } };
+    assert.match(followUpMissing(cli, args).out, /第 0 级规则/);
+    assert.deepEqual(followUpMissing(cli, { ...args, json: true }).json.items, items);
+  } finally {
+    engine.cleanup();
+  }
+});
 
 describe("readOnlyProposal", () => {
   it("accepts a read-only command", () => {
@@ -299,6 +358,8 @@ describe("sandbox note", () => {
     const collect = (extra) => collectMissingItems(engine, getFollowUp(engine.state, f.id), { missing: [item("head", extra)], denials: [] });
     const [shown] = collect({ source: "sandbox" });
     assert.match(shown.sandboxNote, /the sandbox of claude refuses this command; an entry cannot change that/);
+    assert.equal(shown.whyMsg.key, "kit.followUpMissing.why.sandbox");
+    assert.equal(collect({ source: "sandbox", reason: "Read ~/.paseo/log" })[0].sandboxNote, undefined);
     assert.equal(shown.grantable, false);
     // Another source, another provider: the covered item is dropped.
     assert.deepEqual(collect({ source: "broker" }), []);

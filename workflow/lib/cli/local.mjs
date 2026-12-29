@@ -56,14 +56,18 @@ async function followUpAdd(cli, { fu, state, trial, by }) {
 }
 
 // `follow-up missing <id> [--allow <key>]... [--ignore <key>]...`: lists the unresolved missing-permission items, or answers some.
-function followUpMissing(cli, { fm, engine, id, by, json }) {
+export function followUpMissing(cli, { fm, engine, id, by, json }) {
   const { options, fail } = cli;
   const allow = options("--allow");
   const ignore = options("--ignore");
   try {
     if (!allow.length && !ignore.length) {
       const items = fm.currentMissingItems(engine, id);
-      const lines = items.map((i) => `${i.key}  ${i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable"}${i.sandboxNote ? `  (${i.sandboxNote})` : ""}${i.reason ? `  reason: ${i.reason}` : ""}`);
+      const lines = items.map((i) => {
+        const why = fm.missingExplanation(i, engine.config.report?.language ?? "en");
+        const status = i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable";
+        return [i.key, status, i.reason && `reason: ${i.reason}`, why].filter(Boolean).join("  ");
+      });
       return json ? { json: { followUp: id, items } } : { out: lines.join("\n") || `no unresolved missing items on ${id}` };
     }
     const res = fm.answerMissingItems(engine, id, { allow, ignore, by });
@@ -358,8 +362,18 @@ export async function state(cli) {
   return print(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
 }
 
+async function statsSlowRpc(cli) {
+  const { flag, option, fail, print } = cli;
+  const [runStats, { daemonLogFiles, slowRpcReport }] = await Promise.all([lib("stats"), lib("slow-rpc")]);
+  let slowSince;
+  try { slowSince = runStats.parseSince(option("--since", "7d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+  return print(slowRpcReport(daemonLogFiles({ env: cli.env }), { since: slowSince, method: option("--method", ""), json: flag("--json") }));
+}
+
 export async function stats(cli) {
   const { flag, option, fail, kit, print } = cli;
+  // --slow-rpc reads Paseo's daemon.log in-process (no GitHub, no write, no repo config); the default window is 7 days.
+  if (flag("--slow-rpc")) return statsSlowRpc(cli);
   const [{ loadRepoConfig, primaryRoot, stateDir, statePath, makeGh }, runStats, { flowReport }, { listRuns: listEngineRuns }, { deliveryFrom, formatDelivery }, { formatQuality, qualityStats, readQualityInputs }, { formatAskStats }] = await Promise.all([kit(), lib("stats"), lib("flow-stats"), lib("engine/runs"), lib("delivery-stats"), lib("quality"), lib("engine/asktimeout")]);
   const config = loadRepoConfig();
   const by = option("--by", "role");
