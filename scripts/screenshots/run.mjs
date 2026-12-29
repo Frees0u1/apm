@@ -577,6 +577,34 @@ try {
         console.log(`overflow ${size} ${theme}: ${wide.length ? wide.join("; ") : "none"}`);
         if (wide.length) failures.push(`overflow ${size} ${theme}: ${wide.join("; ")}`);
       }
+      // --check-layout reviews: the For you Follow-up button against the Needs you heading and its card group. Both edges of the
+      // button, and the left edge of its label, match within 1 px; the button is at least 44 px high; its chevron sits in the
+      // rightmost 44 px. Use it with --scenarios follow-ups. A missing element, or a difference, fails the run.
+      if (args["check-layout"] === "reviews" && view === "reviews") {
+        const entryRe = patternFromTemplate(await tr(page, "followUp.entryA11y", "Open the follow-up list, __N__ items", { count: "__N__" }), { __N__: "\\d+" });
+        const heading = page.getByRole("heading", { name: await tr(page, "needsYou.title", "Needs you"), exact: true }).first();
+        const button = page.getByRole("button", { name: entryRe }).first();
+        const found = (await heading.count()) && (await button.count());
+        const m = found ? await page.evaluate(([h, b]) => {
+          const r = (el) => el.getBoundingClientRect();
+          const section = h.parentElement.parentElement, label = b.querySelector("[role=heading]"), icon = b.querySelector("svg");
+          if (!label || !icon) return null;
+          return { top: r(b).top, left: r(b).left, right: r(b).right, height: r(b).height, labelLeft: r(label).left, headingLeft: r(h).left,
+            sectionLeft: r(section).left, sectionRight: r(section).right, chevronMid: (r(icon).left + r(icon).right) / 2 };
+        }, [await heading.elementHandle(), await button.elementHandle()]) : null;
+        const problems = [];
+        if (!m) problems.push("the Follow-up button, its label or its chevron, or the Needs you heading, is missing");
+        else {
+          const off = (a, b) => Math.abs(a - b) > 1;
+          if (off(m.left, m.sectionLeft)) problems.push(`left edge ${m.left} vs card group ${m.sectionLeft}`);
+          if (off(m.right, m.sectionRight)) problems.push(`right edge ${m.right} vs card group ${m.sectionRight}`);
+          if (off(m.labelLeft, m.headingLeft)) problems.push(`label left ${m.labelLeft} vs Needs you heading ${m.headingLeft}`);
+          if (m.height < 43.5) problems.push(`height ${m.height} is under 44`);
+          if (off(m.chevronMid, m.right - 22)) problems.push(`chevron center ${m.chevronMid} vs ${m.right - 22}`);
+        }
+        console.log(`layout ${size} ${theme}: ${problems.length ? problems.join("; ") : "ok"}`);
+        if (problems.length) failures.push(`layout ${size} ${theme}: ${problems.join("; ")}`);
+      }
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
