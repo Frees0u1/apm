@@ -7,7 +7,7 @@
 //   all(space) -> [value]                  (every record of a keyed space, unordered)
 //   named(name, fn)                        runs fn under a named lock (throws BUSY when another process holds it)
 //   append(event, now) -> event            read({ since, run, kind }) -> [event]   (events, oldest first)   migrate() (optional)
-//   appendLine(name, record)  readLines(name) -> [record]   (an append-only line file that prune does not touch)
+//   appendLine(name, record)  readLines(name) -> [record]  pruneLines(name, keep) -> removed count
 //   appendTabOpen(record, now)  readTabOpens(sinceMs) -> [record]   (the board's tab open log, oldest first; prune does not touch it)
 //   eventDays() -> ["YYYY-MM-DD"] (days that hold events)   prune({ first, ms }) -> counts (optional: events and logs older than day `first`)
 // Spaces: "runs", "signals", "decisions", the keyed documents (KEYED) and the single documents (SINGLE, key null).
@@ -224,9 +224,9 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     migrate: () => p.migrate?.() ?? 0,
   };
 
-  // The supervisor's dead-letter log: append-only, oldest first.
+  // The supervisor's dead-letter log, oldest first.
   const deadLetters = {
-    append: (record) => void p.appendLine("dead-letters", clone(record)),
+    append: (record) => lock("dead-letters", () => void p.appendLine("dead-letters", clone(record))),
     list: () => p.readLines("dead-letters"),
   };
 
@@ -308,9 +308,36 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     return packed;
   };
 
-  // Removes what is older than `keepDays` UTC days (today counts as one): event days, run records, closed decisions and
-  // logs. Never an indexed run (live or not yet routed) and never an open or answered decision. `day` is the first day kept.
-  const prune = ({ keepDays, at = now() }) => {
+  const pruneReviews = (openPrs, cutoff) => {
+    if (openPrs == null) {
+      const prs = p.get("snapshot", null)?.prs;
+      if (!Array.isArray(prs)) return 0;
+      openPrs = prs.map(pr => pr.number);
+    }
+    const protectedPrs = new Set(openPrs);
+    for (const binding of p.all("implementers")) protectedPrs.add(binding.pr);
+    for (const run of runs.indexed()) {
+      const pr = run.ref?.pr ?? run.pr;
+      if (pr != null) protectedPrs.add(pr);
+    }
+    const old = rec => {
+      if (!rec?.pr || protectedPrs.has(rec.pr)) return false;
+      const times = [rec.at, rec.released?.at].map(toMs).filter(Number.isFinite);
+      return times.length > 0 && Math.max(...times) < cutoff;
+    };
+    let count = 0;
+    for (const { pr } of p.all("reviews").filter(old)) {
+      guard("reviews", pr, () => {
+        if (!old(p.get("reviews", pr))) return;
+        p.del("reviews", pr);
+        count++;
+      });
+    }
+    return count;
+  };
+
+  // Today counts as one UTC day.
+  const prune = ({ keepDays, at = now(), openPrs }) => {
     const first = utcDay(toMs(at) - (keepDays - 1) * 86400000);
     const removed = { first, runs: 0, decisions: 0, events: 0, logs: 0 };
     const boundRuns = boundRunIds(p);
@@ -334,7 +361,22 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
       for (const d of old) p.del("decisions", d.id);
       removed.decisions = old.length;
     });
-    Object.assign(removed, p.prune?.({ first, ms: Date.parse(first) }) ?? {});
+    const ms = Date.parse(first);
+    const stale = s => !s.ack && (s.kind === "github" || s.kind === "ready") && toMs(s.queued ?? s.at) < ms;
+    removed.signals = signals.remove(p.all("signals").filter(stale).map(s => s.key), stale).length;
+    removed.reviews = pruneReviews(openPrs, ms);
+    removed.deadLetters = lock("dead-letters", () => {
+      const ledger = p.get("supervisor", null)?.ledger;
+      return p.pruneLines?.("dead-letters", record => {
+        const entry = ledger?.[record?.id];
+        if (entry?.dead && !entry.acked) return true;
+        const dead = toMs(record?.deadAt);
+        const last = Array.isArray(record?.deliveries) ? record.deliveries.at(-1) : null;
+        const time = Number.isFinite(dead) ? dead : toMs(last);
+        return !Number.isFinite(time) || time >= ms;
+      }) ?? 0;
+    });
+    Object.assign(removed, { testRuns: 0 }, p.prune?.({ first, ms }) ?? {});
     cache = null; // the prune removed records behind the cache's back
     return removed;
   };

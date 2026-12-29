@@ -2,6 +2,7 @@
 // one directory. This is the only code in state/ that knows a path, a file name or a lock name.
 import fs from "node:fs";
 import path from "node:path";
+import { atomicWrite } from "../../atomic-write.mjs";
 import { appendEvent, eventDayFiles, fileKey, listSourceDir, locked, migrateEvents, readEvents, readJson, readMigratedEvents, readRecords, writeJson } from "../store.mjs";
 import { utcDay } from "../../../../shared/helpers.mjs";
 import { ignore } from "../../../../shared/ignore.mjs";
@@ -56,8 +57,7 @@ const KEYED_FILES = {
   reviews: { dir: "reviews", file: (key) => `pr-${fileKey(key)}.json` },
 };
 const FILE_KEYED = { runs: true, signals: true, decisions: true };
-// Append-only line files (one JSON record per line); `prune` never touches them.
-const LINE_FILES = { "dead-letters": "supervisor-dead-letters.jsonl" };
+const LINE_FILES = { "dead-letters": "supervisor-dead-letters.jsonl", "test-runs": "test-runs.jsonl" };
 
 // Run records: runs/<YYYY-MM-DD>/<run>.json by the UTC day of times.admitted (a record never changes day), and
 // runs/active.json ({run: day}) for the runs that are live or not yet routed (common.mjs `indexed`). The record is
@@ -542,6 +542,31 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
       fs.mkdirSync(dir, { recursive: true });
       fs.appendFileSync(path.join(dir, LINE_FILES[name]), `${JSON.stringify(record)}\n`);
     },
+    pruneLines: (name, keep) => {
+      check();
+      const file = path.join(dir, LINE_FILES[name]);
+      let text;
+      try {
+        text = fs.readFileSync(file, "utf8");
+      } catch (e) {
+        if (e.code === "ENOENT") return 0;
+        throw e;
+      }
+      let removed = 0;
+      const retained = text.split("\n").filter(line => {
+        let record;
+        try {
+          record = JSON.parse(line);
+        } catch {
+          return true;
+        }
+        if (keep(record)) return true;
+        removed++;
+        return false;
+      });
+      if (removed) atomicWrite(file, retained.join("\n"));
+      return removed;
+    },
     readLines: (name) => {
       check();
       let text = "";
@@ -618,7 +643,12 @@ export function filesState(dir, { store = null, now = () => Date.now(), lockTrie
         return old.length;
       }, { tries: lockTries });
       runs.sweep(first);
-      return { events, logs: pruneLogs(dir, ms) };
+      const testRuns = locked(dir, "test-runs.lock", () => prims.pruneLines("test-runs", record => {
+        const started = record?.startedAt;
+        const time = typeof started === "number" ? started : Date.parse(started);
+        return !Number.isFinite(time) || time >= ms;
+      }), { tries: lockTries });
+      return { events, logs: pruneLogs(dir, ms), testRuns };
     },
   };
   return Object.assign(buildState(prims, { store, now }), { dir, checkVersion: check });

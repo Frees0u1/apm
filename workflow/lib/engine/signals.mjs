@@ -58,10 +58,28 @@ export function expireSignals(st, { live = null, before = Date.now(), now = Date
   return state.signals.remove(state.signals.all().filter(expired).map((s) => s.key), expired);
 }
 
+function closedTarget(s, openIssues, openPrs) {
+  const pr = s.ref?.pr ?? s.key.match(/:pr-(\d+)$/)?.[1];
+  if (pr != null) return openPrs?.has(Number(pr)) === false;
+  const issue = s.ref?.issue ?? s.key.match(/:issue-(\d+)$/)?.[1];
+  if (issue != null) return openIssues?.has(Number(issue)) === false;
+  // GitHub shares one number space for issues and PRs.
+  const number = s.key.match(/^(\d+):/)?.[1];
+  return number != null && openIssues?.has(Number(number)) === false && openPrs?.has(Number(number)) === false;
+}
+
 // Drops acked signals acked before `before` (ms) whose key is not in `live` (GitHub no longer shows it), so the same
-// signal coming back later is new again. `kinds` limits the pruning to those kinds. Returns the dropped keys.
-export function pruneSignals(st, { live = null, before = Date.now(), kinds = null } = {}) {
+// signal coming back later is new again. For unacked GitHub and ready signals, use the open targets and age limit.
+// `kinds` limits both rules. Returns the dropped keys.
+export function pruneSignals(st, { live = null, before = Date.now(), kinds = null, openIssues, openPrs, maxAgeMs = Infinity, now = Date.now() } = {}) {
   const state = stateOf(st);
-  const prunable = (s) => s.ack && Date.parse(s.ack.at) < before && (!kinds || kinds.includes(s.kind)) && !live?.has(s.key);
+  const prunable = (s) => {
+    if (live?.has(s.key) || (kinds && !kinds.includes(s.kind))) return false;
+    if (s.ack) return Date.parse(s.ack.at) < before;
+    if (s.kind !== "github" && s.kind !== "ready") return false;
+    const queued = Date.parse(s.queued ?? s.at);
+    if (!(queued < before)) return false;
+    return now - queued > maxAgeMs || closedTarget(s, openIssues, openPrs);
+  };
   return state.signals.remove(state.signals.all().filter(prunable).map((s) => s.key), prunable);
 }
