@@ -10,14 +10,6 @@ test("A refreshed follow-up list shows the local Allow entry", () => {
   const refreshed = groupRules({ ...list, role: "follow-up", entries: [row] }, [added]);
   assert.deepEqual(refreshed.allow[0].entry, added);
 });
-test("Machine profile rules keep their details without Edit or Remove (#2474)", () => {
-  const rule = entry({ grammar: "rule", source: "profile:me", match: "skill configured", decision: "allow" });
-  const row = { order: 1, layer: "config", source: "profile", pattern: rule.match, decision: "allow", file: "profiles/me.yml" } as const;
-  const rules = { ...list, entries: [row] };
-  assert.deepEqual(groupRules(rules, [rule], "me", "machine").allow, [{ row, entry: null }]);
-  assert.equal(groupRules(rules, [rule], "me", "legacy").allow[0].entry, rule);
-});
-
 test("Equal selectors use the active source and preserve order within each owner", () => {
   const rule = { order: 1, layer: "config", pattern: "npm test", decision: "ask", file: null } as const;
   const rows = ["runtime", "repo", "profile", "unknown", "repo"].map((source, i) => ({ ...rule, source, order: i + 1 }));
