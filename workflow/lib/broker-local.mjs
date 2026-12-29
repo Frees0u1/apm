@@ -10,9 +10,9 @@ import { isInside } from "./paths.mjs";
 
 // A local command: one the broker cannot classify, run by a writer (implementer, setup) inside its own worktree,
 // such as `python3 - <<'EOF'`, `node .apm/tmp/fix.mjs`, `sed -i`, `cp a b` or `cat >> file <<'EOF'`. It is local when it is
-// none of the programs below (network, privilege, installers, system control, shells and wrappers that hide another
-// command, and the tools other rules judge).
-export const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|busybox|toybox|parallel|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
+// none of the programs below (network, privilege, installers, system control, real-screen capture, shells and wrappers that
+// hide another command, and the tools other rules judge).
+export const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|screencapture|scrot|maim|grim|xwd|import|gnome-screenshot|spectacle|xfce4-screenshooter|flameshot|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|busybox|toybox|parallel|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
 // quotes or after a separator, followed by an option or a run verb.
 export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
@@ -40,7 +40,7 @@ function localProgram(words, ctx) {
   let rest = name === "npx" ? words.slice(1) : name === "npm" && words[1] === "exec" ? words.slice(2) : null;
   if (!rest) return NOT_LOCAL.test(name) ? null : words;
   while (/^(?:--no-install|--no|--offline|--)$/.test(rest[0] || "")) rest = rest.slice(1);
-  return rest.length && !NOT_LOCAL.test(rest[0]) && localBin(rest[0], ctx) ? rest : null;
+  return rest.length && !NOT_LOCAL.test(path.basename(rest[0])) && localBin(rest[0], ctx) ? rest : null;
 }
 // An interpreter's script that lies in a skills directory: a skill's own tool, such as
 // `node ~/.claude/skills/<skill>/scripts/check.mjs`. The directories are the kit's skills directories (ctx.kit) and the
@@ -226,12 +226,13 @@ function outsideRead(words, ctx) {
   const plain = new Set(words.slice(1).filter((w, i) => !w.startsWith("-") && !(w.length <= 1 && /^-[A-Za-z]$/.test(words[i]))));
   return pathWords(cmd, words).some((w) => plain.has(w) && knownOutside(w, ctx));
 }
-// Programs whose target is implicit (a system service, a package manager, a user's crontab or defaults): they carry no
-// path word to judge, so a pending one is never settled by unattended-allow. Package managers and `git config` are
-// system-wide only with `-g`/`--global`/`--system`.
-const SYSTEM_PROGRAM = /^(?:sudo|su|doas|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|gem|crontab|defaults|security|chsh|diskutil|mkfs)$/;
+// Programs whose target is implicit (a system service, a package manager, a user's crontab or defaults, or a real-screen
+// capture tool): they carry no path word to judge, so a pending one is never settled by unattended-allow. Package managers
+// and `git config` are system-wide only with `-g`/`--global`/`--system`.
+const SYSTEM_PROGRAM = /^(?:sudo|su|doas|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|gem|crontab|defaults|security|chsh|diskutil|mkfs|screencapture|scrot|maim|grim|xwd|import|gnome-screenshot|spectacle|xfce4-screenshooter|flameshot)$/;
 const GLOBAL_PROGRAM = /^(?:npm|pnpm|yarn|bun|git|cargo|go)$/;
 const GLOBAL_FLAG = /^(?:-g|--global|--system)$/;
+const EXEC_VALUE_OPT = /^(?:-w|--workspace|--prefix|--cache|--registry|--userconfig|--script-shell|--node-options)$/;
 // Whether a simple command names something the broker cannot place inside the run's worktree, so that unattended-allow
 // does not settle it: a brace word or a substitution it cannot read, a write redirect outside the worktree, a read
 // redirect that is not readable, a line that changed directory out of the worktree (ctx.leaves), a `cd` with no known
@@ -270,10 +271,38 @@ const isPlainRead = (words, cmd) => PLAIN_READS.test(words[0]) && !READ_UNSAFE.t
 const plainReadEscapes = (words, cmd, ctx) => (ctx.worktree
   ? outsideRead(words, ctx)
   : pathWords(cmd, words).some((w) => w !== "/dev/null" && !expands(w) && !(w.startsWith("~") && w !== "~" && !w.startsWith("~/")) && !readable(w, ctx)));
+const isSystemName = (w) => Boolean(w) && SYSTEM_PROGRAM.test(path.basename(w.replace(/@[^/]+$/, "")));
+function runnerArgs(words, prog) {
+  if (prog === "npx" || prog === "bunx") return words.slice(1);
+  if ((prog === "npm" && words[1] === "exec") || ((prog === "pnpm" || prog === "yarn") && words[1] === "dlx")) return words.slice(2);
+  return null;
+}
+// A package runner (`npx`, `npm exec`, `bunx`, `pnpm dlx`, `yarn dlx`) whose target or `-p`/`--package` names a system
+// program, or that runs a `-c`/`--call` shell string.
+function execSystemWide(words, prog) {
+  const rest = runnerArgs(words, prog);
+  if (!rest) return false;
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i];
+    if (w === "--") return isSystemName(rest[i + 1]);
+    if (w === "-c" || w === "--call" || w.startsWith("--call=")) return true;
+    if (w === "-p" || w === "--package") {
+      if (isSystemName(rest[++i])) return true;
+      continue;
+    }
+    if (w.startsWith("--package=")) {
+      if (isSystemName(w.slice("--package=".length))) return true;
+      continue;
+    }
+    if (EXEC_VALUE_OPT.test(w)) { i++; continue; }
+    if (!w.startsWith("-")) return isSystemName(w);
+  }
+  return false;
+}
 // A program with an implicit target, or a package manager or git run for the whole system.
 function systemWide(words) {
   const prog = path.basename(words[0]);
-  return SYSTEM_PROGRAM.test(prog) || (GLOBAL_PROGRAM.test(prog) && words.some((w) => GLOBAL_FLAG.test(w)));
+  return SYSTEM_PROGRAM.test(prog) || (GLOBAL_PROGRAM.test(prog) && words.some((w) => GLOBAL_FLAG.test(w))) || execSystemWide(words, prog);
 }
 // Whether a path word (also an option's or `key=`'s value) is not inside the worktree or expands.
 function valuesEscape(words, ctx) {

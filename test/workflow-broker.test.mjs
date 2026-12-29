@@ -3376,3 +3376,66 @@ test("broker: profile set|unset|edit and engine handoff stay pending as admin-as
     ctx: { ...ctx, rules: [{ match: "command apm-flow profile set *", decision: "deny" }] },
   }).decision, "deny");
 });
+
+test("broker: screencapture and other screen-capture commands hold as escapes-worktree for every worker role and allow via permissions.rules (#2469)", () => {
+  const roles = ["implementer", "setup", "planner", "reviewer", "verifier", "follow-up"];
+  const programs = [
+    "screencapture", "scrot", "maim", "grim", "xwd", "import",
+    "gnome-screenshot", "spectacle", "xfce4-screenshooter", "flameshot",
+  ];
+  const installedCtx = { ...ctx, binExists: () => true };
+  for (const role of roles) {
+    for (const unattended of [false, true]) {
+      for (const prog of programs) {
+        const d = decide({
+          run: { role, provider: "codebuddy" },
+          policy: rolePolicy({}, role),
+          grants: [],
+          request: bash(`${prog} .apm/tmp/s.png`),
+          ctx: { ...installedCtx, unattended },
+        });
+        assert.deepEqual([d.decision, d.rule, d.held], ["pending", `needs:command/${prog}`, "escapes-worktree"], `${role} unattended=${unattended}: ${prog}`);
+      }
+      for (const [cmd, rule] of [
+        ["/usr/sbin/screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["./screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["/usr/bin/scrot .apm/tmp/s.png", "needs:command/scrot"],
+        ["env FOO=1 screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["nice screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["nice -n 5 /usr/sbin/screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["time screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["timeout 5 screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["nohup screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["command screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["npx screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npx --no-install screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npx -y screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npx -p some-pkg screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npm exec screencapture -- -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npm exec --no -- screencapture -x .apm/tmp/s.png", "needs:command/npm"],
+        ["env FOO=1 npx screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+      ]) {
+        const d = decide({
+          run: { role, provider: "codebuddy" },
+          policy: rolePolicy({}, role),
+          grants: [],
+          request: bash(cmd),
+          ctx: { ...installedCtx, unattended },
+        });
+        assert.deepEqual([d.decision, d.rule, d.held], ["pending", rule, "escapes-worktree"], `${role} unattended=${unattended}: ${cmd}`);
+      }
+    }
+  }
+  // AC-3: a configured permissions.rules.<role> allow rule approves screencapture at tier 1.
+  const allowed = decide({
+    run: { role: "implementer", provider: "codebuddy" },
+    policy: rolePolicy({}, "implementer"),
+    grants: [],
+    request: bash("screencapture -x .apm/tmp/s.png"),
+    ctx: { ...ctx, rules: [{ match: "command screencapture *", decision: "allow" }] },
+  });
+  assert.deepEqual([allowed.decision, allowed.tier, allowed.rule], ["approve", 1, "rule:command screencapture *"]);
+  // Non-goals: headless screenshots and image inspection stay approved.
+  assert.equal(ask("implementer", bash("npm run screenshots -- --out .apm/tmp/after")).decision, "approve");
+  assert.equal(ask("implementer", bash("sips -g pixelWidth .apm/tmp/s.png")).decision, "approve");
+});
