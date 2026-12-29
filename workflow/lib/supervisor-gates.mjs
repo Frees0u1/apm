@@ -363,7 +363,7 @@ function pendingTarget(state, run, request) {
 // Pin the reviewed fixture harness and its bundled sources. A browser verification entry alone
 // cannot establish what a worker's script loads. Any change needs a new review.
 // Review changes to the harness and bundled code before updating this pin.
-export const REVIEWED_CAPTURE_DIGEST = "17de494e570c6d679fd2c5042b25bc7d7ece809c5ac8ef24d1c71b5425556713";
+export const REVIEWED_CAPTURE_DIGEST = "370d351db4c4961fe7c883296880aefce917c497cb77b20e12536d0f3aa18359";
 
 export function captureDigest(root) {
   const hash = createHash("sha256");

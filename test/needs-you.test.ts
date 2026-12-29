@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
-import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorNoteText, supervisorTagLabel } from "../client/needs-you.ts";
+import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, handledMeta, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorNoteText, supervisorTagLabel } from "../client/needs-you.ts";
 import { createI18n, t } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { decisionTitleText, ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
@@ -127,6 +127,21 @@ test("SUPERVISOR_STATUS_TAG: five states with the spec label, icon and color tok
 test("supervisorTagLabel names the state, then the note when there is one", () => {
   assert.equal(supervisorTagLabel({ state: "escalated", note: null, at: null }, t), "Supervisor: Escalated");
   assert.equal(supervisorTagLabel({ state: "failed", note: "answer refused", at: null }, t), "Supervisor: Failed. answer refused");
+});
+
+test("handledMeta shows the note one time (#2481)", () => {
+  const status = (note: string | null) => ({ state: "handled" as const, note, at: null });
+  // AC-1: "<option label>: <note>" with the same note in the status.
+  assert.deepEqual(handledMeta("Park it: X", true, status("X"), t), ["Park it: X"]);
+  // AC-2: no note, so the summary and the note are both the option label.
+  assert.deepEqual(handledMeta("Park it", true, status("Park it"), t), ["Park it"]);
+  // No title: the summary is the title and the meta line shows no summary, nor a note the title already holds.
+  assert.deepEqual(handledMeta("Park it: X", false, status("X"), t), []);
+  // AC-3: a different note shows next to the summary.
+  assert.deepEqual(handledMeta("allowed once", true, status("read-only command"), t), ["allowed once", "read-only command"]);
+  // A short note inside an unrelated summary is not hidden.
+  assert.deepEqual(handledMeta("Park it: waits", true, status("it"), t), ["Park it: waits", "it"]);
+  assert.deepEqual(handledMeta("allowed once", true, undefined, t), ["allowed once"]);
 });
 
 test("AC-6/AC-7 (#2404): the note and the tag label use the localized noteMsg, with note as the fallback", () => {
