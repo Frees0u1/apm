@@ -45,10 +45,12 @@ test("manifest: every entry names known capabilities and roles, and each role's 
 test("manifest: lookup takes the sub-command's entry, else the command's; apmRules allow and deny by prefix", () => {
   assert.equal(lookup("profile", "use").key, "profile use");
   assert.deepEqual(lookup("profile", "use").roles, []);
-  assert.equal(lookup("profile", "ls").key, "profile");
+  assert.equal(lookup("profile", "ls").key, "profile ls");
+  assert.equal(lookup("repos", "list").key, "repos");
   assert.equal(lookup("nope"), null);
   const verifier = apmRules("verifier");
-  assert.ok(verifier.allow.includes("status") && verifier.allow.includes("identity check") && verifier.allow.includes("profile"));
+  assert.ok(verifier.allow.includes("status") && verifier.allow.includes("identity check") && verifier.allow.includes("profile ls"));
+  assert.ok(!verifier.allow.includes("profile") && !verifier.allow.includes("engine"));
   assert.ok(verifier.deny.includes("profile use"));
   assert.ok(!verifier.allow.includes("pr-label") && !verifier.allow.includes("report post"));
   // Waiting on CI is the maintainer's: no agent role runs `apm-flow ci`.
@@ -69,14 +71,33 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.ok(apmRules("supervisor").deny.includes("work close"));
   assert.deepEqual(lookup("work", "close").roles, []);
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
-  // `request file` is an ask for every role: no deny (a deny in every list reaches the primary checkout), no allow
-  // that covers it (the whole `request` command is not allowed, its other sub-commands are one by one).
+  // `request file`, `profile set|unset|edit` and `engine handoff` are asks for every role: no deny (a deny in every
+  // list reaches the primary checkout), no blanket allow on their parent commands, and read sub-commands allowed one by one.
+  const adminAsks = ["profile set", "profile unset", "profile edit", "engine handoff"];
+  const profileReads = ["profile ls", "profile list", "profile show", "profile diff", "profile export"];
+  const engineReads = ["engine status", "engine runs", "engine asks", "engine run", "engine signals", "engine line", "engine merge-queue", "engine panel", "engine serve"];
   assert.equal(lookup("request", "file").ask, true);
+  for (const key of adminAsks) {
+    const [cmd, sub] = key.split(" ");
+    const entry = lookup(cmd, sub);
+    assert.deepEqual([entry.caps, entry.roles, entry.ask], [["admin"], [], true], key);
+  }
   for (const r of [...RUN_ROLES, "supervisor"]) {
     const { allow, deny, ask } = apmRules(r);
-    assert.deepEqual(ask, ["request file"], r);
+    assert.deepEqual(ask, [...adminAsks, "request file"], r);
     assert.ok(!deny.includes("request file") && !allow.includes("request") && !allow.includes("request file"), r);
     assert.ok(allow.includes("request check") && allow.includes("request verify"), r);
+    assert.ok(!allow.includes("profile") && !allow.includes("engine"), r);
+    for (const key of adminAsks) assert.ok(!deny.includes(key) && !allow.includes(key), `${r}: ${key}`);
+    for (const key of [...profileReads, ...engineReads]) assert.ok(allow.includes(key), `${r}: ${key}`);
+    for (const key of ["profile use", "profile drain", "profile drop-provider", "profile new", "profile save", "engine cancel", "engine retry", "engine permission", "engine quiesce"]) {
+      assert.ok(deny.includes(key), `${r}: ${key} stays denied`);
+    }
+    if (r === "supervisor") {
+      assert.ok(allow.includes("engine tick") && allow.includes("engine ack"), "supervisor keeps engine tick and ack");
+    } else {
+      assert.ok(deny.includes("engine tick") && deny.includes("engine ack"), `${r}: engine tick and ack stay denied`);
+    }
   }
   // `identity token` prints an installation token: no role runs it. The gh and git wrappers run it as their own subprocess.
   assert.deepEqual(lookup("identity", "token").roles, []);
@@ -122,6 +143,15 @@ test("compile: claude and codebuddy get tool allowlists and deny rules from the 
     assert.ok(impl.allow.includes("Edit(//r/.worktrees/issue-1/**)") && impl.allow.includes("Bash(git push:*)") && impl.allow.includes("Bash(apm-flow pr-assets:*)"));
     for (const r of ["Bash(gh pr create:*)", "Bash(gh pr edit:*)", "Bash(apm-flow pr-label:*)"]) assert.ok(!impl.allow.includes(r), `${provider} leaves ${r} to the broker`);
     assert.ok(impl.deny.includes("Bash(gh pr merge:*)") && !impl.deny.includes("Edit"));
+    for (const role of POLICY_ROLES) {
+      const p = compile({}, role, provider, vars).settings.permissions;
+      for (const cmd of ["profile set", "profile unset", "profile edit", "engine handoff"]) {
+        const rule = `Bash(apm-flow ${cmd}:*)`;
+        assert.ok(p.ask.includes(rule), `${provider} ${role} asks for ${cmd}`);
+        assert.ok(!p.deny.includes(rule) && !p.allow.includes(rule), `${provider} ${role} neither denies nor allows ${cmd}`);
+      }
+      assert.ok(!p.allow.includes("Bash(apm-flow profile:*)") && !p.allow.includes("Bash(apm-flow engine:*)"), `${provider} ${role} has no blanket parent allow`);
+    }
   }
   // The implementer's checks: commands.test, commands.setup and the configured `checks`. An allow rule whose
   // placeholder is empty is left out (no setup command: no setup rule), and a profile that drops test drops them all.

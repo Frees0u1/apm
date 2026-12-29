@@ -120,7 +120,7 @@ test("intake ask: no compiled allow covers request file, none denies it, and the
       assert.ok(!allow.some((r) => /^Bash\(apm-flow request(?::\*|\s*\*)?\)$/.test(r)), `${provider}/${role}: a prefix allow covers request file`);
       assert.ok(allow.includes("Bash(apm-flow request check:*)") && allow.includes("Bash(apm-flow request verify:*)"), `${provider}/${role}`);
       assert.ok(!deny.some((r) => r.includes("request file")), `${provider}/${role}: deny list holds request file`);
-      assert.deepEqual(ask, ["Bash(apm-flow request file:*)"], `${provider}/${role}`);
+      assert.ok(ask.includes("Bash(apm-flow request file:*)"), `${provider}/${role}`);
     }
   }
   // Codex and agy: no allow covers it either (the broker answers).
