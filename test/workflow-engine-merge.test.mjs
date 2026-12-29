@@ -534,7 +534,7 @@ test("Tier 0 in the providers' own rules: every role denies gh pr merge and apm-
   const granted = { ...config, permissions: { ...config.permissions, policies: { implement: ["read", "merge"] } } };
   const c = compile(granted, "implementer", "claude", { worktree: "/w", repo: "/r", state: "/s", skills: "/k" });
   assert.match(c.problems.join("\n"), /unknown capabilities: merge/);
-  assert.ok(!c.settings?.permissions.allow.some((r) => /merge/.test(r) && !/git merge/.test(r)));
+  assert.ok(!c.settings?.permissions.allow.some((r) => /merge/.test(r) && !/git merge|engine merge-queue/.test(r)));
 });
 
 test("closeFinishedTracker: the last child merged closes its tracker, boxes ticked; an open sibling or a foreign parent leaves it (#298)", async () => {

@@ -5,6 +5,17 @@ import {
 } from "../workflow/lib/protocol.mjs";
 
 const opts = { maintainers: ["alice"], agents: ["claude", "codex"] };
+
+test("Explore warns only when the first model is light", async () => {
+  const { exploreLightProblem } = await import("../workflow/lib/protocol.mjs");
+  const tiers = { deep: "opus", light: "luna", standard: "sol" };
+  for (const Explore of ["light", ["luna", "standard"]]) {
+    assert.match(exploreLightProblem({ tiers, models: { Explore } }), /light/);
+  }
+  for (const Explore of ["standard", "deep", undefined, "unknown", ["sol", "light"]]) {
+    assert.equal(exploreLightProblem({ tiers, models: { Explore } }), null);
+  }
+});
 const c = (at, body, login = "alice", extra = {}) => ({ at: `2026-12-01T00:00:${String(at).padStart(2, "0")}Z`, body, login, bot: false, ...extra });
 
 test("markers: one definition, apm namespace", () => {
