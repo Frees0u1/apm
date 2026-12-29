@@ -34,6 +34,18 @@ export function showDecision(dir, id, asJson) {
 }
 
 const DEFAULT_PAGE = 50;
+function parseSinceBound(since, now) {
+  if (since === null || since === undefined) return null;
+  const lower = /^\d+h$/.test(since) ? now - Number.parseInt(since, 10) * 3600_000 : Date.parse(since);
+  if (Number.isNaN(lower)) throw fail(`--since: not an ISO time or <n>h: ${since}`);
+  return lower;
+}
+function parsePageLimit(limit) {
+  const size = limit === null || limit === undefined ? DEFAULT_PAGE : Number(limit);
+  if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
+  return size;
+}
+
 // `engine runs --rows`: one page of the Runs list's rows the panel leaves out (so never the live or attention runs the panel
 // always carries), newest admitted first, as the panel's slim rows. since: an ISO time or `24h`, the window's lower bound;
 // before: a run id, the page starts after it (the panel's runsCursor, then the last row of the previous page); limit: rows.
@@ -41,10 +53,8 @@ const DEFAULT_PAGE = 50;
 // its old pages (the run left the page set or storage); a missing `before` reads the first page. Order is admitted time
 // descending, then run id descending (`newestFirst`).
 export function runRows(runs, { since, before, limit, now }) {
-  const lower = since === null ? null : /^\d+h$/.test(since) ? now - Number.parseInt(since, 10) * 3600_000 : Date.parse(since);
-  if (lower !== null && Number.isNaN(lower)) throw fail(`--since: not an ISO time or <n>h: ${since}`);
-  const size = limit === null ? DEFAULT_PAGE : Number(limit);
-  if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
+  const lower = parseSinceBound(since, now);
+  const size = parsePageLimit(limit);
   // The cursor is found among all runs: it may have become live or left the window since the previous page, so the page
   // is read from the full sorted list and the anchor stays in place across state changes.
   const sorted = [...runs].sort(newestFirst);
@@ -64,8 +74,7 @@ export function runRows(runs, { since, before, limit, now }) {
 // `attentionRuns` selects), from the live run set, in the same order. Pinned runs
 // are attention by definition here, so they are kept, not left out.
 export function attentionRunRows(runs, { before, limit }) {
-  const size = limit === null ? DEFAULT_PAGE : Number(limit);
-  if (!Number.isInteger(size) || size < 1) throw fail(`--limit: not a positive integer: ${limit}`);
+  const size = parsePageLimit(limit);
   const sorted = [...runs].filter((r) => attentionRuns([r]).length > 0).sort(newestFirst);
   let from = 0;
   let restarted = false;
@@ -76,6 +85,21 @@ export function attentionRunRows(runs, { before, limit }) {
   }
   const page = sorted.slice(from, from + size);
   return { runs: page.map((r) => slimRun(r, null)), more: sorted.length - from - page.length, cursor: page.at(-1)?.run ?? null, restarted };
+}
+
+// Reads one page for `engine runs --rows` (and `engine serve` op `runs`) without JSON round-tripping.
+// When `since` gives a lower bound, reads only the index plus day folders from `utcDay(lower)` onward (matching
+// `panelState`), widening to the full registry only when `before` names a run outside that narrowed set.
+export function readRunRows(dir, { attention = false, since = null, before = null, limit = null, now = Date.now() } = {}) {
+  if (attention) return attentionRunRows(liveRunSet(stateOf(dir)), { before, limit });
+  const lower = parseSinceBound(since, now);
+  parsePageLimit(limit);
+  const state = stateOf(dir);
+  let runs = lower === null ? listRuns(state) : listRuns(state, { since: lower });
+  if (lower !== null && before !== null && !runs.some((r) => r.run === before)) {
+    runs = listRuns(state);
+  }
+  return runRows(runs, { since, before, limit, now });
 }
 
 // The queue view (merge-queue.mjs queueView) over the read-only record file, with nothing folded, migrated, locked or
@@ -114,8 +138,7 @@ export function engineRead(sub, dir, { flag, option, positional }, usageLine) {
     const rows = flag("--rows");
     const attention = flag("--attention");
     if (attention && !rows) throw fail(`--attention: needs --rows`, true);
-    if (rows && attention) return { out: json(attentionRunRows(liveRunSet(stateOf(dir)), { before: option("--before", null), limit: option("--limit", null) })) };
-    if (rows) return { out: json(runRows(listRuns(stateOf(dir)), { since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
+    if (rows) return { out: json(readRunRows(dir, { attention, since: option("--since", null), before: option("--before", null), limit: option("--limit", null), now: Date.now() })) };
     // Without --all or --state only live, unrouted and today's runs are read (the index plus the last day folder).
     const runs = listRuns(stateOf(dir), states || all ? {} : { since: Date.now() - 24 * 3600_000 }).filter((r) => states ? states.includes(r.state) : all || !ENDED.includes(r.state) || attentionRuns([r]).length);
     // --all reads the whole history, so the text says which days that is; --json stays an array unless --range asks for the envelope.

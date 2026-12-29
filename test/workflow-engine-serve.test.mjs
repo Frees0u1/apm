@@ -56,6 +56,8 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
     ...["status", "inbox", "runs", "runtime", "sidebar"].map((part, i) => ({ id: 8 + i, op: `panel-${part}` })),
     { id: 13, op: "permission-view" },
     { id: 14, op: "config-page" },
+    { id: 15, op: "supervisor-summary", args: { since: "2026-12-01T00:00:00.000Z" } },
+    { id: 16, op: "supervisor-summary" },
   ];
   const r = cli(["engine", "serve", "--stdio"], requests.map((q) => JSON.stringify(q)).join("\n") + "\n");
   assert.equal(r.status, 0, r.stderr);
@@ -87,6 +89,9 @@ test("serve: each op answers the same JSON as its one-shot command (AC-1, AC-4, 
   assert.deepEqual(by[13], { permissionRules, permissionEntries });
   assert.deepEqual(permissionRules, one("permissions", "rules", "--json"));
   assert.deepEqual(permissionEntries, one("permissions", "entry", "list", "--json"));
+  // The `supervisor-summary` op returns the same JSON as `supervisor summary --json --since <iso>`.
+  assert.deepEqual(by[15], one("supervisor", "summary", "--json", "--since", "2026-12-01T00:00:00.000Z"));
+  assert.deepEqual(Object.keys(by[16]).sort(), ["code", "defects", "permissions", "since", "swaps"]);
 });
 
 test("serve: config-page loads no config and computes no rules; config-view still passes the config; permission-view gives {} when the config does not load (AC-1, AC-2)", () => {
@@ -123,6 +128,7 @@ test("serve: a bad line gets an ok:false reply and the worker goes on (AC-2)", (
   assert.equal(badKey.ok, false);
   assert.match(badKey.error, /unknown arg state/);
   assert.match(ask('{"id":8,"op":"runs","args":{"toString":"x"}}').error, /unknown arg toString/);
+  assert.match(ask('{"id":12,"op":"supervisor-summary","args":{"foo":"bar"}}').error, /supervisor-summary: unknown arg foo/);
   assert.match(ask('{"id":9,"op":"constructor"}').error, /unknown op/);
   for (const op of ["hello", "panel-live", "panel-status", "panel-inbox", "panel-runs", "panel-runtime", "panel-sidebar", "merge-queue", "config-view", "config-page", "permission-view"]) assert.deepEqual(ask(`{"id":10,"op":"${op}","args":{"foo":true}}`), { id: 10, ok: false, error: `${op}: unknown arg foo` });
   assert.equal(ask('{"id":11,"op":"hello","args":{}}').ok, true);

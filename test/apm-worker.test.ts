@@ -295,6 +295,19 @@ test("apm worker: an older engine serve that does not know config-page is read t
   h.worker.stop();
 });
 
+test("apm worker: an older engine serve that does not know supervisor-summary falls back to one-shot supervisor summary with no restart (#2450)", async () => {
+  const h = harness();
+  h.state.unknown.add("supervisor-summary");
+  h.state.fallbackOut = '{"since":"2026-12-28T00:00:00.000Z","swaps":1,"permissions":{"approved":2,"escalated":0},"code":{"approved":1,"escalated":0},"defects":[]}';
+  const got = await h.worker.read("/c", "supervisor-summary", { since: "2026-12-28T00:00:00.000Z" });
+  assert.equal((got as { swaps: number }).swaps, 1);
+  assert.deepEqual(h.state.fallbackCalls, [["supervisor", "summary", "--json", "--since", "2026-12-28T00:00:00.000Z"]]);
+  assert.equal(h.children.length, 1, "the worker stays; no restart");
+  assert.equal(((await h.worker.read("/c", "merge-queue")) as { op: string }).op, "merge-queue");
+  assert.equal(h.state.fallbackCalls.length, 1);
+  h.worker.stop();
+});
+
 test("apm worker: the fallback arguments match each worker op", () => {
   assert.deepEqual(fallbackArgs("panel-live"), ["engine", "panel", "--live", "--json"]);
   for (const part of ["status", "inbox", "runs", "runtime", "sidebar"] as const) assert.deepEqual(fallbackArgs(`panel-${part}`), ["engine", "panel", "--live", "--part", part, "--json"]);
@@ -302,6 +315,8 @@ test("apm worker: the fallback arguments match each worker op", () => {
   assert.deepEqual(fallbackArgs("config-view"), ["config", "--view", "--json"]);
   assert.deepEqual(fallbackArgs("permission-view"), ["config", "--view", "--json"]);
   assert.deepEqual(fallbackArgs("config-page"), ["config", "--view", "--json"]);
+  assert.deepEqual(fallbackArgs("supervisor-summary", { since: "2026-12-28T00:00:00.000Z" }), ["supervisor", "summary", "--json", "--since", "2026-12-28T00:00:00.000Z"]);
+  assert.deepEqual(fallbackArgs("supervisor-summary"), ["supervisor", "summary", "--json"]);
   assert.deepEqual(fallbackArgs("runs", { all: true, since: "24h", before: "f49", limit: 50 }), ["engine", "runs", "--rows", "--json", "--all", "--since", "24h", "--before", "f49", "--limit", "50"]);
   assert.deepEqual(fallbackArgs("runs", { attention: true, limit: 50 }), ["engine", "runs", "--rows", "--json", "--attention", "--limit", "50"]);
 });

@@ -11,9 +11,10 @@ import { ignore } from "../shared/ignore.mjs";
 import { isLoadFailure } from "./engine-host.ts";
 
 type PanelPartOp = "panel-status" | "panel-inbox" | "panel-runs" | "panel-runtime" | "panel-sidebar";
-export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "config-page" | "permission-view";
+export type WorkerOp = "panel-live" | PanelPartOp | "merge-queue" | "runs" | "config-view" | "config-page" | "permission-view" | "supervisor-summary";
 export type RunsArgs = { all?: boolean; attention?: boolean; since?: string; before?: string; limit?: number };
-export type ReadArgs = RunsArgs | Record<string, never>;
+type SupervisorSummaryArgs = { since?: string };
+export type ReadArgs = RunsArgs | SupervisorSummaryArgs | Record<string, never>;
 
 export const REQUEST_TIMEOUT_MS = 60_000;
 const STDERR_KEEP = 4096;
@@ -42,6 +43,10 @@ export function fallbackArgs(op: WorkerOp, args: ReadArgs = {}): string[] {
   if (op.startsWith("panel-")) return ["engine", "panel", "--live", "--part", op.slice("panel-".length), "--json"];
   if (op === "merge-queue") return ["engine", "merge-queue", "--json"];
   if (op === "config-view" || op === "config-page" || op === "permission-view") return ["config", "--view", "--json"];
+  if (op === "supervisor-summary") {
+    const a = args as SupervisorSummaryArgs;
+    return ["supervisor", "summary", "--json", ...(a.since !== undefined ? ["--since", a.since] : [])];
+  }
   const a = args as RunsArgs;
   return [
     "engine", "runs", "--rows", "--json",

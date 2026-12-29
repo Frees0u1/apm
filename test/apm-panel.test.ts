@@ -2,7 +2,8 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, READ_TTL_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { carriesDiagnostics } from "../client/task-brief.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
 import { ENGLISH, renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
@@ -15,7 +16,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, runsPageSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -333,6 +334,47 @@ test("apm server: runsPage reads the first page with no before and omits --befor
   f.outputs["engine runs --rows --json --attention --before w1 --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
   assert.deepEqual((await createApm(f.deps).attentionPage("acme/widgets", "w1")).cursor, null);
   await assert.rejects(createApm(f.deps).attentionPage("evil/repo"), /not one of/);
+});
+
+test("apm server: runsPage compacts rows (passing runsPageSchema, carriesDiagnostics false) and caches for READ_TTL_MS with changed/forgetRepo invalidation (#2450)", async () => {
+  let now = NOW;
+  const f = fakes({ now: () => now });
+  const raw = run({
+    run: "f1",
+    note: null,
+    agentId: null,
+    delivery: { source: "comment", checked: { ok: true }, lastError: null, publishError: null, evidence: [{ at: iso(1000), seconds: 2, text: "hi", error: null }] },
+    denials: [{ shape: "git push", rule: "deny" }],
+  });
+  f.outputs["engine runs --rows --json --all --since 24h --limit 50"] = { runs: [raw], more: 0, cursor: "f1", restarted: false };
+  f.outputs["engine runs --rows --json --attention --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
+  const apm = createApm(f.deps);
+  const page = await apm.runsPage("acme/widgets");
+  const wire = page.runs[0] as unknown as Record<string, unknown>;
+  assert.equal("note" in wire, false, "null fields stripped");
+  assert.equal("denials" in wire, false, "denials stripped");
+  assert.equal("evidence" in (wire.delivery as Record<string, unknown>), false, "delivery.evidence stripped");
+  assert.equal("checked" in (wire.delivery as Record<string, unknown>), false, "delivery.checked stripped");
+  const reparsed = runsPageSchema.parse(page);
+  assert.equal(carriesDiagnostics(reparsed.runs[0]), false, "TaskBrief fetches full diagnostics on demand via apm.run.get");
+  // Cache hit inside READ_TTL_MS for both runsPage and attentionPage.
+  await apm.runsPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  assert.equal(f.calls.length, 2, "one worker call each inside READ_TTL_MS");
+  // changed(repo) clears both caches.
+  apm.changed("acme/widgets");
+  await apm.runsPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  assert.equal(f.calls.length, 4, "changed invalidates cached pages");
+  // forgetRepo(repo) clears both caches.
+  apm.forgetRepo("acme/widgets");
+  await apm.runsPage("acme/widgets");
+  assert.equal(f.calls.length, 5, "forgetRepo invalidates cached pages");
+  // Expiry after READ_TTL_MS reads again.
+  now += READ_TTL_MS;
+  await apm.runsPage("acme/widgets");
+  assert.equal(f.calls.length, 6, "expired page reads again");
 });
 
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
