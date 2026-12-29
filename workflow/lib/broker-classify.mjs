@@ -11,6 +11,8 @@ import { checkEntries } from "../../shared/config-schema.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
 import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTempArea, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
+import { parseArgs } from "./cli-args.mjs";
+import { FLAGS } from "./cli-flags.mjs";
 import { fileReads, fileWrites, literalWords, parseCommand, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { GO_MODULE_HOSTS, NPM_ROOT, NPM_VIEW, PASEO_READ, dryRunQuery, goRegistryQuery, helpQuery, isQuery, npmViewQuery, providerInfoQuery, pyRegistryQuery } from "./read-queries.mjs";
 import { hostIn } from "./fetch-host.mjs";
@@ -121,8 +123,15 @@ function sameScript(script, tree, ctx) {
 // `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null. It matches a node script path
 // of any directory on purpose: the callers that deny or ask use it, where a broad match is safer. `classifyWords` approves
 // the node form only for a trusted script (`trustedApmScript`).
-export function apmFlowCommand(cmd) {
+export function apmFlowCommand(cmd, words = null) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+-\S+)*(?:\s+([a-z][\w-]*))?/.exec(cmd);
+  if (m?.[1] === "repos") {
+    // The CLI takes the action from the positionals after consuming --scan values.
+    const tokens = words ?? cmd.split(/\s+/);
+    const argv = tokens.slice(tokens.indexOf("repos"));
+    const { positional } = parseArgs(argv, FLAGS);
+    return ["repos", positional[1] ?? null];
+  }
   return m ? [m[1] || "help", m[2] || null] : null;
 }
 const APM_VERSION = /^(?:apm-flow|node (?:\.\/)?bin\/apm-flow\.mjs) --version$/;
@@ -677,7 +686,8 @@ function byShape(cmd, ctx, words) {
 }
 
 function classifyWords(cmd, ctx, words = null, literal = null) {
-  const apm = apmFlowCommand(cmd) && trustedApmScript(cmd, ctx, words) ? apmFlowCommand(cmd) : null;
+  const command = apmFlowCommand(cmd, words);
+  const apm = command && trustedApmScript(cmd, ctx, words) ? command : null;
   // `apm-flow [<cmd> [<sub>]] --help|-h` prints the usage and exits before the command runs (bin/cli.mjs checkArgs).
   if (apm && APM_VERSION.test(cmd)) return { apm: lookup("version"), name: "version" };
   if (apm && APM_HELP.test(cmd)) return { apm: lookup("help"), name: "help" };

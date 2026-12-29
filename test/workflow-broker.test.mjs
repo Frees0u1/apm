@@ -69,6 +69,10 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
 test("bare reads and non-blocking switches use their actual effects", () => {
   for (const role of ["implementer", "supervisor", "verifier"]) {
     assert.equal(ask(role, bash("apm-flow repos --json prune")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow repos --scan bar prune")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow repos --scan 'two words' prune")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow repos --scan prune")).decision, "approve");
+    assert.equal(ask(role, bash("apm-flow repos --foo bar prune")).decision, "deny");
     assert.equal(ask(role, bash("apm-flow permissions --json grant")).decision, "deny");
     assert.equal(ask(role, bash("apm-flow engine --json cancel r1")).decision, "deny");
     assert.equal(ask(role, bash("apm-flow repos --json list")).decision, "approve");

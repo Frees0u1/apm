@@ -462,13 +462,16 @@ function maintainerDecision(env, hit, out) {
     if (u.kind !== "command") return [];
     if (u.c?.cap === "read" && u.words[0] === "apm-flow" && u.words[1] === "labels") return [];
     return runs(u.words).map((words) => {
-      const command = apmFlowCommand(words.join(" "));
+      const command = apmFlowCommand(words.join(" "), words);
       if (!command) return null;
+      if (command[0] === "repos" && command[1] && !Object.hasOwn(MANIFEST.repos.subs, command[1])) {
+        return { key: "repos invalid", ask: true };
+      }
       if (command[0] === "engine" && command[1] === "non-blocking" && nonBlockingRead(u, words)) return null;
       return lookup(...command);
     });
   }).filter((entry) => entry?.ask && entry.key !== "request file");
-  const forbidden = admins.find((entry) => ["merge", "ci", "identity token", "notify emit", "epic", "epic park", "epic release"].includes(entry.key));
+  const forbidden = admins.find((entry) => ["merge", "ci", "identity token", "notify emit", "epic", "epic park", "epic release", "repos invalid"].includes(entry.key));
   if (forbidden) return out("deny", `manifest:${forbidden.key}`);
   const admin = admins[0];
   if (admin) {
