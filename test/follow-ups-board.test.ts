@@ -11,7 +11,7 @@ import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
   applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, hintsToSend, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
-  diffChanged, lineDiff, proposalProblem, clockText, whenText, historyState, mergeHistory, linkRefs, splitTables, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
+  acceptProposal, diffChanged, lineDiff, proposalProblem, restoreDraft, clockText, whenText, historyState, mergeHistory, linkRefs, splitTables, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
 import { followUpActions, followUpEditArgs, followUpMissingArgs } from "../server/follow-up-actions.ts";
@@ -642,4 +642,18 @@ test("The rewrite proposal shows as a line diff and runs the checks of a manual 
   assert.equal(proposalProblem({ question: "  ", hints: [] }), "questionRequired");
   assert.equal(proposalProblem({ question: "--json", hints: [] }), "flagPrefix");
   assert.equal(proposalProblem({ question: "ok", hints: ["fine", "-x"] }), "flagPrefix");
+});
+
+test("Accept fills the typed draft; Discard after Accept restores the draft from before and keeps the other fields", () => {
+  const proposal = { question: "New question", hints: ["a", "b"] };
+  // Nothing typed before: Accept sets both fields; Discard removes them, so the stored text shows again.
+  type Draft = { title?: string; question?: string; hints?: string };
+  const accepted = acceptProposal<Draft>({ title: "T" }, proposal);
+  assert.deepEqual(accepted, { title: "T", question: "New question", hints: "a\nb" });
+  assert.deepEqual(restoreDraft(accepted, {}), { title: "T" });
+  // The user had typed a question before: Discard puts that text back, and a title edited after Accept stays.
+  const typed = acceptProposal<Draft>({ question: "My edit" }, proposal);
+  assert.deepEqual(restoreDraft({ ...typed, title: "Later" }, { question: "My edit" }), { title: "Later", question: "My edit" });
+  // An empty hints list is a typed empty text, not an untyped field.
+  assert.equal(acceptProposal<Draft>({}, { question: "q", hints: [] }).hints, "");
 });

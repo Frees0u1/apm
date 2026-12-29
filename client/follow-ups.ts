@@ -243,6 +243,14 @@ export function proposalProblem(p: RewriteProposal): "questionRequired" | "flagP
   if (!p.question.trim()) return "questionRequired";
   return isCliFlagText(p.question) || p.hints.some(isCliFlagText) ? "flagPrefix" : null;
 }
+// Accept puts the proposal into the typed draft of the sheet; Discard after Accept puts the draft values from before back (an
+// untyped field has no draft value and shows the stored text again). Both leave the other fields of the draft as they are.
+type QuestionHintsDraft = { question?: string; hints?: string };
+export const acceptProposal = <D extends QuestionHintsDraft>(draft: D, p: RewriteProposal): D => ({ ...draft, question: p.question, hints: p.hints.join("\n") });
+export function restoreDraft<D extends QuestionHintsDraft>(draft: D, before: QuestionHintsDraft): D {
+  const { question: _question, hints: _hints, ...rest } = draft;
+  return { ...rest, ...(before.question !== undefined ? { question: before.question } : {}), ...(before.hints !== undefined ? { hints: before.hints } : {}) } as D;
+}
 type DiffLine = { kind: "same" | "add" | "del"; text: string };
 // A line diff of two texts (longest common subsequence). The proposal shows as the change against the current text.
 export function lineDiff(before: string, after: string): DiffLine[] {

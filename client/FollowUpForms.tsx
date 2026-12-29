@@ -10,7 +10,7 @@ import { followUpEdit, followUpGet, followUpRewrite } from "../shared/follow-up-
 import type { FollowUpRow } from "../shared/panel.ts";
 import {
   applyDayPreset, DAY_LABEL, DEFAULT_SCHEDULE_TIME, editScheduleTurnsOn, expandDays, FOLLOW_UP_DAYS, isCliFlagText, hintsToSend, normalizeLocalTime, parseSubjectNumber, parseUntilDate, serializeDays, toggleDay,
-  diffChanged, lineDiff, proposalProblem, type FollowUpDay, type RewriteProposal,
+  acceptProposal, diffChanged, lineDiff, restoreDraft, proposalProblem, type FollowUpDay, type RewriteProposal,
 } from "./follow-ups";
 import { useT } from "./i18n";
 import { Btn, InlineError, INPUT_FONT_COMPACT, MONO, msg, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
@@ -372,14 +372,14 @@ export function EditFollowUpSheet({ repo, row, fromMissing = false, onSaved, onC
   };
   const accept = () => {
     if (!proposal || proposalProblem(proposal)) return;
-    setDraft((d) => ({ ...d, question: proposal.question, hints: proposal.hints.join("\n") }));
+    setDraft((d) => acceptProposal(d, proposal));
     setVersion((v) => v + 1);
     setProposal({ ...proposal, accepted: true });
   };
   const discard = () => {
     // After Accept, Discard puts the text from before back; before Accept it only drops the proposal.
     if (proposal?.accepted) {
-      setDraft(({ question: _q, hints: _h, ...rest }) => ({ ...rest, ...(proposal.before.draftQuestion !== undefined ? { question: proposal.before.draftQuestion } : {}), ...(proposal.before.draftHints !== undefined ? { hints: proposal.before.draftHints } : {}) }));
+      setDraft((d) => restoreDraft(d, { question: proposal.before.draftQuestion, hints: proposal.before.draftHints }));
       setVersion((v) => v + 1);
     }
     setProposal(null);
