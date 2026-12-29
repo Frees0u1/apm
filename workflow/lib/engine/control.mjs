@@ -19,7 +19,6 @@ import { relinkReviewer } from "./reviews.mjs";
 import { ACTIVE_STATES, hasHandle, listRuns, ownsTarget, readRun, transition, updateRun } from "./runs.mjs";
 import { filesState } from "./state/index.mjs";
 import { appendEvent, readQueue } from "./store.mjs";
-import { recordExpiredHostPauses } from "./host-load.mjs";
 import { editQueue, enqueueJobs } from "./queue.mjs";
 import { activeDispatchPause } from "./work-stops.mjs";
 
@@ -116,8 +115,7 @@ export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () =
 // stopped work is never silently lost.
 export async function enforceHardOff(engine) {
   if (!engine.dryRun && typeof engine.store?.pruneRuntime === "function") {
-    recordExpiredHostPauses(engine);
-    const expired = engine.store.pruneRuntime();
+    const expired = engine.store.pruneRuntime({ events: engineState(engine).events });
     const expiredStopped = expired
       .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
       .flatMap((e) => e.stopped);

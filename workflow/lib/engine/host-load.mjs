@@ -18,10 +18,10 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { ignore } from "../../../shared/ignore.mjs";
 import { emitNotify } from "../notify.mjs";
-import { isExpired } from "../config/store.mjs";
+import { HOST_REASON, isHostLoadPause } from "../config/store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
-const HOST_REASON = "host:";
+export { isHostLoadPause };
 const MEMORY = "memory pressure";
 const CPU = "CPU ";
 const PRESSURE = { warn: 2, critical: 4 };
@@ -120,7 +120,6 @@ export function hostOverload(reading, cfg, share = 1) {
   return out;
 }
 
-export const isHostLoadPause = (e) => e?.kind === "pause" && !e.provider && e.by === "engine" && String(e.reason || "").startsWith(HOST_REASON);
 
 // The reading the limits judge: the CPU times become the CPU share over the samples in the state doc (a new engine
 // process goes on with them).
@@ -219,27 +218,11 @@ export function hostFseventsd(where, now) {
   return { at: f.at, rssMB: f.rssMB, limitMB: f.limitMB };
 }
 
-// Expired entries can survive a restart. The tick lease protects the read and append.
-export function recordExpiredHostPauses(engine) {
-  const { store } = engine;
-  if (engine.dryRun || !store) return;
-  const now = store.now();
-  const expired = store.runtime({ kind: "pause", includeExpired: true })
-    .filter(e => isHostLoadPause(e) && isExpired(e, now));
-  if (!expired.length) return;
-  const since = Math.min(...expired.map(e => Date.parse(e.until)));
-  const { events } = engineState(engine);
-  const ended = new Set(events.read({ kind: "engine.host_resume", since }).map(e => e.pauseId));
-  for (const { id } of expired) {
-    if (!ended.has(id)) events.append({ kind: "engine.host_resume", pauseId: id, reason: "expired" }, now);
-  }
-}
-
 // Writes, extends and removes the engine's host load pause. Returns { action: "pause"|"extend"|"clear", detail } or null.
 export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
   const store = engine.store;
   if (!store) return null;
-  recordExpiredHostPauses(engine);
+  if (!engine.dryRun) store.pruneRuntime({ hostOnly: true, events: engineState(engine).events });
   recordFseventsd(engine, now);
   if (typeof engine.hostReading !== "function") return null;
   const cfg = hostLoadConfig(engine.config);

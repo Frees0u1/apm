@@ -43,8 +43,30 @@ test("an extended memory pause ends once across restarts", async (t) => {
   await tick(engine);
   restart();
   await tick(engine);
-  assert.deepEqual(resumes(engine).map(({ pauseId, reason, at }) => ({ pauseId, reason, at })),
-    [{ pauseId: first.id, reason: "expired", at: detected }]);
+  assert.deepEqual(resumes(engine).map(({ pauseId, reason, at, until }) => ({ pauseId, reason, at, until })),
+    [{ pauseId: first.id, reason: "expired", at: detected, until: new Date(engine.now() - 1).toISOString() }]);
+  assert.deepEqual(store.runtime({ includeExpired: true }), []);
+  const reads = t.mock.method(engine.state.events, "read");
+  advance(32 * 86400_000);
+  assert.ok(engine.state.prune({ keepDays: 30, at: engine.now() }).events > 0);
+  await tick(engine);
+  assert.ok(!reads.mock.calls.some(call => call.arguments[0]?.kind === "engine.host_resume"));
+  assert.deepEqual(resumes(engine), []);
+});
+
+test("runtime prune records the deadline before the next tick", (t) => {
+  const { engine, advance, store } = guarded(t, { ...calm, cpuPercent: 95 });
+  syncHostLoadPause(engine);
+  const [entry] = dispatchPauses(store);
+  advance(600_000);
+  const failed = t.mock.method(engine.state.events, "append", () => { throw new Error("log unavailable"); });
+  assert.throws(() => syncHostLoadPause(engine), /log unavailable/);
+  failed.mock.restore();
+  assert.deepEqual(store.pruneRuntime(), [entry]);
+  const log = stateOf(store.stateDir).events;
+  assert.deepEqual(log.read({ kind: "engine.host_resume" }).map(e => [e.pauseId, e.until]), [[entry.id, entry.until]]);
+  syncHostLoadPause(engine);
+  assert.deepEqual(resumes(engine), []);
 });
 
 for (const cpuPercent of [null, 75]) {
