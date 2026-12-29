@@ -14,6 +14,7 @@ const NONE = [];
 const e = (caps, roles, subs) => ({ caps, roles, ...(subs ? { subs } : {}) });
 const read = e(["read"], ALL);
 const admin = e(["admin"], NONE);
+const adminAsk = { ...admin, ask: true };
 
 export const MANIFEST = {
   help: e([], ALL),
@@ -23,7 +24,7 @@ export const MANIFEST = {
   config: read,
   repos: e(["read"], ALL, { prune: admin }),
   mcp: read,
-  profile: e(["read"], ALL, { use: admin, drain: admin, "drop-provider": admin, new: admin, set: admin, unset: admin, edit: admin, save: admin }),
+  profile: e(["read"], ALL, { ls: read, list: read, show: read, diff: read, export: read, use: admin, drain: admin, "drop-provider": admin, new: admin, set: adminAsk, unset: adminAsk, edit: adminAsk, save: admin }),
   settings: e(["read"], ALL, { set: admin, unset: admin, edit: admin }),
   override: e(["read"], ALL, { add: admin, rm: admin }),
   pause: e(["state"], SUPERVISOR),
@@ -63,7 +64,7 @@ export const MANIFEST = {
   say: e(["state", "gh-write"], SUPERVISOR),
   admit: read,
   decide: e(["state"], SUPERVISOR, { list: read, show: read, recommend: e(["state"], SUPERVISOR) }),
-  engine: e(["read"], ALL, { tick: e(["state", "gh-read"], SUPERVISOR), ack: e(["state"], SUPERVISOR), cancel: admin, retry: admin, handoff: admin, permission: admin, quiesce: admin }),
+  engine: e(["read"], ALL, { status: read, runs: read, asks: read, run: read, signals: read, line: read, "merge-queue": read, panel: read, serve: read, tick: e(["state", "gh-read"], SUPERVISOR), ack: e(["state"], SUPERVISOR), cancel: admin, retry: admin, handoff: adminAsk, permission: admin, quiesce: admin }),
   // The engine merges; by hand only the maintainer (Tier 0 denies it to every agent).
   merge: e(["gh-read", "gh-write"], NONE),
   // Parks or releases an epic: the maintainer only (the command also refuses an agent session and a non-maintainer login).
@@ -120,9 +121,10 @@ export function entries() {
 // use", ...] }. A command the role may run with sub-commands it may not gets a deny rule for each of those; a sub-command
 // it may run under a command it may not is allowed on its own.
 // A sub-command marked `ask` is for no role to run alone: the maintainer answers a permission card for it (`request
-// file`). It gets no deny, since a deny in every role's list also reaches the primary checkout and the maintainer's own
-// sessions, and no allow: a command with an ask sub-command gets an allow for each of its other sub-commands instead of
-// one for the whole command, which would cover the ask one too. `ask` lists it for the provider's own ask rule.
+// file`, `profile set|unset|edit`, `engine handoff`). It gets no deny, since a deny in every role's list also reaches
+// the primary checkout and the maintainer's own sessions, and no allow: a command with an ask sub-command gets an allow
+// for each of its other sub-commands instead of one for the whole command, which would cover the ask one too. `ask`
+// lists it for the provider's own ask rule.
 export function apmRules(role) {
   const allow = [];
   const deny = [];

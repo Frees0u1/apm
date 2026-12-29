@@ -11,7 +11,7 @@ import { writeOut } from "../workflow/lib/shell-loop.mjs";
 import { treeLink } from "../workflow/lib/broker-local.mjs";
 import { grantsCheck } from "../workflow/lib/doctor.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { alwaysAllow, onPermission } from "../workflow/lib/engine/permissions.mjs";
+import { alwaysAllow, buildAskRecord, holdsFiling, onPermission } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -3280,4 +3280,63 @@ test("broker: supervisor say with single-quoted $(...) and backticks approves, w
     bash('apm-flow supervisor say --now "PR #2320 (`git status`) approved" --stuck "none" --needs "none"'),
   );
   assert.equal(doubleTick.decision, "pending");
+});
+
+test("broker: profile set|unset|edit and engine handoff stay pending as admin-ask for every role (#2460)", () => {
+  const cmds = [
+    ["apm-flow profile set Top3 providers.codex.tiers.light gpt-6.2-sol", "manifest:profile set"],
+    ["apm-flow profile unset Top3 providers.codex.tiers.light", "manifest:profile unset"],
+    ["apm-flow profile edit Top3 --changes '{}'", "manifest:profile edit"],
+    ["apm-flow engine handoff --issue 2441 --to claude", "manifest:engine handoff"],
+  ];
+  const now = Date.parse("2026-12-29T10:00:00Z");
+  const grants = [
+    { id: "g-prof", role: "*", pattern: "apm-flow profile *", by: "alice", at: "T", provider: "codebuddy" },
+    { id: "g-eng", role: "*", pattern: "apm-flow engine *", by: "alice", at: "T", provider: "codebuddy" },
+    { id: "e-allow", role: "*", pattern: "apm-flow *", decision: "allow", by: "alice", at: "T", provider: "codebuddy" },
+    { id: "g-sh", role: "*", pattern: "sh -c *", by: "alice", at: "T", provider: "codebuddy" },
+  ];
+  const richCtx = {
+    ...ctx,
+    now,
+    unattended: true,
+    rules: [{ match: "command apm-flow *", decision: "allow" }],
+    decisionGrants: [{ decision: "d-1", pattern: "apm-flow *", until: now + 3600_000 }],
+  };
+  for (const role of ["implementer", "supervisor", "verifier", "planner"]) {
+    for (const [cmd, rule] of cmds) {
+      const d = decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants, request: bash(cmd), ctx: richCtx });
+      assert.deepEqual([d.decision, d.rule, d.held, d.response], ["pending", rule, "admin-ask", null], `${role}: ${cmd}`);
+      assert.equal(holdsFiling(d), false, `${role}: ${cmd} is a command card, not an intake filing`);
+      const rec = buildAskRecord(bash(cmd), d, "codebuddy", now);
+      assert.deepEqual([rec.held, rec.pattern, rec.draft], ["admin-ask", null, undefined], `${role}: ${cmd}`);
+    }
+  }
+  // Wrappers, node bin/apm-flow.mjs, sh -c and joined commands stay pending as admin-ask even with grants.
+  for (const cmd of [
+    "env FOO=1 apm-flow profile set Top3 k v",
+    "node bin/apm-flow.mjs engine handoff --issue 2441 --to claude",
+    "sh -c 'apm-flow profile set Top3 k v'",
+    "git status && apm-flow engine handoff --issue 2441 --to claude",
+  ]) {
+    const d = decide({ run: { role: "implementer", provider: "codebuddy" }, policy: rolePolicy({}, "implementer"), grants, request: bash(cmd), ctx: richCtx });
+    assert.deepEqual([d.decision, d.held], ["pending", "admin-ask"], cmd);
+  }
+  // Hard denies still win over admin-ask.
+  assert.equal(ask("implementer", bash("apm-flow profile set Top3 k v && gh pr merge 5")).decision, "deny");
+  assert.equal(ask("implementer", bash("apm-flow profile set Top3 k v && apm-flow profile use Top3")).decision, "deny");
+  assert.equal(decide({
+    run: { role: "implementer", provider: "codebuddy" },
+    policy: rolePolicy({}, "implementer"),
+    grants: [{ id: "e-deny", role: "*", pattern: "apm-flow profile set *", decision: "deny", by: "alice", at: "T", provider: "codebuddy" }],
+    request: bash("apm-flow profile set Top3 k v"),
+    ctx,
+  }).decision, "deny");
+  assert.equal(decide({
+    run: { role: "implementer", provider: "codebuddy" },
+    policy: rolePolicy({}, "implementer"),
+    grants: [],
+    request: bash("apm-flow profile set Top3 k v"),
+    ctx: { ...ctx, rules: [{ match: "command apm-flow profile set *", decision: "deny" }] },
+  }).decision, "deny");
 });
