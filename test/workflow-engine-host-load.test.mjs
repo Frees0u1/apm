@@ -1,6 +1,8 @@
 // The engine holds new work while the host is overloaded (host-load.mjs). Every reading is injected.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { pause } from "../workflow/lib/config/commands.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
 import { cpuWindow, hostFseventsd, hostOverload, hostLoadConfig, hostThrottle, isHostLoadPause, parseFseventsdRss, readFseventsdRss, startBudget, syncHostLoadPause } from "../workflow/lib/engine/host-load.mjs";
@@ -18,6 +20,101 @@ function guarded(t, reading, opts) {
   return { ...s, store, host };
 }
 const calm = { cpuPercent: 20, load5: 3, cores: 12, memoryPressure: 1 };
+const resumes = (engine) => engine.state.events.read({ kind: "engine.host_resume" });
+
+test("an extended memory pause ends once across restarts", async (t) => {
+  const { engine, advance, store, host } = guarded(t, { ...calm, memoryPressure: 2 });
+  const restart = () => {
+    engine.state = stateOf(engine.dir);
+    engine.store = new ConfigStore({ root: engine.dir, slug: store.slug, env: store.env, now: engine.now });
+  };
+  await tick(engine);
+  const [first] = dispatchPauses(store);
+  advance(360_000);
+  assert.equal((await tick(engine)).hostPause.action, "extend");
+  host.memoryPressure = 1;
+  advance(240_000);
+  await tick(engine);
+  assert.deepEqual(resumes(engine), []);
+  advance(360_001);
+  restart();
+  await tick(engine);
+  const detected = new Date(engine.now()).toISOString();
+  await tick(engine);
+  restart();
+  await tick(engine);
+  assert.deepEqual(resumes(engine).map(({ pauseId, reason, at, until }) => ({ pauseId, reason, at, until })),
+    [{ pauseId: first.id, reason: "expired", at: detected, until: new Date(engine.now() - 1).toISOString() }]);
+  assert.deepEqual(store.runtime({ includeExpired: true }), []);
+  const reads = t.mock.method(engine.state.events, "read");
+  advance(32 * 86400_000);
+  assert.ok(engine.state.prune({ keepDays: 30, at: engine.now() }).events > 0);
+  await tick(engine);
+  assert.ok(!reads.mock.calls.some(call => call.arguments[0]?.kind === "engine.host_resume"));
+  assert.deepEqual(resumes(engine), []);
+});
+
+test("runtime prune records the deadline before the next tick", (t) => {
+  const { engine, advance, store } = guarded(t, { ...calm, cpuPercent: 95 });
+  syncHostLoadPause(engine);
+  const [entry] = dispatchPauses(store);
+  advance(600_000);
+  const failed = t.mock.method(engine.state.events, "append", () => { throw new Error("log unavailable"); });
+  assert.throws(() => syncHostLoadPause(engine), /log unavailable/);
+  failed.mock.restore();
+  assert.deepEqual(store.pruneRuntime(), [entry]);
+  const log = stateOf(store.stateDir).events;
+  assert.deepEqual(log.read({ kind: "engine.host_resume" }).map(e => [e.pauseId, e.until]), [[entry.id, entry.until]]);
+  syncHostLoadPause(engine);
+  assert.deepEqual(resumes(engine), []);
+});
+
+for (const cpuPercent of [null, 75]) {
+  test(`CPU share ${cpuPercent} keeps the pause until the deadline`, (t) => {
+    const { engine, advance, host, store } = guarded(t, { ...calm, cpuPercent: 95 });
+    syncHostLoadPause(engine);
+    const [entry] = dispatchPauses(store);
+    host.cpuPercent = cpuPercent;
+    advance(599_999);
+    syncHostLoadPause(engine);
+    assert.deepEqual(resumes(engine), []);
+    assert.equal(dispatchPauses(store).length, 1);
+    advance(1);
+    syncHostLoadPause(engine);
+    assert.deepEqual(resumes(engine).map(e => [e.pauseId, e.reason]), [[entry.id, "expired"]]);
+  });
+}
+
+test("a fresh overload starts a new pause after expiry and respects old resumes", (t) => {
+  const { engine, advance, store } = guarded(t, { ...calm, cpuPercent: 95 });
+  syncHostLoadPause(engine);
+  const [first] = dispatchPauses(store);
+  advance(600_000);
+  assert.equal(syncHostLoadPause(engine).action, "pause");
+  const [second] = dispatchPauses(store);
+  assert.notEqual(second.id, first.id);
+  assert.deepEqual(resumes(engine).map(e => e.pauseId), [first.id]);
+  advance(600_000);
+  engine.state.events.append({ kind: "engine.host_resume", pauseId: second.id }, engine.now());
+  syncHostLoadPause(engine);
+  assert.deepEqual(resumes(engine).map(e => e.pauseId), [first.id, second.id]);
+});
+
+test("hard off records expiry before pruning, except on a dry run", async (t) => {
+  const { engine, store, advance } = guarded(t, { ...calm, memoryPressure: 2 });
+  await tick(engine);
+  const [entry] = dispatchPauses(store);
+  store.addRuntime({ kind: "pause", by: "alice", reason: "maintenance", until: entry.until });
+  advance(600_000);
+  store.addRuntime({ kind: "pause", by: "alice", reason: "stop", hard: true });
+  engine.dryRun = true;
+  assert.equal((await tick(engine)).hardOff, true);
+  assert.deepEqual(resumes(engine), []);
+  engine.dryRun = false;
+  await tick(engine);
+  assert.deepEqual(resumes(engine).map(e => [e.pauseId, e.reason]), [[entry.id, "expired"]]);
+  assert.ok(!store.runtime({ includeExpired: true }).some(e => e.id === entry.id));
+});
 
 test("a CPU over the limit writes one noNew pause with an end; recovery removes it", async (t) => {
   const { engine, advance, store, host } = guarded(t, { ...calm, cpuPercent: 95 });
@@ -41,6 +138,9 @@ test("a CPU over the limit writes one noNew pause with an end; recovery removes 
   advance(30_000);
   assert.equal((await tick(engine)).hostPause.action, "clear");
   assert.equal(dispatchPauses(store).length, 0);
+  advance(600_000);
+  await tick(engine);
+  assert.deepEqual(resumes(engine).map(e => e.pauseId), [entry.id]);
 });
 
 test("a long overload extends the pause in the second half of the hold", (t) => {
@@ -77,9 +177,11 @@ test("memory pressure at the configured level pauses; a lower level and off do n
 test("the guard off writes nothing and removes its own pause", (t) => {
   const { engine, store } = guarded(t, { ...calm, cpuPercent: 95 });
   syncHostLoadPause(engine);
+  const [entry] = dispatchPauses(store);
   engine.config = { ...engine.config, engine: { ...engine.config.engine, hostLoad: { enabled: false } } };
   assert.equal(syncHostLoadPause(engine).action, "clear");
   assert.equal(syncHostLoadPause(engine), null);
+  assert.deepEqual(resumes(engine).map(e => e.pauseId), [entry.id]);
   assert.equal(dispatchPauses(store).length, 0);
 });
 

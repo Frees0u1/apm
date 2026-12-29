@@ -18,9 +18,10 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { ignore } from "../../../shared/ignore.mjs";
 import { emitNotify } from "../notify.mjs";
+import { HOST_REASON, isHostLoadPause } from "../config/store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
-const HOST_REASON = "host:";
+export { isHostLoadPause };
 const MEMORY = "memory pressure";
 const CPU = "CPU ";
 const PRESSURE = { warn: 2, critical: 4 };
@@ -119,7 +120,6 @@ export function hostOverload(reading, cfg, share = 1) {
   return out;
 }
 
-export const isHostLoadPause = (e) => e?.kind === "pause" && !e.provider && e.by === "engine" && String(e.reason || "").startsWith(HOST_REASON);
 
 // The reading the limits judge: the CPU times become the CPU share over the samples in the state doc (a new engine
 // process goes on with them).
@@ -222,6 +222,7 @@ export function hostFseventsd(where, now) {
 export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
   const store = engine.store;
   if (!store) return null;
+  if (!engine.dryRun) store.pruneRuntime({ hostOnly: true, events: engineState(engine).events });
   recordFseventsd(engine, now);
   if (typeof engine.hostReading !== "function") return null;
   const cfg = hostLoadConfig(engine.config);

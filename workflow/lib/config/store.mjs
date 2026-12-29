@@ -27,6 +27,7 @@ import { firstLine, sameName } from "../../../shared/helpers.mjs";
 import { readRegistry } from "../repos.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 import { appendEventLine } from "../engine/store.mjs";
+import { stateOf } from "../engine/state/index.mjs";
 import { withFileLock } from "../mutex.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -57,6 +58,8 @@ export function parseUntil(value, now = Date.now()) {
 
 // A timed entry is expired once its until has passed; a condition ({labelled}) never expires by time.
 export const isExpired = (entry, now = Date.now()) => typeof entry?.until === "string" && Date.parse(entry.until) <= now;
+export const HOST_REASON = "host:";
+export const isHostLoadPause = (e) => e?.kind === "pause" && !e.provider && e.by === "engine" && String(e.reason || "").startsWith(HOST_REASON);
 
 // Checks one profile's raw mapping: types, unknown keys, and keys a profile may not hold (repository facts).
 // A renamed key (RENAMED_KEYS) is a warning here, and its value is checked and placed under the new name.
@@ -461,11 +464,12 @@ export class ConfigStore {
     });
   }
   // Removes entries by id (or by a predicate). Returns the removed ones.
-  removeRuntime(match, { by, reason = "removed" } = {}) {
+  removeRuntime(match, { by, reason = "removed", beforeRemove } = {}) {
     const pred = typeof match === "function" ? match : (e) => e.id === match;
     return this.#updateRuntime((entries) => {
       const removed = entries.filter(pred);
       if (removed.length) {
+        beforeRemove?.(removed);
         this.#writeRuntime(entries.filter((e) => !pred(e)));
         for (const e of removed) this.event("runtime.remove", { id: e.id, kind: e.kind, by, reason });
       }
@@ -504,10 +508,24 @@ export class ConfigStore {
     });
   }
   // Drops expired entries and records each expiry. Returns the dropped ones.
-  pruneRuntime() {
+  pruneRuntime({ hostOnly = false, events } = {}) {
     const now = this.now();
-    if (!this.readRuntime().some((e) => isExpired(e, now))) return [];
-    return this.removeRuntime((e) => isExpired(e, now), { by: "engine", reason: "expired" });
+    const expired = (e) => isExpired(e, now) && (!hostOnly || isHostLoadPause(e));
+    if (!this.readRuntime().some(expired)) return [];
+    // Under the runtime lock, log before deletion. A retry after a failed write can find the resume.
+    return this.removeRuntime(expired, {
+      by: "engine", reason: "expired",
+      beforeRemove: (removed) => {
+        const pauses = removed.filter(isHostLoadPause);
+        if (!pauses.length) return;
+        const log = events ?? stateOf(this.stateDir).events;
+        const since = Math.min(...pauses.map(e => Date.parse(e.until)));
+        const ended = new Set(log.read({ kind: "engine.host_resume", since }).map(e => e.pauseId));
+        for (const { id, until } of pauses) {
+          if (!ended.has(id)) log.append({ kind: "engine.host_resume", pauseId: id, reason: "expired", until }, now);
+        }
+      },
+    });
   }
 
   // --- permission grants

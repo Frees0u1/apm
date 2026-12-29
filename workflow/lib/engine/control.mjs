@@ -114,8 +114,8 @@ export async function stopRunsForHardOff(engine, pauseEntry, { backendFor = () =
 // If an expired dispatch-wide pause had stopped runs (e.g. from `runtime extend`), requeue them before dropping it so
 // stopped work is never silently lost.
 export async function enforceHardOff(engine) {
-  if (typeof engine.store?.pruneRuntime === "function") {
-    const expired = engine.store.pruneRuntime();
+  if (!engine.dryRun && typeof engine.store?.pruneRuntime === "function") {
+    const expired = engine.store.pruneRuntime({ events: engineState(engine).events });
     const expiredStopped = expired
       .filter((e) => e.kind === "pause" && !e.provider && Array.isArray(e.stopped) && e.stopped.length)
       .flatMap((e) => e.stopped);
