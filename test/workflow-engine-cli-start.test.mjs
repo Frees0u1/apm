@@ -66,3 +66,21 @@ test("cli: start from an agent session keeps an allowed --provider and refuses o
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /provider "nope" is not allowed for role implementer/);
 });
+
+test("cli: start on a stalled implementer queues nothing from an agent session and lifts the stall for a maintainer (#2470)", async (t) => {
+  const { repo, dir, env, run } = scratch(t);
+  const { stallBinding } = await import("../workflow/lib/engine/implementers.mjs");
+  const { filesState } = await import("../workflow/lib/engine/state/index.mjs");
+  writeSnapshot(dir, { v: 1, repo: "acme/widgets", at: new Date().toISOString(), defaultBranch: "main", issues: [], prs: [] });
+  stallBinding(filesState(dir), 12, "the session stopped");
+  const agent = (...args) => spawnSync(process.execPath, [CLI, "start", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const r = agent("implementer", "12");
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /#12 is stalled \(the session stopped\); nothing was queued\. .*fresh stalled card/);
+  const json = JSON.parse(agent("implementer", "12", "--json").stdout);
+  assert.deepEqual(json, { added: false, stalled: { reason: "the session stopped", decision: null } });
+  assert.equal(fs.existsSync(path.join(dir, "queue.json")), false, "nothing queued");
+  const m = run("start", "implementer", "12");
+  assert.equal(m.status, 0, m.stderr);
+  assert.match(m.stdout, /the start lifts the stall on #12/);
+});
