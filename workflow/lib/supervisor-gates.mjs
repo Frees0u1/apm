@@ -270,6 +270,17 @@ function parseCaptureAnswer(command) {
   return { run: args[0], request: args[1], reason };
 }
 
+export function ordinaryAnswer(engine, command) {
+  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) (?:allow|deny|ask) --reason \S/.exec(command);
+  if (!parts) return false;
+  try {
+    const subject = pendingTarget(stateOf(engine.dir), parts[1], parts[2])?.ask?.subject;
+    return typeof subject === "string" && subject.trim() !== "" && !/screen|capture|snapshot/i.test(subject);
+  } catch {
+    return false;
+  }
+}
+
 export async function screenshotAnswer(engine, command, backend) {
   const args = parseCaptureAnswer(command);
   if (!args) return false;
