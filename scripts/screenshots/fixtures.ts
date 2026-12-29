@@ -701,6 +701,9 @@ const apmEvents = {
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
+      run: "r4", role: "planner", phase: "plan", ref: { issue: 74, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+      times: { admitted: ago(minute), updated: ago(4_000) }, agentId: null, title: "Board: group tasks by owner",
+    }, {
       run: "r2", role: "verifier", phase: "verify", ref: { issue: 68, pr: 65 }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
@@ -784,7 +787,7 @@ apmEvents["apm.for-you"] = initialForYou;
 if (scenario === "repos") {
   const { forYou } = initialForYou;
   const needsYou = forYou.needsYou.total;
-  const inFlight = forYou.inFlight.length;
+  const inFlight = forYou.inFlight.length + forYou.inFlightIssues.length;
   apmEvents["apm.sidebar"] = {
     ...apmEvents["apm.sidebar"] as object,
     needsYou: needsYou + 2, inFlight: inFlight + 1,
@@ -796,7 +799,7 @@ if (scenario === "repos") {
 if (scenario === "autopilot") {
   const { forYou } = initialForYou;
   const needsYou = forYou.needsYou.total;
-  const inFlight = forYou.inFlight.length;
+  const inFlight = forYou.inFlight.length + forYou.inFlightIssues.length;
   apmEvents["apm.sidebar"] = {
     ...apmEvents["apm.sidebar"] as object,
     repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 1, offline: 0 },

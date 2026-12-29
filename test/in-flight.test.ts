@@ -90,6 +90,13 @@ test("inFlightShown: no rows before the first push", () => {
   assert.deepEqual(inFlightShown([{ repo: REPO, inFlight: null }], new Set()), []);
 });
 
+test("A stand-in PR replaces only its own repository's issue", () => {
+  const source = { repo: REPO, inFlight: [], inFlightIssues: [{ issue: 9, title: null, agentId: null, stage: "coding" as const }] };
+  const shown = inFlightShown([{ ...source, acted: [{ ...acted9(), issues: [9] }] }, { ...source, repo: "other/repo" }], new Set());
+  assert.deepEqual(shown.map(x => x.repo), [REPO, "other/repo"]);
+  assert.deepEqual(shown[1].row, source.inFlightIssues[0]);
+});
+
 test("AC-5: a merge-queue row shows its step, retry, reason, attempts and the queue's pause once each", () => {
   assert.deepEqual(inFlightFacts("coding", null, NOW), []);
   assert.deepEqual(inFlightFacts("next", merge({ position: 2 }), NOW), [], "the chip and the position say it");
@@ -126,5 +133,5 @@ test("#2435: InFlightRowView renders two lines (title on line 1; chip, position 
   assert.match(rowBody, /<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}\s+style=\{\{ minHeight: 44,[^}]+\}\}>/);
   assert.doesNotMatch(rowBody, /<Press[^>]*flexDirection:\s*"row"/, "outer Press stacks two lines vertically");
   assert.doesNotMatch(rowBody, /<View style=\{\{ flex: 1 \}\} \/>/, "no flex spacer pushes the chip to the right");
-  assert.match(rowBody, /<Text numberOfLines=\{1\}[^>]*>\s*<Text[^>]*>#\{row\.pr\}<\/Text>\{title \? ` \$\{title\}` : ""\}\s*<\/Text>\s*<View style=\{\{ flexDirection: "row", alignItems: "center", gap: space\[2\], minWidth: 0 \}\}>\s*<StageChip stage=\{row\.stage\} \/>\s*\{position \? <Position n=\{position\} \/> : null\}\s*\{facts\.length \? <Text numberOfLines=\{1\} style=\{\{ \.\.\.small, flexShrink: 1, minWidth: 0,[^}]+\}\}>\{facts\.join\(" · "\)\}<\/Text> : null\}\s*<\/View>/);
+  assert.match(rowBody, /<Text numberOfLines=\{1\}[^>]*>\s*<Text[^>]*>#\{n\}<\/Text>\{title \? ` \$\{title\}` : ""\}\s*<\/Text>\s*<View style=\{\{ flexDirection: "row", alignItems: "center", gap: space\[2\], minWidth: 0 \}\}>\s*<StageChip stage=\{stage\} \/>\s*\{position \? <Position n=\{position\} \/> : null\}\s*\{facts\.length \? <Text numberOfLines=\{1\} style=\{\{ \.\.\.small, flexShrink: 1, minWidth: 0,[^}]+\}\}>\{facts\.join\(" · "\)\}<\/Text> : null\}\s*<\/View>/);
 });
