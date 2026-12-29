@@ -98,6 +98,9 @@ export const readRun = (st, run) => stateOf(st).runs.get(run);
 // Every run, oldest first. filter: { state, states, role, issue, pr, active }.
 export const listRuns = (st, filter = {}) => stateOf(st).runs.list(filter);
 
+// The indexed runs only (runs/active.json): live runs, unrouted runs, waiting runs, and runs pending quota reconciliation.
+export const listIndexedRuns = (st) => stateOf(st).runs.indexed();
+
 // The newest run of a role on an issue or PR (by attempt, then admission time): routing looks at this one only.
 export function latestRun(st, { role, issue = null, pr = null }) {
   const all = listRuns(st, { role }).filter((r) => (issue ? r.ref?.issue === issue : r.ref?.pr === pr));

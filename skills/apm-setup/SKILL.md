@@ -2,7 +2,7 @@
 name: apm-setup
 description: Sets up or repairs the APM agent workflow on a machine and repository. The skill covers required tools. The skill covers GitHub sign-in. The skill covers the APM plugin in Paseo. The engine in Paseo runs the work. The skill covers the config. The config uses .github/apm/config.yml as the shared file (the old path .github/apm.example.yml loads during the window). The config uses settings.yml and machine profiles for the machine. The skill covers `apm-flow migrate` from a v1 .github/apm.yml. The skill covers the verifier memory, labels, and skills for each provider. The skill covers the recommended bot identity. The work ends when `apm-flow doctor` passes. Use this skill for the first setup. Use this skill when an apm skill or doctor says "run apm-setup". Use this skill after an upgrade of apm-flow. Use this skill when a person asks to "set up APM" or "fix the APM setup".
 license: MIT
-compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub CLI 2.48+, the apm-flow CLI and Paseo with the APM plugin.
+compatibility: Requires a shell with git; installs or checks Node.js 22.6+, GitHub CLI 2.48+, the apm-flow CLI and Paseo with the APM plugin.
 ---
 
 # Set up the APM workflow
@@ -13,7 +13,7 @@ compatibility: Requires a shell with git; installs or checks Node.js 22+, GitHub
 
 The script does the mechanical part. Run the script before all other steps. Let the script lead the work.
 
-1. Install `apm-flow` if the shell does not find the command. Run `npm install -g github:Frees0u1/apm`. Node.js 22+ and git are necessary. Read step 2 if Node.js or git does not exist. A fork uses the owner of the fork. Pin a release with `#v<version>`.
+1. Install `apm-flow` if the shell does not find the command. Run `npm install -g github:Frees0u1/apm`. Node.js 22.6+ and git are necessary. Read step 2 if Node.js or git does not exist. A fork uses the owner of the fork. Pin a release with `#v<version>`.
 2. Run `apm-flow setup` in the primary checkout of the repository. Add `--prune-labels` if the maintainer wants removal of unused unlisted GitHub labels. The script does these steps in this order:
    - The script checks the tools. The script checks the `gh` sign-in. The script checks push access.
    - The script runs `apm-flow init`. The script runs `apm-flow labels sync`. The script runs `apm-flow skills install` for each agent CLI that the script finds. The script runs doctor.
@@ -26,7 +26,7 @@ The steps below state the work of the script. The steps below state the work tha
 
 | Need | Check | If missing |
 |---|---|---|
-| Node.js 22+ | `node --version` | ask the maintainer to install it (nodejs.org or their package manager) |
+| Node.js 22.6+ | `node --version` | ask the maintainer to install it (nodejs.org or their package manager) |
 | git | `git --version` | ask the maintainer to install it |
 | GitHub CLI 2.48+ | `gh --version` | https://cli.github.com |
 | apm-flow | `apm-flow version` | `npm install -g github:Frees0u1/apm` (a release: `#v<version>`). In a clone of the kit, run `npm install -g .` |

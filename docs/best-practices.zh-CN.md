@@ -74,7 +74,7 @@ Claude 会话会缓存上下文的开头部分，里面有系统提示、工具�
 
 **实践。**
 
-1. **配置 `checks`。** 在 `.github/apm.example.yml` 里设置 `typecheck`、`lint` 等键。实现者每次推送前都跑一遍，并在 PR 正文里列出结果。运行 `apm-flow init --propose` 可以得到适合你技术栈的建议（[setup.md](setup.md#manual-setup-and-stack-checks)）。
+1. **配置 `checks`。** 在 `.github/apm/config.yml` 里设置 `typecheck`、`lint` 等键。实现者每次推送前都跑一遍，并在 PR 正文里列出结果。运行 `apm-flow init --propose` 可以得到适合你技术栈的建议（[setup.md](setup.md#manual-setup-and-stack-checks)）。
 2. **设置 `commands.test`。** 实现者每次交接前跑完整测试，CI 也会跑。套件不给这个命令默认值。留空时，实现者跳过完整测试并留下一行警告，`apm-flow doctor` 也会一直警告，直到你设置它。
 3. **设置 `commands.setup`**（例如 `npm ci`）。新的 worktree 会在第一次测试前装好依赖。
 4. **为需要产物的路径配置 `verification` 条目。** 每个条目写明路径、产物和生成它的命令。`apm-flow artifacts <pr>` 会列出一个 PR 缺少的产物。
