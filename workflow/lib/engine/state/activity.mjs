@@ -505,8 +505,11 @@ function snapshotInfo(dir) {
 // manifest entries and their shard bodies. With the snapshot's open issues the hot body comes from the index (it reads
 // only the shards that can hold a kept row); without it every row is kept, so it reads every shard. Skips recomputation
 // when the manifest identity, open-issue key, and hot.json identity match the process-local memo and `now` is in
-// `[memo.at, memo.until)`. Returns false, and publishes nothing, when a shard cannot be read: the caller rebuilds.
-function reconcileHot(dir, line, view, now, manifestId) {
+// `[memo.at, memo.until)`. When the memo misses and `current === text` for a hot.json identity this process has not synced
+// yet (for example after an EIO during syncPublication or another writer's rename), it runs syncPublication before storing
+// the memo unless `syncedDir` says the caller already synced line/ and dir on this tick. Returns false, and publishes
+// nothing, when a shard cannot be read: the caller rebuilds.
+function reconcileHot(dir, line, view, now, manifestId, syncedDir) {
   const { key: openKey, issues } = snapshotInfo(dir);
   const hotPath = path.join(line, HOT);
   const memo = hotMemo.get(dir);
@@ -541,7 +544,11 @@ function reconcileHot(dir, line, view, now, manifestId) {
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
   }
-  if (current !== text) publish(dir, line, HOT, text);
+  if (current !== text) {
+    publish(dir, line, HOT, text);
+  } else if (!syncedDir && (!memo || memo.hotId !== hotId)) {
+    syncPublication(dir, line);
+  }
   const nextHotId = current !== text ? fileIdentity(hotPath) : hotId;
   if (manifestId !== null && nextHotId !== null) {
     hotMemo.set(dir, { manifestId, openKey, hotId: nextHotId, at: now, until });
@@ -567,8 +574,9 @@ const checkedAt = (shardsDir) => {
 };
 
 // Whether every shard file that the manifest names exists and, at most once a day for each shard in this process, holds the
-// text that its entry names. The tick does not read a shard that no hot row or changed source needs, so this finds a cut or
-// damaged cold shard within a day (and at the first tick of a process). A false result makes the writer rebuild every shard.
+// text that its entry names. A tick does not read a shard when the hot memo hits or no hot row or changed source needs it,
+// so this finds a cut or damaged shard (cold or hot) within a day (and at the first tick of a process). A false result
+// makes the writer rebuild every shard.
 function shardsIntact(shardsDir, manifest, now) {
   const checked = checkedAt(shardsDir);
   const next = new Map();
@@ -630,9 +638,10 @@ function shardEntry({ dir, reader }, key, shardFiles, prev) {
 // Caller holds the writer lock. No source locks may be held while sampling the inventory.
 // Publication order: write new shards (temp, fsync, rename) and sync line/shards/; replace manifest (temp, fsync, inventory
 // check, rename); sync line/ and the state directory; remove unreferenced shards and stale temp files.
-// The hot projection follows the manifest: it is published after it, also when the manifest is unchanged. It reads only the
-// manifest, the shards of changed keys and the shards that can hold a hot row. A hot row that needs an unreadable shard
-// makes the writer rebuild every shard from the sources.
+// The hot projection follows the manifest: it is published after it, also when the manifest is unchanged, unless the
+// process-local hot memo hits. When it runs, it reads only the manifest, the shards of changed keys and the shards that can
+// hold a hot row. A hot rebuild that hits an unreadable shard makes the writer rebuild every shard from the sources; a
+// shard damaged in place while the hot memo hits is found on the next hot rebuild or within a day by shardsIntact.
 export function reconcileActivity(dir, line, { rebuild = false, now = Date.now() } = {}) {
   const shardsDir = path.join(line, SHARDS);
   if (rebuild) {
@@ -654,7 +663,8 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
   if (files === null) return "unsupported";
   if (reuse && oldEntries.every((s) => s.index) && same(watermark(oldEntries), files)) {
     const manifestId = fileIdentity(path.join(line, FILE));
-    if (!manifestId || syncedManifest.get(dir) !== manifestId) {
+    const syncedDir = !manifestId || syncedManifest.get(dir) !== manifestId;
+    if (syncedDir) {
       // The previous writer may have exited after rename, before the directory syncs or unreferenced shard removal.
       if (fs.existsSync(shardsDir)) syncDir(shardsDir, { strict: true });
       syncPublication(dir, line);
@@ -663,7 +673,7 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
       else syncedManifest.delete(dir);
     }
     // The day moves and issues close between ticks, so the hot projection is checked again when an input changes.
-    return reconcileHot(dir, line, { files, entries: oldEntries, shard: reader.read }, now, manifestId) ? "unchanged" : afterRebuild();
+    return reconcileHot(dir, line, { files, entries: oldEntries, shard: reader.read }, now, manifestId, syncedDir) ? "unchanged" : afterRebuild();
   }
   const byKey = new Map();
   for (const file of files) {
@@ -699,7 +709,7 @@ export function reconcileActivity(dir, line, { rebuild = false, now = Date.now()
   const manifestId = fileIdentity(path.join(line, FILE));
   if (manifestId) syncedManifest.set(dir, manifestId);
   else syncedManifest.delete(dir);
-  return reconcileHot(dir, line, { files, entries: manifestEntries, shard: reader.read }, now, manifestId) ? "published" : afterRebuild();
+  return reconcileHot(dir, line, { files, entries: manifestEntries, shard: reader.read }, now, manifestId, true) ? "published" : afterRebuild();
 }
 
 export function updateActivity(dir, { rebuild = false, maxVersion = STATE_VERSION, now = Date.now() } = {}) {

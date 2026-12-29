@@ -156,23 +156,26 @@ test("appending one event to the current day file leaves earlier-day and current
   rebuildMatches(dir);
 });
 
-test("a corrupted shard under its content-hash name is rewritten by a normal non-rebuild tick", (t) => {
+test("a corrupted shard under its content-hash name is rewritten when a non-rebuild tick reads it", (t) => {
   const dir = temp(t);
+  const now = Date.parse("2026-12-20T12:00:00Z");
   write(dir, yesterday, `${event}\n`);
   write(dir, today, `${event}\n`);
-  assert.equal(updateActivity(dir), "published");
+  assert.equal(updateActivity(dir, { now }), "published");
   const entry = readActivity(dir).manifest.meta.shards.find((s) => s.key === "2026-12-20");
   const shardPath = path.join(shardsDir(dir), entry.name);
   // Corrupt the shard bytes in place while keeping its content-addressed filename.
   fs.writeFileSync(shardPath, "");
   assert.equal(readActivity(dir).status, "invalid");
   assert.equal(activitySource(dir), null);
+  // While the hot memo hits, the writer does not read the damaged shard; it is repaired on a hot rebuild or within a day.
+  assert.equal(updateActivity(dir, { now }), "unchanged");
   // Drop hot.json so the hot reconcile reads the shard; a normal (non-rebuild) tick must overwrite the corrupt shard.
   fs.rmSync(hotFile(dir));
-  assert.equal(updateActivity(dir), "published");
+  assert.equal(updateActivity(dir, { now }), "published");
   assert.equal(readActivity(dir).status, "valid");
   assert.ok(activitySource(dir) !== null);
-  assert.equal(updateActivity(dir), "unchanged");
+  assert.equal(updateActivity(dir, { now }), "unchanged");
   rebuildMatches(dir);
 });
 
@@ -649,7 +652,7 @@ test("the first tick of a fresh process checks every cold shard once", (t) => {
   expectHot(dir, now);
 });
 
-test("a hot row that needs an unreadable shard makes the writer rebuild the shards", (t) => {
+test("a hot row that needs an unreadable shard on a hot rebuild makes the writer rebuild the shards", (t) => {
   const dir = temp(t);
   const now = Date.parse("2026-12-20T12:00:00Z");
   write(dir, today, `${event}\n`);
@@ -657,6 +660,8 @@ test("a hot row that needs an unreadable shard makes the writer rebuild the shar
   assert.equal(updateActivity(dir, { now }), "published");
   const entry = readActivity(dir).manifest.meta.shards[0];
   fs.writeFileSync(path.join(shardsDir(dir), entry.name), "{");
+  // While the hot memo hits, the damaged hot shard stays unread until a hot rebuild or the daily shardsIntact pass.
+  assert.equal(updateActivity(dir, { now }), "unchanged");
   // Drop hot.json so the hot reconcile needs to read the corrupted hot shard.
   fs.rmSync(hotFile(dir));
   assert.equal(updateActivity(dir, { now }), "published");
@@ -869,5 +874,65 @@ test("AC-5: rebuild: true bypasses both memos and produces the same output", (t)
   assert.equal(updateActivity(dir, { now, rebuild: true }), "published");
   assert.ok(fsyncCalls > 0);
   assert.equal(fs.readFileSync(hotFile(dir), "utf8"), expectedHot);
+  expectHot(dir, now);
+});
+
+test("reconcileHot retries sync:line and sync:dir on the next tick if syncPublication fails after hot.json rename", (t) => {
+  const dir = temp(t);
+  const now = Date.parse("2026-12-20T12:00:00Z");
+  write(dir, "events/2026-12-01.jsonl", jsonl([{ at: "2026-12-01T01:00:00Z", kind: "note", issue: 7 }]));
+  write(dir, today, `${event}\n`);
+  write(dir, snapshotFile, JSON.stringify({ v: 1, issues: [] }));
+  assert.equal(updateActivity(dir, { now }), "published");
+
+  const lineDir = path.join(dir, "line");
+  const hot = hotFile(dir);
+  const fds = new Map();
+  const order = [];
+  let failNextLineSync = false;
+  let renamedHot = false;
+  const open = fs.openSync;
+  const close = fs.closeSync;
+  const sync = fs.fsyncSync;
+  const rename = fs.renameSync;
+  t.mock.method(fs, "openSync", (file, ...args) => {
+    const fd = open(file, ...args);
+    fds.set(fd, file);
+    return fd;
+  });
+  t.mock.method(fs, "closeSync", (fd) => {
+    fds.delete(fd);
+    return close(fd);
+  });
+  t.mock.method(fs, "renameSync", (from, to) => {
+    if (to === hot) renamedHot = true;
+    return rename(from, to);
+  });
+  t.mock.method(fs, "fsyncSync", (fd) => {
+    const file = fds.get(fd);
+    if (file === lineDir && failNextLineSync && renamedHot) {
+      failNextLineSync = false;
+      throw Object.assign(new Error("simulated EIO"), { code: "EIO" });
+    }
+    if (file === lineDir) order.push("sync:line");
+    else if (file === dir) order.push("sync:dir");
+    return sync(fd);
+  });
+
+  // Change open issues so hot.json is republished while manifest stays unchanged; fail syncDir(line) after hot rename.
+  write(dir, snapshotFile, JSON.stringify({ v: 1, issues: [{ number: 7 }] }));
+  failNextLineSync = true;
+  assert.throws(() => updateActivity(dir, { now }), /simulated EIO/);
+  assert.equal(renamedHot, true);
+
+  // Next tick has unchanged manifest and current === text for the new hot.json identity: must retry sync:line and sync:dir.
+  order.length = 0;
+  assert.equal(updateActivity(dir, { now }), "unchanged");
+  assert.deepEqual(order, ["sync:line", "sync:dir"]);
+
+  // Subsequent tick hits the hot memo and performs zero directory syncs.
+  order.length = 0;
+  assert.equal(updateActivity(dir, { now }), "unchanged");
+  assert.deepEqual(order, []);
   expectHot(dir, now);
 });
