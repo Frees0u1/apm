@@ -229,7 +229,7 @@ function rerecordHeldImplementerStalls(engine, snap, held, now) {
     if (!mine.length || mine.some((d) => d.status === "open" || d.status === "answered")) continue;
     const what = mine[mine.length - 1].answer?.applied?.what;
     if (mine[mine.length - 1].status !== "applied" || typeof what !== "string" || !(what === "hold" || what.startsWith("hold:"))) continue;
-    if (held.some((h) => h.issue === s.issue)) continue;
+    if (held.some((h) => h.issue === s.issue || (s.pr && h.pr === s.pr))) continue;
     const issue = snap.issues.find((i) => i.number === s.issue);
     const pr = s.pr ? snap.prs.find((p) => p.number === s.pr) : null;
     if (!issue || hasManualLabel(issue) || (pr && hasManualLabel(pr))) continue;
