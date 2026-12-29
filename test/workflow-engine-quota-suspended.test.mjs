@@ -109,6 +109,35 @@ test("a quota-suspended implementer whose agent is gone hands its turn back and 
   assert.equal(implementers.readBinding(filesState(dir), 12).agent.agentId, agent.handle.agentId);
 });
 
+test("a fork replacement after a kit version change is told to read the skill again; with the same kit it is not (#2479)", async (t) => {
+  for (const [kitAfter, expectLine] of [["kit-2", true], ["kit-1", false]]) {
+    const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
+    engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+    let kit = "kit-1";
+    engine.launcher.build = (job, decision, run) => {
+      const real = createLauncher(engine.config, dir, { backend: "memory", branchExists: () => false, snapshot: () => snapshot, checkout: () => "/tmp/c", kitVersion: kit }).build(job, decision, run);
+      return { prompt: real.prompt, kitVersion: real.kitVersion, cwd: "/tmp/wt", title: "Fix it", worktreeKey: "issue-12" };
+    };
+    const run = (await tick(engine)).started[0].run;
+    mem.finish(run, "Halfway through editing parser.mjs", new Date(engine.now()).toISOString());
+    mem.fail(run, "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+    await tick(engine);
+    mem.byRun(run).archived = true;
+    advance(61_000);
+    await tick(engine);
+    const [d] = decisions.openDecisions(dir);
+    decisions.decide(dir, d.id, "retry", { by: "alice" });
+    kit = kitAfter;
+    advance(30_000);
+    const t2 = await tick(engine);
+    const agent = mem.byRun(t2.started.find((x) => x.job.role === "implementer").run);
+    assert.equal(agent.spec.attachments.length, 1, "the old conversation is forked in");
+    const line = /The kit version changed from kit-1 to kit-2 since your last turn/;
+    assert.equal(line.test(agent.spec.prompt), expectLine);
+    assert.equal(implementers.readBinding(filesState(dir), 12).agent.kitVersion, kitAfter);
+  }
+});
+
 test("a failed snapshot skips a suspended verifier for one tick instead of opening a maintainer decision", async (t) => {
   const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };

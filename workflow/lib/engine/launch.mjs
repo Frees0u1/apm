@@ -17,6 +17,7 @@ import { alignMode, dispatchContinuation, liveSession, messageId, quotaRejection
 import { createRun, hasHandle, newRun, readRun, transition, updateRun } from "./runs.mjs";
 import { pinWorktree, recordReused } from "./worktree-start.mjs";
 import { boundHandle, lastTurnRun, UNKNOWN, bindAgent, prepareImplementerTurn, readBinding, requeueTurn, stallBinding, TURN_KINDS } from "./implementers.mjs";
+import { kitStamp, kitVersionLines } from "./launcher.mjs";
 import { isRateLimitError } from "./snapshot.mjs";
 import { engineState } from "./state/index.mjs";
 import { stopAgent } from "./stop.mjs";
@@ -172,6 +173,20 @@ export async function sendToBound(engine, record, job, b, prior, backend) {
   return await dispatchContinuation(engine, bound, backend);
 }
 
+// The prompt of a fork replacement: the built prompt, plus the kit-version line when the replaced session saw another kit.
+// The old session's version is the binding's (still the old agent's here), else that of the run it last served.
+function forkKitPrompt(engine, job, built) {
+  if (!built.kitVersion) return built.prompt;
+  let from = null;
+  try {
+    from = readBinding(engine.state, job.issue)?.agent?.kitVersion ?? kitStamp(readRun(engineState(engine), job.handoffFrom.run)?.experimentVersion);
+  } catch (e) {
+    ignore("the replaced session's kit version is unknown: no line", e);
+  }
+  const lines = from && from !== built.kitVersion ? kitVersionLines({ from, to: built.kitVersion }) : [];
+  return lines.length ? [built.prompt, ...lines].join("\n") : built.prompt;
+}
+
 // A create intent survives both a lost reply and a daemon restart. The original run id remains the backend key.
 export async function createAgent(engine, run, backend, built) {
   const { job, decision } = run.startIntent;
@@ -188,6 +203,8 @@ export async function createAgent(engine, run, backend, built) {
       ignore("the previous session's context cannot be forked: start without an attachment", e);
     }
   }
+  // A forked session carries the old conversation, so it also holds the old skill text: tell it when the kit changed.
+  if (attachments) built = { ...built, prompt: forkKitPrompt(engine, job, built) };
   const agentTitle = runTitle(withPr(run, job.pr), built.title);
   let launch = null; // the create options the session starts with, recorded in the binding
   const preConfine = (targetDir) => (launch = prepareWorktree(engine, run, built, targetDir));

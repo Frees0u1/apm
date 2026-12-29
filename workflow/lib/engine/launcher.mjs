@@ -236,7 +236,7 @@ export function kitStamp({ version, commit } = {}) {
 }
 
 // A session that kept its conversation across a kit update still holds the old skill text: say so, and say what to do.
-function kitVersionLines(change) {
+export function kitVersionLines(change) {
   if (!change?.from || !change?.to) return [];
   return ["", `The kit version changed from ${change.from} to ${change.to} since your last turn. Read the apm-work-issue skill again before any work: its text, and the files it names, may have changed.`];
 }
