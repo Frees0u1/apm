@@ -5,6 +5,7 @@ import { loadChecked } from "../kit-intact.mjs";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { renderMessage } from "../../../shared/i18n/render.mjs";
 
 // Every module loads through `need`: a failed load exits 75 with the install marker, and the kit is checked after each
 // load, before the command acts (workflow/spec/engine.md, Kit guard).
@@ -56,14 +57,18 @@ async function followUpAdd(cli, { fu, state, trial, by }) {
 }
 
 // `follow-up missing <id> [--allow <key>]... [--ignore <key>]...`: lists the unresolved missing-permission items, or answers some.
-function followUpMissing(cli, { fm, engine, id, by, json }) {
+export function followUpMissing(cli, { fm, engine, id, by, json }) {
   const { options, fail } = cli;
   const allow = options("--allow");
   const ignore = options("--ignore");
   try {
     if (!allow.length && !ignore.length) {
       const items = fm.currentMissingItems(engine, id);
-      const lines = items.map((i) => `${i.key}  ${i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable"}${i.sandboxNote ? `  (${i.sandboxNote})` : ""}${i.reason ? `  reason: ${i.reason}` : ""}`);
+      const lines = items.map((i) => {
+        const why = renderMessage(engine.config.report?.language ?? "en", i.whyMsg, i.why ?? i.sandboxNote ?? "");
+        const status = i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable";
+        return [i.key, status, i.reason && `reason: ${i.reason}`, why].filter(Boolean).join("  ");
+      });
       return json ? { json: { followUp: id, items } } : { out: lines.join("\n") || `no unresolved missing items on ${id}` };
     }
     const res = fm.answerMissingItems(engine, id, { allow, ignore, by });

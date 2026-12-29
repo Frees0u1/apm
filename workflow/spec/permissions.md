@@ -400,6 +400,8 @@ Tier 0 invariant denials (`tier === 0` or `rule.startsWith("invariant:")`) and n
 
 ## Follow-up proposals
 
+For each item that cannot get an entry, APM explains the cause and gives two actions. Edit the follow-up with `apm-flow follow-up edit <id>` to remove the need for the item, or ignore the item. A Tier 0 path in the item or its reason takes priority over a sandbox refusal. APM excludes search terms and run worktrees from this path check. Otherwise, a repeat refusal by the provider sandbox takes priority when an entry already covers the item. Other causes include unmatched text, writes, network or tool calls and programs outside the read-only list.
+
 A `follow-up-missing` card ([engine.md](engine.md), "Missing-permission card") proposes `allow` entries for the role `follow-up`. The text of a `missing` item comes from an agent, so it is never a pattern by itself. `readOnlyProposal` (`engine/follow-up-missing.mjs`) gives a pattern only when all of these are true:
 
 1. `proposalShape` and `grantPatternForShape` give a pattern for the item.
