@@ -91,6 +91,9 @@ test("parseSlowRpcLines extracts method or requestType, supports ISO times, and 
     JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats", durationMs: -5 }),
     JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.stats with space", requestType: "safe.type", durationMs: 600 }),
     JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "a".repeat(201), durationMs: 600 }),
+    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "/private/notes", durationMs: 600 }),
+    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", requestType: "../notes", durationMs: 600 }),
+    JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "foo/../bar", durationMs: 600 }),
     // Oversized slow line -> skipped.
     JSON.stringify({ level: 40, time: T1, msg: "ws_slow_request", method: "apm.big", durationMs: 700, pad: "x".repeat(MAX_LINE_BYTES) }),
     // Oversized non-slow line -> ignored, not skipped.
@@ -102,7 +105,7 @@ test("parseSlowRpcLines extracts method or requestType, supports ISO times, and 
     { at: new Date(T1).toISOString(), method: "apm.stats", durationMs: 850 },
     { at: iso, method: "workspace.list", durationMs: 510 },
   ]);
-  assert.equal(skipped, 8);
+  assert.equal(skipped, 11);
 });
 
 test("slowRpcReport and CLI read rotated siblings, filter by --since and --method, and leak no secret or path", () => {
@@ -197,6 +200,22 @@ test("slowRpcReport counts an unreadable file in skipped without failing or leak
     assert.equal(text, "0 slow RPCs (1 skipped)");
     assert.ok(!text.includes(dir));
     assert.ok(!text.includes("missing-secret-name"));
+  });
+});
+
+test("APM_DEBUG does not leak config.json path or contents to stderr when config.json is missing or invalid", () => {
+  withTempPaseo((dir) => {
+    const missingRes = cliIn(PACKAGE_ROOT, "stats", "--slow-rpc", { PASEO_HOME: dir, APM_DEBUG: "1" });
+    assert.equal(missingRes.status, 0, missingRes.stderr);
+    assert.ok(!missingRes.stderr.includes(dir), `stderr leaked path: ${missingRes.stderr}`);
+    assert.ok(!missingRes.stderr.includes("ENOENT"), `stderr leaked error detail: ${missingRes.stderr}`);
+
+    const CONFIG_SECRET = "SECRET_CONFIG_TOKEN_12345";
+    fs.writeFileSync(path.join(dir, "config.json"), `{ "broken": "${CONFIG_SECRET}"`);
+    const badRes = cliIn(PACKAGE_ROOT, "stats", "--slow-rpc", { PASEO_HOME: dir, APM_DEBUG: "1" });
+    assert.equal(badRes.status, 0, badRes.stderr);
+    assert.ok(!badRes.stderr.includes(dir), `stderr leaked path: ${badRes.stderr}`);
+    assert.ok(!badRes.stderr.includes(CONFIG_SECRET), `stderr leaked config text: ${badRes.stderr}`);
   });
 });
 

@@ -26,8 +26,8 @@ export function resolveDaemonLogPath({ env = process.env, home = env.HOME || os.
       const trimmed = configured.trim();
       return path.isAbsolute(trimmed) ? trimmed : path.resolve(paseoHome, trimmed);
     }
-  } catch (e) {
-    ignore("missing or invalid Paseo config.json falls back to the default daemon.log path", e);
+  } catch {
+    ignore("missing or invalid Paseo config.json falls back to the default daemon.log path");
   }
   return fallback;
 }
@@ -76,6 +76,13 @@ function parseTimeMs(value) {
   return null;
 }
 
+function isValidMethod(value) {
+  if (typeof value !== "string" || !METHOD_RE.test(value)) return false;
+  if (value.startsWith("/")) return false;
+  if (value.split("/").includes("..")) return false;
+  return true;
+}
+
 function parseSlowRpcLine(line) {
   if (!line.includes(SLOW_RPC_MARKER)) return null;
   let obj;
@@ -94,7 +101,7 @@ function parseSlowRpcLine(line) {
   const rawMethod = obj.method !== undefined && obj.method !== null && obj.method !== ""
     ? obj.method
     : obj.requestType;
-  if (typeof rawMethod !== "string" || !METHOD_RE.test(rawMethod)) return { skipped: true };
+  if (!isValidMethod(rawMethod)) return { skipped: true };
   return {
     row: {
       at: new Date(timeMs).toISOString(),
@@ -203,8 +210,8 @@ function readSlowRpcFile(file, onRow, onSkipped) {
   } finally {
     try {
       fs.closeSync(fd);
-    } catch (e) {
-      ignore("closeSync error after reading daemon log does not affect parsed rows", e);
+    } catch {
+      ignore("closeSync error after reading daemon log does not affect parsed rows");
     }
   }
 }
