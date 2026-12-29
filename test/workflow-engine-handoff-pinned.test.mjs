@@ -13,6 +13,7 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { attachStore, issue, report, setup } from "./engine-tick-helper.mjs";
 import { PLAN, planItem } from "./plan-helper.mjs";
+import { withoutBrowser } from "./no-browser-helper.mjs";
 
 const LONG = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h0m0s.";
 const profile = (engine, providers) => (engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: providers[0], providers, roles: {} } });
@@ -188,6 +189,7 @@ test("a target outside the profile is refused before any move", async (t) => {
 
 // Issue 12 started on `providers[0]`; its plan needs a browser (admission saw it on the first start: binding.browser).
 async function browserIssue(t, providers) {
+  withoutBrowser(t);
   const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
   profile(ctx.engine, providers);
   const run = (await tick(ctx.engine)).started[0].run;
@@ -232,6 +234,7 @@ test("handoff of browser work never offers or defaults to a provider that cannot
 });
 
 test("the board's run handoff does not list a target that cannot run a browser for browser work (#2459)", async (t) => {
+  withoutBrowser(t);
   const { dir, engine, run } = await suspendedOnAgy(t);
   profile(engine, ["agy:gemini", "claude", "codex"]);
   const listed = () => slimRun(runs.readRun(dir, run), engine).handoff.map((x) => x.target);
@@ -249,6 +252,7 @@ test("work with no browser hands off as before (#2459)", async (t) => {
 });
 
 test("a binding made before `browser` existed learns it from the issue plan, and its failed turn opens the handoff card (#2459)", async (t) => {
+  withoutBrowser(t);
   const ctx = setup(t, { issues: [{ ...issue(12, ["Ready"]), items: [planItem({ plan: { ...PLAN, paths: ["client/x.tsx"] } })] }] });
   const { dir, mem, engine, advance } = ctx;
   profile(engine, ["codex", "claude"]);

@@ -356,3 +356,10 @@ test("plan: the kit has no default critical paths, so no path needs a reviewer u
   assert.deepEqual(validatePlan(engine), []);
   assert.deepEqual(planOptions({}).criticalPaths, []);
 });
+
+test("plan browser: an optional boolean mark that a plan without it does not need (#2466)", () => {
+  assert.deepEqual(validatePlan({ ...PLAN, browser: true }), []);
+  assert.deepEqual(validatePlan({ ...PLAN, browser: false }), []);
+  assert.deepEqual(validatePlan(PLAN), [], "an old plan without the mark stays valid");
+  assert.match(validatePlan({ ...PLAN, browser: "yes" }).join(), /browser is true or false/);
+});

@@ -19,8 +19,9 @@ import { providerNames } from "./providers.mjs";
 export const PLAN_FENCE = "apm-plan";
 export { DEFAULT_CRITICAL_PATHS };
 const DEFAULT_SIZES = ["Size:S", "Size:M", "Size:L"];
-const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check"];
+const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check", "browser"];
 // `check`: the deterministic check that would have caught a bug, or why none would.
+// `browser`: optional, true when an acceptance criterion needs screenshots or a real browser.
 const CHECK_FORMAT = /^(lint|type|test|doctor|api|none):\s*\S/;
 const CHECK_HELP = "`<lint|type|test|doctor|api>: <what it checks>` or `none: <reason>`";
 const CHILD_KEYS = ["key", "title", "body", "size", "dependsOn", "type"];
@@ -59,8 +60,10 @@ export function criticalHits(plan, criticalPaths = DEFAULT_CRITICAL_PATHS) {
   return planned.filter((p) => criticalPaths.some((c) => pathsOverlap(p, c)));
 }
 
-// Whether the plan's work starts a browser: a planned path overlaps the paths of a `verification` entry with `browser: true`.
+// Whether the plan's work starts a browser: the planner marked it (`browser: true`), or a planned path overlaps the paths
+// of a `verification` entry with `browser: true` (a plan without the mark, or work that changes UI code).
 export function needsBrowser(plan, config) {
+  if (plan?.browser === true) return true;
   const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((v) => v?.browser === true && Array.isArray(v.paths));
   const planned = (plan?.paths || []).filter((p) => typeof p === "string");
   return entries.some((v) => planned.some((p) => v.paths.some((g) => pathsOverlap(p, g))));
@@ -87,6 +90,7 @@ export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criti
   // A split (the largest size) names its children; the engine files them (publisher.mjs), the planner never writes GitHub.
   const checkOk = typeof p.check === "string" && CHECK_FORMAT.test(p.check);
   if (p.check !== undefined && !checkOk) errors.push(CHECK_HELP);
+  if (p.browser !== undefined && typeof p.browser !== "boolean") errors.push("browser is true or false (true when an acceptance criterion needs screenshots or a real browser)");
   else if (p.check === undefined && issueType === "Bug") errors.push(`a Bug plan names the check that would have caught it in check: ${CHECK_HELP}`);
   const split = sizeLabel(p.size, sizes) === sizes.at(-1);
   if (!split && p.children !== undefined) errors.push(`children belong to a plan of size ${sizes.at(-1).split(":").pop()} only`);

@@ -83,6 +83,7 @@ export const toolsFor = (id) => providerFor(String(id ?? "").split(":")[0])?.too
 // The capabilities of a provider that are not "supported": { rules: "broker-only", ... }, {} when none.
 export const capabilityGaps = (id) => Object.fromEntries(Object.entries(providerFor(id)?.capabilities ?? {}).filter(([, v]) => v !== "supported"));
 
-// Whether a provider (an id or a target such as "agy:pool") can run a browser. A provider with no adapter, or one that
+// Whether a provider (an id or a target such as "agy:pool") can run a browser: "supported", or "escalate" (only outside
+// its sandbox, after the broker approves the request; codex). Only "none" cannot. A provider with no adapter, or one that
 // does not declare the capability, is unknown and counts as able, so a custom provider keeps working.
 export const canRunBrowser = (id) => providerFor(String(id ?? "").split(":")[0])?.capabilities?.browser !== "none";

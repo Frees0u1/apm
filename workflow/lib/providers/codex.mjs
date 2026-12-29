@@ -275,7 +275,10 @@ export default {
   localProfile,
   // projectRules: Codex loads a project's `.codex/rules/` only when it trusts the project, and a worktree Paseo creates is a
   // new path APM cannot show trusted, so the delivered file is a first layer and the broker the authority.
-  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only", browser: "none" },
+  // browser: on macOS Chrome stops inside the Seatbelt sandbox (it registers a Mach service, which the policy denies, and no
+  // Codex setting allows it). The run asks to run the command outside the sandbox (`sandbox_permissions:
+  // "require_escalated"`), and the broker decides the request as it does for the other providers.
+  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only", browser: "escalate" },
   // The whole rules folder: Codex loads every `*.rules` file in it, so a run's own file there would be a rule too.
   protectedPaths: () => [RULES_DIR],
   // Paseo create takes an outputSchema and Codex enforces it (Antigravity fails on one, the others ignore it).

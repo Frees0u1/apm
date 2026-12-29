@@ -11,6 +11,7 @@ import { balancing } from "../workflow/lib/engine/balancer.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
 import { needsBrowser } from "../workflow/lib/plan.mjs";
 import { canRunBrowser } from "../workflow/lib/providers/index.mjs";
+import { withoutBrowser } from "./no-browser-helper.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
@@ -490,7 +491,8 @@ test("admit: balancer.enabled does nothing in a single-provider profile", () => 
   assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: solo })).notes.some((n) => /balancer/.test(n)), false);
 });
 
-test("admit: new implementer work that needs a browser is never given to a provider that cannot run one (#2459)", () => {
+test("admit: new implementer work that needs a browser is never given to a provider that cannot run one (#2459)", (t) => {
+  withoutBrowser(t);
   const codexFirst = { ...config, dispatch: { ...config.dispatch, provider: "codex", providers: ["codex", "claude"], roles: {} } };
   const plain = admit({ role: "implementer", issue: 1 }, ctxOf({ config: codexFirst }));
   assert.equal(plain.provider, "codex", "work with no browser picks as before");
@@ -524,4 +526,20 @@ test("needsBrowser: a plan whose paths overlap a browser:true verification entry
   assert.equal(needsBrowser({ paths: ["docs/a.md"] }, cfg), false);
   assert.equal(needsBrowser({}, cfg), false);
   assert.equal(needsBrowser({ paths: ["client/x.ts"] }, {}), false);
+});
+
+test("needsBrowser: the planner's browser mark counts with no overlapping path, like the #2441 audit (#2466)", () => {
+  const cfg = { verification: [{ name: "shots", paths: ["client/**"], artifact: "a", command: "c", browser: true }] };
+  const audit = { paths: ["docs/reports/board-ui-audit-2026-12-29.md"] };
+  assert.equal(needsBrowser(audit, cfg), false, "paths alone miss it");
+  assert.equal(needsBrowser({ ...audit, browser: true }, cfg), true);
+  assert.equal(needsBrowser({ ...audit, browser: true }, {}), true, "the mark needs no verification entry");
+  assert.equal(needsBrowser({ paths: ["client/x.ts"], browser: false }, cfg), true, "false does not undo a path overlap");
+});
+
+test("admit: browser work goes to codex, which runs the browser outside its sandbox after the broker approves (#2466)", () => {
+  const codexFirst = { ...config, dispatch: { ...config.dispatch, provider: "codex", providers: ["codex", "claude"], roles: {} } };
+  const wb = admit({ role: "implementer", issue: 1 }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } }));
+  assert.deepEqual([wb.ok, wb.provider, wb.browser], [true, "codex", true]);
+  assert.equal(wb.notes.some((n) => /cannot run a browser/.test(n)), false);
 });

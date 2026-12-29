@@ -23,6 +23,8 @@ Post this comment, then hand back `needs-user`. Never set `Blocked` yourself. Th
 
 Use this section when the provider sandbox refused a command of your own work. The command result shows it, for example `fatal: Unable to create '<git dir>/index.lock': Operation not permitted`. A missing broker event is not proof. Do not treat a broker denial as a sandbox refusal. A broker request that a maintainer can grant opens a permission card, so wait for the answer.
 
+A browser that stops in the sandbox is not a refusal of this kind: run the command again outside the sandbox (Phase 1, step 5, the `verification` item).
+
 A reply on a `needs-user` card cannot change the provider sandbox or a broker denial. Do not ask the maintainer to allow the action. Do this:
 
 1. Record the command, the error text and the path. Replace each private path prefix with a placeholder such as `<git dir>`.
