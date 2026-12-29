@@ -12,13 +12,16 @@ const ANSWER = JSON.stringify({ question: "Check the tab open records.", hints: 
 
 type Turn = { status: "idle" | "timeout" | "error" | "permission"; lastMessage?: string; error?: string; permissions?: { id: string; name: string; kind?: string; input?: Record<string, unknown> }[] };
 
-function fakes(turns: Turn[], entries: unknown[] = []) {
+function fakes(turns: Turn[], entries: unknown[] = [], status = "idle") {
   const created: Record<string, unknown>[] = [];
   const denied: unknown[] = [];
   let archived = 0;
+  let reloaded = 0;
   const queue = [...turns];
   const handle = {
     id: "rw-1",
+    status,
+    reload: async () => { reloaded++; },
     pendingPermissions: [] as unknown[],
     waitForFinish: async () => {
       const t = queue.shift() ?? { status: "idle" as const };
@@ -37,7 +40,7 @@ function fakes(turns: Turn[], entries: unknown[] = []) {
     },
     agents: { create: async (p: Record<string, unknown>) => { created.push(p); return handle; } },
   };
-  return { api: api as never, created, denied, archived: () => archived };
+  return { api: api as never, created, denied, archived: () => archived, reloaded: () => reloaded };
 }
 
 const settings = { requests: { provider: "", model: "" } } as unknown as Settings;
@@ -169,4 +172,37 @@ test("A failed read of the last report does not stop the rewrite", async () => {
 test("Blank hints are dropped from the proposal", async () => {
   const f = fakes([{ status: "idle", lastMessage: JSON.stringify({ question: "q", hints: [" a ", "", "  "] }) }]);
   assert.deepEqual(await createFollowUpRewrite(deps()).rewrite(f.api, INPUT), { question: "q", hints: ["a"] });
+});
+
+test("A hint with a line break splits into lines, so a flag on a later line is checked by the sheet", async () => {
+  const f = fakes([{ status: "idle", lastMessage: JSON.stringify({ question: "q", hints: ["Use gh\r\n--json", "b"] }) }]);
+  assert.deepEqual(await createFollowUpRewrite(deps()).rewrite(f.api, INPUT), { question: "q", hints: ["Use gh", "--json", "b"] });
+});
+
+test("A failed read of the card items does not stop the rewrite", async () => {
+  const f = fakes([{ status: "idle", lastMessage: ANSWER }]);
+  const out = await createFollowUpRewrite(deps({ missing: async () => { throw new Error("no follow-up missing in this kit"); } })).rewrite(f.api, { ...INPUT, fromMissing: true });
+  assert.equal(out.question, "Check the tab open records.");
+  assert.ok(!String(f.created[0].prompt).includes("grantable"));
+});
+
+test("A tool request after the plan exit is refused with an interrupt before the rewrite fails", async () => {
+  const f = fakes([
+    { status: "permission", permissions: [{ id: "p1", name: "ExitPlanMode", kind: "plan", input: {} }] },
+    { status: "permission", permissions: [{ id: "p2", name: "Bash", input: {} }] },
+  ]);
+  await assert.rejects(createFollowUpRewrite(deps()).rewrite(f.api, INPUT), new RegExp(USED_TOOL));
+  const answers = f.denied as { requestId: string; response: { behavior: string; interrupt: boolean } }[];
+  assert.deepEqual(answers.map((a) => [a.requestId, a.response.behavior, a.response.interrupt]), [["p1", "deny", false], ["p2", "deny", true]]);
+  assert.equal(f.archived(), 1);
+});
+
+test("A turn that still runs after a timeout is interrupted before the agent is archived", async () => {
+  const running = fakes([{ status: "timeout" }], [], "running");
+  await assert.rejects(createFollowUpRewrite(deps()).rewrite(running.api, INPUT), /did not answer/);
+  assert.equal(running.reloaded(), 1);
+  assert.equal(running.archived(), 1);
+  const idle = fakes([{ status: "idle", lastMessage: ANSWER }]);
+  await createFollowUpRewrite(deps()).rewrite(idle.api, INPUT);
+  assert.equal(idle.reloaded(), 0);
 });

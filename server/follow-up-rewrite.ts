@@ -108,7 +108,9 @@ export function createFollowUpRewrite(deps: RewriteDeps) {
   async function context(input: RewriteInput): Promise<RewriteContext> {
     const [reports, items] = await Promise.all([
       deps.reports(input.repo, input.id).catch((e) => { ignore("the rewrite works without the last report", e); return { reports: [] as Report[] }; }),
-      input.fromMissing ? deps.missing(input.repo, input.id).then((r) => r.items) : Promise.resolve(null),
+      input.fromMissing
+        ? deps.missing(input.repo, input.id).then((r) => r.items, (e) => { ignore("the rewrite works without the card items", e); return null; })
+        : Promise.resolve(null),
     ]);
     const latest = [...reports.reports].sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0];
     return {
@@ -117,24 +119,36 @@ export function createFollowUpRewrite(deps: RewriteDeps) {
     };
   }
 
+  type Wait = Awaited<ReturnType<PaseoAgentHandle["waitForFinish"]>>;
+  const pendingOf = (h: PaseoAgentHandle, res: Wait) => res.final?.pendingPermissions ?? h.pendingPermissions ?? [];
+  // Refuses each pending request. A plan exit is refused without interrupting: the agent stays in plan mode and answers. Any
+  // other request is a tool: the answer interrupts the turn. A refused answer that fails is logged; the call still fails.
+  async function deny(h: PaseoAgentHandle, perms: ReturnType<typeof pendingOf>, exitOnly: boolean) {
+    for (const p of perms) {
+      await h.respondToPermission({
+        requestId: p.id,
+        response: { behavior: "deny", message: exitOnly ? "Stay in plan mode: answer with the JSON in your message." : "No tools: answer from the prompt alone.", interrupt: !exitOnly },
+      }).catch((e: Error) => log(`deny: ${e.message}`));
+    }
+  }
+
   // One turn of the agent, checked: no tool, an answer before the deadline, a JSON object of the two fields.
   async function turn(h: PaseoAgentHandle) {
     const deadline = Date.now() + timeoutMs;
     let plan = "";
     let res = await h.waitForFinish(timeoutMs);
     if (res.status === "permission") {
-      const perms = res.final?.pendingPermissions ?? h.pendingPermissions ?? [];
+      const perms = pendingOf(h, res);
       const exitOnly = perms.length > 0 && perms.every((p) => isPlanExit(p.name) || p.kind === "plan");
-      for (const p of perms) {
-        if (exitOnly && typeof p.input?.plan === "string") plan = p.input.plan;
-        await h.respondToPermission({
-          requestId: p.id,
-          response: { behavior: "deny", message: exitOnly ? "Stay in plan mode: answer with the JSON in your message." : "No tools: answer from the prompt alone.", interrupt: !exitOnly },
-        });
-      }
+      for (const p of perms) if (exitOnly && typeof p.input?.plan === "string") plan = p.input.plan;
+      await deny(h, perms, exitOnly);
       if (!exitOnly) throw new Error(USED_TOOL);
       res = await h.waitForFinish(Math.max(1, deadline - Date.now()));
-      if (res.status === "permission") throw new Error(USED_TOOL);
+      if (res.status === "permission") {
+        // A second request after the plan exit is a tool: refuse it and stop the turn, so nothing waits on the daemon.
+        await deny(h, pendingOf(h, res), false);
+        throw new Error(USED_TOOL);
+      }
     }
     if (res.status === "timeout") throw new Error(`The agent did not answer within ${Math.round(timeoutMs / 1000)} seconds`);
     if (res.status === "error") throw new Error(`The agent stopped${res.error ? `: ${res.error}` : ""}`);
@@ -172,11 +186,15 @@ export function createFollowUpRewrite(deps: RewriteDeps) {
       });
       try {
         const answer = await turn(handle);
-        return { question: answer.question, hints: answer.hints.map((h) => h.trim()).filter(Boolean) };
+        // A hint is one line: a line break in it would split into two hints when the sheet takes them, so it splits here, where
+        // the checks of the sheet see each line.
+        return { question: answer.question, hints: answer.hints.flatMap((h) => h.split(/\r?\n/)).map((h) => h.trim()).filter(Boolean) };
       } catch (e) {
         throw new Error(firstLine(e));
       } finally {
-        // The agent never outlives the call: a failed archive is logged, not raised.
+        // The agent never outlives the call: a turn that still runs (a timeout) is interrupted first, and a failed interrupt or
+        // archive is logged, not raised.
+        try { if (handle.status !== "idle") await handle.reload(); } catch (e) { log(`interrupt: ${(e as Error).message}`); }
         await handle.archive().catch((e: Error) => log(`archive: ${e.message}`));
       }
     },
