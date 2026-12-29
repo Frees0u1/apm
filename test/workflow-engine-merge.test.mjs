@@ -247,7 +247,7 @@ test("merge step: the merged event and the record carry the diff facts, priority
   const withPriority = { ...config, labels: [...config.labels.filter((l) => l.group !== "priority"), { name: "Priority:P1", group: "priority" }] };
   const { dir, engine } = engineFor(t, gh, { config: withPriority });
   const at = new Date(engine.now()).toISOString();
-  const rework = (run, phase, state) => runs.createRun(engine.dir, { v: 2, run, role: "implementer", phase, ref: { issue: 12, pr: 30 }, state, times: { admitted: at } }, engine.now());
+  const rework = (run, phase, state) => runs.createRun(engine.dir, { v: 2, run, role: "implementer", phase, ref: { issue: 12, pr: 30 }, state, routed: true, times: { admitted: at } }, engine.now());
   rework("r1", "implement", "recorded");
   rework("r2", "revise", "recorded");
   rework("r3", "ci-fix", "published");

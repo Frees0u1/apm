@@ -223,7 +223,7 @@ function rowFactsOf(engine, { pr, issue, facts, shown }) {
   const row = { ...diffFactsOf(facts), ...(shown?.priority ? { priority: shown.priority } : {}), ...(shown?.epic ? { epic: true } : {}) };
   let rework = 0;
   try {
-    rework = reworkOf(engine.state, { pr, issue });
+    rework = reworkOf(engine.state, { pr, issue, now: engine.now() });
   } catch (e) {
     ignore("the rework count never blocks the merge event: without it the row shows no rework mark", e);
   }
@@ -234,8 +234,10 @@ function rowFactsOf(engine, { pr, issue, facts, shown }) {
 // lost or cancelled run, and a run with no report, is no round.
 const REWORK_PHASES = ["revise", "review-fix", "ci-fix", "sync-main"];
 const SETTLED = ["reported", "published", "recorded"];
-export function reworkOf(state, { pr, issue }) {
-  return state.runs.indexed().filter((r) => r.role === "implementer" && REWORK_PHASES.includes(r.phase) && SETTLED.includes(r.state)
+const REWORK_WINDOW_MS = 30 * 86_400_000;
+function reworkOf(state, { pr, issue, now }) {
+  // `indexed()` would miss a settled and routed run (that is the usual one), so the read is by time, over the last 30 days.
+  return state.runs.list({ since: now - REWORK_WINDOW_MS, role: "implementer" }).filter((r) => REWORK_PHASES.includes(r.phase) && SETTLED.includes(r.state)
     && ((pr != null && r.ref?.pr === pr) || (issue != null && r.ref?.issue === issue))).length;
 }
 
@@ -574,11 +576,12 @@ async function finish(engine, gh, rec) {
   } catch (e) {
     ignore("the delivery facts never block the merge event: without them the fields stay out and Eva reads unknown", e);
   }
-  let shown = null;
+  // The row tags never block the merge event. A failed parent read loses the Epic tag only, not the priority.
+  const shown = { priority: priorityOf(issue, engine.config), epic: false };
   try {
-    shown = { priority: priorityOf(issue, engine.config), epic: issue ? epicOf(gh, issue) : false };
+    shown.epic = issue ? epicOf(gh, issue) : false;
   } catch (e) {
-    ignore("the row tags never block the merge event: without them the row shows no priority and no Epic tag", e);
+    ignore("a failed tracker read leaves the Epic tag out", e);
   }
   recordMerged(engine, { pr: rec.pr, issue: rec.issue ?? null, facts, delivery, shown });
   engine.state.events.append({ kind: "merge.done", pr: rec.pr, issue: rec.issue ?? null, head: rec.head ?? null, sha: facts.sha, leftovers, memory, archived, cleaned: Boolean(cleaned) }, now);
