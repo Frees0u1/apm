@@ -78,9 +78,19 @@ test("AC-1: shared/for-you.mjs has zero Node imports and handles empty input", (
       total: 0,
     },
     inFlight: [],
+    inFlightIssues: [],
     recentlyMerged: [],
   });
   assert.deepEqual(forYouSchema.parse(empty), empty);
+});
+
+test("Live issue work follows coding priority and stops at an open PR", () => {
+  const run = (issue: number, role = "planner", state = "running") => ({
+    ref: { issue, pr: null }, role, state, title: "Work", agentId: "a",
+  });
+  const runs = [run(1), run(4), run(4, "implementer"), run(2, "implementer"), run(3), run(5, "reviewer"), run(6, "planner", "done")];
+  const result = classifyForYou({ runs, prs: [{ pr: 8, title: "Fix", issues: [3], headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" }] });
+  assert.deepEqual(result.inFlightIssues.map(r => [r.issue, r.stage]), [[2, "coding"], [4, "coding"], [1, "planning"]]);
 });
 
 test("AC-2 & AC-3: Needs you categories, order (question, approval, run, pr), newest-first sorting, keys, counts, total, and Zod validation", () => {

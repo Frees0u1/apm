@@ -67,7 +67,7 @@ export const PR_LIST_MS = 60_000;
 
 // The GitHub read of one older page: this many merged PRs, cut at `before` and sorted by merge time here.
 const MERGED_BATCH = 30;
-const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], handled: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [], recentlyMerged: [] };
+const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], handled: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [], inFlightIssues: [], recentlyMerged: [] };
 
 // What one part read holds: the fields of the live panel that part carries (`panel`, for status, inbox, runs and runtime;
 // the status part adds `liveRuns`), or the sidebar's totals (`side`).
@@ -192,7 +192,7 @@ export function sidebarOf(items: SidebarItem[], dayStart: number): SidebarSummar
   const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [], running: 0, todayOpened: 0, todayMerged: 0, errors: [] };
   for (const { repo, read: r, host, forYou, error } of items) {
     const needsYou = forYou.needsYou.total;
-    const inFlight = forYou.inFlight.length;
+    const inFlight = forYou.inFlight.length + (forYou.inFlightIssues?.length ?? 0);
     out.byRepo.push({ repo, needsYou, inFlight });
     out.needsYou += needsYou;
     out.inFlight += inFlight;
