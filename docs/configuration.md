@@ -242,6 +242,8 @@ The card tells you to reload the plugin with `paseo plugin reload apm`. Do the r
 
 The engine starts no new work while the computer it runs on is overloaded. Work in progress, merges and cleanup go on.
 
+The first live tick at or after the last `until` of a stored host pause logs `engine.host_resume` once for that `pauseId`. The event time shows when the engine detected expiry. The optional field `reason` has the value `expired` in this case. The engine can omit it when the host recovers or you turn off the guard.
+
 ```yaml
 engine:
   hostLoad:

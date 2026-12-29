@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import { ignore } from "../../../shared/ignore.mjs";
 import { emitNotify } from "../notify.mjs";
+import { isExpired } from "../config/store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
 const HOST_REASON = "host:";
@@ -218,10 +219,27 @@ export function hostFseventsd(where, now) {
   return { at: f.at, rssMB: f.rssMB, limitMB: f.limitMB };
 }
 
+// Expired entries can survive a restart. The tick lease protects the read and append.
+export function recordExpiredHostPauses(engine) {
+  const { store } = engine;
+  if (engine.dryRun || !store) return;
+  const now = store.now();
+  const expired = store.runtime({ kind: "pause", includeExpired: true })
+    .filter(e => isHostLoadPause(e) && isExpired(e, now));
+  if (!expired.length) return;
+  const since = Math.min(...expired.map(e => Date.parse(e.until)));
+  const { events } = engineState(engine);
+  const ended = new Set(events.read({ kind: "engine.host_resume", since }).map(e => e.pauseId));
+  for (const { id } of expired) {
+    if (!ended.has(id)) events.append({ kind: "engine.host_resume", pauseId: id, reason: "expired" }, now);
+  }
+}
+
 // Writes, extends and removes the engine's host load pause. Returns { action: "pause"|"extend"|"clear", detail } or null.
 export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
   const store = engine.store;
   if (!store) return null;
+  recordExpiredHostPauses(engine);
   recordFseventsd(engine, now);
   if (typeof engine.hostReading !== "function") return null;
   const cfg = hostLoadConfig(engine.config);
