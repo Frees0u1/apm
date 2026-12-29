@@ -87,10 +87,10 @@ export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criti
   if (!strings(p.ac, { min: 1 })) errors.push("ac lists the acceptance criteria: at least one non-empty string");
   if (!strings(p.nonGoals)) errors.push("nonGoals is a list of strings (empty when there are none)");
   if (!strings(p.paths, { min: 1 })) errors.push("paths lists the files, folders or globs the change will likely touch: at least one");
+  if (p.browser !== undefined && typeof p.browser !== "boolean") errors.push("browser is true or false (true when an acceptance criterion needs screenshots or a real browser)");
   // A split (the largest size) names its children; the engine files them (publisher.mjs), the planner never writes GitHub.
   const checkOk = typeof p.check === "string" && CHECK_FORMAT.test(p.check);
   if (p.check !== undefined && !checkOk) errors.push(CHECK_HELP);
-  if (p.browser !== undefined && typeof p.browser !== "boolean") errors.push("browser is true or false (true when an acceptance criterion needs screenshots or a real browser)");
   else if (p.check === undefined && issueType === "Bug") errors.push(`a Bug plan names the check that would have caught it in check: ${CHECK_HELP}`);
   const split = sizeLabel(p.size, sizes) === sizes.at(-1);
   if (!split && p.children !== undefined) errors.push(`children belong to a plan of size ${sizes.at(-1).split(":").pop()} only`);

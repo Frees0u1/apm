@@ -180,3 +180,12 @@ test("codex: parseAllowRules extracts allow rules across formats and ignores for
   assert.deepEqual(parseAllowRules(""), []);
   assert.deepEqual(parseAllowRules('prefix_rule(pattern=[], decision="allow")'), []);
 });
+
+test("a browser verification command gets no codex rule: it leaves the sandbox only by a request the broker decides", () => {
+  const browserConfig = { ...config, verification: [{ name: "screenshots", paths: ["client/**"], artifact: "shots", command: "npm run screenshots", browser: true }] };
+  const text = compile(browserConfig, "implementer", "codex", vars).rules;
+  assert.equal(/decision="allow"/.test(text), false, "no rule runs a command outside the sandbox without a request");
+  assert.equal(text.includes('"screenshots"'), false, "no rule names the browser command");
+  assert.equal(evaluate(text, "npm run screenshots -- --views tasks"), null, "the sandbox and the broker decide it");
+  assert.equal(codex.capabilities.browser, "escalate");
+});
