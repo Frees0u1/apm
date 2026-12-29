@@ -9,6 +9,8 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "../workflow/lib/engine/admit.mjs";
 import { balancing } from "../workflow/lib/engine/balancer.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
+import { needsBrowser } from "../workflow/lib/plan.mjs";
+import { canRunBrowser } from "../workflow/lib/providers/index.mjs";
 import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 
@@ -486,4 +488,40 @@ test("admit: balancer.enabled does nothing in a single-provider profile", () => 
   assert.equal(balancing({ ...solo, dispatch: { ...solo.dispatch, providers: ["claude", "codex"] } }, "implementer"), true);
   assert.equal(gatherAdmitContext(solo, os.tmpdir(), { job: { role: "implementer" } }).usage, null);
   assert.equal(admit({ role: "implementer", issue: 1 }, ctxOf({ config: solo })).notes.some((n) => /balancer/.test(n)), false);
+});
+
+test("admit: new implementer work that needs a browser is never given to a provider that cannot run one (#2459)", () => {
+  const codexFirst = { ...config, dispatch: { ...config.dispatch, provider: "codex", providers: ["codex", "claude"], roles: {} } };
+  const plain = admit({ role: "implementer", issue: 1 }, ctxOf({ config: codexFirst }));
+  assert.equal(plain.provider, "codex", "work with no browser picks as before");
+  assert.equal(plain.browser, undefined);
+  const wb = admit({ role: "implementer", issue: 1 }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } }));
+  assert.equal(wb.ok, true);
+  assert.equal(wb.provider, "claude");
+  assert.equal(wb.browser, true);
+  assert.match(wb.notes.join(), /codex skipped: cannot run a browser/);
+  // A turn of a bound implementer is not new work, and a maintainer's named provider is not swapped.
+  assert.equal(admit({ role: "implementer", issue: 1, turn: true }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } })).provider, "codex");
+  assert.equal(admit({ role: "implementer", issue: 1, provider: "codex" }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } })).provider, "codex");
+  // A forced start keeps the list order, and the decision still records the need.
+  const forced = admit({ role: "implementer", issue: 1, force: true }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } }));
+  assert.deepEqual([forced.ok, forced.provider, forced.browser], [true, "codex", true]);
+  // Every implementer provider lacks a browser: a clear refusal.
+  const solo = { ...config, dispatch: { ...config.dispatch, provider: "codex", providers: ["codex"], roles: {} } };
+  const none = admit({ role: "implementer", issue: 1 }, ctxOf({ config: solo, plan: { ok: true, browser: true } }));
+  assert.equal(none.ok, false);
+  assert.match(none.reasons.join(), /#1 needs a browser .* no implementer provider can run one \(codex\)/);
+  // A provider with no adapter is unknown and stays allowed.
+  assert.equal(canRunBrowser("custom-llm"), true);
+  assert.equal(canRunBrowser("agy:pool"), true);
+  assert.equal(canRunBrowser("codex"), false);
+});
+
+test("needsBrowser: a plan whose paths overlap a browser:true verification entry needs one (#2459)", () => {
+  const cfg = { verification: [{ name: "shots", paths: ["client/**"], artifact: "a", command: "c", browser: true }, { name: "trace", paths: ["workflow/lib/engine/**"], artifact: "a", command: "c" }] };
+  assert.equal(needsBrowser({ paths: ["client/src/app.ts"] }, cfg), true);
+  assert.equal(needsBrowser({ paths: ["workflow/lib/engine/admit.mjs"] }, cfg), false, "an entry without browser does not count");
+  assert.equal(needsBrowser({ paths: ["docs/a.md"] }, cfg), false);
+  assert.equal(needsBrowser({}, cfg), false);
+  assert.equal(needsBrowser({ paths: ["client/x.ts"] }, {}), false);
 });

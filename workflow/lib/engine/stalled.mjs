@@ -19,6 +19,7 @@ import { grantPatternForShape } from "../denial-shape.mjs";
 import { patternMatchesShape, proposalShape } from "../proposal-shape.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { roleProviders } from "../providers.mjs";
+import { canRunBrowser } from "../providers/index.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { blockedStep } from "./blocked.mjs";
@@ -340,7 +341,8 @@ function stalledDecision(engine, s, now, snap = null) {
 export function handoffDecision(engine, s, now = engine.now(), snap = null) {
   const b = readBinding(engine.state, s.issue);
   const pinned = b?.provider ?? s.provider;
-  const all = roleProviders(engine.config, "implementer").filter((t) => t !== pinned).slice(0, 8);
+  // Work that needs a browser moves only to a provider that can run one.
+  const all = roleProviders(engine.config, "implementer").filter((t) => t !== pinned && (b?.browser !== true || canRunBrowser(t))).slice(0, 8);
   if (!all.length) return stalledDecision(engine, s, now, snap);
   const original = modelOf(pinned, b?.model ?? s.model);
   const title = titleOf(snap, s);

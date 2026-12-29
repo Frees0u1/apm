@@ -275,7 +275,7 @@ export default {
   localProfile,
   // projectRules: Codex loads a project's `.codex/rules/` only when it trusts the project, and a worktree Paseo creates is a
   // new path APM cannot show trusted, so the delivered file is a first layer and the broker the authority.
-  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only" },
+  capabilities: { rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only", browser: "none" },
   // The whole rules folder: Codex loads every `*.rules` file in it, so a run's own file there would be a rule too.
   protectedPaths: () => [RULES_DIR],
   // Paseo create takes an outputSchema and Codex enforces it (Antigravity fails on one, the others ignore it).

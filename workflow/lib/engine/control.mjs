@@ -8,6 +8,7 @@ import { engineState, stateOf } from "./state/index.mjs";
 import { stateVersionWarning } from "./state/version.mjs";
 import { COMMIT, CONTRACT, PACKAGE_ROOT, VERSION } from "../skills.mjs";
 import { allParticipatingTargets, parseTarget, roleProviders } from "../providers.mjs";
+import { canRunBrowser } from "../providers/index.mjs";
 import { preferenceOf, providerDropped, runtimeGates } from "./admit.mjs";
 import { approveReplacement, listBindings, moveImplementer, readBinding } from "./implementers.mjs";
 import { clearQuotaRejection, deliveryOf, recoveryProviderStatus } from "./recovery.mjs";
@@ -186,11 +187,18 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
 
 // Where a run waiting for quota can be handed off: the other providers of the active profile, the role's own first,
 // each with its quota now. [{ target, available, detail }]
+export const NO_BROWSER = "cannot run a browser";
+
+// An implementer's work that needs a browser (its binding says so; `r.ref.issue` names the issue) cannot go to a target
+// that cannot run one: such a target is unavailable.
 export function handoffTargets(engine, r, now = engine.now()) {
+  const issue = r.ref?.issue ?? null;
+  const browser = r.role === "implementer" && issue !== null && readBinding(engineState(engine), issue)?.browser === true;
   const own = parseTarget(r.provider ?? "");
   const status = recoveryProviderStatus(engine, now);
   const targets = [...new Set([...roleProviders(engine.config, r.role), ...allParticipatingTargets(engine.config)])].filter((t) => (own.pool ? t !== r.provider : parseTarget(t).provider !== own.provider));
   return targets.map((target) => {
+    if (browser && !canRunBrowser(target)) return { target, available: false, detail: NO_BROWSER };
     const s = status(target, { startWork: true }) ?? { available: true };
     return { target, available: Boolean(s.available), detail: s.available ? null : s.detail ?? "no quota" };
   });
@@ -384,7 +392,7 @@ export function pinnedHandoffs(engine, { issue = null, from = null }, now = engi
 // target nobody can take throws NO_TARGET.
 export function pickHandoffTarget(engine, row, to = null, now = engine.now()) {
   const gates = runtimeGates(engine.store ?? null);
-  const targets = handoffTargets(engine, { provider: row.provider, role: row.role ?? "implementer" }, now).map((t) => {
+  const targets = handoffTargets(engine, { provider: row.provider, role: row.role ?? "implementer", ref: { issue: row.issue ?? null } }, now).map((t) => {
     const paused = pausesOn(gates, t.target);
     return paused ? { ...t, available: false, detail: `paused: ${paused}` } : t;
   });

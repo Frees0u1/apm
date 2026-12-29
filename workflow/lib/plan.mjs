@@ -59,6 +59,20 @@ export function criticalHits(plan, criticalPaths = DEFAULT_CRITICAL_PATHS) {
   return planned.filter((p) => criticalPaths.some((c) => pathsOverlap(p, c)));
 }
 
+// Whether the plan's work starts a browser: a planned path overlaps the paths of a `verification` entry with `browser: true`.
+export function needsBrowser(plan, config) {
+  const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((v) => v?.browser === true && Array.isArray(v.paths));
+  const planned = (plan?.paths || []).filter((p) => typeof p === "string");
+  return entries.some((v) => planned.some((p) => v.paths.some((g) => pathsOverlap(p, g))));
+}
+
+// Whether the issue's newest plan needs a browser: true or false, or null when the issue has no valid plan to read.
+export function issueNeedsBrowser(issue, config) {
+  const item = latestPlanItem(issue?.items || [], config);
+  const { plan } = item ? extractPlan(item.body, planOptions(config)) : {};
+  return plan ? needsBrowser(plan, config) : null;
+}
+
 // The problems of a plan block (empty when it is valid). opts: { sizes, maxReviewers, criticalPaths }.
 export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criticalPaths = DEFAULT_CRITICAL_PATHS, issueType = null } = {}) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return ["the plan block is not a JSON object"];
