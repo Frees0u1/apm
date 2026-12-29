@@ -3413,6 +3413,11 @@ test("broker: screencapture and other screen-capture commands hold as escapes-wo
         ["npx -p some-pkg screencapture -x .apm/tmp/s.png", "needs:command/npx"],
         ["npm exec screencapture -- -x .apm/tmp/s.png", "needs:command/npm"],
         ["npm exec --no -- screencapture -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npm exec --loglevel silent -- screencapture -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npm exec --package=eslint -- env screencapture -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npx env screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["ScreenCapture -x .apm/tmp/s.png", "needs:command/ScreenCapture"],
+        ["/usr/sbin/ScreenCapture -x .apm/tmp/s.png", "needs:command/ScreenCapture"],
         ["env FOO=1 npx screencapture -x .apm/tmp/s.png", "needs:command/npx"],
       ]) {
         const d = decide({
