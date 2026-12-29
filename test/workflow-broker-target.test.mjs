@@ -476,6 +476,50 @@ const supervisorCases = [
     },
   },
   {
+    name: "supervisor say: single-quoted $(...) and backticks approve in both autopilot and copilot, while double-quoted $(...) stays pending (#2432)",
+    async run(env) {
+      const singleCmd = "apm-flow supervisor say --now 'PR #2320 ($(...) and `backticks`) approved' --stuck 'none' --needs 'none'";
+      const doubleCmd = 'apm-flow supervisor say --now "PR #2320 ($(...) title) approved" --stuck "none" --needs "none"';
+
+      setMode(env.dir, "autopilot", { by: "alice", authorize: true }, env.now());
+      bindAuthorizedAgent(env.dir, "sup-say-auto", { now: env.now() });
+      const leftAuto = await brokerSupervisor(
+        env.engine,
+        supFound("sup-say-auto", {
+          requests: [
+            { id: "q-auto-single", name: "Bash", input: { command: singleCmd } },
+            { id: "q-auto-double", name: "Bash", input: { command: doubleCmd } },
+          ],
+        }),
+        env.backend,
+      );
+      assert.equal(leftAuto, 0);
+      const sessAuto = readSession(env.dir);
+      assert.equal(sessAuto.permissions.seen["q-auto-single"], "approve");
+      assert.ok(sessAuto.asyncCards["q-auto-double"], "double-quoted $(...) is held as an async card for the maintainer");
+      const autoEv = env.events().find((e) => e.kind === "permission" && e.request === "q-auto-single");
+      assert.equal(autoEv.rule, "manifest:supervisor say");
+
+      setMode(env.dir, "copilot", { by: "alice" }, env.now());
+      const leftCop = await brokerSupervisor(
+        env.engine,
+        supFound("sup-say-cop", {
+          requests: [
+            { id: "q-cop-single", name: "Bash", input: { command: singleCmd } },
+            { id: "q-cop-double", name: "Bash", input: { command: doubleCmd } },
+          ],
+        }),
+        env.backend,
+      );
+      assert.equal(leftCop, 1);
+      const sessCop = readSession(env.dir);
+      assert.equal(sessCop.permissions.seen["q-cop-single"], "approve");
+      assert.equal(sessCop.permissions.seen["q-cop-double"], "pending");
+      const copEv = env.events().find((e) => e.kind === "permission" && e.request === "q-cop-single");
+      assert.equal(copEv.rule, "manifest:supervisor say");
+    },
+  },
+  {
     name: "seen map keyed by agentId, again event only when response goes out with no waitMs/resolution, no stale-approval or permission.resolved, no supervisor key on asks",
     async run(env) {
       // Seed session for sup-a with pending q-pend, pending q-gone, decided q-done, approve q-stale, and supervisor key on ask

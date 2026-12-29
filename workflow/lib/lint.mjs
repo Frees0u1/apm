@@ -56,6 +56,10 @@ export function lintText(text, { kind, dirName, exists = () => true, commands = 
   for (const { re, label } of REPO_ONLY) for (const m of body.matchAll(re)) problems.push(`names an APM-repository ${label}: ${m[0].trim()}; repository rules belong in the config (checks, verification)`);
   // The engine owns the Blocked label (it sets it from a needs-user report and opens an ask card): the implementer's skill never sets it.
   if ((kind === "skill" || kind === "reference") && dirName === "apm-work-issue" && /issue-state\s+\S+\s+Blocked/.test(body)) problems.push("sets Blocked itself (apm-flow issue-state <n> Blocked): the engine owns the label; hand back needs-user");
+  // Double-quoted supervisor say values expand $(...) and backticks in the shell and hold on the broker: keep examples single-quoted.
+  if ((kind === "skill" || kind === "reference") && dirName === "apm-supervisor" && /\bapm-flow\s+supervisor\s+say\b[^\n]*--(?:now|stuck|needs)(?:=|\s+)"/.test(body)) {
+    problems.push("shows apm-flow supervisor say with a double-quoted --now, --stuck or --needs value: use single quotes so the shell runs no substitution");
+  }
   return problems;
 }
 
