@@ -168,7 +168,7 @@ test("AC-4: no supervisor answer writes a grant", async (t) => {
   assert.ok(answers(s.dir).every((e) => !e.grant));
 });
 
-test("AC-5: the broker approves `supervisor answer` only for the authorized agent in autopilot, never chained", async (t) => {
+test("AC-5: the bound agent needs a maintainer answer for `supervisor answer`", async (t) => {
   const s = setup(t);
   const mem = memoryBackend();
   const engine = { dir: s.dir, config: s.config, store: s.store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
@@ -185,7 +185,7 @@ test("AC-5: the broker approves `supervisor answer` only for the authorized agen
   const other = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "p" });
   setMode(s.dir, "autopilot", { by: "alice", now: T0 + 1, authorize: true });
   bindAuthorizedAgent(s.dir, auth.agentId, { now: T0 + 1 });
-  assert.equal(await run(auth.agentId, cmd), "allow");
+  assert.equal(await run(auth.agentId, cmd), "deny");
   assert.equal(await run(auth.agentId, `${cmd} && rm -rf /`), "deny");
   assert.equal(await run(auth.agentId, `${cmd}; echo x`), "deny");
   assert.notEqual(await run(other.agentId, cmd), "allow");
@@ -585,6 +585,16 @@ test("reviewer finding #1 (#1910): a busy supervisor.json write after answerPerm
   assert.equal(res.answer, "once");
   assert.equal(answers(s.dir).length, 1);
   assert.equal(readEvents(s.dir).filter((e) => e.kind === "supervisor.answer-failed").length, 0);
+});
+
+test("stored and fresh maintainer holds refuse both supervisor answers", async (t) => {
+  for (const stored of [true, false]) {
+    const s = setup(t);
+    const request = stored ? HOOK : { ...HOOK, input: { command: "apm-flow profile set x y" } };
+    s.seedRun([request], { ask: stored ? { held: "admin-ask" } : {} });
+    for (const answer of ["allow", "deny"]) await assert.rejects(s.call({ answer }), /admin-ask/);
+    assert.equal(s.responses.length, 0);
+  }
 });
 
 test("#2122 AC-5: supervisor answer refuses allow for a request held by the user's own ask, and deny still works", async (t) => {

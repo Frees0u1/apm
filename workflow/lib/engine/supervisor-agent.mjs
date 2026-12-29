@@ -342,8 +342,7 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
     if (authorized && isAutopilotGated(q)) {
       // A Tier 0 invariant and the user's own decisions (tier 1: an entry, a grant, a rule) still come first.
       const first = decide({ run: { role: "supervisor", provider: running }, policy: effectivePolicy, grants, request: q, ctx });
-      if (first.tier <= 1) return first;
-      return { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } };
+      return first;
     }
     const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);
     if (denied) return denied;
@@ -420,7 +419,8 @@ function holdRequest(engine, { agentId, provider, now }, q, d) {
     card = cur?.asyncCards?.[q.id];
     if (card) return;
     const hint = command ? pendingHint(d, command, q, provider, "supervisor") : "";
-    const message = `Request ${q.id} is on hold. The maintainer will answer later. Continue your other work. ${hint}`.trim();
+    const warning = held === "admin-ask" ? "Autopilot now needs a maintainer answer for each administrative command. Retry the exact command once after approval." : hint;
+    const message = `Request ${q.id} is on hold. The maintainer will answer later. Continue your other work. ${warning}`.trim();
     card = { agentId, ask, command, response: { behavior: "deny", ...actionFor(q, "deny"), message } };
     return { ...cur, asyncCards: { ...cur?.asyncCards, [q.id]: card } };
   });

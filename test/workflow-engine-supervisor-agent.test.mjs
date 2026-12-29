@@ -615,7 +615,7 @@ test("supervisor: a rule of the maintainer for a gated command comes before the 
   assert.equal(engine.state.events.read({ kind: "permission" }).find((e) => e.request === "q-gated").rule, "rule:command apm-flow supervisor approve *");
 });
 
-test("supervisor: gated commands are approved for the bound agent in plain form and refused with their cause otherwise (#1514 AC-2, AC-3)", async (t) => {
+test("supervisor: gated commands wait for the maintainer in plain form and refused with their cause otherwise (#1514 AC-2, AC-3)", async (t) => {
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });
@@ -632,8 +632,9 @@ test("supervisor: gated commands are approved for the bound agent in plain form 
   const answer = "apm-flow supervisor answer r1 q1 allow --reason x";
   for (const command of [approve, answer]) {
     const ok = await run("bound", command);
-    assert.equal(ok.response.behavior, "allow", command);
-    assert.equal(ok.rule, "autopilot-authorized");
+    assert.equal(ok.response.behavior, "deny", command);
+    assert.equal(ok.rule, `manifest:supervisor ${command.split(" ")[2]}`);
+    assert.match(ok.response.message, /Autopilot now needs a maintainer answer/);
     const other = await run("other", command);
     assert.equal(other.response.behavior, "deny", command);
     assert.equal(other.rule, "autopilot-unauthorized");

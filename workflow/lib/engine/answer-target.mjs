@@ -191,6 +191,9 @@ function grantPlan(engine, target, answer, opts) {
 export async function answerTarget(engine, target, id, answer, opts) {
   const { by, backend, answers = null, note = null, resolutionBy = "maintainer" } = opts;
   const { ask } = target;
+  if (ask?.held === "maintainer" && (answer === "always" || opts.entry || resolutionBy === "supervisor")) {
+    throw invalid("Only the maintainer can allow this command once or deny it.");
+  }
   const cleaned = answersFor(ask, answer, answers);
   // A question has no reason; a script-like command has no pattern (patternFor returns null): "always" is answered once.
   const reason = cleaned ? null : opts.reason ?? null;

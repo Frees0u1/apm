@@ -23,7 +23,7 @@ import { isActive } from "./config/permission-entries.mjs";
 import { covers, isNativeQuestion, isPlain, normalize, reportQuestion } from "./broker-request.mjs";
 import { ownTaskDirs } from "./task-dir.mjs";
 import { cleanHost, hostIn } from "./fetch-host.mjs";
-import { allows, MANIFEST } from "./manifest.mjs";
+import { allows, lookup, MANIFEST } from "./manifest.mjs";
 import { simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { isInside } from "./paths.mjs";
 import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
@@ -110,21 +110,26 @@ function memorySed(part, partCtx) {
   // GNU sed reads an option anywhere on the line, BSD sed takes a later `-x` word as a file: a word that starts with `-` is
   // allowed only before the script. A word after a bare `-i` is a BSD backup suffix, and GNU sed reads it as the script
   // (`-i e`, `-i wfile`): it must be empty or start with `.`, which GNU sed refuses as a script.
+  const files = sedFiles(w, sed);
+  const cwd = "cwd" in partCtx ? partCtx.cwd : null;
+  return files.length > 0 && files.every((f) => inMemoryDir(f, partCtx, cwd));
+}
+
+function sedFiles(w, sed) {
   const files = [];
   let optionsDone = false;
   for (let i = 1; i < w.length; i++) {
     if (SED_BARE_I.test(w[i])) {
-      if (optionsDone || !(w[++i] === "" || /^\.[\w.~]*$/.test(w[i] ?? "x"))) return false;
+      if (optionsDone || !(w[++i] === "" || /^\.[\w.~]*$/.test(w[i] ?? "x"))) return [];
     } else if (w[i].startsWith("-")) {
-      if (optionsDone) return false;
+      if (optionsDone) return [];
       if (SED_OPT_VALUE.test(w[i])) i++;
     } else {
       optionsDone = true;
       if (!sed.idx.includes(i)) files.push(w[i]);
     }
   }
-  const cwd = "cwd" in partCtx ? partCtx.cwd : null;
-  return files.length > 0 && files.every((f) => inMemoryDir(f, partCtx, cwd));
+  return files;
 }
 
 // Why a part that escapes does so only because the broker cannot read it (`hidden`), or null when a path outside the
@@ -364,7 +369,8 @@ const INTAKE_MATCH = /^intake-file(?: |$)/;
 // so any `xargs` unit whose visible command can reach an admin-ask sub-command holds as `admin-ask` too.
 const hasAdminAskSub = (cmd) => Object.values(MANIFEST[cmd]?.subs || {}).some((x) => x.ask && x.caps.includes("admin"));
 const isAdminAsk = (u) => Boolean(
-  (u.c?.apm?.ask && u.c.apm.caps.includes("admin")) ||
+  (u.c?.apm?.ask && u.c.apm.key !== "request file" &&
+    (u.c.apm.key !== "engine non-blocking" || !nonBlockingRead(u, u.words))) ||
   (u.c?.xargs && u.c.apm && (u.c.apm.key === "help" || hasAdminAskSub(u.c.apm.key))),
 );
 // Exceptions that may match an unsafe unit: recognized figma-upload, loopback-curl, memory-write, or intake-file.
@@ -444,6 +450,39 @@ const trustedFetch = (url, domains = []) => {
   return { host, trusted: !!host && domains.some((d) => hostIn(host, d)) };
 };
 
+function nonBlockingRead(unit, words) {
+  if (unit.unsafe || unit.c?.xargs || unit.c?.redirect) return false;
+  const index = words.indexOf("non-blocking");
+  return index >= 0 && words.slice(index + 1).every((word) => word === "--json");
+}
+
+function maintainerDecision(env, hit, out) {
+  const { units } = env;
+  const admins = units.flatMap((u) => {
+    if (u.kind !== "command") return [];
+    if (u.c?.cap === "read" && u.words[0] === "apm-flow" && u.words[1] === "labels") return [];
+    return runs(u.words).map((words) => {
+      const command = apmFlowCommand(words.join(" "), words);
+      if (!command) return null;
+      if (command[0] === "repos" && command[1] && !Object.hasOwn(MANIFEST.repos.subs, command[1])) {
+        return { key: "repos invalid", ask: true };
+      }
+      if (command[0] === "engine" && command[1] === "non-blocking" && nonBlockingRead(u, words)) return null;
+      return lookup(...command);
+    });
+  }).filter((entry) => entry?.ask && entry.key !== "request file");
+  const forbidden = admins.find((entry) => ["merge", "ci", "identity token", "notify emit", "epic", "epic park", "epic release", "repos invalid"].includes(entry.key));
+  if (forbidden) return out("deny", `manifest:${forbidden.key}`);
+  const admin = admins[0];
+  if (admin) {
+    if (hit?.decision === "deny") return out("deny", `entry:${hit.id}`, { tier: 1 });
+    const denied = settle(env, out);
+    if (denied.decision === "deny") return denied;
+    return out("pending", `manifest:${admin.key}`, { held: "admin-ask" });
+  }
+  return null;
+}
+
 export function decide({ run, policy, grants = [], request, ctx = {} }) {
   const req = normalize(request, run.provider);
   const out = (decision, rule, { fix, ...extra } = {}) => ({
@@ -468,7 +507,10 @@ export function decide({ run, policy, grants = [], request, ctx = {} }) {
   // Leaving plan mode only hands the plan back to the user: no side effect, allowed for every role.
   if (req.kind === "other" && req.subject === "plan: ExitPlanMode") return out("approve", "kit:exit-plan-mode");
   const hit = req.kind === "other" ? null : strictest(grants.filter((g) => isActive(g, now(ctx)) && coversEntry(g, run, req, units)));
-  const res = viaLocalLayer(hit, { run, policy, req, units, ctx, invariantText: text.invariantText }, out);
+  const env = { run, policy, req, units, ctx, invariantText: text.invariantText };
+  const held = maintainerDecision(env, hit, out);
+  if (held) return held;
+  const res = viaLocalLayer(hit, env, out);
   return viaDecisionGrant(res, { run, req, units, ctx }, out) ?? res;
 }
 
@@ -531,9 +573,10 @@ function judge(u, run, policy) {
   if (!c) return out("pending", needsRule(u));
   if ("apm" in c) {
     if (!c.apm) return out("pending", "needs:command/apm-flow");
-    if (c.apm.ask && c.apm.caps.includes("admin")) return out("pending", `manifest:${c.apm.key}`, "admin");
+    if (c.apm.key === "engine non-blocking" && nonBlockingRead(u, u.words)) return out("approve", "manifest:engine non-blocking");
+    if (c.apm.ask && c.apm.key !== "request file") return out("pending", `manifest:${c.apm.key}`, "admin");
     if (!allows(c.apm, run.role)) return out("deny", `manifest:${c.apm.key}`);
-    // Behind `xargs` the command name is all the broker sees: stdin words can add the subcommand (`echo merge 1 | xargs apm-flow`).
+
     if (c.xargs) return out("pending", "needs:command/apm-flow");
     // The output goes to a file in the worktree: the role needs `write` as for any redirect, else it waits.
     if (c.redirect && !policy.caps.includes("write")) return out("pending", `policy:${policy.policy}/no-write`, "write");

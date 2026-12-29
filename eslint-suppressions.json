@@ -749,9 +749,6 @@
     }
   },
   "workflow/lib/broker.mjs": {
-    "complexity": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 2
     }
@@ -1298,11 +1295,6 @@
   },
   "workflow/lib/lint.mjs": {
     "complexity": {
-      "count": 1
-    }
-  },
-  "workflow/lib/manifest.mjs": {
-    "max-depth": {
       "count": 1
     }
   },

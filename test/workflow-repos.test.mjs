@@ -508,7 +508,9 @@ test("repos prune: removes only entries whose path is missing; dry run writes no
     assert.equal(fs.readFileSync(file, "utf8"), before, "a CLI dry run writes nothing");
     assert.notEqual(runCli(tmp, env, "repos", "prune", "--scan", tmp).status, 0, "prune takes no --scan");
 
-    const cli = runCli(tmp, env, "repos", "prune", "--json");
+    assert.notEqual(runCli(tmp, env, "repos", "--foo", "bar", "prune").status, 0);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+    const cli = runCli(tmp, env, "repos", "--json", "prune");
     assert.equal(cli.status, 0, cli.stderr);
     assert.deepEqual(JSON.parse(cli.stdout).removed.map((r) => r.slug), ["local/gone"]);
     // The unconfigured checkout, the non-git folder and the real checkout stay.

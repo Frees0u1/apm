@@ -413,10 +413,10 @@ test("autopilot authorization: maintainer click archives copilot, binds authoriz
   assert.equal(isAuthorizedAgent(dir, auto.agentId), true, "new Autopilot agent bound to authorizedAgentId");
   assert.equal(readMode(dir).authorizePending, false, "single-use token consumed");
 
-  // Broker allows `supervisor approve` and `supervisor allow` ONLY for the authorized agent (never chained).
+  // A plain call waits for a maintainer card. A chained call is refused.
   const autoView = { ...(await mem.status({ kind: "memory", agentId: auto.agentId })), requests: [{ id: "q1", kind: "tool", name: "Bash", input: { command: "apm-flow supervisor allow --role implementer --for 6h" } }, { id: "q2", kind: "tool", name: "Bash", input: { command: "apm-flow supervisor allow --role implementer --for 6h && rm -rf /" } }] };
   await brokerSupervisor(engine, { handle: { kind: "memory", agentId: auto.agentId }, view: autoView, isClaim: false }, mem);
-  assert.equal(mem.sent.find((x) => x.permission === "q1")?.response?.behavior, "allow");
+  assert.equal(mem.sent.find((x) => x.permission === "q1")?.response?.behavior, "deny");
   assert.equal(mem.sent.find((x) => x.permission === "q2")?.response?.behavior, "deny");
 
   // Gated `allowWorkerGated`: refuses unauthorized agent, non-Paseo agent env, supervisor role, >6h; allows worker <=6h.

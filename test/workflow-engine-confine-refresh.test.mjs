@@ -65,6 +65,31 @@ test("a primary checkout's file with the request-file rule under deny is stale; 
   assert.equal(confineStale(config, r, root).stale, false);
 });
 
+test("both providers replace old admin denies and keep unrelated settings", (t) => {
+  for (const provider of ["claude", "codebuddy"]) {
+    const root = repo(t);
+    const r = { role: "supervisor", provider };
+    confineWorktree(config, r, root);
+    const file = path.join(root, `.${provider}/settings.local.json`);
+    const settings = JSON.parse(fs.readFileSync(file, "utf8"));
+    const old = ["Bash(apm-flow settings set:*)", "Bash(apm-flow engine handoff:*)"];
+    settings.permissions.deny.push(...old);
+    settings.permissions.ask = settings.permissions.ask.filter((x) => !old.includes(x));
+    settings.custom = true;
+    fs.writeFileSync(file, JSON.stringify(settings));
+    confineWorktree(config, r, root);
+    const result = JSON.parse(fs.readFileSync(file, "utf8"));
+    assert.equal(result.custom, true);
+    assert.ok(result.permissions.deny.includes("Bash(apm-flow merge:*)"));
+    for (const rule of old) {
+      assert.ok(result.permissions.ask.includes(rule));
+      assert.ok(!result.permissions.deny.includes(rule));
+    }
+    confineWorktree(config, r, root);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), result);
+  }
+});
+
 test("a file with invalid JSON is not stale and is never written; doctor names it (AC-4, AC-5)", (t) => {
   const root = repo(t);
   const r = { role: "supervisor", provider: "claude" };
@@ -261,7 +286,7 @@ test("a tick removes the four old admin denies from the primary checkout, adds t
   }
   assert.deepEqual(after.env, { CUSTOM_FLAG: "keep-me" }, "unrelated settings preserved");
   assert.ok(after.permissions.allow.includes(customAllow), "maintainer allow entry preserved");
-  for (const required of ["Bash(gh pr merge:*)", "Bash(apm-flow merge:*)", "Bash(apm-flow profile use:*)", "Bash(apm-flow engine cancel:*)"]) {
+  for (const required of ["Bash(gh pr merge:*)", "Bash(apm-flow merge:*)"]) {
     assert.ok(after.permissions.deny.includes(required), `required deny preserved: ${required}`);
   }
 });
