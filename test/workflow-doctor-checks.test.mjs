@@ -550,4 +550,16 @@ test("minimum Node.js version: MIN_NODE matches package.json engines.node, docto
   assert.equal(stopped.length, 1);
   assert.equal(stopped[0].title, "Node.js 22.5.0 is too old");
   assert.ok(stopped[0].todo.includes(`install Node.js ${MIN_NODE_LABEL} or newer`));
+
+  const accepted = [];
+  const DONE = Symbol("done");
+  assert.throws(
+    () => checkTools(
+      { ok: (title) => { accepted.push(title); throw DONE; }, stop: (title, todo) => { throw new Error(`unexpected stop: ${title}: ${todo}`); } },
+      { atLeast, parseVersion, MIN_NODE, MIN_NODE_LABEL },
+      { discoverableProviders: () => [], wanted: null, nodeVersion: "22.6.0" },
+    ),
+    (err) => err === DONE,
+  );
+  assert.deepEqual(accepted, ["Node.js 22.6.0"]);
 });
