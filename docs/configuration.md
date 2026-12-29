@@ -443,6 +443,8 @@ Every configured skill must be installed for every participating provider. `apm-
 
 ### Models, pools, reasoning effort, and multi-provider routing
 
+The `top3` and `codex-only` templates use `standard` for codex `Explore`. The size label has no effect on this choice. Large audits can exceed the capacity of the light model. `apm-flow doctor` warns (`models.explore.<target>`) if the first model is `light` or the ID in `tiers.light`. To change an existing profile, run `apm-flow profile set <name> providers.codex.models.Explore standard`.
+
 Each provider defines model tiers (`light`, `standard`, `deep`), optional reasoning `efforts` (`low`, `medium`, `high`, `xhigh`, `max`), and optional **quota pools** (`providers.<name>.pools.<pool>`) when one CLI tracks separate quota buckets (for example `agy:gemini` and `agy:claude-gpt`, each with its own `S`, `M`, and `L` candidate model lists).
 
 - **Admission and inspection:** The engine picks the provider or pool for each run and falls back down the role's ordered list when a provider is paused or over quota. `apm-flow admit` prints its choice, and `apm-flow model <issue|role> --provider <target> --json` prints the candidate model list, default effort, and `sizeFrom` (label, mode label, or `models.default`). `apm-flow start --effort` overrides the effort.
