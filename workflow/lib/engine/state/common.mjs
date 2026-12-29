@@ -364,14 +364,14 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     removed.reviews = pruneReviews(openPrs, ms);
     removed.deadLetters = lock("dead-letters", () => {
       const ledger = p.get("supervisor", null)?.ledger;
-      return p.pruneLines("dead-letters", record => {
+      return p.pruneLines?.("dead-letters", record => {
         const entry = ledger?.[record?.id];
         if (entry?.dead && !entry.acked) return true;
         const dead = toMs(record?.deadAt);
         const last = Array.isArray(record?.deliveries) ? record.deliveries.at(-1) : null;
         const time = Number.isFinite(dead) ? dead : toMs(last);
         return !Number.isFinite(time) || time >= ms;
-      });
+      }) ?? 0;
     });
     Object.assign(removed, { testRuns: 0 }, p.prune?.({ first, ms }) ?? {});
     cache = null; // the prune removed records behind the cache's back

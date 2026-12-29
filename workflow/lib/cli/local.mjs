@@ -262,7 +262,7 @@ export async function test(cli) {
 // The run log of `apm-flow test`: one JSON line for each full run in the state directory of the primary checkout. The
 // host-load experiment reads it (scripts/host-load-experiment.mjs). A failed write prints one warning line and nothing else.
 const TEST_RUNS_FILE = "test-runs.jsonl";
-// `fileOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
+// `dirOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
 function appendTestRun(dirOf, recordOf, stderr, withFileLock) {
   try {
     const dir = dirOf();
