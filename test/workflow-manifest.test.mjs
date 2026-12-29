@@ -45,11 +45,11 @@ test("manifest: every entry names known capabilities and roles, and each role's 
 test("manifest: lookup takes the sub-command's entry, else the command's; apmRules allow and deny by prefix", () => {
   assert.equal(lookup("profile", "use").key, "profile use");
   assert.deepEqual(lookup("profile", "use").roles, []);
-  assert.equal(lookup("profile", "ls").key, "profile");
+  assert.equal(lookup("profile", "ls").key, "profile ls");
   assert.equal(lookup("nope"), null);
   const verifier = apmRules("verifier");
-  assert.ok(verifier.allow.includes("status") && verifier.allow.includes("identity check") && verifier.allow.includes("profile"));
-  assert.ok(verifier.deny.includes("profile use"));
+  assert.ok(verifier.allow.includes("status") && verifier.allow.includes("identity check") && verifier.allow.includes("profile ls"));
+  assert.ok(verifier.ask.includes("profile use"));
   assert.ok(!verifier.allow.includes("pr-label") && !verifier.allow.includes("report post"));
   // Waiting on CI is the maintainer's: no agent role runs `apm-flow ci`.
   for (const r of [...RUN_ROLES, "supervisor"]) assert.ok(!apmRules(r).allow.includes("ci"), r);
@@ -59,14 +59,14 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("report post") && !apmRules(r).allow.includes("report"), r);
   assert.ok(apmRules("supervisor").allow.includes("decide"));
   // The supervisor may pause one piece of work, never resume it: only a maintainer does.
-  assert.ok(apmRules("supervisor").allow.includes("work"));
-  assert.ok(apmRules("supervisor").deny.includes("work resume"));
+  assert.ok(apmRules("supervisor").allow.includes("work pause"));
+  assert.ok(apmRules("supervisor").ask.includes("work resume"));
   assert.deepEqual(lookup("work", "resume").roles, []);
   // repos prune deletes registry entries: no agent role runs it, while `repos` itself stays readable.
   assert.deepEqual(lookup("repos", "prune").roles, []);
   assert.ok(lookup("repos", "list").roles.includes("verifier"));
   // Closing for good is a maintainer's too.
-  assert.ok(apmRules("supervisor").deny.includes("work close"));
+  assert.ok(apmRules("supervisor").ask.includes("work close"));
   assert.deepEqual(lookup("work", "close").roles, []);
   for (const r of RUN_ROLES) assert.ok(!apmRules(r).allow.includes("work"), r);
   // `request file` is an ask for every role: no deny (a deny in every list reaches the primary checkout), no allow
@@ -74,7 +74,7 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   assert.equal(lookup("request", "file").ask, true);
   for (const r of [...RUN_ROLES, "supervisor"]) {
     const { allow, deny, ask } = apmRules(r);
-    assert.deepEqual(ask, ["request file"], r);
+    assert.ok(ask.includes("request file"), r);
     assert.ok(!deny.includes("request file") && !allow.includes("request") && !allow.includes("request file"), r);
     assert.ok(allow.includes("request check") && allow.includes("request verify"), r);
   }
@@ -83,6 +83,36 @@ test("manifest: lookup takes the sub-command's entry, else the command's; apmRul
   for (const r of [...RUN_ROLES, "supervisor"]) {
     const { allow } = apmRules(r);
     assert.ok(!allow.includes("identity token") && !allow.includes("identity"), r);
+  }
+});
+
+test("mixed commands use explicit reads and never allow an administrative prefix", () => {
+  const reads = {
+    profile: "ls list show diff export", settings: "get", repos: "list", override: "ls list",
+    runtime: "ls list", "follow-up": "list show", permissions: "ls list path policy rules match explain replay",
+    request: "check verify", report: "parse template", engine: "status runs asks run signals line merge-queue panel serve",
+    identity: "check path facts prompt", skills: "list", labels: "check", hooks: "status", webhook: "secret",
+    supervisor: "status watch summary checkpoint dead-letters",
+  };
+  for (const [key, entry] of entries()) {
+    if (!entry.roles.length) assert.equal(entry.ask, true, key);
+  }
+  for (const role of [...RUN_ROLES, "supervisor"]) {
+    const { ask, deny, allow } = apmRules(role);
+    for (const [cmd, names] of Object.entries(reads)) {
+      for (const sub of names.split(" ")) assert.ok(allow.includes(`${cmd} ${sub}`), `${role} ${cmd} ${sub}`);
+    }
+    for (const provider of ["claude", "codebuddy", "agy"]) {
+      const permissions = compile({}, role, provider, vars).settings.permissions;
+      for (const key of ask) {
+        const rule = provider === "agy" ? `command(apm-flow ${key})` : `Bash(apm-flow ${key}:*)`;
+        assert.ok(!permissions.allow.includes(rule) && !permissions.deny.includes(rule), rule);
+        if (provider !== "agy") assert.ok(permissions.ask.includes(rule), rule);
+      }
+    }
+    for (const key of ask) {
+      assert.ok(![...allow, ...deny].some((prefix) => key === prefix || key.startsWith(prefix + " ")), key);
+    }
   }
 });
 

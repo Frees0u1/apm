@@ -1,3 +1,4 @@
+import { apmRules } from "../workflow/lib/manifest.mjs";
 // The Codex adapter compiles a role's denied commands to execpolicy `prefix_rule(..., decision="forbidden")` text. No codex
 // binary runs here: a small evaluator with Codex's argv-prefix semantics (the most restrictive matching decision wins)
 // checks the text against the commands the workflow mandates and forbids.
@@ -36,6 +37,7 @@ function evaluate(text, cmd) {
 test("codex: every role's rules make `apm-flow request file` ask, and the grammar check accepts them", () => {
   for (const role of POLICY_ROLES) {
     const text = rulesOf(role);
+    for (const key of apmRules(role).ask) assert.equal(evaluate(text, `apm-flow ${key}`), "prompt", key);
     assert.equal(evaluate(text, "apm-flow request file --file .apm/tmp/draft.json"), "prompt", role);
     assert.equal(evaluate(text, "apm-flow request check --file .apm/tmp/draft.json"), null, role);
     assert.deepEqual(validateRulesText(text), [], role);

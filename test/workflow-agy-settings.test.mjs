@@ -203,7 +203,8 @@ test("agy settings: written per role and directory with real absolute paths, fro
     // Supervisor is exempt from AGY_BLOCKED_DENY.
     const sup = read(writeRoleSettings(config, "supervisor", wt)).permissions;
     for (const r of AGY_BLOCKED_DENY) assert.ok(!(sup.deny || []).includes(r), `supervisor should not deny ${r}`);
-    assert.ok(permissions.deny.includes("command(apm-flow profile use)"));
+    assert.ok(!permissions.deny.includes("command(apm-flow profile use)"));
+    assert.ok(!permissions.allow.includes("command(apm-flow profile)"));
     // No role merges: `apm-flow merge` is the maintainer's.
     assert.ok(!permissions.allow.includes("command(apm-flow merge)"));
     // Another role in the same directory gets its own file; the repository's file adds to the kit's rules.

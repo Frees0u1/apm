@@ -27,6 +27,10 @@ Every agent runs as one role (`implementer`, `verifier`, `planner`, `reviewer`, 
 - A verifier, reviewer, or planner only reads.
 - No agent merges; only the APM engine merges.
 
+The next engine refresh replaces old shared denies with prompts in Claude Code and CodeBuddy. In your own session, answer the prompt. For an engine agent, use the permission card. You can allow one call or deny it. The supervisor cannot answer for you.
+
+The broker still denies `merge`, `ci`, `identity token`, `notify emit`, `epic park` and `epic release`. It also denies `resume`, `runtime allow`, writes to `override` and `engine permission`, `retry` and `cancel`. These limits include `permissions grant`, `revoke`, `run` and changes to `permissions entry`.
+
 Routine workflow commands run without asking you. Hard invariants stay locked for every role regardless of prompts or grants:
 
 - No pushing to the default branch.

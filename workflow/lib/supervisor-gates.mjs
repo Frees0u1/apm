@@ -259,6 +259,7 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
     // may deny those. A filing stays with the maintainer for both answers: a deny drops the finding. A decision that
     // throws (`broker-error`) carries no `held`, so the stored ask, or else the command text, also marks a filing.
     const brokerError = String(d.rule).startsWith("broker-error");
+    if (d.held === "maintainer" || target.ask?.held === "maintainer") throw refuse("Only the maintainer can answer this request.");
     const filing = d.held === "intake-file" || target.ask?.held === "intake-file" || (brokerError && /\brequest\s+file\b/.test(String(d.subject ?? "")));
     if (filing) throw refuse("this request waits for the maintainer (intake-file); the supervisor cannot answer it");
     if (answer === "allow") {

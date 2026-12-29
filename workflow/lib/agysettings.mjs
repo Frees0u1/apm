@@ -17,7 +17,7 @@ import { gitDirs } from "./git-dirs.mjs";
 import { AGY_LOCAL_ROLES, readPermissions } from "./permissions.mjs";
 import { atomicWrite } from "./atomic-write.mjs";
 import { apmFlowCommand } from "./broker.mjs";
-import { allows, lookup } from "./manifest.mjs";
+import { allows, lookup, apmRules } from "./manifest.mjs";
 import { agyKitSpec, POLICY_ROLES } from "./policy.mjs";
 import { PROVIDERS } from "./providers.mjs";
 import agy from "./providers/agy.mjs";
@@ -65,7 +65,7 @@ export function additionProblems(own, kit) {
         if (typeof r !== "string" || !APM_RULE.test(r)) continue;
         const c = r.startsWith("command(regex:") ? null : apmFlowCommand(r.slice("command(".length, -1).trim());
         const entry = c && lookup(c[0], c[1]);
-        if (!entry || !allows(entry, role)) problems.push(`roles.${role}: "${r}" is an apm-flow command the command manifest does not give the ${role}`);
+        if (!entry || !allows(entry, role) || apmRules(role).ask.some((key) => key.startsWith(`${entry.key} `))) problems.push(`roles.${role}: "${r}" is an apm-flow command the command manifest does not give the ${role}`);
       }
   problems.push(...ruleProblems(allRules({ groups: ownGroups })));
   return problems;

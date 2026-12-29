@@ -60,6 +60,7 @@ const labelValues = (words, flags) => words.flatMap((w, i) => {
 });
 // The words after `apm-flow` or after `node <path>/bin/apm-flow.mjs`; null when the command is neither.
 function apmFlowArgs(words) {
+  if (words[0] === "npx" && words[1] === "apm-flow") return words.slice(2);
   if (words[0] === "apm-flow") return words.slice(1);
   if (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")) return words.slice(2);
   return null;
@@ -503,7 +504,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
       if (role !== "supervisor" && APPROVE_WORK_TEXT.test(t)) return "approve-work-maintainer-only";
       if (role !== "supervisor" && (SET_BLOCKED_TEXT.test(t) || (/\bgh\s+api\b/.test(t) && /\bissues\b/.test(t) && API_BLOCKED_LABEL.test(t) && /(?:^|\s)(?:-[fF]|--field|--raw-field|--input)/.test(t)))) return "blocked-engine-only";
-      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run|entry\b[^\n]*\b(?:add|edit|remove|rm))|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
+      if (/\bapm-flow(?:\.mjs)?\)?\s+(?:permissions\s+(?:grant|revoke|run|entry\b[^\n]*\b(?:add|edit|remove|rm))|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:model-\d+|wait)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";

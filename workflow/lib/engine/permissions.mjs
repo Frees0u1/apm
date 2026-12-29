@@ -289,7 +289,7 @@ export function buildAskRecord(q, d, provider, now, existing = null, where = {})
     tier: d.tier ?? null,
     provider: provider ?? null,
     // A filing is answered once: "Always allow" writes no grant (no pattern).
-    pattern: isNativeQuestion(q) || intake ? null : patternFor(q, provider),
+    pattern: isNativeQuestion(q) || intake || d.held === "maintainer" ? null : patternFor(q, provider),
     at,
     ...(intake ? { held: d.held, draft: intakeDraft(q, provider, where) } : {}),
     // A user's own ask: "Always allow" answers once (answer-target.mjs).

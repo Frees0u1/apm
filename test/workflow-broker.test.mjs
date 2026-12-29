@@ -66,6 +66,31 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(ask("implementer", { id: "q", name: "AskUserQuestion", kind: "question", title: "Which?" }).decision, "pending");
 });
 
+test("bare reads and non-blocking switches use their actual effects", () => {
+  for (const role of ["implementer", "supervisor"]) {
+    for (const cmd of ["engine", "quota", "supervisor", "engine non-blocking"]) {
+      assert.equal(ask(role, bash("apm-flow " + cmd)).decision, "approve", cmd);
+    }
+    for (const flag of ["--on", "--off", "--wait 5"]) {
+      assert.equal(ask(role, bash("apm-flow engine non-blocking " + flag)).held, "maintainer", flag);
+    }
+    for (const cmd of ["identity token", "ci", "notify emit", "epic park", "epic release", "merge"]) {
+      assert.equal(ask(role, bash("apm-flow profile set x y && apm-flow " + cmd)).decision, "deny", cmd);
+    }
+  }
+});
+
+test("maintainer commands need a fresh answer despite local grants and unattended mode", () => {
+  for (const role of ["implementer", "supervisor"]) {
+    for (const command of ["apm-flow profile set x y", "node bin/apm-flow.mjs engine handoff 1",
+      "npx apm-flow quota restored", "nice apm-flow work resume 1", "git status && apm-flow settings set x y"]) {
+      const result = decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role),
+        grants: [{ role: "*", pattern: "*", id: "g" }], request: bash(command), ctx: { ...ctx, unattended: true } });
+      assert.equal(result.held, "maintainer", command);
+    }
+  }
+});
+
 test("broker: apm-flow commands follow the command manifest", () => {
   assert.deepEqual(apmFlowCommand("apm-flow memory collect --pr 5"), ["memory", "collect"]);
   assert.deepEqual(apmFlowCommand("node bin/apm-flow.mjs pr-label 5 Working"), ["pr-label", null]);
@@ -76,7 +101,7 @@ test("broker: apm-flow commands follow the command manifest", () => {
   for (const role of ["implementer", "supervisor"]) assert.equal(ask(role, bash("apm-flow merge 5")).rule, "invariant:merge-engine-only", role);
   assert.equal(ask("supervisor", bash("node bin/apm-flow.mjs merge 5")).rule, "invariant:merge-engine-only");
   assert.equal(ask("verifier", bash("apm-flow status --json")).decision, "approve");
-  assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "deny");
+  assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "pending");
   assert.equal(ask("verifier", bash("apm-flow frobnicate")).decision, "pending");
   // `notify log` is a read for the implementer; `notify emit` stays the maintainer's, and other roles may not read it.
   assert.deepEqual([ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).rule], ["approve", "manifest:notify log"]);
@@ -507,8 +532,8 @@ test("broker: named commands are approved with --dry-run and keep their decision
     ["git clean -dxf --dry-run -q", "git clean -dxf -q", "pending", "pending"],
     ["npm pack --dry-run --ignore-scripts", "npm pack --ignore-scripts", "pending", "pending"],
     ["npm pack --json --ignore-scripts --dry-run", "npm pack --json --ignore-scripts", "pending", "pending"],
-    ["apm-flow labels sync --dry-run", "apm-flow labels sync", "deny", "deny"],
-    ["apm-flow labels sync --prune --dry-run", "apm-flow labels sync --prune", "deny", "deny"],
+    ["apm-flow labels sync --dry-run", "apm-flow labels sync", "pending", "pending"],
+    ["apm-flow labels sync --prune --dry-run", "apm-flow labels sync --prune", "pending", "pending"],
     ["apm-flow audit --dry-run", "apm-flow audit", "deny", "approve"],
   ];
   for (const role of ROLES) {
