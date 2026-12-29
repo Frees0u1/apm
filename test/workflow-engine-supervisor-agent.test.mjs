@@ -59,7 +59,7 @@ function setup(t, { quota = {}, issues = [] } = {}) {
 
 const supervisors = (mem) => mem.list({ labels: { "apm.role": "supervisor" } });
 
-test("#2468: only the bound supervisor can allow one fixture capture without a card", async (t) => {
+test("contract: #2468: only the bound supervisor can allow one fixture capture without a card", async (t) => {
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });
@@ -674,7 +674,7 @@ test("supervisor: an id another pass decided after this pass read its list is no
   assert.deepEqual(Object.keys(readSession(dir).permissions.seen).sort(), ["q1", "q9"]);
 });
 
-test("supervisor: an autopilot brief to an agent with no rights carries no approval duties and names the fix (#1514 AC-1)", () => {
+test("contract: supervisor: an autopilot brief to an agent with no rights carries no approval duties and names the fix (#1514 AC-1)", () => {
   const base = { repo: "acme/widgets", mode: "autopilot" };
   const rightless = supervisorBrief({ ...base, authorized: false });
   assert.doesNotMatch(rightless, /qualified PR approvals/);
@@ -684,7 +684,7 @@ test("supervisor: an autopilot brief to an agent with no rights carries no appro
   assert.match(supervisorBrief({ ...base }), /qualified PR approvals/, "the authorized agent keeps the duties");
 });
 
-test("supervisor: a rule of the maintainer for a gated command comes before the autopilot approval", async (t) => {
+test("contract: supervisor: a rule of the maintainer for a gated command comes before the autopilot approval", async (t) => {
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });
@@ -697,7 +697,7 @@ test("supervisor: a rule of the maintainer for a gated command comes before the 
   assert.equal(engine.state.events.read({ kind: "permission" }).find((e) => e.request === "q-gated").rule, "rule:command apm-flow supervisor approve *");
 });
 
-test("supervisor: the bound agent can run plain gated commands (#1514 AC-2, AC-3)", async (t) => {
+test("contract: supervisor: the bound agent can run plain gated commands (#1514 AC-2, AC-3)", async (t) => {
   const { dir, engine, store } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });
@@ -770,7 +770,7 @@ test("supervisor: the bound agent can run plain gated commands (#1514 AC-2, AC-3
   }
 });
 
-test("supervisor: inline intake filing is approved with autopilot-intake for bound autopilot only; copilot, idle, unbound and excluded forms keep the card (#1697 AC-3, AC-5)", async (t) => {
+test("contract: supervisor: inline intake filing is approved with autopilot-intake for bound autopilot only; copilot, idle, unbound and excluded forms keep the card (#1697 AC-3, AC-5)", async (t) => {
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });

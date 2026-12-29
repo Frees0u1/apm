@@ -10,7 +10,7 @@ apm-flow request file --upstream --type Bug --title "doctor hangs on labels" --b
 apm-flow request file --upstream --type Feature --title "Size:XL" --file notes.json
 ```
 
-The command opens a **public** issue on the kit's repository, never on the repository you run it in, with your `gh` login. It reads the labels and the issue types from the kit's own `.github/apm.example.yml`. The local catalog does not decide them. The issue starts in `Triage` and has the type you pass.
+The command opens a **public** issue on the kit's repository, never on the repository you run it in, with your `gh` login. It reads the labels and the issue types from the kit's own `.github/apm/config.yml`. If that file is absent, it reads the old path `.github/apm.example.yml` with a warning. The local catalog does not decide them. The issue starts in `Triage` and has the type you pass.
 
 - The command adds the `apm-flow`, Node and OS versions in an `### Environment` section. Pass `--no-env` to leave the section out. The command adds no other fact about your machine or repository.
 - `request check --upstream` runs the same check and writes nothing. Use it to validate a draft before you file.
@@ -342,7 +342,7 @@ npm run bench:tabs -- --ref origin/main
 
 The tab time is the time until the slowest read of the tab has its first value. A subscription has its first value at its first pushed event. An RPC has its value when it resolves. The `Shell` row is the reads that stay open on every tab: the status and inbox subscriptions of `RepoEnginesProvider` (selected repository only), the sidebar and `whoami`. For you, Tasks and Agents add the runs and runtime subscriptions. `test/board-tab-reads.test.ts` checks the client source against this list.
 
-Three rows time the settings pages. The `APM config` row times `configGet`, the read of the APM config page. This read carries no permission lists. The `APM permissions` row times `permissionsGet`, the read that the permission panel starts when it opens. The `About` row times `repoWorkflows`. The handler keeps the workflow cache (60 seconds). A cold open includes one `gh api` read of `.github/apm.example.yml`. A warm open makes no `gh` call. A ref from before `readWorkflows` cleared the cache on each open, so its About time includes that read on each open. The Settings screen itself starts only `requestProviders`. The always-open `requestsFeed` is also not timed. Both need a Paseo connection, which the script does not start. `NOT_TIMED` in `reads.mjs` lists them with the reason.
+Three rows time the settings pages. The `APM config` row times `configGet`, the read of the APM config page. This read carries no permission lists. The `APM permissions` row times `permissionsGet`, the read that the permission panel starts when it opens. The `About` row times `repoWorkflows`. The handler keeps the workflow cache (60 seconds). A cold open includes one `gh api` read of `.github/apm/config.yml`. If that file is absent, it reads the old path `.github/apm.example.yml` with a warning. A warm open makes no `gh` call. A ref from before `readWorkflows` cleared the cache on each open, so its About time includes that read on each open. The Settings screen itself starts only `requestProviders`. The always-open `requestsFeed` is also not timed. Both need a Paseo connection, which the script does not start. `NOT_TIMED` in `reads.mjs` lists them with the reason.
 
 Each read starts as the board starts it. The checkout is found on every read, and the plugin warm-up reads (`warmListReads`) start when the session opens.
 

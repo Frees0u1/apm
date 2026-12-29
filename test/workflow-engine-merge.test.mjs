@@ -458,7 +458,7 @@ test("apm-flow merge: the same gate on a live read; not-ready names why", async 
   assert.deepEqual(gh.calls, []);
 });
 
-test("Tier 0: no agent role may merge, by gh, the merge API or apm-flow merge", () => {
+test("contract: Tier 0: no agent role may merge, by gh, the merge API or apm-flow merge", () => {
   const cmd = (line) => ({ kind: "command", cmd: line, words: line.split(" ") });
   for (const role of ["implementer", "verifier", "planner", "reviewer", "setup", "supervisor"]) {
     assert.equal(invariant(cmd(`gh pr merge 30 --squash --match-head-commit ${H}`), role), "merge-engine-only", role);
@@ -556,7 +556,7 @@ test("signals: the maintainer's feedback after an approval is a revise, not the 
   assert.equal(userSignal([{ login: "alice", bot: false, at: "2026-12-06T09:58:00Z", body: "nit" }, approve()], opts).action, "approve");
 });
 
-test("Tier 0 in the providers' own rules: every role denies gh pr merge and apm-flow merge; no merge capability", () => {
+test("contract: Tier 0 in the providers' own rules: every role denies gh pr merge and apm-flow merge; no merge capability", () => {
   for (const provider of ["claude", "codebuddy"]) {
     for (const role of ["implementer", "verifier", "reviewer", "planner", "setup", "supervisor"]) {
       const { settings } = compile(config, role, provider, { worktree: "/w", repo: "/r", state: "/s", skills: "/k" });

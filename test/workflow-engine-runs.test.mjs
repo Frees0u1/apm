@@ -137,3 +137,78 @@ test("capacity reserves a slot for live permission-waiting runs and clears waitR
   const cancelled = runs.transition(dir, r.run, "cancelled", {}, T0 + 6);
   assert.equal(cancelled.waitReason, undefined);
 });
+
+test("listIndexedRuns returns live, suspended, unrouted attention, and waiting runs without opening unindexed day folders or archives (#2448)", (t) => {
+  const dir = tmp(t);
+  const OLD = Date.parse("2026-11-01T10:00:00Z");
+  const UNINDEXED = Date.parse("2026-10-20T10:00:00Z");
+  const handle = { kind: "memory", agentId: "a1" };
+
+  // Live running run.
+  runs.createRun(dir, runs.newRun({ issue: 1, role: "implementer", run: "r-live" }, T0), T0);
+  runs.transition(dir, "r-live", "starting", {}, T0 + 1);
+  runs.transition(dir, "r-live", "running", { backend: handle }, T0 + 2);
+
+  // Suspended run from an earlier day.
+  runs.createRun(dir, runs.newRun({ issue: 2, role: "implementer", run: "r-susp" }, OLD), OLD);
+  runs.transition(dir, "r-susp", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-susp", "suspended", {}, OLD + 2);
+
+  // Waiting-state run from an earlier day.
+  runs.createRun(dir, runs.newRun({ issue: 3, role: "implementer", run: "r-wait-state" }, OLD), OLD);
+  runs.transition(dir, "r-wait-state", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-wait-state", "waiting", { backend: handle }, OLD + 2);
+
+  // Unrouted terminal attention runs from an earlier day.
+  runs.createRun(dir, runs.newRun({ issue: 4, role: "implementer", run: "r-lost" }, OLD), OLD);
+  runs.transition(dir, "r-lost", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-lost", "lost", {}, OLD + 2);
+
+  runs.createRun(dir, runs.newRun({ issue: 5, role: "implementer", run: "r-no-report" }, OLD), OLD);
+  runs.transition(dir, "r-no-report", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-no-report", "ended", {}, OLD + 2);
+  runs.transition(dir, "r-no-report", "no_report", {}, OLD + 3);
+
+  runs.createRun(dir, runs.newRun({ issue: 6, role: "implementer", run: "r-failed" }, OLD), OLD);
+  runs.transition(dir, "r-failed", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-failed", "failed", {}, OLD + 2);
+
+  // Routed terminal run with an active subscription wait from an earlier day.
+  runs.createRun(dir, runs.newRun({ issue: 7, role: "planner", run: "r-sub-wait" }, OLD), OLD);
+  runs.transition(dir, "r-sub-wait", "starting", {}, OLD + 1);
+  runs.transition(dir, "r-sub-wait", "ended", {}, OLD + 2);
+  runs.transition(dir, "r-sub-wait", "reported", {}, OLD + 3);
+  runs.transition(dir, "r-sub-wait", "recorded", { routed: true, wait: { signal: "main-green", target: null, since: new Date(OLD + 3).toISOString(), by: "planner", why: "red" } }, OLD + 4);
+
+  // Unindexed routed terminal run in an older day folder.
+  runs.createRun(dir, runs.newRun({ issue: 8, role: "implementer", run: "r-done" }, UNINDEXED), UNINDEXED);
+  runs.transition(dir, "r-done", "starting", {}, UNINDEXED + 1);
+  runs.transition(dir, "r-done", "ended", {}, UNINDEXED + 2);
+  runs.transition(dir, "r-done", "reported", {}, UNINDEXED + 3);
+  runs.transition(dir, "r-done", "recorded", { routed: true }, UNINDEXED + 4);
+
+  // Archived historical run.
+  const archiveDir = path.join(dir, "runs", "archive");
+  fs.mkdirSync(archiveDir, { recursive: true });
+  fs.writeFileSync(path.join(archiveDir, "2026-10-01.json"), JSON.stringify({
+    v: 1,
+    day: "2026-10-01",
+    runs: { "r-arch": { ...runs.newRun({ issue: 9, role: "implementer", run: "r-arch" }, Date.parse("2026-10-01T10:00:00Z")), state: "recorded", routed: true } },
+  }));
+
+  const touched = [];
+  const origRead = fs.readFileSync;
+  const origReaddir = fs.readdirSync;
+  t.mock.method(fs, "readFileSync", (p, ...rest) => {
+    touched.push(String(p));
+    return origRead.call(fs, p, ...rest);
+  });
+  t.mock.method(fs, "readdirSync", (p, ...rest) => {
+    touched.push(String(p));
+    return origReaddir.call(fs, p, ...rest);
+  });
+
+  const got = runs.listIndexedRuns(dir);
+  assert.deepEqual(got.map((r) => r.run).sort(), ["r-failed", "r-live", "r-lost", "r-no-report", "r-sub-wait", "r-susp", "r-wait-state"]);
+  assert.equal(touched.some((p) => p.includes("2026-10-20") || p.includes(`${path.sep}archive`)), false, `unexpected reads: ${touched.join(", ")}`);
+});

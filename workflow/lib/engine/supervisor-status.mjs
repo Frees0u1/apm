@@ -36,6 +36,7 @@ export const SUPERVISOR_FAILED_NOTES = {
   "changes-requested": "The PR has requested changes. Resolve them, then review this PR.",
   "already-approved": "A maintainer approved this head already. The engine merges it.",
   "self-authored": "The supervisor account wrote this PR and cannot approve it. Approve it yourself.",
+  "core-contract": "This PR changes a core contract. Review it yourself.",
   other: "The supervisor could not approve this PR. Review this PR.",
 };
 

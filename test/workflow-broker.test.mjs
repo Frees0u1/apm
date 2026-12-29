@@ -789,7 +789,7 @@ test("broker: every Paseo tool kind normalizes, and grants match them all (desig
   assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://y.dev" } }, grants).decision, "pending");
 });
 
-test("broker: Tier 0 invariants hold over grants and rules; configured rules sit above the kit's (design 7.1)", () => {
+test("contract: broker: Tier 0 invariants hold over grants and rules; configured rules sit above the kit's (design 7.1)", () => {
   const any = [{ id: "g", role: "*", pattern: "git push *", by: "a", at: "T" }, { id: "h", role: "*", pattern: "gh pr merge *", by: "a", at: "T" }];
   for (const cmd of ["git push origin main", "git push origin HEAD:main", "git push --mirror", "git push origin +master", "git push origin --delete main"]) assert.equal(ask("implementer", bash(cmd), any).rule, "invariant:push-default-branch", cmd);
   assert.equal(ask("implementer", bash("git push origin HEAD:agent/issue-1"), any).decision, "approve");
@@ -1280,7 +1280,7 @@ test("scratch: .apm/ (tmp and outbox) is free to write, sips reads image propert
   }
 });
 
-test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh -c, gh -R", () => {
+test("contract: Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh -c, gh -R", () => {
   for (const cmd of ["cat ~/.config//apm/key", "cat ~/.config/./apm/key", "cat .git//hooks/x", "cat ~/.config/ap*/key", "head -c 9 ~/.paseo/local-cred*", "cat ~/.config/a?m/key"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:credentials", cmd);
   for (const cmd of ["env git push origin main", "command git push origin main", "sh -c 'git push origin main'", "env FOO=1 git push origin HEAD:main"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:push-default-branch", cmd);
   assert.equal(ask("implementer", bash("gh -R o/r pr merge 5")).rule, "invariant:merge-engine-only");
@@ -1288,7 +1288,7 @@ test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh 
   assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
 });
 
-test("Tier 0 denies every mutation of `permissions entry` in each spelling and keeps the read commands open (#2123)", () => {
+test("contract: Tier 0 denies every mutation of `permissions entry` in each spelling and keeps the read commands open (#2123)", () => {
   const verbs = ["add --role implementer --match 'command x' --decision allow", "edit perm-abc123 --decision deny", "remove perm-abc123", "rm perm-abc123"];
   for (const role of ["implementer", "supervisor", "verifier"]) {
     for (const verb of verbs) {
@@ -1325,7 +1325,7 @@ test("The manifest makes the whole `permissions entry` group maintainer-only, `l
   assert.notDeepEqual(lookup("permissions", "rules").roles, []);
 });
 
-test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
+test("contract: Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
   for (const cmd of [
     "timeout 10 paseo agent list",
     "nice apm-flow permissions grant --role implementer --pattern *",
@@ -1361,7 +1361,7 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json", "/r/.worktrees/issue-1/.codex/rules/apm.rules"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
 
-test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
+test("contract: Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
   for (const cmd of ['gh pr create --title x --body "engine-only: gh pr merge. never git push origin main $(date)"', 'echo "run gh pr merge later" > .apm/tmp/note.txt', 'git commit -m "$(echo fix) push main"']) assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
 });
 
@@ -1721,7 +1721,7 @@ test("broker: an unclosed [ in a line's text is a literal, not a broken glob tha
   for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
 });
 
-test("Tier 0: no agent but the supervisor approves work by putting an issue in Ready or Backlog (#298)", () => {
+test("contract: Tier 0: no agent but the supervisor approves work by putting an issue in Ready or Backlog (#298)", () => {
   const asR = (role, command) => ask(role, bash(command));
   for (const c of [
     "gh issue create --title 'Follow-up' --body 'Depends on #218' --label Ready --label Size:M",
@@ -1744,7 +1744,7 @@ test("Tier 0: no agent but the supervisor approves work by putting an issue in R
   assert.notEqual(asR("supervisor", "apm-flow issue-state 309 Ready").rule, "invariant:approve-work-maintainer-only");
 });
 
-test("broker: Tier 0 denies non-supervisor workers from setting Blocked and hints needs-user (#1351)", () => {
+test("contract: broker: Tier 0 denies non-supervisor workers from setting Blocked and hints needs-user (#1351)", () => {
   const asR = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx });
   for (const c of [
     "apm-flow issue-state 1255 Blocked",
@@ -2321,7 +2321,7 @@ test("broker: unattended-allow does not settle a command behind xargs: its stdin
   for (const extra of [{}, { unattended: true }]) assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer", extra).decision, "approve");
 });
 
-test("broker: busybox/toybox xargs and GNU parallel are never local-command, escape under unattended-allow, and hit Tier 0 (#2199)", () => {
+test("contract: broker: busybox/toybox xargs and GNU parallel are never local-command, escape under unattended-allow, and hit Tier 0 (#2199)", () => {
   const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
   const d = (cmd, role, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, ...extra } });
   // AC-1: busybox, toybox and parallel are not local commands for writers, including non-xargs applets.
@@ -3031,7 +3031,7 @@ test("near-miss heredoc substitutions stay pending (#1192)", () => {
   }
 });
 
-test("a literal heredoc body is the gh message, so text at Tier 0 (#1708), and the private marker is refused (#1192)", () => {
+test("contract: a literal heredoc body is the gh message, so text at Tier 0 (#1708), and the private marker is refused (#1192)", () => {
   const forged = `gh issue create --body "\uE0020\uE003"`;
   assert.equal(parseCommand(forged), null);
   assert.equal(ask("implementer", bash(forged)).decision, "pending");
