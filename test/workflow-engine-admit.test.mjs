@@ -503,6 +503,9 @@ test("admit: new implementer work that needs a browser is never given to a provi
   // A turn of a bound implementer is not new work, and a maintainer's named provider is not swapped.
   assert.equal(admit({ role: "implementer", issue: 1, turn: true }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } })).provider, "codex");
   assert.equal(admit({ role: "implementer", issue: 1, provider: "codex" }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } })).provider, "codex");
+  // A forced start keeps the list order, and the decision still records the need.
+  const forced = admit({ role: "implementer", issue: 1, force: true }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } }));
+  assert.deepEqual([forced.ok, forced.provider, forced.browser], [true, "codex", true]);
   // Every implementer provider lacks a browser: a clear refusal.
   const solo = { ...config, dispatch: { ...config.dispatch, provider: "codex", providers: ["codex"], roles: {} } };
   const none = admit({ role: "implementer", issue: 1 }, ctxOf({ config: solo, plan: { ok: true, browser: true } }));

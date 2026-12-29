@@ -11,6 +11,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { attachStore, issue, report, setup } from "./engine-tick-helper.mjs";
+import { PLAN, planItem } from "./plan-helper.mjs";
 
 const LONG = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 5h0m0s.";
 const profile = (engine, providers) => (engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: providers[0], providers, roles: {} } });
@@ -219,8 +220,11 @@ test("handoff of browser work never offers or defaults to a provider that cannot
   const d = handoffDecision(engine, s);
   assert.deepEqual(Object.values(d.context.targets), ["agy:gemini"], "codex is not offered");
   const row = { issue: 12, provider: "claude", role: "implementer" };
-  const targets = handoffTargets(engine, row, engine.now(), { browser: true });
+  const targets = handoffTargets(engine, { ...row, ref: { issue: 12 } }, engine.now());
   assert.deepEqual(targets.find((x) => x.target === "codex"), { target: "codex", available: false, detail: "cannot run a browser" });
+  // The quota cards and the board read the same targets from a run, or from the binding's provider with its issue.
+  assert.equal(handoffTargets(engine, { role: "implementer", provider: "claude", ref: { issue: 12 } }, engine.now()).find((x) => x.target === "codex").available, false);
+  assert.equal(handoffTargets(engine, { role: "reviewer", provider: "claude", ref: { issue: 12 } }, engine.now()).find((x) => x.target === "codex").available, true, "a reviewer of the issue may use codex");
   assert.equal(pickHandoffTarget(engine, row).target, "agy:gemini", "the default skips codex");
   assert.equal(pickHandoffTarget(engine, row, "codex").target, "codex", "a maintainer's explicit --to still names it");
   assert.equal(bindingOf(dir).provider, "claude");
@@ -231,4 +235,24 @@ test("work with no browser hands off as before (#2459)", async (t) => {
   profile(engine, ["claude", "codex"]);
   const row = { issue: 12, provider: "claude", role: "implementer" };
   assert.equal(pickHandoffTarget(engine, row).target, "codex");
+});
+
+test("a binding made before `browser` existed learns it from the issue plan, and its failed turn opens the handoff card (#2459)", async (t) => {
+  const ctx = setup(t, { issues: [{ ...issue(12, ["Ready"]), items: [planItem({ plan: { ...PLAN, paths: ["client/x.tsx"] } })] }] });
+  const { dir, mem, engine, advance } = ctx;
+  profile(engine, ["codex", "claude"]);
+  const run = (await tick(engine)).started[0].run;
+  assert.equal(bindingOf(dir).provider, "codex", "the start ran before the config named a browser entry");
+  implementers.editBinding(filesState(dir), 12, (b) => {
+    delete b.browser;
+    return b;
+  }, engine.now());
+  engine.config = { ...engine.config, verification: [{ name: "shots", paths: ["client/**"], artifact: "a", command: "c", browser: true }] };
+  advance(30_000);
+  await tick(engine);
+  assert.equal(bindingOf(dir).browser, true);
+  mem.finish(run, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "Chrome stopped" }));
+  advance(30_000);
+  await tick(engine);
+  assert.equal(decisions.openDecisions(dir)[0].kind, "implementer-handoff");
 });

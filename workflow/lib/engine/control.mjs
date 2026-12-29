@@ -187,13 +187,18 @@ export function retryRun(dir, run, { by, now = Date.now() }) {
 
 // Where a run waiting for quota can be handed off: the other providers of the active profile, the role's own first,
 // each with its quota now. [{ target, available, detail }]
-// `browser`: the issue's work needs a browser, so a target that cannot run one is unavailable.
-export function handoffTargets(engine, r, now = engine.now(), { browser = false } = {}) {
+export const NO_BROWSER = "cannot run a browser";
+
+// An implementer's work that needs a browser (its binding says so; `r.ref.issue` names the issue) cannot go to a target
+// that cannot run one: such a target is unavailable.
+export function handoffTargets(engine, r, now = engine.now()) {
+  const issue = r.ref?.issue ?? null;
+  const browser = r.role === "implementer" && issue !== null && readBinding(engineState(engine), issue)?.browser === true;
   const own = parseTarget(r.provider ?? "");
   const status = recoveryProviderStatus(engine, now);
   const targets = [...new Set([...roleProviders(engine.config, r.role), ...allParticipatingTargets(engine.config)])].filter((t) => (own.pool ? t !== r.provider : parseTarget(t).provider !== own.provider));
   return targets.map((target) => {
-    if (browser && !canRunBrowser(target)) return { target, available: false, detail: "cannot run a browser" };
+    if (browser && !canRunBrowser(target)) return { target, available: false, detail: NO_BROWSER };
     const s = status(target, { startWork: true }) ?? { available: true };
     return { target, available: Boolean(s.available), detail: s.available ? null : s.detail ?? "no quota" };
   });
@@ -208,7 +213,7 @@ export async function handOffRun(engine, run, { to = null, by, backend = null })
   if (!r) throw Object.assign(new Error(`no run ${run}`), { code: "NO_RUN" });
   if (r.state !== "suspended") throw Object.assign(new Error(`run ${run} is ${r.state}; only a run waiting for quota can be handed off`), { code: "NOT_WAITING" });
   const now = engine.now();
-  const targets = handoffTargets(engine, r, now, { browser: Boolean(r.ref?.issue) && readBinding(engineState(engine), r.ref.issue)?.browser === true });
+  const targets = handoffTargets(engine, r, now);
   const pick = to ? targets.find((t) => t.target === to) : targets.find((t) => t.available);
   if (!pick) {
     const list = targets.map((t) => `${t.target}${t.available ? "" : ` (${t.detail})`}`).join(", ");
@@ -387,8 +392,7 @@ export function pinnedHandoffs(engine, { issue = null, from = null }, now = engi
 // target nobody can take throws NO_TARGET.
 export function pickHandoffTarget(engine, row, to = null, now = engine.now()) {
   const gates = runtimeGates(engine.store ?? null);
-  const browser = readBinding(engineState(engine), row.issue)?.browser === true;
-  const targets = handoffTargets(engine, { provider: row.provider, role: row.role ?? "implementer" }, now, { browser }).map((t) => {
+  const targets = handoffTargets(engine, { provider: row.provider, role: row.role ?? "implementer", ref: { issue: row.issue ?? null } }, now).map((t) => {
     const paused = pausesOn(gates, t.target);
     return paused ? { ...t, available: false, detail: `paused: ${paused}` } : t;
   });

@@ -302,7 +302,11 @@ The plan gate marks a plan as browser work when a planned path overlaps the `pat
 
 1. Provider choice (gate 5) removes each provider that cannot run a browser before it balances. It adds the note `<provider> skipped: cannot run a browser`. A named provider, a forced start, a `--provider` start and the turns of a bound implementer do not change.
 2. When no provider is left, admission refuses the start with a reason that says the issue needs a browser and names the providers that cannot run one. The refusal does not clear by itself.
-3. The decision records `browser: true`, and the binding keeps it.
+3. The decision records `browser: true`, and the binding keeps it. A forced start (`--force`) records the need but keeps the provider the list gives.
+
+A binding made before this field existed does not say that its work needs a browser. Each tick reads the issue's newest plan in the snapshot and saves `browser: true` on the binding when the plan needs one. A binding with no browser work is not written.
+
+For an implementer's work with `browser: true`, every handoff target lookup marks a provider that cannot run a browser as unavailable (`cannot run a browser`): the handoff card, `apm-flow engine handoff`, the quota-handoff cards and the board's run handoff. The board does not list such a target. A reviewer or another role is not limited.
 
 When a binding with `browser: true` stalls on a pinned provider that cannot run a browser (a failed implementer run, for example), the stall asks `implementer-handoff`. The card offers only providers that can run a browser. `apm-flow engine handoff` and the board mark the other targets as unavailable (`cannot run a browser`), so the default target skips them. A maintainer can still name such a target with `--to`.
 

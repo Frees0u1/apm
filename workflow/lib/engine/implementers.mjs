@@ -513,6 +513,12 @@ export function markSplit(state, issue, pr = null, now = Date.now()) {
   }, now);
 }
 
+// Marks a binding whose plan needs a browser (one bound before the field existed). Nothing is written for a binding
+// that is gone or already marked.
+export function recordBrowser(state, issue, now = Date.now()) {
+  return editBinding(state, issue, (b, cur) => (!cur || cur.browser === true ? null : Object.assign(b, { browser: true })), now);
+}
+
 // Whether the binding's work needs a browser and its pinned provider cannot run one: only a handoff ends a stall of it.
 export const browserPinned = (b) => b?.browser === true && !canRunBrowser(b.provider);
 

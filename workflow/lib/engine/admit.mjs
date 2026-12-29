@@ -231,21 +231,27 @@ function pickFrom(job, ctx, checked, avoid) {
 // Whether a start is new implementer work that the plan says needs a browser.
 const browserWork = (job, ctx) => job.role === "implementer" && isNewWork(job) && ctx.plan?.ok === true && ctx.plan.browser === true;
 
+// The role's providers for a pick. New implementer work that starts a browser never goes to a provider that cannot run
+// one: each is dropped with a note, and when none is left the start is refused (null). A forced start keeps the list;
+// its decision still records the need.
+function pickList(job, ctx, { refuse, notes }) {
+  const checked = checkedProviders(job, ctx);
+  if (!browserWork(job, ctx) || job.force) return checked;
+  const skipped = checked.filter((c) => !canRunBrowser(c.t));
+  notes.push(...skipped.map((c) => `${c.t} skipped: cannot run a browser`));
+  const left = checked.filter((c) => canRunBrowser(c.t));
+  if (left.length) return left;
+  refuse(`#${job.issue} needs a browser (its plan touches a verification entry with browser: true), but no ${job.role} provider can run one (${skipped.map((c) => c.t).join(", ") || "none listed"})`);
+  return null;
+}
+
 // No provider fixed: the preferred one when it can take work, else the first available in the role's list, or the
 // balancer's pick.
-function pickedProvider(job, ctx, { refuse, notes }, prefer = null) {
+function pickedProvider(job, ctx, sinks, prefer = null) {
+  const { refuse, notes } = sinks;
   const role = job.role;
-  let checked = checkedProviders(job, ctx);
-  // New implementer work that starts a browser never goes to a provider that cannot run one.
-  if (browserWork(job, ctx)) {
-    const skipped = checked.filter((c) => !canRunBrowser(c.t));
-    checked = checked.filter((c) => canRunBrowser(c.t));
-    notes.push(...skipped.map((c) => `${c.t} skipped: cannot run a browser`));
-    if (!checked.length) {
-      refuse(`#${job.issue} needs a browser (its plan touches a verification entry with browser: true), but no ${role} provider can run one (${skipped.map((c) => c.t).join(", ") || "none listed"})`);
-      return { provider: null, providerReason: null, pinWait: null };
-    }
-  }
+  const checked = pickList(job, ctx, sinks);
+  if (!checked) return { provider: null, providerReason: null, pinWait: null };
   const wanted = prefer ? checked.find((c) => c.t === prefer) ?? null : null;
   if (wanted?.st.available) return { provider: wanted.t, providerReason: null, pinWait: null };
   // A job that carries no `avoid` (a preference queued before `avoid` was written with it) keeps the reviewer apart from
