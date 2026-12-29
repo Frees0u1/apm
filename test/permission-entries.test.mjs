@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { ruleLayers } from "../workflow/lib/rule-list.mjs";
 import { activeEntries, derivedId, isActive, legacyEntries, normalizeEntries, selectEntry, validateEntry } from "../workflow/lib/config/permission-entries.mjs";
 import { validateValue } from "../shared/config-schema.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -235,6 +236,25 @@ test("store edit: a grant stays allow-only; a local entry changes in place; unti
   assert.throws(() => store.editPermissionEntry(e.id, { until: "later" }, { by: "alice" }), /until/);
   assert.throws(() => store.editPermissionEntry(e.id, { role: "setup" }, { by: "alice" }), /cannot change/);
   assert.deepEqual(store.grants().map((x) => x.id), [g.id]);
+});
+
+test("machine profile rules appear in both lists and reject entry writes (#2474)", () => {
+  const { store, env } = setup();
+  fs.writeFileSync(path.join(env.APM_CONFIG_HOME, "settings.yml"), "profiles: { default: me }");
+  const file = store.machineProfileFile("me");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const yaml = 'permissions: { rules: { verifier: [{ match: "skill configured", decision: allow }] } }';
+  fs.writeFileSync(file, yaml);
+  const layer = ruleLayers(store).find((l) => l.source === "profile");
+  assert.equal(layer.file, file);
+  assert.equal(layer.raw.permissions.rules.verifier[0].match, "skill configured");
+  const rule = store.permissionEntries().find((e) => e.source === "profile:me");
+  assert.equal(rule.match, "skill configured");
+  const refused = (err) => err.message.includes(file) && err.message.includes("apm-flow profile edit");
+  assert.throws(() => store.editPermissionEntry(rule.id, { decision: "ask" }), refused);
+  assert.throws(() => store.removePermissionEntry(rule.id), refused);
+  assert.equal(fs.readFileSync(file, "utf8"), yaml);
+  assert.equal(fs.existsSync(store.profileFile("me")), false);
 });
 
 test("store: an old rule in the active profile is edited in the profile file", () => {

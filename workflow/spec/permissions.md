@@ -301,6 +301,8 @@ The command `uv run` can sync the environment. To prevent this, add `--no-sync` 
 
   Each entry shows `decision` (`allow`, `ask` or `deny`), `pattern`, `layer`, `source` (`kit`, `repo`, `profile`, `grant` or `runtime`) and `file`. The text output shows one block per role and one line per entry. The manifest entry for `rules` is `read`. An unknown role fails and names the valid roles. The list does not show manifest decisions for `apm-flow` commands, `permissions.readable` directories or `permissions.trustedDomains`.
 
+  The rule list and the entry list read the machine profile that `settings.yml` selects for the repository. The store refuses edits and removals of these entries through the permissions commands and the board. Use `apm-flow profile edit` or edit the machine profile file directly.
+
   `--json` with one role gives one object. Without a role it gives an array of these objects. Other commands read this shape, so a change to it needs a spec change:
 
   ```json
