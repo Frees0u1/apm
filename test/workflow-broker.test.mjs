@@ -3261,3 +3261,23 @@ test("a role without write gets deny and a pipe hint for a read saved to a file 
   }
   for (const role of ["implementer", "setup"]) assert.notEqual(as(role, "gh pr diff 1 --repo o/r > /tmp/x.diff").rule, "rule:redirect-outside", role);
 });
+
+test("broker: supervisor say with single-quoted $(...) and backticks approves, while double-quoted $(...) stays pending (#2432)", () => {
+  const single = ask(
+    "supervisor",
+    bash("apm-flow supervisor say --now 'PR #2320 ($(...) and `backticks`) approved' --stuck 'none' --needs 'none'"),
+  );
+  assert.deepEqual([single.decision, single.rule], ["approve", "manifest:supervisor say"]);
+
+  const doubleSub = ask(
+    "supervisor",
+    bash('apm-flow supervisor say --now "PR #2320 ($(...) title) approved" --stuck "none" --needs "none"'),
+  );
+  assert.equal(doubleSub.decision, "pending");
+
+  const doubleTick = ask(
+    "supervisor",
+    bash('apm-flow supervisor say --now "PR #2320 (`git status`) approved" --stuck "none" --needs "none"'),
+  );
+  assert.equal(doubleTick.decision, "pending");
+});

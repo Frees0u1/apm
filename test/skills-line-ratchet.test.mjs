@@ -51,3 +51,29 @@ test("skill references: a reference of apm-work-issue may not set Blocked", () =
   assert.equal(problems.length, 1);
   assert.match(problems[0], /sets Blocked itself/);
 });
+
+test("apm-supervisor lint: rejects double-quoted supervisor say values and accepts single-quoted values (#2432)", () => {
+  const skillHdr = "---\nname: apm-supervisor\ndescription: Watches one repository.\n---\n";
+  const cases = [
+    { kind: "skill", prefix: skillHdr },
+    { kind: "reference", prefix: "" },
+  ];
+  for (const { kind, prefix } of cases) {
+    const opts = { kind, dirName: "apm-supervisor", commands: CLI_COMMANDS };
+    assert.deepEqual(
+      lintText(`${prefix}apm-flow supervisor say --now 'PR #2320 ($(...) and \`cmd\`)' --stuck 'none' --needs 'none'\n`, opts),
+      [],
+      `${kind}: single-quoted passes`,
+    );
+    for (const bad of [
+      `apm-flow supervisor say --now "running" --stuck 'none' --needs 'none'`,
+      `apm-flow supervisor say --now 'running' --stuck "blocked" --needs 'none'`,
+      `apm-flow supervisor say --now 'running' --stuck 'none' --needs "approve PR #1"`,
+      `apm-flow supervisor say --now="running"`,
+    ]) {
+      const problems = lintText(`${prefix}${bad}\n`, opts);
+      assert.equal(problems.length, 1, `${kind}: ${bad}`);
+      assert.match(problems[0], /double-quoted --now, --stuck or --needs value/);
+    }
+  }
+});
