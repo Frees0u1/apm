@@ -103,7 +103,7 @@ async function processAgain(ctx, q, cur) {
 
 async function processFirst(ctx, q) {
   const { engine, target, backend, state, now } = ctx;
-  const d = target.decideFirst(q, now());
+  const d = await target.decideFirst(q, now());
   if (d.response) {
     try {
       await backend.respondToPermission(target.handle, q.id, d.response);

@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { placeholderValues } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { captureDigest, REVIEWED_CAPTURE_DIGEST } from "../workflow/lib/supervisor-gates.mjs";
 import { compile } from "../workflow/lib/policy.mjs";
 import { unattendedAllow } from "../workflow/lib/config/commands.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -57,6 +58,77 @@ function setup(t, { quota = {}, issues = [] } = {}) {
 }
 
 const supervisors = (mem) => mem.list({ labels: { "apm.role": "supervisor" } });
+
+test("#2468: only the bound supervisor can allow one fixture capture without a card", async (t) => {
+  const { dir, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  const cwd = path.join(dir, "wt");
+  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
+    fs.cpSync(file, path.join(cwd, file), { recursive: true });
+  }
+  assert.equal(captureDigest(cwd), REVIEWED_CAPTURE_DIGEST,
+    "Review the fixture harness, client and shared changes for safe capture before updating REVIEWED_CAPTURE_DIGEST in supervisor-gates.mjs.");
+  const subject = "npm run screenshots";
+  const worker = { id: "shot", name: "Bash", input: { command: subject, description: "Capture board", timeout: 5000 } };
+  runs.createRun(dir, {
+    ...runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "claude", run: "r1" }, T0),
+    cwd, state: "waiting", permissions: { shot: "pending" }, asks: { shot: { subject, rule: "needs:write" } },
+    backend: { kind: "paseo", agentId: "worker" },
+  }, T0);
+  let id = 0;
+  async function check(command, expected, agentId = "bound") {
+    const q = { id: String(++id), name: "Bash", kind: "tool", input: { command } };
+    const view = { labels: { "apm.role": "supervisor" }, requests: [q] };
+    await brokerSupervisor(engine, { handle: { agentId }, view }, {
+      status: async () => ({ requests: [worker] }),
+      respondToPermission: async () => {},
+    });
+    const event = engine.state.events.read({ kind: "permission" }).find((e) => e.request === q.id);
+    assert.equal(event.rule, expected, command);
+    if (expected === "manifest:supervisor answer") assert.equal(event.held, "admin-ask");
+  }
+  const line = "apm-flow supervisor answer r1 shot allow --reason fixture";
+  await check(line, "autopilot-screenshot");
+  await check(line, "autopilot-unauthorized", "other");
+  worker.input.run_in_background = true;
+  await check(line, "manifest:supervisor answer");
+  delete worker.input.run_in_background;
+  for (const command of [subject, subject + " -- --out .apm/tmp/x"]) {
+    worker.input.command = command;
+    runs.updateRun(dir, "r1", { asks: { shot: { subject: command, rule: "needs:write" } } });
+    await check(line, "autopilot-screenshot");
+    fs.mkdirSync(path.join(cwd, ".apm/tmp", command === subject ? "shots" : "x"), { recursive: true });
+    await check(line, "manifest:supervisor answer");
+  }
+  fs.rmSync(path.join(cwd, ".apm"), { recursive: true });
+  worker.input.command = subject;
+  for (const bad of ["deny", "ask", "allow allow", "allow --reason twice"]) {
+    await check(line.replace("allow", bad), "manifest:supervisor answer");
+  }
+  await check(line.replace("shot", "missing"), "manifest:supervisor answer");
+  await check(line + " | cat", "autopilot-shell-meta");
+  for (const held of ["escapes-worktree", "unreadable", "invariant-text", "agent-spawn", "user-ask", "intake-file", "admin-ask", "maintainer"]) {
+    runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write", held } } });
+    await check(line, "manifest:supervisor answer");
+  }
+  for (const unsafe of ["screencapture", "sh -c 'npm run screenshots'", "npm run screenshots -- --url https://example.org",
+    "npm run screenshots -- --profile signed-in", "npm run screenshots -- --out ../outside",
+    "npm run screenshots -- --page credentials", "npm run screenshots -- --page tokens",
+    "npm run screenshots -- --page personal-data", "npm run screenshots -- --unknown"]) {
+    runs.updateRun(dir, "r1", { asks: { shot: { subject: unsafe, rule: "needs:write" } } });
+    await check(line, "manifest:supervisor answer");
+  }
+  runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
+  for (const role of ["implementer", "supervisor"]) {
+    const match = role === "implementer" ? "command npm run screenshots" : "command apm-flow supervisor answer *";
+    engine.config.permissions = { ...engine.config.permissions, rules: { [role]: [{ match, decision: "ask" }] } };
+    await check(line, "manifest:supervisor answer");
+  }
+  engine.config.permissions.rules = {};
+  fs.appendFileSync(path.join(cwd, "scripts/screenshots/run.mjs"), "\n");
+  await check(line, "manifest:supervisor answer");
+});
 
 test("supervisor: created without an approval when a decision is open, then briefs open decisions once while idle", async (t) => {
   const { dir, mem, engine, store } = setup(t);

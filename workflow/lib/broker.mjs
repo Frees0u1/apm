@@ -381,7 +381,7 @@ function unsafeRuleOk(u, r) {
 function unitDecision(u, rules, run, policy) {
   // A unit the broker could not read safely takes no allowance from a rule, but a deny still holds.
   let r = firstRule(rules, u);
-  if (isAdminAsk(u) && r?.decision !== "deny") r = null;
+  if (isAdminAsk(u) && r?.decision !== "deny" && !(r?.tier === 1 && r.decision === "ask")) r = null;
   const needsWrite = (!!u.figma && r?.match === "figma-upload") || (!!u.loopback && r?.match === "loopback-curl");
   if (u.unsafe && r?.decision !== "deny" && !unsafeRuleOk(u, r)) r = null;
   r = narrowed(r, u, needsWrite, policy);
@@ -478,7 +478,8 @@ function maintainerDecision(env, hit, out) {
     if (hit?.decision === "deny") return out("deny", `entry:${hit.id}`, { tier: 1 });
     const denied = settle(env, out);
     if (denied.decision === "deny") return denied;
-    return out("pending", `manifest:${admin.key}`, { held: "admin-ask" });
+    const userAsk = hit?.decision === "ask" || denied.userAsk;
+    return out("pending", `manifest:${admin.key}`, { held: "admin-ask", ...(userAsk ? { userAsk: true } : {}) });
   }
   return null;
 }

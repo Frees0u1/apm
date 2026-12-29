@@ -4,6 +4,9 @@
 // maintainer explicitly clicked Autopilot / Start supervisor in Paseo. Engine auto-created agents have no such binding
 // and are hard-refused here and by the permission broker.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { firstLine, sameName, shortSha } from "../../shared/helpers.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
@@ -20,6 +23,7 @@ import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
 import { approvedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
+import { toolsFor } from "./providers/index.mjs";
 import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
@@ -185,7 +189,112 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
 
 const refuse = (message, code = "REFUSED") => Object.assign(new Error(message), { code });
 
-// Answers one pending worker permission request once (allow or deny) with a reason, as the authorized Autopilot agent.
+function pendingTarget(state, run, request) {
+  const live = readRun(state, run);
+  if (live?.permissions?.[request] === "pending") return { r: live, ask: live.asks?.[request] ?? null };
+  const b = findBindingForPermission(state, run, request);
+  if (b?.permissions?.[request] === "pending" && bindingHandle(b)) return { r: bindingRun(b), ask: b.asks?.[request] ?? null };
+  return null;
+}
+
+// Pin the reviewed fixture harness and its bundled sources. A browser verification entry alone
+// cannot establish what a worker's script loads. Any change needs a new review.
+// Review changes to the harness and bundled code before updating this pin.
+export const REVIEWED_CAPTURE_DIGEST = "b5a59cfac9ae3cf840f71c3e0fd1d33419effc03def9272e806d55d27c2c59be";
+
+export function captureDigest(root) {
+  const hash = createHash("sha256");
+  function visit(file) {
+    const stat = fs.lstatSync(file);
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(file).sort()) visit(path.join(file, name));
+    } else {
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error("linked capture source");
+      hash.update(JSON.stringify([path.relative(root, file), stat.size]));
+      hash.update(fs.readFileSync(file));
+    }
+  }
+  for (const dir of ["scripts/screenshots", "client", "shared"]) visit(path.join(root, dir));
+  return hash.digest("hex");
+}
+
+const capture = /^(npm run screenshots(?: --)?|node scripts\/screenshots\/run\.mjs)(?: --out (\.apm\/tmp\/[a-zA-Z0-9_-]+))?$/;
+function safeCapture(root, command) {
+  const match = capture.exec(command);
+  if (!match || (match[2] && match[1] === "npm run screenshots") || !path.isAbsolute(root) || fs.realpathSync(root) !== path.resolve(root)) return false;
+  const out = path.join(root, match[2] ?? ".apm/tmp/shots");
+  for (const file of ["package.json", "scripts", ".apm", ".apm/tmp", "node_modules", ".npmrc"]) {
+    const stat = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink() || (file === ".npmrc" && stat)) return false;
+  }
+  if (fs.lstatSync(out, { throwIfNoEntry: false })) return false;
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  if (scripts?.screenshots !== "node scripts/screenshots/run.mjs" || scripts.prescreenshots || scripts.postscreenshots) return false;
+  return captureDigest(root) === REVIEWED_CAPTURE_DIGEST;
+}
+
+function eligibleCapture(engine, target, listed) {
+  const { r, ask } = target;
+  if (!r.backend?.agentId || !r.provider || !WORKER_ALLOW_ROLES.includes(r.role) || !captureDecision(ask, ask?.subject)) return false;
+  if (ask.provider && ask.provider !== r.provider) return false;
+  if (!capture.test(ask.subject) || (r.state && !["running", "waiting"].includes(r.state))) return false;
+  return captureRequest(listed, toolsFor(r.provider).shell, ask.subject) &&
+    captureDecision(freshDecision(engine, r, listed), ask.subject) &&
+    safeCapture(r.cwd, ask.subject);
+}
+
+function captureRequest(q, shellNames, subject) {
+  if (!shellNames.includes(q?.name) || !q.input) return false;
+  const { command, sandbox_permissions: sandbox } = q.input;
+  if (Array.isArray(command)) {
+    if (!command.every((word) => typeof word === "string" && /^\S+$/.test(word)) || command.join(" ") !== subject) return false;
+  } else if (command !== subject) return false;
+  if (Object.keys(q.input).some((key) => !["command", "description", "timeout", "sandbox_permissions", "justification", "timeout_ms"].includes(key)) ||
+      (sandbox !== undefined && sandbox !== "require_escalated")) return false;
+  return true;
+}
+
+function captureDecision(d, subject) {
+  return Boolean(d?.subject && d.subject === subject && !d.held && !d.userAsk && !isQuestionAsk(d) &&
+    typeof d.rule === "string" && !d.rule.startsWith("broker-error") && ["pending", "approve"].includes(d.decision ?? "pending"));
+}
+
+export const answerArgs = (rest) => rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
+
+function parseCaptureAnswer(command) {
+  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) allow --reason (?:[\w.,:-]+|"[\w.,: -]+"|'[\w.,: -]+')$/.exec(command);
+  if (!parts || /^(supervisor|overseer)$/.test(parts[1])) return false;
+  const reason = command.slice(command.indexOf("--reason ") + 9).replace(/['"]/g, "").trim();
+  const args = answerArgs([parts[1], parts[2], "allow", "--reason", reason]);
+  if (!reason || reason.startsWith("--") || args.length !== 3) return false;
+  return { run: args[0], request: args[1], reason };
+}
+
+export async function screenshotAnswer(engine, command, backend) {
+  const args = parseCaptureAnswer(command);
+  if (!args) return false;
+  try {
+    const target = pendingTarget(stateOf(engine.dir), args.run, args.request);
+    if (!target?.r.backend || !capture.test(target.ask?.subject)) return false;
+    const agent = await backend.status(target.r.backend);
+    const listed = agent?.requests?.find((q) => q.id === args.request);
+    return !agent?.archived && eligibleCapture(engine, target, listed);
+  } catch {
+    return false;
+  }
+}
+
+// The CLI receives only the answer arguments. Use the supervisor's permission event to
+// recognize an automatic approval even if the stored worker command has since changed.
+function automaticAnswer(state, agentId, run, request, reason) {
+  const event = state.events.read({ kind: "permission" }).findLast((e) => {
+    if (e.decision !== "approve" || e.agentId !== agentId || e.role !== "supervisor") return false;
+    const args = parseCaptureAnswer(e.subject);
+    return args && args.run === run && args.request === request && args.reason === reason;
+  });
+  return event?.rule === "autopilot-screenshot";
+}
+
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
 // broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized
 // agent. `backend` is the engine's Paseo backend.
@@ -236,12 +345,7 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
     if (!run || !request) throw refuse(usage);
     if (run === "supervisor" || run === "overseer") throw refuse(`supervisor answer cannot answer the ${run}'s own requests`);
 
-    const live = readRun(state, run);
-    if (live && live.permissions?.[request] === "pending") target = { r: live, ask: live.asks?.[request] ?? null };
-    else {
-      const b = findBindingForPermission(state, run, request);
-      if (b && b.permissions?.[request] === "pending" && bindingHandle(b)) target = { r: bindingRun(b), ask: b.asks?.[request] ?? null };
-    }
+    target = pendingTarget(state, run, request);
     if (!target) throw refuse(`run ${run} has no pending request ${request}`, "NOT_PENDING");
     if (isQuestionAsk(target.ask)) throw refuse("supervisor answer cannot answer a question; the maintainer does");
 
@@ -269,6 +373,14 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
       if (d.held) throw refuse(`this request waits for the maintainer (${d.held}${d.heldWhy ? `: ${d.heldWhy}` : ""}); the supervisor can deny it but cannot allow it; do not send allow again, deny with the fix or answer ask`);
     }
 
+    if (answer === "allow" && automaticAnswer(state, paseoAgentId, run, request, why)) {
+      const current = pendingTarget(state, run, request);
+      if (!current || agent.archived || current.r.backend?.agentId !== target.r.backend?.agentId || current.r.cwd !== target.r.cwd ||
+          current.r.provider !== target.r.provider || current.ask?.subject !== target.ask.subject ||
+          !isAuthorizedAgent(dir, paseoAgentId) || !eligibleCapture(engine, current, listed)) {
+        throw refuse("The screenshot request changed or needs maintainer review.");
+      }
+    }
     res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
   } catch (e) {
     failAnswer(e);

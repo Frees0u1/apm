@@ -4,7 +4,7 @@ import { shortSha } from "../../shared/helpers.mjs";
 import { isAgentSession } from "./identity.mjs";
 import * as sessionLock from "./supervisor-session.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
-import { allowWorkerGated, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
+import { allowWorkerGated, answerArgs, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
 import { ackSupervisorEvents } from "./engine/supervisor.mjs";
 import { proposeGrant } from "./engine/decision-grants.mjs";
@@ -99,7 +99,7 @@ function allow({ dir, root, paseoAgentId, option, fail, configStore, print }) {
 
 // Async: the answer goes to the agent through the backend factory, which disposes and closes afterwards.
 async function answer({ dir, root, rest, paseoAgentId, option, fail, ctx, configStore, print, withBackend: openBackend = withBackend }) {
-  const [run, request, reply] = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
+  const [run, request, reply] = answerArgs(rest);
   try {
     return await openBackend({}, async (backend) => {
       const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer: reply, reason: option("--reason", ""), paseoAgentId, backend });
