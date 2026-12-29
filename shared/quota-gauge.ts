@@ -103,7 +103,7 @@ export function dialReset(d: Dial): string | null {
   return dialCentreRing(d)?.resetsAt ?? null;
 }
 
-// "agy gemini: Session 72% left, resets in 1h 30m; Weekly 65% left, resets in 4d 0h; Fable 62% left". A used-up weekly quota
+// "agy gemini: Session 59% left, resets in 1h 30m; Weekly 65% left, resets in 4d 0h; Fable 62% left" (the centre ring first). A used-up weekly quota
 // says "used up"; a blocked ring keeps "unusable".
 export const dialLabel = (provider: string, d: Dial, now: number): string => {
   const weeklyFirst = dialCentreRing(d)?.kind === "weekly";
