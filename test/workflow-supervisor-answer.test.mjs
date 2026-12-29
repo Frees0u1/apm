@@ -606,3 +606,15 @@ test("#2122 AC-5: supervisor answer refuses allow for a request held by the user
   const res = await s.call({ answer: "deny", reason: "not needed" });
   assert.equal(res.answer, "deny");
 });
+
+test("#2469 AC-2: supervisor answer refuses allow for screencapture with escapes-worktree, and deny still works", async (t) => {
+  const s = setup(t);
+  const cap = { id: "perm-cap", name: "Bash", input: { command: "screencapture -x .apm/tmp/s.png" } };
+  s.seedRun([cap]);
+  await assert.rejects(s.call({ request: cap.id, answer: "allow", reason: "take screenshot" }), /escapes-worktree/);
+  assert.equal(s.responses.length, 0);
+  const res = await s.call({ request: cap.id, answer: "deny", reason: "use headless browser screenshots instead" });
+  assert.equal(res.answer, "deny");
+  assert.equal(s.responses.length, 1);
+  assert.equal(s.responses[0].response.behavior, "deny");
+});
