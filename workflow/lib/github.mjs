@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { assertPublicText, privateContent } from "../../server/github-privacy.mjs";
 import { checkGhWrite } from "../../server/gh-write-privacy.mjs";
+import { ignore } from "../../shared/ignore.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
@@ -119,18 +120,72 @@ export function makeGh(root, { env, runner = execFileSync } = {}) {
   const list = (path) => (json("api", path, "--paginate", "--slurp") || []).flat();
   const item = (c, at = c.created_at) => ({ body: c.body || "", at, login: c.user?.login || "", bot: c.user?.type === "Bot", ...(c.html_url ? { url: c.html_url } : {}) });
   const issueItems = (n) => list(`repos/{owner}/{repo}/issues/${n}/comments?per_page=100`).map((c) => item(c));
-  const prItems = (n) => [
-    ...issueItems(n),
-    ...list(`repos/{owner}/{repo}/pulls/${n}/reviews?per_page=100`)
+  // One GraphQL query on this repository: `query` takes $owner, $name and the other variables in `vars` (numbers and
+  // booleans go as typed fields, strings as raw fields). Returns `data`; GraphQL errors and a missing repository throw,
+  // so a caller falls back to REST (a checkout with no GitHub origin has no repository to ask).
+  const graphql = (query, vars = {}) => {
+    const args = ["api", "graphql", "-f", `query=${query}`, "-F", "owner={owner}", "-F", "name={repo}"];
+    for (const [k, v] of Object.entries(vars)) if (v != null) args.push(typeof v === "string" ? "-f" : "-F", `${k}=${v}`);
+    const res = JSON.parse(gh(...args) || "null");
+    if (res?.errors?.length) throw new Error(`GitHub GraphQL: ${res.errors.map((e) => e.message).join("; ")}`);
+    if (!res?.data?.repository) throw new Error("GitHub GraphQL: no repository");
+    return res.data;
+  };
+  // GraphQL drops the [bot] suffix that REST logins carry; the protocol compares REST logins.
+  const gqlLogin = (a) => {
+    if (!a) return "";
+    return a.__typename === "Bot" && !/\[bot\]$/.test(a.login) ? `${a.login}[bot]` : a.login;
+  };
+  const gqlItem = (c, at = c.createdAt) => ({ body: c.body || "", at, login: gqlLogin(c.author), bot: c.author?.__typename === "Bot", ...(c.url ? { url: c.url } : {}) });
+  const FULL = "totalCount nodes";
+  const C = "body createdAt url author{__typename login}";
+  const LBL = "labels(first:50){nodes{name}}";
+  const PR_BUNDLE_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
+    defaultBranchRef{name}
+    pullRequest(number:$n){
+      closingIssuesReferences(first:10){totalCount nodes{number state ${LBL}}}
+      comments(first:100){${FULL}{${C}}}
+      reviews(first:100){${FULL}{state submittedAt body url author{__typename login} commit{oid} comments(first:100){${FULL}{${C}}}}}}}}`;
+  const restPrParts = (n) => ({
+    comments: issueItems(n),
+    reviews: list(`repos/{owner}/{repo}/pulls/${n}/reviews?per_page=100`)
       .filter((r) => r.submitted_at && r.state !== "PENDING")
       .map((r) => ({ ...item(r, r.submitted_at), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit_id ?? null })),
-    ...list(`repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`).map((c) => item(c)),
-  ];
+    inline: list(`repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`).map((c) => item(c)),
+  });
+  // What one GraphQL query says about PR n: { parts: { comments, reviews, inline }, defaultBranch, closing: [{ number,
+  // state, labels }] } (closing lists what GitHub says the PR closes; state is "open"/"closed"). `closing` and
+  // `defaultBranch` are null when the answer is the REST one: paginated REST reads the parts when GraphQL fails, n is
+  // not a PR, or any connection holds more than one page.
+  const prBundle = (n) => {
+    let repo = null;
+    try {
+      repo = graphql(PR_BUNDLE_QUERY, { n: Number(n) }).repository;
+    } catch (e) {
+      ignore("the batched PR read failed: REST reads the items", e);
+    }
+    const pr = repo?.pullRequest;
+    const cut = (c) => (c?.totalCount ?? 0) > (c?.nodes?.length ?? 0);
+    if (!pr || cut(pr.comments) || cut(pr.reviews) || (pr.reviews?.nodes || []).some((r) => cut(r.comments))) return { parts: restPrParts(n), defaultBranch: null, closing: null };
+    const reviews = (pr.reviews?.nodes || []).filter((r) => r.submittedAt && r.state !== "PENDING");
+    return {
+      parts: {
+        comments: (pr.comments?.nodes || []).map((c) => gqlItem(c)),
+        reviews: reviews.map((r) => ({ ...gqlItem(r, r.submittedAt), approved: r.state === "APPROVED", changes: r.state === "CHANGES_REQUESTED", commit: r.commit?.oid ?? null })),
+        inline: reviews.flatMap((r) => r.comments?.nodes || []).map((c) => gqlItem(c)),
+      },
+      defaultBranch: repo.defaultBranchRef?.name ?? null,
+      closing: (pr.closingIssuesReferences?.nodes || []).map((c) => ({ number: c.number, state: String(c.state).toLowerCase(), labels: (c.labels?.nodes || []).map((l) => ({ name: l.name })) })),
+    };
+  };
+  // The comments, reviews and inline review comments of PR n, in that order.
+  const prItems = (n) => Object.values(prBundle(n).parts).flat();
   const headAt = (n) => list(`repos/{owner}/{repo}/pulls/${n}/commits?per_page=100`).at(-1)?.commit?.committer?.date ?? null;
   // Leaves exactly `to` (or none) of `states` on issue or PR n; other labels are kept. Adds before removing,
   // so a failure halfway never leaves an open issue without a state.
-  const setState = (n, states, to) => {
-    const have = labelNames(json("api", `repos/{owner}/{repo}/issues/${n}`));
+  // `opts.have`: the labels the caller read a moment ago; with an array the issues/<n> pre-read is skipped.
+  const setState = (n, states, to, opts = {}) => {
+    const have = Array.isArray(opts?.have) ? opts.have.map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean) : labelNames(json("api", `repos/{owner}/{repo}/issues/${n}`));
     if (to && !have.includes(to)) gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
     for (const l of have.filter((l) => states.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
   };
@@ -152,5 +207,5 @@ export function makeGh(root, { env, runner = execFileSync } = {}) {
   const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request);
   const defaultBranch = () => json("api", "repos/{owner}/{repo}")?.default_branch;
   const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,reviewDecision,author,labels,statusCheckRollup,mergeable,closingIssuesReferences") || [];
-  return { gh, ghInput, json, list, issueItems, prItems, headAt, setState, comment, labeler, openIssues, openPrs, defaultBranch };
+  return { gh, ghInput, json, list, graphql, issueItems, prItems, prBundle, headAt, setState, comment, labeler, openIssues, openPrs, defaultBranch };
 }

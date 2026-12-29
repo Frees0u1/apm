@@ -2,6 +2,7 @@
 // check again and carries the request out: engine/work.mjs). The result is one plain object, which `--check --json` prints
 // for the board: { ok, agent, refused, missing, state, actions, suggestions }.
 import { firstLine } from "../../../shared/helpers.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { missingArtifacts } from "../artifacts.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
@@ -34,7 +35,62 @@ export function checkCaller(config, { login = null, role = null, agentId = null 
 
 // The issue and PR a number names: { issue, pr } (pr is the open PR facts or null). A PR number resolves to its issue by
 // the branch, else the one issue it closes.
+const PR_FIELDS = "number state isDraft headRefName headRefOid labels(first:50){nodes{name}} closingIssuesReferences(first:10){totalCount nodes{number state labels(first:50){nodes{name}}}}";
+const TARGET_QUERY = `query($owner:String!,$name:String!,$n:Int!,$head:String!){repository(owner:$owner,name:$name){
+  issueOrPullRequest(number:$n){__typename ... on Issue{number state labels(first:50){nodes{name}}} ... on PullRequest{${PR_FIELDS}}}
+  pullRequests(headRefName:$head,states:OPEN,first:1){nodes{${PR_FIELDS}}}}}`;
+const names = (c) => (c?.nodes || []).map((l) => ({ name: l.name }));
+const gqlPr = (p) => ({ number: p.number, state: p.state, isDraft: p.isDraft, headRefName: p.headRefName, headRefOid: p.headRefOid, labels: names(p.labels), closingIssuesReferences: (p.closingIssuesReferences?.nodes || []).map((c) => ({ number: c.number })) });
+
+// The same answer as the REST reads below, from one GraphQL query: the number's issue or PR, and the open PR on the
+// issue branch. null when GraphQL cannot answer (an error, a number that exists nowhere, a long closing list), so the
+// REST path decides. Issue states are lowercase like REST's, PR states uppercase like `gh pr view`'s.
+function queryTarget(gh, config, n) {
+  if (typeof gh.graphql !== "function") return null;
+  try {
+    return gh.graphql(TARGET_QUERY, { n: Number(n), head: `${config.branchPrefix}${n}` }).repository;
+  } catch (e) {
+    ignore("the batched target read failed: REST reads the target", e);
+    return null;
+  }
+}
+
+// The issue number of a PR: its branch's, else the one issue it closes. Throws when it has neither.
+function issueOfPr(config, n, pr) {
+  const fromBranch = issueFromBranch(config.branchPrefix, pr?.headRefName ?? "");
+  if (fromBranch) return fromBranch;
+  const closes = pr?.closingIssuesReferences ?? [];
+  if (closes.length === 1) return closes[0].number;
+  throw new Error(`PR #${n} is not linked to an issue (its branch is not ${config.branchPrefix}<n> and it closes no single issue)`);
+}
+
+// The batched answer as { issue, pr }, or { issueNo, pr } when the PR's branch issue is not among the issues it closes
+// (one REST read finishes it), or null when REST must decide.
+function fromTarget(repo, config, n) {
+  const node = repo?.issueOrPullRequest;
+  const issueOf = (i) => ({ number: i.number, state: String(i.state).toLowerCase(), labels: names(i.labels) });
+  if (node?.__typename === "Issue") {
+    const open = repo.pullRequests?.nodes?.[0];
+    return { issue: issueOf(node), pr: open ? gqlPr(open) : null };
+  }
+  const closing = node?.closingIssuesReferences;
+  if (node?.__typename !== "PullRequest" || (closing?.totalCount ?? 0) > (closing?.nodes?.length ?? 0)) return null;
+  const pr = gqlPr(node);
+  const issueNo = issueOfPr(config, n, pr);
+  const closed = (closing?.nodes || []).find((c) => c.number === issueNo);
+  return closed ? { issue: issueOf(closed), pr } : { issueNo, pr };
+}
+
+const target = (issue, pr) => ({ issue: { number: issue.number, state: issue.state, labels: labelNames(issue) }, pr: pr ? { ...pr, labels: labelNames(pr) } : null });
+
 export function resolveTarget(gh, config, n) {
+  const batched = fromTarget(queryTarget(gh, config, n), config, n);
+  if (batched?.issue) return target(batched.issue, batched.pr);
+  if (batched) {
+    const issue = gh.json("api", `repos/{owner}/{repo}/issues/${batched.issueNo}`);
+    if (!issue) throw new Error(`#${batched.issueNo} was not found`);
+    return target({ ...issue, number: batched.issueNo }, batched.pr);
+  }
   const item = gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
   if (!item) throw new Error(`#${n} was not found`);
   const fields = "number,state,isDraft,headRefName,headRefOid,labels,closingIssuesReferences";
@@ -42,17 +98,14 @@ export function resolveTarget(gh, config, n) {
   let issueNo = n;
   if (item.pull_request) {
     pr = gh.json("pr", "view", String(n), "--json", fields);
-    issueNo = issueFromBranch(config.branchPrefix, pr?.headRefName ?? "");
-    const closes = pr?.closingIssuesReferences ?? [];
-    if (!issueNo && closes.length === 1) issueNo = closes[0].number;
-    if (!issueNo) throw new Error(`PR #${n} is not linked to an issue (its branch is not ${config.branchPrefix}<n> and it closes no single issue)`);
+    issueNo = issueOfPr(config, n, pr);
   } else {
     const [open] = gh.json("pr", "list", "--head", `${config.branchPrefix}${n}`, "--state", "open", "--json", fields, "--limit", "1") ?? [];
     pr = open ?? null;
   }
   const issue = issueNo === n && !item.pull_request ? item : gh.json("api", `repos/{owner}/{repo}/issues/${issueNo}`);
   if (!issue) throw new Error(`#${issueNo} was not found`);
-  return { issue: { number: issueNo, state: issue.state, labels: labelNames(issue) }, pr: pr ? { ...pr, labels: labelNames(pr) } : null };
+  return target({ ...issue, number: issueNo }, pr);
 }
 
 // What the engine will do, from the facts (the same decisions as work.mjs `handback`).

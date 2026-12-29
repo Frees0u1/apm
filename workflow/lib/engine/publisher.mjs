@@ -35,6 +35,7 @@ import { repoSlug } from "../state.mjs";
 import { STATES } from "../protocol.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { engineState } from "./state/index.mjs";
+import { SNAPSHOT_MAX_AGE_MS, snapshotAge } from "./snapshot.mjs";
 import { hasHandle, transition, updateRun } from "./runs.mjs";
 import { livePrHead, reconcileVerifierHead, recordPublishReconciliation, removeOutbox, sanitizeReask } from "./delivery.mjs";
 import { deliverMessage, messageId, readyToSend } from "./recovery.mjs";
@@ -97,7 +98,8 @@ function commentUrl(out) {
 export function makePublisher({ config, gh, backends = {}, store = null }) {
   let ghP = null;
   const ghOf = () => (ghP ??= Promise.resolve(typeof gh === "function" ? gh() : gh));
-  return async function publish(run) {
+  // `snap`: the tick's snapshot (optional). A fresh one answers the open-PR lookups; a miss reads GitHub.
+  return async function publish(run, { snap = null } = {}) {
     const report = run.result;
     const errors = validateReport(report);
     if (errors.length) throw new Error(`run ${run.run}: invalid report: ${errors.join("; ")}`);
@@ -111,6 +113,20 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
+      const fresh = snap && snapshotAge(snap) <= SNAPSHOT_MAX_AGE_MS ? snap : null;
+      const snapPr = (n) => (fresh?.prs || []).find((p) => p.number === n) ?? null;
+      // One issues/<n> read per issue in this pass. `known(n)` is the opts of a setState on n: the labels just read, so
+      // setState skips its own read; it drops the entry, since the write makes the read stale.
+      const reads = new Map();
+      const issueOf = (n) => {
+        if (!reads.has(n)) reads.set(n, g.json("api", `repos/{owner}/{repo}/issues/${n}`));
+        return reads.get(n);
+      };
+      const known = (n) => {
+        const live = reads.get(n);
+        reads.delete(n);
+        return live ? { have: labelNames(live) } : {};
+      };
       let pr = run.ref?.pr ?? report.pr;
       // A handover with no PR on the run or in the report (the first turn starts with none): the open PR of the issue
       // takes the marked comment and the label, so the board's Accept and the `design-ok` signal find them. A gh
@@ -118,7 +134,9 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
       const handoverIssue = run.ref?.issue ?? report.issue;
       let missingPr = false;
       if (!pr && run.role === "implementer" && handoverIssue && ["awaiting-approval", "design-review"].includes(report.status)) {
-        const found = openPrForIssue(openPrsOf(g), handoverIssue, config, { preferDraft: report.status === "design-review" ? true : null });
+        const preferDraft = report.status === "design-review" ? true : null;
+        // A fresh snapshot may predate a PR the agent opened this turn: a miss reads GitHub.
+        const found = openPrForIssue(fresh?.prs, handoverIssue, config, { preferDraft }) ?? openPrForIssue(openPrsOf(g), handoverIssue, config, { preferDraft });
         if (found) {
           pr = found.number;
           target = pr;
@@ -156,11 +174,11 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         // leaves publish with nothing posted; the next tick retries.
         const plannedIssue = run.ref?.issue ?? report.issue;
         if (!posted && planned && plannedIssue && run.sizeAtStart != null && (config.labels || []).some((l) => l.group === "size")) {
-          const live = g.json("api", `repos/{owner}/{repo}/issues/${plannedIssue}`);
+          const live = issueOf(plannedIssue);
           const label = sizeLabel(planned.plan.size, sizesOf(config));
           const others = labelNames(live).filter((n) => sizesOf(config).includes(n) && n !== label);
           if (live?.state === "open" && label && others.length === 1 && others[0] === run.sizeAtStart) {
-            g.setState(plannedIssue, sizesOf(config), label);
+            g.setState(plannedIssue, sizesOf(config), label, known(plannedIssue));
             out.size = label;
           }
         }
@@ -180,24 +198,32 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
           try {
             // An awaiting-approval handover also moves a PendingDesign target when the PR is no longer a draft: the
             // design was accepted (Ready for review) and nothing else moves it on.
-            let accepted = false;
-            if (handover === "PendingReview" && pr) {
-              try {
-                accepted = g.json("pr", "view", String(pr), "--json", "isDraft")?.isDraft === false;
-              } catch (e) {
-                ignore("without the draft state, only a Working target moves", e);
+            // The draft state is read only when a target holds PendingDesign. A snapshot that says "not a draft" answers
+            // it; one that says "draft" may predate the maintainer's Ready for review, so GitHub is asked.
+            let accepted = null;
+            const draftAccepted = () => {
+              if (accepted !== null) return accepted;
+              accepted = false;
+              if (handover === "PendingReview" && pr) {
+                if (snapPr(pr)?.isDraft === false) accepted = true;
+                else {
+                  try {
+                    accepted = g.json("pr", "view", String(pr), "--json", "isDraft")?.isDraft === false;
+                  } catch (e) {
+                    ignore("without the draft state, only a Working target moves", e);
+                  }
+                }
               }
-            }
-            const working = (n) => (g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.labels || []).some((l) => {
-              const name = l.name ?? l;
-              return name === "Working" || (accepted && name === "PendingDesign");
-            });
+              return accepted;
+            };
+            const hasLabel = (n, name) => (issueOf(n)?.labels || []).some((l) => (l.name ?? l) === name);
+            const working = (n) => hasLabel(n, "Working") || (hasLabel(n, "PendingDesign") && draftAccepted());
             if (issue && working(issue)) {
-              g.setState(issue, STATES, handover); // lifecycle: publish-handover
+              g.setState(issue, STATES, handover, known(issue)); // lifecycle: publish-handover
               out.state = handover;
             }
             if (pr && working(pr)) {
-              g.setState(pr, STATES, handover); // lifecycle: publish-handover-pr
+              g.setState(pr, STATES, handover, known(pr)); // lifecycle: publish-handover-pr
               syncVerdict(g, config, pr);
             }
           } catch (e) {
@@ -207,10 +233,10 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         if (planned && issue) {
           let splitting = false;
           try {
-            const i = g.json("api", `repos/{owner}/{repo}/issues/${issue}`);
+            const i = issueOf(issue);
             const label = sizeLabel(planned.plan.size, sizesOf(config));
             if (i?.state === "open" && label && (config.labels || []).some((l) => l.group === "size") && !issueSize(i, config)) {
-              g.setState(issue, sizesOf(config), label);
+              g.setState(issue, sizesOf(config), label, known(issue));
               out.size = label;
             }
             const split = i?.state === "open" && isSplit(planned.plan, config);
@@ -218,7 +244,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
             // A paused issue stays Blocked until `work resume` (work.mjs). A split parent stays as it is until its
             // children are filed: a failure part way leaves it in its prior state.
             if (!split && i?.state === "open" && wasBlocked && !pausedWork(store).some((p) => p.issue === issue)) {
-              g.setState(issue, STATES, "Ready"); // lifecycle: planner-unblock
+              g.setState(issue, STATES, "Ready", known(issue)); // lifecycle: planner-unblock
               out.state = "Ready";
             }
             if (split) {
@@ -322,14 +348,14 @@ async function bouncePrivacyRefusal(engine, r, error, failures, now) {
     return false;
   }
 }
-export async function publish(engine, runs) {
+export async function publish(engine, runs, snap) {
   if (!engine.publisher) return [];
   const now = engine.now();
   const out = [];
   for (const r of runs.filter((x) => x.state === "reported")) {
     try {
       // A follow-up run never reaches GitHub (its text can be private): the engine archives the agent and moves the run on.
-      const res = r.role === "follow-up" ? await archiveLocal(engine, r) : await engine.publisher(r);
+      const res = r.role === "follow-up" ? await archiveLocal(engine, r) : await engine.publisher(r, { snap });
       if (res?.published) {
         transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.pr && !r.ref?.pr ? { ref: { ...r.ref, pr: res.pr } } : {}), ...recordPublishReconciliation(engine, r, res, now),...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });
