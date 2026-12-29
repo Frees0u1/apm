@@ -693,7 +693,7 @@ test("supervisor: a rule of the maintainer for a gated command comes before the 
 });
 
 test("supervisor: the bound agent can run plain gated commands (#1514 AC-2, AC-3)", async (t) => {
-  const { dir, engine } = setup(t);
+  const { dir, engine, store } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });
   let n = 0;
@@ -748,6 +748,20 @@ test("supervisor: the bound agent can run plain gated commands (#1514 AC-2, AC-3
   // A quoted mention is no gated command: it keeps the usual decision, not an autopilot refusal (review 3).
   for (const command of [`git log --grep="apm-flow supervisor approve"`, `apm-flow decide recommend d1 A --why "ready (apm-flow supervisor approve 12 --head abc)"`]) {
     for (const agent of ["bound", "other"]) assert.doesNotMatch((await run(agent, command)).rule ?? "", /^autopilot-/, `${agent}: ${command}`);
+  }
+
+  for (const command of [approve, allow, answer]) {
+    const sub = command.split(" ")[2];
+    const pattern = `apm-flow supervisor ${sub} *`;
+    const ask = { match: `command ${pattern}`, decision: "ask" };
+    for (const source of ["rule", "entry"]) {
+      engine.config.permissions = { rules: { supervisor: source === "rule" ? [ask] : [] } };
+      if (source === "entry") store.addPermissionEntry({ match: pattern, decision: "ask", role: "supervisor", by: "alice" });
+      const held = await run("bound", command);
+      assert.equal(held.held, "admin-ask", `${source}: ${command}`);
+      assert.equal(held.rule, `manifest:supervisor ${sub}`);
+      assert.equal(held.response.behavior, "deny");
+    }
   }
 });
 
