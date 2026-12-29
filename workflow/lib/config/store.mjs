@@ -594,11 +594,18 @@ export class ConfigStore {
     return activeEntries(list, { now: this.now() }).map((e) => Object.fromEntries(Object.entries({ id: e.id, role: e.role, pattern: e.match, decision: e.decision, provider: e.provider, until: e.until, source: e.source }).filter(([, v]) => v !== undefined)));
   }
   #permissionList({ repoRaw, includeExpired }) {
-    const name = this.active();
-    const profile = name && this.hasProfile(name) ? { name, raw: parseYamlFile(this.profileFile(name), `profile ${name}`) } : null;
+    const { name, layout } = this.selection();
+    let profile = null;
+    if (name) {
+      try {
+        profile = this.readRef(name, { machine: layout === "machine" });
+      } catch (e) {
+        ignore("an unreadable profile adds no entries. apm-flow config check reports it", e);
+      }
+    }
     const perm = fs.existsSync(this.permissionsFile) ? parseYamlFile(this.permissionsFile, "permissions.yml") : {};
     // permissions.yml `rules` count only in the machine layout (P10): the old layout keeps its rules in the active profile.
-    const localRules = this.layout() === "machine" ? perm.rules : undefined;
+    const localRules = layout === "machine" ? perm.rules : undefined;
     const list = normalizeEntries({ repoRules: repoRaw?.permissions?.rules, profileRules: profile?.raw.permissions?.rules, profile: profile?.name, localRules, grants: perm.grants, entries: perm.entries, slug: this.slug });
     return activeEntries(list, { now: this.now(), includeExpired });
   }
@@ -619,6 +626,9 @@ export class ConfigStore {
     if (source === "repo") return { ...this.#repoRulesTarget(), kind: "config" };
     if (source.startsWith("profile:")) {
       const name = source.slice(8);
+      if (this.layout() === "machine") {
+        throw new Error(`To change this machine profile rule, use apm-flow profile edit or edit ${this.machineProfileFile(name)} directly.`);
+      }
       return { file: this.profileFile(name), label: `profile ${name}`, kind: "profile" };
     }
     return { file: this.permissionsFile, label: "permissions.yml", kind: "permissions" };
