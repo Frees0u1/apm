@@ -19,7 +19,8 @@ import { useNow } from "./useNow";
 type Tone = "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted";
 // The chip of each stage: its word, a Lucide icon and a tone. The merge-queue stages keep the old Merge queue panel's
 // icons and tones. Work by an agent is muted, a hold or rework is warning, and a failure or block is danger.
-const IN_FLIGHT_STAGE: Record<InFlightStage, { word: MessageKey; icon: string; tone: Tone }> = {
+const IN_FLIGHT_STAGE: Record<InFlightStage | "planning", { word: MessageKey; icon: string; tone: Tone }> = {
+  planning: { word: "inFlight.stage.planning", icon: "ListChecks", tone: "foregroundMuted" },
   merging: { word: "inFlight.stage.merging", icon: "GitMerge", tone: "statusSuccess" },
   syncing: { word: "inFlight.stage.syncing", icon: "RefreshCw", tone: "statusSuccess" },
   next: { word: "inFlight.stage.next", icon: "ArrowRight", tone: "statusSuccess" },
@@ -69,7 +70,9 @@ export function InFlight({ items, prOf, onOpenReview, openAgent }: {
         <Animated.View style={enter.style}>
           <Group>
             {items.map((x, i) => (
-              <InFlightRowView key={`${x.repo.toLowerCase()}#${x.row.pr}`} item={x} first={i === 0} now={now} pr={prOf(x.repo, x.row.pr)} onOpenReview={onOpenReview} openAgent={openAgent} />
+              "issue" in x.row
+                ? <IssueRow key={`${x.repo.toLowerCase()}#i${x.row.issue}`} repo={x.repo} row={x.row} first={i === 0} openAgent={openAgent} />
+                : <InFlightRowView key={`${x.repo.toLowerCase()}#${x.row.pr}`} repo={x.repo} row={x.row} first={i === 0} now={now} pr={prOf(x.repo, x.row.pr)} onOpenReview={onOpenReview} openAgent={openAgent} />
             ))}
           </Group>
         </Animated.View>
@@ -87,28 +90,46 @@ function pressTarget(p: { repo: string; n: number; title: string; liveAgentId: s
   return { label: t("inFlight.row.openGithub", values), go: () => openUrl(`https://github.com/${p.repo}/pull/${p.n}`) };
 }
 
-function InFlightRowView({ item, first, now, pr, onOpenReview, openAgent }: {
-  item: InFlightItem; first: boolean; now: number; pr: Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
+function IssueRow({ repo, row, first, openAgent }: {
+  repo: string; row: import("../shared/panel").InFlightIssueRow; first: boolean; openAgent?: (agentId: string) => void;
 }) {
-  const { c } = useUi();
   const t = useT();
-  const { repo, row } = item;
+  const { issue, agentId, stage, title } = row;
+  const values = { issue, title: title ? ` ${title}` : "" };
+  const target = agentId && openAgent
+    ? { label: t("inFlight.row.issueAgent", values), go: () => openAgent(agentId) }
+    : { label: t("inFlight.row.issueGithub", values), go: () => openUrl(`https://github.com/${repo}/issues/${issue}`) };
+  return <Row first={first} n={issue} title={title} stage={stage} target={target} />;
+}
+
+function InFlightRowView({ repo, row, first, now, pr, onOpenReview, openAgent }: {
+  repo: string; row: import("../shared/panel").InFlightRow; first: boolean; now: number; pr: Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
+}) {
+  const t = useT();
   const liveAgentId = useLiveAgentId({ repo, number: row.pr, issues: row.issues, agents: pr?.agents ?? [] });
-  const look = IN_FLIGHT_STAGE[row.stage];
   const facts = inFlightFacts(row.stage, row.merge, now, t);
   const position = row.stage === "next" ? row.merge?.position ?? null : null;
   const title = row.title ?? pr?.title ?? "";
   const target = pressTarget({ repo, n: row.pr, title, liveAgentId, openAgent, pr, onOpenReview }, t);
-  const label = [target.label, t(look.word), position ? t("inFlight.row.position", { n: position }) : null, ...facts].filter(Boolean).join(", ");
+  return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} />;
+}
+
+function Row({ first, n, title, stage, target, position, facts = [] }: {
+  first: boolean; n: number; title: string | null; stage: InFlightStage | "planning";
+  target: { label: string; go: () => void }; position?: number | null; facts?: string[];
+}) {
+  const { c } = useUi();
+  const t = useT();
+  const label = [target.label, t(IN_FLIGHT_STAGE[stage].word), position ? t("inFlight.row.position", { n: position }) : null, ...facts].filter(Boolean).join(", ");
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
       style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: space[1] }}>
       <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
-        <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{title ? ` ${title}` : ""}
+        <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{n}</Text>{title ? ` ${title}` : ""}
       </Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minWidth: 0 }}>
-        <StageChip stage={row.stage} />
+        <StageChip stage={stage} />
         {position ? <Position n={position} /> : null}
         {facts.length ? <Text numberOfLines={1} style={{ ...small, flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{facts.join(" · ")}</Text> : null}
       </View>
@@ -117,7 +138,7 @@ function InFlightRowView({ item, first, now, pr, onOpenReview, openAgent }: {
 }
 
 // The stage chip: the stage word and icon in the stage tone on a thin outline.
-function StageChip({ stage }: { stage: InFlightStage }) {
+function StageChip({ stage }: { stage: InFlightStage | "planning" }) {
   const { c } = useUi();
   const t = useT();
   const look = IN_FLIGHT_STAGE[stage];

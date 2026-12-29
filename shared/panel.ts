@@ -567,6 +567,13 @@ export const inFlightRowSchema = z.object({
   updatedAt: z.string().nullable().default(null),
 });
 export type InFlightRow = z.infer<typeof inFlightRowSchema>;
+export const inFlightIssueRowSchema = z.object({
+  issue: z.number(),
+  stage: z.enum(["planning", "coding"]),
+  title: z.string().nullable().default(null),
+  agentId: z.string().nullable().default(null),
+});
+export type InFlightIssueRow = z.infer<typeof inFlightIssueRowSchema>;
 // A compact `apm.for-you` model leaves out empty `handled`, `followUps` and `recentlyMerged` lists (they default here).
 export const forYouSchema = z.object({
   needsYou: z.object({
@@ -582,6 +589,7 @@ export const forYouSchema = z.object({
     total: z.number(),
   }),
   inFlight: z.array(inFlightRowSchema).default([]),
+  inFlightIssues: z.array(inFlightIssueRowSchema).default([]),
   // The follow-up records of the repository for the list (apm.for-you); absent in a panel from an older engine.
   followUps: z.array(followUpRowSchema).optional(),
   // The 2 newest merges, newest first. `at` is an ISO time.
