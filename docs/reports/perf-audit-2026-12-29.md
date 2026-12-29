@@ -1,14 +1,14 @@
 # Performance audit: engine, CLI, and board (2026-12-29)
 
-This report identifies the slow or costly parts of the APM engine, the `apm-flow` CLI, and the board. All measurements come from read-only inspection of the live repository state on 2026-12-29, with no extra full test runs and no changes to host or runner settings during the #2270 comparison window.
+This report identifies the slow or costly parts of the APM engine, the `apm-flow` CLI, and the board. All measurements come from read-only inspection of the live repository state on 2026-12-29 on a 12-core macOS host, with no extra full test runs and no changes to host or runner settings during the #2270 comparison window.
 
 ## 1. Conclusions
 
-1. **Idle engine ticks spend ~1.6 to 1.9 seconds on synchronous disk scans.** Even with 0 `gh` calls, a 30-second tick takes ~1,600 to 1,879 ms. Four per-tick steps call `events.read(...)` with no `since` filter (~510 to 570 ms total). Multiple steps re-read all 482 `decisions/` files with no per-tick cache (~250 to 350 ms total). The `activity` step adds 217 to 269 ms on every tick even when no source file changed.
+1. **Idle engine ticks spend ~1.6 to 1.9 seconds of elapsed wall time on synchronous disk scans.** Even with 0 `gh` calls, a 30-second tick takes ~1,600 to 1,879 ms elapsed (`tick.mjs:649-656` yields between steps via `setImmediate`, so each step blocks the event loop for its own synchronous duration rather than the full tick). Up to four per-tick steps call `events.read(...)` with no `since` filter when backlog promotion is active and slots are free (paired read: 110 ms without `since` versus 1 ms with `since`, n=5). Multiple steps also re-read all 482 `decisions/` files with no per-tick cache (~25 ms per call). The `activity` step adds 217 to 269 ms on every tick even when no source file changed.
 2. **Four state stores grow with no retention bound.** Daily retention prunes `runs`, `decisions`, `events`, and `logs` (#660), but never prunes unacked `github` and `ready` files in `signals/` (1,176 files), `reviews/pr-*.json` (909 files), `supervisor-dead-letters.jsonl`, or `test-runs.jsonl`.
-3. **Steady-state ticks make 0 `gh` calls, while per-run transitions burst serial REST calls.** A snapshot refresh uses 1 GraphQL call (1,392 to 1,589 ms, cost 30 of 5,000 points/hour). In contrast, `admit.mjs`, `publisher.mjs`, `merge.mjs`, `handback-check.mjs`, and `github.mjs` issue 3 to 6 serial `gh` subprocesses per action, often re-reading fields already present in a fresh snapshot.
-4. **Two board paths remain heavy: `Agents · Full flow` first push (1.30 MB) and `For you` server latency (295 ms p50).** `apm-flow engine line --at <now> --json` emits 1,300,811 bytes and takes 942 ms, driving `Agents · Full flow` p90 open time to 2,672 ms. `For you` has the highest server RPC p50 (294.8 ms, p90 395.9 ms) across 79 opens.
-5. **`apm-flow status` takes 703 to 1,041 ms and `apm-flow stats` takes 14 seconds.** `status` loads all 6,882 historical runs (267 ms) and reads `decisions/` twice (50 ms). `config` takes 246 to 400 ms, and `test` host start-up takes ~260 to 310 ms before `commands.test` begins. `stats` re-parses every recent Claude and Codex transcript from disk on every run.
+3. **Steady-state ticks make 0 `gh` calls, while live fallbacks, publishing, and merges issue serial REST/CLI calls.** A snapshot refresh uses 1 GraphQL call (1,392 to 1,589 ms, cost 30 of 5,000 points/hour). With a snapshot, `fill` passes `gh: null` to admission (`queue.mjs:255`). Without a snapshot, `admit.mjs:458-518` makes live calls that scale with dependency count. `publisher.mjs`, `merge.mjs` (manual `mergeNow` and post-merge cleanup), `handback-check.mjs`, and `github.mjs` also issue avoidable serial `gh` subprocesses.
+4. **The slowest measured board paths are `apm.supervisor.summary` (294.8 ms p50 live), `runsPage` (50.2 KB, 215 ms warm / 613 ms cold), and cold `boardPrs` (735 to 899 ms).** On `npm run bench:tabs` (n=5), the heaviest tab totals are `APM` (52.4 KB), `Tasks` (47.6 KB), `APM permissions` (44.0 KB), `Shell` (35.6 KB, including `forYouFeed` 27.2 KB), and `Agents` (31.8 KB, `lineAt` 29.7 KB).
+5. **`apm-flow status` takes 715 to 1,041 ms and `apm-flow stats` takes 14 seconds.** `status` loads all 6,882 historical runs (267 ms) and reads `decisions/` twice (50 ms). `config` takes 239 to 400 ms, and `test` host start-up components sum to ~280 to 366 ms before slot acquisition. `stats` re-parses every recent Claude and Codex transcript from disk on every run.
 
 ---
 
@@ -16,40 +16,40 @@ This report identifies the slow or costly parts of the APM engine, the `apm-flow
 
 ### 2.1 Engine tick step times
 
-Data sources: `apm-flow engine status`, `apm-flow engine status --json`, `apm-flow stats --flow`, and `workflow/lib/engine/tick.mjs:649-656,851`.
+Data sources: `apm-flow engine status` (1 snapshot), `apm-flow engine status --json` (1 snapshot), `engine.json` (1 snapshot), `apm-flow stats --flow` (829 PRs over 30 days), and `workflow/lib/engine/tick.mjs:649-656,851`. Live state at measurement: 6,882 total runs, 482 decisions, 1,176 signals, 909 review records. Host load average during paired local reads: `1.36, 1.26, 1.30` (1m, 5m, 15m on 12 CPUs).
 
-Measured across three observed ticks on live state (6,882 total runs, 482 decisions, 1,176 signals):
+Measured across three observed ticks (n=1 per tick type, host load not recorded in `engine.json`):
 
-| Tick type | Total duration | Top 3 slowest steps |
+| Tick type | Elapsed tick duration | Top 3 slowest steps |
 |---|---:|---|
 | Idle tick (0 `gh` calls, no spawn) | 1,879 ms | `activity` (256 ms), `dispatch-order` (154 ms), `backlog` (151 ms) |
 | Snapshot refresh tick (1 `gh` call, no spawn) | 3,210 ms | `snapshot` (1,602 ms), `activity` (217 ms), `merge-queue` / `dispatch-order` (138 ms each) |
 | Snapshot refresh + agent spawn tick (1 `gh` call) | 9,719 ms | `fill` (6,533 ms), `snapshot` (1,397 ms), `activity` (269 ms) |
 
-Detailed per-step breakdown from the two JSON health records:
+Detailed per-step wall times from the two JSON health records (note that step totals include all work inside each step, not only event or decision reads):
 
 | Step | Snapshot tick | Snapshot + spawn tick | Root cause in code |
 |---|---:|---:|---|
 | `fill` | 38 ms | 6,533 ms | Spawning a new agent session and worktree (`workflow/lib/engine/queue.mjs:153-360`) |
 | `snapshot` | 1,602 ms | 1,397 ms | Single GitHub GraphQL query (`workflow/lib/engine/snapshot.mjs:157-207`) |
 | `activity` | 217 ms | 269 ms | Full `activityInventory` stat scan, 3 `fsync` calls, and `reconcileHot` on every tick (`workflow/lib/engine/state/activity.mjs:36-45,555-561`) |
-| `dispatch-order` | 138 ms | 164 ms | Calls `backlogSkip`, which runs `events.read({ kind: "backlog.promote" })` with no `since` (`workflow/lib/engine/queue.mjs:106`) |
+| `dispatch-order` | 138 ms | 164 ms | When `dispatch.backlog.enabled` is true (`workflow/lib/engine/queue.mjs:139`), calls `backlogSkip`, which runs `events.read({ kind: "backlog.promote" })` with no `since` (`queue.mjs:106`) |
 | `merge-queue` | 138 ms | 151 ms | Calls `events.read({ kind: "supervisor.approve" })` with no `since` (`workflow/lib/engine/merge-queue.mjs:349`) |
-| `backlog` | 130 ms | 148 ms | Calls `backlogSkip` a second time in the same tick (`workflow/lib/engine/queue.mjs:106,385`) |
+| `backlog` | 130 ms | 148 ms | When `dispatch.backlog.enabled` is true and free implementer slots exist (`workflow/lib/engine/queue.mjs:383-385`), calls `backlogSkip` a second time in the same tick (`queue.mjs:106`) |
 | `stall-decisions` | 118 ms | 146 ms | Repeated uncached `allDecisions` / `openDecisions` reads over 482 files (`workflow/lib/engine/stalled.mjs:241-258`) |
-| `approvals` | 100 ms | 107 ms | Calls `events.read({ kind: "supervisor.approve" })` and `events.read({ kind: "approval" })` with no `since` (`workflow/lib/engine/approvals.mjs:84,91`) |
+| `approvals` | 100 ms | 107 ms | Calls `events.read({ kind: "supervisor.approve" })` with no `since` (`workflow/lib/engine/approvals.mjs:84`), and `hasApproval` (`approvals.mjs:91`) calls `events.read({ kind: "approval" })` with no `since` once per qualifying PR |
 | `asks` | 79 ms | 89 ms | Repeated uncached `decisions` directory reads (`workflow/lib/engine/state/common.mjs:280`) |
 | `quota-waits` | 56 ms | 64 ms | Repeated uncached `decisions` directory reads |
 | `rule-gap-decisions` | 49 ms | 57 ms | Event reads plus legacy fallback `events.read({ kind: "permission" })` (`workflow/lib/engine/rule-gaps.mjs:59`) |
 | `signals-settle` | 41 ms | 48 ms | Reads all 1,176 signal JSON files (`workflow/lib/engine/signals.mjs:42-64`) |
 
-Direct measurement of the `since` omission on live state:
-- `st.events.read({ kind: "backlog.promote" })` (no `since`): **129 ms** (31 matches across all event day files).
-- `st.events.read({ kind: "backlog.promote", since: snap.at })`: **1 ms** (0 matches).
+Paired alternating measurement of the `since` omission on live state (n=5 alternating pairs, host load average `1.36, 1.26, 1.30` before and after):
+- `st.events.read({ kind: "backlog.promote" })` (no `since`): **p50 110 ms** (runs: 116, 110, 106, 105, 110 ms).
+- `st.events.read({ kind: "backlog.promote", since: snap.at })`: **p50 1 ms** (runs: 1, 1, 1, 1, 1 ms).
 
-**Concrete case:** Every 30-second tick stalls the engine event loop for ~1.6 to 1.9 seconds on local disk I/O before any GitHub or Paseo work starts. Under 5 implementers plus reviewers and verifiers, slower ticks delay permission brokering and work dispatch.
+**Concrete case:** `workflow/lib/engine/tick.mjs:649-656` yields via `setImmediate` before each step, so timers such as heartbeats can run between steps rather than waiting for the entire 1,879 ms elapsed tick. However, each individual synchronous step still blocks the event loop for 100 to 269 ms, and total tick wall time stays ~1.6 to 1.9 seconds even when idle. Under 5 implementers plus reviewers and verifiers, slower ticks delay the next tick's `broker` pass and work dispatch.
 
-From `apm-flow stats --flow` (829 PRs, 1,986 implementer turns): first handover to first verifier start has p50 1.9 min and p90 16.9 min.
+From `apm-flow stats --flow` (829 PRs, 1,986 implementer turns over 30 days): first handover to first verifier start has p50 1.9 min and p90 16.9 min.
 
 Already covered by closed issues: per-tick `runs` caching (#1165) and event-loop yields with per-step timers (#1168).
 
@@ -57,7 +57,7 @@ Already covered by closed issues: per-tick `runs` caching (#1165) and event-loop
 
 ### 2.2 `gh` calls per tick and per run
 
-Data sources: `workflow/lib/github.mjs:37-62,123-135`, `engine.json` `gh` meter and `rateLimit`, and `gh api rate_limit`.
+Data sources: `workflow/lib/github.mjs:37-62,123-135`, `engine.json` `gh` meter and `rateLimit`, and `gh api rate_limit` (n=1 read).
 
 Measured rate-limit usage:
 - `gh api rate_limit` (user token): `core` 45 / 5,000 used (4,955 remaining), `graphql` 40 / 5,000 used (4,960 remaining), `search` 0 / 30 used.
@@ -65,87 +65,114 @@ Measured rate-limit usage:
 - Steady-state tick (snapshot age under max age): **0 calls, 0 ms**.
 - Snapshot-refresh tick: **1 `api graphql` call, 1,392 to 1,589 ms, 30 GraphQL points**. At one refresh per minute, snapshots use ~1,800 points/hour (36% of the 5,000/hour App budget).
 
-Per-run and per-action `gh` call repeats found in code:
+Per-run and per-action `gh` call patterns found in code:
 
-| Call site | Calls issued | Repeat / batch candidate |
+| Call site | Path and exact call count | Repeat / batch candidate |
 |---|---|---|
-| `workflow/lib/engine/admit.mjs:458-518` | Up to 4 to 6 serial `gh.json` calls (`pulls/<pr>`, `issues/<n>`, `dependencies/blocked_by`, each blocker `issues/<dep>`, plus GraphQL) | Re-reads PR and issue state already in a fresh snapshot. Batch blocker checks into one GraphQL query. |
-| `workflow/lib/engine/publisher.mjs:84,159,186,191,210` | `pr list --state open --limit 200`, `pr view --json isDraft`, and `issues/<n>` (sometimes twice for one issue) | Reuse fresh snapshot open PRs and cache `issues/<n>` within one publish pass. |
-| `workflow/lib/engine/merge.mjs:189,198,202,218,221,474,852,876` | 4 to 6 serial `gh` calls per merge candidate (`pr view`, `compare`, `commits`, `issues/<n>`, `pulls/<pr>/files`) | Combine `pr view` and issue fields into one GraphQL query. |
-| `workflow/lib/engine/handback-check.mjs:38-53` | 3 to 4 serial `gh` calls (`issues/<n>`, `pr view`, `pr list`, `issues/<issueNo>`) | Batch PR and linked issue lookup into one GraphQL query. |
-| `workflow/lib/github.mjs:123-128` (`prItems`) | 3 separate paginated REST calls (`issues/<n>/comments`, `pulls/<n>/reviews`, `pulls/<n>/comments`) | Replace fallback with one GraphQL query when snapshot lacks a complete PR. |
-| `workflow/lib/github.mjs:131-135` (`setState`) | Always runs `gh api repos/{owner}/{repo}/issues/<n>` before `POST`/`DELETE` labels | Skip pre-read when caller passes known labels from a fresh snapshot or earlier read. |
+| `workflow/lib/engine/admit.mjs:458-518` | **With a snapshot:** 0 `gh` calls because `fill` passes `gh: null` (`workflow/lib/engine/queue.mjs:255`). **Live fallback (no snapshot):** `pulls/<pr>` (if PR job), `issues/<n>`, `dependencies/blocked_by`, **1 call per dependency** (`issues/<dep>` for each of `D` dependencies at `:480-487`), `openIssues` (if parked check runs), `issueItems` (if new implementer), and 1 GraphQL node query for `lastEditedAt` — scaling as `3 + D` to `6 + D` calls. | Batch live-fallback issue, dependency, and `lastEditedAt` reads into one GraphQL query. |
+| `workflow/lib/engine/publisher.mjs:84,159,186,191,210` | `pr list --state open --limit 200`, `pr view --json isDraft`, and `issues/<n>` (sometimes twice for one issue). | Reuse fresh snapshot open PRs and cache `issues/<n>` within one publish pass. |
+| `workflow/lib/engine/merge.mjs:189-225,474,794-885` | **Engine tick (`mergeStep`, `:794-840`):** 0 `gh` calls for candidates that fail `mergeGate` on a complete snapshot. Only when `pr.complete === false` does it call `issueItems`. A passing candidate adds `compare` (`behindBy`, `:189`), optional `commits` + `compare` (`isSyncCommit`, `:198-202`), and `pr merge` (`:703`). **Manual `mergeNow` (`:845-885`):** `pr view` (`:876`) + `prItems` (3 REST calls) + 1 `issues/<k>` per linked issue (`:852`) + `issueItems` (`:865`). **Post-merge cleanup (`:218-224,474`):** `pr view`, plus paginated `pulls/<pr>/files` (`:221`) only when `changedFiles > 100`, plus `issues/<n>` (`:474`) before closing. | Batch `mergeNow` PR and linked-issue reads into one GraphQL query, and reuse `prItems` comments instead of re-calling `issueItems`. |
+| `workflow/lib/engine/handback-check.mjs:38-53` | **Issue number:** 2 calls (`issues/<n>` + `pr list --head`). **PR number:** 3 calls (`issues/<n>` + `pr view` + linked `issues/<issueNo>`). The two PR lookups are mutually exclusive. | Combine target resolution into one GraphQL query. |
+| `workflow/lib/github.mjs:123-128` (`prItems`) | 3 separate paginated REST calls (`issues/<n>/comments`, `pulls/<n>/reviews`, `pulls/<n>/comments`). | Replace fallback with one GraphQL query when snapshot lacks a complete PR. |
+| `workflow/lib/github.mjs:131-135` (`setState`) | Always runs `gh api repos/{owner}/{repo}/issues/<n>` before `POST`/`DELETE` labels. | Skip pre-read when caller passes known labels from a fresh snapshot or earlier read. |
 
-**Concrete case:** When 5 implementers hand over or admit work in the same tick, each transition spawns 3 to 6 serial `gh` child processes (~400 to 900 ms each), creating multi-second tick spikes and extra REST API usage.
+**Concrete case:** When a tick runs without a snapshot or handles multiple publish, merge, or handback actions under 5 implementers plus reviewers and verifiers, each action runs serial `gh` child processes (2 to `6 + D` calls per action), adding multi-second tick latency and extra REST API usage.
 
 ---
 
 ### 2.3 Board view open times, first-push sizes, and slowest RPCs
 
-Data sources: `apm-flow stats --tabs` (14-day window, 131 recorded opens), `apm-flow engine panel --live --part <part> --json`, `apm-flow engine line --at <now> --json`, `server/apm.ts:470-550`, and `server/line.ts:1-160`.
+Data sources:
+- Live tab-open log (`apm-flow stats --tabs` and `state.tabOpens.list`, 14-day window, 132 recorded opens; host load not recorded per open).
+- Board tab benchmark (`npm run bench:tabs`, n=5 runs per tab, cold = new process, warm = second open in same process, tree `0d8d648b`, measuring real RPC answers and first subscription events).
+- Raw CLI output checks (`apm-flow engine panel --live --part <part> --json` and `apm-flow engine line --at <now> --json`, n=2 runs).
 
-Tab open times from `apm-flow stats --tabs`:
+#### Live tab open times and matched RPCs (`state.tabOpens`, 14-day window)
 
-| Tab | Opens | Total p50 | Total p90 | Server RPC p50 | Server RPC p90 | Cold / Warm | Kept / Live |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| For you | 79 | 230 ms | 801 ms | 294.8 ms | 395.9 ms | 9 / 70 | 69 / 10 |
-| Tasks | 19 | 177 ms | 561 ms | 1.1 ms | 1.1 ms | 6 / 13 | 14 / 5 |
-| Agents · Full flow | 17 | 182 ms | 2,672 ms | unknown | unknown | 4 / 13 | 17 / 0 |
-| APM | 7 | 117 ms | 911 ms | unknown | unknown | 4 / 3 | 7 / 0 |
-| Stats | 4 | 338 ms | 580 ms | 27.0 ms | 62.7 ms | 3 / 1 | 0 / 4 |
-| Docs | 3 | 442 ms | 656 ms | 45.4 ms | 90.7 ms | 3 / 0 | 0 / 3 |
-| Agents · Lite | 2 | 130 ms | 143 ms | unknown | unknown | 1 / 1 | 2 / 0 |
+`index.server.ts:99` times request RPCs via `rpcTimings.time` and excludes subscriptions (`apm.for-you`, `apm.line.changed`, `apm.status`, `apm.inbox`, `apm.runs`, `apm.runtime`, `apm.sidebar`). `shared/tab-opens.mjs:80-105` reports the slowest matched RPC per open and counts matched opens in `serverOpens`.
 
-Measured first-push payload sizes and cold CLI read times:
+| Tab | Opens | Total p50 | Total p90 | Matched `serverOpens` | Server RPC p50 | Server RPC p90 | Cold / Warm | Kept / Live |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| For you | 79 | 230 ms | 801 ms | 3 / 79 | 294.8 ms | 395.9 ms | 9 / 70 | 69 / 10 |
+| Tasks | 19 | 177 ms | 561 ms | 1 / 19 | 1.1 ms | 1.1 ms | 6 / 13 | 14 / 5 |
+| Agents · Full flow | 17 | 182 ms | 2,672 ms | 0 / 17 | unknown | unknown | 4 / 13 | 17 / 0 |
+| APM | 7 | 117 ms | 911 ms | 0 / 7 | unknown | unknown | 4 / 3 | 7 / 0 |
+| Stats | 4 | 338 ms | 580 ms | 2 / 4 | 27.0 ms | 62.7 ms | 3 / 1 | 0 / 4 |
+| Docs | 3 | 442 ms | 656 ms | 2 / 3 | 45.4 ms | 90.7 ms | 3 / 0 | 0 / 3 |
+| Agents · Lite | 2 | 130 ms | 143 ms | 0 / 2 | unknown | unknown | 1 / 1 | 2 / 0 |
 
-| View / part command | Payload size | Cold CLI p50 | Notes |
-|---|---:|---:|---|
-| `engine line --at <now> --json` | **1,300,811 bytes (1.30 MB)** | 942 ms | Drives `Agents · Full flow` (p90 2,672 ms). |
-| `engine panel --live --part inbox --json` | 58,159 bytes (58 KB) | 407 ms | Used by `For you` and `APM` (`compactForYou` trims before push). |
-| `engine panel --live --part status --json` | 50,975 bytes (51 KB) | 408 ms | Used by `APM` (`compact` trims quota history and outbox). |
-| `engine panel --live --part runs --json` | 14,788 bytes (15 KB) | 376 ms | Used by `For you` and `APM`. |
-| `engine panel --live --part sidebar --json` | 1,793 bytes (1.8 KB) | 402 ms | Used by sidebar summary feed. |
-| `engine panel --live --part runtime --json` | 1,525 bytes (1.5 KB) | 367 ms | Used by `APM` runtime tab. |
+Individual matched RPC server times from the 132 live records:
+
+| Tab :: RPC name | Matched samples (`n`) | Server p50 | Server p90 | Max |
+|---|---:|---:|---:|---:|
+| `For you :: apm.supervisor.summary` | 2 | **294.8 ms** | **395.9 ms** | 395.9 ms |
+| `Docs :: apm.docs.list` | 2 | 45.4 ms | 90.7 ms | 90.7 ms |
+| `Stats :: apm.stats` | 2 | 27.0 ms | 32.6 ms | 32.6 ms |
+| `Stats :: apm.stats.checkouts` | 2 | 25.9 ms | 62.7 ms | 62.7 ms |
+| `For you :: apm.prs.preview` | 3 | 23.3 ms | 44.7 ms | 44.7 ms |
+| `For you :: apm.prs` | 3 | 20.3 ms | 39.1 ms | 39.1 ms |
+| `Tasks :: apm.issues.preview` | 1 | 1.1 ms | 1.1 ms | 1.1 ms |
+
+#### Board benchmark: open times, RPC answers, and first subscription events (`npm run bench:tabs`, n=5)
+
+| Tab | Cold p50 | Warm p50 | Slowest cold read | Total bytes (UTF-8 JSON) | Breakdown (RPC answers and first subscription events) |
+|---|---:|---:|---|---:|---|
+| For you | 899 ms | 12 ms | `boardPrs` (899 ms) | 4.1 KB | `boardPrs` 1.5 KB, `runsFeed` 1.1 KB, `runtimeFeed` 1.1 KB, `boardPrPreview` 214 B, `supervisorSummary` 200 B |
+| Shell | 771 ms | 1 ms | `sidebarSummary` (771 ms) | 35.6 KB | `forYouFeed` (first event) **27.2 KB**, `engineStatus` (first event) **7.3 KB**, `inbox` 731 B, `sidebarSummary` 287 B, `whoami` 32 B |
+| Tasks | 735 ms | 4 ms | `boardPrs` (735 ms) | 47.6 KB | `boardIssues` **24.0 KB**, `boardIssuePreview` **19.8 KB**, `boardPrs` 1.5 KB, `runsFeed` 1.1 KB, `runtimeFeed` 1.1 KB, `boardPrPreview` 214 B (first content 10 ms) |
+| About | 665 ms | 0 ms | `repoWorkflows` (665 ms) | 2.7 KB | `repoWorkflows` 2.7 KB |
+| APM | 613 ms | **215 ms** | `runsPage` (613 ms) | **52.4 KB** | `runsPage` (answer) **50.2 KB**, `runsFeed` 1.1 KB, `runtimeFeed` 1.1 KB, `attentionPage` 52 B |
+| Agents | 375 ms | 2 ms | `runtimeFeed` (375 ms) | 31.8 KB | `lineAt` (answer) **29.7 KB**, `runsFeed` 1.1 KB, `runtimeFeed` 1.1 KB |
+| APM permissions | 366 ms | 19 ms | `permissionsGet` (366 ms) | 44.0 KB | `permissionsGet` **44.0 KB** |
+| APM config | 349 ms | 16 ms | `configGet` (349 ms) | 24.3 KB | `configGet` **24.3 KB** |
+| Docs | 68 ms | 42 ms | `docsList` (68 ms) | 2.6 KB | `docsList` 2.6 KB |
+| Stats | 25 ms | 15 ms | `agentStats` (25 ms) | 10.2 KB | `agentStats` 10.2 KB, `statsCheckouts` 94 B |
+
+Raw CLI output sizes (not board wire payloads, measured n=2): `apm-flow engine line --at <now> --json` prints **1,300,811 bytes** (942 ms p50) because `workflow/lib/engine/reads.mjs:25,158-171` pretty-prints the full line. In contrast, the board reads the hot projection through `apm.line.at` (`server/line.ts:86-140`, 29.7 KB in `bench:tabs`), and its `apm.line.changed` subscription sends only a small change notice when the file identity moves (`server/apm.ts:569-590`). All 17 live `Agents · Full flow` opens showed kept content first (`kept: 17, live: 0`), so their 2,672 ms p90 reflects client or stale-state open work rather than transferring the 1.30 MB raw CLI output. Raw CLI panel part outputs (`n=2`): `inbox` 58,159 B (407 ms), `status` 50,975 B (408 ms), `runs` 14,788 B (376 ms), `sidebar` 1,793 B (402 ms), `runtime` 1,525 B (367 ms). The board compacts these before push (#2158).
 
 Slowest board RPCs and causes:
-1. **`For you` (`apm.for-you`) — server p50 294.8 ms, p90 395.9 ms:** `watchForYou` (`server/apm.ts:520-526`) awaits `readPrList(repo, false)` sequentially before calling `Promise.all([read(repo, "inbox"), read(repo, "runs")])`. On a cold or expired read, the user waits for the sum of both phases.
-2. **`Agents · Full flow` (`apm.line.at` / `apm.line.changed`) — total p90 2,672 ms:** Even when served in-process from `line/hot.json` (`server/line.ts:86-140`), serializing and rendering a 1.30 MB JSON payload causes nearly 3-second p90 opens.
-3. **`Docs` (`docs.list` / `docs.read`) — server p50 45.4 ms, p90 90.7 ms** and **`Stats` (`agent.stats`) — server p50 27.0 ms, p90 62.7 ms** (fast because of saved reads from #1584).
+1. **`apm.supervisor.summary` (live p50 294.8 ms, p90 395.9 ms, n=2 on `For you`):** `server/stats.ts:402-403` spawns a fresh `apm-flow supervisor summary --json` Node process on every uncached call instead of using the warm worker or reading in-process.
+2. **`runsPage` (`APM` tab, 50.2 KB, cold 613 ms, warm 215 ms, n=5 in `bench:tabs`):** Largest single RPC answer and slowest warm tab open in the board (every other tab except `Docs` opens warm in 0 to 19 ms).
+3. **`boardPrs` (`For you` 899 ms cold, `Tasks` 735 ms cold) and `forYouFeed` (27.2 KB first event in `Shell`):** Cold `boardPrs` dominates cold `For you` and `Tasks` opens, and `forYouFeed` remains 27.2 KB even after #2158 compaction.
 
-**Concrete case:** Opening `Agents · Full flow` on a cold or updated tick stalls the UI up to 2.7 seconds while transferring and parsing 1.30 MB of JSON. Opening `For you` (60% of all tab opens) incurs 295 to 396 ms of server work on cold reads.
+**Concrete case:** Opening `APM` warm still waits 215 ms and transfers 50.2 KB for `runsPage`. Opening `For you` when `apm.supervisor.summary` misses cache spawns a Node subprocess taking ~295 to 396 ms on the server.
 
-Already covered by closed issues: board open/load epic (#929), warm panel worker (#1347), `server/agents.ts` mtime cache (#1348), Stats tab cold open (#1584), tab-open instrumentation (#1962, #2408), show last data first (#2137), slim first events and shared shell feeds (#2138, #2144, #2156), and PR summary Agents section waiting 4 s on `apm-flow stats` (#2409).
+Already covered by closed issues: board open/load epic (#929), warm panel worker (#1347), `server/agents.ts` mtime cache (#1348), Stats tab cold open (#1584), tab-open instrumentation (#1962, #2408), show last data first (#2137), slim first events and shared shell feeds (#2138, #2144, #2156), compact `inbox`, `runs`, `For you`, and `runtime` events (#2158), and PR summary Agents section waiting 4 s on `apm-flow stats` (#2409).
 
 ---
 
 ### 2.4 CLI command wall times
 
-Data sources: timed runs of `node bin/apm-flow.mjs <args>` (3 runs each, reporting median p50) and in-process phase timing of `workflow/lib/cli-kit.mjs`, `workflow/lib/cli/local.mjs:242-259`, and `workflow/lib/cli/work.mjs:98-135`.
+Data sources: timed runs of `node bin/apm-flow.mjs <args>` (`n=5`, host load average `1.36, 1.26, 1.30` before and `1.77, 1.35, 1.33` after), plus earlier `n=3` runs under lighter and heavier load, and separate in-process phase timings (`n=1` per load level) of `workflow/lib/cli-kit.mjs`, `workflow/lib/cli/local.mjs:242-259`, and `workflow/lib/cli/work.mjs:98-135`.
 
-| Command | Wall time p50 (runs) | Output size | Primary cost |
-|---|---:|---:|---|
-| `apm-flow status` | **703 to 1,041 ms** (701, 715, 754 ms, and 904, 1,041, 1,149 ms under load) | 5,740 bytes | `listRuns(dir)` reads all 6,882 runs (267 ms), `openDecisions(dir)` runs twice (50 ms), ESM imports take 74 ms, and Node plus config boot take ~300 ms. |
-| `apm-flow status --fast` | **703 to 909 ms** (699, 703, 703 ms, and 838, 909, 916 ms under load) | 5,740 bytes | Same local disk scans as `status` (`--fast` only skips unanswered check). |
-| `apm-flow config` | **246 to 400 ms** (235, 246, 267 ms, and 400, 400, 462 ms under load) | 10,333 bytes | Node boot, `git` calls, and YAML parse and stringify (`workflow/lib/cli/config.mjs:14-48`). |
-| `apm-flow config --json` | **240 to 389 ms** (236, 240, 253 ms, and 389, 389, 399 ms under load) | 14,026 bytes | Same boot and config load without YAML stringify. |
-| `apm-flow test` start-up (host, no test run) | **~260 to 310 ms** | — | CLI boot + arg check (`test --help`: 125 to 161 ms) + `import cli-kit` (33 to 51 ms) + `repoRoot` git (13 to 15 ms) + `loadConfig(root, { fromBase: true })` (109 to 139 ms) + `containerSettings` (0 ms). |
-| `apm-flow stats` | **14,000 ms** (14 s) | 12,906 bytes | Full re-scan and JSON parse of all recent Claude and Codex session `.jsonl` files (`workflow/lib/stats.mjs:283-306,377-407`). |
+| Command | Median p50 (`n=5`, load `1.36`) | Runs (`n=5`) | Earlier `n=3` medians (light / heavy load) | Output size | Primary cost |
+|---|---:|---|---|---:|---|
+| `apm-flow status` | **734 ms** | 782, 750, 734, 729, 722 ms | 715 ms (`[701, 715, 754]`) / 1,041 ms (`[904, 1,041, 1,149]`) | 5,617 B | `listRuns(dir)` reads all 6,882 runs (267 ms), `openDecisions(dir)` runs twice (50 ms), ESM imports take 74 ms, and Node plus config boot take ~300 ms. |
+| `apm-flow status --fast` | **748 ms** | 747, 748, 748, 758, 795 ms | 703 ms (`[699, 703, 703]`) / 957 ms (`[935, 957, 1,052]`) | 5,618 B | Same local disk scans as `status` (`--fast` only skips unanswered check). |
+| `apm-flow config` | **239 ms** | 234, 225, 242, 243, 239 ms | 246 ms (`[235, 246, 267]`) / 400 ms (`[400, 400, 462]`) | 10,333 B | Node boot, `git` calls, and YAML parse and stringify (`workflow/lib/cli/config.mjs:14-48`). |
+| `apm-flow config --json` | **228 ms** | 227, 228, 221, 243, 253 ms | 240 ms (`[236, 240, 253]`) / 389 ms (`[389, 389, 399]`) | 14,026 B | Same boot and config load without YAML stringify. |
+| `apm-flow test --help` | **141 ms** | 142, 139, 141, 140, 141 ms | 125 ms (`[124, 125, 129]`) / 161 ms (`[158, 161, 174]`) | 752 B | Node boot + `cli.mjs` arg check (exits at `bin/cli.mjs:45-47` before loading the `test` handler). |
+| `apm-flow stats` | **14,000 ms** (`n=1`) | 14 s | — | 12,906 B | Full re-scan and JSON parse of all recent Claude and Codex session `.jsonl` files (`workflow/lib/stats.mjs:283-306,377-407`). |
 
 Why `apm-flow status` is the slowest frequent agent command:
 - `workflow/lib/cli/work.mjs:109` calls `listEngineRuns(dir)`, reading all 6,882 runs across day folders and archives (267 ms) even though `status` only prints live runs (`ACTIVE_STATES` + `suspended`) and attention runs.
 - `workflow/lib/cli/work.mjs:112` and `:122` call `engineDecisions.openDecisions(dir)` twice, reading all 482 files in `decisions/` twice (50 ms).
 
-Why `apm-flow test` start-up stays small on host:
-- Host start-up before spawning `commands.test` is ~260 to 310 ms (`workflow/lib/cli/local.mjs:242-259`), dominated by `loadConfig(root, { fromBase: true })` (109 to 139 ms) and Node ESM boot (125 to 161 ms). When all `testSlots` are busy, `takeSlot` polls every 500 ms (`workflow/lib/test-slot.mjs:23,207-216`).
-- Container-mode start-up (`workflow/lib/test-container.mjs:92-120`: `tar` copy + `npm ci` inside Docker) is already under evaluation in #2268, #2270, and #2323.
+Separate component estimates for `apm-flow test` host start-up (no full test run started; timing stopped before `runTest` and `acquireSlot` in `workflow/lib/test-slot.mjs:330-340`):
+- CLI boot + arg check (`apm-flow test --help`, exits at `bin/cli.mjs:45-47`): **125 to 161 ms** (p50 141 ms at `n=5`).
+- In-process handler setup (`workflow/lib/cli/local.mjs:242-259`, measured separately across 3 runs): `import cli-kit` (33 to 51 ms) + `import test-slot` (0 to 1 ms) + `repoRoot` git call (13 to 15 ms) + `loadConfig(root, { fromBase: true })` (109 to 139 ms) + `containerSettings` (0 ms) = **155 to 206 ms**.
+- Combined pre-slot estimate (sum of the two separate measurements): **~280 to 366 ms**, excluding `prepareDir` / `acquireSlot` (`workflow/lib/test-slot.mjs:330-340`) and any 500 ms slot-wait polling (`test-slot.mjs:23,207-216`) when all `testSlots` are busy.
+- Container-mode start-up (`workflow/lib/test-container.mjs:92-120`: `tar` copy + `npm ci` inside Docker) is already tracked in open issues **#2268**, **#2270**, and **#2323**.
 
-Already covered by closed issues: per-process git and config cache (#1557) and unbounded Node compile cache during tests (#2259).
+Already covered by issues:
+- **Open issues:** host vs container test runner comparison and `fseventsd` load (#2268, #2270, #2323).
+- **Closed issues:** per-process git and config cache (#1557) and unbounded Node compile cache during tests (#2259).
 
 ---
 
 ### 2.5 Unbounded state files, logs, and whole-file readers
 
-Data sources: `workflow/lib/engine/state/files.mjs`, `workflow/lib/engine/state/common.mjs:279-331`, `workflow/lib/engine/state/index.mjs:67-86`, `workflow/lib/engine/signals.mjs:42-64`, `workflow/lib/cli/local.mjs:263-271`, and `workflow/lib/stats.mjs:283-407,566-573`.
+Data sources: `workflow/lib/engine/state/files.mjs`, `workflow/lib/engine/state/common.mjs:279-331`, `workflow/lib/engine/state/index.mjs:67-86`, `workflow/lib/engine/signals.mjs:42-64`, `workflow/lib/cli/local.mjs:263-271`, and `workflow/lib/stats.mjs:283-407,566-603`.
 
 #### Unbounded state files and logs
 
@@ -158,13 +185,13 @@ Data sources: `workflow/lib/engine/state/files.mjs`, `workflow/lib/engine/state/
 
 #### Whole-file and whole-history readers
 
-| Reader | Scope read on each call | Call frequency | Code reference |
+| Reader | Scope read on each call | Call frequency and conditions | Code reference |
 |---|---|---|---|
-| `events.read({ kind })` with no `since` | Every event day file from day 1 | 4 times per 30 s tick (`backlog`, `dispatch-order`, `merge-queue`, `approvals`) plus issue close, merge, rule-gaps, verifier-loop | `queue.mjs:106`, `merge-queue.mjs:349`, `approvals.mjs:84,91`, `snapshot.mjs:256`, `merge.mjs:426,728`, `rule-gaps.mjs:59`, `verifier-loop.mjs:143,148` |
-| `decisions.open()` -> `decisions.all()` | All 482 decision JSON files | 6+ times per 30 s tick, and twice per `apm-flow status` | `workflow/lib/engine/state/common.mjs:279-280` |
+| `events.read({ kind })` with no `since` | Every event day file from day 1 (110 ms p50 vs 1 ms with `since`, n=5) | `merge-queue` and `approvals` run every tick; `dispatch-order` runs when `backlog.enabled`; `backlog` runs when `backlog.enabled` and free slots exist; `approvals.mjs:91` runs once per qualifying PR; also called on issue close, merge, rule-gaps, and verifier-loop | `queue.mjs:106,139,383-385`, `merge-queue.mjs:349`, `approvals.mjs:84,91`, `snapshot.mjs:256`, `merge.mjs:426,728`, `rule-gaps.mjs:59`, `verifier-loop.mjs:143,148` |
+| `decisions.open()` -> `decisions.all()` | All 482 decision JSON files (~25 ms per call) | 6+ times per 30 s tick, and twice per `apm-flow status` | `workflow/lib/engine/state/common.mjs:279-280` |
 | `signals.all()` | All 1,176 signal JSON files | Every 30 s tick (`signals-settle`) | `workflow/lib/engine/signals.mjs:55,63` |
 | `readClaude` / `readCodex` | Every recent `.jsonl` transcript and subagent file | Every `apm-flow stats` run (14 s wall time) | `workflow/lib/stats.mjs:283-306,377-407` |
-| `readPermissionStats` / `readKinds` | Full event log window, scanned twice | Every `apm-flow stats` run | `workflow/lib/stats.mjs:566-573` |
+| `readPermissionStats` via `source.events` (`readMigratedEvents`) | Event day files scanned twice with two distinct lookback windows (`since` for `PERMISSION_KINDS`, `since - MAX_ALLOW_MS` for `supervisor.allow`) | Every `apm-flow stats` run (`readStatsState` passes `source.events`, which calls `readMigratedEvents`; default `readKinds` is not used on this CLI path) | `workflow/lib/stats.mjs:567-573,596-603`, `workflow/lib/engine/state/files.mjs:478-480` |
 | `readLines("dead-letters")` | Entire `supervisor-dead-letters.jsonl` | Every panel or dead-letter read | `workflow/lib/engine/state/files.mjs:545-561` |
 
 **Concrete case:** Over months of operation, `signals/` and `reviews/` accumulate thousands of dead files, increasing every tick's `signals-settle` time and every board cold scan. Unbounded `events.read` and `decisions.all` calls grow linearly with `state.keepDays` and issue volume.
@@ -182,7 +209,7 @@ Ranked by value to the user and maintainer. All 7 P1 and P2 slices were filed vi
 | 1 | P1 | M | Engine tick: bound per-tick event-log reads and cache decisions per tick | `workflow/lib/engine/queue.mjs`, `workflow/lib/engine/merge-queue.mjs`, `workflow/lib/engine/approvals.mjs`, `workflow/lib/engine/snapshot.mjs`, `workflow/lib/engine/merge.mjs`, `workflow/lib/engine/rule-gaps.mjs`, `workflow/lib/engine/verifier-loop.mjs`, `workflow/lib/engine/state/common.mjs`, `workflow/lib/engine/tick.mjs` | #2447 (`Triage`, `Task`, `Priority:P1`) |
 | 2 | P1 | M | Engine state: prune unbounded `signals/`, `reviews/`, `supervisor-dead-letters.jsonl`, and `test-runs.jsonl` | `workflow/lib/engine/signals.mjs`, `workflow/lib/engine/state/common.mjs`, `workflow/lib/engine/state/files.mjs`, `workflow/lib/engine/state/index.mjs`, `workflow/lib/cli/local.mjs` | #2449 (`Triage`, `Task`, `Priority:P1`) |
 | 3 | P1 | M | Engine `activity` step: skip redundant directory `fsync` and `reconcileHot` on unchanged ticks | `workflow/lib/engine/state/activity.mjs`, `workflow/lib/engine/tick.mjs` | #2451 (`Triage`, `Task`, `Priority:P1`) |
-| 4 | P2 | M | Engine `gh` calls: reuse fresh snapshot and batch per-run admission, publish, and merge reads | `workflow/lib/engine/admit.mjs`, `workflow/lib/engine/publisher.mjs`, `workflow/lib/engine/merge.mjs`, `workflow/lib/engine/handback-check.mjs`, `workflow/lib/github.mjs` | #2446 (`Triage`, `Task`, `Priority:P2`) |
-| 5 | P2 | M | Board: shrink `Agents · Full flow` first push (1.30 MB) and speed up `For you` cold server read | `shared/line-history.mjs`, `server/line.ts`, `server/apm.ts`, `workflow/lib/engine/panel.mjs` | #2450 (`Triage`, `Task`, `Priority:P2`) |
+| 4 | P2 | M | Engine `gh` calls: batch live admission fallback, publisher, merge, and handback reads | `workflow/lib/engine/admit.mjs`, `workflow/lib/engine/publisher.mjs`, `workflow/lib/engine/merge.mjs`, `workflow/lib/engine/handback-check.mjs`, `workflow/lib/github.mjs` | #2446 (`Triage`, `Task`, `Priority:P2`) |
+| 5 | P2 | M | Board: eliminate cold `apm.supervisor.summary` subprocess and speed up `runsPage` (50.2 KB, 215 ms warm) | `server/stats.ts`, `server/apm.ts`, `workflow/lib/engine/panel.mjs`, `workflow/lib/engine/reads.mjs` | #2450 (`Triage`, `Task`, `Priority:P2`) |
 | 6 | P2 | S | CLI `apm-flow status`: read only live and recent runs and call `openDecisions` once | `workflow/lib/cli/work.mjs`, `workflow/lib/engine/runs.mjs` | #2448 (`Triage`, `Task`, `Priority:P2`) |
-| 7 | P2 | M | CLI `apm-flow stats`: cache per-file transcript summaries and combine permission event reads | `workflow/lib/stats.mjs`, `workflow/lib/cli/local.mjs` | #2445 (`Triage`, `Task`, `Priority:P2`) |
+| 7 | P2 | M | CLI `apm-flow stats`: cache per-file transcript summaries and combine `source.events` permission reads | `workflow/lib/stats.mjs`, `workflow/lib/engine/state/files.mjs`, `workflow/lib/cli/local.mjs` | #2445 (`Triage`, `Task`, `Priority:P2`) |
