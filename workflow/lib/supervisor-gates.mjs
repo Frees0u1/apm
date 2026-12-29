@@ -23,7 +23,7 @@ import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
 import { approvedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
-import { providerFor } from "./providers/index.mjs";
+import { toolsFor } from "./providers/index.mjs";
 import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
@@ -199,7 +199,10 @@ function pendingTarget(state, run, request) {
 
 // Pin the reviewed fixture harness and its bundled sources. A browser verification entry alone
 // cannot establish what a worker's script loads. Any change needs a new review.
-function captureDigest(root) {
+// Review changes to the harness and bundled code before updating this pin.
+export const REVIEWED_CAPTURE_DIGEST = "b5a59cfac9ae3cf840f71c3e0fd1d33419effc03def9272e806d55d27c2c59be";
+
+export function captureDigest(root) {
   const hash = createHash("sha256");
   function visit(file) {
     const stat = fs.lstatSync(file);
@@ -227,24 +230,27 @@ function safeCapture(root, command) {
   if (fs.lstatSync(out, { throwIfNoEntry: false })) return false;
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   if (scripts?.screenshots !== "node scripts/screenshots/run.mjs" || scripts.prescreenshots || scripts.postscreenshots) return false;
-  return captureDigest(root) === "b5a59cfac9ae3cf840f71c3e0fd1d33419effc03def9272e806d55d27c2c59be";
+  return captureDigest(root) === REVIEWED_CAPTURE_DIGEST;
 }
 
 function eligibleCapture(engine, target, listed) {
   const { r, ask } = target;
   if (!r.backend?.agentId || !r.provider || !WORKER_ALLOW_ROLES.includes(r.role) || !captureDecision(ask, ask?.subject)) return false;
-  const name = providerFor(r.provider)?.tools.shell[0];
-  if (!name || (ask.provider && ask.provider !== r.provider)) return false;
+  if (ask.provider && ask.provider !== r.provider) return false;
   if (!capture.test(ask.subject) || (r.state && !["running", "waiting"].includes(r.state))) return false;
-  const q = listed ?? { name, kind: "tool", input: { command: ask.subject } };
-  return captureRequest(q, name, ask.subject) && captureDecision(freshDecision(engine, r, q), ask.subject) &&
+  return captureRequest(listed, toolsFor(r.provider).shell, ask.subject) &&
+    captureDecision(freshDecision(engine, r, listed), ask.subject) &&
     safeCapture(r.cwd, ask.subject);
 }
 
-function captureRequest(q, name, subject) {
-  if (q.name !== name || q.input?.command !== subject ||
-      Object.keys(q.input).some((key) => !["command", "sandbox_permissions", "justification", "timeout_ms"].includes(key)) ||
-      (q.input.sandbox_permissions && q.input.sandbox_permissions !== "require_escalated")) return false;
+function captureRequest(q, shellNames, subject) {
+  if (!shellNames.includes(q?.name) || !q.input) return false;
+  const { command, sandbox_permissions: sandbox } = q.input;
+  if (Array.isArray(command)) {
+    if (!command.every((word) => typeof word === "string" && /^\S+$/.test(word)) || command.join(" ") !== subject) return false;
+  } else if (command !== subject) return false;
+  if (Object.keys(q.input).some((key) => !["command", "description", "timeout", "sandbox_permissions", "justification", "timeout_ms"].includes(key)) ||
+      (sandbox !== undefined && sandbox !== "require_escalated")) return false;
   return true;
 }
 
@@ -264,12 +270,15 @@ function parseCaptureAnswer(command) {
   return { run: args[0], request: args[1], reason };
 }
 
-export function screenshotAnswer(engine, command) {
+export async function screenshotAnswer(engine, command, backend) {
   const args = parseCaptureAnswer(command);
   if (!args) return false;
   try {
     const target = pendingTarget(stateOf(engine.dir), args.run, args.request);
-    return Boolean(target && eligibleCapture(engine, target));
+    if (!target?.r.backend || !capture.test(target.ask?.subject)) return false;
+    const agent = await backend.status(target.r.backend);
+    const listed = agent?.requests?.find((q) => q.id === args.request);
+    return !agent?.archived && eligibleCapture(engine, target, listed);
   } catch {
     return false;
   }
@@ -279,7 +288,7 @@ export function screenshotAnswer(engine, command) {
 // recognize an automatic approval even if the stored worker command has since changed.
 function automaticAnswer(state, agentId, run, request, reason) {
   const event = state.events.read({ kind: "permission" }).findLast((e) => {
-    if (e.agentId !== agentId || e.role !== "supervisor") return false;
+    if (e.decision !== "approve" || e.agentId !== agentId || e.role !== "supervisor") return false;
     const args = parseCaptureAnswer(e.subject);
     return args && args.run === run && args.request === request && args.reason === reason;
   });

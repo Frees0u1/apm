@@ -63,40 +63,48 @@ function setup(t, mode = "autopilot") {
 
 const answers = (dir) => readEvents(dir).filter((e) => e.kind === "permission.answer");
 
-test("#2468: Codex escalation delivers one answer only for the same live capture", async (t) => {
-  const s = setup(t);
-  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
-    fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
-  }
-  const subject = "npm run screenshots -- --out .apm/tmp/after";
-  const input = { command: subject, sandbox_permissions: "require_escalated" };
-  const q = { id: HOOK.id, name: "exec_command", kind: "tool", input };
-  s.seedRun([q], { provider: "codex", ask: { subject } });
-  filesState(s.dir).events.append({
-    kind: "permission", role: "supervisor", agentId: AUTH, rule: "autopilot-screenshot",
-    subject: 'apm-flow supervisor answer run-1 perm-hook allow --reason "routine hook call"',
-  }, T0);
-  for (const change of [{ command: "screencapture" }, { workdir: "/" }, { env: { CHROME_PATH: "other" } }]) {
-    q.input = { ...input, ...change };
-    await assert.rejects(s.call({}), /screenshot|broker denies|maintainer/);
-  }
-  q.input = input;
-  const worker = s.agents.get("worker-1");
-  worker.requests = [];
-  await assert.rejects(s.call({}), /no longer lists/);
-  worker.requests = [q];
-  fs.symlinkSync(s.root, path.join(s.worktree, ".apm"));
-  await assert.rejects(s.call({}), /screenshot/);
-  fs.unlinkSync(path.join(s.worktree, ".apm"));
-  assert.equal(s.responses.length, 0);
-  await s.call({});
-  await assert.rejects(s.call({}), /no pending/);
-  assert.equal(s.responses.length, 1);
-  assert.equal(answers(s.dir).length, 1);
-  assert.equal(answers(s.dir)[0].resolution, "supervisor:once");
-  assert.equal(answers(s.dir)[0].reason, "routine hook call");
-  assert.deepEqual(s.store.grants(), []);
-});
+for (const [provider, name, input] of [
+  ["claude", "Bash", { command: "npm run screenshots", description: "Capture board", timeout: 5000 }],
+  ["agy:gemini", "run_command", { command: "npm run screenshots" }],
+  ["codex", "exec_command", { command: ["npm", "run", "screenshots"], sandbox_permissions: "require_escalated" }],
+  ["codex", "exec_command", { command: "npm run screenshots -- --out .apm/tmp/after", sandbox_permissions: "require_escalated" }],
+]) {
+  test(`#2468: ${provider} delivers one answer only for the same live capture (${input.command})`, async (t) => {
+    const s = setup(t);
+    for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
+      fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
+    }
+    const subject = Array.isArray(input.command) ? input.command.join(" ") : input.command;
+    const q = { id: HOOK.id, name, kind: "tool", input };
+    s.seedRun([q], { provider, ask: { subject } });
+    const event = {
+      kind: "permission", role: "supervisor", agentId: AUTH,
+      subject: 'apm-flow supervisor answer run-1 perm-hook allow --reason "routine hook call"',
+    };
+    filesState(s.dir).events.append({ ...event, decision: "approve", rule: "autopilot-screenshot" }, T0);
+    filesState(s.dir).events.append({ ...event, decision: "deny", async: true, rule: "manifest:supervisor answer" }, T0 + 1);
+    for (const change of [{ command: "screencapture" }, { workdir: "/" }, { env: { CHROME_PATH: "other" } }]) {
+      q.input = { ...input, ...change };
+      await assert.rejects(s.call({}), /screenshot|broker denies|maintainer/);
+    }
+    q.input = input;
+    const worker = s.agents.get("worker-1");
+    worker.requests = [];
+    await assert.rejects(s.call({}), /no longer lists/);
+    worker.requests = [q];
+    fs.symlinkSync(s.root, path.join(s.worktree, ".apm"));
+    await assert.rejects(s.call({}), /screenshot/);
+    fs.unlinkSync(path.join(s.worktree, ".apm"));
+    assert.equal(s.responses.length, 0);
+    await s.call({});
+    await assert.rejects(s.call({}), /no pending/);
+    assert.equal(s.responses.length, 1);
+    assert.equal(answers(s.dir).length, 1);
+    assert.equal(answers(s.dir)[0].resolution, "supervisor:once");
+    assert.equal(answers(s.dir)[0].reason, "routine hook call");
+    assert.deepEqual(s.store.grants(), []);
+  });
+}
 
 test("AC-1: allow answers a pending run request once and records the supervisor, resolution and reason", async (t) => {
   const s = setup(t);
