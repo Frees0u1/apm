@@ -620,7 +620,8 @@ test("state/withCache: a prune inside the scope drops the cache, so a removed ru
   s.runs.create({ ...newRun({ issue: 1, role: "planner", run: "old" }, now), state: "recorded", routed: { at: "x" } });
   s.runs.withCache(() => {
     assert.equal(s.runs.list().length, 1);
-    s.prune({ keepDays: 1, at: now + 10 * 86400000 });
+    const removed = s.prune({ keepDays: 1, at: now + 10 * 86400000 });
+    assert.equal(removed.deadLetters, 0, "a backend without line logs removes no dead letters");
     assert.equal(s.runs.list().length, 0);
   });
 });

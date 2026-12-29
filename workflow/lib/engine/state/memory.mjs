@@ -27,6 +27,11 @@ export function memoryState({ store = null, now = () => Date.now(), root = null 
     },
     appendLine: (name, record) => void (lines[name] ??= []).push(clone(record)),
     readLines: (name) => (lines[name] ?? []).map(clone),
+    pruneLines: (name, keep) => {
+      const records = lines[name] ?? [];
+      lines[name] = records.filter(keep);
+      return records.length - lines[name].length;
+    },
     appendTabOpen: (record, at) => void tabOpens.push({ at: new Date(at).toISOString(), ...clone(record) }),
     readTabOpens: (sinceMs) => tabOpens.filter((r) => Date.parse(r.at) >= sinceMs).sort((a, b) => a.at.localeCompare(b.at)).map(clone),
     eventDays: () => [...new Set(log.map((e) => e.at.slice(0, 10)))].sort(),

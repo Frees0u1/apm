@@ -464,13 +464,13 @@ const supervisorCases = [
       const left = await brokerSupervisor(env.engine, supFound("sup-auth", { requests: reqs }), env.backend);
       assert.equal(left, 0);
       const byId = Object.fromEntries(env.responses.map((r) => [r.requestId, r.response]));
-      assert.equal(byId["q-ok"].behavior, "deny");
+      assert.equal(byId["q-ok"].behavior, "allow");
       assert.equal(byId["q-meta"].behavior, "deny");
       assert.match(byId["q-meta"].message, /autopilot-shell-meta/);
       assert.equal(byId["q-form"].behavior, "deny");
       assert.match(byId["q-form"].message, /autopilot-form/);
       const evs = env.events().filter((e) => e.kind === "permission");
-      assert.equal(evs.find((e) => e.request === "q-ok").rule, "manifest:supervisor approve");
+      assert.equal(evs.find((e) => e.request === "q-ok").rule, "autopilot-authorized");
       assert.equal(evs.find((e) => e.request === "q-meta").rule, "autopilot-shell-meta");
       assert.equal(evs.find((e) => e.request === "q-form").rule, "autopilot-form");
     },

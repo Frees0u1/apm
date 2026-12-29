@@ -219,7 +219,7 @@ export const SCHEMA = setHomes(obj({
   dependsPattern: str({ scope: "repo", default: "Depends on #(\\d+)" }),
   issueTypes: list(str(), { scope: "repo", default: [] }),
   intake: obj({ state: str({ default: "Triage" }), guidance: str({ default: "" }) }, { scope: "repo", removed: ["language"] }),
-  submit: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "the language of GitHub text and repository documents that agents and the board write for this repository (a BCP 47 tag such as en or zh-CN); it also picks the docSkills entry for a document with no language tag in its file name. The value in the shared file is the repository default; a profile or a runtime override can replace it" }) }, { scope: "any" }),
+  submit: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "the language of GitHub text and repository documents that agents and the board write for this repository (a BCP 47 tag such as en or zh-CN); it also picks the docSkills entry for a document with no language tag in its file name. The key belongs to the repository file .github/apm/config.yml: change it by PR, and apm-flow override add refuses it" }) }, { scope: "any" }),
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "", doc: "the full test command (for example npm test or go test ./...). The kit has no default: the repository sets it. When it is empty, the implementer skips the full-test step before a handover with a warning, and apm-flow doctor warns" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
   checks: map(union([str({ min: 1 }), obj({ command: str({ min: 1 }), paths: list(str({ min: 1 }), { min: 1 }) }, { required: ["command", "paths"] })]), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...), or to {command, paths} for a check that applies only when the diff touches one of the paths globs; the implementer runs them and its policy pre-allows them" }),
@@ -331,7 +331,7 @@ export const SCHEMA = setHomes(obj({
       testSlots: union([int({ min: 0 }), node("null")], { default: null, doc: "how many `apm-flow test` runs (the full test of an implementer) execute at one time on the host; 0 turns the slot off; null gives one slot for each 6 cores, at least 1" }),
     }, { doc: "the host load guard: no new work while the host is overloaded" }),
   }, { scope: "policy" }),
-  state: obj({ keepDays: int({ default: 30, min: 1, doc: "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day" }) }, { scope: "policy" }),
+  state: obj({ keepDays: int({ default: 30, min: 1, doc: "UTC days to keep events, runs, closed decisions, logs, stale signals, closed PR reviews, dead letters and test runs" }) }, { scope: "policy" }),
   verifier: obj({
     timeoutMinutes: num({ default: 20, min: 0, exclusiveMin: true }),
     failsTolerated: int({ default: 2, min: 0, doc: "how many verifier fails in a row on one PR the engine answers with a revise turn; the next fail opens a decision card (Rework, Approve anyway, Hold) in place of a revise turn; 0 opens the card on the first fail" }),

@@ -12,7 +12,13 @@ import { expireSignals, permissionKey, pruneSignals } from "./signals.mjs";
 // Returns the dropped keys.
 export function settleSignals(engine, snap, current, started) {
   const live = new Set(current.map((s) => s.key));
-  const pruned = snap ? pruneSignals(engineState(engine), { live, before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"] }) : [];
+  const now = engine.now();
+  const pruned = snap ? pruneSignals(engineState(engine), {
+    live, before: started, kinds: engine.gh ? ["github", "ready"] : ["ready"],
+    openIssues: Array.isArray(snap.issues) ? new Set(snap.issues.map(i => i.number)) : null,
+    openPrs: Array.isArray(snap.prs) ? new Set(snap.prs.map(p => p.number)) : null,
+    maxAgeMs: (engine.config?.state?.keepDays ?? 30) * 86_400_000, now,
+  }) : [];
   const runs = listRuns(engineState(engine));
   const waiting = new Set(pendingPermissions(runs, readSession(engine.dir), listBindings(engineState(engine)), heldFilings(engineState(engine))).map((p) => permissionKey(p.run, p.request)));
   const settled = (s) => {
@@ -21,5 +27,5 @@ export function settleSignals(engine, snap, current, started) {
     const r = runs.find((x) => x.run === s.key.split(":")[1]);
     return !r || isTerminal(r);
   };
-  return [...pruned, ...expireSignals(engineState(engine), { live, before: started, now: engine.now(), settled })];
+  return [...pruned, ...expireSignals(engineState(engine), { live, before: started, now, settled })];
 }
