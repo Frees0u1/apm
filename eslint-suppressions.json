@@ -1457,9 +1457,6 @@
   "workflow/lib/stats.mjs": {
     "complexity": {
       "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 4
     }
   },
   "workflow/lib/status.mjs": {

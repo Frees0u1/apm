@@ -115,6 +115,8 @@ If a source file disappears during the scan, the writer treats it as an inventor
 
 The read-only merge query folds legacy event lines in memory and preserves repeated events. See [Delivery metrics](report.md#delivery-metrics).
 
+For a bounded `--since` window, `readStatsState` reads event day files in one pass from `since - 6h`. It collects permission, ask, and merge events and filters them in memory. Queries earlier than that bound, or with `--since all`, call `source.events` directly. The transcript digest cache lives at `$XDG_CACHE_HOME/apm/stats/transcripts.json`, outside the state directory. Plain `stats` leaves the state directory unchanged.
+
 ### Line history
 
 `shared/line-history.mjs` is a pure read model for the Agents tab's production line (docs/design.md section 10). It imports no Node built-in, so the board server runs the same fold in its own process. `workflow/lib/engine/history.mjs` re-exports it. It keeps no store of its own: it folds the records the engine already writes, so its reach is the retention above. `lineAt(state, t)` returns the line as it stood at `t`; `lineEvents(state, filter)` returns the events of a range. Both read through `readOnlyState(dir)` (`state/files.mjs`), which migrates, folds, locks and creates nothing: a legacy `events.jsonl` or an unmigrated run record is read where it lies, and the state directory is byte for byte the same after a read (`apm-flow engine line` also resolves the directory without making its `logs/` folder).

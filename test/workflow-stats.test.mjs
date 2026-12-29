@@ -5,7 +5,22 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, permissionStats as permStats, priceFor, readClaude, registryOf } from "../workflow/lib/stats.mjs";
+import { askStats } from "../workflow/lib/engine/asktimeout.mjs";
+import { KIT_VERSION, openStatsCache, STATS_CACHE_SCHEMA, statsCachePath } from "../workflow/lib/stats-cache.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
+
+function withTempCache(fn) {
+  const prev = process.env.XDG_CACHE_HOME;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-cache-"));
+  process.env.XDG_CACHE_HOME = dir;
+  try {
+    return fn(dir);
+  } finally {
+    if (prev === undefined) delete process.env.XDG_CACHE_HOME;
+    else process.env.XDG_CACHE_HOME = prev;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 const user = (t, text, extra = {}) => ({ type: "user", timestamp: t, message: { role: "user", content: text }, ...extra });
 const toolResult = (t) => ({ type: "user", timestamp: t, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "ok" }] } });
@@ -126,7 +141,7 @@ test("stats: Codex sessions in this repository count once with their last cumula
   assert.deepEqual([codexRun(plain, root).role, codexRun(plain, root).issue], ["other", 9]);
 });
 
-test("stats: reads the primary checkout, its worktrees and their subagents, and finds the supervisor", () => {
+test("stats: reads the primary checkout, its worktrees and their subagents, and finds the supervisor", () => withTempCache(() => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
   const root = "/x/repo";
   const projects = path.join(tmp, "projects");
@@ -164,7 +179,7 @@ test("stats: reads the primary checkout, its worktrees and their subagents, and 
   assert.deepEqual(group(runs, "role").map((r) => r.key), ["supervisor", "implementer", "verifier", "reviewer"]);
   assert.deepEqual(group(runs, "issue").map((r) => r.key).sort(), ["#27", "#9", "-"].sort());
   fs.rmSync(tmp, { recursive: true, force: true });
-});
+}));
 
 // Engine runs work in Paseo worktrees outside the repository folder; the run records name them.
 const sha = (s) => createHash("sha256").update(s).digest("hex");
@@ -176,7 +191,7 @@ const codexSession = (id, cwd, text, t = "2026-12-04T10:00:00Z") => [
   { type: "event_msg", timestamp: "2026-12-04T10:01:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 5 } } } },
 ];
 
-test("stats: engine runs in Paseo worktrees and archived Codex sessions count, with the registry's role", () => {
+test("stats: engine runs in Paseo worktrees and archived Codex sessions count, with the registry's role", () => withTempCache(() => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
   const root = "/x/repo";
   const paseo = "/p/w1/agent-issue-2399"; // a Paseo worktree of this repository: a run record names it
@@ -217,7 +232,7 @@ test("stats: engine runs in Paseo worktrees and archived Codex sessions count, w
   assert.deepEqual(group(runs, "role").map((r) => r.key).sort(), ["implementer", "other", "verifier"]);
   assert.deepEqual(group(runs, "provider").map((r) => r.key).sort(), ["claude", "codex"]);
   fs.rmSync(tmp, { recursive: true, force: true });
-});
+}));
 
 test("stats: a Codex session id that equals a record's key sets the role, and the maintainer's own session in the checkout does not match a record folder", () => {
   const root = "/x/repo";
@@ -395,4 +410,253 @@ test("permissionStats flow: only a resolution in Paseo is closed; an archived or
   ]);
   assert.deepEqual(s.flow.unrecorded, { closed: 1, open: 1 });
   assert.equal(s.flow.human.once, 1);
+});
+
+// ---- transcript digest cache & single event pass ----
+function writeJsonl(file, lines) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `${lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n")}\n`);
+}
+
+function makeTranscriptFixture(tmp) {
+  const root = "/x/repo";
+  const projects = path.join(tmp, "projects");
+  const sessions = path.join(tmp, "codex", "sessions");
+  const archived = path.join(tmp, "codex", "archived_sessions");
+  const mainSlug = claudeSlug(root);
+
+  const claudeMain = path.join(projects, mainSlug, "s1.jsonl");
+  writeJsonl(claudeMain, [
+    user("2026-12-04T10:00:00Z", "Work issue #27 with apm-work-issue, phase implement."),
+    assistant("2026-12-04T10:01:00Z", "m1"),
+    user("2026-12-04T12:00:00Z", "The coordinator sent a message while you were working:\nRun apm-work-issue, phase land for PR #40 (issue #27).", { isMeta: true }),
+    assistant("2026-12-04T12:01:00Z", "m2", "claude-sonnet-5-5"),
+  ]);
+  const claudeSub = path.join(projects, mainSlug, "s1", "subagents", "agent-ver.jsonl");
+  writeJsonl(claudeSub, [
+    user("2026-12-04T11:00:00Z", "Verify PR #40 (issue #27)"),
+    assistant("2026-12-04T11:01:00Z", "v1", "claude-sonnet-5-5"),
+  ]);
+  writeJsonl(path.join(projects, mainSlug, "s1", "subagents", "agent-ver.meta.json"), [
+    { agentType: "apm-verifier", description: "Verify PR #40 (issue #27)", spawnDepth: 1 },
+  ]);
+
+  const codexLive = path.join(sessions, "2026", "12", "04", "rollout-live.jsonl");
+  writeJsonl(codexLive, [
+    { type: "session_meta", timestamp: "2026-12-04T10:00:00Z", payload: { id: "cx-live", cwd: `${root}/.worktrees/issue-9` } },
+    { type: "turn_context", timestamp: "2026-12-04T10:00:00Z", payload: { model: "gpt-6.1-sol" } },
+    { type: "response_item", timestamp: "2026-12-04T10:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: 'Use the apm-work-issue skill and run its "implement" phase for issue #9.' }] } },
+    { type: "event_msg", timestamp: "2026-12-04T10:30:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 10 } } } },
+    { type: "event_msg", timestamp: "2026-12-04T12:30:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 350, cached_input_tokens: 200, output_tokens: 35 } } } },
+  ]);
+  const codexArchived = path.join(archived, "rollout-arch.jsonl");
+  writeJsonl(codexArchived, [
+    { type: "session_meta", timestamp: "2026-12-04T11:30:00Z", payload: { id: "cx-arch", cwd: `${root}/.worktrees/issue-12` } },
+    { type: "turn_context", timestamp: "2026-12-04T11:30:00Z", payload: { model: "gpt-6.1-sol" } },
+    { type: "response_item", timestamp: "2026-12-04T11:30:00Z", payload: { role: "user", content: [{ type: "input_text", text: "Verify PR #55 (issue #12)" }] } },
+    { type: "event_msg", timestamp: "2026-12-04T11:45:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 200, cached_input_tokens: 50, output_tokens: 20 } } } },
+  ]);
+
+  const config = { root, worktreeDir: ".worktrees", stats: { prices: { "gpt-6.1-sol": { input: 1, output: 10, cacheRead: 0.1 } } } };
+  return { root, config, projects, sessions, archived, files: { claudeMain, claudeSub, codexLive, codexArchived } };
+}
+
+test("stats cache (AC-1): second collect() on unchanged transcripts returns identical runs without re-parsing", () => withTempCache((cacheHome) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  try {
+    const { root, config, projects, sessions, archived, files } = makeTranscriptFixture(tmp);
+    const parsed1 = [];
+    const runs1 = collect(config, { root, projects, sessions, archived, onParse: (f) => parsed1.push(f) });
+    assert.equal(parsed1.length, 4);
+    const cacheFile = statsCachePath();
+    assert.equal(cacheFile, path.join(cacheHome, "apm", "stats", "transcripts.json"));
+    assert.ok(fs.existsSync(cacheFile));
+
+    const parsed2 = [];
+    const runs2 = collect(config, { root, projects, sessions, archived, onParse: (f) => parsed2.push(f) });
+    assert.deepEqual(parsed2, []);
+    assert.deepEqual(runs2, runs1);
+
+    // Sentinel check: mutate a cached digest on disk without changing the transcript file's (mtimeMs, size).
+    const raw = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    raw.entries[files.codexArchived].digest.promptClass.issue = 9999;
+    fs.writeFileSync(cacheFile, JSON.stringify(raw));
+    const parsed3 = [];
+    const runs3 = collect(config, { root, projects, sessions, archived, onParse: (f) => parsed3.push(f) });
+    assert.deepEqual(parsed3, []);
+    assert.equal(runs3.find((r) => r.id === "cx-arch").issue, 9999);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}));
+
+test("stats cache (AC-2): mtime or size change re-parses only that file, and version or schema mismatch ignores the cache", () => withTempCache(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  try {
+    const { root, config, projects, sessions, archived, files } = makeTranscriptFixture(tmp);
+    collect(config, { root, projects, sessions, archived });
+
+    // 1. Change mtime on one file: only that file re-parses.
+    const future = new Date(Date.now() + 60_000);
+    fs.utimesSync(files.claudeSub, future, future);
+    const parsedMtime = [];
+    collect(config, { root, projects, sessions, archived, onParse: (f) => parsedMtime.push(f) });
+    assert.deepEqual(parsedMtime, [files.claudeSub]);
+
+    // 2. Change size on one file: only that file re-parses, and new message appears.
+    fs.appendFileSync(files.claudeMain, `${JSON.stringify(assistant("2026-12-04T12:02:00Z", "m3", "claude-sonnet-5-5"))}\n`);
+    const parsedSize = [];
+    const runsAfterAppend = collect(config, { root, projects, sessions, archived, onParse: (f) => parsedSize.push(f) });
+    assert.deepEqual(parsedSize, [files.claudeMain]);
+    assert.equal(runsAfterAppend.find((r) => r.id === "s1" && r.role === "lander").messages, 2);
+
+    // 3. Different kit version invalidates the whole cache.
+    const cacheFile = statsCachePath();
+    const data = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    fs.writeFileSync(cacheFile, JSON.stringify({ ...data, version: "0.0.0-other" }));
+    const parsedVersion = [];
+    collect(config, { root, projects, sessions, archived, onParse: (f) => parsedVersion.push(f) });
+    assert.equal(parsedVersion.length, 4);
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, "utf8")).version, KIT_VERSION);
+
+    // 4. Different schema number invalidates the whole cache.
+    const data2 = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    fs.writeFileSync(cacheFile, JSON.stringify({ ...data2, schema: STATS_CACHE_SCHEMA + 1 }));
+    const parsedSchema = [];
+    collect(config, { root, projects, sessions, archived, onParse: (f) => parsedSchema.push(f) });
+    assert.equal(parsedSchema.length, 4);
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, "utf8")).schema, STATS_CACHE_SCHEMA);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}));
+
+test("stats cache (AC-3): one warm cache matches uncached collect() for multiple since values", () => withTempCache(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  try {
+    const { root, config, projects, sessions, archived } = makeTranscriptFixture(tmp);
+    // Warm the cache once.
+    collect(config, { root, projects, sessions, archived, since: 0 });
+
+    const windows = [
+      0,
+      Date.parse("2026-12-04T11:15:00Z"),
+      Date.parse("2026-12-04T12:15:00Z"),
+    ];
+    for (const since of windows) {
+      const parsed = [];
+      const warm = collect(config, { root, projects, sessions, archived, since, onParse: (f) => parsed.push(f) });
+      const uncached = collect(config, { root, projects, sessions, archived, since, cache: false });
+      assert.deepEqual(parsed, [], `warm cache should not re-parse for since=${since}`);
+      assert.deepEqual(warm, uncached, `warm cache output should match uncached for since=${since}`);
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}));
+
+test("stats cache (AC-4): bounded, drops missing files, and survives corrupt or unwritable cache", () => withTempCache((cacheHome) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-"));
+  try {
+    const { root, config, projects, sessions, archived } = makeTranscriptFixture(tmp);
+    const cacheFile = path.join(cacheHome, "apm", "stats", "transcripts.json");
+
+    // 1. Bounded maxEntries keeps the most recent mtimes and drops missing files.
+    const f1 = path.join(tmp, "a.jsonl");
+    const f2 = path.join(tmp, "b.jsonl");
+    const f3 = path.join(tmp, "c.jsonl");
+    fs.writeFileSync(f1, "{}\n");
+    fs.writeFileSync(f2, "{}\n");
+    fs.writeFileSync(f3, "{}\n");
+    const store = openStatsCache({ file: cacheFile, maxEntries: 2 });
+    store.set(f1, { mtimeMs: 1000, size: 3 }, { ok: 1 });
+    store.set(f2, { mtimeMs: 3000, size: 3 }, { ok: 2 });
+    store.set(f3, { mtimeMs: 2000, size: 3 }, { ok: 3 });
+    store.save();
+    const afterCap = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    assert.deepEqual(Object.keys(afterCap.entries).sort(), [f2, f3].sort());
+
+    fs.rmSync(f3);
+    const store2 = openStatsCache({ file: cacheFile, maxEntries: 2 });
+    store2.save();
+    const afterPrune = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    assert.deepEqual(Object.keys(afterPrune.entries), [f2]);
+
+    // 2. Corrupt cache file or malformed digest entry does not fail stats.
+    fs.writeFileSync(cacheFile, "{corrupt json");
+    const uncached = collect(config, { root, projects, sessions, archived, cache: false });
+    const recovered = collect(config, { root, projects, sessions, archived });
+    assert.deepEqual(recovered, uncached);
+
+    const malformed = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+    for (const key of Object.keys(malformed.entries)) malformed.entries[key].digest = {};
+    fs.writeFileSync(cacheFile, JSON.stringify(malformed));
+    const recoveredMalformed = collect(config, { root, projects, sessions, archived });
+    assert.deepEqual(recoveredMalformed, uncached);
+
+    // 3. Unwritable cache path does not fail stats.
+    const blocker = path.join(tmp, "not-a-dir");
+    fs.writeFileSync(blocker, "x");
+    const prevXdg = process.env.XDG_CACHE_HOME;
+    process.env.XDG_CACHE_HOME = blocker;
+    try {
+      const fromUnwritable = collect(config, { root, projects, sessions, archived });
+      assert.deepEqual(fromUnwritable, uncached);
+    } finally {
+      process.env.XDG_CACHE_HOME = prevXdg;
+    }
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}));
+
+test("readStatsState (AC-5): calls source.events once for non-null since with permissions, asks, and merged unchanged", () => {
+  const since = Date.parse("2026-12-05T10:00:00Z");
+  const allEvents = [
+    // Outside MAX_ALLOW_MS (6h): 03:00 is 7h before 10:00.
+    ev("supervisor.allow", "2026-12-05T03:00:00Z", { role: "verifier", for: "10h", by: "supervisor:old" }),
+    // Inside MAX_ALLOW_MS (6h): 06:00 is 4h before 10:00 and lasts 6h (covers 10:00..12:00).
+    ev("supervisor.allow", "2026-12-05T06:00:00Z", { role: "implementer", for: "6h", by: "supervisor:abcd1234" }),
+    // Before window: must not count in permissions or asks, only in fallback merged reads.
+    perm("2026-12-05T09:00:00Z", "r0", "q0", "pending", "no-rule", "npm view old"),
+    ev("merged", "2026-12-04T12:00:00Z", { pr: 9, issue: 8 }),
+    // In window.
+    perm("2026-12-05T10:05:00Z", "r1", "q1", "approve", "unattended-allow", "make build"),
+    perm("2026-12-05T10:06:00Z", "r1", "q2", "pending", "no-rule", "npm view foo"),
+    ev("permission.answer", "2026-12-05T10:07:00Z", { run: "r1", request: "q2", answer: "once", by: "m", waitMs: 60_000 }),
+    ev("merged", "2026-12-05T11:00:00Z", { pr: 14, issue: 6 }),
+  ];
+  const runRecords = [
+    { run: "r1", role: "implementer", phase: "implement", profile: "Top3", ref: { issue: 6, pr: 14 } },
+  ];
+  const rawRead = ({ since: reqSince = null, kinds } = {}) => {
+    const from = reqSince == null ? null : typeof reqSince === "string" ? Date.parse(reqSince) : reqSince;
+    return allEvents.filter((e) => (!kinds || kinds.has(e.kind)) && (from == null || Date.parse(e.at) >= from));
+  };
+  let calls = 0;
+  const source = {
+    runs: () => runRecords,
+    events: (filter) => {
+      calls++;
+      return rawRead(filter);
+    },
+    merged: (mSince) => rawRead({ since: mSince, kinds: new Set(["merged"]) }),
+  };
+
+  const state = readStatsState("/unused", since, source);
+  const inWindowMerged = state.merged(since);
+  assert.equal(calls, 1);
+
+  const expectedPermissions = readPermissionStats("/unused", since, rawRead);
+  const expectedAsks = askStats("/unused", { since, runRecords: () => runRecords, read: rawRead });
+  const expectedMerged = rawRead({ since, kinds: new Set(["merged"]) });
+  assert.deepEqual(state.permissions, expectedPermissions);
+  assert.deepEqual(state.asks, expectedAsks);
+  assert.deepEqual(inWindowMerged, expectedMerged);
+  assert.equal(state.permissions.flow.autopilot, 1);
+
+  // Earlier than lowerBound (e.g. delivery previous window) falls back to source.events.
+  const earlierMerged = state.merged(Date.parse("2026-12-04T00:00:00Z"));
+  assert.equal(calls, 2);
+  assert.equal(earlierMerged.length, 2);
 });
