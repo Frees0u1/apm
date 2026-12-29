@@ -23,7 +23,7 @@ export function normalizeRepoPath(filePath) {
   return String(filePath || "").replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
 }
 
-export function isCoreContractFile(filePath) {
+function isCoreContractFile(filePath) {
   return CORE_CONTRACT_FILE_SET.has(normalizeRepoPath(filePath));
 }
 
