@@ -151,9 +151,7 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           <FollowUps repo={repo} rows={followUps} locked={surfaceLocked("followUpList", { forYou: forYou.get(key) })} selectedId={follow.id} addOpen={addDraft !== null} onSelect={(id) => setFollow({ open: true, id })} onAdd={() => setAddDraft({})} onBack={() => setFollow({ open: false, id: null })} />
         ) : (
           <>
-            <View style={{ flexDirection: "row", justifyContent: "flex-end" }}>
-              <FollowUpEntry count={followUps.length} onOpen={() => setFollow({ open: true, id: null })} />
-            </View>
+            <FollowUpEntry count={followUps.length} onOpen={() => setFollow({ open: true, id: null })} />
             <View onLayout={(e) => { needsY.current = e.nativeEvent.layout.y; }}>
               <NeedsYou
                 sources={sources}

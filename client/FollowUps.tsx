@@ -23,7 +23,7 @@ import {
 import { EditFollowUpSheet, EditScheduleSheet } from "./FollowUpForms";
 import { useEnter } from "./motion";
 import { Group, Title } from "./panel-kit";
-import { optical, radius, space, type } from "./tokens";
+import { radius, space, type } from "./tokens";
 import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
 
@@ -510,15 +510,16 @@ export function FollowUps({ repo, rows, locked, selectedId, addOpen, onSelect, o
   );
 }
 
-// The follow-up entry beside the Needs you title: its name and how many items the repository has.
+// The follow-up entry, the first section of For you: the shared section title and count, one full-width press target of at
+// least 44 high, and a decorative chevron centered in the rightmost 44 px (as the In flight toggle).
 export function FollowUpEntry({ count, onOpen }: { count: number; onOpen(): void }) {
   const { c } = useUi();
   const t = useT();
   return (
     <Press accessibilityRole="button" accessibilityLabel={t("followUp.entryA11y", { count })} onPress={onOpen}
-      style={{ flexDirection: "row", alignItems: "center", gap: optical + space[1], minHeight: 32, paddingHorizontal: space[2], borderRadius: radius.control }}>
-      <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("followUp.entry")}  {count}</Text>
-      <Icon name="ChevronRight" size={14} color={c.foregroundMuted} />
+      style={{ minHeight: 44, justifyContent: "center", borderRadius: radius.control }}>
+      <Title text={t("followUp.entry")} count={count}
+        right={<View style={{ width: 44, height: 44, alignItems: "center", justifyContent: "center" }}><Icon name="ChevronRight" size={16} color={c.foregroundMuted} /></View>} />
     </Press>
   );
 }
