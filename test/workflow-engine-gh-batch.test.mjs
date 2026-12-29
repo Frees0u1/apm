@@ -246,6 +246,10 @@ test("publisher: a snapshot taken before the run reported answers nothing: the P
   await makePublisher({ config: base, gh: draft })(before(handover("awaiting-approval", 30)), { snap: snapOf([snapPr]) });
   assert.ok(draft.reads.includes("draft"), "a snapshot that says Ready for review may predate a return to draft");
   assert.deepEqual(draft.events, ["comment 30"]);
+  // A snapshot that finished after the report but began its fetch before it read GitHub too early.
+  const slow = publishGh({ prs: [snapPr] });
+  await makePublisher({ config: base, gh: slow })(handover("awaiting-approval"), { snap: { ...snapOf([{ ...snapPr, number: 29 }]), tookMs: 120_000 } });
+  assert.ok(slow.reads.includes("openPrs"));
   // A run with no report time cannot be matched to a snapshot.
   const none = publishGh({ prs: [snapPr] });
   await makePublisher({ config: base, gh: none })({ ...handover("awaiting-approval"), times: undefined }, { snap: snapOf([snapPr]) });

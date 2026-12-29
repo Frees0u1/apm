@@ -113,10 +113,10 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
     const out = { published: true, target, comment: null, verdict: null, archived: false };
     if (target) {
       const g = await ghOf();
-      // Fresh: no older than the limit, and taken after the run reported. An earlier snapshot may predate a PR the agent
+      // Fresh: no older than the limit, and read (its fetch began) after the run reported. An earlier snapshot may predate a PR the agent
       // opened or closed, or a draft change, while it worked: GitHub answers then.
       const reportedAt = Date.parse(run.times?.reported ?? "");
-      const fresh = snap && snapshotAge(snap) <= SNAPSHOT_MAX_AGE_MS && Date.parse(snap.at) >= reportedAt ? snap : null;
+      const fresh = snap && snapshotAge(snap) <= SNAPSHOT_MAX_AGE_MS && Date.parse(snap.at) - (snap.tookMs ?? 0) >= reportedAt ? snap : null;
       const snapPr = (n) => (fresh?.prs || []).find((p) => p.number === n) ?? null;
       // One issues/<n> read per issue in this pass. `known(n)` is the opts of a setState on n: the labels just read, so
       // setState skips its own read; it drops the entry, since the write makes the read stale.
