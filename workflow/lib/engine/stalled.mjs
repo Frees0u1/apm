@@ -216,10 +216,6 @@ function supersededStallReason(engine, snap, s, runs, queue, held) {
   return `superseded: reviewer stall for ${headInfo} replaced by ${what} recovery on current head ${currentShort}`;
 }
 
-// A stall of the bound implementer whose newest card the maintainer answered `hold`, and whose hold is gone (released
-// by hand), has no card and retries nothing: the issue stays wedged. Record it again with a new `at`, so the same pass
-// opens a fresh card (reviewer slots do the same in reviews.mjs, stallNeeded). Only a hold answer qualifies: a handoff
-// answered `wait` stays quiet, and an open or answered card, an active hold or a Manual label leaves the stall alone.
 // True when the newest of the stall's cards is applied as a hold and none is open or answered.
 function endsInHold(mine) {
   if (!mine.length || mine.some((d) => d.status === "open" || d.status === "answered")) return false;
@@ -228,6 +224,10 @@ function endsInHold(mine) {
   return last.status === "applied" && typeof what === "string" && (what === "hold" || what.startsWith("hold:"));
 }
 
+// A stall of the bound implementer whose newest card the maintainer answered `hold`, and whose hold is gone (released
+// by hand), has no card and retries nothing: the issue stays wedged. Record it again with a new `at`, so the same pass
+// opens a fresh card (reviewer slots do the same in reviews.mjs, stallNeeded). Only a hold answer qualifies: a handoff
+// answered `wait` stays quiet, and an open or answered card, an active hold or a Manual label leaves the stall alone.
 function rerecordHeldImplementerStalls(engine, snap, held, now) {
   const { state } = engine;
   const cards = allDecisions(stateOf(engine.dir));
