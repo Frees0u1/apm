@@ -34,7 +34,7 @@ import { isVerifierLoopCard } from "./verifier-loop.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
-import { clearStall, readStalls } from "./stalls.mjs";
+import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
 import { isGapRule } from "./rule-gaps.mjs";
 import { FOLLOW_UP_ROLE, readOnlyProposal, stillUnresolved } from "./follow-up-missing.mjs";
@@ -216,6 +216,28 @@ function supersededStallReason(engine, snap, s, runs, queue, held) {
   return `superseded: reviewer stall for ${headInfo} replaced by ${what} recovery on current head ${currentShort}`;
 }
 
+// A stall of the bound implementer whose newest card the maintainer answered `hold`, and whose hold is gone (released
+// by hand), has no card and retries nothing: the issue stays wedged. Record it again with a new `at`, so the same pass
+// opens a fresh card (reviewer slots do the same in reviews.mjs, stallNeeded). Only a hold answer qualifies: a handoff
+// answered `wait` stays quiet, and an open or answered card, an active hold or a Manual label leaves the stall alone.
+function rerecordHeldImplementerStalls(engine, snap, held, now) {
+  const { state } = engine;
+  const cards = allDecisions(stateOf(engine.dir));
+  for (const s of readStalls(state)) {
+    if (s.kind !== "implementer" || !s.issue) continue;
+    const mine = cards.filter((d) => d.key === stallDecisionKey(s));
+    if (!mine.length || mine.some((d) => d.status === "open" || d.status === "answered")) continue;
+    const what = mine[mine.length - 1].answer?.applied?.what;
+    if (mine[mine.length - 1].status !== "applied" || typeof what !== "string" || !(what === "hold" || what.startsWith("hold:"))) continue;
+    if (held.some((h) => h.issue === s.issue)) continue;
+    const issue = snap.issues.find((i) => i.number === s.issue);
+    const pr = s.pr ? snap.prs.find((p) => p.number === s.pr) : null;
+    if (!issue || hasManualLabel(issue) || (pr && hasManualLabel(pr))) continue;
+    const { at, ...rest } = s;
+    recordStall(state, rest, now);
+  }
+}
+
 // Opens the decision every stall lacks, dismisses decisions whose stall is gone, and clears stalls whose work closed
 // (snapshot) or whose obsolete verifier/reviewer stall is superseded by current-head recovery. Returns the ids opened.
 export function openStallDecisions(engine, snap = null, now = engine.now()) {
@@ -239,6 +261,7 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
       dismissDecisions(stateOf(dir), (d) => d.key === stallDecisionKey(s), superseded, now);
     }
   }
+  if (snap) rerecordHeldImplementerStalls(engine, snap, held, now);
   const stalls = readStalls(state);
   const live = new Set(stalls.map(stallDecisionKey));
   dismissDecisions(stateOf(dir), (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);

@@ -37,9 +37,20 @@ export async function merge(cli) {
   return Object.hasOwn(MERGE_EXIT, r.state) ? MERGE_EXIT[r.state] : 1;
 }
 
+// An agent's start on a stalled implementer: nothing is queued, the exit code is 1.
+function stalledStart({ st, issue, state, openDecisions, json, print }) {
+  const card = openDecisions(state).find((d) => d.kind === "stalled" && d.ref?.issue === issue) ?? null;
+  if (json) print(JSON.stringify({ added: false, stalled: { reason: st.reason, decision: card?.id ?? null } }, null, 2));
+  else {
+    const next = card ? `answer the open stalled card: apm-flow decide ${card.id} retry` : "the engine opens a fresh stalled card on its next tick; answer it with retry or fresh";
+    print(`#${issue} is stalled (${st.reason}); nothing was queued. ${next}`);
+  }
+  return 1;
+}
+
 export async function start(cli) {
   const { sub, arg, flag, option, fail, kit, print } = cli;
-  const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot")]);
+  const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }, { filesState }, { readBinding }, { openDecisions }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot"), lib("engine/cli"), lib("engine/implementers"), lib("engine/decisions")]);
   const { config } = ctx();
   const dir = stateDir(primaryRoot(config.root));
   const num = (name) => {
@@ -69,10 +80,14 @@ export async function start(cli) {
       by: fromAgent ? `agent:${agentId.slice(0, 8)}` : option("--by", os.userInfo().username),
       snapshot: readSnapshot(dir),
     });
+    // A stalled implementer: an agent's start lifts nothing (dispatchTurns skips the binding), so it queues nothing and
+    // names the card that can. A maintainer's start lifts the stall (postEvent).
+    const st = sub === "implementer" && job.issue ? readBinding(filesState(dir), job.issue)?.stall : null;
+    if (st && fromAgent) return stalledStart({ st, issue: job.issue, state: filesState(dir), openDecisions, json: flag("--json"), print });
     const queued = queueStart(dir, job);
     if (flag("--json")) return print(JSON.stringify(queued, null, 2));
     return print(queued.added
-      ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)`
+      ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)${st ? `; the start lifts the stall on #${job.issue}` : ""}`
       : `already queued: ${describeJob(job)}`);
   } catch (e) {
     if (e.code === "USAGE") fail(`${e.message}\n${usageLine}`);
