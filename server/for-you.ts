@@ -105,10 +105,14 @@ function compactItem(it: ForYouItem): Obj {
 // this leaves out.
 export function compactForYou(m: ForYou): Obj {
   const { needsYou, inFlight, followUps, recentlyMerged } = m;
+  const inFlightIssues = m.inFlightIssues?.map(({ issue, stage, title, agentId }) => ({
+    issue, stage, ...(title != null ? { title } : {}), ...(agentId != null ? { agentId } : {}),
+  }));
   const handled = (needsYou.handled ?? []).map((h) => without(h, ["ref", "pr", "head"]));
   return {
     needsYou: { items: needsYou.items.map(compactItem), ...(handled.length ? { handled } : {}), counts: needsYou.counts, total: needsYou.total },
     ...(inFlight.length ? { inFlight: inFlight.map((r) => ({ pr: r.pr, title: r.title, stage: r.stage, ...(compactMerge(r.stage, r.merge) ? { merge: compactMerge(r.stage, r.merge) } : {}), issues: r.issues })) } : {}),
+    ...(inFlightIssues?.length ? { inFlightIssues } : {}),
     ...(followUps?.length ? { followUps: followUps.map(compactFollowUp) } : {}),
     ...(recentlyMerged.length ? { recentlyMerged } : {}),
   };

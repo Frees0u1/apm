@@ -154,7 +154,9 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 ## In flight row
 
-Component `InFlightRowView` in `client/InFlight.tsx`.
+Component `Row` in `client/InFlight.tsx`.
+
+An issue row opens the agent or the issue on GitHub.
 
 | Name | Kind |
 |---|---|
