@@ -32,6 +32,23 @@ test("a new close gets a read before ten kept issues and retries after the last 
   assert.deepEqual(done.branchTips, { "agent/issue-11": sha });
 });
 
+test("cleanup retries when a branch advances after the tip check", async (t) => {
+  const w = world(t, { gh: { closed: [1], reasons: { 1: "not_planned" } } });
+  const branch = `${PREFIX}1`;
+  git(w.root, "branch", branch);
+  git(w.root, "commit", "--allow-empty", "-m", "new tip");
+  const tip = git(w.root, "rev-parse", "HEAD").trim();
+  w.engine.git = (cwd, ...args) => {
+    if (args[0] === "update-ref") git(w.root, "branch", "-f", branch, tip);
+    return git(cwd, ...args);
+  };
+  assert.deepEqual(await cleanClosedIssues(w.engine, w.snap()), []);
+  assert.equal(git(w.root, "rev-parse", branch).trim(), tip);
+  w.engine.git = git;
+  const [done] = await cleanClosedIssues(w.engine, w.snap());
+  assert.deepEqual(done.branchTips, { [branch]: tip });
+});
+
 test("not planned removes both branches and preserves tips across a failed deletion", async (t) => {
   const w = world(t, { gh: { closed: [1], reasons: { 1: "not_planned" } } });
   const wt = w.tree(1);
@@ -40,9 +57,10 @@ test("not planned removes both branches and preserves tips across a failed delet
   git(wt, "branch", "agent-issue-1");
   const cleanup = w.engine.state.doc("cleanup");
   w.engine.git = (cwd, ...args) => {
-    if (args[0] === "branch" && args[1] === "-D") {
-      assert.equal(cleanup.get({}).branchTips[1][args[2]], sha);
-      if (args[2] === "agent-issue-1") throw new Error("locked");
+    if (args[0] === "update-ref") {
+      const branch = args[3].slice("refs/heads/".length);
+      assert.equal(cleanup.get({}).branchTips[1][branch], sha);
+      if (branch === "agent-issue-1") throw new Error("locked");
     }
     return git(cwd, ...args);
   };

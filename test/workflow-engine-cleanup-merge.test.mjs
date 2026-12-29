@@ -22,6 +22,20 @@ const mergeGh = () => ({
   issueItems: () => [],
 });
 
+test("merge cleanup keeps the clean worktree and pushed branch of a Manual issue", async (t) => {
+  const w = world(t);
+  const branch = `${PREFIX}21`;
+  const wt = w.tree(21);
+  const head = git(wt, "rev-parse", "HEAD").trim();
+  const gh = mergeGh();
+  gh.json = () => ({ state: "closed", labels: [{ name: "Manual" }] });
+  w.engine.gh = null;
+  w.engine.mergedFacts = () => ({ merged: true, sha: "c".repeat(40), base: "main", files: [] });
+  await mergePr(w.engine, { number: 210, headRefName: branch, headRefOid: head, baseRefName: "main", isCrossRepository: false }, { gh });
+  assert.ok(fs.existsSync(wt));
+  assert.equal(git(w.root, "rev-parse", branch).trim(), head);
+});
+
 test("the merge pass cleans the issue in the same pass: agents, workspaces, worktree, local branch, one event", async (t) => {
   const w = world(t);
   const wt = w.tree(21);

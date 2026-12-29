@@ -414,7 +414,11 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
       branchTips[branch] = sha;
       cleanup.set(state);
       try {
-        git(config.root, "branch", "-D", branch);
+        const ref = `refs/heads/${branch}`;
+        const worktrees = git(config.root, "worktree", "list", "--porcelain");
+        if (worktrees.split("\n").includes(`branch ${ref}`)) throw new Error("branch is checked out");
+        // Git checks the saved tip under the ref lock.
+        git(config.root, "update-ref", "--no-deref", "-d", ref, sha);
       } catch (e) {
         delete branchTips[branch];
         cleanup.set(state);
@@ -490,8 +494,8 @@ export async function cleanIssue(engine, n, { state, trees = null, closed = fals
 // The cleanup of an issue the engine just merged and closed, in the same pass (merge.mjs): known closed, with the
 // merged head. A fresh close starts a fresh record. Returns { done, left } as cleanIssue; a leftover is also in the
 // merge's own leftovers. Only on the engine host (`engine.cleanup`).
-export async function cleanMerged(engine, n, { head, binding = false } = {}) {
-  if (!engine.cleanup || !n) return { done: null, left: [] };
+export async function cleanMerged(engine, n, { head, binding = false, manual = false } = {}) {
+  if (!engine.cleanup || !n || manual) return { done: null, left: [] };
   const state = readState(engineState(engine));
   for (const k of ["cleaned", "archived", "kept", "goneAt", "partial", "branchTips"]) delete state[k][String(n)];
   const out = await cleanIssue(engine, n, { state, closed: true, heads: head ? [head] : [], binding });
