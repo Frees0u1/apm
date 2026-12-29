@@ -35,8 +35,9 @@ export function checkCaller(config, { login = null, role = null, agentId = null 
 
 // The issue and PR a number names: { issue, pr } (pr is the open PR facts or null). A PR number resolves to its issue by
 // the branch, else the one issue it closes.
-const PR_FIELDS = "number state isDraft headRefName headRefOid labels(first:50){nodes{name}} closingIssuesReferences(first:10){totalCount nodes{number state labels(first:50){nodes{name}}}}";
+const PR_FIELDS = "number state isDraft headRefName headRefOid labels(first:50){nodes{name}} closingIssuesReferences(first:10){totalCount nodes{number state repository{nameWithOwner} labels(first:50){nodes{name}}}}";
 const TARGET_QUERY = `query($owner:String!,$name:String!,$n:Int!,$head:String!){repository(owner:$owner,name:$name){
+  nameWithOwner
   issueOrPullRequest(number:$n){__typename ... on Issue{number state labels(first:50){nodes{name}}} ... on PullRequest{${PR_FIELDS}}}
   pullRequests(headRefName:$head,states:OPEN,first:1){nodes{${PR_FIELDS}}}}}`;
 const names = (c) => (c?.nodes || []).map((l) => ({ name: l.name }));
@@ -77,7 +78,8 @@ function fromTarget(repo, config, n) {
   if (node?.__typename !== "PullRequest" || (closing?.totalCount ?? 0) > (closing?.nodes?.length ?? 0)) return null;
   const pr = gqlPr(node);
   const issueNo = issueOfPr(config, n, pr);
-  const closed = (closing?.nodes || []).find((c) => c.number === issueNo);
+  // An issue of another repository with the same number is not this one: REST reads the local issue.
+  const closed = (closing?.nodes || []).find((c) => c.number === issueNo && c.repository?.nameWithOwner === repo.nameWithOwner);
   return closed ? { issue: issueOf(closed), pr } : { issueNo, pr };
 }
 

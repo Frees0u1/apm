@@ -141,9 +141,9 @@ export function makeGh(root, { env, runner = execFileSync } = {}) {
   const C = "body createdAt url author{__typename login}";
   const LBL = "labels(first:50){nodes{name}}";
   const PR_BUNDLE_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){
-    defaultBranchRef{name}
+    nameWithOwner defaultBranchRef{name}
     pullRequest(number:$n){
-      closingIssuesReferences(first:10){totalCount nodes{number state ${LBL}}}
+      closingIssuesReferences(first:10){totalCount nodes{number state repository{nameWithOwner} ${LBL}}}
       comments(first:100){${FULL}{${C}}}
       reviews(first:100){${FULL}{state submittedAt body url author{__typename login} commit{oid} comments(first:100){${FULL}{${C}}}}}}}}`;
   const restPrParts = (n) => ({
@@ -175,7 +175,8 @@ export function makeGh(root, { env, runner = execFileSync } = {}) {
         inline: reviews.flatMap((r) => r.comments?.nodes || []).map((c) => gqlItem(c)),
       },
       defaultBranch: repo.defaultBranchRef?.name ?? null,
-      closing: (pr.closingIssuesReferences?.nodes || []).map((c) => ({ number: c.number, state: String(c.state).toLowerCase(), labels: (c.labels?.nodes || []).map((l) => ({ name: l.name })) })),
+      // This repository's issues only: a number that closes an issue elsewhere takes the REST read of the local issue.
+      closing: (pr.closingIssuesReferences?.nodes || []).filter((c) => c.repository?.nameWithOwner === repo.nameWithOwner).map((c) => ({ number: c.number, state: String(c.state).toLowerCase(), labels: (c.labels?.nodes || []).map((l) => ({ name: l.name })) })),
     };
   };
   // The comments, reviews and inline review comments of PR n, in that order.

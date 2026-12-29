@@ -32,9 +32,9 @@ function runnerGh({ graphql = null, rest = {} } = {}) {
 const author = { __typename: "User", login: "alice" };
 const bot = { __typename: "Bot", login: "apm-bot" };
 const comment = (body, a = author) => ({ body, createdAt: "2026-12-01T00:00:00Z", url: "https://example.test/c", author: a });
-const bundleOf = (pr) => ({ data: { repository: { defaultBranchRef: { name: "main" }, pullRequest: pr } } });
+const bundleOf = (pr) => ({ data: { repository: { nameWithOwner: "acme/widgets", defaultBranchRef: { name: "main" }, pullRequest: pr } } });
 const fullPr = {
-  closingIssuesReferences: { totalCount: 1, nodes: [{ number: 12, state: "OPEN", labels: { nodes: [{ name: "Working" }] } }] },
+  closingIssuesReferences: { totalCount: 2, nodes: [{ number: 12, state: "OPEN", repository: { nameWithOwner: "acme/widgets" }, labels: { nodes: [{ name: "Working" }] } }, { number: 13, state: "CLOSED", repository: { nameWithOwner: "other/repo" }, labels: { nodes: [] } }] },
   comments: { totalCount: 1, nodes: [comment("hello", bot)] },
   reviews: { totalCount: 2, nodes: [
     { state: "APPROVED", submittedAt: "2026-12-02T00:00:00Z", body: "ok", url: "https://example.test/r", author, commit: { oid: "a".repeat(40) }, comments: { totalCount: 1, nodes: [comment("inline")] } },
@@ -53,7 +53,7 @@ test("prItems: one GraphQL call gives comments, reviews and inline comments in t
   assert.equal(items[2].approved, undefined, "an inline comment is no review");
 });
 
-test("prBundle: the default branch and the closing issues come with the items, state lowercase (AC-5)", () => {
+test("prBundle: the default branch and the closing issues of this repository come with the items, state lowercase (AC-5)", () => {
   const b = runnerGh({ graphql: bundleOf(fullPr) }).prBundle(30);
   assert.equal(b.defaultBranch, "main");
   assert.deepEqual(b.closing, [{ number: 12, state: "open", labels: [{ name: "Working" }] }]);
@@ -94,7 +94,7 @@ function fakeTargetGh(repo, { restIssue = { state: "open", labels: [{ name: "Rea
   const calls = [];
   return {
     calls,
-    graphql: () => { calls.push("graphql"); if (repo instanceof Error) throw repo; return { repository: repo }; },
+    graphql: () => { calls.push("graphql"); if (repo instanceof Error) throw repo; return { repository: { nameWithOwner: "acme/widgets", ...repo } }; },
     json: (...a) => {
       calls.push(a.join(" "));
       if (a[0] === "api") return /issues\/30$/.test(a[1]) ? { number: 30, pull_request: {} } : { number: Number(/issues\/(\d+)$/.exec(a[1])[1]), ...restIssue };
@@ -102,7 +102,7 @@ function fakeTargetGh(repo, { restIssue = { state: "open", labels: [{ name: "Rea
     },
   };
 }
-const gqlPr = (extra = {}) => ({ number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: "a".repeat(40), labels: { nodes: [{ name: "Working" }] }, closingIssuesReferences: { totalCount: 1, nodes: [{ number: 12, state: "OPEN", labels: { nodes: [{ name: "Working" }] } }] }, ...extra });
+const gqlPr = (extra = {}) => ({ number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: "a".repeat(40), labels: { nodes: [{ name: "Working" }] }, closingIssuesReferences: { totalCount: 1, nodes: [{ number: 12, state: "OPEN", repository: { nameWithOwner: "acme/widgets" }, labels: { nodes: [{ name: "Working" }] } }] }, ...extra });
 
 test("resolveTarget: a PR number resolves in one query, issue state lowercase and PR state uppercase (AC-6)", () => {
   const gh = fakeTargetGh({ issueOrPullRequest: { __typename: "PullRequest", ...gqlPr() }, pullRequests: { nodes: [] } });
@@ -110,6 +110,14 @@ test("resolveTarget: a PR number resolves in one query, issue state lowercase an
   assert.deepEqual(gh.calls, ["graphql"]);
   assert.deepEqual(got.issue, { number: 12, state: "open", labels: ["Working"] });
   assert.deepEqual([got.pr.state, got.pr.headRefOid, got.pr.labels], ["OPEN", "a".repeat(40), ["Working"]]);
+});
+
+test("resolveTarget: a closing reference to another repository is not the local issue, so REST reads the local one (AC-6)", () => {
+  const foreign = { totalCount: 1, nodes: [{ number: 12, state: "CLOSED", repository: { nameWithOwner: "other/repo" }, labels: { nodes: [{ name: "Manual" }] } }] };
+  const gh = fakeTargetGh({ issueOrPullRequest: { __typename: "PullRequest", ...gqlPr({ headRefName: "feature/x", closingIssuesReferences: foreign }) } });
+  const got = resolveTarget(gh, base, 30);
+  assert.equal(gh.calls.length, 2, "one local issue read");
+  assert.deepEqual([got.issue.number, got.issue.state, got.issue.labels], [12, "open", ["Ready"]]);
 });
 
 test("resolveTarget: an issue number gets its open branch PR from the same query (AC-6)", () => {
@@ -209,7 +217,7 @@ function publishGh({ prs = [], labels = { 12: ["Working"], 30: ["Working"] }, dr
     list: () => [],
   };
 }
-const handover = (status, pr = null) => ({ run: `r-${status}`, role: "implementer", ref: { issue: 12, pr }, result: { v: 1, run: `r-${status}`, role: "implementer", issue: 12, pr, status, next: "verify", needs: null, summary: "s" }, delivery: { text: "Done." } });
+const handover = (status, pr = null) => ({ run: `r-${status}`, role: "implementer", times: { reported: new Date(Date.now() - 60_000).toISOString() }, ref: { issue: 12, pr }, result: { v: 1, run: `r-${status}`, role: "implementer", issue: 12, pr, status, next: "verify", needs: null, summary: "s" }, delivery: { text: "Done." } });
 const snapOf = (prs, at = new Date().toISOString()) => ({ at, prs });
 const snapPr = { number: 30, headRefName: "agent/issue-12", isDraft: false, isCrossRepository: false };
 
@@ -224,6 +232,24 @@ test("publisher: a fresh snapshot finds the handover PR without gh pr list; a mi
   const stale = publishGh({ prs: [snapPr] });
   await makePublisher({ config: base, gh: stale })(handover("awaiting-approval"), { snap: snapOf([snapPr], "2020-01-01T00:00:00Z") });
   assert.ok(stale.reads.includes("openPrs"), "an old snapshot is no answer");
+});
+
+test("publisher: a snapshot taken before the run reported answers nothing: the PR lookup and the draft state read GitHub (AC-4)", async () => {
+  const before = (run) => ({ ...run, times: { reported: new Date(Date.now() + 60_000).toISOString() } });
+  // The agent closed PR 29 and opened PR 30 after the snapshot: the live list has only 30.
+  const gh = publishGh({ prs: [snapPr] });
+  const out = await makePublisher({ config: base, gh })(before(handover("awaiting-approval")), { snap: snapOf([{ ...snapPr, number: 29 }]) });
+  assert.equal(out.pr, 30);
+  assert.ok(gh.reads.includes("openPrs"));
+  const labels = { 12: ["PendingDesign"], 30: ["PendingDesign"] };
+  const draft = publishGh({ labels, draft: true });
+  await makePublisher({ config: base, gh: draft })(before(handover("awaiting-approval", 30)), { snap: snapOf([snapPr]) });
+  assert.ok(draft.reads.includes("draft"), "a snapshot that says Ready for review may predate a return to draft");
+  assert.deepEqual(draft.events, ["comment 30"]);
+  // A run with no report time cannot be matched to a snapshot.
+  const none = publishGh({ prs: [snapPr] });
+  await makePublisher({ config: base, gh: none })({ ...handover("awaiting-approval"), times: undefined }, { snap: snapOf([snapPr]) });
+  assert.ok(none.reads.includes("openPrs"));
 });
 
 test("publisher: each issue is read once, the draft state only for PendingDesign, and setState gets the known labels (AC-4)", async () => {
