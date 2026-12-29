@@ -358,8 +358,18 @@ export async function state(cli) {
   return print(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
 }
 
+async function statsSlowRpc(cli) {
+  const { flag, option, fail, print } = cli;
+  const [runStats, { daemonLogFiles, slowRpcReport }] = await Promise.all([lib("stats"), lib("slow-rpc")]);
+  let slowSince;
+  try { slowSince = runStats.parseSince(option("--since", "7d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+  return print(slowRpcReport(daemonLogFiles({ env: cli.env }), { since: slowSince, method: option("--method", ""), json: flag("--json") }));
+}
+
 export async function stats(cli) {
   const { flag, option, fail, kit, print } = cli;
+  // --slow-rpc reads Paseo's daemon.log in-process (no GitHub, no write, no repo config); the default window is 7 days.
+  if (flag("--slow-rpc")) return statsSlowRpc(cli);
   const [{ loadRepoConfig, primaryRoot, stateDir, statePath, makeGh }, runStats, { flowReport }, { listRuns: listEngineRuns }, { deliveryFrom, formatDelivery }, { formatQuality, qualityStats, readQualityInputs }, { formatAskStats }] = await Promise.all([kit(), lib("stats"), lib("flow-stats"), lib("engine/runs"), lib("delivery-stats"), lib("quality"), lib("engine/asktimeout")]);
   const config = loadRepoConfig();
   const by = option("--by", "role");
