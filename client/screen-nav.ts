@@ -15,6 +15,14 @@ export function machineLink(params: Record<string, string | undefined> | null | 
   return Boolean(params.machine || params.provider || params.hostFault);
 }
 
+// One step of the once-per-link rule. The params effect runs again when `configured` or `ready` changes, with the same
+// `paramKey`: a link already handled must not pull the user back to the page. A non-machine link clears the record.
+export function machineLinkStep(handled: string | null, paramKey: string, isMachine: boolean, ready: boolean): { open: boolean; handled: string | null } {
+  if (!isMachine) return { open: false, handled: null };
+  if (!ready || handled === paramKey) return { open: false, handled };
+  return { open: true, handled: paramKey };
+}
+
 export type NavState = {
   view: BoardView;
   // Settings, the notifications page and the APM configuration page replace the view while open; null when closed.

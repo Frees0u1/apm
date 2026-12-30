@@ -34,7 +34,7 @@ import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
-import { initialNav, machineLink, navReducer, type BoardView } from "./screen-nav";
+import { initialNav, machineLink, machineLinkStep, navReducer, type BoardView } from "./screen-nav";
 import { MachineProvider } from "./MachineContext";
 import { MachineButton, MachinePage } from "./MachinePage";
 import { ApmBrandMark } from "./brand";
@@ -218,14 +218,11 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   useEffect(() => {
     // A machine link belongs to no repository: it needs the settings read, not a configured repository.
     // Each link opens the page once: a later change of `configured` or `ready` (a first repository, a settings reload) runs this effect again.
-    if (machineLink(params)) {
-      if (ready && machineHandled.current !== paramKey) {
-        machineHandled.current = paramKey;
-        guard(() => dispatch({ type: "openMachine" }));
-      }
-      return;
-    }
-    machineHandled.current = null;
+    const isMachine = machineLink(params);
+    const step = machineLinkStep(machineHandled.current, paramKey, isMachine, ready);
+    machineHandled.current = step.handled;
+    if (step.open) guard(() => dispatch({ type: "openMachine" }));
+    if (isMachine) return;
     // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
     if (!configured) return;
     // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
@@ -238,7 +235,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
   }, [paramKey, configured, ready]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
-  // No repository yet: a reduced toolbar row (the mark and the Machine button) stays above `content`, which the Machine page replaces while open.
+  // A reduced toolbar row (the mark and the Machine button) stays above `content`, which the Machine page replaces while open.
+  // It serves the screens that have no board toolbar: Onboarding (no repository) and the GitHub login error.
   const noRepoShell = (content: ReactNode) => (
     <>
       <View style={{ paddingHorizontal: ui.compact ? space[3] : space[4], minHeight: ui.compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2], borderBottomWidth: 1, borderColor: c.border }}>
@@ -262,8 +260,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     );
   } else if (gate === "login-failed" || !data) {
     const loginError = <View style={{ padding: space[4] }}><LoadError what={t("shell.githubLogin")} error={who.error} onRetry={retry} /></View>;
-    // The Machine page needs no GitHub login: with no repository the reduced toolbar row and the page stay reachable.
-    body = ready && !configured ? noRepoShell(loginError) : loginError;
+    // The Machine page needs no GitHub login: once the settings are read, the reduced toolbar row and the page stay reachable.
+    body = ready ? noRepoShell(loginError) : loginError;
   } else if (gate === "onboarding") body = noRepoShell(<Onboarding data={data} onRetry={retry} />);
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));

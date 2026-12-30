@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { initialNav, machineLink, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
+import { initialNav, machineLink, machineLinkStep, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
 
 const run = (s: NavState, ...actions: NavAction[]) => actions.reduce(navReducer, s);
 
@@ -133,13 +133,32 @@ test("switchRepo keeps the Machine page open and still drops the repository requ
   assert.equal(switched.configRepo, undefined);
 });
 
-test("Screen: a machine link opens the page once per link, and the zero-repository login error keeps the Machine page reachable", () => {
+test("machineLinkStep: a machine link opens the page once, also when configured or ready changes with the same params", () => {
+  const key = JSON.stringify({ view: "machine" });
+  // Settings not read yet: wait, record nothing.
+  let step = machineLinkStep(null, key, true, false);
+  assert.deepEqual(step, { open: false, handled: null });
+  // Settings read: open once.
+  step = machineLinkStep(step.handled, key, true, true);
+  assert.deepEqual(step, { open: true, handled: key });
+  // The user connects a first repository (`configured` flips, same params): the effect runs again and must not reopen.
+  step = machineLinkStep(step.handled, key, true, true);
+  assert.deepEqual(step, { open: false, handled: key });
+  // A settings reload bounces `ready`: still no reopen.
+  step = machineLinkStep(step.handled, key, true, false);
+  step = machineLinkStep(step.handled, key, true, true);
+  assert.equal(step.open, false);
+  // A non-machine link clears the record, so the same machine link opens the page again later.
+  step = machineLinkStep(step.handled, JSON.stringify({ issue: "5" }), false, true);
+  assert.deepEqual(step, { open: false, handled: null });
+  assert.equal(machineLinkStep(step.handled, key, true, true).open, true);
+  // A different machine link opens it too.
+  assert.equal(machineLinkStep(key, JSON.stringify({ view: "host" }), true, true).open, true);
+});
+
+test("Screen: the login error and Onboarding both sit under the reduced toolbar row with the Machine button", () => {
   const src = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
-  // The effect also runs when `configured` or `ready` changes: the handled link is recorded, so it does not pull the user back.
-  assert.match(src, /machineHandled\.current !== paramKey/);
-  assert.match(src, /machineHandled\.current = paramKey;/);
-  // Login failed with no repository: the reduced toolbar row and the page replace the login error.
-  assert.match(src, /ready && !configured \? noRepoShell\(loginError\) : loginError/);
+  assert.match(src, /body = ready \? noRepoShell\(loginError\) : loginError/);
   assert.match(src, /gate === "onboarding"\) body = noRepoShell\(/);
 });
 
