@@ -87,8 +87,10 @@ test("Time zone draft transitions: edit, reset, discard, clearTimeZone, and part
   assert.equal(timeZoneDirty(s1.timeZone, currentStored), true);
   assert.deepEqual(timeZonePatch(s1.timeZone, currentStored), { timeZone: "UTC" });
 
-  // Typing the same effective zone is not dirty.
-  const sSame = run(s1, { type: "editTimeZone", value: "Asia/Singapore" });
+  // Typing the same effective zone (even with surrounding spaces) normalizes back to clean without remounting, so polls keep updating the field.
+  const sSame = run(s1, { type: "editTimeZone", value: "  Asia/Singapore  ", currentZone: "Asia/Singapore" });
+  assert.deepEqual(sSame.timeZone, { kind: "clean" });
+  assert.equal(sSame.tzGen, 0);
   assert.equal(timeZoneDirty(sSame.timeZone, currentStored), false);
   assert.equal(timeZonePatch(sSame.timeZone, currentStored), null);
 
@@ -141,6 +143,8 @@ test("Time zone heading and row labels do not repeat in en or zh-CN, and Setting
   const tzBlock = src.slice(src.indexOf("function TimeZoneSettings("), src.indexOf("function RequestSettings("));
   assert.doesNotMatch(tzBlock, /common\.save|settings\.timeZone\.saveA11y/);
   assert.match(tzBlock, /trailing=\{<Btn[^>]*settings\.timeZone\.reset/);
+  assert.match(tzBlock, /if \(!dirty && base !== zone\) setBase\(zone\)/);
+  assert.match(src, /type: "editTimeZone", value, currentZone: tzZone/);
 });
 
 test("SettingsView has no repeated block of six setters: Save and Discard both load", () => {

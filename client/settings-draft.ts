@@ -29,7 +29,7 @@ export type Draft = DraftValues & {
 
 export type DraftAction =
   | { [K in keyof DraftValues]: { type: "edit"; field: K; value: DraftValues[K] } }[keyof DraftValues]
-  | { type: "editTimeZone"; value: string }
+  | { type: "editTimeZone"; value: string; currentZone?: string }
   | { type: "resetTimeZone"; stored: boolean }
   | { type: "clearTimeZone" }
   | { type: "invalid"; errors: DraftErrors }
@@ -72,7 +72,11 @@ export function draftReducer(s: Draft, a: DraftAction): Draft {
       if (a.field === "web") return { ...s, web: a.value, errors: { ...s.errors, webHost: undefined, webPort: undefined } };
       return { ...s, [a.field]: a.value };
     case "editTimeZone":
-      return { ...s, timeZone: { kind: "edit", value: a.value }, errors: { ...s.errors, timeZone: undefined } };
+      return {
+        ...s,
+        timeZone: a.currentZone !== undefined && a.value.trim() === a.currentZone ? CLEAN_TZ : { kind: "edit", value: a.value },
+        errors: { ...s.errors, timeZone: undefined },
+      };
     case "resetTimeZone":
       return { ...s, timeZone: a.stored ? { kind: "reset" } : CLEAN_TZ, tzGen: s.tzGen + 1, errors: { ...s.errors, timeZone: undefined } };
     case "clearTimeZone":

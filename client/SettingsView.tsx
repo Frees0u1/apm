@@ -278,8 +278,8 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
             </SettingRow>
           </SettingGroup>
           <LanguageSettings />
-          <TimeZoneSettings host={tzHost} zone={tzZone} stored={tzStored} draft={timeZone} tzGen={tzGen} error={errors.timeZone} disabled={mut.isPending}
-            onChange={(value) => dispatch({ type: "editTimeZone", value })}
+          <TimeZoneSettings host={tzHost} zone={tzZone} stored={tzStored} draft={timeZone} dirty={tzPatch !== null} tzGen={tzGen} error={errors.timeZone} disabled={mut.isPending}
+            onChange={(value) => dispatch({ type: "editTimeZone", value, currentZone: tzZone })}
             onReset={() => dispatch({ type: "resetTimeZone", stored: tzStored })} />
           <SettingGroup title={t("settings.live.title")}>
             <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
@@ -380,11 +380,12 @@ function LanguageSettings() {
 // host-default resets save or discard through the BoardSettings sticky footer. An older server sends no host zone: the
 // group is hidden then. The input keeps what the user types while the preference query polls; without a draft it follows
 // the effective zone.
-function TimeZoneSettings({ host, zone, stored, draft, tzGen, error, disabled, onChange, onReset }: {
+function TimeZoneSettings({ host, zone, stored, draft, dirty, tzGen, error, disabled, onChange, onReset }: {
   host: string | undefined;
   zone: string | undefined;
   stored: boolean;
   draft: TimeZoneDraft;
+  dirty: boolean;
   tzGen: number;
   error?: string;
   disabled: boolean;
@@ -393,9 +394,9 @@ function TimeZoneSettings({ host, zone, stored, draft, tzGen, error, disabled, o
 }) {
   const { c } = useUi();
   const t = useT();
-  // A zone that changes in the poll (a CLI set or unset) shows in the input at once, unless the user has typed a draft or staged a reset.
+  // A zone that changes in the poll (a CLI set or unset) shows in the input at once whenever the field is not dirty.
   const [base, setBase] = useState(zone);
-  if (draft.kind === "clean" && base !== zone) setBase(zone);
+  if (!dirty && base !== zone) setBase(zone);
   if (!host || !zone) return null;
   const resetDisabled = disabled || draft.kind === "reset" || (!stored && draft.kind === "clean");
   return (
@@ -403,7 +404,7 @@ function TimeZoneSettings({ host, zone, stored, draft, tzGen, error, disabled, o
       <SettingRow label={t("settings.timeZone.row")} error={error}
         trailing={<Btn kind="quiet" label={t("settings.timeZone.reset")} a11y={t("settings.timeZone.resetA11y", { zone: host })} disabled={resetDisabled} onPress={onReset} />}
         note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{stored ? t("settings.timeZone.hostIs", { zone: host }) : t("settings.timeZone.hostDefault", { zone: host })}</Text>}>
-        <SettingInput label={t("settings.timeZone.row")} value={draft.kind === "reset" ? host : zone} resetKey={`tz${tzGen}:${base}`} placeholder={host} mono invalid={!!error}
+        <SettingInput label={t("settings.timeZone.row")} value={draft.kind === "reset" && dirty ? host : zone} resetKey={`tz${tzGen}:${base}`} placeholder={host} mono invalid={!!error}
           onChangeText={onChange} />
       </SettingRow>
     </SettingGroup>
