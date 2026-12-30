@@ -108,7 +108,30 @@ function checkedMessage(msg, field) {
 // request with the same key is open it is returned as it is; an open one of the same kind and target with another key is
 // superseded by the new one. Returns { created, decision, superseded }.
 function canReplace(same, req) {
-  return req.replaceOpen && !same.options.some((o) => o.id === "fresh");
+  if (!req.replaceOpen) return false;
+  return same.kind !== "quota-handoff" || !same.options.some((o) => o.id === "fresh");
+}
+
+function skipReplaceOpen(all, same, req) {
+  if (!req.replaceOpenId) return null;
+  if (same && same.id === req.replaceOpenId) return null;
+  return { created: false, decision: same ?? all.find((d) => d.id === req.replaceOpenId) ?? null, superseded: null };
+}
+
+function buildDecisionRecord(req, { id, seq, target, cleanOptions, at }) {
+  return {
+    id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
+    ...(req.questionMsg ? { questionMsg: req.questionMsg } : {}),
+    facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
+    options: cleanOptions,
+    ref: req.ref ?? null, run: req.run ?? null,
+    ...(req.title ? { title: String(req.title).trim() } : {}),
+    ...(req.titleMsg ? { titleMsg: req.titleMsg } : {}),
+    ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
+    ...(req.context ? { context: req.context } : {}),
+    notifySupervisor: req.notifySupervisor !== false,
+    status: "open", at, answer: null, recommendation: null,
+  };
 }
 
 export function requestDecision(st, req, now = Date.now()) {
@@ -138,25 +161,15 @@ export function requestDecision(st, req, now = Date.now()) {
   return state.lock("decisions", () => {
     const all = state.decisions.all();
     const same = all.find((d) => d.status === "open" && d.key === req.key);
+    const skipped = skipReplaceOpen(all, same, req);
+    if (skipped) return skipped;
     if (same && !canReplace(same, req)) return { created: false, decision: same, superseded: null };
     const seq = state.decisions.nextSeq();
     const id = `d-${seq}`;
     const at = new Date(now).toISOString();
     const older = all.filter((d) => d.status === "open" && d.kind === req.kind && d.target === target);
     for (const d of older) state.decisions.put({ ...d, status: "superseded", supersededBy: id, closedAt: at });
-    const decision = {
-      id, seq, kind: req.kind, key: req.key, target, question: req.question.trim(),
-      ...(questionMsg ? { questionMsg } : {}),
-      facts: { original: req.facts?.original ?? null, proposed: req.facts?.proposed ?? null, quota: req.facts?.quota ?? null, ...(req.facts?.failure ? { failure: req.facts.failure } : {}) },
-      options: cleanOptions,
-      ref: req.ref ?? null, run: req.run ?? null,
-      ...(req.title ? { title: String(req.title).trim() } : {}),
-      ...(titleMsg ? { titleMsg } : {}),
-      ...(req.maintainerOnly ? { maintainerOnly: true } : {}),
-      ...(req.context ? { context: req.context } : {}),
-      notifySupervisor: req.notifySupervisor !== false,
-      status: "open", at, answer: null, recommendation: null,
-    };
+    const decision = buildDecisionRecord({ ...req, questionMsg, titleMsg }, { id, seq, target, cleanOptions, at });
     state.decisions.put(decision);
     state.events.append({ kind: "decision", id, decisionKind: req.kind, key: req.key, target, run: decision.run, ...(older.length ? { supersedes: older.map((d) => d.id) } : {}) }, now);
     return { created: true, decision, superseded: older.map((d) => d.id) };

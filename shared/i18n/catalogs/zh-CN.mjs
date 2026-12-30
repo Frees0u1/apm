@@ -45,6 +45,8 @@ export default {
     "kit.decision.stalled.fresh.label": "重新开始",
     "kit.decision.stalled.fresh.effect": "归档旧会话，并从当前 GitHub 状态为 #{issue} 启动新会话",
     "kit.decision.stalled.freshOn.effect": "归档旧会话，并在 {model} 上从当前 GitHub 状态为 #{issue} 启动新会话",
+    "kit.decision.stalled.repin.label": "改用 {model}",
+    "kit.decision.stalled.repin.effect": "将 #{issue} 改绑至 {model}，并在同一分支上从当前 GitHub 状态启动新会话",
     "kit.decision.stalled.dropIssuePr.effect": "取消 {target} 上的活动工作，释放其会话，将 #{issue} 退回 Triage 并关闭 PR #{pr}（保留分支）",
     "kit.decision.stalled.dropIssue.effect": "取消 {target} 上的活动工作，释放其会话，并将 #{issue} 退回 Triage",
     "kit.decision.stalled.dropPr.effect": "取消 {target} 上的活动工作，并关闭 PR #{pr}（保留分支）",
