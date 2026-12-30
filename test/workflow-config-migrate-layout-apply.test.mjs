@@ -168,7 +168,8 @@ test("AC-3: --apply backs up, writes, switches each repository and moves prefere
   assert.ok(fs.existsSync(path.join(bx, "profiles", "spare.yml")));
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(r.backup.home, "preferences.json"), "utf8")), { language: "zh-CN" });
   assert.ok(!fs.existsSync(preferencesPath(w.env)));
-  // Each repository loads with its values from the new files.
+  assert.throws(() => load(x), /old config location/);
+  assert.equal(apply(w, x).status, "applied");
   for (const s of [x, y]) {
     const cfg = load(s);
     assert.deepEqual(cfg.errors, []);
@@ -196,12 +197,11 @@ test("AC-4: a failure before the writes, after the writes and between two switch
     const { w, x, y } = twoRepos();
     assert.throws(() => apply(w, y, { stage: stopAt(at, repo) }), /injected failure/, name);
     for (const s of [x, y]) {
-      const cfg = load(s);
-      assert.deepEqual(cfg.errors, [], `${name}: ${s.slug} loads`);
-      assert.equal(cfg.config.dispatch.capacity.implementer, 3, name);
+      assert.throws(() => load(s), /old config location/);
     }
     const retry = apply(w, y);
     assert.equal(retry.status, "applied", name);
+    apply(w, x);
     for (const s of [x, y]) {
       assert.equal(s.layout(), "machine", name);
       assert.ok(!fs.existsSync(s.profilesDir), name);
@@ -269,10 +269,16 @@ test("AC-5: in a primary checkout with a recorded commit that has the old path, 
     clearResolvedConfig();
     return migrate(x, { ghFor: () => null, stateDir: stateDirOf("acme/x", w.env), by: "alice", now: () => (clock += 60_000), ...opts });
   };
+  assert.throws(() => load(x), /old config location/);
   const first = run({ apply: true });
   assert.match(first.out, /layout: wrote/);
   assert.ok(fs.existsSync(path.join(x.root, ".github", "apm", "config.yml")), "the first apply renamed the file");
   assert.ok(!fs.existsSync(path.join(x.root, ".github", "apm.example.yml")));
+  assert.throws(() => load(x), { code: "REPO_BASE_INVALID" });
+  git("add", "-A");
+  git("commit", "-qm", "rename");
+  writeRepoBase(stateDirOf("acme/x", w.env), { branch: "main", sha: git("rev-parse", "HEAD") });
+  assert.deepEqual(load(x).errors, []);
   // Every backup folder (of the config home and of each repository folder) is a file path in the snapshot.
   const backups = () => Object.keys(snap(w)).filter((p) => p.includes(`${path.sep}backup${path.sep}`)).sort();
   const before = backups();
@@ -388,8 +394,9 @@ test("review 2: a profile that changed after the plan is not switched, and a ret
   assert.throws(() => apply(w, y, { stage: change }), /acme\/x: its profiles or its active file changed while the step ran/);
   assert.equal(x.layout(), "legacy");
   assert.equal(y.layout(), "legacy", "no repository switched");
-  assert.deepEqual(load(x).errors, []);
+  assert.throws(() => load(x), /old config location/);
   assert.equal(apply(w, y).status, "applied");
+  apply(w, x);
   assert.equal(load(x).config.permissions.rules.implementer.length, 2, "the retry has the change");
 });
 

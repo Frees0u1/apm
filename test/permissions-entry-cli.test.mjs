@@ -23,7 +23,7 @@ const setup = (example = EXAMPLE) => {
   const root = tmp("apm-entry-cli-repo-");
   const env = { APM_CONFIG_HOME: tmp("apm-entry-cli-home-"), XDG_STATE_HOME: tmp("apm-entry-cli-state-"), HOME: "/nonexistent" };
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
-  const exampleFile = path.join(root, ".github", "apm.example.yml");
+  const exampleFile = path.join(root, ".github", "apm", "config.yml");
   fs.writeFileSync(exampleFile, example);
   let t = Date.parse("2026-12-26T10:00:00Z");
   const store = new ConfigStore({ root, slug: "acme/widgets", env, now: () => t });
@@ -50,7 +50,9 @@ test("add: allow, ask and deny entries go to permissions.yml entries; --for and 
 });
 
 test("add: repo scope writes into the file the working tree has, in the order of section P6 (the new path first)", () => {
-  const { store, exampleFile } = setup(CLEAN);
+  const { store } = setup(CLEAN);
+  const exampleFile = path.join(store.root, ".github", "apm.example.yml");
+  fs.writeFileSync(exampleFile, CLEAN);
   const newFile = path.join(store.root, ".github", "apm", "config.yml");
   fs.writeFileSync(newFile, CLEAN);
   const before = read(exampleFile);

@@ -77,7 +77,7 @@ test("cli: decide takes the answering person from gh, never from --by or the OS 
   }
   assert.equal(decisions.readDecision(dir, d.id).status, "open");
   // A signed-out or stranger gh with an unreadable config is not let through: nobody is a maintainer then.
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "maintainers: [\n");
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), "maintainers: [\n");
   for (const login of ["", "mallory"]) {
     env.STUB_GH_LOGIN = login;
     const r = run("decide", d.id, "model-1");

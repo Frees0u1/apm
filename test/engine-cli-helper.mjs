@@ -24,10 +24,10 @@ export function scratch(t) {
   // `gh api user` answers STUB_GH_LOGIN (fails when it is unset: not signed in); anything else answers `[]`.
   fs.writeFileSync(path.join(bin, "gh"), `#!/bin/sh\necho "$*" >> ${JSON.stringify(log)}\nif [ "$1 $2" = "api user" ]; then\n  [ -n "$STUB_GH_LOGIN" ] && echo "$STUB_GH_LOGIN" && exit 0\n  exit 1\nfi\necho '[]'\n`, { mode: 0o755 });
   spawnSync("git", ["init", "-q"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"));
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
-  const env = { ...process.env, XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), template.replace("[octocat]", "[alice]"));
+  const env = { ...process.env, APM_CONFIG_HOME: path.join(state, "config"), XDG_STATE_HOME: state, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const store = useLocalProfile(repo, { env });
   // A person at a terminal: no agent-session marker (npm test may itself run inside one), gh signed in as a maintainer.
   for (const k of ["PASEO_AGENT_ID", "APM_ROLE", "ANTIGRAVITY_AGENT", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI", "APM_IDENTITY"]) delete env[k];

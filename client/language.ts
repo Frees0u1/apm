@@ -1,4 +1,4 @@
-// The board preferences come from settings.yml of the config home (preferences.json is the language fallback): the board
+// The board preferences come from settings.yml of the config home: the board
 // language (report.language) and the host time zone (report.timeZone). One query holds both, so every reader shows one value.
 // A failed read, no file or a tag with no catalog leaves English (the i18n lookup falls back). The query refetches every
 // REFRESH_MS, so a CLI change reaches an open board on the next poll. The cache rules are in preferences-cache.ts.

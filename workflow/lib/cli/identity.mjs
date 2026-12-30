@@ -115,7 +115,7 @@ async function guide(cli, { k, ident, repo }) {
       `      apm-flow identity keys --slug <the App's slug> --client-id <Client ID>`,
       `${done(facts?.installed)} 3. Install the App on ${slug} only (before or after step 2)${facts?.installUrl ? `: ${facts.installUrl}` : " (\"Install App\" on the App's page)"}.`,
       `${done(perms && !perms.length)} 4. The installation has accepted those permissions${perms?.length ? ` (missing: ${ident.permissionLines(Object.fromEntries(perms.map((m) => [m.name, m.want]))).join(", ")}; when you change an App's permissions later, its owner accepts them on the installation's page)` : ""}.`,
-      `${done(config.identity === "app")} 5. identity: app and appSlug in ${k.configStore(repo.root).layout() === "legacy" ? "your active local profile" : `repos.${slug} in settings.yml`} (automatic: step 2 sets them).`,
+      `${done(config.identity === "app")} 5. identity: app and appSlug in repos.${slug} in settings.yml (automatic: step 2 sets them).`,
       `${done(ghFirst)} 6. Agent sessions run the gh wrapper first: apm-flow identity session --shell (all providers) or --provider claude.`,
       `${done(gitViaGh)} 7. git pushes with gh's credentials: gh auth setup-git.`,
       "",
@@ -127,7 +127,7 @@ async function guide(cli, { k, ident, repo }) {
 }
 
 // Where identity and appSlug went, for the output: the active profile (old layout), else the section of this repository.
-const wroteWhere = ({ file, layout, section }) => (layout === "legacy" ? "your active local profile" : `${section} in ${file}`);
+const wroteWhere = ({ file, section }) => `${section} in ${file}`;
 
 // Reuse already-saved keys for the same App (including private Apps, where GET /apps/<slug> returns 404).
 async function reuseSavedKeys(cli, { k, ident, repo }, appSlug) {

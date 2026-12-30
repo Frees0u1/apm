@@ -238,6 +238,8 @@ Use this checklist once, for the PR that renames the state. The new engine refus
 
 ## 4. One-time rollout: the one-home layout (#2188)
 
+Complete this checklist on v0.7.5 before you install the release that includes #2248. Check each default branch for `.github/apm/config.yml`. Run `apm-flow resume` after the rename PR merges. Check `apm-flow doctor` for E1 and remove old repository overrides that give W9.
+
 Use this checklist once for each repository that APM runs. The rename PR of a repository removes the keys whose home is not `repo`, so it comes last. Run one command per shell call. The guide is in [docs/configuration.md](../../docs/configuration.md#migration-guide). The steps of `migrate` are in [section P7 of the spec](../../workflow/spec/config.md#p7-migration-and-compatibility).
 
 1. **Upgrade every machine and every CI job** of the repository to a kit that reads both `.github/apm/config.yml` and `.github/apm.example.yml`. Use section 1 or section 2 for each machine. Check each machine:

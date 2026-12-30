@@ -14,8 +14,7 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
-import { W1 } from "../shared/repo-config.mjs";
-import { useLocalProfile } from "./profile-helper.mjs";
+import { selectMachineProfile } from "../server/settings.mjs";
 
 const real = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const sh = (cwd, ...args) => assert.equal(spawnSync("git", args, { cwd, encoding: "utf8" }).status, 0);
@@ -35,7 +34,7 @@ function scratch(t, { origin = "https://github.com/acme/widgets.git" } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-gitfacts-")));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const repo = path.join(dir, "repo");
-  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   sh(repo, "init", "-q");
   if (origin) sh(repo, "remote", "add", "origin", origin);
   fs.writeFileSync(path.join(repo, "f"), "x");
@@ -108,8 +107,10 @@ function store(t, repo, { now } = {}) {
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = { ...process.env, APM_CONFIG_HOME: path.join(home, "config"), XDG_STATE_HOME: path.join(home, "state") };
   const s = new ConfigStore({ root: repo, slug: repoSlug(repo), env, ...(now ? { now } : {}) });
-  s.writeProfileText("default", "report:\n  language: en\n", { by: "test", replace: true });
-  s.use("default", "test");
+  s.writeMachineProfile("default", "dispatch: {provider: codex}\n", { by: "test", replace: true });
+  selectMachineProfile(env, undefined, "default");
+  fs.mkdirSync(s.dir, { recursive: true });
+  s.editSettings({ "report.language": "en" }, { by: "test" });
   return s;
 }
 test("config cache: each source gives the new config on the next read (AC-4)", (t) => {
@@ -117,20 +118,20 @@ test("config cache: each source gives the new config on the next read (AC-4)", (
   clearResolvedConfig();
   const s = store(t, repo);
   const rd = () => resolveConfig(s, { includeKit: false }).config;
-  assert.equal(rd().report.language, "en");
+  assert.equal(rd().dispatch.provider, "codex");
 
   // the active profile's file
-  s.writeProfileText("default", "report:\n  language: fr\n", { by: "test", replace: true });
-  assert.equal(rd().report.language, "fr");
+  s.writeMachineProfile("default", "dispatch: {provider: claude}\n", { by: "test", replace: true });
+  assert.equal(rd().dispatch.provider, "claude");
 
   // another profile becomes active
-  s.writeProfileText("other", "report:\n  language: de\n", { by: "test", replace: true });
-  s.use("other", "test");
-  assert.equal(rd().report.language, "de");
-  s.use("default", "test");
+  s.writeMachineProfile("other", "dispatch: {provider: agy}\n", { by: "test", replace: true });
+  selectMachineProfile(s.env, undefined, "other");
+  assert.equal(rd().dispatch.provider, "agy");
+  selectMachineProfile(s.env, undefined, "default");
 
   // the repository file in the tree (a primary checkout with nothing recorded reads the tree)
-  const example = path.join(repo, ".github", "apm.example.yml");
+  const example = path.join(repo, ".github", "apm", "config.yml");
   fs.writeFileSync(example, "maintainers: [alice]\n");
   assert.deepEqual(rd().maintainers, ["alice"]);
   fs.writeFileSync(example, "maintainers: [bob, carol]\n");
@@ -145,7 +146,7 @@ test("config cache: a new recorded base commit gives its repository config (AC-4
   const { repo } = scratch(t);
   clearResolvedConfig();
   const s = store(t, repo);
-  const example = path.join(repo, ".github", "apm.example.yml");
+  const example = path.join(repo, ".github", "apm", "config.yml");
   const commit = (text) => {
     fs.writeFileSync(example, text);
     sh(repo, "add", ".github");
@@ -181,7 +182,7 @@ test("config cache: a repository layer that fell back is not kept (review 2)", (
   const { repo } = scratch(t);
   clearResolvedConfig();
   const s = store(t, repo);
-  const example = path.join(repo, ".github", "apm.example.yml");
+  const example = path.join(repo, ".github", "apm", "config.yml");
   fs.writeFileSync(example, "maintainers: [tree]\n");
   sh(repo, "add", ".github");
   sh(repo, "commit", "-q", "-m", "c");
@@ -198,9 +199,7 @@ test("config cache: a repository layer that fell back is not kept (review 2)", (
   assert.match(r1.warnings.join("\n"), /cannot be read/);
   fail = false;
   const r2 = resolveConfig(s, { includeKit: false });
-  // Only W1 remains of the repository layer: the repository has the old config file. The "cannot be read" warning is gone.
-  // The warnings of the old layout (W3, W5) come from the profile, not from the repository layer.
-  assert.deepEqual(r2.warnings.filter((w) => !/old location of the profiles| has its home in /.test(w)), [W1]);
+  assert.doesNotMatch(r2.warnings.join("\n"), /cannot be read/);
   assert.deepEqual(r2.config.maintainers, ["tree"]);
 });
 
@@ -242,8 +241,10 @@ test("warm worker: a second panel-live, merge-queue and config-view read starts 
     fs.rmSync(stateHome, { recursive: true, force: true });
   });
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
-  useLocalProfile(repo);
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), template.replace("[octocat]", "[alice]"));
+  const config = new ConfigStore({ root: repo, slug: repoSlug(repo) });
+  config.writeMachineProfile("default", "{}\n", { by: "test", replace: true });
+  selectMachineProfile(process.env, undefined, "default");
   clearResolvedConfig();
   const calls = counting(t);
   const ask = (op) => handleRequest(JSON.stringify({ id: 1, op }), { root: repo });

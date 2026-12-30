@@ -90,7 +90,7 @@ test("cli: status reads a fresh snapshot instead of listing GitHub, and lists ru
 
 test("cli: without an active local profile, commands say to run apm-flow migrate", (t) => {
   const { store, run } = scratch(t);
-  fs.rmSync(store.activeFile);
+  fs.rmSync(path.join(store.env.APM_CONFIG_HOME, "settings.yml"));
   const r = run("status", "--fast");
   assert.equal(r.status, 1);
   assert.match(r.stderr, /no active local profile for this repository: run apm-flow migrate/);

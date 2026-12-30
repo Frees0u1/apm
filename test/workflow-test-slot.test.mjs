@@ -4,17 +4,18 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import YAML from "yaml";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { EXAMPLE_PATH } from "../workflow/lib/config.mjs";
+import { configStore } from "../workflow/lib/config.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { validateValue } from "../shared/config-schema.mjs";
-import { W1 } from "../shared/repo-config.mjs";
+import { REPO_CONFIG_PATH as EXAMPLE_PATH } from "../shared/repo-config.mjs";
 import { MANIFEST } from "../workflow/lib/manifest.mjs";
 import {
   acquireSlot, activeTestsIn, commandArgv, CORES_PER_RUN, hasActiveTest, isAlive, MARKER_MAX_AGE_MS, recordChild, releaseSlot, runTest, SKIP_LINE, slotCount, waitReporter,
 } from "../workflow/lib/test-slot.mjs";
-import { useLocalProfile } from "./profile-helper.mjs";
+import { selectMachineProfile } from "../server/settings.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SLOT_MODULE = pathToFileURL(path.join(ROOT, "workflow", "lib", "test-slot.mjs")).href;
@@ -477,7 +478,10 @@ function repo({ baseCmd, treeCmd = baseCmd, profile = "report: {language: en}\n"
   git(root, "remote", "add", "origin", `https://github.com/acme/${path.basename(root)}.git`);
   git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "HEAD"));
   if (record) writeRepoBase(stateDirOf(`acme/${path.basename(root)}`), { branch: "main", sha: sha ?? git(root, "rev-parse", "HEAD") });
-  useLocalProfile(root, { text: profile });
+  const store = configStore(root);
+  store.writeMachineProfile("default", "{}\n", { by: "test", replace: true });
+  store.editSettings({ engine: YAML.parse(profile).engine ?? {} }, { by: "test" });
+  selectMachineProfile(process.env, undefined, "default");
   const tree = path.join(root, ".worktrees", "issue-1");
   git(root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
   put(tree, EXAMPLE_PATH, withTest(treeCmd));
@@ -572,9 +576,7 @@ test("apm-flow test: an empty commands.test on the default branch prints the ski
   const { tree } = repo({ baseCmd: "", treeCmd: "node mark.mjs branch 1" });
   const r = await cliTest(tree);
   assert.equal(r.code, 0, r.stderr);
-  // The repository still has the old config file, so W1 comes first (section P7 of workflow/spec/config.md).
-  // The keys of the old repository file outside their home (W7) warn too; only W1 and the skip line are checked here.
-  assert.equal(r.stderr.split("\n").filter((l) => !/ has its home in |old location of the profiles/.test(l)).join("\n"), `warning: ${W1}\n${SKIP_LINE}\n`);
+  assert.equal(r.stderr, `${SKIP_LINE}\n`);
   assert.equal(fs.existsSync(r.slotDir), false, "no slot folder");
   assert.equal(fs.existsSync(path.join(tree, "branch.ran")), false);
 });
@@ -596,7 +598,7 @@ test("apm-flow test: takes arguments from no one", async () => {
   assert.equal(fs.existsSync(path.join(tree, "base.ran")), false);
 });
 
-test("apm-flow test: testSlots from the profile limits the runs; 2 repositories share one slot folder", async () => {
+test("apm-flow test: testSlots from settings limits the runs; 2 repositories share one slot folder", async () => {
   const gate = path.join(tmp(), "gate");
   const cmd = `node -e 'const f=require("node:fs");f.appendFileSync(${JSON.stringify(`${gate}.log`)},"s "+Date.now()+"\\n");const i=setInterval(()=>{if(f.existsSync(${JSON.stringify(gate)})){f.appendFileSync(${JSON.stringify(`${gate}.log`)},"e "+Date.now()+"\\n");clearInterval(i)}},20)'`;
   const profile = "report: {language: en}\nengine: {hostLoad: {testSlots: 1}}\n";

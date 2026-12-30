@@ -41,7 +41,7 @@ const profile = (store, name, text) => fs.writeFileSync(store.profileFile(name),
 const read = (file) => fs.readFileSync(file, "utf8");
 // loadConfig for this fixture's store: the layers and the validation, as loadConfig runs them.
 function loadConfig(store) {
-  const r = resolveConfig(store, { includeKit: false });
+  const r = resolveConfig(store, { includeKit: false, local: true });
   const errors = [...r.errors, ...validateConfig(r.config).errors];
   if (errors.length) throw new Error(`invalid:\n- ${errors.join("\n- ")}`);
   return validateConfig(r.config).config;
@@ -68,7 +68,7 @@ test("capacity: an old dispatch.maxImplementers in any layer is a warning that a
     { id: "o1", kind: "override", at: "2026-12-18T09:00:00Z", by: "alice", key: "dispatch.maxImplementers", value: 1 },
   ] }));
   store.use("p", "alice");
-  const live = resolveConfig(store, { includeKit: false });
+  const live = resolveConfig(store, { includeKit: false, local: true });
   assert.deepEqual(live.errors, []);
   assert.ok(live.warnings.some((w) => /^runtime o1: dispatch\.maxImplementers is renamed to dispatch\.capacity\.implementer/.test(w)));
   assert.equal(live.config.dispatch.capacity.implementer, 4);
@@ -148,7 +148,7 @@ test("capacity migrate: moves the value when the new key is unset, drops the old
   assert.match(read(path.join(store.profilesDir, backups.find((f) => f.startsWith("moved")))), /maxImplementers: 2 # two/);
   assert.equal(read(path.join(root, ".github", "apm.yml")), legacy, "the v1 file is never edited");
   assert.deepEqual(store.runtime().map((e) => e.id), ["p1"], "only the stale override is dropped");
-  assert.equal(resolveConfig(store).errors.length, 0);
+  assert.equal(resolveConfig(store, { local: true }).errors.length, 0);
   assert.equal(loadConfig(store).dispatch.capacity.implementer, 2);
 
   assert.equal(capacityIsEmpty(planCapacity(store)), true);
