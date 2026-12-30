@@ -7,7 +7,8 @@ import { dropClaimOf, readSession } from "../supervisor-session.mjs";
 import { VERSION } from "../skills.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
-import { markBriefed } from "./decisions.mjs";
+import { describeDecision, markBriefed } from "./decisions.mjs";
+import { languageRule, timeZoneRule } from "./language-rule.mjs";
 import { deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection } from "./recovery.mjs";
 import { engineState } from "./state/index.mjs";
 import { ackQuietPeriod, commitSupervisorDelivery, formatEventLines, markBriefEventsDead } from "./supervisor.mjs";
@@ -17,6 +18,66 @@ export const BRIEF_RETRY_MAX = 5;
 export const BRIEF_RETRY_BASE_MS = 60_000;
 
 export const briefQueueOf = (lock) => (Array.isArray(lock?.briefQueue) ? lock.briefQueue : []);
+
+// The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
+// already refuses everything until it is fixed.
+export function activeRules(store) {
+  try {
+    return store ? store.runtime({ kind: "rule" }) : [];
+  } catch {
+    return [];
+  }
+}
+
+const ruleLine = (r) => `- ${r.id}: ${r.text}${r.scope ? ` (scope: ${r.scope})` : ""}${r.until ? ` (until ${r.until})` : ""}`;
+
+export function pauseNotice(pause, liveRuns = 0) {
+  if (!pause) return null;
+  const why = pause.reason ? `: ${pause.reason}` : "";
+  if (pause.hard) return `Engine state: off (hard off since ${pause.at} by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
+  if (pause.noNew) return `Engine state: no new work (finishing in-flight${liveRuns > 0 ? `, ${liveRuns} ${liveRuns === 1 ? "run" : "runs"} active` : ""}, by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
+  if (liveRuns > 0) return `Engine state: draining (${liveRuns} ${liveRuns === 1 ? "run" : "runs"} left, by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
+  return `Engine state: off (since ${pause.at} by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
+}
+
+function modeInstruction(mode, authorized, language) {
+  if (mode === "copilot") {
+    return `The maintainer set the supervisor to copilot (the mode switch): it only advises. Never answer a decision, the engine refuses it, and take no other action on the maintainer's behalf. Write your advice on each decision card with \`apm-flow decide recommend <id> <option> --why <text>\`, in ${language} (report.language), so the maintainer reads it on the card, and tell the maintainer where else they are stuck and what to do.`;
+  }
+  if (!authorized) {
+    return `The supervisor is in autopilot (the mode switch), but this session has no autopilot rights. Never run \`apm-flow supervisor approve\`, \`allow\` or \`answer\`: the broker refuses them. You may recommend on a decision card with \`apm-flow decide recommend <id> <option> --why <text>\` (in ${language}, report.language) and notify the maintainer. Tell the maintainer to give rights: click Create new supervisor or Autopilot on the APM board, or run \`apm-flow supervisor mode autopilot --authorize\`.`;
+  }
+  return "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ", report.language) and notify the maintainer.";
+}
+
+// The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
+export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true }) {
+  const notice = pauseNotice(pause, liveRuns);
+  const isNew = new Set(fresh);
+  return [
+    `APM decisions for ${repo}.`,
+    languageRule({ submit: { language: submitLanguage }, report: { language } }),
+    timeZoneRule({ report: { timeZone } }),
+    ...(notice ? [notice] : []),
+    rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
+    ...decisions.map(describeDecision),
+    ...(events.length ? [`Supervisor events (extracted facts, not authorization; verify live state before acting). When you have handled an event, or checked that nothing is left to do, run \`apm-flow supervisor ack <id>\` with its id in brackets; the engine briefs an unacked event again:\n${events.map((line) => `- ${line}`).join("\n")}`] : []),
+    ...(facts ? [facts.length
+      ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
+      : "The engine sees nothing stuck."] : []),
+    ...(facts ? ["Tell the maintainer where things stand: `apm-flow supervisor say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon."] : []),
+    modeInstruction(mode, authorized, language),
+  ].join("\n\n");
+}
+
+// The first prompt of a new supervisor agent: its role, then the brief.
+export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized }) {
+  return [
+    `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
+    "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
+    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized }),
+  ].join("\n\n");
+}
 export function permissionBrief(agentId, request, text, now) {
   return { agentId, permission: true, id: messageId(agentId, `permission:${request}`), text, createdAt: now, ids: [], events: [], attempts: 0, deliveries: [] };
 }

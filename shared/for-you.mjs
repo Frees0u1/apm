@@ -231,7 +231,7 @@ function prSupervisorStatus(p, placed, headSha, supervisorInbox) {
   const hit = supervisorInbox?.byKey?.[`pr:${p.pr}:${headSha}`];
   if (hit) return hit;
   // The maintainer account wrote this PR and the supervisor cannot approve it: no entry means nothing to show.
-  return p.mine === true ? OUT_OF_SCOPE : PENDING;
+  return p.mine === true ? OUT_OF_SCOPE : (supervisorInbox?.quietPrStatus ?? PENDING);
 }
 
 function classifyInbox(permissions, decisions, isAutopilot, supervisorInbox) {

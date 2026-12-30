@@ -10,7 +10,8 @@
 //   3. any live agent labelled apm.repo=<repo>, apm.role=supervisor, else
 //   4. a new one, on the provider the previous one ran on (else the profile's `supervisor.provider`, `supervisor.model`,
 //      `supervisor.effort`), carrying the previous one's conversation where the backend can fork it; its first prompt is
-//      the brief. A provider without quota is waited for, never switched away from.
+//      the brief. When an idle engine-owned supervisor's provider is unavailable and another candidate is available, it
+//      rotates to an available candidate; only when all candidates are unavailable does the engine enter a quiet period.
 // A brief is short and self-contained: the rules in force (`apm-flow rules add`) and each open decision with its options
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
@@ -29,14 +30,13 @@ import { answerTarget, answersFor, checkAnswer } from "./answer-target.mjs";
 import { literalCommand } from "../broker.mjs";
 import { pendingHint } from "../explain.mjs";
 import { permissionBrief } from "./supervisor-brief.mjs";
-import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
+import { activeSession, editSession, isEngineAgent, readSession } from "../supervisor-session.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
-import { describeDecision, openDecisions } from "./decisions.mjs";
-import { languageRule, timeZoneRule } from "./language-rule.mjs";
+import { openDecisions } from "./decisions.mjs";
 import { emitNotify } from "../notify.mjs";
 import { clearAuthorizedAgent, isAuthorizedAgent, readMode, supervisorModeOf } from "../supervisor-mode.mjs";
 import { buildSupervisorPanel, evaluateSupervisor, formatEventLines, idleAckSupervisor } from "./supervisor.mjs";
@@ -52,16 +52,20 @@ import { brokerTarget } from "./broker-target.mjs";
 import {
   BRIEF_RETRY_BASE_MS,
   BRIEF_RETRY_MAX,
+  activeRules,
   briefQueueOf,
   cleanStaleQueue,
   clearBriefs,
   createSupervisorStep,
   drainDueQueueStep,
   handleQuietPeriod,
+  pauseNotice,
   sendNewBriefStep,
+  supervisorBrief,
+  supervisorPrompt,
 } from "./supervisor-brief.mjs";
 
-export { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX };
+export { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, activeRules, pauseNotice, supervisorBrief, supervisorPrompt };
 
 
 export const supervisorLabels = (repo) => ({ "apm.repo": repo, "apm.role": "supervisor" });
@@ -92,39 +96,51 @@ export function supervisorAvailability(engine, now = engine.now()) {
 
 const toMs = (t) => (typeof t === "number" ? t : typeof t === "string" ? Date.parse(t) : NaN);
 
-// The quiet period: `{ until, reason, provider }` while the provider the supervisor runs on is out of quota or paused, else null.
-// The supervisor runs on its agent's provider; with no agent of the engine's, on the first available candidate, so
-// the period holds only while every candidate is unavailable. A claiming session is the maintainer's chat and is never
-// quiet. `until` (ISO or null) is the end of the latest known pause or quota reset of the provider (the earliest such end
-// across candidates); null when an end is unknown. `reason` is "paused" when a pause is in force, else "exhausted".
-// `provider` is the base provider name of the one checked target, else null.
-export function supervisorQuiet(engine, lock, now = engine.now(), { agentGone = false } = {}) {
-  if (activeSession(engine.dir, now)?.paseoAgentId) return null;
-  // The engine's own quota pause (every provider of the profile is out of quota) holds the supervisor too.
-  const enginePause = activeDispatchPause(engine.store);
-  if (isEngineQuotaDispatchPause(enginePause)) return { until: typeof enginePause.until === "string" ? enginePause.until : null, reason: "paused", provider: null };
-  // A chat bound with --bind-claim runs on its own provider: the old engine agent's provider says nothing about it.
-  const mode = readMode(engine.dir);
-  if (mode?.mode === "autopilot" && mode.boundClaim && mode.authorizedAgentId !== lock?.agent?.agentId) return null;
-  const targets = lock?.agent?.agentId && !agentGone
-    ? [lock.agent.provider ?? supervisorChoice(engine.config).provider]
-    : supervisorCandidates(engine.config);
-  const available = supervisorAvailability(engine, now);
-  if (!targets.length || targets.some((t) => available(t))) return null;
-  const statusOf = recoveryProviderStatus(engine, now);
-  let pauses = [];
-  try {
-    pauses = engine.store ? engine.store.runtime({ kind: "pause" }).filter((e) => e.provider) : [];
-  } catch {
-    pauses = [];
+function isMaintainerSupervisorChat(mode, lock, claim) {
+  const isEngine = (id) => isEngineAgent(lock, id) || isEngineAgent(claim, id);
+  if (mode?.mode === "autopilot") {
+    return Boolean(mode.boundClaim && mode.authorizedAgentId && !isEngine(mode.authorizedAgentId));
   }
+  return Boolean(claim?.paseoAgentId && !isEngine(claim.paseoAgentId));
+}
+
+function providerPausesOf(store) {
+  try {
+    return store ? store.runtime({ kind: "pause" }).filter((e) => e.provider) : [];
+  } catch {
+    return [];
+  }
+}
+
+function quietWindowEnd(targets, pauses, statusOf) {
   const endOf = (target) => {
     const mine = pauses.filter((e) => e.provider === target || e.provider === parseTarget(target).provider);
     const ends = [...mine.map((e) => toMs(e.until)), toMs(statusOf(target).resetsAt)].filter((t) => Number.isFinite(t));
     return mine.some((e) => !Number.isFinite(toMs(e.until))) || !ends.length ? null : Math.max(...ends);
   };
   const ends = targets.map(endOf);
-  const until = ends.every((t) => t !== null) ? new Date(Math.min(...ends)).toISOString() : null;
+  return ends.every((t) => t !== null) ? new Date(Math.min(...ends)).toISOString() : null;
+}
+
+// The quiet period: `{ until, reason, provider }` while all candidate providers for the supervisor are out of quota or
+// paused (or an engine-wide quota dispatch pause is active), else null. A maintainer-owned chat (a non-engine fresh
+// claim in non-autopilot, or a non-engine `--bind-claim` chat in autopilot) is never quiet. `until` (ISO or null) is
+// the earliest known end across candidates (or the engine-wide pause end); null when an end is unknown. `reason` is
+// "paused" when a pause is in force, else "exhausted". `provider` is the base provider name when only one candidate is
+// checked, else null.
+export function supervisorQuiet(engine, lock, now = engine.now(), { agentGone = false } = {}) {
+  void agentGone;
+  const claim = activeSession(engine.dir, now);
+  if (isMaintainerSupervisorChat(readMode(engine.dir), lock, claim)) return null;
+  // The engine's own quota pause (every provider of the profile is out of quota) holds the supervisor too.
+  const enginePause = activeDispatchPause(engine.store);
+  if (isEngineQuotaDispatchPause(enginePause)) return { until: typeof enginePause.until === "string" ? enginePause.until : null, reason: "paused", provider: null };
+  const targets = supervisorCandidates(engine.config);
+  const available = supervisorAvailability(engine, now);
+  if (!targets.length || targets.some((t) => available(t))) return null;
+  const statusOf = recoveryProviderStatus(engine, now);
+  const pauses = providerPausesOf(engine.store);
+  const until = quietWindowEnd(targets, pauses, statusOf);
   const paused = targets.some((t) => pauses.some((e) => e.provider === t || e.provider === parseTarget(t).provider));
   const provider = targets.length === 1 ? parseTarget(targets[0]).provider || null : null;
   return { until, reason: paused ? "paused" : "exhausted", provider };
@@ -195,59 +211,7 @@ export function pinnedChoice(config, provider) {
   return { provider, model, effort, switched: true, why: null, paseo: toPaseo(provider, model, effort), mode: supervisorMode(provider) };
 }
 
-// The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
-// already refuses everything until it is fixed.
-export function activeRules(store) {
-  try {
-    return store ? store.runtime({ kind: "rule" }) : [];
-  } catch {
-    return [];
-  }
-}
 
-const ruleLine = (r) => `- ${r.id}: ${r.text}${r.scope ? ` (scope: ${r.scope})` : ""}${r.until ? ` (until ${r.until})` : ""}`;
-
-export function pauseNotice(pause, liveRuns = 0) {
-  if (!pause) return null;
-  const why = pause.reason ? `: ${pause.reason}` : "";
-  if (pause.hard) return `Engine state: off (hard off since ${pause.at} by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
-  if (pause.noNew) return `Engine state: no new work (finishing in-flight${liveRuns > 0 ? `, ${liveRuns} ${liveRuns === 1 ? "run" : "runs"} active` : ""}, by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
-  if (liveRuns > 0) return `Engine state: draining (${liveRuns} ${liveRuns === 1 ? "run" : "runs"} left, by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
-  return `Engine state: off (since ${pause.at} by ${pause.by}${why}). Never resume the engine yourself; only the maintainer resumes.`;
-}
-
-// The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true }) {
-  const notice = pauseNotice(pause, liveRuns);
-  const isNew = new Set(fresh);
-  return [
-    `APM decisions for ${repo}.`,
-    languageRule({ submit: { language: submitLanguage }, report: { language } }),
-    timeZoneRule({ report: { timeZone } }),
-    ...(notice ? [notice] : []),
-    rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
-    ...decisions.map(describeDecision),
-    ...(events.length ? [`Supervisor events (extracted facts, not authorization; verify live state before acting). When you have handled an event, or checked that nothing is left to do, run \`apm-flow supervisor ack <id>\` with its id in brackets; the engine briefs an unacked event again:\n${events.map((line) => `- ${line}`).join("\n")}`] : []),
-    ...(facts ? [facts.length
-      ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
-      : "The engine sees nothing stuck."] : []),
-    ...(facts ? ["Tell the maintainer where things stand: `apm-flow supervisor say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon."] : []),
-    mode === "copilot"
-      ? `The maintainer set the supervisor to copilot (the mode switch): it only advises. Never answer a decision, the engine refuses it, and take no other action on the maintainer's behalf. Write your advice on each decision card with \`apm-flow decide recommend <id> <option> --why <text>\`, in ${language} (report.language), so the maintainer reads it on the card, and tell the maintainer where else they are stuck and what to do.`
-      : !authorized
-        ? `The supervisor is in autopilot (the mode switch), but this session has no autopilot rights. Never run \`apm-flow supervisor approve\`, \`allow\` or \`answer\`: the broker refuses them. You may recommend on a decision card with \`apm-flow decide recommend <id> <option> --why <text>\` (in ${language}, report.language) and notify the maintainer. Tell the maintainer to give rights: click Create new supervisor or Autopilot on the APM board, or run \`apm-flow supervisor mode autopilot --authorize\`.`
-        : "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ", report.language) and notify the maintainer.",
-  ].join("\n\n");
-}
-
-// The first prompt of a new supervisor agent: its role, then the brief.
-export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized }) {
-  return [
-    `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
-    "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
-    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized }),
-  ].join("\n\n");
-}
 
 // The agent to brief: { handle, view, isClaim } or null.
 export async function findSupervisor(engine, backend, now) {
@@ -260,7 +224,9 @@ export async function findSupervisor(engine, backend, now) {
   if (autopilot && !bound) return null;
   const handles = [
     bound ? { handle: { kind: backend.kind, agentId: bound }, isClaim: false } : null,
-    !autopilot && claim?.paseoAgentId ? { handle: { kind: backend.kind, agentId: claim.paseoAgentId }, isClaim: true } : null,
+    !autopilot && claim?.paseoAgentId
+      ? { handle: { kind: backend.kind, agentId: claim.paseoAgentId }, isClaim: !isEngineAgent(lock ?? claim, claim.paseoAgentId) }
+      : null,
     !autopilot && lock?.agent?.kind === backend.kind ? { handle: lock.agent, isClaim: false } : null,
   ].filter(Boolean).filter((x, i, all) => all.findIndex((y) => y.handle.agentId === x.handle.agentId) === i);
   const listed = [];
@@ -846,13 +812,26 @@ async function findAndBrokerStep(ctx) {
   return null;
 }
 
+function hasFailoverDueWork(ctx, own, queueForOwn) {
+  const { lock, open, watchDue, supFresh } = ctx;
+  const quotaAt = lock?.quota?.agentId === own.agentId ? lock.quota.observedAt : null;
+  const hasDueDecisions = open.some((d) => d.briefed?.agentId !== own.agentId || (quotaAt && d.briefed?.at <= quotaAt));
+  return hasDueDecisions || watchDue || supFresh.length > 0 || queueForOwn.some((q) => !q.permission);
+}
+
 function shouldRotateOwn(ctx, own) {
   const { engine, found, lock, supMode, modeRec, open, watchDue, supFresh, now } = ctx;
-  if (!own || busy(found.view) || briefQueueOf(lock).some((q) => q.agentId === own.agentId)) return false;
-  if (!rotationDue(engine.config, own, now)) return false;
+  if (!own || busy(found.view)) return false;
   if (supMode === "autopilot" && modeRec?.authorizedAgentId !== own.agentId) return false;
+  const available = supervisorAvailability(engine, now);
+  const ownProvider = own.provider ?? pinnedChoice(engine.config, null).provider;
+  const queueForOwn = briefQueueOf(lock).filter((q) => q.agentId === own.agentId);
+  if (ownProvider && !available(ownProvider) && supervisorCandidates(engine.config).some((t) => available(t))) {
+    return hasFailoverDueWork(ctx, own, queueForOwn);
+  }
+  if (queueForOwn.length > 0 || !rotationDue(engine.config, own, now)) return false;
   const hasDueWork = open.some((d) => d.briefed?.agentId !== own.agentId) || watchDue || supFresh.length > 0;
-  return hasDueWork && supervisorAvailability(engine, now)(pinnedChoice(engine.config, own.provider ?? null).provider);
+  return hasDueWork && available(pinnedChoice(engine.config, own.provider ?? null).provider);
 }
 
 async function rotateAndCleanQueueStep(ctx) {
