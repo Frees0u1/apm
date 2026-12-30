@@ -9,9 +9,9 @@ import { classifyForYou } from "../shared/for-you.mjs";
 import type { InFlightRow } from "../shared/panel.ts";
 
 // The facts in English: the real `t` of the board.
-type FactCall = Pick<InFlightFactsInput, "merge" | "now" | "wait" | "timeZone"> & { stage: string };
-const inFlightFacts = (stage: string, merge: FactCall["merge"], now: number, wait?: FactCall["wait"], timeZone?: string) =>
-  factsWith({ stage: stage as InFlightFactsInput["stage"], merge, now, t, wait: wait ?? null, timeZone });
+type FactCall = Pick<InFlightFactsInput, "merge" | "now" | "wait" | "timeZone" | "locale"> & { stage: string };
+const inFlightFacts = (stage: string, merge: FactCall["merge"], now: number, wait?: FactCall["wait"], timeZone?: string, locale?: string) =>
+  factsWith({ stage: stage as InFlightFactsInput["stage"], merge, now, t, wait: wait ?? null, timeZone, locale });
 import { inFlightFullText } from "../client/in-flight.ts";
 import { whenText } from "../client/follow-ups.ts";
 const labels = (facts: ReturnType<typeof factsWith>): string[] => facts.map((f) => f.label);
@@ -147,9 +147,11 @@ test("#2435: InFlightRowView renders two lines (title on line 1; chip, position,
   assert.match(rowBody, /<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}\s+style=\{\{ minHeight: 44,[^}]+\}\}>/);
   assert.doesNotMatch(rowBody, /<Press[^>]*flexDirection:\s*"row"/, "outer Press stacks two lines vertically");
   assert.doesNotMatch(rowBody, /<View style=\{\{ flex: 1 \}\} \/>/, "no flex spacer pushes the chip to the right");
-  assert.match(rowBody, /inFlightFacts\(\{ stage: row\.stage, merge: row\.merge, now, t, wait: row\.wait, timeZone \}\)/);
+  assert.match(rowBody, /inFlightFacts\(\{ stage: row\.stage, merge: row\.merge, now, t, wait: row\.wait, timeZone, locale: getLanguage\(\) \}\)/);
   assert.match(rowBody, /inFlightFullText\(row\.stage, row\.merge, now, t, row\.wait\)/);
   assert.match(rowBody, /<FactTag/);
+  assert.match(rowBody, /maxWidth: "100%"/, "a long tag keeps the row width instead of overflowing it");
+  assert.match(rowBody, /<Text numberOfLines=\{1\} style=\{\{ flexShrink: 1,/, "tag text truncates inside the tag");
   assert.match(rowBody, /\{fields\.map\(\(f\) => f\.label\)\.join\(" · "\)\}/);
   assert.match(rowBody, /\{legacy\.map\(\(f\) => f\.label\)\.join\(" · "\)\}/);
   assert.doesNotMatch(rowBody, /facts\.join\(" · "\)/, "tags render as FactTag, not one joined line");
@@ -262,4 +264,76 @@ test("#2624 AC-3/AC-4: the full text stays reachable and a reset time shows once
   const times = [resetsAt, "2026-12-30T16:50:44.000Z"].filter((s) => quotaTags[0].label.includes(s));
   assert.deepEqual(times, [], "no raw ISO time shows twice; the tag uses the board format");
   assert.ok(quotaTags[0].label.includes(whenText(resetsAt, "UTC")));
+});
+
+test("#2638 finding 2: a moving row with a structured fact keeps its attempts and queue pause, but no clears", () => {
+  const m = merge({
+    why: null,
+    clears: "the checks finish",
+    attempts: 2,
+    paused: "main is red",
+    reviewers: { open: 1, planned: 1, statuses: ["running"] },
+  });
+  for (const stage of ["merging", "syncing", "next"] as const) {
+    const facts = inFlightFacts(stage, m, NOW);
+    assert.ok(facts.some((f) => f.class === "attempt"), `${stage} keeps its attempt count`);
+    assert.ok(facts.some((f) => f.class === "queuePause"), `${stage} keeps its queue pause`);
+    assert.ok(!facts.some((f) => f.class === "clears"), `${stage} shows no clears`);
+  }
+});
+
+test("#2638 finding 3: the quota tag formats the reset time in the board language", () => {
+  const resetsAt = "2026-12-30T16:50:44Z";
+  const m = merge({
+    inbox: {
+      count: 1,
+      kinds: ["sync-main"],
+      refusal: { kind: "quota" as const, role: "implementer", busy: null, cap: null, provider: "codex", window: "5-hour", percent: 91, threshold: 90, resetsAt, by: null },
+    },
+  });
+  const facts = inFlightFacts("queued", m, NOW, { kind: "sync", position: 1, why: null }, "UTC", "zh-CN");
+  const tag = facts.find((f) => f.class === "quota" || f.class === "paused");
+  assert.ok(tag, "a quota tag shows");
+  assert.ok(tag.label.includes(whenText(resetsAt, "UTC", "zh-CN")), "the tag uses the board language tag");
+});
+
+test("#2638 finding 4: a tag with no reset time or actor shows no dangling segment", () => {
+  const quotaNoTime = merge({
+    inbox: {
+      count: 1,
+      kinds: ["sync-main"],
+      refusal: { kind: "quota" as const, role: null, busy: null, cap: null, provider: "codex", window: "5-hour", percent: 91, threshold: null, resetsAt: null, by: null },
+    },
+  });
+  const quotaFacts = inFlightFacts("queued", quotaNoTime, NOW, { kind: "sync", position: 1, why: null }, "UTC");
+  const quotaTag = quotaFacts.find((f) => f.class === "quota");
+  assert.equal(quotaTag?.label, "codex 5-hour 91%", "no trailing reset-time segment");
+  const pausedNoBy = merge({
+    inbox: {
+      count: 1,
+      kinds: ["sync-main"],
+      refusal: { kind: "paused" as const, role: null, busy: null, cap: null, provider: "codex", window: null, percent: null, threshold: null, resetsAt: null, by: null },
+    },
+  });
+  const pausedFacts = inFlightFacts("queued", pausedNoBy, NOW, { kind: "sync", position: 1, why: null }, "UTC");
+  const pausedTag = pausedFacts.find((f) => f.class === "paused");
+  assert.equal(pausedTag?.label, "paused codex", "no trailing actor segment");
+  const mergedNeither = merge({
+    inbox: {
+      count: 1,
+      kinds: ["sync-main"],
+      refusal: { kind: "quota" as const, role: null, busy: null, cap: null, provider: "codex", window: "5-hour", percent: 91, threshold: null, resetsAt: null, by: null },
+    },
+  });
+  const waitPausedNoBy = {
+    kind: "sync" as const,
+    position: 1 as number | null,
+    why: null as string | null,
+    fact: { kind: "paused" as const, role: null, busy: null, cap: null, provider: "codex", window: null, percent: null, threshold: null, resetsAt: null, by: null },
+  };
+  const mergedFacts = inFlightFacts("queued", mergedNeither, NOW, waitPausedNoBy, "UTC");
+  const mergedTag = mergedFacts.find((f) => f.class === "paused");
+  assert.ok(mergedTag, "a merged tag shows");
+  assert.ok(!mergedTag.label.includes("resets"), "no dangling reset-time segment");
+  assert.ok(!mergedTag.label.includes("by"), "no dangling actor segment");
 });

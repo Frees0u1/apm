@@ -381,8 +381,12 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "inFlight.fact.tag.inbox": "等待中 {count} 项：{kinds}",
   "inFlight.fact.tag.capacity": "容量 {busy}/{cap} {role}",
   "inFlight.fact.tag.quota": "{provider} {window} {percent}% · {time} 恢复",
+  "inFlight.fact.tag.quotaNoTime": "{provider} {window} {percent}%",
   "inFlight.fact.tag.paused": "已暂停 {provider}，操作者 {by}",
+  "inFlight.fact.tag.pausedNoBy": "已暂停 {provider}",
   "inFlight.fact.tag.pausedQuota": "{provider} {window} {percent}% · {time} 恢复 · {by} 暂停",
+  "inFlight.fact.tag.pausedQuotaNoTime": "{provider} {window} {percent}% · {by} 暂停",
+  "inFlight.fact.tag.pausedQuotaNoBy": "{provider} {window} {percent}% · {time} 恢复",
 
   "merged.title": "最近合并",
   "merged.collapse": "收起“最近合并”",

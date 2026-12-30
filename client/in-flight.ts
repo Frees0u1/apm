@@ -153,7 +153,7 @@ const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
 // legacy text facts, which render as the current joined line.
 export type InFlightFactsInput = {
   stage: InFlightStage; merge: InFlightMerge | null; now: number; t: Translate;
-  wait?: InFlightWait | null; timeZone?: string;
+  wait?: InFlightWait | null; timeZone?: string; locale?: string;
 };
 type FactCtx = InFlightFactsInput & {
   reviewers: { open: number; planned: number; statuses: string[] } | null;
@@ -209,39 +209,59 @@ function emitCapacity(ctx: FactCtx): void {
 }
 const sameFactProvider = (paused: AdmissionFact, quota: AdmissionFact): boolean =>
   !paused || !quota || !paused.provider || !quota.provider || paused.provider === quota.provider;
+type TagCtx = Pick<FactCtx, "t" | "timeZone" | "locale">;
+// The quota tag in the board language. A quota without a reset time shows no time segment.
+function quotaTagLabel(ctx: TagCtx, quota: NonNullable<AdmissionFact>): string {
+  const provider = quota.provider ?? "";
+  const window = quota.window ?? "";
+  const percent = quota.percent ?? 0;
+  if (!quota.resetsAt) return ctx.t("inFlight.fact.tag.quotaNoTime", { provider, window, percent });
+  const time = whenText(quota.resetsAt, ctx.timeZone, ctx.locale);
+  return ctx.t("inFlight.fact.tag.quota", { provider, window, percent, time });
+}
+// The pause tag in the board language. A pause without an actor shows no actor segment.
+function pausedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>): string {
+  const provider = paused.provider ?? "";
+  if (!paused.by) return ctx.t("inFlight.fact.tag.pausedNoBy", { provider });
+  return ctx.t("inFlight.fact.tag.paused", { provider, by: paused.by });
+}
+// The merged pause-quota tag in the board language. Each missing segment stays out of the tag.
+function mergedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>, quota: NonNullable<AdmissionFact>): string {
+  const provider = quota.provider ?? paused.provider ?? "";
+  const window = quota.window ?? "";
+  const percent = quota.percent ?? 0;
+  const time = quota.resetsAt ? whenText(quota.resetsAt, ctx.timeZone, ctx.locale) : null;
+  const by = paused.by;
+  if (time && by) return ctx.t("inFlight.fact.tag.pausedQuota", { provider, window, percent, time, by });
+  if (by) return ctx.t("inFlight.fact.tag.pausedQuotaNoTime", { provider, window, percent, by });
+  if (time) return ctx.t("inFlight.fact.tag.pausedQuotaNoBy", { provider, window, percent, time });
+  return ctx.t("inFlight.fact.tag.quotaNoTime", { provider, window, percent });
+}
 function emitMergedPausedQuota(ctx: FactCtx, detail: string | null): boolean {
-  const { paused, quota, t, timeZone } = ctx;
+  const { paused, quota } = ctx;
   if (!paused || !quota || !sameFactProvider(paused, quota)) return false;
-  const time = quota.resetsAt ? whenText(quota.resetsAt, timeZone) : "";
   ctxEmit(ctx, `pausedQuota:${quota.provider ?? paused.provider ?? ""}`, {
     class: "paused",
-    label: t("inFlight.fact.tag.pausedQuota", {
-      provider: quota.provider ?? paused.provider ?? "",
-      window: quota.window ?? "",
-      percent: quota.percent ?? 0,
-      time,
-      by: paused.by ?? "",
-    }),
+    label: mergedTagLabel(ctx, paused, quota),
     detail,
   });
   return true;
 }
 function emitPausedOnly(ctx: FactCtx, detail: string | null): void {
-  const { paused, wait, merge, t } = ctx;
+  const { paused, wait, merge } = ctx;
   if (!paused) return;
   ctxEmit(ctx, `paused:${paused.provider ?? ""}`, {
     class: "paused",
-    label: t("inFlight.fact.tag.paused", { provider: paused.provider ?? "", by: paused.by ?? "" }),
+    label: pausedTagLabel(ctx, paused),
     detail: detail ?? wait?.why ?? merge?.why ?? null,
   });
 }
 function emitQuotaOnly(ctx: FactCtx, detail: string | null): void {
-  const { quota, t, timeZone } = ctx;
+  const { quota } = ctx;
   if (!quota) return;
-  const time = quota.resetsAt ? whenText(quota.resetsAt, timeZone) : "";
   ctxEmit(ctx, `quota:${quota.provider ?? ""}`, {
     class: "quota",
-    label: t("inFlight.fact.tag.quota", { provider: quota.provider ?? "", window: quota.window ?? "", percent: quota.percent ?? 0, time }),
+    label: quotaTagLabel(ctx, quota),
     detail,
   });
 }
@@ -271,12 +291,14 @@ function emitReasons(ctx: FactCtx): void {
 }
 function emitClearsTail(ctx: FactCtx): void {
   const { stage, merge, t } = ctx;
-  if (MOVING_STAGES.includes(stage)) return;
-  if (merge?.clears) {
-    ctxEmit(ctx, `clears:${merge.clears}`, { class: "clears", label: t("inFlight.fact.clearsWhen", { clears: merge.clears }) });
-  } else if (stage === "conflict") {
-    const label = t("inFlight.fact.conflictClears");
-    ctxEmit(ctx, `clears:${label}`, { class: "clears", label });
+  // A moving stage shows no clears, but it keeps the attempt count and the queue pause like the full text does.
+  if (!MOVING_STAGES.includes(stage)) {
+    if (merge?.clears) {
+      ctxEmit(ctx, `clears:${merge.clears}`, { class: "clears", label: t("inFlight.fact.clearsWhen", { clears: merge.clears }) });
+    } else if (stage === "conflict") {
+      const label = t("inFlight.fact.conflictClears");
+      ctxEmit(ctx, `clears:${label}`, { class: "clears", label });
+    }
   }
   if (merge?.attempts) {
     const label = t("inFlight.fact.attempt", { n: merge.attempts, max: MERGE_ATTEMPTS });
@@ -285,11 +307,11 @@ function emitClearsTail(ctx: FactCtx): void {
   if (merge?.paused) ctxEmit(ctx, `queuePause:${merge.paused}`, { class: "queuePause", label: t("inFlight.fact.paused", { reason: merge.paused }) });
 }
 export function inFlightFacts(input: InFlightFactsInput): InFlightFact[] {
-  const { stage, merge, now, t, wait, timeZone } = input;
+  const { stage, merge, now, t, wait, timeZone, locale } = input;
   const reviewers = (merge as { reviewers?: FactCtx["reviewers"] } | null)?.reviewers ?? null;
   const inbox = (merge as { inbox?: FactCtx["inbox"] } | null)?.inbox ?? null;
   const ctx: FactCtx = {
-    stage, merge, now, t, wait: wait ?? null, timeZone,
+    stage, merge, now, t, wait: wait ?? null, timeZone, locale,
     reviewers, inbox,
     capacity: capacityFactOf(wait ?? null, merge),
     paused: pausedFactOf(wait ?? null, merge),

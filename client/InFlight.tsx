@@ -10,7 +10,7 @@ import { useLiveAgentId } from "./Agents";
 import { inFlightFacts, inFlightFullText, type InFlightFact, type InFlightFactClass, type InFlightItem, type InFlightStage } from "./in-flight";
 import { open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
-import { useT, type MessageKey, type Translate } from "./i18n";
+import { getLanguage, useT, type MessageKey, type Translate } from "./i18n";
 import { Group, Title } from "./panel-kit";
 import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
@@ -109,7 +109,7 @@ function InFlightRowView({ repo, row, first, now, pr, onOpenReview, openAgent }:
   const t = useT();
   const timeZone = useBoardTimeZone();
   const liveAgentId = useLiveAgentId({ repo, number: row.pr, issues: row.issues, agents: pr?.agents ?? [] });
-  const facts = inFlightFacts({ stage: row.stage, merge: row.merge, now, t, wait: row.wait, timeZone });
+  const facts = inFlightFacts({ stage: row.stage, merge: row.merge, now, t, wait: row.wait, timeZone, locale: getLanguage() });
   const full = inFlightFullText(row.stage, row.merge, now, t, row.wait);
   const position = row.stage === "next" ? row.merge?.position ?? null : null;
   const title = row.title ?? pr?.title ?? "";
@@ -148,12 +148,14 @@ function Row({ first, n, title, stage, target, position, facts = [], full = [] }
 }
 
 // One fact tag: the same quiet outline as the queue position, so tags read as facts and the stage chip keeps the tone.
+// A long tag never overflows the row: the tag keeps the row width and its text truncates with an ellipsis. The full
+// text stays in the accessible label of the row.
 function FactTag({ text }: { text: string }) {
   const { c } = useUi();
   const edge = edgeOn(c.border, c.foregroundMuted, [c.surface1]);
   return (
-    <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: edge }}>
-      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{text}</Text>
+    <View style={{ flexShrink: 0, maxWidth: "100%", flexDirection: "row", alignItems: "center", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: edge }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{text}</Text>
     </View>
   );
 }
