@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { configFiles, configStore, loadConfig } from "../workflow/lib/config.mjs";
+import { configFiles, configStore, identitySettings, loadConfig } from "../workflow/lib/config.mjs";
 import { repoLayer, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { loadWithBaseRefresh, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
@@ -105,6 +105,8 @@ test("repoLayer: the working tree differs from the commit, and the commit decide
   const r = repo({ [OLD]: cfg("old-test") });
   write(r.root, NEW, cfg("tree-test"));
   assert.throws(() => resolve(r.root), { message: E1 });
+  assert.throws(() => loadRequestConfig(r.root), { message: E1 });
+  assert.throws(() => identitySettings(r.root), { message: E1 });
 });
 
 test("repoLayer in a linked worktree: its own file in the same order; fromBase reads the recorded commit", () => {

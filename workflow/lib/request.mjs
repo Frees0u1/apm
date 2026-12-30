@@ -649,7 +649,8 @@ export function draftFacts(words, { cwd, repo = null, kitRepoName = null, expans
 export function loadRequestConfig(root, env = process.env) {
   try {
     return loadConfig(root, { env });
-  } catch {
+  } catch (error) {
+    if (error.message.endsWith("old config location, no longer read. Run apm-flow migrate.")) throw error;
     const pick = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel)));
     if (!pick.path) throw new Error(`missing ${REPO_CONFIG_PATH}`);
     const { config, errors, warnings } = parseRepoConfigText(fs.readFileSync(path.join(root, pick.path), "utf8"), pick.path);

@@ -531,8 +531,11 @@ const noProfileInSettings = (slug, env) => `no profile is selected for ${slug}: 
 // unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
 // nor an active profile; throws when a file is not valid YAML.
 export function identitySettings(root = repoRoot(), env = process.env) {
-  if (!activeProfile(root, env) && !configFiles(root).example) return null;
-  const raw = resolveConfig(configStore(root, env), { includeKit: false, runtime: false }).config;
+  const store = configStore(root, env);
+  const layer = repoLayer(root, statePath(root, env));
+  if (store.layout() === "legacy") throw new Error(oldLocation(store.activeFile));
+  if (!layer.raw && !activeProfile(root, env)) return null;
+  const raw = resolveConfig(store, { includeKit: false, runtime: false }).config;
   if (raw.identity !== undefined && !["human", "app"].includes(raw.identity)) throw new Error(`identity must be human or app, not ${JSON.stringify(raw.identity)}`);
   return { identity: raw.identity ?? "human" };
 }
