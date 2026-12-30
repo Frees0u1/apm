@@ -291,8 +291,10 @@ Work
   supervisor ack <id...> [--reason <text>] [--skip-approval <reason>]
                                             record that a briefed event is handled; the engine never briefs an acked
                                             event again (an unknown or acked id is no error). A verified review whose
-                                            brief says approvedOnHead false is refused (nothing acked) unless
-                                            --skip-approval gives a reason; run supervisor approve for it first
+                                            brief says approvedOnHead false is refused (nothing acked) unless live
+                                            reviews confirm a maintainer approval on the same PR and head, or
+                                            --skip-approval gives a reason; run supervisor approve for it first,
+                                            and use --skip-approval only when the live check cannot confirm it
   supervisor defect <issue> --title <text>  record a process-defect issue the supervisor filed (the summary counts an issue once)
   supervisor summary [--json] [--since <iso>]
                                             the supervisor's work since then (default 1d): swaps, permissions, code, defects
