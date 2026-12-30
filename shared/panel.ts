@@ -790,7 +790,7 @@ export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLI
     slow = slowAlert.msg ? msg(slowAlert.msg.key as KitMessageKey, slowAlert.text, slowAlert.msg.vars) : slowAlert.text;
   }
   const attention = p?.attention ?? 0;
-  return { state: "running", line: [tick, slow, supervisor, msg("kit.panel.status.header.attention", `${attention} need attention`, { count: attention })].filter(Boolean).join(" · ") };
+  return { state: "running", line: [tick, slow, supervisor, msg("kit.panel.status.header.attention", `${attention} ${attention === 1 ? "needs" : "need"} attention`, { count: attention })].filter(Boolean).join(" · ") };
 }
 
 // The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,

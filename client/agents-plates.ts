@@ -116,7 +116,7 @@ export function booth(status: EngineStatus, runtime: readonly RuntimeEntry[] | n
   const head = engineHeader(status, now, t, timeZone);
   const facts: string[] = [];
   // A quota line already names the provider, its usage and the resume time, as the Engine panel header does.
-  const chips = engineChips(status, runtime, live, now, timeZone);
+  const chips = engineChips(status, runtime, live, now, timeZone, t);
   if (head.state !== "running") facts.push(head.line);
   // A running engine's line is not a fact here, but its warning chips (a slow tick, runs that need attention) are.
   else facts.push(...chips.filter((x) => x.key === "slow" || x.key === "attention").map((x) => x.label));

@@ -5,7 +5,7 @@ import test from "node:test";
 import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, READ_TTL_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { carriesDiagnostics } from "../client/task-brief.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
-import { ENGLISH, renderMessage } from "../shared/i18n/render.mjs";
+import { ENGLISH, renderMessage, type Translate } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
@@ -2109,6 +2109,69 @@ test("engine chips: each state shows its facts as labels with the tone that says
   assert.deepEqual([missing[0].label, missing[0].tone], ["1 decision waits", "warn"]);
   // Not set up: no chips.
   assert.deepEqual(chips({ ...status(), host: null, panel: null, error: null } as EngineStatus), []);
+});
+
+test("engine chips: the attention chip reads 1 needs attention in English and the catalog in zh-CN (#2541)", () => {
+  const en: Translate = { message: (msg, fallback) => renderMessage("en", msg, fallback) };
+  const zh: Translate = { message: (msg, fallback) => renderMessage("zh-CN", msg, fallback) };
+  const label = (attention: number, tr: Translate = ENGLISH) =>
+    engineChips(status({ attention }), null, null, NOW, undefined, tr).find((x) => x.key === "attention")?.label;
+  assert.equal(label(1), "1 needs attention");
+  assert.equal(label(2), "2 need attention");
+  assert.equal(label(1, en), "1 needs attention");
+  assert.equal(label(2, en), "2 need attention");
+  assert.equal(label(1, zh), "1 项需要处理");
+  assert.equal(label(2, zh), "2 项需要处理");
+  assert.equal(label(0, zh), undefined, "no attention: no chip");
+});
+
+test("engine chips: every chip branch reads the board catalog in zh-CN (#2541)", () => {
+  const zh: Translate = { message: (msg, fallback) => renderMessage("zh-CN", msg, fallback) };
+  const chips = (s: EngineStatus, runtime: EngineStatus["pauses"] | null = null, live: boolean | null = null) =>
+    engineChips(s, runtime as never, live, NOW, undefined, zh);
+  const byKey = (s: EngineStatus, runtime: EngineStatus["pauses"] | null = null, live: boolean | null = null) =>
+    Object.fromEntries(chips(s, runtime, live).map((x) => [x.key, x.label]));
+  assert.equal(byKey(status()).tick, "心跳 12 秒前");
+  assert.equal(byKey(status(), [{ id: "h", kind: "hold", at: iso(0), by: "m" }] as never).holds, "1 个挂起");
+  assert.equal(byKey(status(), [], false).live, "实时更新已停用");
+  const fsevents = { at: iso(0), rssMB: 9420, limitMB: 1024 };
+  assert.equal(chips({ ...status(), panel: { ...status().panel!, hostFseventsd: fsevents } }).find((x) => x.key === "fseventsd")?.label, "fseventsd 9.2 GB：运行 sudo killall fseventsd");
+  const hostThrottle = { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "host: CPU 78% busy" };
+  assert.equal(chips({ ...status(), panel: { ...status().panel!, hostThrottle } }).find((x) => x.key === "host")?.label, "CPU 78%：启动变慢");
+  const failed = byKey({ ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } });
+  assert.equal(failed.error, "上次心跳失败：snapshot: GitHub 502");
+  assert.match(failed.stale ?? "", /^自 .+ 起停滞$/);
+  const noTick = byKey(status({ stale: true, health: { host: "mira", lastTick: undefined, durationMs: 900, error: null, intervalSeconds: 30 } }));
+  assert.equal(noTick.stale, "已连续三个周期没有心跳");
+  const slowMsg = [{ kind: "slow-tick" as const, text: "last tick took 41 s (limit 60 s)", msg: { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 60 } } }];
+  assert.equal(byKey(status({ alerts: slowMsg })).slow, "上次心跳用时 41 秒（上限 60 秒）");
+  assert.equal(byKey(status({ alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] })).slow, "last tick took 41 s (limit 60 s)", "an older alert keeps its text");
+  const drain = byKey(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", drain: true }] as never }));
+  assert.deepEqual([drain.left, drain.by], ["还剩 1 个运行", "由 alice"]);
+  const noNew = byKey(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", drain: false, noNew: true, reason: "wind down" }] as never }));
+  assert.deepEqual([noNew.mode, noNew.active, noNew.by, noNew.reason], ["收尾进行中", "1 个运行进行中", "由 alice", "wind down"]);
+  const hard = chips(status({ runs: [], runtime: [{ id: "p", kind: "pause", at: iso(0), by: "maintainer", hard: true, stopped: [{ run: "r1" }] }] as never }));
+  assert.equal(hard.find((x) => x.key === "by")?.label, "维护者");
+  assert.ok(hard.some((x) => x.label === "强制停用"));
+  assert.equal(hard.find((x) => x.key === "stopped")?.label, "1 个运行已停止");
+  assert.match(hard.find((x) => x.key === "since")?.label ?? "", /^自 .+ 起$/);
+  const until = chips(status({ runs: [], runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", until: iso(-3600_000) }] as never }));
+  assert.match(until.find((x) => x.key === "until")?.label ?? "", /^直到 .+$/);
+  const over = (name: string, used: number, resetsAt: string) => ({
+    name, allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: used, resetsAt }] },
+    status: { available: false, kind: "threshold", detail: `5h ${used}% >= 90%`, pausePercent: 90, resetsAt },
+  });
+  const quota = chips(status({ providers: [over("claude", 92, iso(-3600_000)), over("codex", 95, iso(-7200_000))] }));
+  assert.deepEqual(quota.slice(0, 2).map((x) => x.label), ["claude 5h 92%", "codex 5h 95%"]);
+  assert.match(quota[2]?.label ?? "", /恢复$/, "the resume time reads the board language");
+  assert.ok(!(quota[2]?.label ?? "").includes("Resumes"));
+  const missing = (decisions: unknown) => chips(status({ supervisor: null, decisions } as Partial<Panel>));
+  assert.equal(missing([{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }]).find((x) => x.key === "supervisor")?.label, "1 个决定在等待");
+  assert.equal(chips(status({ supervisor: null, supervisorMode: "autopilot", decisions: [] } as Partial<Panel>)).find((x) => x.key === "supervisor")?.label, "重新授权后启动");
+  const waitingOn = (supervisor: object) => chips(status({ supervisorMode: "autopilot", supervisor: { id: "o1", host: "mira", since: iso(3600_000), seen: iso(60_000), agentId: "agent-o", online: false, ...supervisor } } as Partial<Panel>));
+  assert.equal(waitingOn({ waiting: "quota" }).find((x) => x.key === "supervisor")?.label, "等待额度");
+  assert.equal(waitingOn({ waiting: "quota", authorizePending: true }).find((x) => x.key === "supervisor")?.label, "已授权，等待额度");
+  assert.equal(waitingOn({ authorizePending: true }).find((x) => x.key === "supervisor")?.label, "启动中，等待授权");
 });
 
 test("engine chips: the host start budget shows one warn chip while the engine runs (#1781)", () => {

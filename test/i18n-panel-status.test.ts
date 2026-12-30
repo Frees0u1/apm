@@ -51,6 +51,7 @@ const BRANCHES: Record<string, EngineStatus> = {
   missingWaiting: status({}, { supervisorMode: "autopilot", supervisor: { online: false, waiting: "quota" } }),
   missingWaitingPending: status({}, { supervisorMode: "autopilot", supervisor: { online: false, waiting: "quota", authorizePending: true } }),
   running: status({}, { attention: 2 }),
+  runningOne: status({}, { attention: 1 }),
   runningIdle: status({}, { supervisorMode: "idle", attention: 0 }),
   runningSeen: status({}, { supervisor: { online: false, seen: at(90_000) }, supervisorMode: "copilot" }),
   runningNone: status({}, { supervisor: null, supervisorMode: "copilot" }),
@@ -69,6 +70,7 @@ test("every header branch reads the same through ENGLISH and through the English
 test("the header lines keep today's English text", () => {
   const line = (name: string) => engineHeader(BRANCHES[name]!, NOW).line;
   assert.equal(line("running"), "tick 12 s ago · supervisor copilot · 2 need attention");
+  assert.equal(line("runningOne"), "tick 12 s ago · supervisor copilot · 1 needs attention");
   assert.equal(line("drainingOne"), "draining: 1 run left · by alice · release");
   assert.equal(line("drainingMany"), "draining: 3 runs left · by alice");
   assert.equal(line("noNewNoRuns"), "no new work: finishing in-flight · by alice");
@@ -87,6 +89,7 @@ test("a zh-CN header line has no English part left", () => {
   assert.equal(line("noTick"), "已连续三个周期没有心跳");
   assert.match(line("staleSince"), /^已连续三个周期没有心跳 · 自 .+ 起停滞$/);
   assert.equal(line("running"), "心跳 12 秒前 · 监督者 copilot · 2 项需要处理");
+  assert.equal(line("runningOne"), "心跳 12 秒前 · 监督者 copilot · 1 项需要处理");
   assert.equal(line("runningIdle"), "心跳 12 秒前 · 监督者空闲 · 0 项需要处理");
   assert.equal(line("runningSeen"), "心跳 12 秒前 · 监督者最后出现于 2 分钟前 · 0 项需要处理");
   assert.equal(line("runningSlow"), "心跳 12 秒前 · 上次心跳用时 41 秒（上限 60 秒） · 监督者 copilot · 0 项需要处理");
