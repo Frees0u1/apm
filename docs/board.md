@@ -68,6 +68,18 @@ The headers, the sticky save bars, and the loading and error states of the centr
 
 The Agents title row is the same in **Full flow** and **Lite**. The row is full width. The **Agents** heading is at the toolbar edge, and the mode switch is immediately to its right. The row has the same padding and minimum height in the two modes, and the switch has one height. Thus a mode change does not move the heading or the switch. In Full flow the right end of the row shows the **Live** tag and the **Full screen** button. On a phone narrower than about 385 px, the tag label can become shorter, with an ellipsis. On a phone narrower than about 340 px, the tag and the **Full screen** button move to a second line below the heading and the switch. The heading and the switch stay where they are in Lite.
 
+### Machine page
+
+The **Machine** button in the toolbar opens the Machine page. The page shows what belongs to this machine and not to one repository. The button shows in every view, in Settings, on the notifications page, and in the reduced toolbar row above onboarding when no repository is configured.
+
+- **Badge:** the count at the corner of the button is the number of open machine items: the open machine decisions plus the actionable health items. It is the `badgeCount` of the `apm.machine` feed. The badge stays hidden at 0. The accessible name of the button holds the count.
+- **Open and close:** press the button to open the page. Press it again, or press **Back**, to close it. A repository switch keeps the page open.
+- **Feed:** one `apm.machine` subscription runs for the whole screen, also with no repository. While the first event is on its way, the page shows a skeleton. If the feed fails or stalls, the page shows an error with **Retry**.
+- **Deep links:** a screen link with `view` set to `machine`, `providers` or `host`, or with a `machine`, `provider` or `hostFault` parameter, opens the page. It works with no repository configured. Links for a repository (`issue` and `repo`, `notifications` and `repo`, `view` set to `needs`, `reviews`, `apm`, `running` or `stats`) work as before.
+- **Notification log:** a row of the notification log for a machine event (`engine.host-overloaded`) opens the Machine page. A row with an issue or PR reference still opens the card.
+
+The page has three empty sections: Decisions, Providers and Host. Later work fills them.
+
 ### Supervisor outbox and APM panel
 
 Each clock, date and weekday on the board uses the time zone of Settings (`report.timeZone`, as `apm.preferences.get` returns it). When the server gives no zone (an older server, or before the first read), the board uses the browser zone. A change of the zone reaches each open view on the next poll, with no reload. Elapsed times (for example `12 s ago`) do not depend on the zone.

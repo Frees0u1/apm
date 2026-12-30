@@ -35,6 +35,10 @@ const CHANNEL_LABEL_KEYS: Record<NotifyChannel, MessageKey> = {
 
 export const NOTIFY_ROWS = NOTIFY_EVENTS.map((e) => ({ id: e.id, category: e.category, labelKey: EVENT_LABEL_KEYS[e.id] }));
 
+// Events about the machine, not one repository's work: their log row opens the Machine page.
+const MACHINE_EVENTS: ReadonlySet<string> = new Set(["engine.host-overloaded"]);
+export const isMachineEvent = (id: string): boolean => MACHINE_EVENTS.has(id);
+
 export const eventLabel = (id: string, t: (key: MessageKey) => string): string => {
   const key = EVENT_LABEL_KEYS[id];
   return key ? t(key) : id;
