@@ -199,7 +199,7 @@ export const DETAILS_KEPT = 5;
 const RUN_ID = /^[\w.:-]{1,64}$/;
 
 // The limits of a v4 report, in characters (code points). The schema, the validator, the prompt and the board read them.
-export const REPORT_LIMITS = { summary: 100, needsYou: 5, items: 12, metrics: 5, changes: 5, reason: 100, action: 100, title: 60, stage: 24, blocker: 100, next: 100, label: 32, value: 24, change: 100, missing: 10, what: 100, provider: 32, details: 20000 };
+export const REPORT_LIMITS = { summary: 100, needsYou: 5, items: 12, metrics: 5, changes: 5, reason: 100, action: 100, title: 60, stage: 24, blocker: 100, next: 100, label: 48, value: 40, change: 100, missing: 10, what: 100, provider: 32, details: 20000 };
 // Who refused a read of a v3 `missing` item: the provider's own sandbox, an APM permission denial, or anything else.
 export const MISSING_SOURCES = ["sandbox", "broker", "other"];
 const L = REPORT_LIMITS;
