@@ -2123,7 +2123,7 @@ The board reads Eva figures through one new RPC, `apm.eva`. The RPC runs one new
 
 ### 13.5 Eva datasets in the tab
 
-Five Eva datasets enter the tab. Each one is one section of the Eva group. A change figure compares the previous window of equal length, from `compareWindows`. Quality, CI recovery, Person work and Failure ranking have change figures. Review outcomes has none, because `compareWindows` does not compare review-outcomes. A change figure follows the change rule of 8.2 item 2: it is hidden when the previous denominator is 0 or when either side is unknown.
+Five Eva datasets enter the tab. Each one is one section of the Eva group. A change figure compares the previous window of equal length, from `compareWindows`. Quality, CI recovery and Person work have change figures. Review outcomes has none, because `compareWindows` does not compare review-outcomes. Failure ranking shows none: it ranks the classes of one window, and a rank has no change figure. A change figure follows the change rule of 8.2 item 2: it is hidden when the previous denominator is 0 or when either side is unknown.
 
 | Dataset | Source | Shown | Window rule | Denominator |
 |---|---|---|---|---|
@@ -2242,7 +2242,7 @@ The prototype `empty` frame shows every section's empty state at the same time. 
 | **Review outcomes** | Reviewer and verifier verdicts, one per PR head. | Eva review outcomes | Verdicts reported in the window. No change figure | Classified runs. Excluded runs are not in it. |
 | **CI recovery** | CI failure chains: from the first failed check to a merge, or to the end of the window. | Eva CI recovery | Chains that started in the window, or merged in it | Failure chains. |
 | **Person work** | Decisions that needed a person, and failed runs with their recovery. | Eva intervention | Selected. Recovery waits 24 hours | Per issue: issues whose first run started in the window. Recovered: failed runs with a known outcome. |
-| **Failure ranking** | Failure classes by the issues they affected. Recurring: 3 issues or more. | Eva failures | Selected. Change against the window before | The issues exposed to each class. |
+| **Failure ranking** | Failure classes by the issues they affected. Recurring: 3 issues or more. | Eva failures | Selected. No change figure | The issues exposed to each class. |
 | **By agent** | PRs per agent profile: started, merged, revise rounds, median cycle time, cost and tokens. | Engine run records and agent transcripts | Selected | A PR counts for the profile of its first implementer run. |
 | **Permission requests** | Every permission request, and the rule or person that settled it. | Permission broker log | Selected | All permission requests in the window. |
 | **Where the cost went** | Estimated cost by role and by issue. | Agent transcripts | Activity in the window | Transcript runs with activity in the window. |

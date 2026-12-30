@@ -253,18 +253,18 @@
   const E = {
     "yesterday": { cov:[172,41,12],
       q:{ out:[2,1,0,0,2,0], d:[-17,17,0,0] }, r:{ rev:[2,3,0], ver:[3,1,0,0], miss:0, excl:0 },
-      ci:{ chains:1, prs:1, merged:1, unres:0, med:"22m", p90:"22m", repairs:1, reruns:0, repeated:0 },
+      ci:{ chains:1, prs:1, merged:1, unres:0, med:"22m", p90:"22m", repairs:1, reruns:0, repeated:0, d:[-1,0,-1,-14*M] },
       p:{ per:.4, n:2, issues:5, chg:.1, cards:[1,3,0,0], asks:[1,6,0,0], failed:1, rec:0, notRec:0, check:1, med:"–", again:[0,0] },
       f:{ total:3, rows:[["review-findings","quality",2,4,[2601,2604]],["rework","quality",1,3,[2604]],["human-intervention","intervention",2,5,[2601,2605]]] } },
     "7d": { cov:[1204,311,88],
       q:{ out:[14,4,1,0,4,0], d:[6,-6,0,0] }, r:{ rev:[9,12,0], ver:[14,4,1,1], miss:0, excl:3 },
-      ci:{ chains:6, prs:5, merged:5, unres:1, med:"38m", p90:"2h10m", repairs:7, reruns:2, repeated:1 },
+      ci:{ chains:6, prs:5, merged:5, unres:1, med:"38m", p90:"2h10m", repairs:7, reruns:2, repeated:1, d:[2,2,0,-9*M] },
       p:{ per:.43, n:10, issues:23, chg:-.12, cards:[6,14,1,2], asks:[4,31,0,0], failed:9, rec:7, notRec:1, check:1, med:"12m", again:[1,6] },
       f:{ total:9, rows:[["review-findings","quality",7,20,[2563,2571,2580,2588,2592]],["rework","quality",4,18,[2563,2571,2580,2588]],
         ["verify-fail","quality",3,20,[2571,2580,2592]],["human-intervention","intervention",6,23,[2563,2571,2577,2580,2588]],["ci-unresolved","delay",1,5,[2580]]] } },
     "30d": { cov:[4980,1342,377],
       q:{ out:[52,17,4,2,9,1], d:[3,-3,-1,1] }, r:{ rev:[38,47,1], ver:[58,15,3,2], miss:1, excl:9 },
-      ci:{ chains:21, prs:17, merged:18, unres:3, med:"44m", p90:"3h05m", repairs:26, reruns:6, repeated:4 },
+      ci:{ chains:21, prs:17, merged:18, unres:3, med:"44m", p90:"3h05m", repairs:26, reruns:6, repeated:4, d:[-3,-2,1,5*M] },
       p:{ per:.39, n:33, issues:85, chg:-.04, cards:[21,52,4,3], asks:[12,118,1,0], failed:31, rec:26, notRec:3, check:2, med:"15m", again:[3,24] },
       f:{ total:11, rows:[["review-findings","quality",29,79,[2481,2502,2519,2563,2571]],["rework","quality",17,69,[2477,2502,2563,2571,2580]],
         ["verify-fail","quality",13,79,[2490,2519,2571,2580,2592]],["human-intervention","intervention",21,85,[2477,2490,2519,2563,2577]],["ci-repeated","delay",4,17,[2502,2519,2571,2580]]] } },
@@ -340,7 +340,7 @@
       person:[t("Person work","人工工作"), t("Decisions that needed a person, and failed runs with their recovery.","需要人工处理的决策，以及失败的运行和恢复情况。"),
         t("Eva intervention","Eva 人工干预数据"), t(`${winText()} Recovery waits 24 hours.`,`${winText()}恢复情况观察 24 小时。`), t("Per issue: issues whose first run started in the window. Recovered: failed runs with a known outcome.","每个 Issue：第一次运行在此时间范围内开始的 Issue。已恢复：结果已知的失败运行。")],
       ranking:[t("Failure ranking","失败排名"), t("Failure classes by the issues they affected. Recurring: 3 issues or more.","按受影响的 Issue 数排列的失败类别。反复出现：3 个或更多 Issue。"),
-        t("Eva failures","Eva 失败数据"), winText(), t("The issues exposed to each class.","每个类别涉及的 Issue。")],
+        t("Eva failures","Eva 失败数据"), t(`${winText(false)} No change figure.`,`${winText(false)}没有变化值。`), t("The issues exposed to each class.","每个类别涉及的 Issue。")],
       byagent:[t("By agent","按 Agent"), t("PRs per agent profile: started, merged, revise rounds, median cycle time, cost and tokens.","每个 Agent 配置的 PR：开始、合并、修订轮次、周期时间中位数、成本和 Token。"),
         t("Engine run records and agent transcripts","引擎的运行记录和 Agent 转录记录"), winText(false), t("A PR counts for the profile of its first implementer run.","PR 计入其第一次实现者运行的配置。")],
       perms:[t("Permission requests","权限请求"), t("Every permission request, and the rule or person that settled it.","每个权限请求，以及处理该请求的规则或人员。"),
@@ -517,10 +517,10 @@
     const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
     return sec("ci", `<div class="panel eva">
         <div class="figs">
-          ${fig(t("Failure chains","失败链"), c.chains, t(`on ${c.prs} PR${c.prs===1?"":"s"}`,`涉及 ${c.prs} 个 PR`))}
-          ${fig(t("Merged after the failure","失败后已合并"), c.merged, ofC)}
-          ${fig(t("Unresolved","未解决"), c.unres, ofC, null, false, c.unres ? "warnt" : "")}
-          ${fig(t("Time to merge","到合并用时"), c.med, t(`median · p90 ${c.p90}`,`中位数 · p90 ${c.p90}`))}
+          ${fig(t("Failure chains","失败链"), c.chains, t(`on ${c.prs} PR${c.prs===1?"":"s"}`,`涉及 ${c.prs} 个 PR`), sign(c.d[0],String), c.d[0]<0)}
+          ${fig(t("Merged after the failure","失败后已合并"), c.merged, ofC, sign(c.d[1],String), c.d[1]>0)}
+          ${fig(t("Unresolved","未解决"), c.unres, ofC, sign(c.d[2],String), c.d[2]<0, c.unres ? "warnt" : "")}
+          ${fig(t("Time to merge","到合并用时"), c.med, t(`median · p90 ${c.p90}`,`中位数 · p90 ${c.p90}`), sign(c.d[3],hours), c.d[3]<0)}
         </div>
         <small>${t(`${n(c.repairs,"repair","repairs")} · ${n(c.reruns,"rerun","reruns")} · ${n(c.repeated,"repeated chain","repeated chains")}`,`${c.repairs} 次修复 · ${c.reruns} 次重跑 · ${c.repeated} 条反复失败的链`)}</small></div>`);
   }
