@@ -12,6 +12,8 @@ import { lineBriefSchema } from "../../shared/agents-line.ts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
+import { failedRow } from "./failed-row-fixture.ts";
+import { machineDecision, machineFixture } from "./machine-fixture.ts";
 
 export const REPO = "acme/widgets";
 // The live Paseo snapshots (what `useAgents` returns, as the groups the cards read): one live agent on PR 73.
@@ -597,7 +599,7 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
       { id: "wait", label: "Wait for agy:gemini", labelMsg: msg("kit.decision.handoff.wait.label", { provider: "agy:gemini" }), effect: "keeps run r2 waiting on agy:gemini until its quota returns; this card is not asked again", effectMsg: msg("kit.decision.quotaHandoff.runWait.effect", { run: "r2", own: "agy:gemini" }) },
     ],
     recommendation: null,
-  }],
+  }, machineDecision(ago(5 * minute))],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.
   toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
@@ -618,13 +620,9 @@ const regularInbox = scenario === "decision-card" || scenario === "kept"
   : inboxAll;
 const inbox = scenario === "missing" ? missingInbox : regularInbox;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.
-const failedRow = (id: string, text: string, error: string, retry: "agent" | "github") => requestRowSchema.parse({
-  id, repo: REPO, text, startedAt: ago(20 * minute), agentId: `agent-${id}`, status: "failed", archived: false, number: null, url: null, title: null, state: null,
-  draft: null, issueType: null, githubState: null, similar: [], error, retry, updatedAt: ago(19 * minute),
-});
 let failedRows = scenario === "failed" ? [
-  failedRow("req-0001-aaaa", "The login button is grey in dark mode", "The agent stopped: provider quota exhausted", "agent"),
-  failedRow("req-0002-bbbb", "Export fails with a timeout on big boards", "HTTP 422: Label does not exist", "github"),
+  failedRow(REPO, "req-0001-aaaa", "The login button is grey in dark mode", "The agent stopped: provider quota exhausted", "agent"),
+  failedRow(REPO, "req-0002-bbbb", "Export fails with a timeout on big boards", "HTTP 422: Label does not exist", "github"),
 ] : scenario === "preview" ? [
   requestRowSchema.parse({
     id: "req-prev-0001", repo: REPO, text: "The login button is grey in dark mode", startedAt: ago(3 * minute), agentId: "agent-prev-0001",
@@ -689,6 +687,8 @@ const apmEvents = {
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 3, waits: inboxItems(inbox).length },
   }),
   "apm.inbox": inbox,
+  // The machine feed (Toolbar › Machine): one machine decision and one actionable health item, so the badge shows 2.
+  "apm.machine": machineFixture(REPO, activeProfile),
   // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
   "apm.sidebar": scenario === "loading" ? undefined : scenario === "quiet"
     ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [{ repo: REPO, needsYou: 0, inFlight: 0 }], running: 0, todayOpened: 0, todayMerged: 0, errors: [] }
@@ -699,8 +699,8 @@ const apmEvents = {
       ...followUpQueued,
       { role: "implementer", phase: "revise", issue: 43, pr: null, attempt: 1, at: ago(4 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
       { role: "verifier", phase: null, issue: null, pr: 66, attempt: 1, at: ago(2 * minute), reasons: ["verifier not started: claude paused (quota)"], selfClearing: true },
-      { role: "implementer", phase: "revise", issue: 530, pr: 53, attempt: 1, at: ago(3 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
-      { role: "implementer", phase: "ci-fix", issue: 686, pr: 687, attempt: 1, at: ago(2 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
+      { role: "implementer", phase: "revise", issue: 530, pr: 53, attempt: 1, at: ago(3 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], reasonFacts: [{ kind: "capacity", role: "implementer", busy: 2, cap: 2, provider: null, window: null, percent: null, threshold: null, resetsAt: null, by: null }], selfClearing: false },
+      { role: "implementer", phase: "ci-fix", issue: 686, pr: 687, attempt: 1, at: ago(2 * minute), reasons: ["capacity: 2 of 2 implementer slots busy"], reasonFacts: [{ kind: "capacity", role: "implementer", busy: 2, cap: 2, provider: null, window: null, percent: null, threshold: null, resetsAt: null, by: null }], selfClearing: false },
     ],
     runs: [...followUpRun, {
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
@@ -788,7 +788,7 @@ const forYouEvent = () => {
     prs, decisions: box.decisions, permissions: box.permissions, noVerdict: box.noVerdict, mergeQueue: box.mergeQueue,
     runs: runs.runs, queued: runs.queued ?? [], bindings: new Map(), reviews: new Map(),
     ...(scenario === "autopilot" ? { supervisorMode: "autopilot", supervisorInbox: autopilotInbox } : {}),
-    followUps: followUpRows,
+    followUps: followUpRows, excludeMachineDecisions: true, // as server/for-you.ts; a --ref build that predates the flag ignores it
   } as Parameters<typeof classifyForYou>[0]);
   return { repo: REPO, forYou: { ...forYou, followUps: followUpRows }, error: null };
 };

@@ -1,7 +1,8 @@
 // The Board screen's navigation reducer (client/screen-nav.ts): every transition Screen.tsx dispatches.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { initialNav, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
+import { initialNav, machineLink, machineLinkStep, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
 
 const run = (s: NavState, ...actions: NavAction[]) => actions.reduce(navReducer, s);
 
@@ -111,4 +112,59 @@ test("the clears return the same state when nothing is left to clear", () => {
   assert.equal(run(s, { type: "consumeRun" }).apmRun, null);
   assert.equal(run(s, { type: "consumeRunsFilter" }).runsFilter, null);
   assert.equal(run(s, { type: "clearHighlight" }).highlight, null);
+});
+
+test("Machine opens over any view, toggles closed, and a view leaves it", () => {
+  const open = run(initialNav, { type: "showView", view: "tasks" }, { type: "openMachine" });
+  assert.equal(open.panel, "machine");
+  assert.equal(open.view, "tasks");
+  assert.equal(run(open, { type: "closePanel" }).panel, null);
+  assert.equal(run(open, { type: "showView", view: "stats" }).panel, null);
+  assert.equal(run(initialNav, { type: "openPanel", panel: "settings" }, { type: "openMachine" }).panel, "machine");
+});
+
+test("switchRepo keeps the Machine page open and still drops the repository requests", () => {
+  const s = run(initialNav, { type: "openReview", key: "acme/a#5" }, { type: "openRuns", run: "r1", filter: "attention" }, { type: "openMachine" });
+  const switched = navReducer(s, { type: "switchRepo" });
+  assert.equal(switched.panel, "machine");
+  assert.equal(switched.focusPr, null);
+  assert.equal(switched.apmRun, null);
+  assert.equal(switched.runsFilter, null);
+  assert.equal(switched.configRepo, undefined);
+});
+
+test("machineLinkStep: a machine link opens the page once, also when configured or ready changes with the same params", () => {
+  const key = JSON.stringify({ view: "machine" });
+  // Settings not read yet: wait, record nothing.
+  let step = machineLinkStep(null, key, true, false);
+  assert.deepEqual(step, { open: false, handled: null });
+  // Settings read: open once.
+  step = machineLinkStep(step.handled, key, true, true);
+  assert.deepEqual(step, { open: true, handled: key });
+  // The user connects a first repository (`configured` flips, same params): the effect runs again and must not reopen.
+  step = machineLinkStep(step.handled, key, true, true);
+  assert.deepEqual(step, { open: false, handled: key });
+  // A settings reload bounces `ready`: still no reopen.
+  step = machineLinkStep(step.handled, key, true, false);
+  step = machineLinkStep(step.handled, key, true, true);
+  assert.equal(step.open, false);
+  // A non-machine link clears the record, so the same machine link opens the page again later.
+  step = machineLinkStep(step.handled, JSON.stringify({ issue: "5" }), false, true);
+  assert.deepEqual(step, { open: false, handled: null });
+  assert.equal(machineLinkStep(step.handled, key, true, true).open, true);
+  // A different machine link opens it too.
+  assert.equal(machineLinkStep(key, JSON.stringify({ view: "host" }), true, true).open, true);
+});
+
+test("Screen: the login error and Onboarding both sit under the reduced toolbar row with the Machine button", () => {
+  const src = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
+  assert.match(src, /body = ready \? noRepoShell\(loginError\) : loginError/);
+  assert.match(src, /gate === "onboarding"\) body = noRepoShell\(/);
+});
+
+test("machineLink: view machine, providers or host, or a machine, provider or hostFault param", () => {
+  for (const view of ["machine", "providers", "host"]) assert.equal(machineLink({ view }), true);
+  for (const params of [{ machine: "1" }, { provider: "codex" }, { hostFault: "fseventsd" }]) assert.equal(machineLink(params), true);
+  // A repository link is no machine link, also when it names a repository.
+  for (const params of [{ view: "needs" }, { view: "stats", repo: "a/b" }, { issue: "5", repo: "a/b" }, { notifications: "1", repo: "a/b" }, {}, null, undefined]) assert.equal(machineLink(params), false);
 });

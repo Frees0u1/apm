@@ -315,7 +315,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     return null;
   };
   const decisions = showDecisions(openDecisions(stateOf(dir)), supMode).map((d) => ({
-    id: d.id, kind: d.kind, title: decisionTitle(d), ...(d.titleMsg ? { titleMsg: d.titleMsg } : {}), question: refusedNote(d), ...(d.questionMsg ? { questionMsg: d.questionMsg } : {}), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
+    id: d.id, kind: d.kind, ...(d.key ? { key: d.key } : {}), ...(d.target ? { target: d.target } : {}), title: decisionTitle(d), ...(d.titleMsg ? { titleMsg: d.titleMsg } : {}), question: refusedNote(d), ...(d.questionMsg ? { questionMsg: d.questionMsg } : {}), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run, at: d.at,
     agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
     maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,
     context: decisionContext(d),
@@ -591,7 +591,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       return null;
     };
     return showDecisions(openDecisions(st), c.supMode()).map((d) => ({
-      id: d.id, kind: d.kind, title: decisionTitle(d), ...(d.titleMsg ? { titleMsg: d.titleMsg } : {}), question: refusedNote(d), ...(d.questionMsg ? { questionMsg: d.questionMsg } : {}), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run,
+      id: d.id, kind: d.kind, ...(d.key ? { key: d.key } : {}), ...(d.target ? { target: d.target } : {}), title: decisionTitle(d), ...(d.titleMsg ? { titleMsg: d.titleMsg } : {}), question: refusedNote(d), ...(d.questionMsg ? { questionMsg: d.questionMsg } : {}), refused: refusedReason(d), facts: d.facts ?? null, options: d.options, ref: d.ref, run: d.run,
       at: d.at,
       agentId: d.run ? runs.find((r) => r.run === d.run)?.backend?.agentId ?? null : null,
       maintainerOnly: Boolean(d.maintainerOnly), notifySupervisor: (d.notifySupervisor ?? d.notifyOverseer) !== false, recommendation: d.recommendation ?? null,

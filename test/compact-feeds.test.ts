@@ -85,6 +85,26 @@ test("a full inbox event is unchanged by the schema defaults and the server push
   assert.deepEqual(inboxSchema.parse({ repo: REPO }).decisions, []);
 });
 
+test("compact inbox preserves optional decision key and target when present", () => {
+  const full = inboxSchema.parse({
+    repo: REPO,
+    decisions: [
+      decision("d-10", { kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude", ref: null }),
+      decision("d-11", { kind: "ask", ref: { issue: 5, pr: null } }),
+    ],
+  });
+  const compact = compactInbox(full);
+  assert.deepEqual(compact.decisions, [
+    { id: "d-10", ref: null, at: AT, key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude", notifySupervisor: true },
+    { id: "d-11", ref: { issue: 5, pr: null }, at: AT, notifySupervisor: true },
+  ]);
+  const parsed = inboxSchema.parse(compact);
+  assert.equal(parsed.decisions[0].key, "quota:claude@2026-12-31T00:00:00Z");
+  assert.equal(parsed.decisions[0].target, "provider-claude");
+  assert.equal(parsed.decisions[1].key, undefined);
+  assert.equal(parsed.decisions[1].target, undefined);
+});
+
 const run = (over: Partial<RunRow> = {}): RunRow => ({
   run: "r1", role: "implementer", phase: "implement", ref: { issue: 5, pr: null }, state: "running", attempt: 1, provider: "claude", model: null,
   slot: true, startedBy: { kind: "engine", cause: null }, times: { admitted: AT, started: null }, note: null, agentId: "a1", result: null,

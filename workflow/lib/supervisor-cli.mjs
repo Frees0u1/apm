@@ -164,13 +164,17 @@ function release({ dir, rest, fail, print }) {
   return print(`supervisor ${rest[0]} offline`);
 }
 
-function status({ dir, ctx, print }) {
+function status({ dir, paseoAgentId, print }) {
   const lock = sessionLock.activeSession(dir);
   const agent = sessionLock.readSession(dir)?.agent;
-  const current = supervisorMode.supervisorModeOf(readConfigSafe(ctx), dir);
+  const record = supervisorMode.readMode(dir);
+  const current = record?.mode ?? supervisorMode.supervisorModeOf(null);
   const quiet = current === "idle" ? null : stateOf(dir).doc("supervisor").get()?.quiet;
   const quietNote = quiet ? `; quiet period (${quiet.reason}) until ${quiet.until ?? "unknown"}` : "";
-  return print(`${lock ? sessionLock.describe(lock) : "no supervisor session online"}${agent ? `; the engine's supervisor agent is ${agent.agentId}` : ""}; mode: ${current}${quietNote}`);
+  const binding = record?.authorizePending ? "pending" : record?.authorizedAgentId || "absent";
+  const holder = lock ? lock.paseoAgentId || "unknown" : "none";
+  const summary = `${lock ? sessionLock.describe(lock) : "no supervisor session online"}${agent ? `; the engine's supervisor agent is ${agent.agentId}` : ""}; mode: ${current}${quietNote}`;
+  return print(`${summary}; caller: ${paseoAgentId || "unknown"}; holder: ${holder}; seen: ${lock?.seen ?? "none"}; binding: ${binding}`);
 }
 
 function say({ dir, paseoAgentId, option, fail, print }) {

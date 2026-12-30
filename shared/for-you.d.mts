@@ -87,6 +87,8 @@ export type ForYouInput = {
   supervisorMode?: SupervisorMode | null;
   supervisorInbox?: SupervisorInbox | null;
   followUps?: readonly ForYouFollowUpInput[];
+  // Leave out the machine decisions (shared/machine.mjs isMachineDecision): the board shows them on the Machine page only.
+  excludeMachineDecisions?: boolean;
 };
 
 export type ForYouCounts = Record<ForYouCategory, number>;

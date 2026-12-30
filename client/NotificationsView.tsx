@@ -7,7 +7,7 @@ import { configGet, notifyLog, profileSave, type NotifyLogEntry } from "../share
 import { age } from "./format";
 import { useT } from "./i18n";
 import { Banner, Btn, InlineError, msg, Press, Segmented, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { CHANNELS, channelOf, eventLabel, formatModeRules, historyPane, modeRulesOf, NOTIFY_ROWS, rowStep, shownChannel, writeRequest, type NotifyChannel, type RowEvent, type RowState } from "./notifications";
+import { CHANNELS, channelOf, eventLabel, isMachineEvent, formatModeRules, historyPane, modeRulesOf, NOTIFY_ROWS, rowStep, shownChannel, writeRequest, type NotifyChannel, type RowEvent, type RowState } from "./notifications";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 
 const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
@@ -15,7 +15,7 @@ const LOG_KEY = (repo: string) => ["apm", "notify-log", repo];
 
 // The notifications page of one repository (docs/board.md): the channel of each catalog event, then the notification log, newest first.
 // The log is read when the page opens and on Retry. A channel control writes that one event's channel to the active profile.
-export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string; onBack(): void; onShowIssue(repo: string, number: number): void }) {
+export function NotificationsView({ repo, onBack, onShowIssue, onShowMachine }: { repo: string; onBack(): void; onShowIssue(repo: string, number: number): void; onShowMachine(): void }) {
   const { c, compact } = useUi();
   const t = useT();
   const channelOptions = CHANNELS.map((o) => ({ value: o.value, label: t(o.labelKey) }));
@@ -91,7 +91,7 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
             {pane === "loading" ? <View style={{ padding: space[3] }}><Skeleton h={52} /></View>
               : pane === "error" ? <View style={{ padding: space[3] }}><Banner text={t("settings.notifications.logFailed", { error: msg(log.error) })} onRetry={() => void log.refetch()} /></View>
               : pane === "empty" || !log.data ? <View style={{ padding: space[4] }}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("settings.notifications.empty")}</Text></View>
-              : log.data.entries.map((e, i) => <LogRow key={`${e.at}:${e.event}:${i}`} entry={e} repo={repo} onShowIssue={onShowIssue} />)}
+              : log.data.entries.map((e, i) => <LogRow key={`${e.at}:${e.event}:${i}`} entry={e} repo={repo} onShowIssue={onShowIssue} onShowMachine={onShowMachine} />)}
           </SettingGroup>
         </View>
       </ScrollView>
@@ -99,7 +99,7 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
   );
 }
 
-function LogRow({ entry: e, repo, onShowIssue }: { entry: NotifyLogEntry; repo: string; onShowIssue(repo: string, number: number): void }) {
+function LogRow({ entry: e, repo, onShowIssue, onShowMachine }: { entry: NotifyLogEntry; repo: string; onShowIssue(repo: string, number: number): void; onShowMachine(): void }) {
   const { c } = useUi();
   const t = useT();
   const ref = e.ref;
@@ -113,7 +113,10 @@ function LogRow({ entry: e, repo, onShowIssue }: { entry: NotifyLogEntry; repo: 
       <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{e.message}</Text>
     </View>
   );
-  if (!ref) return body;
+  if (!ref) {
+    if (!isMachineEvent(e.event)) return body;
+    return <Press accessibilityRole="link" accessibilityLabel={t("settings.notifications.showMachine")} onPress={onShowMachine} style={{ borderRadius: radius.panel }}>{body}</Press>;
+  }
   const label = t(ref.kind === "pr" ? "settings.notifications.showPr" : "settings.notifications.showIssue", { number: ref.number });
   return <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => onShowIssue(e.repo ?? repo, ref.number)} style={{ borderRadius: radius.panel }}>{body}</Press>;
 }
