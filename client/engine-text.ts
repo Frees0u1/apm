@@ -2,7 +2,7 @@
 import type { EngineStatus, ProviderBlock } from "../shared/contracts.ts";
 
 import { isQuotaPause } from "../shared/panel.ts";
-import { resetIn } from "../shared/quota-gauge.ts";
+import { dialReset, quotaDials, resetIn, sameInstant } from "../shared/quota-gauge.ts";
 import type { MessageKey } from "./i18n/catalogs/en.ts";
 
 export type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -82,14 +82,16 @@ export function runningIndicatorLabel(count: number, t: Translate): string | nul
   return t("engine.provider.runsOnIt", { count });
 }
 
-// The caption under the quota indicators, including any known recovery countdown.
+// The caption under the quota indicators. The recovery countdown shows one time: under a dial when a dial reset is the same
+// instant as the recovery time (the caption then keeps only the reason), else in the caption.
 export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheritedTarget?: string) {
   const gate = !x.pause && x.status?.available === false ? x.status : null;
   const recoveryAt = typeof x.pause?.until === "string" ? x.pause.until : gate?.resetsAt ?? null;
   if (x.pause || gate) {
     const quotaLimit = t("engine.provider.quotaLimit");
     const reason = isQuotaPause(x.pause) ? quotaLimit : x.pause?.reason || gate?.detail || (gate ? quotaLimit : null);
-    const countdown = recoveryAt && Date.parse(recoveryAt) <= now ? null : resetIn(recoveryAt, now);
+    const onDial = quotaDials(x).some((d) => sameInstant(dialReset(d), recoveryAt));
+    const countdown = onDial || (recoveryAt && Date.parse(recoveryAt) <= now) ? null : resetIn(recoveryAt, now);
     const scope = reason && inheritedTarget ? `${reason} (${inheritedTarget})` : reason ?? inheritedTarget;
     return { text: [scope, countdown && t("engine.provider.left", { time: countdown })].filter(Boolean).join(" · "), warning: true, recoveryAt };
   }

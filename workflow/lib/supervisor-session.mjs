@@ -83,7 +83,7 @@ function engineFields(lock) {
 // taken by the same Paseo session (paseoAgentId), it is refreshed and keeps its id.
 // Otherwise a new claim is refused while another supervisor is online, unless force (the maintainer's take-over); it gets
 // a new id. paseoAgentId replaces the recorded one; a refresh without one keeps it.
-export function claimSession(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null } = {}) {
+export function claimSession(dir, { force = false, mine = null, now = Date.now(), host = os.hostname(), id = crypto.randomBytes(4).toString("hex"), paseoAgentId = null, authorizedAgentId = null } = {}) {
   let result;
   const r = editSession(dir, (current) => {
     const at = new Date(now).toISOString();
@@ -94,7 +94,11 @@ export function claimSession(dir, { force = false, mine = null, now = Date.now()
       return lock;
     }
     const other = activeSession(dir, now);
-    if (other && !force) {
+    // An engine agent's fresh claim passes to the engine's current or authorized agent with no force: the rotation moved
+    // the rights, and the engine's own write that drops the old claim may have been refused.
+    const handOff = Boolean(other && paseoAgentId && other.paseoAgentId !== paseoAgentId && isEngineAgent(current, other.paseoAgentId)
+      && (paseoAgentId === current.agent?.agentId || paseoAgentId === authorizedAgentId));
+    if (other && !force && !handOff) {
       result = { ok: false, other };
       return undefined;
     }
@@ -104,6 +108,14 @@ export function claimSession(dir, { force = false, mine = null, now = Date.now()
     return lock;
   }, now);
   return r.busy ? { ok: false, busy: true } : result;
+}
+
+// The session without its claim, when that claim belongs to `agentId` (its paseoAgentId); else `cur` unchanged. Call it
+// inside an editSession write, so the check and the removal run under the claim mutex. The engine's agent record stays.
+export function dropClaimOf(cur, agentId) {
+  if (!agentId || !cur?.id || cur.paseoAgentId !== agentId) return cur;
+  const { id, host, since, seen, paseoAgentId, ...rest } = cur;
+  return rest;
 }
 
 // Releases the claim only for its holder (its id), so a stale session cannot drop a newer supervisor's claim. The

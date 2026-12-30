@@ -3,7 +3,7 @@ import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { parseTarget } from "../providers.mjs";
 import { bindAuthorizedAgent, isAuthorizedAgent, transferAuthorizedAgent } from "../supervisor-mode.mjs";
-import { readSession } from "../supervisor-session.mjs";
+import { dropClaimOf, readSession } from "../supervisor-session.mjs";
 import { VERSION } from "../skills.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
@@ -348,6 +348,28 @@ function finishCreatedBrief(ctx, { agentId, handoff }) {
   };
 }
 
+// Records a new engine agent in the session. The claim of the agent it replaces goes with it, so the successor starts with no
+// --force. A claim of another session (a maintainer chat, a forced takeover) stays: dropClaimOf checks the owner under the
+// claim mutex. Returns false when the lock is busy.
+function recordSuccessor(ctx, { agentId, prior }) {
+  const { engine, backend, choice, now, stored, rotatedFrom, continuedFrom } = ctx;
+  const outgoing = rotatedFrom ?? continuedFrom ?? prior?.agentId;
+  let released = null;
+  const ok = stored((cur) => {
+    const base = dropClaimOf(clearBriefs(cur), outgoing);
+    released = base.id !== cur?.id ? cur.id : null;
+    return {
+      ...base,
+      quota: null,
+      previousAgent: null,
+      lastDeliveredAt: new Date(now).toISOString(),
+      agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1, version: VERSION },
+    };
+  });
+  if (ok && released) engineState(engine).events.append({ kind: "supervisor.claim-released", id: released, agentId: outgoing, reason: rotatedFrom ? "rotation" : "continuation" }, now);
+  return ok;
+}
+
 export async function createSupervisorStep(ctx) {
   const { engine, backend, now, stored, choice, rules, pending, pause, liveRuns, facts, fresh, supEventLines, supMode, authorizePending, rotatedFrom, continuedFrom } = ctx;
   // No supervisor agent: the engine starts one (no approval; docs/architecture-v3 section 10), once the lock that
@@ -383,13 +405,7 @@ export async function createSupervisorStep(ctx) {
   if (!authorizePending && (rotatedFrom || continuedFrom)) {
     transferAuthorizedAgent(engine.dir, rotatedFrom ?? continuedFrom, agentId, { now, reason: rotatedFrom ? "rotation" : "continuation" });
   }
-  if (!stored((cur) => ({
-    ...(clearBriefs(cur)),
-    quota: null,
-    previousAgent: null,
-    lastDeliveredAt: new Date(now).toISOString(),
-    agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1, version: VERSION },
-  }))) return { waiting: null };
+  if (!recordSuccessor(ctx, { agentId, prior })) return { waiting: null };
   if (authorizePending) bindAuthorizedAgent(engine.dir, agentId, { now });
   const handoff = recordHandoff(engine, prior, { previous, agentId, choice, hasContext: Boolean(attachments), now });
   return finishCreatedBrief(ctx, { agentId, handoff });
