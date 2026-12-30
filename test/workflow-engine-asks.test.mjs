@@ -1318,3 +1318,82 @@ test("sameAs: the report envelope and the briefs carry it (#2405 AC-1, AC-7)", a
   assert.match(text, /set `sameAs` to its id/);
   assert.deepEqual(sameAsLines([]), []);
 });
+
+test("duplicate ask card: deduplicates, ignores unrelated comments, dismisses on close, waives on reply, and runs block/close/drop (#2564 AC-3, AC-6)", async (t) => {
+  const { DUPLICATE_ROLE, duplicateKey, isDuplicateCard, isDuplicateWaived, openDuplicateAsk } = await import("../workflow/lib/engine/duplicate-work.mjs");
+  const { askStep, dismissAsks } = await import("../workflow/lib/engine/asks.mjs");
+  const { readWorks } = await import("../workflow/lib/engine/work.mjs");
+  const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
+
+  const posted = [];
+  const gh = {
+    issueItems: () => [],
+    comment: (where, body) => posted.push({ where, body }),
+    json: () => ({ state: "open", labels: [] }),
+    setState: () => {},
+  };
+
+  // 1. Open, deduplicate across open and answered, retain on unrelated comment, waive on reply.
+  {
+    const { dir, engine } = setup(t, { issues: [{ ...issue(40, ["Ready"]), title: "Fix cache bug" }] });
+    engine.mergeGh = gh;
+    const match = { kind: "issue", number: 10, id: "issue-10", title: "Fix cache bug", source: "github" };
+    const first = openDuplicateAsk(engine, { number: 40, title: "Fix cache bug" }, match, engine.now());
+    assert.equal(first.created, true);
+    assert.equal(first.decision.key, duplicateKey(40, match));
+    assert.equal(first.decision.target, "issue-40");
+    assert.equal(first.decision.maintainerOnly, true);
+    assert.equal(isDuplicateCard(first.decision), true);
+    assert.equal(first.decision.context.role, DUPLICATE_ROLE);
+    assert.deepEqual(first.decision.options.map((o) => o.id), ["reply", "block", "close", "drop"]);
+
+    // Deduplicates while open.
+    const second = openDuplicateAsk(engine, { number: 40, title: "Fix cache bug" }, match, engine.now() + 1000);
+    assert.equal(second.created, false);
+    assert.equal(second.decision.id, first.decision.id);
+
+    // Unrelated maintainer comment does NOT dismiss a duplicate card.
+    const laterIso = new Date(engine.now() + 5_000).toISOString();
+    const dismissed = dismissAsks(engine, { issues: [{ ...issue(40, ["Ready"]), items: [{ at: laterIso, body: "Still thinking about this", login: "alice", bot: false }] }], prs: [] }, engine.now() + 6_000);
+    assert.equal(dismissed.length, 0);
+    assert.equal(decisions.readDecision(dir, first.decision.id).status, "open");
+
+    // Answering reply deduplicates while answered, posts comment, records waiver, and applies.
+    decisions.decide(dir, first.decision.id, "reply", { by: "alice", note: "Different scope, proceed" });
+    const third = openDuplicateAsk(engine, { number: 40, title: "Fix cache bug" }, match, engine.now() + 7_000);
+    assert.equal(third.created, false);
+
+    await askStep(engine, { issues: [issue(40, ["Ready"])], prs: [] });
+    const applied = decisions.readDecision(dir, first.decision.id);
+    assert.equal(applied.status, "applied");
+    assert.ok(applied.answer.steps.includes("waive"));
+    assert.equal(isDuplicateWaived(dir, 40, match), true);
+    assert.ok(posted.some((p) => p.where === 40 && /<!-- apm:decision -->/.test(p.body)));
+  }
+
+  // 2. Closing the issue dismisses the open duplicate card.
+  {
+    const { dir, engine } = setup(t, { issues: [{ ...issue(41, ["Ready"]), title: "Fix cache bug" }] });
+    const match = { kind: "pr", number: 77, id: "pr-77", title: "Fix cache bug", source: "local" };
+    const opened = openDuplicateAsk(engine, { number: 41, title: "Fix cache bug" }, match, engine.now());
+    const dismissed = dismissAsks(engine, { issues: [], prs: [] }, engine.now() + 1_000);
+    assert.equal(dismissed.length, 1);
+    assert.equal(decisions.readDecision(dir, opened.decision.id).status, "dismissed");
+  }
+
+  // 3. Answering block, close, and drop runs existing handlers.
+  for (const [opt, check] of [
+    ["block", (dir) => assert.deepEqual(readWorks(dir).map((w) => [w.action, w.issue]), [["pause", 42]])],
+    ["close", (dir) => assert.deepEqual(readWorks(dir).map((w) => [w.action, w.issue]), [["close", 42]])],
+    ["drop", (dir) => assert.deepEqual(readDrops(filesState(dir)).map((x) => x.issue), [42])],
+  ]) {
+    const { dir, engine } = setup(t, { issues: [{ ...issue(42, ["Ready"]), title: "Fix cache bug" }] });
+    engine.mergeGh = gh;
+    const match = { kind: "issue", number: 10, id: "issue-10", title: "Fix cache bug", source: "github" };
+    const opened = openDuplicateAsk(engine, { number: 42, title: "Fix cache bug" }, match, engine.now());
+    decisions.decide(dir, opened.decision.id, opt, { by: "alice", note: `chose ${opt}` });
+    await askStep(engine, { issues: [issue(42, ["Ready"])], prs: [] });
+    assert.equal(decisions.readDecision(dir, opened.decision.id).answer.applied.what, opt);
+    check(dir);
+  }
+});

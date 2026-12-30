@@ -611,4 +611,92 @@ test("promoteBacklog: +1 planned turn adds 5% with a covered start across same-t
   assert.deepEqual(t1.promoted.map((p) => p.issue), [50], "second candidate waits because +1 planned turn adds 5% to the next turn");
 });
 
+test("tick: Ready and Backlog duplicates open one ask card, start no work, drop duplicate queued jobs, waive on reply, and make zero API calls on idle ticks (#2564 AC-3, AC-4, AC-6)", async (t) => {
+  const decisions = await import("../workflow/lib/engine/decisions.mjs");
+  const { isDuplicateCard } = await import("../workflow/lib/engine/duplicate-work.mjs");
+
+  // 1. Idle tick performs zero GitHub API calls for duplicate lookup.
+  {
+    let gqlCalls = 0;
+    const { engine } = setup(t, { issues: [], prs: [] });
+    engine.gh = { graphql: () => { gqlCalls++; return { repository: { defaultBranchRef: { name: "main" }, issues: { nodes: [] }, pullRequests: { nodes: [] } } }; } };
+    const t1 = await tick(engine);
+    assert.equal(t1.started.length, 0);
+    assert.equal(gqlCalls, 0, "idle tick makes zero GitHub API calls for duplicate lookup");
+  }
+
+  // 2. Ready duplicate (without plan -> planning, and with plan -> fill) + Backlog duplicate + queued job drop + reply waiver.
+  {
+    let gqlCalls = 0;
+    const gh = {
+      graphql: () => {
+        gqlCalls++;
+        return {
+          repository: {
+            defaultBranchRef: { name: "main" },
+            issues: {
+              nodes: [
+                { number: 5, title: "Fix cache bug", stateReason: "COMPLETED", closedAt: "2026-12-01T00:00:00Z" },
+                { number: 6, title: "Not planned task", stateReason: "NOT_PLANNED", closedAt: "2026-12-01T00:00:00Z" },
+              ],
+            },
+            pullRequests: {
+              nodes: [
+                { number: 15, title: "[agy] Backlog duplicate task", baseRefName: "main", mergedAt: "2026-12-01T00:00:00Z" },
+              ],
+            },
+          },
+        };
+      },
+      issueItems: () => [],
+      comment: () => {},
+      json: () => ({ state: "open", labels: [] }),
+      setState: () => {},
+    };
+    const readyDup = { ...issue(60, ["Ready", "Priority:P1"]), title: "[codex] Fix cache bug" };
+    const backlogDup = { ...issue(61, ["Backlog", "Priority:P1", "Size:S"]), title: "Backlog duplicate task", user: { login: "alice", type: "User" }, type: { name: "Bug" } };
+    const backlogOk = { ...issue(62, ["Backlog", "Priority:P2", "Size:S"]), title: "Not planned task", user: { login: "alice", type: "User" }, type: { name: "Bug" } };
+    const { dir, engine, advance } = setup(t, { issues: [readyDup, backlogDup, backlogOk] });
+    engine.gh = gh;
+    engine.mergeGh = gh;
+    engine.promoteGh = { setState: () => {}, comment: () => {} };
+
+    // Also enqueue a manual start job for the Ready duplicate to verify queued jobs refused for duplicate: are dropped.
+    enqueueJobs(dir, [{ role: "implementer", issue: 60, phase: "implement", cause: "start" }], engine.now());
+
+    const t1 = await tick(engine);
+    assert.equal(gqlCalls, 1, "shared per-tick lookup queries GitHub at most once across planning, fill, and promoteBacklog");
+    assert.equal(t1.started.some((s) => s.job.issue === 60), false, "Ready duplicate does not start");
+    assert.equal(readQueue(dir).some((q) => q.job.issue === 60), false, "queued job refused for duplicate: is dropped");
+    assert.deepEqual(t1.promoted.map((p) => p.issue), [62], "Backlog duplicate is skipped while non-duplicate (NOT_PLANNED) promotes");
+
+    const open = decisions.openDecisions(dir).filter(isDuplicateCard);
+    assert.deepEqual(open.map((d) => [d.target, d.key]).sort(), [
+      ["issue-60", "ask:duplicate:issue-60:issue-5"],
+      ["issue-61", "ask:duplicate:issue-61:pr-15"],
+    ]);
+
+    // Next tick: both cards are open, so waitingIssues skips them and zero extra GitHub calls happen.
+    advance(30_000);
+    await tick(engine);
+    assert.equal(gqlCalls, 1, "no extra GitHub calls while duplicate cards are open");
+
+    // Maintainer answers reply on issue-60 -> waives match -> next tick starts issue-60.
+    const card60 = open.find((d) => d.target === "issue-60");
+    decisions.decide(dir, card60.id, "reply", { by: "alice", note: "New regression, proceed" });
+    advance(30_000);
+    const t3 = await tick(engine);
+    assert.equal(t3.started.some((s) => s.job.issue === 60 && s.job.role === "implementer"), true, "waived issue starts on next tick");
+    assert.equal(gqlCalls, 1, "cross-tick cache reused within TTL without extra GitHub call");
+
+    // A new local merged event invalidates the cross-tick cache.
+    engine.state.events.append({ kind: "merged", pr: 99, issue: 90, title: "Something else", base: "main", sha: "c".repeat(40) }, engine.now() + 1_000);
+    advance(30_000);
+    // Add a fresh Ready issue so a new-work candidate is evaluated after cache invalidation.
+    engine.github.refresh = () => ({ at: new Date(engine.now()).toISOString(), defaultBranch: "main", issues: [{ ...issue(63, ["Ready"]), title: "Brand new feature" }], prs: [] });
+    await tick(engine);
+    assert.equal(gqlCalls, 2, "new merged event invalidated cross-tick remote cache");
+  }
+});
+
 

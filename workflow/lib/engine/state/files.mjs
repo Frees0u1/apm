@@ -51,6 +51,7 @@ const SINGLE_FILES = {
   notify: "notify.json",
   filings: "filings.json",
   "follow-ups": "follow-ups.json",
+  "duplicate-waivers": "duplicate-waivers.json",
 };
 const KEYED_FILES = {
   implementers: { dir: "implementers", file: (key) => `${fileKey(key)}.json` },

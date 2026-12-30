@@ -7,6 +7,8 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { nodeAt, validateValue } from "../shared/config-schema.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { admit, capacityFor, dependenciesOf, formatAdmit, gatherAdmitContext, maxOpenIssuesFor, runtimeGates } from "../workflow/lib/engine/admit.mjs";
+import { findCompletedDuplicate, recordDuplicateWaiver } from "../workflow/lib/engine/duplicate-work.mjs";
+import { memoryState } from "../workflow/lib/engine/state/index.mjs";
 import { balancing } from "../workflow/lib/engine/balancer.mjs";
 import { toPaseo } from "../workflow/lib/engine/models.mjs";
 import { needsBrowser } from "../workflow/lib/plan.mjs";
@@ -556,4 +558,123 @@ test("admit: browser work goes to codex, which runs the browser outside its sand
   const wb = admit({ role: "implementer", issue: 1 }, ctxOf({ config: codexFirst, plan: { ok: true, browser: true } }));
   assert.deepEqual([wb.ok, wb.provider, wb.browser], [true, "codex", true]);
   assert.equal(wb.notes.some((n) => /cannot run a browser/.test(n)), false);
+});
+
+test("admit: refuses new planner/implementer work on completed or merged duplicate, non-selfClearing, skipped only by --force or waiver (#2564 AC-1, AC-2)", () => {
+  const issueMatch = { kind: "issue", number: 42, id: "issue-42", title: "Fix cache bug", source: "github" };
+  const prMatch = { kind: "pr", number: 99, id: "pr-99", title: "[agy] Fix cache bug", source: "local" };
+
+  for (const [role, match, re] of [
+    ["implementer", issueMatch, /duplicate: #12 matches completed issue #42 "Fix cache bug"/],
+    ["planner", prMatch, /duplicate: #12 matches merged PR #99 "\[agy\] Fix cache bug"/],
+  ]) {
+    const d = admit({ role, issue: 12 }, ctxOf({ completedDuplicate: match }));
+    assert.equal(d.ok, false, role);
+    assert.equal(d.selfClearing, false, role);
+    assert.match(d.reasons.join("; "), re, role);
+  }
+
+  // --force skips the duplicate gate.
+  assert.equal(admit({ role: "implementer", issue: 12, force: true }, ctxOf({ completedDuplicate: issueMatch })).ok, true);
+  // A waived duplicate does not refuse.
+  assert.equal(admit({ role: "implementer", issue: 12 }, ctxOf({ completedDuplicate: { ...issueMatch, waived: true } })).ok, true);
+  // Non-new-work (bound turn, PR-attached) is not refused by the duplicate gate.
+  assert.equal(admit({ role: "implementer", issue: 12, pr: 50, phase: "revise" }, ctxOf({ completedDuplicate: issueMatch })).ok, true);
+  assert.equal(admit({ role: "implementer", issue: 12, turn: { kind: "implement", events: [] } }, ctxOf({ completedDuplicate: issueMatch })).ok, true);
+});
+
+test("gatherAdmitContext & findCompletedDuplicate: matches local merged events, remote COMPLETED issues, and default-branch merged PRs; ignores NOT_PLANNED and empty titles (#2564 AC-1, AC-2)", () => {
+  const st = memoryState();
+  st.events.append({ kind: "merged", pr: 70, issue: 7, title: "[codex] Add widget support", base: "main", sha: "a".repeat(40) }, Date.parse("2026-12-20T00:00:00Z"));
+  st.events.append({ kind: "merged", pr: 71, issue: 8, title: "Other branch PR", base: "release/v1", sha: "b".repeat(40) }, Date.parse("2026-12-20T01:00:00Z"));
+
+  let ghCalls = 0;
+  const gh = {
+    graphql: () => {
+      ghCalls++;
+      return {
+        repository: {
+          defaultBranchRef: { name: "main" },
+          issues: {
+            nodes: [
+              { number: 10, title: "Fix login timeout", stateReason: "COMPLETED", closedAt: "2026-12-19T00:00:00Z" },
+              { number: 11, title: "Dropped idea", stateReason: "NOT_PLANNED", closedAt: "2026-12-19T00:00:00Z" },
+            ],
+          },
+          pullRequests: {
+            nodes: [
+              { number: 80, title: "[agy] Refactor worker pool", baseRefName: "main", mergedAt: "2026-12-19T00:00:00Z" },
+              { number: 81, title: "Backport only", baseRefName: "release/v1", mergedAt: "2026-12-19T00:00:00Z" },
+            ],
+          },
+        },
+      };
+    },
+  };
+
+  // Local merged event matches without touching GitHub.
+  const localHit = findCompletedDuplicate({ issue: { number: 100, title: "Add widget support" }, state: st, gh, defaultBranch: "main" });
+  assert.equal(localHit?.id, "pr-70");
+  assert.equal(localHit?.source, "local");
+  assert.equal(ghCalls, 0);
+
+  // Remote COMPLETED issue matches.
+  const remoteIssue = findCompletedDuplicate({ issue: { number: 101, title: "[claude] fix   login timeout" }, state: st, gh, defaultBranch: "main" });
+  assert.equal(remoteIssue?.id, "issue-10");
+  assert.equal(remoteIssue?.kind, "issue");
+
+  // Remote merged PR on default branch matches.
+  const remotePr = findCompletedDuplicate({ issue: { number: 102, title: "Refactor worker pool" }, state: st, gh, defaultBranch: "main" });
+  assert.equal(remotePr?.id, "pr-80");
+  assert.equal(remotePr?.kind, "pr");
+
+  // NOT_PLANNED closed issue without merged PR does NOT match.
+  assert.equal(findCompletedDuplicate({ issue: { number: 103, title: "Dropped idea" }, state: st, gh, defaultBranch: "main" }), null);
+
+  // PR merged into non-default branch does NOT match.
+  assert.equal(findCompletedDuplicate({ issue: { number: 104, title: "Other branch PR" }, state: st, gh, defaultBranch: "main" }), null);
+  assert.equal(findCompletedDuplicate({ issue: { number: 105, title: "Backport only" }, state: st, gh, defaultBranch: "main" }), null);
+
+  // Empty normalized title does NOT match (and makes no GitHub call).
+  const beforeEmpty = ghCalls;
+  assert.equal(findCompletedDuplicate({ issue: { number: 106, title: "[agy]   " }, state: st, gh, defaultBranch: "main" }), null);
+  assert.equal(ghCalls, beforeEmpty);
+
+  // gatherAdmitContext populates completedDuplicate and respects waivers.
+  const ctx1 = gatherAdmitContext(config, null, { state: st, job: { role: "planner", issue: 100 }, issue: { number: 100, title: "Add widget support", labels: [] } });
+  assert.equal(ctx1.completedDuplicate?.id, "pr-70");
+  recordDuplicateWaiver(st, 100, "pr-70", { by: "alice" });
+  const ctx2 = gatherAdmitContext(config, null, { state: st, job: { role: "planner", issue: 100 }, issue: { number: 100, title: "Add widget support", labels: [] } });
+  assert.equal(ctx2.completedDuplicate, null);
+
+  // gatherAdmitContext uses gh when duplicateChecker is omitted (both with issue provided and via live fallback).
+  const ctxRemote = gatherAdmitContext(config, null, { state: st, gh, job: { role: "planner", issue: 101 }, issue: { number: 101, title: "Fix login timeout", labels: [] } });
+  assert.equal(ctxRemote.completedDuplicate?.id, "issue-10");
+  const decisionRemote = admit({ role: "planner", issue: 101 }, { ...ctxRemote, providerStatus: ok, openIssues: new Set() });
+  assert.equal(decisionRemote.ok, false);
+  assert.match(decisionRemote.reasons.join("; "), /duplicate: #101 matches completed issue #10 "Fix login timeout"/);
+
+  let liveCalls = 0;
+  const liveGh = {
+    graphql: () => {
+      liveCalls++;
+      return {
+        repository: {
+          defaultBranchRef: { name: "main" },
+          closedIssues: { nodes: [{ number: 10, title: "Fix login timeout", stateReason: "COMPLETED", closedAt: "2026-12-19T00:00:00Z" }] },
+          mergedPrs: { nodes: [] },
+          issue: {
+            number: 107, state: "OPEN", title: "[agy] Fix login timeout", body: "",
+            createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z",
+            lastEditedAt: null, editor: null, author: { __typename: "User", login: "alice" },
+            labels: { nodes: [{ name: "Ready" }] }, blockedBy: { totalCount: 0, nodes: [] },
+          },
+        },
+      };
+    },
+    openIssues: () => [],
+  };
+  const ctxLive = gatherAdmitContext(config, null, { state: st, gh: liveGh, job: { role: "planner", issue: 107 } });
+  assert.equal(liveCalls, 1, "live fallback fetches issue and completed duplicates in one GraphQL query");
+  assert.equal(ctxLive.completedDuplicate?.id, "issue-10");
 });
