@@ -95,7 +95,7 @@ const faultKey = (fact) => `host-fault:${TRANSPORT_FAULT}@${fact.since}`;
 function faultDecision(engine, fact, now) {
   const { windowMinutes } = transportFaultConfig(engine);
   return requestDecision(engineState(engine), {
-    kind: "host-fault", key: faultKey(fact), target: "repo", ref: null,
+    kind: "host-fault", key: faultKey(fact), target: "host", ref: null,
     title: "Paseo connection",
     titleMsg: { key: "kit.decision.hostFault.title" },
     question: `${fact.runs.length} worker starts failed on a Paseo connection error since ${fact.since}. Reloading the plugin (\`paseo plugin reload apm\`) usually repairs this. Reload only when no implementer is active, or after \`apm-flow engine quiesce --wait\` completes. The engine never reloads the plugin itself.`,
