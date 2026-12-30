@@ -304,7 +304,7 @@ The drafting agent writes in the effective `submit.language`. The board reads it
 The For you tab opens with **Needs you**. Needs you shows the `needsYou` part of the server's For you model (`apm.for-you`, [merge.md §3b](../workflow/spec/merge.md#3b-the-for-you-model)). The client keeps the server's items, order and categories:
 
 - **PR**: a PR to review (the former **To review** rows), or a held PR. A PR card shows `#n title`, a meta line with the server's reason and the issues of the PR (for example `Awaiting approval · #1914`), and **Review**, which opens the review sheet. The reason follows the board language. The text of a hold stays as the engine wrote it.
-- **Question**: an `ask` card or a question of a worker.
+- **Question**: an `ask` card or a question of a worker. The card title is the issue or PR and the actor, with no "asks" (for example `#73 Settings: merge the two theme stores · planner`). The **Question** tag says the rest.
 - **Approval**: a permission request. A command card has **Deny**, **Allow once** and **Always allow**. **Always allow** saves an allow entry with the proposed pattern for the role of the run, and it asks for a second press. A card with a pattern also has **Edit** next to **Always allow**. **Edit** opens an inline editor with these fields:
   - The pattern field. It starts with the proposed pattern.
   - The decision: allow, ask or deny.
@@ -407,6 +407,8 @@ A follow-up is a question that the engine answers again and again (`apm-flow fol
 The [feature map](board-feature-map.md) names each control.
 
 ### Tasks cards, progress, and avatars
+
+**Card footer and empty Tasks.** The **Move** control on a card shows the label and the chevron side by side. While a move runs, the label reads **Moving…** and the control is a little wider. A Tasks board with no open issue shows `No open issues` and one **New request** button. The button opens the New request sheet for the repository that the board shows. It files nothing by itself. It does not show when the board has no Requests context.
 
 **Issue preview and Retry.** The issue list needs the repository config and GitHub. While it has not answered, Tasks shows a local preview: the cards of the engine snapshot of the selected repository, in their columns. The server reads the snapshot from disk only and makes no `gh` call. The cards use the last config that the server read, or the default states before it read one. A muted line above the columns says `Local snapshot from <age> ago. Actions return when GitHub answers.` A preview card has no drag, no **Move** button and no primary button, and a blocked card shows no blocker text. Its title still opens GitHub. No preview shows when the snapshot is missing, older than 15 minutes or of another repository. A successful issue list for the selected repository replaces the preview. This also applies to an empty list. When the issue list fails, or the repository has a config error, the preview stays under the error banner and **Retry**, and any open **Move**, block or blocked sheet closes. **Retry** reads the config again from GitHub and reads the preview again. If the config read fails again, the next list read reports the failure until a config read succeeds.
 

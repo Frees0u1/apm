@@ -22,6 +22,7 @@ export const GROUPS = [
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", '{t("settings.board.connectA11y")}']] },
 
   // ── Tasks ────────────────────────────────────────────────────
+  { view: "Tasks", file: "TaskBoard.tsx", component: "EmptyTasks", controls: [["New request", "{t(\"requests.compose.title\")}"]] },
   { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", note: "The Trackers section is the last column. It holds each epic and each standalone split parent, by repository and issue number. It is not a state: nothing drops in it and the Move sheet does not list it.", sheets: [["Move sheet", "{picking ? `#${picking.number}` : t(\"tasks.move.title\")}"]], controls: [["Move target", "{columnTitle(s, t)}"], ["Move sheet action", "{`${t.message({ key: SHEET_ACTION_KEYS[a.kind] }, a.label)} #${picking.number}`}"]] },
   { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockBody", sheets: [["Block dialog", "{t(\"tasks.block.title\", { ref: refOf(target, multi) })}"]], controls: [["Cancel", "{t(\"common.cancel\")}"], ["Block", "{t(\"tasks.block.a11y\", { ref: refOf(target, multi) })}"]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
