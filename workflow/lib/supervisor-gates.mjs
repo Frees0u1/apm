@@ -385,7 +385,7 @@ function worktreeFiles(root) {
   return files;
 }
 
-export function reviewedCapture({ worktree, repo, state, defaultBranch }) {
+function reviewedCapture({ worktree, repo, state, defaultBranch }) {
   try {
     if (!worktree || !repo || !state || !defaultBranch) return false;
     const recorded = readRepoBase(state);

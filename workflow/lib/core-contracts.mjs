@@ -15,7 +15,7 @@ export const CORE_CONTRACT_FILES = Object.freeze([
 
 // Host-side runner scripts of the fixture capture: the Autopilot capture gate trusts the default branch, so a change here
 // needs a maintainer. The `.ts` and `.tsx` files in the folder run in the browser page and are not listed.
-export const CAPTURE_RUNNER_RE = /^scripts\/screenshots\/[^/]+\.mjs$/;
+const CAPTURE_RUNNER_RE = /^scripts\/screenshots\/[^/]+\.mjs$/;
 
 const CORE_CONTRACT_FILE_SET = new Set(CORE_CONTRACT_FILES);
 const TEST_FILE_RE = /^test\/.*\.(?:[cm]?[jt]sx?)$/;
