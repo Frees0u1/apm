@@ -109,3 +109,24 @@ test("an agent with transcript runs but no merged PR still gets a row; one with 
   assert.equal(d.byAgent.find((r) => r.agent === "A").costUsd, null);
   assert.equal(d.byAgent.find((r) => r.agent === "B").costUsd, 3);
 });
+
+test("yesterday compares the calendar day with the calendar day before it, also across a clock change", () => {
+  // America/New_York, 2026-03-08 is 23 hours: yesterday is 23h, the day before is 24h.
+  const since = Date.parse("2026-03-08T05:00:00.000Z");
+  const until = Date.parse("2026-03-09T04:00:00.000Z");
+  const prevSince = Date.parse("2026-03-07T05:00:00.000Z");
+  const runs = [impl(1, prevSince + 3600_000), impl(2, since + 3600_000)];
+  const events = [merged(1, prevSince + 2 * 3600_000), merged(2, since + 2 * 3600_000), merged(3, until)];
+  const d = deliveryStats(runs, events, { since, until, previous: { since: prevSince, until: since } });
+  assert.equal(d.window.since, new Date(since).toISOString());
+  assert.equal(d.window.until, new Date(until).toISOString());
+  assert.equal(d.previous.since, new Date(prevSince).toISOString());
+  assert.equal(d.merged, 1);
+  assert.equal(d.previous.merged, 1);
+  assert.equal(d.change.merged, 0);
+  // A merge exactly at until belongs to neither window.
+  assert.equal(d.merged + d.previous.merged, 2);
+  // Without an explicit previous window the equal-length fallback still holds.
+  const fallback = deliveryStats(runs, events, { since, until });
+  assert.equal(fallback.previous.since, new Date(since - (until - since)).toISOString());
+});
