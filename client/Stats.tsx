@@ -307,10 +307,10 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
                   const next = n.col < 2 && n.y + n.h / 2 + FLOW_LINE / 2 <= (at.get("escalated")?.y ?? 0) ? 1 : cols[n.col + 1] ?? 1;
                   const avail = last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2];
                   // A phone label sits on a plate of the card colour, so no ribbon runs behind its text; a count that does not fit beside its name goes on a second line, when the node and the gap below it leave room for two lines. Otherwise the name is cut and the count stays.
-                  const lines = compact && n.h + FLOW_GAP >= 2 * FLOW_LINE ? flowLabelLines(t(n.labelKey), n.value, avail - space[1], type.caption.fontSize) : 1;
+                  const lines = compact && n.h + FLOW_GAP >= 2 * FLOW_LINE ? flowLabelLines(t(n.labelKey), n.value, avail - 2 * space[1], type.caption.fontSize) : 1;
                   return (
                     <View key={n.id} style={compact
-                      ? { position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - (FLOW_LINE * lines) / 2, maxWidth: avail, overflow: "hidden", flexDirection: lines === 2 ? "column" : "row", gap: lines === 2 ? 0 : space[1], alignItems: lines === 2 ? "flex-start" : "center", backgroundColor: c.surface1, borderRadius: 3, paddingHorizontal: 2 } // eslint-disable-line apm/no-style-literal -- the plate hugs 11 px text; no token is that small
+                      ? { position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - (FLOW_LINE * lines) / 2, maxWidth: avail, overflow: "hidden", flexDirection: lines === 2 ? "column" : "row", gap: lines === 2 ? 0 : space[1], alignItems: lines === 2 ? "flex-start" : "center", backgroundColor: c.surface1, borderRadius: radius.control, paddingHorizontal: space[1] }
                       : { position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: avail, overflow: "hidden", flexDirection: "row", gap: space[1], alignItems: "center" }}>
                       <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{t(n.labelKey)}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{n.value}</Text>

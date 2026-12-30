@@ -136,7 +136,7 @@ export function flowCrossings(l: FlowLayout): number {
 // of the same size as the chart (w × h) is shrunk when h > w, and the bars then sit away from their labels. A square viewBox
 // that holds the chart at its top left corner is drawn at scale 1 with no offset, so a node at `x` is drawn at `x`.
 // The caller clips the square to the w × h chart box.
-export function flowViewport(w: number, h: number): { side: number; viewBox: string; align: "xMinYMin" } {
+function flowViewport(w: number, h: number): { side: number; viewBox: string; align: "xMinYMin" } {
   const side = Math.max(w, h);
   return { side, viewBox: `0 0 ${side} ${side}`, align: "xMinYMin" };
 }
