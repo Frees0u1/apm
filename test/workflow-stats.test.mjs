@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { askStats } from "../workflow/lib/engine/asktimeout.mjs";
 import { KIT_VERSION, openStatsCache, STATS_CACHE_SCHEMA, statsCachePath } from "../workflow/lib/stats-cache.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, parseStatsWindow, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
 
 function withTempCache(fn) {
   const prev = process.env.XDG_CACHE_HOME;
@@ -237,8 +240,8 @@ test("stats: engine runs in Paseo worktrees and archived Codex sessions count, w
 test("stats: a Codex session id that equals a record's key sets the role, and the maintainer's own session in the checkout does not match a record folder", () => {
   const root = "/x/repo";
   const registry = registryOf([record({ providerSessionKey: sha("cx9"), cwd: root }), record({ run: "r9", role: "supervisor", cwd: root })]);
-  assert.equal(codexRun(codexSession("cx9", root, "hello"), root, {}, 0, registry).role, "implementer");
-  assert.equal(codexRun(codexSession("cx0", root, "hello"), root, {}, 0, registry).role, "other"); // two records in one folder, and the checkout itself
+  assert.equal(codexRun(codexSession("cx9", root, "hello"), root, {}, 0, { registry }).role, "implementer");
+  assert.equal(codexRun(codexSession("cx0", root, "hello"), root, {}, 0, { registry }).role, "other"); // two records in one folder, and the checkout itself
 });
 
 test("stats: --since takes a duration, a date or all", () => {
@@ -721,3 +724,135 @@ test("stats cache: malformed Claude entries and Codex counts rows recover as cac
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 }));
+
+// --since yesterday: the previous full calendar day in the zone as [since, until).
+
+test("stats: yesterday is the previous calendar day at midnight, also across a 23-hour DST day", () => {
+  // A normal 24-hour day in America/New_York (EST, UTC-5).
+  const winter = parseStatsWindow("yesterday", Date.parse("2026-01-15T12:00:00Z"), "America/New_York");
+  assert.equal(new Date(winter.since).toISOString(), "2026-01-14T05:00:00.000Z");
+  assert.equal(new Date(winter.until).toISOString(), "2026-01-15T05:00:00.000Z");
+  assert.equal(new Date(winter.previous.since).toISOString(), "2026-01-13T05:00:00.000Z");
+  assert.equal(winter.until - winter.since, 86400_000);
+  // 2026-03-08 is a 23-hour day in America/New_York (spring forward 02:00 to 03:00).
+  const dst = parseStatsWindow("yesterday", Date.parse("2026-03-09T12:00:00Z"), "America/New_York");
+  assert.equal(new Date(dst.since).toISOString(), "2026-03-08T05:00:00.000Z");
+  assert.equal(new Date(dst.until).toISOString(), "2026-03-09T04:00:00.000Z");
+  assert.equal(dst.until - dst.since, 23 * 3600_000);
+  assert.equal(new Date(dst.previous.until).toISOString(), new Date(dst.since).toISOString());
+  assert.equal(dst.previous.until - dst.previous.since, 86400_000);
+  // Other inputs delegate to parseSince with a null upper bound.
+  const plain = parseStatsWindow("7d", Date.parse("2026-01-15T12:00:00Z"), "America/New_York");
+  assert.deepEqual([plain.until, plain.yesterday], [null, false]);
+  assert.equal(plain.since, Date.parse("2026-01-15T12:00:00Z") - 7 * 86400_000);
+  // An invalid zone falls back to the host zone.
+  const host = parseStatsWindow("yesterday", Date.parse("2026-01-15T12:00:00Z"), "Bad/Zone");
+  const unset = parseStatsWindow("yesterday", Date.parse("2026-01-15T12:00:00Z"));
+  assert.deepEqual([host.since, host.until], [unset.since, unset.until]);
+});
+
+test("stats: yesterday counts only activity in [since, until), also for sessions that span both limits", () => {
+  const prompt = user("2026-03-08T04:30:00Z", "Work issue #6 with the apm-work-issue skill, phase implement.");
+  const before = assistant("2026-03-08T04:59:00Z", "m0");
+  const inside = assistant("2026-03-08T05:30:00Z", "m1");
+  const after = assistant("2026-03-09T04:30:00Z", "m2");
+  const win = parseStatsWindow("yesterday", Date.parse("2026-03-09T12:00:00Z"), "America/New_York");
+  const runs = claudeRuns([prompt, before, inside, after], { id: "s", role: "other", issue: null }, {}, win.since, win.until);
+  assert.equal(runs.length, 1);
+  assert.deepEqual([runs[0].role, runs[0].issue, runs[0].messages], ["implementer", 6, 1]);
+  assert.deepEqual(runs[0].tokens, { input: 10, output: 100, cacheRead: 1000, cacheWrite: 150, cacheWrite1h: 50 });
+  // A window from `until` holds only the late entry.
+  const late = claudeRuns([prompt, before, inside, after], { id: "s", role: "other", issue: null }, {}, win.until);
+  assert.deepEqual([late.length, late[0].messages], [1, 1]);
+});
+
+test("stats: yesterday subtracts the last Codex total before since from the last total before until", () => {
+  const root = "/repo";
+  const win = parseStatsWindow("yesterday", Date.parse("2026-03-09T12:00:00Z"), "America/New_York");
+  const entries = [
+    { type: "session_meta", timestamp: "2026-03-08T04:00:00Z", payload: { id: "c1", cwd: "/repo/.worktrees/issue-9" } },
+    { type: "turn_context", timestamp: "2026-03-08T04:00:00Z", payload: { model: "gpt-6.1-sol" } },
+    { type: "response_item", timestamp: "2026-03-08T04:00:00Z", payload: { role: "user", content: [{ type: "input_text", text: 'Use the apm-work-issue skill and run its "implement" phase for issue #9.' }] } },
+    { type: "event_msg", timestamp: "2026-03-08T04:30:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 5 } } } },
+    { type: "event_msg", timestamp: "2026-03-08T06:00:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 300, cached_input_tokens: 200, output_tokens: 20 } } } },
+    { type: "event_msg", timestamp: "2026-03-09T05:00:00Z", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 500, cached_input_tokens: 300, output_tokens: 50 } } } },
+  ];
+  const run = codexRun(entries, root, {}, win.since, { until: win.until });
+  assert.deepEqual(run.tokens, { input: 40, output: 15, cacheRead: 160, cacheWrite: 0, cacheWrite1h: 0 });
+  // An open window still counts the last total.
+  const open = codexRun(entries, root, {}, win.since);
+  assert.deepEqual(open.tokens, { input: 140, output: 45, cacheRead: 260, cacheWrite: 0, cacheWrite1h: 0 });
+  // Nothing in the window is no run.
+  assert.equal(codexRun(entries, root, {}, Date.parse("2026-03-10T00:00:00Z")), null);
+});
+
+test("stats: yesterday filters permission, ask and merge events to [since, until)", () => {
+  const win = parseStatsWindow("yesterday", Date.parse("2026-03-09T12:00:00Z"), "America/New_York");
+  const atSince = new Date(win.since).toISOString();
+  const atUntil = new Date(win.until).toISOString();
+  const ev = (kind, at, extra = {}) => ({ kind, at, ...extra });
+  const allEvents = [
+    ev("supervisor.allow", "2026-03-07T12:00:00Z", { role: "implementer", by: "supervisor:x", for: "1h" }),
+    perm("2026-03-08T04:59:00Z", "r0", "q0", "pending", "no-rule", "npm view old"),
+    ev("merged", "2026-03-08T04:59:00Z", { pr: 9, issue: 8 }),
+    perm(atSince, "r1", "q1", "pending", "no-rule", "npm view foo"),
+    ev("permission.answer", "2026-03-08T06:00:00Z", { run: "r1", request: "q1", answer: "once", by: "m", waitMs: 60_000 }),
+    ev("merged", "2026-03-08T06:00:00Z", { pr: 14, issue: 6 }),
+    perm(atUntil, "r2", "q2", "pending", "no-rule", "npm view late"),
+    ev("merged", atUntil, { pr: 15, issue: 7 }),
+  ];
+  const runRecords = [{ run: "r1", role: "implementer", phase: "implement", profile: "Top3", ref: { issue: 6, pr: 14 } }];
+  const rawRead = ({ since: reqSince = null, kinds } = {}) => {
+    const from = reqSince == null ? null : typeof reqSince === "string" ? Date.parse(reqSince) : reqSince;
+    return allEvents.filter((e) => (!kinds || kinds.has(e.kind)) && (from == null || Date.parse(e.at) >= from));
+  };
+  const source = { runs: () => runRecords, events: rawRead, merged: (mSince) => rawRead({ since: mSince, kinds: new Set(["merged"]) }) };
+  const state = readStatsState("/unused", win.since, win.until, source);
+  // The boundary at since counts; the boundary at until does not.
+  assert.equal(state.permissions.total.requests, 1);
+  assert.deepEqual(state.merged(win.since).map((e) => e.pr), [14]);
+  assert.deepEqual(state.merged(win.previous.since).map((e) => e.pr).sort((a, b) => a - b), [9, 14]);
+  assert.equal(state.asks.filter((r) => r.profile === "Top3")[0]?.asks ?? 0, 1);
+  // An allowance that started before since still covers a request in the window.
+  const allowEvents = [
+    { kind: "supervisor.allow", at: new Date(win.since - 3600_000).toISOString(), role: "implementer", by: "supervisor:x", for: "6h" },
+    perm(new Date(win.since + 1000).toISOString(), "r8", "q8", "approve", "unattended-allow", "npm view x"),
+  ];
+  const allowSource = { runs: () => [], events: ({ since: s = null, kinds } = {}) => allowEvents.filter((e) => (!kinds || kinds.has(e.kind)) && (s == null || Date.parse(e.at) >= (typeof s === "string" ? Date.parse(s) : s))), merged: () => [] };
+  const allowState = readStatsState("/unused", win.since, win.until, allowSource);
+  assert.equal(allowState.permissions.flow.autopilot, 1);
+});
+
+test("stats CLI: --json carries until, and --since yesterday rejects the incompatible views", (t) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-quality-"));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  t.after(() => {
+    fs.rmSync(bin, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+  useLocalProfile(repo);
+  const stats = (...args) =>
+    spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "stats", ...args], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  const plain = stats("--since", "7d", "--json");
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.equal(JSON.parse(plain.stdout).until, null);
+  const dated = stats("--since", "2026-12-01", "--json");
+  assert.equal(dated.status, 0, dated.stderr);
+  assert.equal(JSON.parse(dated.stdout).until, null);
+  const all = stats("--since", "all", "--json");
+  assert.equal(all.status, 0, all.stderr);
+  assert.equal(JSON.parse(all.stdout).until, null);
+  const yesterday = stats("--since", "yesterday", "--json");
+  assert.equal(yesterday.status, 0, yesterday.stderr);
+  assert.match(JSON.parse(yesterday.stdout).until, /^\d{4}-\d{2}-\d{2}T/);
+  for (const flag of ["--flow", "--tabs", "--slow-rpc", "--quality"]) {
+    const r = stats("--since", "yesterday", flag);
+    assert.equal(r.status, 2, `${flag}: ${r.stderr}`);
+    assert.match(r.stderr + r.stdout, new RegExp(flag));
+  }
+});
