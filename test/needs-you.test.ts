@@ -357,3 +357,16 @@ test("dropNeeds: a pending card keeps its place and adds no count; dropping a co
   assert.equal(onlyPending.items.length, 2, "a list with only pending cards still shows them");
   assert.deepEqual(needsFilter({ ...NO_COUNTS, ...onlyPending.counts }, "pr"), { chips: [], active: "all" }, "no counted category: no row, All is active");
 });
+
+test("the Question card title is the actor alone; the Question tag says the rest",() => {
+  const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  const card = src.match(/function QuestionCard[\s\S]*?\n\}\n/);
+  assert.ok(card, "QuestionCard exists");
+  assert.match(card[0], /title=\{p\.strong\(who\)\}/);
+  assert.doesNotMatch(src, /needsYou\.question\.asks|needsYou\.decision\.asks/);
+  assert.match(src, /if \(d\.kind === "ask"\) return refLabel \? `\$\{refLabel\} · \$\{worker\}` : actorText\(undefined, worker\);/);
+  assert.ok(CATALOGS.every((catalog) => !("needsYou.decision.asks" in catalog)));
+  assert.ok(CATALOGS.every((catalog) => !("needsYou.question.asks" in catalog)));
+  assert.equal((forYouZhCN as Record<string, string>)["needsYou.question.asks"], undefined);
+  assert.equal(t("needsYou.intake.asks", { who: "#73 planner" }), "#73 planner asks to file an issue");
+});
