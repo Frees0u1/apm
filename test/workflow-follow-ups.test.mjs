@@ -150,7 +150,7 @@ test("the report schema file is the engine's constant, and the validator agrees 
   const ref = { kind: "pr", number: 7 };
   const full = { ...ok, status: "needs-attention", needsYou: [{ ref, reason: "r", action: "a" }, { ref: null, reason: "r", action: "a" }], items: [{ ref: { kind: "issue", number: 2 }, title: "t", stage: "Working", blocker: null, next: "n" }], metrics: [{ label: "Asks", value: "3 up" }], changes: ["c"], action: "x" };
   const n = (k) => "x".repeat(k);
-  const atLimit = { ...ok, summary: n(100), needsYou: Array(5).fill({ ref, reason: n(100), action: n(100) }), items: Array(12).fill({ ref, title: n(60), stage: n(24), blocker: n(100), next: n(100) }), metrics: Array(5).fill({ label: n(32), value: n(24) }), changes: Array(5).fill(n(100)), action: n(100) };
+  const atLimit = { ...ok, summary: n(100), needsYou: Array(5).fill({ ref, reason: n(100), action: n(100) }), items: Array(12).fill({ ref, title: n(60), stage: n(24), blocker: n(100), next: n(100) }), metrics: Array(5).fill({ label: n(48), value: n(40) }), changes: Array(5).fill(n(100)), action: n(100) };
   const accepted = [ok, full, atLimit, { ...ok, summary: "😀".repeat(100) }, { ...ok, status: "unknown" }];
   const item = full.items[0];
   const refused = [
@@ -161,7 +161,7 @@ test("the report schema file is the engine's constant, and the validator agrees 
     { ...ok, needsYou: [{ ref: { kind: "pr", number: 1.5 }, reason: "r", action: "a" }] }, { ...ok, needsYou: [{ ref: { kind: "pr", number: 1, url: "u" }, reason: "r", action: "a" }] },
     { ...ok, items: Array(13).fill(item) }, { ...ok, items: [{ ...item, ref: null }] }, { ...ok, items: [{ ...item, title: n(61) }] }, { ...ok, items: [{ ...item, stage: n(25) }] }, { ...ok, items: [{ ...item, blocker: n(101) }] },
     { ...ok, items: [{ ...item, blocker: undefined }] }, { ...ok, items: [{ ...item, next: n(101) }] }, { ...ok, items: [{ ...item, extra: 1 }] },
-    { ...ok, metrics: Array(6).fill(full.metrics[0]) }, { ...ok, metrics: [{ label: n(33), value: "v" }] }, { ...ok, metrics: [{ label: "l", value: n(25) }] }, { ...ok, metrics: [{ label: "l" }] },
+    { ...ok, metrics: Array(6).fill(full.metrics[0]) }, { ...ok, metrics: [{ label: n(49), value: "v" }] }, { ...ok, metrics: [{ label: "l", value: n(41) }] }, { ...ok, metrics: [{ label: "l" }] },
     { ...ok, extra: 1 }, { ...ok, run: "bad run" }, { ...ok, v: 3 }, ...["needsYou", "items", "metrics"].map((k) => Object.fromEntries(Object.entries(ok).filter(([f]) => f !== k))), [], null,
   ];
   for (const s of accepted) assert.deepEqual(validateFollowUpReport(s), [], JSON.stringify(s).slice(0, 80));
