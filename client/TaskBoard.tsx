@@ -284,7 +284,7 @@ function PreviewNote({ at }: { at: string | null }) {
   if (!at) return null;
   return (
     <Text accessibilityLabel={t("tasks.snapshot.label")} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2] }}>
-      {t("tasks.snapshot.note", { age: age(at) })}
+      {t("tasks.snapshot.note", { age: age(at, undefined, t) })}
     </Text>
   );
 }

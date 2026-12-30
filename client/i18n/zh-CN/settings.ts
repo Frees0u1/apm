@@ -5,6 +5,10 @@ import type { Message } from "../catalogs/en.ts";
 
 const settings: Partial<Record<MessageKey, Message>> = {
   "common.ago": "{age}前",
+  "common.age.m": "{n} 分钟",
+  "common.age.h": "{n} 小时",
+  "common.age.d": "{n} 天",
+  "common.age.w": "{n} 周",
   "common.copy": "复制",
   "common.copyFailed": "无法复制",
   "common.discard": "放弃",
@@ -103,7 +107,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.apm.diffA11y": "将活动配置档与另一个比较",
   "settings.apm.new": "新建",
   "settings.apm.newA11y": "新建配置档",
-  "settings.apm.active": "活动",
+  "settings.apm.active": "当前",
   "settings.apm.noProfileNote": "没有活动配置档：使用仓库配置和套件默认值",
   "settings.apm.createFromTemplate": "从模板 {name} 创建",
   "settings.apm.suggest": "建议将活动配置档作为模板",
@@ -374,7 +378,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.about.issueFormats": "Issue 格式",
   "settings.about.from": "来自 {source}",
   "settings.about.landIn": "新请求进入",
-  "settings.about.landInNote": "Agent 可以不经评审直接接手这些",
+  "settings.about.landInNote": "Agent 可不经评审直接接手新请求",
   "settings.about.submitLanguage": "提交语言",
   "settings.legacyImport.unreadable": "{error}。请在设置中选择你的仓库。",
   "settings.legacyImport.imported": "已从 {path} 导入设置",

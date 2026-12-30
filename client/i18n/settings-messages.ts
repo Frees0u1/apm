@@ -16,6 +16,10 @@ export const settingsMessages = {
   "settings.timeZone.failed": "Couldn't save the time zone: {error}",
   // Text that many views share.
   "common.ago": "{age} ago",
+  "common.age.m": "{n}m",
+  "common.age.h": "{n}h",
+  "common.age.d": "{n}d",
+  "common.age.w": "{n}w",
   "common.copy": "Copy",
   "common.copyFailed": "Couldn't copy",
   "common.discard": "Discard",
