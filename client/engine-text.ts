@@ -1,5 +1,5 @@
 // The words and the choices of the engine panel, the engine-control sheet and the provider rows, as pure functions the views draw.
-import { runLabel, type EngineStatus, type ProviderBlock } from "../shared/contracts.ts";
+import type { EngineStatus, ProviderBlock } from "../shared/contracts.ts";
 
 import { isQuotaPause } from "../shared/panel.ts";
 import { dialReset, quotaDials, resetIn, sameInstant } from "../shared/quota-gauge.ts";
@@ -76,6 +76,12 @@ export function resumeArgs(stoppedRuns: StoppedRun[], dropped: Record<string, bo
   return { pause: false, restartStopped, dropRuns: restartStopped ? dropIds : undefined };
 }
 
+// The accessible label for the corner running indicator, or null when the indicator stays hidden.
+export function runningIndicatorLabel(count: number, t: Translate): string | null {
+  if (count <= 0) return null;
+  return t("engine.provider.runsOnIt", { count });
+}
+
 // The caption under the quota indicators. The recovery countdown shows one time: under a dial when a dial reset is the same
 // instant as the recovery time (the caption then keeps only the reason), else in the caption.
 export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheritedTarget?: string) {
@@ -89,11 +95,8 @@ export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheri
     const scope = reason && inheritedTarget ? `${reason} (${inheritedTarget})` : reason ?? inheritedTarget;
     return { text: [scope, countdown && t("engine.provider.left", { time: countdown })].filter(Boolean).join(" · "), warning: true, recoveryAt };
   }
-  const running = x.running.length
-    ? `${t("engine.provider.runsOnIt", { count: x.running.length })}${!x.allowed ? ` (${x.running.map((r) => runLabel(r.ref, r.role, " · ")).join(", ")})` : ""}`
-    : null;
   return {
-    text: [!x.allowed && t("engine.provider.notInProfile"), x.quota?.error && t("engine.provider.quotaError", { error: x.quota.error }), running].filter(Boolean).join(" · "),
+    text: [!x.allowed && t("engine.provider.notInProfile"), x.quota?.error && t("engine.provider.quotaError", { error: x.quota.error })].filter(Boolean).join(" · "),
     warning: !x.allowed && x.running.length > 0,
     recoveryAt,
   };
