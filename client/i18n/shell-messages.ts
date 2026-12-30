@@ -22,14 +22,17 @@ export const shellMessages = {
   "stats.updated.ago": "Updated {age} ago",
 
   // The Stats view (client/Stats.tsx).
+  "stats.window.yesterday": "Last day",
   "stats.window.7d": "7 days",
   "stats.window.30d": "30 days",
   "stats.window.all": "All time",
   "stats.window.last.24h": "in the last 24 hours",
+  "stats.window.last.yesterday": "yesterday",
   "stats.window.last.7d": "in the last 7 days",
   "stats.window.last.30d": "in the last 30 days",
   "stats.window.last.all": "yet",
   "stats.window.show.24h": "Show 24 hours",
+  "stats.window.show.yesterday": "Show last day",
   "stats.window.show.7d": "Show 7 days",
   "stats.window.show.30d": "Show 30 days",
   "stats.window.show.all": "Show all time",
