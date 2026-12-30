@@ -20,6 +20,10 @@ The supervisor has three live modes.
 | `copilot` (default) | Advisory events: open decisions, stalls, blocked issues, pending permission requests. | Advice only. The engine refuses an agent answer. The supervisor writes advice on the card with `apm-flow decide recommend`, in `report.language`. | None. | Low. |
 | `autopilot` | All events: quota pause and resume, idle pool, permissions, decisions, stalls, PRs that wait for approval, blocked issues. | Answers allowed `stalled` decisions. Answers Rework and Hold on a verifier-loop card (a PR the verifier failed too often in a row). Recommends maintainer-only decisions, and the Approve anyway option of that card. On a `host-fault` card (Paseo connection) it may answer `wait`. It may only recommend `retry`. | Routine worktree-scoped permissions, allowed stalled decisions, qualified PR approvals, one stale-target verifier re-queue. | Active when events occur. |
 
+When all recovery options require a maintainer, Autopilot recommends an available recovery option and notifies the maintainer.
+For an unknown model key, it recommends `fresh` or an eligible `repin`.
+It leaves the card open and never answers `hold` without `--on` in this case.
+
 ## 2. Mode switch
 
 The mode is runtime state. The file is `${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/supervisor-mode.json` with `{ mode, by, at }` (`MODE_FILE` in `workflow/lib/supervisor-mode.mjs`).

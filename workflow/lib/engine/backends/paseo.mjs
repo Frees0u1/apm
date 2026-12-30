@@ -114,11 +114,17 @@ export function agentView(agent, lastFailure = undefined) {
 const LEAD_IN_MAX = 200;
 
 // The final turn of a timeline page ({ entries: [{ item, timestamp, turnId? }] }): its assistant text, or null.
+function turnFailure(turn) {
+  const failure = turn.findLast((e) => e.item?.type === "error" && e.item.message);
+  return failure ? { at: failure.timestamp ?? null, error: failure.item.message } : null;
+}
+
 export function finalTurn(entries = []) {
   const id = [...entries].reverse().find((e) => e.turnId)?.turnId ?? null;
   const turn = id ? entries.filter((e) => e.turnId === id) : entries;
   const said = turn.filter((e) => e.item?.type === "assistant_message");
-  if (!said.length) return null;
+  const failure = turnFailure(turn);
+  if (!said.length) return failure && { id, text: "", ...failure };
   // The delivered text starts at the last message that holds the report block, so the progress lines the agent wrote
   // earlier in its turn are not published. When that message is only the block with a short lead-in, the details are in
   // the message before it and stay. A plan's block and text (an earlier message) stay too. No message with a block (a
@@ -138,7 +144,7 @@ export function finalTurn(entries = []) {
   // A bare envelope joined to an earlier plan message is no longer the whole text, which the lenient parse needs to
   // read bare JSON. The fence makes it a block (a planner's plan, then its report).
   if (bare && from < last) texts[texts.length - 1] = "```apm-report\n" + texts.at(-1).trim() + "\n```";
-  return { id, text: texts.join("\n\n"), at: said.at(-1).timestamp ?? null };
+  return { id, text: texts.join("\n\n"), ...failure, at: said.at(-1).timestamp ?? null };
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

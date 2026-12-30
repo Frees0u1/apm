@@ -106,7 +106,8 @@ export interface LastTurn {
   /** Null when no entry of the turn carries an id. */
   id?: string | null;
   text: string;
-  /** Null when the last assistant entry has no timestamp. */
+  error?: string;
+  /** Timestamp of the last assistant entry or, for an error-only turn, the error. */
   at: string | null;
 }
 

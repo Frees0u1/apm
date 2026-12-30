@@ -40,6 +40,24 @@ const answer = (s, opts) => decisions.decide(s.dir, s.d.id, "hold", { by: "super
 const apply = (s) => applyDecision(s.engine, decisions.readDecision(s.dir, s.d.id), { authorized: true, now: T0 + 1000 });
 const mergedRest = { [PR_URL]: { number: 627, state: "closed", merged_at: "2026-12-12T10:01:00Z" } };
 
+test("a model key stall rejects plain agent holds and reopens after a signal", async (t) => {
+  const s = setup(t, { stall: { key: "implementer:12", kind: "implementer", role: "implementer",
+    issue: 12, pr: null, cause: "executor-unknown-model-key", retry: null } });
+  assert.ok(!s.d.options.some((o) => o.id === "retry"));
+  assert.throws(() => answer(s, { fromAgent: true }), { code: "MAINTAINER_ONLY" });
+  assert.equal(decisions.readDecision(s.dir, s.d.id).status, "open");
+  assert.deepEqual(s.store.runtime({ kind: "hold" }), []);
+  const { setMode } = await import("../workflow/lib/supervisor-mode.mjs");
+  setMode(s.dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  answer(s, { fromAgent: true, on: parseOn("main-green") });
+  apply(s);
+  const out = await holdReleaseStep(s.engine, s.state);
+  assert.equal(out.released.length, 1);
+  assert.deepEqual(out.jobs, []);
+  s.state.issues.push({ number: 12, labels: ["Working"] });
+  assert.equal(openStallDecisions(s.engine, s.state, T0 + 120_000).length, 1);
+});
+
 test("AC-1: hold --on pr-merged holds while the PR is open, then removes the hold and retries the stall once", async (t) => {
   const s = setup(t, { rest: mergedRest });
   answer(s, { on: parseOn("pr-merged:627") });

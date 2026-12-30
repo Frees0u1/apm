@@ -1423,6 +1423,44 @@ test("collect: a no_report run also records its skills (#1026)", async (t) => {
 });
 
 // An accepted design (the PR is no longer a draft) never goes back to PendingDesign.
+test("collect: only a current structured model key error skips both re-asks", async (t) => {
+  const { collect } = await import("../workflow/lib/engine/delivery.mjs");
+  const error = "failed to construct executor: unknown model key retired: model not found";
+  for (const kind of ["fatal", "prose", "stale", "other"]) {
+    const s = setup(t);
+    const r = await implementerRun(s);
+    const lastTurn = s.mem.lastTurn;
+    s.mem.lastTurn = (handle) => {
+      const turn = lastTurn(handle);
+      if (!turn || kind === "prose") return turn;
+      return { ...turn, error: kind === "other" ? "model not found" : error,
+        at: kind === "stale" ? "2020-01-01T00:00:00Z" : turn.at };
+    };
+    for (let i = 0; i < (kind === "fatal" ? 1 : 3); i++) {
+      s.mem.finish(r.run, kind === "prose" ? error : "", new Date(s.engine.now()).toISOString());
+      s.advance(130_000);
+      const ended = runs.transition(s.dir, r.run, "ended", {}, s.engine.now());
+      await collect(s.engine, [ended]);
+    }
+    assert.equal(runs.readRun(s.dir, r.run).state, "no_report", kind);
+    assert.equal(s.mem.sent.length, kind === "fatal" ? 0 : 2, kind);
+    if (kind === "fatal") {
+      const { bindAgent } = await import("../workflow/lib/engine/implementers.mjs");
+      const { route } = await import("../workflow/lib/engine/tick.mjs");
+      const { readStalls } = await import("../workflow/lib/engine/stalls.mjs");
+      bindAgent(s.engine.state, 12, { agent: r.backend }, "create", s.engine.now());
+      s.engine.readLeftovers = () => ({ commits: ["abc123"] });
+      const ended = runs.readRun(s.dir, r.run);
+      route(s.engine, [ended]);
+      route(s.engine, [ended]);
+      const stalls = readStalls(s.engine.state);
+      assert.equal(stalls.length, 1);
+      assert.equal(stalls[0].cause, "executor-unknown-model-key");
+      assert.match(stalls[0].reason, /model key is unknown/);
+    }
+  }
+});
+
 const implementerRun = async (s, run = "i1") => {
   const r = runs.createRun(s.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", run }, s.engine.now()), s.engine.now());
   runs.transition(s.dir, r.run, "starting", {}, s.engine.now());

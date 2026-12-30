@@ -135,6 +135,10 @@ The command keeps the cards for skipped runs. It skips the provider restart if a
 
 For one waiting run or issue, select **Continue here (fresh agent)** on its quota card. This option requires a recent usage report below the threshold and an unpaused provider.
 
+If the executor rejects the session model key, the engine stops the implementer immediately.
+Select **Start fresh from GitHub** or choose the new profile model if the card offers it.
+A hold with a signal opens a new card when the signal occurs.
+
 When a provider reports an explicit quota failure, the run enters **Waiting for quota** (`suspended`, `queued: quota`):
 
 - It keeps its original run, agent, workspace, and target, frees its execution slot, sends 0 re-asks, opens no decision, and writes nothing to GitHub.
