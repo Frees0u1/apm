@@ -202,6 +202,8 @@ const shell: Partial<Record<MessageKey, Message>> = {
   "shell.machine.backA11y": "从本机返回",
   "shell.machine.what": "本机数据",
   "shell.machine.decisions": "决策",
+  "shell.machine.decisionsEmpty": "本机没有待决策的事项。",
+  "shell.machine.decisionRefused": "这次回答没有送达任何仓库。",
   "shell.machine.providers": "Provider",
   "shell.machine.host": "主机",
   "shell.plugin.title": "APM",

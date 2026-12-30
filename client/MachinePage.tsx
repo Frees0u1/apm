@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { FeedGate } from "./FeedGate";
 import { useT } from "./i18n";
 import { useMachine } from "./MachineContext";
+import { MachineDecisions } from "./MachineDecisions";
 import { Btn, IconButton, Skeleton, useUi } from "./kit";
 import { contentWidth, space, type } from "./tokens";
 
@@ -14,8 +15,8 @@ export function MachineButton({ open, onPress }: { open: boolean; onPress(): voi
 }
 
 // The Machine page (docs/board.md, Machine page): the part of the board that belongs to this machine, not to one repository.
-// This is the shell: a header with Back, the feed's loading and error states, and one empty slot each for Decisions,
-// Providers and Host. The sections fill the slots.
+// A header with Back, the feed's loading and error states, and one slot each for Decisions, Providers and Host.
+// Decisions is filled (client/MachineDecisions.tsx); the other slots are still empty.
 export function MachinePage({ onBack }: { onBack(): void }) {
   const { c, compact } = useUi();
   const t = useT();
@@ -38,6 +39,7 @@ export function MachinePage({ onBack }: { onBack(): void }) {
           {feed ? sections.map((s) => (
             <View key={s.id} testID={`machine-${s.id}`} style={{ gap: space[2] }}>
               <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{s.title}</Text>
+              {s.id === "decisions" ? <MachineDecisions /> : null}
             </View>
           )) : null}
         </View>
