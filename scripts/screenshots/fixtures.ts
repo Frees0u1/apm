@@ -424,8 +424,8 @@ const mergeQueue = {
     entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
   merged: [
-    { pr: 58, issue: 580, title: "Board: show merge queue rows", sha: "5b7c129aa", at: ago(3 * minute) },
-    { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute) },
+    { pr: 58, issue: 580, title: "Board: show merge queue rows", sha: "5b7c129aa", at: ago(3 * minute), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
+    { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute), commits: 1, additions: 18, deletions: 4 },
     { pr: 56, issue: 560, title: "Board: keep the queue order after a refresh", sha: "c3a07d5e1", at: ago(25 * minute) },
   ],
 };

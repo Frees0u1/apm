@@ -19,6 +19,15 @@ export function originOf(issue) {
   return issue.user?.type === "User" ? "human" : UNKNOWN;
 }
 
+// The priority text of an issue for the Recently merged row ("P1" from "Priority:P1"), by the repository's labels of the
+// group `priority`, highest first. Null without one.
+export function priorityOf(issue, config) {
+  if (!issue || typeof issue !== "object") return null;
+  const has = new Set(labelNames(issue));
+  const hit = (config?.labels ?? []).find((l) => l.group === "priority" && has.has(l.name));
+  return hit ? suffix(hit.name) : null;
+}
+
 export function deliveryFacts(issue, config) {
   if (!issue || typeof issue !== "object") return { origin: UNKNOWN, size: UNKNOWN, domain: UNKNOWN };
   const size = issueSize(issue, config);

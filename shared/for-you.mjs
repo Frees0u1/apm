@@ -406,6 +406,11 @@ export function countNeedsYou(items) {
   return { counts, total };
 }
 
+// The optional facts of a Recently merged row that the record carries: the diff facts, the priority, the Epic tag and the
+// rework count. A fact the record lacks stays out, so a record of an older engine keeps its shape.
+const MERGED_FACTS = ["commits", "additions", "deletions", "priority", "epic", "rework"];
+const mergedFacts = (m) => Object.fromEntries(MERGED_FACTS.filter((k) => m[k] != null).map((k) => [k, m[k]]));
+
 function liveIssues(prs, runs) {
   const linked = new Set(prs.flatMap(prIssuesOf));
   const rows = new Map();
@@ -470,7 +475,7 @@ export function classifyForYou(input = {}) {
   // The 2 newest merges of the record's tail. A PR in this list never shows in In flight.
   const recentlyMerged = (Array.isArray(mergeQueue?.merged) ? mergeQueue.merged : [])
     .filter((m) => Number.isFinite(m?.pr))
-    .map((m) => ({ pr: m.pr, title: m.title ?? null, sha: m.sha ?? null, at: typeof m.at === "number" ? new Date(m.at).toISOString() : String(m.at) }))
+    .map((m) => ({ pr: m.pr, title: m.title ?? null, sha: m.sha ?? null, at: typeof m.at === "number" ? new Date(m.at).toISOString() : String(m.at), ...mergedFacts(m) }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .slice(0, 2);
   const mergedPrs = new Set(recentlyMerged.map((m) => m.pr));
