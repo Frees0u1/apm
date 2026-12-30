@@ -8,9 +8,11 @@ import { ago, clock, engineHeader, quotaOut, quotaText, untilText, type EngineSt
 // One engine fact as a short label. `tone`: `warn` needs action, `danger` is an error, `ok` is good, `muted` is background.
 // The state word is the pill (`ENGINE`), so no chip repeats it, and the supervisor mode is the mode switch's, not a chip.
 export type EngineChipTone = "ok" | "warn" | "danger" | "muted";
-export type EngineChip = { key: string; label: string; icon?: string; tone: EngineChipTone };
+export type EngineChipAction = "attention";
+export type EngineChip = { key: string; label: string; icon?: string; tone: EngineChipTone; action?: EngineChipAction };
 
-const chip = (key: string, label: string, tone: EngineChipTone, icon?: string): EngineChip => ({ key, label, tone, ...(icon ? { icon } : null) });
+const chip = (key: string, label: string, tone: EngineChipTone, icon?: string, action?: EngineChipAction): EngineChip =>
+  ({ key, label, tone, ...(icon ? { icon } : null), ...(action ? { action } : null) });
 const plural = (n: number, one: string, other: string) => (n === 1 ? one : other);
 const runs = (n: number) => `${n} ${plural(n, "run", "runs")}`;
 // A chip label from the catalog (`kit.panel.chips.*`). `en` is the English text: `ENGLISH` returns it as it is.
@@ -73,7 +75,7 @@ function stateChips(state: EngineState, s: EngineStatus, now: number, timeZone: 
   return [
     ...(throttle ? [chip("host", say(tr, "kit.panel.chips.host", `CPU ${throttle.cpuPercent}%: slow starts`, { percent: throttle.cpuPercent }), "warn", "Gauge")] : []),
     ...(slow ? [chip("slow", slow, "warn", "Clock")] : []),
-    ...(attention > 0 ? [chip("attention", say(tr, "kit.panel.chips.attention", `${attention} ${plural(attention, "needs", "need")} attention`, { count: attention }), "warn", "TriangleAlert")] : []),
+    ...(attention > 0 ? [chip("attention", say(tr, "kit.panel.chips.attention", `${attention} ${plural(attention, "needs", "need")} attention`, { count: attention }), "warn", "TriangleAlert", "attention")] : []),
   ];
 }
 
