@@ -214,12 +214,18 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   }, [highlight]);
   // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
   const paramKey = JSON.stringify(params ?? {});
+  const machineHandled = useRef<string | null>(null);
   useEffect(() => {
     // A machine link belongs to no repository: it needs the settings read, not a configured repository.
+    // Each link opens the page once: a later change of `configured` or `ready` (a first repository, a settings reload) runs this effect again.
     if (machineLink(params)) {
-      if (ready) guard(() => dispatch({ type: "openMachine" }));
+      if (ready && machineHandled.current !== paramKey) {
+        machineHandled.current = paramKey;
+        guard(() => dispatch({ type: "openMachine" }));
+      }
       return;
     }
+    machineHandled.current = null;
     // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
     if (!configured) return;
     // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
@@ -232,6 +238,17 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
   }, [paramKey, configured, ready]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
+  // No repository yet: a reduced toolbar row (the mark and the Machine button) stays above `content`, which the Machine page replaces while open.
+  const noRepoShell = (content: ReactNode) => (
+    <>
+      <View style={{ paddingHorizontal: ui.compact ? space[3] : space[4], minHeight: ui.compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2], borderBottomWidth: 1, borderColor: c.border }}>
+        <ApmBrandMark size={ui.compact ? 26 : 28} />
+        <View style={{ flex: 1 }} />
+        <MachineButton open={machineOpen} onPress={toggleMachine} />
+      </View>
+      {machineOpen ? <MachinePage onBack={() => dispatch({ type: "closePanel" })} /> : content}
+    </>
+  );
   let body: ReactNode;
   let boardShown = false;
   if (gate === "loading") body = <Loading />;
@@ -243,20 +260,11 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         </Banner>
       </View>
     );
-  } else if (gate === "login-failed" || !data) body = <View style={{ padding: space[4] }}><LoadError what={t("shell.githubLogin")} error={who.error} onRetry={retry} /></View>;
-  else if (gate === "onboarding") {
-    // No repository yet: a reduced toolbar row (the mark and the Machine button) stays above Onboarding, which the Machine page replaces while open.
-    body = (
-      <>
-        <View style={{ paddingHorizontal: ui.compact ? space[3] : space[4], minHeight: ui.compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2], borderBottomWidth: 1, borderColor: c.border }}>
-          <ApmBrandMark size={ui.compact ? 26 : 28} />
-          <View style={{ flex: 1 }} />
-          <MachineButton open={machineOpen} onPress={toggleMachine} />
-        </View>
-        {machineOpen ? <MachinePage onBack={() => dispatch({ type: "closePanel" })} /> : <Onboarding data={data} onRetry={retry} />}
-      </>
-    );
-  }
+  } else if (gate === "login-failed" || !data) {
+    const loginError = <View style={{ padding: space[4] }}><LoadError what={t("shell.githubLogin")} error={who.error} onRetry={retry} /></View>;
+    // The Machine page needs no GitHub login: with no repository the reduced toolbar row and the page stay reachable.
+    body = ready && !configured ? noRepoShell(loginError) : loginError;
+  } else if (gate === "onboarding") body = noRepoShell(<Onboarding data={data} onRetry={retry} />);
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     const openApmConfig = () => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config" }); };

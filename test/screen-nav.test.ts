@@ -1,5 +1,6 @@
 // The Board screen's navigation reducer (client/screen-nav.ts): every transition Screen.tsx dispatches.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { initialNav, machineLink, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
 
@@ -130,6 +131,16 @@ test("switchRepo keeps the Machine page open and still drops the repository requ
   assert.equal(switched.apmRun, null);
   assert.equal(switched.runsFilter, null);
   assert.equal(switched.configRepo, undefined);
+});
+
+test("Screen: a machine link opens the page once per link, and the zero-repository login error keeps the Machine page reachable", () => {
+  const src = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
+  // The effect also runs when `configured` or `ready` changes: the handled link is recorded, so it does not pull the user back.
+  assert.match(src, /machineHandled\.current !== paramKey/);
+  assert.match(src, /machineHandled\.current = paramKey;/);
+  // Login failed with no repository: the reduced toolbar row and the page replace the login error.
+  assert.match(src, /ready && !configured \? noRepoShell\(loginError\) : loginError/);
+  assert.match(src, /gate === "onboarding"\) body = noRepoShell\(/);
 });
 
 test("machineLink: view machine, providers or host, or a machine, provider or hostFault param", () => {
