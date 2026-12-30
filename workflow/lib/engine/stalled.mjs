@@ -23,7 +23,7 @@ import { hasManualLabel, issueFromBranch, modelChoice } from "../protocol.mjs";
 import { resolveProvider, roleProviders } from "../providers.mjs";
 import { canRunBrowser } from "../providers/index.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
-import { runtimeGates } from "./admit.mjs";
+import { providerEnabled, runtimeGates } from "./admit.mjs";
 import { blockedStep } from "./blocked.mjs";
 import { allDecisions, dismissDecisions, markApplied, reopenDecision, requestDecision } from "./decisions.mjs";
 import { supervisorModeOf } from "../supervisor-mode.mjs";
@@ -288,15 +288,15 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
     if (known.has(key)) {
       const openCard = openByKey.get(key) ?? null;
       if (!openCard || openCard.kind !== "stalled" || s.ask === "implementer-handoff" || s.kind !== "implementer" || !snap?.issues?.some((i) => i.number === s.issue)) continue;
-      const repin = resolvedRepinTarget(engine, s, snap);
+      const repin = resolvedRepinTarget(engine, s, snap, gates);
       if (sameRepinTarget(openCard.context?.repin ?? null, repin)) continue;
-      const d = stalledDecision(engine, s, now, snap, { repin, replaceOpen: true });
+      const d = stalledDecision(engine, s, now, snap, { repin, replaceOpenId: openCard.id, gates });
       if (!d) continue;
       opened.push(d.id);
       if (s.run && readRun(stateOf(dir), s.run)) updateRun(stateOf(dir), s.run, { note: `stalled: decision ${d.id}` }, now);
       continue;
     }
-    const d = s.ask === "implementer-handoff" ? handoffDecision(engine, s, now, snap) : stalledDecision(engine, s, now, snap);
+    const d = s.ask === "implementer-handoff" ? handoffDecision(engine, s, now, snap) : stalledDecision(engine, s, now, snap, { gates });
     if (!d) continue;
     opened.push(d.id);
     if (s.run && readRun(stateOf(dir), s.run)) updateRun(stateOf(dir), s.run, { note: `stalled: decision ${d.id}` }, now);
@@ -325,26 +325,29 @@ function freshOptionOf(s, original, b) {
   }];
 }
 
-// Resolves the active profile's current model for a stalled bound implementer when it differs from the pinned model.
-// Requires the issue to be present in the snapshot so label-based tier mappings are never guessed from models.default.
-function resolvedRepinTarget(engine, s, snap) {
-  if (s.kind !== "implementer" || !s.issue || !snap?.issues || !engine.config) return null;
-  const b = readBinding(engine.state, s.issue);
-  const provider = b?.provider ?? null;
-  const pinnedModel = b?.model ?? null;
-  if (!provider || !pinnedModel) return null;
-  const issue = snap.issues.find((i) => i.number === s.issue);
-  if (!issue) return null;
-  let p;
+function resolveProviderSafe(config, provider) {
   try {
-    p = resolveProvider(engine.config, provider);
+    return resolveProvider(config, provider);
   } catch {
     return null;
   }
+}
+
+// Resolves the active profile's current model for a stalled bound implementer when it differs from the pinned model.
+// Requires the issue to be present in the snapshot (so label-based tier mappings are never guessed from models.default)
+// and the pinned provider to be enabled in the active profile or draining.
+function resolvedRepinTarget(engine, s, snap, gates = null) {
+  if (s.kind !== "implementer" || !s.issue || !snap?.issues || !engine.config) return null;
+  const b = readBinding(engine.state, s.issue);
+  if (!b?.provider || !b?.model) return null;
+  const draining = (gates ?? runtimeGates(engine.store ?? null)).draining;
+  if (!providerEnabled(engine.config, { draining }, b.provider)) return null;
+  const issue = snap.issues.find((i) => i.number === s.issue);
+  const p = issue ? resolveProviderSafe(engine.config, b.provider) : null;
+  if (!p) return null;
   const choice = modelChoice(issue, p, engine.config.labels || []);
-  const model = choice.model || null;
-  if (!model || model === pinnedModel) return null;
-  return { provider, model, thinking: choice.effort || null };
+  if (!choice.model || choice.model === b.model) return null;
+  return { provider: b.provider, model: choice.model, thinking: choice.effort || null };
 }
 
 function sameRepinTarget(a, b) {
@@ -406,23 +409,24 @@ function failureOf(engine, s) {
   return { summary: r.result?.summary ?? null, error: error ? firstLine(error).slice(0, 300) : null, run: r.run, report: d.published?.commentUrl ?? null, ...(r.denials?.length ? { denials: r.denials } : {}) };
 }
 
-function stalledDecision(engine, s, now, snap = null, { repin = resolvedRepinTarget(engine, s, snap), replaceOpen = false } = {}) {
+function stalledDecision(engine, s, now, snap = null, { gates = null, repin = resolvedRepinTarget(engine, s, snap, gates), replaceOpenId = null } = {}) {
   const original = modelOf(s.provider, s.model);
   const repinModel = repin ? modelOf(repin.provider, repin.model) : null;
   const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? (repinModel ?? original) : "the profile's choice when the run starts";
   const title = titleOf(snap, s);
   const who = doingOf(s);
   const reason = plainReason(s.reason);
-  return requestDecision(engineState(engine), {
+  const res = requestDecision(engineState(engine), {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     title,
     question: `${who} stopped: ${reason}.`,
     questionMsg: { key: "kit.decision.stalled.question", vars: { who, reason } },
     facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
     options: stallOptions(engine, s, original, repin),
-    ...(replaceOpen ? { replaceOpen: true } : {}),
+    ...(replaceOpenId ? { replaceOpen: true, replaceOpenId } : {}),
     context: { stall: s.key, at: s.at, kind: s.kind, ...(repin ? { repin } : {}) },
-  }, now).decision;
+  }, now);
+  return replaceOpenId && !res.created ? null : res.decision;
 }
 
 // A model change for the issue's implementer: one option per other implementer provider the profile allows, and wait.

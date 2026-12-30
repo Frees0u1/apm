@@ -1166,3 +1166,75 @@ test("decisions: repin edge cases and backward compatibility for legacy stalled 
   assert.equal(d23.facts.proposed, d23.facts.original);
   assert.equal(d23.options.some((o) => o.id === "repin"), false);
 });
+
+test("decisions: replaceOpenId skips replacement if the open card was answered before the lock", (t) => {
+  const dir = tmp(t);
+  const state = filesState(dir);
+  const req = {
+    kind: "stalled", key: "stall:implementer:31@2026-12-06T10:00:00.000Z", target: "issue-31",
+    ref: { issue: 31, pr: null }, question: "The implementer stopped: failed.",
+    facts: { original: "codex/gpt-6-luna", proposed: "codex/gpt-6-luna", quota: "codex available" },
+    options: [
+      { id: "retry", label: "Retry", effect: "retries" },
+      { id: "hold", label: "Park it", effect: "holds" },
+    ],
+    context: { stall: "implementer:31", at: "2026-12-06T10:00:00.000Z", kind: "implementer" },
+  };
+  const { decision: d1 } = decisions.requestDecision(state, req, T0);
+  // Stale id does not replace an open card.
+  const stale = decisions.requestDecision(state, { ...req, replaceOpen: true, replaceOpenId: "d-999" }, T0 + 500);
+  assert.equal(stale.created, false);
+  assert.deepEqual(decisions.openDecisions(state).map((d) => d.id), [d1.id]);
+
+  // Answering d1 before the replacement takes the lock prevents creating a duplicate card.
+  decisions.decide(state, d1.id, "retry", { by: "alice" });
+  const raced = decisions.requestDecision(state, { ...req, replaceOpen: true, replaceOpenId: d1.id }, T0 + 1000);
+  assert.equal(raced.created, false);
+  assert.equal(raced.superseded, null);
+  assert.deepEqual(decisions.openDecisions(state), []);
+  assert.equal(decisions.readDecision(state, d1.id).status, "answered");
+  assert.equal(decisions.allDecisions(state).length, 1);
+});
+
+test("decisions: repin is not offered when the pinned provider is dropped from the active profile unless draining", (t) => {
+  const exploreIssue = issue(32, ["Ready", "Explore"]);
+  const { dir, engine, snapshot } = setup(t, {
+    issues: [exploreIssue],
+    dispatch: { provider: "claude", providers: ["claude"], roles: { implementer: ["claude"] } },
+  });
+  engine.config = {
+    ...engine.config,
+    review: { ...engine.config.review, providers: ["claude"] },
+    providers: {
+      ...engine.config.providers,
+      codex: {
+        command: ["codex", "exec", "-c", "model_reasoning_effort={effort}"],
+        tiers: { light: "gpt-6-luna", standard: "gpt-6.2-sol" },
+        models: { Explore: "standard", M: "standard", default: "M" },
+        efforts: { standard: "high", default: "medium" },
+      },
+    },
+  };
+  impl.bindAgent(engine.state, 32, {
+    agent: { kind: "memory", agentId: "ag-32" }, provider: "codex", model: "gpt-6-luna", thinking: "low", worktree: "/tmp/wt32",
+  }, "create", T0);
+  recordStall(engine.state, {
+    key: "implementer:32", kind: "implementer", issue: 32, provider: "codex", model: "gpt-6-luna",
+    reason: "failed", at: new Date(T0).toISOString(),
+  }, T0);
+
+  // Without codex in the active profile or draining, repin is not offered.
+  const [d1Id] = openStallDecisions(engine, snapshot, T0 + 1000);
+  const d1 = decisions.readDecision(dir, d1Id);
+  assert.equal(d1.facts.proposed, "codex/gpt-6-luna");
+  assert.equal(d1.options.some((o) => o.id === "repin"), false);
+
+  // Adding a runtime drain entry for codex enables repin and supersedes the open card.
+  engine.store = { runtime: () => [{ kind: "drain", provider: "codex" }] };
+  const [d2Id] = openStallDecisions(engine, snapshot, T0 + 2000);
+  assert.ok(d2Id && d2Id !== d1Id);
+  const d2 = decisions.readDecision(dir, d2Id);
+  assert.equal(decisions.readDecision(dir, d1Id).status, "superseded");
+  assert.equal(d2.facts.proposed, "codex/gpt-6.2-sol");
+  assert.ok(d2.options.some((o) => o.id === "repin" && o.maintainerOnly));
+});
