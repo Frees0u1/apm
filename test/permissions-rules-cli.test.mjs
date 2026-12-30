@@ -144,7 +144,7 @@ test("permissions rules lists every role, one role, and refuses an unknown role 
   for (const role of POLICY_ROLES) assert.ok(bad.stderr.includes(role), `${role} is named`);
 });
 
-test("a rule in the repository config and the local local-rules is attributed to the local-rules", () => {
+test("a rule in the repository config and local-rules is attributed to local-rules", () => {
   const rows = rulesOf("implementer").entries.filter((e) => e.layer === "config");
   assert.deepEqual(rows.map((e) => [e.pattern, e.source]), [["command shared *", "local-rules"], ["command mine *", "local-rules"], ["command foo *", "repo"]]);
   assert.match(rows[0].file, /permissions\.yml$/);

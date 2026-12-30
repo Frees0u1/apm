@@ -36,6 +36,16 @@ test("a language save keeps the zone, and a zone save keeps the language, in eit
   assert.deepEqual(qc.getQueryData(PREFERENCES_KEY), { ...stored("UTC"), language: "fr" });
 });
 
+test("a language save clears needsMigration, while a time zone save keeps it", async () => {
+  const qc = client();
+  qc.setQueryData(PREFERENCES_KEY, { language: null, needsMigration: true, timeZone: HOST, hostTimeZone: HOST, timeZoneSource: "host-zone" });
+  await applyPreferenceWrite(qc, { timeZone: "UTC" });
+  assert.equal(qc.getQueryData<Preferences>(PREFERENCES_KEY)?.needsMigration, true);
+  await applyPreferenceWrite(qc, { language: "de" });
+  assert.equal(qc.getQueryData<Preferences>(PREFERENCES_KEY)?.language, "de");
+  assert.equal("needsMigration" in (qc.getQueryData<Preferences>(PREFERENCES_KEY) ?? {}), false);
+});
+
 test("a reset shows the host zone at once, with the host source", async () => {
   const qc = client();
   qc.setQueryData(PREFERENCES_KEY, stored("Asia/Tokyo"));
