@@ -141,6 +141,24 @@ export function flowViewport(w: number, h: number): { side: number; viewBox: str
   return { side, viewBox: `0 0 ${side} ${side}`, align: "xMinYMin" };
 }
 
+// The whole chart SVG, and the size the host Icon must draw it at (`iconSize`, a square). `fill` gives the colour of each tone.
+export function flowSvg(layout: FlowLayout, w: number, nodeW: number, fill: Record<FlowTone, string>): { svg: string; iconSize: number } {
+  const at = new Map(layout.nodes.map((n) => [n.id, n]));
+  const view = flowViewport(w, Math.ceil(layout.height));
+  const ribbons = layout.links.map((l) => `<path d="${ribbonPath(l, at.get(l.from)!, at.get(l.to)!, nodeW)}" fill="${fill[l.tone]}" fill-opacity="0.28"/>`).join("");
+  const bars = layout.nodes.map((n) => `<rect x="${n.x}" y="${n.y}" width="${nodeW}" height="${n.h}" rx="2" fill="${fill[n.tone]}"/>`).join("");
+  return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view.viewBox}" preserveAspectRatio="${view.align} meet">${ribbons}${bars}</svg>`, iconSize: view.side };
+}
+
+// Phone labels: does "name count" fit one line of `avail` px, or must the count go on a second line? The width is an estimate
+// (a wide character, such as Chinese, is one em; any other is 0.55 em; a digit is 0.62 em; the gap is 4 px), kept on the safe side.
+export function flowLabelLines(name: string, count: number, avail: number, fontSize: number): 1 | 2 {
+  let em = 0;
+  for (const ch of name) em += /[\u2e80-\u9fff\uff00-\uffef]/.test(ch) ? 1 : 0.55;
+  em += 0.62 * String(count).length;
+  return em * fontSize + 4 <= avail ? 1 : 2;
+}
+
 // The outline of one ribbon, from the right edge of its source node to the left edge of its target node.
 export function ribbonPath(l: FlowLink, from: FlowNode, to: FlowNode, nodeW: number): string {
   const x0 = from.x + nodeW;

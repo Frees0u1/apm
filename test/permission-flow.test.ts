@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { t } from "../client/i18n/index.ts";
 import { permissionFlowSchema, type PermissionFlow } from "../shared/stats.ts";
-import { flowCrossings, flowEdges, flowSummary, flowViewport, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
+import { flowCrossings, flowEdges, flowLabelLines, flowSummary, flowSvg, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
 
 const flow = (o: Partial<PermissionFlow> = {}): PermissionFlow => ({
   requests: 100, whitelist: 60, blacklist: 10, escalated: 30, autopilot: 8,
@@ -99,15 +99,35 @@ test("meetX: the old w x h viewBox in a w box shrinks a tall phone chart (the fa
   assert.ok(meetX("0 0 190 260", "xMidYMid", 190).scale < 1);
 });
 
-test("flowViewport: a node is drawn at its own x when the chart is narrower or wider than it is tall", () => {
-  for (const [w, h] of [[190, 260], [520, 200], [200, 200]]) {
-    const v = flowViewport(w, h);
-    const m = meetX(v.viewBox, v.align, v.side);
-    assert.equal(m.scale, 1, `${w}x${h} scale`);
-    assert.equal(m.offsetX, 0, `${w}x${h} x offset`);
-    assert.equal(m.offsetY, 0, `${w}x${h} y offset`);
-    assert.ok(v.side >= w && v.side >= h);
+const FILL = { allow: "#0a0", deny: "#a00", ask: "#fa0", neutral: "#888" };
+
+// The chart as the Stats view draws it: the SVG and the Icon size from flowSvg. Each bar is drawn where the label of its node sits (node.x).
+test("flowSvg: each bar is drawn at its node x, on a phone chart (tall) and on a wide chart", () => {
+  const cases = [
+    { width: 190, plot: 150, nodeW: 8, gap: 12, minH: 4, cols: [0, 0.06, 0.5, 1] as [number, number, number, number] },
+    { width: 520, plot: 120, nodeW: 8, gap: 12, minH: 4 },
+  ];
+  for (const size of cases) {
+    const l = layoutFlow(flow(), size);
+    const { svg, iconSize } = flowSvg(l, size.width, size.nodeW, FILL);
+    const box = svg.match(/viewBox="([^"]+)" preserveAspectRatio="(\w+) meet"/)!;
+    const m = meetX(box[1], box[2], iconSize);
+    assert.ok(Math.ceil(l.height) !== size.width, "the chart is not square");
+    const rects = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)"/g)];
+    assert.equal(rects.length, l.nodes.length);
+    l.nodes.forEach((n, i) => {
+      assert.ok(Math.abs(m.scale * Number(rects[i][1]) + m.offsetX - n.x) < 1e-6, `${n.id} x, width ${size.width}`);
+      assert.ok(Math.abs(m.scale * Number(rects[i][2]) + m.offsetY - n.y) < 1e-6, `${n.id} y, width ${size.width}`);
+    });
   }
+});
+
+test("flowLabelLines: a count moves to a second line when the name and the count do not fit", () => {
+  assert.equal(flowLabelLines("Escalated", 18, 76, 11), 1);
+  assert.equal(flowLabelLines("Escalated", 180, 76, 11), 2);
+  assert.equal(flowLabelLines("已上报", 18, 76, 11), 1);
+  assert.equal(flowLabelLines("Allowed in advance", 1, 120, 11), 1);
+  assert.equal(flowLabelLines("Allowed in advance", 1, 90, 11), 2);
 });
 
 test("flowSummary reads each count, and skips the empty ones", () => {

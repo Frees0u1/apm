@@ -17,7 +17,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
-import { flowPercent, flowSummary, flowViewport, layoutFlow, ribbonPath } from "./permission-flow";
+import { flowPercent, flowLabelLines, flowSummary, flowSvg, layoutFlow } from "./permission-flow";
 import { checkoutSourceText, kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
@@ -287,10 +287,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
   const layout = w > 0 ? layoutFlow(flow, { width: w, plot: compact ? 150 : 200, nodeW: FLOW_NODE_W, gap: FLOW_GAP, minH: FLOW_MIN_H, cols }) : null;
   const H = layout ? Math.ceil(layout.height) : 0;
   const at = new Map((layout?.nodes ?? []).map((n) => [n.id, n]));
-  const ribbons = (layout?.links ?? []).map((l) => `<path d="${ribbonPath(l, at.get(l.from)!, at.get(l.to)!, FLOW_NODE_W)}" fill="${tone[l.tone]}" fill-opacity="0.28"/>`).join("");
-  const bars = (layout?.nodes ?? []).map((n) => `<rect x="${n.x}" y="${n.y}" width="${FLOW_NODE_W}" height="${n.h}" rx="2" fill="${tone[n.tone]}"/>`).join("");
-  const view = flowViewport(w, H);
-  const svg = layout ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view.viewBox}" preserveAspectRatio="${view.align} meet">${ribbons}${bars}</svg>` : "";
+  const chart = layout ? flowSvg(layout, w, FLOW_NODE_W, tone) : null;
   return (
     <View style={{ gap: space[2] }}>
       <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{compact ? t("stats.permissionFlow.headingCount", { n: flow.requests }) : t("stats.permissionFlow.heading")}</Text>
@@ -302,14 +299,19 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
             {layout ? (
               <>
                 <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "flex-start", justifyContent: "flex-start" }}>
-                  <Icon icon={{ svg }} size={view.side} />
+                  <Icon icon={{ svg: chart!.svg }} size={chart!.iconSize} />
                 </View>
                 {layout.nodes.filter((n) => !(compact && n.col === 0)).map((n) => {
                   const last = n.col === 3;
                   // A label above the third column's first node has nothing to its right but ribbons, so it may run on to the last column.
                   const next = n.col < 2 && n.y + n.h / 2 + FLOW_LINE / 2 <= (at.get("escalated")?.y ?? 0) ? 1 : cols[n.col + 1] ?? 1;
+                  const avail = last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2];
+                  // A phone label sits on a plate of the card colour, so no ribbon runs behind its text; a count that does not fit beside its name goes on a second line, when the node and the gap below it leave room for two lines. Otherwise the name is cut and the count stays.
+                  const lines = compact && n.h + FLOW_GAP >= 2 * FLOW_LINE ? flowLabelLines(t(n.labelKey), n.value, avail - space[1], type.caption.fontSize) : 1;
                   return (
-                    <View key={n.id} style={{ position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2], overflow: "hidden", flexDirection: "row", gap: space[1], alignItems: "center" }}>
+                    <View key={n.id} style={compact
+                      ? { position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - (FLOW_LINE * lines) / 2, maxWidth: avail, overflow: "hidden", flexDirection: lines === 2 ? "column" : "row", gap: lines === 2 ? 0 : space[1], alignItems: lines === 2 ? "flex-start" : "center", backgroundColor: c.surface1, borderRadius: 3, paddingHorizontal: 2 } // eslint-disable-line apm/no-style-literal -- the plate hugs 11 px text; no token is that small
+                      : { position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: avail, overflow: "hidden", flexDirection: "row", gap: space[1], alignItems: "center" }}>
                       <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{t(n.labelKey)}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{n.value}</Text>
                       {!compact ? <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text> : null}
