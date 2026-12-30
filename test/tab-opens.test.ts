@@ -190,6 +190,28 @@ test("server: a slow For you open records the server time of each supported RPC 
   assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [800, 200, 400]);
 });
 
+test("server: a fast open keeps its own time when another board polled the same read 15 s earlier", () => {
+  // Board A opens with a 200 ms round trip. Board B polled the same read 15 s earlier and took 20 ms. Both calls end
+  // inside the 30 s window, but B started before A sent its request, so only the own call fits.
+  const { record, stored } = timedWriter([
+    { name: "apm.prs", start: T0 - 300, end: T0 - 280 },
+    { name: "apm.prs", start: T0 - 15_300, end: T0 - 15_280 },
+  ]);
+  record(REPO, good({ tab: "For you", rpcs: [part("apm.prs", { ms: 200, sinceEndMs: 100 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [20]);
+});
+
+test("server: two realistic concurrent calls of the same read give null, not a guess", () => {
+  // Both boards send at the same time and both calls fit by name, time and duration. The match keeps its guard and
+  // takes neither call, so the part stays null.
+  const { record, stored } = timedWriter([
+    { name: "apm.prs", start: T0 - 12_900, end: T0 - 12_100 },
+    { name: "apm.prs", start: T0 - 12_850, end: T0 - 12_050 },
+  ]);
+  record(REPO, good({ tab: "For you", rpcs: [part("apm.prs", { ms: 13_400, sinceEndMs: 100 })] }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null]);
+});
+
 test("server: a cached, pending or error part, a part with no match and an older client keep null and never show 0 (#2608 AC-2)", () => {
   const { record, stored } = timedWriter([{ name: "apm.prs", start: T0 - 400, end: T0 - 300 }]);
   record(REPO, good({ tab: "For you", rpcs: [
