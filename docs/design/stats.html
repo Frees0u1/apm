@@ -210,23 +210,24 @@
       q:{ out:[2,1,0,0,2,0], d:[-17,17,0,0] }, r:{ rev:[2,3,0], ver:[3,1,0,0], miss:0, excl:0 },
       ci:{ chains:1, prs:1, merged:1, unres:0, med:"22m", p90:"22m", repairs:1, reruns:0, repeated:0 },
       p:{ per:.4, n:2, issues:5, chg:.1, cards:[1,3,0,0], asks:[1,6,0,0], failed:1, rec:0, notRec:0, check:1, med:"–", again:[0,0] },
-      f:{ total:3, rows:[["review-findings","quality",2,4,[2601,2604]],["rework","quality",1,3,[2604]],["human-intervention","person",2,5,[2601,2605]]] } },
+      f:{ total:3, rows:[["review-findings","quality",2,4,[2601,2604]],["rework","quality",1,3,[2604]],["human-intervention","intervention",2,5,[2601,2605]]] } },
     "7d": { cov:[1204,311,88],
       q:{ out:[14,4,1,0,4,0], d:[6,-6,0,0] }, r:{ rev:[9,12,0], ver:[14,4,1,1], miss:0, excl:3 },
       ci:{ chains:6, prs:5, merged:5, unres:1, med:"38m", p90:"2h10m", repairs:7, reruns:2, repeated:1 },
       p:{ per:.43, n:10, issues:23, chg:-.12, cards:[6,14,1,2], asks:[4,31,0,0], failed:9, rec:7, notRec:1, check:1, med:"12m", again:[1,6] },
       f:{ total:9, rows:[["review-findings","quality",7,20,[2563,2571,2580,2588,2592]],["rework","quality",4,18,[2563,2571,2580,2588]],
-        ["verify-fail","quality",3,20,[2571,2580,2592]],["human-intervention","person",6,23,[2563,2571,2577,2580,2588]],["ci-unresolved","delay",1,5,[2580]]] } },
+        ["verify-fail","quality",3,20,[2571,2580,2592]],["human-intervention","intervention",6,23,[2563,2571,2577,2580,2588]],["ci-unresolved","delay",1,5,[2580]]] } },
     "30d": { cov:[4980,1342,377],
       q:{ out:[52,17,4,2,9,1], d:[3,-3,-1,1] }, r:{ rev:[38,47,1], ver:[58,15,3,2], miss:1, excl:9 },
       ci:{ chains:21, prs:17, merged:18, unres:3, med:"44m", p90:"3h05m", repairs:26, reruns:6, repeated:4 },
       p:{ per:.39, n:33, issues:85, chg:-.04, cards:[21,52,4,3], asks:[12,118,1,0], failed:31, rec:26, notRec:3, check:2, med:"15m", again:[3,24] },
       f:{ total:11, rows:[["review-findings","quality",29,79,[2481,2502,2519,2563,2571]],["rework","quality",17,69,[2477,2502,2563,2571,2580]],
-        ["verify-fail","quality",13,79,[2490,2519,2571,2580,2592]],["human-intervention","person",21,85,[2477,2490,2519,2563,2577]],["ci-repeated","delay",4,17,[2502,2519,2571,2580]]] } },
+        ["verify-fail","quality",13,79,[2490,2519,2571,2580,2592]],["human-intervention","intervention",21,85,[2477,2490,2519,2563,2577]],["ci-repeated","delay",4,17,[2502,2519,2571,2580]]] } },
   };
   const classLabel = { "review-findings":t("Reviewer findings","评审发现问题"), "rework":t("Rework","返工"), "verify-fail":t("Verifier fail","验证未通过"),
     "human-intervention":t("Person decision","需要人工决策"), "ci-unresolved":t("CI unresolved","CI 未解决"), "ci-repeated":t("CI repeated","CI 反复失败") };
-  const tierLabel = { quality:t("quality","质量"), person:t("person","人工"), delay:t("delay","延迟") };
+  // The collector tiers; `intervention` reads as "person".
+  const tierLabel = { quality:t("quality","质量"), intervention:t("person","人工"), delay:t("delay","延迟") };
 
   // ---------- Formatting (shared/stats-view.mjs and client/stats-kpis.ts) ----------
   const hours = ms => ms < H ? `${Math.round(ms/M)}m` : `${Math.round(ms/H*10)/10}h`;
