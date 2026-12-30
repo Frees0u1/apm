@@ -4,23 +4,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>APM · Stats</title>
 <!-- Design #2600 (docs/design.md section 13). Hero numbers first, then the repository data sections. Build: #2601.
-     Query: window=yesterday|7d|30d|all, state=ready|loading|stale|failed|failed-first|empty|none|older (the apm.stats read),
-     eva=ready|loading|stale|failed|partial|empty|older (the apm.eva read), cost=0 (decision 1 B),
-     supervisor=1 (decision 3 A), theme=dark, lang=zh. All figures are fixture data. -->
+     Query: window=yesterday|7d|30d, state=ready|loading|stale|failed|failed-first|empty|none|older (the apm.stats read),
+     eva=ready|loading|stale|failed|partial|empty|older (the apm.eva read), tip=<definition id> (one open info tip),
+     cost=0 (decision 1 B), supervisor=1 (decision 3 A), theme=dark, lang=zh.
+     frame=<size>-<en|zh>-<name> sets a whole frame of FRAMES below (the size part names the file only).
+     All figures and titles are fixture data. -->
 <style>
   :root {
     --page:#fff; --panel:#f4f4f5; --sub:#ebebed; --line:#d4d4d8; --ink:#18181b;
     --muted:#60606c; --accent:#316aff; --contrast:white; --good:#20744a; --warn:#946000; --bad:#ad3933;
-    --bar:#8e8e99; --press:.97;
+    --bar:#8e8e99; --press:.97; --pop:#fff; --link:#2453d1;
   }
   .dark {
     color-scheme:dark;
     --page:#18181b; --panel:#202024; --sub:#2d2d32; --line:#404047; --ink:#fafafa;
     --muted:#b2b2bd; --accent:#709cff; --contrast:#09090b; --good:#78cd9c; --warn:#f3c076; --bad:#ff938b;
-    --bar:#8a8a96;
+    --bar:#8a8a96; --pop:#27272b; --link:#709cff;
   }
   * { box-sizing:border-box }
-  body { margin:0; color:var(--ink); background:var(--page); font:13px/18px system-ui,sans-serif; font-variant-numeric:tabular-nums }
+  body { margin:0; color:var(--ink); background:var(--page); font:13px/18px system-ui,sans-serif; font-variant-numeric:tabular-nums; position:relative }
   header { padding:0 16px; border-bottom:1px solid var(--line) }
   h1,h2,h3,p { margin:0; overflow-wrap:anywhere }
   h1 { font-size:20px; line-height:26px; letter-spacing:-.5px }
@@ -40,17 +42,26 @@
   :focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
   .quiet { background:transparent; padding-inline:8px }
   main { width:100%; max-width:960px; margin:0 auto; padding:16px 24px 24px; display:grid; gap:24px }
-  .seg { display:flex; width:352px; padding:2px; border-radius:8px; background:var(--sub) }
+  .seg { display:flex; width:264px; padding:2px; border-radius:8px; background:var(--sub) }
   .seg button { flex:1; background:transparent; font-weight:500; color:var(--muted) }
   .seg button[aria-selected=true] { background:var(--page); color:var(--ink); box-shadow:0 1px 2px #0002 }
   .kept { color:var(--warn); font-size:12px; font-weight:500 }
   .mono { font-family:ui-monospace,Menlo,monospace; font-size:12px }
   .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px }
   .section { display:grid; gap:8px }
+  /* Info tip (section 13.8): a 16 px icon, a 24 px press target (44 px on a phone through the ::after hit area). */
+  .tipb { position:relative; display:inline-grid; place-items:center; width:24px; height:24px; min-height:0 !important; padding:0; margin:-3px 0; border-radius:12px; background:transparent; color:var(--muted); flex:none }
+  .tipb:hover, .tipb[aria-expanded=true] { color:var(--ink); background:var(--sub) }
+  .tipb::after { content:""; position:absolute; inset:-4px }
+  .tip { position:absolute; z-index:10; width:280px; padding:12px; display:grid; gap:8px; background:var(--pop); color:var(--ink); border:1px solid var(--line); border-radius:8px; box-shadow:0 8px 24px #0003 }
+  .tip h3 { font-size:13px; line-height:18px }
+  .tip dl { margin:0; display:grid; grid-template-columns:84px minmax(0,1fr); gap:6px 8px; font-size:12px; line-height:18px }
+  .tip dt { color:var(--muted) }
+  .tip dd { margin:0 }
   /* Hero row: four tiles, 2x2 on a phone. */
   .hero { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px }
   .tile { padding:16px; display:grid; gap:4px; align-content:start; min-height:132px }
-  .tile .lbl { font-size:12px; font-weight:500; color:var(--muted) }
+  .tile .lbl { font-size:12px; font-weight:500; color:var(--muted); gap:2px }
   .big { font-size:28px; line-height:34px; font-weight:600; letter-spacing:-.5px; white-space:nowrap }
   .tile .foot { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px }
   .chg { font-size:12px; font-weight:500; color:var(--muted) }
@@ -81,12 +92,19 @@
   .list .li small { grid-column:1/-1 }
   .list footer { display:flex; align-items:center; gap:8px; padding:6px 12px; border-top:1px solid var(--line) }
   .ellipsis { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  /* Issue links (section 13.8): the number in the accent colour, the title, a press opens GitHub. */
+  a.iss { color:inherit; text-decoration:none; display:flex; gap:6px; min-width:0; align-items:baseline }
+  a.iss .num { color:var(--link); font-weight:500; flex:none }
+  a.iss:hover .ttl { text-decoration:underline }
+  a.li { color:inherit; text-decoration:none }
+  a.li:hover { background:color-mix(in srgb,var(--ink) 4%,transparent) }
+  a.li:hover .ttl { text-decoration:underline }
+  .num { color:var(--link); font-weight:500 }
   /* Permission flow stand-in */
   .flow { padding:16px; display:grid; gap:10px }
   .stack { display:flex; height:12px; border-radius:6px; overflow:hidden; gap:2px }
   .legend { display:flex; flex-wrap:wrap; gap:4px 16px }
   .legend span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; background:var(--c) }
-  .note { color:var(--muted); font-size:12px }
   .proto { border:1px dashed var(--line); border-radius:6px; padding:2px 8px; font-size:11px; color:var(--muted); justify-self:start }
   .sup { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px 8px; padding:12px 16px }
   .sup b { font-size:15px; line-height:20px; display:block }
@@ -115,8 +133,9 @@
   .pt>:not(:first-child):not(.l) { text-align:right }
   .pt { padding-top:8px; border-top:1px solid var(--line) }
   .pt .h { font-size:12px; font-weight:500; color:var(--muted) }
+  .sep { padding-top:12px; border-top:1px solid var(--line) }
   .rank .li { grid-template-columns:minmax(0,1fr) 168px 72px; align-items:center }
-  .rank .li small { grid-column:1/-1 }
+  .rank .iss-list { grid-column:1/-1; display:grid; gap:2px; font-size:12px; line-height:18px }
   .rate { display:grid; gap:4px; font-size:12px }
   .rate span { display:block; height:4px; border-radius:2px; background:var(--sub); overflow:hidden }
   .rate span i { display:block; height:100%; background:var(--bar) }
@@ -128,6 +147,7 @@
     .pt .h { font-size:11px }
     .rank .li { grid-template-columns:minmax(0,1fr) auto }
     .rank .li .rate { grid-column:1/-1; grid-row:2 }
+    .tipb::after { inset:-10px }
   }
   @media(max-width:700px) {
     header { padding:0 12px }
@@ -137,7 +157,7 @@
     .hero { grid-template-columns:1fr 1fr }
     .tile { min-height:124px; padding:12px }
     .big { font-size:24px; line-height:30px }
-    .span3, .span3 + .tile { grid-column:1/-1; padding:16px }
+    .span3 { grid-column:1/-1; padding:16px }
     .multi { display:grid; grid-template-columns:1fr; gap:16px }
     .mrow { display:grid; grid-template-columns:minmax(0,1fr) auto 56px; align-items:center; gap:4px 12px }
     .mrow .chart { grid-column:1/-1; grid-row:2 }
@@ -158,21 +178,34 @@
 <header></header>
 <main aria-live="polite"></main>
 <script>
+  // A frame preset (for the screenshot set): frame=<size>-<lang>-<name>. The size part only names the file.
+  const FRAMES = { "7d":"window=7d", "tip":"window=7d&tip=merged", "tip-eva":"window=7d&tip=quality", "day":"window=yesterday",
+    "30d-dark":"window=30d&theme=dark", "eva-loading":"eva=loading", "eva-stale":"eva=stale", "eva-failed":"eva=failed",
+    "eva-partial":"eva=partial", "eva-older":"eva=older", "empty":"state=empty", "none":"state=none", "failed":"state=failed",
+    "older":"state=older", "options":"cost=0&supervisor=1" };
   const params = new URLSearchParams(location.search);
+  const frame = /^[a-z0-9]+-(en|zh)-(.+)$/.exec(params.get("frame") || "");
+  if (frame && FRAMES[frame[2]] !== undefined) {
+    for (const [k, v] of new URLSearchParams(FRAMES[frame[2]])) params.set(k, v);
+    if (frame[1] === "zh") params.set("lang", "zh");
+  }
   const zh = params.get("lang") === "zh";
   const t = (en, cn) => zh ? cn : en;
   document.documentElement.lang = t("en","zh-CN");
   document.documentElement.classList.toggle("dark", params.get("theme") === "dark");
-  const WINDOWS = ["yesterday","7d","30d","all"];
+  const WINDOWS = ["yesterday","7d","30d"];
   let win = WINDOWS.includes(params.get("window")) ? params.get("window") : "7d";
   const state = params.get("state") || "ready";
   // An older CLI has no `eva` command either.
   const eva = state === "older" ? "older" : params.get("eva") || "ready";
   const showCost = params.get("cost") !== "0";
   const showSupervisor = params.get("supervisor") === "1";
+  let openTip = params.get("tip");
   const main = document.querySelector("main");
+  const ZONE = "Asia/Singapore"; // report.timeZone
+  const REPO = "acme/widgets";
 
-  // ---------- Fixtures (the shapes of shared/stats.ts; all numbers made up) ----------
+  // ---------- Fixtures (the shapes of shared/stats.ts; all numbers and titles made up) ----------
   const H = 36e5, M = 6e4;
   // A deterministic day series: merged PRs and the three per-day figures (null when no PR merged that day).
   function seriesOf(n, merged) {
@@ -192,15 +225,27 @@
     "30d": { runs:498, cost:512.80, tokens:"356.2M", active:"112h05m",
       delivery: { merged:31, prev:24, cycle:1.2*H, cycleN:31, dCycle:6*M, pass:.71, dPass:.01, find:1.3, dFind:.2,
         start:0, series: seriesOf(31,[1,0,2,1,0,1,3,0,1,1,2,0,0,1,2,1,0,1,3,2,0,1,1,0,2,1,1,0,1,0,1]) } },
-    "all": { runs:1872, cost:1904.10, tokens:"1.3B", active:"431h40m", delivery:null },
   };
   const agents = [["claude",5,4,2,"1h12m","$62.10","48.1M"],["codex",4,3,1,"58m","$51.30","39.2M"],["muse",2,2,0,"1h40m","$28.00","10.6M"],["agy:gemini",1,0,1,"–","–","–"]];
   const roles = [["implementer",61,"18h40m","$88.20"],["reviewer",38,"5h10m","$24.60"],["verifier",22,"3h05m","$14.90"],["planner",12,"2h20m","$9.10"],["supervisor",9,"1h57m","$4.60"]];
-  const issues = [[2563,t("Board: keep the kept read when the window changes","看板：切换时间范围时保留已保存的读取"),"$21.40"],
-    [2571,t("Engine: retry a refused start twice","引擎：启动被拒时重试两次"),"$18.90"],
-    [2580,t("Docs: the review sheet footer at 375 px","文档：375 px 宽度下的评审面板底栏"),"$12.30"],
-    [2588,t("Stats: hide the change when the previous window is empty","统计：上一时间范围为空时隐藏变化值"),"$9.80"],
-    [2592,t("Kit: one shared Segmented for windows","组件：时间范围共用一个分段控件"),"$7.10"]];
+  // Issue titles: the board reads them from GitHub through the server's title cache (section 13.8).
+  const TITLES = {
+    2477:t("Engine: hold a run when its provider pauses","引擎：提供方暂停时保留运行"),
+    2481:t("Board: a decision card loses its options on reload","看板：重新加载后决策卡片丢失选项"),
+    2490:t("Verifier: read only the newest review","验证者：只读取最新的评审"),
+    2502:t("CI: cache the npm folder per lockfile","CI：按锁文件缓存 npm 目录"),
+    2519:t("Docs: the link check skips anchors","文档：链接检查跳过锚点"),
+    2563:t("Board: keep the kept read when the window changes","看板：切换时间范围时保留已保存的读取"),
+    2571:t("Engine: retry a refused start twice","引擎：启动被拒时重试两次"),
+    2577:t("Supervisor: one card per stalled run","监督者：每个停滞的运行一张卡片"),
+    2580:t("Docs: the review sheet footer at 375 px","文档：375 px 宽度下的评审面板底栏"),
+    2588:t("Stats: hide the change when the previous window is empty","统计：上一时间范围为空时隐藏变化值"),
+    2592:t("Kit: one shared Segmented for windows","组件：时间范围共用一个分段控件"),
+    2601:t("Stats tab: build the hero row","统计页：实现首屏数字行"),
+    2604:t("Kit: Segmented keeps focus on a window change","组件：切换时间范围时分段控件保持焦点"),
+    2605:t("Engine: retry the merge after an update-branch","引擎：更新分支后重试合并"),
+  };
+  const issues = [[2563,"$21.40"],[2571,"$18.90"],[2580,"$12.30"],[2588,"$9.80"],[2592,"$7.10"]];
   const flow = { requests:120, whitelist:101, escalated:18, blacklist:1 };
   // Eva fixtures: the shapes after the privacy pass of section 13.4 (counts, rates, class names, issue numbers only).
   // q: quality outcomes [firstPass, rework, blocked, abandoned, open, unknown] and the changes in points.
@@ -234,10 +279,10 @@
   const pct = x => `${Math.round(x*100)}%`;
   const sign = (d, f) => `${d>0?"+":d<0?"−":"±"}${f(Math.abs(d))}`;
   const money = n => "$" + n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
-  const winLabel = { "yesterday":t("Last day","昨天"), "7d":t("7 days","7 天"), "30d":t("30 days","30 天"), "all":t("All time","全部时间") };
+  const winLabel = { "yesterday":t("Last day","昨天"), "7d":t("7 days","7 天"), "30d":t("30 days","30 天") };
   const lastLabel = { "yesterday":t("yesterday","昨天"), "7d":t("in the last 7 days","在过去 7 天内"), "30d":t("in the last 30 days","在过去 30 天内") };
-  const dayName = (start, i, len) => {
-    // 7d starts on 23 Dec; 30d starts on 30 Nov (UTC days).
+  // Calendar days of the report time zone (fixture dates).
+  const dayName = (start, i) => {
     const d = new Date(Date.UTC(2026, start ? 11 : 10, (start || 30) + i));
     return zh ? `${d.getUTCMonth()+1}月${d.getUTCDate()}日` : d.toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});
   };
@@ -262,12 +307,93 @@
     return `<svg viewBox="0 0 ${n} 28" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="var(${cls})" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   }
 
+  // ---------- Definitions (section 13.8): one per hero tile and per section heading ----------
+  // Each entry: [title, counts, source, window, denominator]. The window line follows the selected window.
+  function winText(compare = true) {
+    const w = { "yesterday":t(`Yesterday, a calendar day of ${ZONE}`,`昨天，${ZONE} 时区的一个日历日`),
+      "7d":t("The last 7 days, to now","过去 7 天，到现在为止"), "30d":t("The last 30 days, to now","过去 30 天，到现在为止") }[win];
+    const c = { "yesterday":t("the day before","前一天"), "7d":t("the 7 days before","之前的 7 天"), "30d":t("the 30 days before","之前的 30 天") }[win];
+    return compare ? t(`${w}. Change: against ${c}.`,`${w}。变化值：与${c}相比。`) : t(`${w}.`,`${w}。`);
+  }
+  function DEF(id) {
+    const cov = E[win].cov;
+    const d = {
+      merged:[t("Merged PRs","已合并的 PR"), t("PRs that merged in the window.","在此时间范围内合并的 PR。"),
+        t("Engine merge events","引擎的合并事件"), winText(), t("None. It is a count.","无。这是一个计数。")],
+      cycle:[t("Median cycle time","周期时间中位数"), t("Median time from the first implementer run of a PR to its merge.","从 PR 的第一次实现者运行到合并的时间的中位数。"),
+        t("Engine run records","引擎的运行记录"), winText(), t("Merged PRs with a start time.","有开始时间的已合并 PR。")],
+      firstpass:[t("First-pass verifier","一次通过验证"), t("Merged PRs with no verifier fail. A revise round does not count against it.","没有验证未通过的已合并 PR。修订轮次不影响此值。"),
+        t("Engine run records","引擎的运行记录"), winText(), t("Merged PRs in the window.","此时间范围内的已合并 PR。")],
+      cost:[t("Est. cost","预估成本"), t("Cost at API list prices of the agent runs, with their tokens and active time. A value with * is partly priced. agy runs have no transcript and are not counted.","Agent 运行按 API 标价计算的成本，以及这些运行的 Token 和活跃时间。带 * 的值含有没有价格的运行。agy 的运行没有转录记录，不计入。"),
+        t("Agent transcripts","Agent 转录记录"), t(`Activity in the window. ${winText(false)} No change figure.`,`此时间范围内的活动。${winText(false)}没有变化值。`), t("Transcript runs with activity in the window.","此时间范围内有活动的转录运行。")],
+      byday:[t("Delivery by day","每日交付"), t("The delivery figures of each calendar day.","每个日历日的交付数据。"),
+        t("Engine run records and merge events","引擎的运行记录和合并事件"), t(`Calendar days of ${ZONE}. The first and the last day can be partial. ${winText()}`,`${ZONE} 时区的日历日。第一天和最后一天可能不完整。${winText()}`),
+        t("Each day: the PRs that merged that day.","每天：当天合并的 PR。")],
+      group:[t("Quality and recovery","质量与恢复"), t("Eva figures from the engine records of this checkout. Regressions are not measured here.","Eva 根据此检出目录的引擎记录得出的数据。此处不统计回归。"),
+        t(`Eva: ${cov[0].toLocaleString("en-US")} runs, ${cov[1]} events, ${cov[2]} decisions. 0 truncated.`,`Eva：${cov[0].toLocaleString("en-US")} 次运行、${cov[1]} 个事件、${cov[2]} 个决策，0 条被截断。`), winText(), t("Each section has its own.","见各分区的说明。")],
+      quality:[t("Quality","质量"), t("The outcome of each issue whose first run started in the window, at the end of the window. Merged first pass: no verifier fail and no revise round.","第一次运行在此时间范围内开始的每个 Issue 在范围结束时的结果。合并且一次通过：没有验证未通过，也没有修订轮次。"),
+        t("Eva quality","Eva 质量数据"), winText(), t("Merged first pass and rework: the merged issues. Blocked and abandoned: all started issues.","合并且一次通过、返工：已合并的 Issue。受阻、放弃：所有已开始的 Issue。")],
+      reviews:[t("Review outcomes","评审结果"), t("Reviewer and verifier verdicts, one per PR head.","评审者和验证者的结论，每个 PR head 一条。"),
+        t("Eva review outcomes","Eva 评审结果"), t(`Verdicts reported in the window. ${winText(false)} No change figure.`,`在此时间范围内报告的结论。${winText(false)}没有变化值。`), t("Classified runs. Excluded runs are not in it.","已分类的运行，不含排除的运行。")],
+      ci:[t("CI recovery","CI 修复"), t("CI failure chains: from the first failed check to a merge, or to the end of the window.","CI 失败链：从第一次检查失败到合并，或到时间范围结束。"),
+        t("Eva CI recovery","Eva CI 修复数据"), t(`Chains that started in the window, or merged in it. ${winText()}`,`在此时间范围内开始或合并的失败链。${winText()}`), t("Failure chains.","失败链。")],
+      person:[t("Person work","人工工作"), t("Decisions that needed a person, and failed runs with their recovery.","需要人工处理的决策，以及失败的运行和恢复情况。"),
+        t("Eva intervention","Eva 人工干预数据"), t(`${winText()} Recovery waits 24 hours.`,`${winText()}恢复情况观察 24 小时。`), t("Per issue: issues whose first run started in the window. Recovered: failed runs with a known outcome.","每个 Issue：第一次运行在此时间范围内开始的 Issue。已恢复：结果已知的失败运行。")],
+      ranking:[t("Failure ranking","失败排名"), t("Failure classes by the issues they affected. Recurring: 3 issues or more.","按受影响的 Issue 数排列的失败类别。反复出现：3 个或更多 Issue。"),
+        t("Eva failures","Eva 失败数据"), winText(), t("The issues exposed to each class.","每个类别涉及的 Issue。")],
+      byagent:[t("By agent","按 Agent"), t("PRs per agent profile: started, merged, revise rounds, median cycle time, cost and tokens.","每个 Agent 配置的 PR：开始、合并、修订轮次、周期时间中位数、成本和 Token。"),
+        t("Engine run records and agent transcripts","引擎的运行记录和 Agent 转录记录"), winText(false), t("A PR counts for the profile of its first implementer run.","PR 计入其第一次实现者运行的配置。")],
+      perms:[t("Permission requests","权限请求"), t("Every permission request, and the rule or person that settled it.","每个权限请求，以及处理该请求的规则或人员。"),
+        t("Permission broker log","权限代理日志"), winText(false), t("All permission requests in the window.","此时间范围内的所有权限请求。")],
+      costwent:[t("Where the cost went","成本去向"), t("Estimated cost by role and by issue.","按角色和按 Issue 的预估成本。"),
+        t("Agent transcripts","Agent 转录记录"), t(`Activity in the window. ${winText(false)}`,`此时间范围内的活动。${winText(false)}`), t("Transcript runs with activity in the window.","此时间范围内有活动的转录运行。")],
+      supervisor:[t("Supervisor today","监督者今日概况"), t("What the supervisor did today.","监督者今天做了什么。"),
+        t("Supervisor summary","监督者摘要"), t(`Today in ${ZONE}. It does not follow the window.`,`${ZONE} 时区的今天。不随时间范围变化。`), t("None. They are counts.","无。这些是计数。")],
+    }[id];
+    return d;
+  }
+  // The accessible text of a definition: the same words as the tip.
+  function defText(id) {
+    const [, counts, src, w, den] = DEF(id);
+    return t(`${counts} Source: ${src}. Window: ${w} Denominator: ${den}`,`${counts}来源：${src}。时间范围：${w}分母：${den}`);
+  }
+  const tipIcon = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 7.25v4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="5" r=".9" fill="currentColor"/></svg>`;
+  const tipBtn = id => `<button class="tipb" data-tip="${id}" aria-label="${t(`Definition: ${DEF(id)[0]}`,`定义：${DEF(id)[0]}`)}" aria-expanded="${openTip===id}" aria-controls="tip" onclick="toggleTip('${id}')">${tipIcon}</button>`;
+  function tipPanel() {
+    const [title, counts, src, w, den] = DEF(openTip);
+    const rows = [[t("Counts","统计内容"),counts],[t("Source","来源"),src],[t("Window","时间范围"),w],[t("Denominator","分母"),den]];
+    return `<div class="tip" id="tip" role="dialog" aria-label="${t(`Definition: ${title}`,`定义：${title}`)}"><h3>${title}</h3>
+      <dl>${rows.map(([k,v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("")}</dl></div>`;
+  }
+  // Anchored under the icon, or above it with no room below; kept 12 px inside the page (menuPlacement in client/kit.tsx).
+  function placeTip() {
+    document.getElementById("tip")?.remove();
+    const b = openTip && document.querySelector(`[data-tip="${openTip}"]`);
+    if (!b || !DEF(openTip)) return;
+    document.body.insertAdjacentHTML("beforeend", tipPanel());
+    const el = document.getElementById("tip"), r = b.getBoundingClientRect(), vw = document.documentElement.clientWidth;
+    const w = Math.min(280, vw - 24);
+    el.style.width = `${w}px`;
+    el.style.left = `${Math.max(12, Math.min(r.left + scrollX - 8, vw - w - 12))}px`;
+    const below = r.bottom + 6, h = el.offsetHeight;
+    el.style.top = `${(below + h > innerHeight - 12 && r.top - 6 - h > 12 ? r.top - 6 - h : below) + scrollY}px`;
+  }
+  function toggleTip(id) { openTip = openTip === id ? null : id; render(); }
+  addEventListener("keydown", e => { if (e.key === "Escape" && openTip) { openTip = null; render(); } });
+  addEventListener("click", e => { if (openTip && !e.target.closest(".tip,.tipb")) { openTip = null; render(); } });
+
+  // An issue or PR number with its title; a press opens it on GitHub.
+  const issueHref = n => `https://github.com/${REPO}/issues/${n}`;
+  const issueText = n => TITLES[n] ? `#${n} ${TITLES[n]}` : `#${n}`;
+  const issueLink = n => `<a class="iss" href="${issueHref(n)}" target="_blank" rel="noopener" title="${t("Open on GitHub","在 GitHub 上打开")}">
+      <span class="num">#${n}</span><span class="ttl ellipsis">${TITLES[n] ?? t("Title not loaded","标题未加载")}</span></a>`;
+
   // ---------- Header and filter row ----------
   function header() {
     document.querySelector("header").innerHTML = `
       <div class="row bar-top">
         <svg class="brand" width="28" height="28" viewBox="0 0 22 22" aria-hidden="true"><path stroke="currentColor" stroke-width="3" fill="none" d="M1 15l4-4 3 2 4-6 4 6 2-2 3 4"/></svg>
-        <h1 class="grow">acme/widgets</h1>
+        <h1 class="grow">${REPO}</h1>
       </div>
       <nav><span>${t("For you","待办")} <span class="count">20</span></span>
         ${[t("Agents","智能体"),t("Tasks","任务")].map(s=>`<span>${s}</span>`).join("")}
@@ -285,59 +411,59 @@
   }
 
   // ---------- Hero numbers (section 13.2) ----------
-  function tile(label, big, den, chg, good, tr, a11y) {
+  // The accessible label: label, value, denominator line, change, then the definition (section 13.8).
+  function tile(id, big, den, chg, good, tr, extra = "") {
+    const label = DEF(id)[0];
+    const a11y = [label, big, den, chg && !chg.startsWith("<") ? chg : "", extra].filter(Boolean).join(", ") + ". " + defText(id);
     return `<div class="panel tile" role="group" aria-label="${a11y}">
-      <div class="lbl">${label}</div><div class="big">${big}</div><small>${den}</small>
+      <div class="lbl row">${label}${tipBtn(id)}</div><div class="big">${big}</div><small>${den}</small>
       <div class="foot"><span class="chg ${good?"good":""}">${chg ?? "&nbsp;"}</span>${tr ?? ""}</div></div>`;
   }
   function costTile(f) {
-    if (empty) return tile(t("Est. cost","预估成本"), "–", t("No transcript runs","没有转录记录的运行"), null, false, null, t("Est. cost: no data","预估成本：无数据"));
-    return tile(t("Est. cost","预估成本"), money(f.cost), t(`${f.runs.toLocaleString("en-US")} runs`,`${f.runs.toLocaleString("en-US")} 次运行`),
-      `<span class="muted">${f.tokens} ${t("tokens","Token")} · ${f.active} ${t("active","活跃")}</span>`, false, null,
-      t(`Est. cost ${money(f.cost)}, ${f.runs} runs, ${f.tokens} tokens, ${f.active} active`,`预估成本 ${money(f.cost)}，${f.runs} 次运行，${f.tokens} Token，活跃 ${f.active}`));
+    if (empty) return tile("cost", "–", t("No transcript runs","没有转录记录的运行"), null, false, null);
+    const sub = `${f.tokens} ${t("tokens","Token")} · ${f.active} ${t("active","活跃")}`;
+    return tile("cost", money(f.cost), t(`${f.runs.toLocaleString("en-US")} runs`,`${f.runs.toLocaleString("en-US")} 次运行`),
+      `<span class="muted">${sub}</span>`, false, null, sub);
   }
   function hero(f) {
     const d = f.delivery;
-    if (!d) {
-      const older = state === "older";
-      return `<div class="hero"><div class="panel span3">
-          <h3>${older ? t("Delivery figures are not available","交付数据不可用") : t("Delivery figures need a time window","交付数据需要一个时间范围")}</h3>
-          ${older ? `<small>${t("Update apm-flow on this host.","请在这台主机上更新 apm-flow。")}</small>` : `<button onclick="setWindow('30d')">${t("Show 30 days","显示 30 天")}</button>`}
+    if (!d) return `<div class="hero"><div class="panel span3">
+          <h3>${t("Delivery figures are not available","交付数据不可用")}</h3><small>${t("Update apm-flow on this host.","请在这台主机上更新 apm-flow。")}</small>
         </div>${costTile(f)}</div>`;
-    }
     const s = d.series;
-    const merged = empty ? 0 : d.merged;
-    const ofMerged = t(`of ${merged} merged PRs`,`共 ${merged} 个已合并 PR`);
+    const ofMerged = t(`of ${d.merged} merged PRs`,`共 ${d.merged} 个已合并 PR`);
     const cycleDen = d.cycleN < d.merged ? t(`of ${d.cycleN} PRs with a start time`,`${d.cycleN} 个有开始时间的 PR`) : ofMerged;
-    if (empty) return `<div class="hero">${tile(t("Merged PRs","已合并的 PR"),"0",lastLabel[win],null,false,null,t("Merged PRs 0","已合并的 PR 0"))}
-      ${tile(t("Median cycle time","周期时间中位数"),"–",t("No merged PR","没有已合并的 PR"),null,false,null,t("Median cycle time: no data","周期时间中位数：无数据"))}
-      ${tile(t("First-pass verifier","一次通过验证"),"–",t("No merged PR","没有已合并的 PR"),null,false,null,t("First-pass verifier: no data","一次通过验证：无数据"))}
+    if (empty) return `<div class="hero">${tile("merged","0",lastLabel[win],null,false,null)}
+      ${tile("cycle","–",t("No merged PR","没有已合并的 PR"),null,false,null)}
+      ${tile("firstpass","–",t("No merged PR","没有已合并的 PR"),null,false,null)}
       ${costTile(f)}</div>`;
+    const ptsF = x => t(`${Math.round(x*100)} pts`,`${Math.round(x*100)} 百分点`);
     return `<div class="hero">
-      ${tile(t("Merged PRs","已合并的 PR"), d.merged, lastLabel[win], sign(d.merged-d.prev,String), d.merged>d.prev, trend(s.map(x=>x.m),80,28,"--good"),
-        t(`Merged PRs ${d.merged}, ${sign(d.merged-d.prev,String)} against the window before`,`已合并的 PR ${d.merged}，比上一时间范围 ${sign(d.merged-d.prev,String)}`))}
-      ${tile(t("Median cycle time","周期时间中位数"), hours(d.cycle), cycleDen, sign(d.dCycle,hours), d.dCycle<0, trend(s.map(x=>x.cycle),80,28,d.dCycle<0?"--good":"--muted"),
-        t(`Median cycle time ${hours(d.cycle)}, ${cycleDen}`,`周期时间中位数 ${hours(d.cycle)}，${cycleDen}`))}
-      ${tile(t("First-pass verifier","一次通过验证"), pct(d.pass), ofMerged, sign(d.dPass,x=>t(`${Math.round(x*100)} pts`,`${Math.round(x*100)} 百分点`)), d.dPass>0, trend(s.map(x=>x.pass),80,28,d.dPass>0?"--good":"--muted"),
-        t(`First-pass verifier ${pct(d.pass)}, ${ofMerged}`,`一次通过验证 ${pct(d.pass)}，${ofMerged}`))}
+      ${tile("merged", d.merged, lastLabel[win], sign(d.merged-d.prev,String), d.merged>d.prev, trend(s.map(x=>x.m),80,28,"--good"))}
+      ${tile("cycle", hours(d.cycle), cycleDen, sign(d.dCycle,hours), d.dCycle<0, trend(s.map(x=>x.cycle),80,28,d.dCycle<0?"--good":"--muted"))}
+      ${tile("firstpass", pct(d.pass), ofMerged, sign(d.dPass,ptsF), d.dPass>0, trend(s.map(x=>x.pass),80,28,d.dPass>0?"--good":"--muted"))}
       ${costTile(f)}</div>`;
   }
 
   // ---------- Sections (section 13.3) ----------
-  function sec(title, body, extra = "") { return `<section class="section"><div class="row"><h2 class="grow">${title}</h2>${extra}</div>${body}</section>`; }
+  // A section: the heading, its info tip, an optional right-hand label. Its accessible description is the definition.
+  function sec(id, body, extra = "") {
+    const title = DEF(id)[0];
+    return `<section class="section" aria-label="${title}" aria-description="${defText(id)}"><div class="row"><h2>${title}</h2>${tipBtn(id)}<span class="grow"></span>${extra}</div>${body}</section>`;
+  }
   function byDay(f) {
     const d = f.delivery;
     // Last day: one calendar day, and the hero row already shows its figures.
     if (!d || win === "yesterday") return "";
-    if (empty) return sec(t("Delivery by day","每日交付"), `<div class="panel empty-line">${t("No merged PRs in this window.","此时间范围内没有已合并的 PR。")}</div>`);
+    if (empty) return sec("byday", `<div class="panel empty-line">${t("No merged PRs in this window.","此时间范围内没有已合并的 PR。")}</div>`);
     const s = d.series, max = Math.max(...s.map(x => x.m));
     const bars = s.map((x,i) => `<i class="${x.m?"":"zero"}" style="height:${x.m/max*100}%" title="${dayName(d.start,i)}: ${x.m}"></i>`).join("");
     // One grid: the bars and the three lines share the day column, so each point sits over its day's bar.
     const mrow = (label, chart, value, chg, good) => `<div class="mrow"><span>${label}</span><div class="chart">${chart}</div><span class="v">${value}</span><span class="chg ${good?"good":""}">${chg}</span></div>`;
     const row = (label, key, value, chg, good) => mrow(label, dayLine(s.map(x=>x[key]),good?"--good":"--muted"), value, chg, good);
-    const summary = t(`Merged PRs per UTC day: ${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join(", ")}`,`每个 UTC 日的已合并 PR：${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join("，")}`);
-    const axis = `<div class="axis"><span>${dayName(d.start,0)}</span><span>${t("Days in UTC","按 UTC 日")}</span><span>${dayName(d.start,s.length-1)}</span></div>`;
-    return sec(t("Delivery by day","每日交付"), `<div class="panel days"><div class="multi">
+    const summary = t(`Merged PRs per day: ${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join(", ")}. ${defText("byday")}`,`每天的已合并 PR：${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join("，")}。${defText("byday")}`);
+    const axis = `<div class="axis"><span>${dayName(d.start,0)}</span><span>${dayName(d.start,s.length-1)}</span></div>`;
+    return sec("byday", `<div class="panel days"><div class="multi">
           ${mrow(t("Merged PRs","已合并的 PR"), `<div class="bars" role="img" aria-label="${summary}">${bars}</div>${axis}`, d.merged, sign(d.merged-d.prev,String), d.merged>d.prev)}
           ${row(t("Median cycle time","周期时间中位数"),"cycle",hours(d.cycle),sign(d.dCycle,hours),d.dCycle<0)}
           ${row(t("First-pass verifier","一次通过验证"),"pass",pct(d.pass),sign(d.dPass,x=>t(`${Math.round(x*100)} pts`,`${Math.round(x*100)} 百分点`)),d.dPass>0)}
@@ -346,21 +472,23 @@
   }
   // ---------- Eva group (sections 13.3 items 2 to 6, 13.5) ----------
   const pts = d => sign(d, x => t(`${x} pts`,`${x} 百分点`));
+  // A figure; its accessible label ends with the definition of its section (curSec).
+  let curSec = "";
   const fig = (label, value, den, chg, good, cls = "") =>
-    `<div class="fig"><span class="lbl">${label}</span><b class="${cls}">${value}</b><small>${den}</small>${chg == null ? "" : `<span class="chg ${good?"good":""}">${chg}</span>`}</div>`;
+    `<div class="fig" role="group" aria-label="${[label, value, den, chg].filter(x => x != null && x !== "").join(", ")}. ${defText(curSec)}"><span class="lbl">${label}</span><b class="${cls}">${value}</b><small>${den}</small>${chg == null ? "" : `<span class="chg ${good?"good":""}">${chg}</span>`}</div>`;
   const pc = (n, d) => d ? `${Math.round(n/d*100)}%` : "–";
-  function evaEmpty(title, line) { return sec(title, `<div class="panel empty-line">${line}</div>`); }
+  function evaEmpty(id, line) { return sec(id, `<div class="panel empty-line">${line}</div>`); }
   function quality(e) {
-    const title = t("Quality","质量");
-    if (empty) return evaEmpty(title, t("No issue started in this window.","此时间范围内没有开始的 Issue。"));
+    curSec = "quality";
+    if (empty) return evaEmpty("quality", t("No issue started in this window.","此时间范围内没有开始的 Issue。"));
     const [fp, rw, bl, ab, op, un] = e.q.out, cohort = fp+rw+bl+ab+op+un, merged = fp+rw;
     const segs = [[fp,"--good",t("First pass","一次通过")],[rw,"--warn",t("Rework","返工")],[bl,"--bad",t("Blocked","受阻")],[ab,"--bad",t("Abandoned","放弃")],[op,"--bar",t("Open","进行中")],[un,"--bar",t("Unknown","未知")]];
     const shown = segs.filter(([n]) => n > 0);
     const label = shown.map(([n,,l]) => `${l} ${n}`).join(", ");
     const ofM = t(`of ${merged} merged`,`共 ${merged} 个已合并`), ofC = t(`of ${cohort}`,`共 ${cohort} 个`);
-    return sec(title, `<div class="panel eva">
-        <div class="row" style="flex-wrap:wrap"><b>${t(`${cohort} issues started`,`已开始 ${cohort} 个 Issue`)}</b><span class="grow"></span><small>${t("Issues whose first run started in this window","第一次运行在此时间范围内开始的 Issue")}</small></div>
-        <div class="stack" role="img" aria-label="${t(`Outcomes of ${cohort} issues: ${label}`,`${cohort} 个 Issue 的结果：${label}`)}">${shown.map(([n,c]) => `<i style="flex:${n};background:var(${c})"></i>`).join("")}</div>
+    return sec("quality", `<div class="panel eva">
+        <b>${t(`${cohort} issues started`,`已开始 ${cohort} 个 Issue`)}</b>
+        <div class="stack" role="img" aria-label="${t(`Outcomes of ${cohort} issues: ${label}`,`${cohort} 个 Issue 的结果：${label}`)}. ${defText("quality")}">${shown.map(([n,c]) => `<i style="flex:${n};background:var(${c})"></i>`).join("")}</div>
         <div class="legend muted" aria-hidden="true">${shown.map(([n,c,l]) => `<span style="--c:var(${c})">${l} <b>${n}</b></span>`).join("")}</div>
         <div class="figs">
           ${fig(t("Merged first pass","合并且一次通过"), pc(fp,merged), ofM, pts(e.q.d[0]), e.q.d[0]>0)}
@@ -370,11 +498,11 @@
         </div></div>`);
   }
   function reviews(e) {
-    const title = t("Review outcomes","评审结果");
-    if (empty) return evaEmpty(title, t("No reviewer or verifier verdict in this window.","此时间范围内没有评审者或验证者的结论。"));
+    curSec = "reviews";
+    if (empty) return evaEmpty("reviews", t("No reviewer or verifier verdict in this window.","此时间范围内没有评审者或验证者的结论。"));
     const r = e.r, total = [...r.rev, ...r.ver, r.miss].reduce((a,b) => a+b, 0);
     const cell = (n, l, warn) => fig(l, n, "", null, false, warn && n ? "warnt" : "");
-    return sec(title, `<div class="panel eva">
+    return sec("reviews", `<div class="panel eva">
         <div class="rv" role="group" aria-label="${t("Reviewer","评审者")}"><span class="lbl muted" style="font-weight:500">${t("Reviewer","评审者")}</span>
           ${cell(r.rev[0],t("Findings","发现问题"),true)}${cell(r.rev[1],t("Clean","无问题"))}${cell(r.rev[2],t("Failed","运行失败"),true)}<span></span></div>
         <div class="rv" role="group" aria-label="${t("Verifier","验证者")}"><span class="lbl muted" style="font-weight:500">${t("Verifier","验证者")}</span>
@@ -383,48 +511,55 @@
         <small>${t(`${total} classified runs · ${r.excl} excluded`,`${total} 次已分类的运行 · 排除 ${r.excl} 次`)}</small></div>`);
   }
   function ciRecovery(e) {
-    const title = t("CI recovery","CI 修复");
-    if (empty) return evaEmpty(title, t("No CI failure in this window.","此时间范围内没有 CI 失败。"));
+    curSec = "ci";
+    if (empty) return evaEmpty("ci", t("No CI failure in this window.","此时间范围内没有 CI 失败。"));
     const c = e.ci, ofC = t(`of ${c.chains}`,`共 ${c.chains} 条`);
-    return sec(title, `<div class="panel eva">
+    const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    return sec("ci", `<div class="panel eva">
         <div class="figs">
           ${fig(t("Failure chains","失败链"), c.chains, t(`on ${c.prs} PR${c.prs===1?"":"s"}`,`涉及 ${c.prs} 个 PR`))}
           ${fig(t("Merged after the failure","失败后已合并"), c.merged, ofC)}
           ${fig(t("Unresolved","未解决"), c.unres, ofC, null, false, c.unres ? "warnt" : "")}
           ${fig(t("Time to merge","到合并用时"), c.med, t(`median · p90 ${c.p90}`,`中位数 · p90 ${c.p90}`))}
         </div>
-        <small>${t(`${c.repairs} repair${c.repairs===1?"":"s"} · ${c.reruns} rerun${c.reruns===1?"":"s"} · ${c.repeated} chain${c.repeated===1?"":"s"} needed more than one repair`,`${c.repairs} 次修复 · ${c.reruns} 次重跑 · ${c.repeated} 条链需要多次修复`)}</small></div>`);
+        <small>${t(`${n(c.repairs,"repair","repairs")} · ${n(c.reruns,"rerun","reruns")} · ${n(c.repeated,"repeated chain","repeated chains")}`,`${c.repairs} 次修复 · ${c.reruns} 次重跑 · ${c.repeated} 条反复失败的链`)}</small></div>`);
   }
   function personWork(e) {
-    const title = t("Person work","人工工作");
-    if (empty) return evaEmpty(title, t("No decision and no failed run in this window.","此时间范围内没有决策，也没有失败的运行。"));
+    curSec = "person";
+    if (empty) return evaEmpty("person", t("No decision and no failed run in this window.","此时间范围内没有决策，也没有失败的运行。"));
     const p = e.p;
     const cols = [t("Person","人工"),t("Automatic","自动"),t("Dismissed","已忽略"),t("Open","未处理")];
     const prow = (l, v) => `<span class="l">${l}</span>${v.map(n => `<span>${n}</span>`).join("")}`;
-    return sec(title, `<div class="panel eva">
-        <div class="fig"><span class="lbl">${t("Person decisions per issue","每个 Issue 的人工决策")}</span><b style="font-size:22px;line-height:28px">${p.per.toFixed(2)}</b>
+    return sec("person", `<div class="panel eva">
+        <div class="fig" role="group" aria-label="${t(`Person decisions per issue ${p.per.toFixed(2)}, ${p.n} decisions, ${p.issues} admitted issues`,`每个 Issue 的人工决策 ${p.per.toFixed(2)}，${p.n} 次决策，${p.issues} 个已接收的 Issue`)}. ${defText("person")}"><span class="lbl">${t("Person decisions per issue","每个 Issue 的人工决策")}</span><b style="font-size:22px;line-height:28px">${p.per.toFixed(2)}</b>
           <small>${t(`${p.n} decisions · ${p.issues} admitted issues`,`${p.n} 次决策 · ${p.issues} 个已接收的 Issue`)}</small>
           <span class="chg ${p.chg<0?"good":""}">${sign(p.chg, x => x.toFixed(2))}</span></div>
         <div class="pt"><span></span>${cols.map(c => `<span class="h">${c}</span>`).join("")}
           ${prow(t("Decision cards","决策卡片"), p.cards)}${prow(t("Permission asks","权限询问"), p.asks)}</div>
-        <small>${t(`Failed runs ${p.failed}: recovered ${p.rec}, not recovered ${p.notRec}, in the 24-hour check ${p.check}. Median recovery ${p.med}. Failed again ${p.again[0]} of ${p.again[1]}.`,
-          `失败的运行 ${p.failed} 次：已恢复 ${p.rec}，未恢复 ${p.notRec}，仍在 24 小时观察期 ${p.check}。恢复时间中位数 ${p.med}。再次失败 ${p.again[0]} / ${p.again[1]}。`)}</small></div>`);
+        <div class="figs sep">
+          ${fig(t("Failed runs","失败的运行"), p.failed, t(`${p.check} in the 24-hour check`,`${p.check} 个在 24 小时观察期`))}
+          ${fig(t("Recovered","已恢复"), p.rec, t(`of ${p.rec+p.notRec} with an outcome`,`共 ${p.rec+p.notRec} 个有结果`))}
+          ${fig(t("Median recovery","恢复时间中位数"), p.med, "")}
+          ${fig(t("Failed again","再次失败"), p.again[0], t(`of ${p.again[1]} checked`,`共检查 ${p.again[1]} 个`), null, false, p.again[0] ? "warnt" : "")}
+        </div></div>`);
   }
+  // Up to 3 issues per class, each with its title and a link; the rest as a count.
+  const SHOWN = 3;
   function ranking(e) {
-    const title = t("Failure ranking","失败排名");
-    if (empty) return evaEmpty(title, t("No failure class in this window.","此时间范围内没有失败类别。"));
-    const rows = e.f.rows.map(([cls, tier, a, x, nums]) => `<div class="li" role="listitem">
+    curSec = "ranking";
+    if (empty) return evaEmpty("ranking", t("No failure class in this window.","此时间范围内没有失败类别。"));
+    const rows = e.f.rows.map(([cls, tier, a, x, nums]) => `<div class="li" role="listitem" aria-label="${classLabel[cls] ?? cls}, ${tierLabel[tier]}, ${t(`${a} of ${x} issues`,`${x} 个 Issue 中的 ${a} 个`)}. ${defText("ranking")}">
         <span><span style="font-weight:500">${classLabel[cls] ?? cls}</span> <small style="display:inline">${tierLabel[tier]}</small>${a >= 3 ? ` <small class="warnt" style="display:inline;font-weight:500">${t("Recurring","反复出现")}</small>` : ""}</span>
         <span class="rate">${t(`${a} of ${x} issues`,`${x} 个 Issue 中的 ${a} 个`)}<span><i style="width:${a/x*100}%"></i></span></span>
         <b>${pc(a,x)}</b>
-        <small>${nums.map(n => `#${n}`).join(" ")}</small></div>`).join("");
-    return sec(title, `<div class="panel list rank" role="list" aria-label="${title}">${rows}</div>`, `<small>${t(`${e.f.rows.length} of ${e.f.total} classes`,`${e.f.total} 个类别中的 ${e.f.rows.length} 个`)}</small>`);
+        <div class="iss-list">${nums.slice(0, SHOWN).map(issueLink).join("")}${nums.length > SHOWN ? `<small>${t(`+${nums.length-SHOWN} more`,`另有 ${nums.length-SHOWN} 个`)}</small>` : ""}</div></div>`).join("");
+    return sec("ranking", `<div class="panel list rank" role="list" aria-label="${DEF("ranking")[0]}">${rows}</div>`, `<small>${t(`${e.f.rows.length} of ${e.f.total} classes`,`${e.f.total} 个类别中的 ${e.f.rows.length} 个`)}</small>`);
   }
   function evaGroup() {
-    const head = (right) => `<div class="row ghead"><h2 class="grow">${t("Quality and recovery","质量与恢复")}</h2>${right}</div>`;
-    const wrap = (right, body) => `<section class="group" aria-label="${t("Quality and recovery","质量与恢复")}">${head(right)}${body}</section>`;
+    const title = DEF("group")[0];
+    const head = (right) => `<div class="row ghead"><h2>${title}</h2>${tipBtn("group")}<span class="grow"></span>${right}</div>`;
+    const wrap = (right, body) => `<section class="group" aria-label="${title}" aria-description="${defText("group")}">${head(right)}${body}</section>`;
     const msg = (h, rest) => `<div class="panel msg"><h3>${h}</h3>${rest}</div>`;
-    if (win === "all") return wrap("", msg(t("Eva figures need a time window","Eva 数据需要一个时间范围"), `<button onclick="setWindow('30d')">${t("Show 30 days","显示 30 天")}</button>`));
     if (eva === "older") return wrap("", msg(t("Eva figures are not available","Eva 数据不可用"), `<small>${t("Update apm-flow on this host.","请在这台主机上更新 apm-flow。")}</small>`));
     if (eva === "loading") return wrap("", `<div aria-busy="true" aria-label="${t("Reading Eva figures","正在读取 Eva 数据")}" style="display:grid;gap:16px">${[132,112,112,132,200].map(h => `<div class="sk" style="height:${h}px"></div>`).join("")}</div>`);
     const age = eva === "stale" ? `<span class="kept">${t("Eva · old data from 3h ago","Eva · 旧数据，3 小时前")}</span>` : `<small>${t("Eva · updated 4m ago","Eva · 4 分钟前更新")}</small>`;
@@ -433,38 +568,37 @@
     if (eva === "empty") return wrap(age, `<div class="panel empty-line">${t("No Eva records in this window.","此时间范围内没有 Eva 记录。")}</div>`);
     const e = E[win];
     const err = eva === "failed" ? `<div class="inline-err" role="alert"><span class="grow">${t("Couldn't read Eva figures: apm-flow eva timed out after 60 s","无法读取 Eva 数据：apm-flow eva 在 60 秒后超时")}</span>${retry}</div>` : "";
-    const note = `<p class="note">${t(`Eva reads the engine records of this checkout: ${e.cov[0].toLocaleString("en-US")} runs, ${e.cov[1]} events and ${e.cov[2]} decisions. 0 truncated. Regressions are not measured here.`,
-      `Eva 读取此检出目录的引擎记录：${e.cov[0].toLocaleString("en-US")} 次运行、${e.cov[1]} 个事件、${e.cov[2]} 个决策，0 条被截断。此处不统计回归。`)}</p>`;
-    return wrap(age, err + quality(e) + reviews(e) + ciRecovery(e) + personWork(e) + ranking(e) + (empty ? "" : note));
+    return wrap(age, err + quality(e) + reviews(e) + ciRecovery(e) + personWork(e) + ranking(e));
   }
 
   function byAgent(f) {
     if (!f.delivery) return "";
-    if (empty) return sec(t("By agent","按 Agent"), `<div class="panel empty-line">${t("No agent PRs in this window.","此时间范围内没有 Agent 的 PR。")}</div>`);
+    if (empty) return sec("byagent", `<div class="panel empty-line">${t("No agent PRs in this window.","此时间范围内没有 Agent 的 PR。")}</div>`);
     const head = `<div class="tr head"><span>${t("Agent","Agent")}</span>${[t("PRs","PR"),t("Merged","已合并"),t("Revise","修订"),t("Median","中位数"),t("Cost","成本"),t("Tokens","Token")].map(h=>`<span>${h}</span>`).join("")}</div>`;
-    const rows = agents.map(([a,p,m,r,med,c,tk]) => `<div class="tr" role="group" aria-label="${a}: ${p} PRs, ${m} merged, ${r} revise rounds, median ${med}">
+    const rows = agents.map(([a,p,m,r,med,c,tk]) => `<div class="tr" role="group" aria-label="${a}: ${p} PRs, ${m} merged, ${r} revise rounds, median ${med}. ${defText("byagent")}">
       <span style="font-weight:500">${a}</span><span>${p}</span><span class="m">${m}</span><span>${r}</span><span>${med}</span><span>${c}</span><span>${tk}</span>
       <span class="m2">${med}</span><span class="line2">${[t(`${p} PR${p===1?"":"s"}`,`${p} 个 PR`),t(`${m} merged`,`已合并 ${m}`),t(`${r} revise`,`修订 ${r}`),c==="–"?null:c,tk==="–"?null:tk].filter(Boolean).join(" · ")}</span></div>`).join("");
-    return sec(t("By agent","按 Agent"), `<div class="panel table">${head}${rows}</div>`);
+    return sec("byagent", `<div class="panel table">${head}${rows}</div>`);
   }
   function permissions() {
     if (state === "older") return "";
     const body = empty ? `<div class="panel empty-line">${t("No permission requests in this window.","此时间范围内没有权限请求。")}</div>`
       : `<div class="panel flow">
-          <div class="stack" role="img" aria-label="${t("Permission requests 120. Whitelist 101, Escalated 18, Blacklist 1","权限请求 120。白名单 101，已上报 18，黑名单 1")}">
+          <div class="stack" role="img" aria-label="${t("Permission requests 120. Whitelist 101, Escalated 18, Blacklist 1","权限请求 120。白名单 101，已上报 18，黑名单 1")}. ${defText("perms")}">
             <i style="flex:${flow.whitelist};background:var(--good)"></i><i style="flex:${flow.escalated};background:var(--warn)"></i><i style="flex:${flow.blacklist};background:var(--bad)"></i></div>
           <div class="legend muted"><span style="--c:var(--good)">${t("Whitelist","白名单")} <b>101</b> 84%</span><span style="--c:var(--warn)">${t("Escalated","已上报")} <b>18</b> 15%</span><span style="--c:var(--bad)">${t("Blacklist","黑名单")} <b>1</b> &lt;1%</span></div>
-          <span class="proto">${t("Prototype stand-in: the board keeps the Sankey of section 8.2 item 3a.","原型中的示意：看板保留第 8.2 节第 3a 项的桑基图。")}</span>
+          <span class="proto">${t("Prototype stand-in for the Sankey chart","原型示意：看板使用桑基图")}</span>
         </div>`;
-    return sec(compactNow() && !empty ? t("Permission requests · 120","权限请求 · 120") : t("Permission requests","权限请求"), body);
+    return sec("perms", body, compactNow() && !empty ? `<small>120</small>` : "");
   }
   function costSections(f) {
     if (!showCost) return "";
-    if (empty) return sec(t("Where the cost went","成本去向"), `<div class="panel empty-line">${t("No transcript runs in this window.","此时间范围内没有转录记录的运行。")}</div>`);
+    if (empty) return sec("costwent", `<div class="panel empty-line">${t("No transcript runs in this window.","此时间范围内没有转录记录的运行。")}</div>`);
     const roleRows = roles.map(([r,n,a,c]) => `<div class="li"><span>${r[0].toUpperCase()+r.slice(1)}</span><b>${c}</b><small>${t(`${n} runs · ${a}`,`${n} 次运行 · ${a}`)}</small></div>`).join("");
-    const issueRows = issues.map(([n,title,c]) => `<div class="li"><span class="ellipsis"><span class="muted">#${n}</span>&nbsp; ${title}</span><b>${c}</b></div>`).join("")
+    const issueRows = issues.map(([n,c]) => `<a class="li" href="${issueHref(n)}" target="_blank" rel="noopener" title="${t("Open on GitHub","在 GitHub 上打开")}" aria-label="${issueText(n)}, ${c}">
+        <span class="ellipsis"><span class="num">#${n}</span>&nbsp; <span class="ttl">${TITLES[n]}</span></span><b>${c}</b></a>`).join("")
       + `<div class="li"><span class="muted">${t("No issue","无 Issue")}</span><b>$14.60</b></div>`;
-    return sec(t("Where the cost went","成本去向"), `<div class="two">
+    return sec("costwent", `<div class="two">
         <div class="panel list" role="list" aria-label="${t("By role","按角色")}"><div class="li"><span class="muted" style="font-weight:500">${t("By role","按角色")}</span></div>${roleRows}</div>
         <div class="panel list" role="list" aria-label="${t("By issue","按 Issue")}"><div class="li"><span class="muted" style="font-weight:500">${t("By issue","按 Issue")}</span><small style="grid-column:auto;text-align:right">${t("5 of 23 issues","23 个 Issue 中的 5 个")}</small></div>${issueRows}
           <footer><button class="quiet">${t("Show more","显示更多")}</button></footer></div>
@@ -472,16 +606,14 @@
   }
   function supervisor() {
     if (!showSupervisor) return "";
-    const title = t("Supervisor today","监督者今日概况");
-    const fixed = `<small>${t("Today in Asia/Singapore · not the window","新加坡时间今天 · 不随时间范围变化")}</small>`;
-    if (state === "failed") return sec(title, `<div class="inline-err"><span class="grow">${t("Couldn't read the supervisor summary: timed out","无法读取监督者摘要：超时")}</span><button class="quiet">${t("Retry","重试")}</button></div>`, fixed);
+    const fixed = `<small>${t(`Today · ${ZONE}`,`今天 · ${ZONE}`)}</small>`;
+    if (state === "failed") return sec("supervisor", `<div class="inline-err"><span class="grow">${t("Couldn't read the supervisor summary: timed out","无法读取监督者摘要：超时")}</span><button class="quiet">${t("Retry","重试")}</button></div>`, fixed);
     const figs = [[3,t("Agent swaps","Agent 交接")],[12,t("Permissions approved","已批准的权限")],[1,t("Permissions escalated","已上报的权限")],[2,t("Code approved","已批准的代码")],[0,t("Code escalated","已上报的代码")],[1,t("Defects","缺陷")]];
-    return sec(title, empty ? `<div class="panel empty-line">${t("No supervisor activity today.","今天监督者没有活动。")}</div>`
+    return sec("supervisor", empty ? `<div class="panel empty-line">${t("No supervisor activity today.","今天监督者没有活动。")}</div>`
       : `<div class="panel sup">${figs.map(([v,l],i) => `<div><b class="${i===5&&v?"warn":""}">${v}</b><small>${l}</small></div>`).join("")}</div>`, fixed);
   }
-  function noteLine() { return `<p class="note">${t("Est. cost at API list prices; agy runs not counted.","预估成本按 API 标价计算；不含 agy 的运行。")}</p>`; }
 
-  // ---------- States (section 13.5) ----------
+  // ---------- States (section 13.7) ----------
   function skeleton() {
     return `<div aria-busy="true" aria-label="${t("Loading agent statistics","正在加载 Agent 统计")}" style="display:grid;gap:24px">
       <div class="hero">${[0,1,2,3].map(()=>`<div class="sk" style="height:132px"></div>`).join("")}</div>
@@ -491,23 +623,26 @@
   const compactNow = () => matchMedia("(max-width:700px)").matches;
   function render() {
     header();
-    const f = state === "older" ? { ...F[win === "all" ? "7d" : win], delivery:null } : F[win];
+    const f = state === "older" ? { ...F[win], delivery:null } : F[win];
     let body;
+    const failed = `<div class="banner" role="alert"><span class="grow">${t("Couldn't read agent statistics: apm-flow stats timed out after 60 s. Try a shorter window.","无法读取 Agent 统计：apm-flow stats 在 60 秒后超时。请试试更短的时间范围。")}</span><button>${t("Retry","重试")}</button></div>`;
     if (state === "loading") body = skeleton();
-    else if (state === "failed-first") body = `<div class="banner" role="alert"><span class="grow">${t("Couldn't read agent statistics: apm-flow stats timed out after 60 s. Try a shorter window.","无法读取 Agent 统计：apm-flow stats 在 60 秒后超时。请试试更短的时间范围。")}</span><button>${t("Retry","重试")}</button></div>`;
+    else if (state === "failed-first") body = failed;
     else if (state === "none") {
-      const next = { yesterday:"7d", "7d":"30d", "30d":"all" }[win];
-      const show = { "7d":t("Show 7 days","显示 7 天"), "30d":t("Show 30 days","显示 30 天"), "all":t("Show all time","显示全部时间") };
-      body = `<div class="whole-empty"><h3>${t(`No agent runs ${lastLabel[win] ?? "so far"}`,`${lastLabel[win] ?? "到目前为止"}没有 Agent 运行`)}</h3>
+      const next = { yesterday:"7d", "7d":"30d" }[win];
+      const show = { "7d":t("Show 7 days","显示 7 天"), "30d":t("Show 30 days","显示 30 天") };
+      body = `<div class="whole-empty"><h3>${t(`No agent runs ${lastLabel[win]}`,`${lastLabel[win]}没有 Agent 运行`)}</h3>
         ${next ? `<p class="muted">${t("Try a longer window.","试试更长的时间范围。")}</p><button onclick="setWindow('${next}')">${show[next]}</button>` : ""}</div>`;
     }
-    else body = (empty ? `<span class="proto">${t("Prototype: every section's empty state at once. On the board each one shows alone, and with no runs and no delivery activity the whole view shows No agent runs.","原型：同时显示每个部分的空状态。看板上每个空状态单独出现；没有运行也没有交付活动时，整个视图显示“没有 Agent 运行”。")}</span>` : "")
-      + (state === "failed" ? `<div class="banner" role="alert"><span class="grow">${t("Couldn't read agent statistics: apm-flow stats timed out after 60 s. Try a shorter window.","无法读取 Agent 统计：apm-flow stats 在 60 秒后超时。请试试更短的时间范围。")}</span><button>${t("Retry","重试")}</button></div>` : "")
-      + hero(f) + byDay(f) + evaGroup() + byAgent(f) + permissions() + costSections(f) + supervisor() + noteLine();
+    else body = (empty ? `<span class="proto">${t("Prototype: all empty states at once","原型：同时显示所有空状态")}</span>` : "")
+      + (state === "failed" ? failed : "")
+      + hero(f) + byDay(f) + evaGroup() + byAgent(f) + permissions() + costSections(f) + supervisor();
     main.innerHTML = filterRow() + body;
+    placeTip();
   }
   function setWindow(w) { win = w; render(); }
   matchMedia("(max-width:700px)").onchange = render;
+  addEventListener("resize", placeTip);
   render();
 </script>
 </html>

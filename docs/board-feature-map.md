@@ -1492,6 +1492,8 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 
 These names apply to the [prototype](design/stats.html) only. Move them to the live map in #2601.
 
+- Stats › Definition
+- Stats › Open issue
 - Stats › Show more issues
 - Stats › Retry Eva figures
 - Stats › Retry supervisor day
