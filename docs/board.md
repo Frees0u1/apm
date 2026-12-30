@@ -80,7 +80,7 @@ The **Machine** button in the toolbar opens the Machine page. The page shows wha
 - **Deep links:** a screen link with `view` set to `machine`, `providers` or `host`, or with a `machine`, `provider` or `hostFault` parameter, opens the page. It works with no repository configured. Links for a repository (`issue` and `repo`, `notifications` and `repo`, `view` set to `needs`, `reviews`, `apm`, `running` or `stats`) work as before.
 - **Notification log:** a row of the notification log for a machine event (`engine.host-overloaded`) opens the Machine page. A row with an issue or PR reference still opens the card.
 
-The page has three sections: Decisions, Providers and Host. Decisions and Host stay empty until later work fills them.
+The page has three sections: Decisions, Providers and Host. Host stays empty until later work fills it.
 
 - **Providers:** the provider tiles of this machine from `apm.machine`. Each tile shows the same quota dials, speed chart, running indicator and exhaustion estimate as the former For you tiles. A pause or resume switch calls `apm.machine.pause` across every repository with a checkout. The active machine profile shows above the tiles. Press it to pick another profile. The pick calls `apm.machine.profile.use` and applies to the machine with zero or with multiple repositories.
 

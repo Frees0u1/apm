@@ -60,7 +60,7 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
   return (
     <View style={{ marginTop: space[3], gap: space[2] }}>
       <Title text={t("engine.providers.title")} count={String(tiles.length)} beside={machineProfileKind(profiles) === "text" ? (
-        <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("engine.providers.noActiveProfile")}</Text>
+        <Text style={{ ...type.body, color: c.foregroundMuted }}>{profile ?? t("engine.providers.noActiveProfile")}</Text>
       ) : (
         <Press accessibilityRole="button" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}
           accessibilityState={{ disabled: !!a.busy }} disabled={!!a.busy}
