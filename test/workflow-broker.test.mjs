@@ -99,7 +99,8 @@ test("supervisor mode read forms need no card, every change form stays held", ()
       '"$(printf autopilot)"', "--json autopilot"]) {
       assert.equal(ask(role, bash("apm-flow supervisor mode " + tail)).held, "admin-ask", tail);
     }
-    assert.equal(ask(role, bash("apm-flow supervisor mode --json && apm-flow supervisor mode autopilot")).held, "admin-ask");    assert.equal(ask(role, bash("apm-flow supervisor mode --json && apm-flow merge 1")).decision, "deny");
+    assert.equal(ask(role, bash("apm-flow supervisor mode --json && apm-flow supervisor mode autopilot")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow supervisor mode --json && apm-flow merge 1")).decision, "deny");
     assert.notEqual(ask(role, bash("echo autopilot | xargs apm-flow supervisor mode")).decision, "approve");
     assert.notEqual(ask(role, bash("apm-flow supervisor mode --json > out.txt")).decision, "approve");
   }
