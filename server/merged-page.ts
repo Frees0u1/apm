@@ -7,6 +7,7 @@
 import { ignore } from "../shared/ignore.mjs";
 import { utcDay } from "../shared/helpers.mjs";
 import { labelNames } from "../shared/queue-order.mjs";
+import { EPIC_LABEL } from "../shared/contracts.ts";
 import { mergedPageSchema, type MergedPage } from "../shared/panel.ts";
 
 export type MergedPr = { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null; commits?: unknown[]; additions?: number; deletions?: number; closingIssuesReferences?: { number: number }[] };
@@ -32,7 +33,7 @@ export function githubReader(gh: (args: string[]) => Promise<string>, repo: stri
       const first = await issue(n);
       const has = new Set(names(first));
       const hit = priorities.find((p) => has.has(p));
-      let epic = has.has("Epic");
+      let epic = has.has(EPIC_LABEL);
       // An item of an epic: one of its `Part of #<parent>` trackers, within two levels, has the Epic label.
       let body = first.body;
       const seen = new Set([n]);
@@ -41,7 +42,7 @@ export function githubReader(gh: (args: string[]) => Promise<string>, repo: stri
         if (!parent || seen.has(parent)) break;
         seen.add(parent);
         const p = await issue(parent);
-        epic = names(p).includes("Epic");
+        epic = names(p).includes(EPIC_LABEL);
         body = p.body;
       }
       return { ...(hit ? { priority: hit.split(":").pop() as string } : {}), ...(epic ? { epic: true } : {}) };
