@@ -2,7 +2,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { draftReducer, initialDraft, type Draft, type DraftAction } from "../client/settings-draft.ts";
+import { draftReducer, initialDraft, isValidTimeZone, timeZoneDirty, timeZonePatch, type Draft, type DraftAction } from "../client/settings-draft.ts";
+import { settingsMessages } from "../client/i18n/settings-messages.ts";
+import zhSettings from "../client/i18n/zh-CN/settings.ts";
 import { saveTargetOf } from "../shared/panel-settings.ts";
 import type { ConfigView } from "../shared/panel.ts";
 import type { Settings } from "../shared/contracts.ts";
@@ -23,7 +25,7 @@ const stored = {
 
 test("the first draft holds the stored values, no errors and key 0", () => {
   assert.deepEqual(initialDraft(stored), {
-    ghUser: "octo", ghPath: "/usr/bin/gh", repos: ["acme/a"], requests: stored.requests, notify: false, sidebar: "lite", web: stored.web, gen: 0, errors: {},
+    ghUser: "octo", ghPath: "/usr/bin/gh", repos: ["acme/a"], requests: stored.requests, notify: false, sidebar: "lite", web: stored.web, timeZone: { kind: "clean" }, gen: 0, tzGen: 0, errors: {},
   });
 });
 
@@ -61,11 +63,88 @@ test("invalid replaces the errors; clearErrors drops them", () => {
 });
 
 test("load (Save success and Discard) sets every field, clears the errors and remounts the text fields", () => {
-  const edited = run(initialDraft(stored), { type: "edit", field: "ghUser", value: "hub" }, { type: "edit", field: "notify", value: true }, { type: "invalid", errors: { other: "o" } });
+  const edited = run(initialDraft(stored), { type: "edit", field: "ghUser", value: "hub" }, { type: "edit", field: "notify", value: true }, { type: "editTimeZone", value: "UTC" }, { type: "invalid", errors: { other: "o", timeZone: "bad" } });
   const discarded = run(edited, { type: "load", settings: stored });
-  assert.deepEqual(discarded, { ...initialDraft(stored), gen: 1 });
+  assert.deepEqual(discarded, { ...initialDraft(stored), gen: 1, tzGen: 1 });
   const saved = { ...stored, ghUser: "hub", repos: ["acme/a", "acme/b"], webhook: { enabled: true, notify: true } } as Settings;
-  assert.deepEqual(run(discarded, { type: "load", settings: saved }), { ...initialDraft(saved), gen: 2 });
+  assert.deepEqual(run(discarded, { type: "load", settings: saved }), { ...initialDraft(saved), gen: 2, tzGen: 2 });
+});
+
+test("Time zone draft transitions: edit, reset, discard, clearTimeZone, and partial-failure keepTimeZone", () => {
+  const currentStored = { zone: "Asia/Singapore", host: "Europe/Berlin", stored: true };
+  const currentHost = { zone: "Europe/Berlin", host: "Europe/Berlin", stored: false };
+  const s0 = initialDraft(stored);
+  assert.equal(timeZoneDirty(s0.timeZone, currentStored), false);
+  assert.equal(timeZonePatch(s0.timeZone, currentStored), null);
+  assert.equal(timeZoneDirty(s0.timeZone, null), false);
+
+  // Typing a new zone marks it dirty without remounting the input and clears prior timeZone errors.
+  const s1 = run(s0, { type: "invalid", errors: { timeZone: "bad", repos: "r" } }, { type: "editTimeZone", value: "  UTC  " });
+  assert.deepEqual(s1.timeZone, { kind: "edit", value: "  UTC  " });
+  assert.equal(s1.tzGen, 0);
+  assert.equal(s1.errors.timeZone, undefined);
+  assert.equal(s1.errors.repos, "r");
+  assert.equal(timeZoneDirty(s1.timeZone, currentStored), true);
+  assert.deepEqual(timeZonePatch(s1.timeZone, currentStored), { timeZone: "UTC" });
+
+  // Typing the same effective zone (even with surrounding spaces) normalizes back to clean without remounting, so polls keep updating the field.
+  const sSame = run(s1, { type: "editTimeZone", value: "  Asia/Singapore  ", currentZone: "Asia/Singapore" });
+  assert.deepEqual(sSame.timeZone, { kind: "clean" });
+  assert.equal(sSame.tzGen, 0);
+  assert.equal(timeZoneDirty(sSame.timeZone, currentStored), false);
+  assert.equal(timeZonePatch(sSame.timeZone, currentStored), null);
+
+  // Reset stages { timeZone: null } when stored, and remounts the input to show the host default.
+  const sReset = run(s1, { type: "resetTimeZone", stored: true });
+  assert.deepEqual(sReset.timeZone, { kind: "reset" });
+  assert.equal(sReset.tzGen, 1);
+  assert.equal(timeZoneDirty(sReset.timeZone, currentStored), true);
+  assert.deepEqual(timeZonePatch(sReset.timeZone, currentStored), { timeZone: null });
+  assert.equal(timeZoneDirty(sReset.timeZone, currentHost), false);
+
+  // Reset when already on host default reverts an unsaved edit back to clean.
+  const sResetHost = run(s1, { type: "resetTimeZone", stored: false });
+  assert.deepEqual(sResetHost.timeZone, { kind: "clean" });
+  assert.equal(sResetHost.tzGen, 1);
+
+  // Saving only Time zone clears the Time zone draft and bumps tzGen without bumping board gen.
+  const sClear = run(s1, { type: "clearTimeZone" });
+  assert.deepEqual(sClear.timeZone, { kind: "clean" });
+  assert.equal(sClear.gen, 0);
+  assert.equal(sClear.tzGen, 1);
+
+  // Partial failure: board save succeeded, preferencesSet failed -> board reloads, Time zone draft and error stay.
+  const saved = { ...stored, ghUser: "hub" } as Settings;
+  const sPartial = run(s1, { type: "load", settings: saved, keepTimeZone: true, errors: { timeZone: "Couldn't save" } });
+  assert.equal(sPartial.ghUser, "hub");
+  assert.equal(sPartial.gen, 1);
+  assert.deepEqual(sPartial.timeZone, { kind: "edit", value: "  UTC  " });
+  assert.equal(sPartial.tzGen, 0);
+  assert.deepEqual(sPartial.errors, { timeZone: "Couldn't save" });
+});
+
+test("isValidTimeZone accepts IANA names and UTC and rejects empty, offset, and unknown values", () => {
+  assert.equal(isValidTimeZone("UTC"), true);
+  assert.equal(isValidTimeZone("Asia/Singapore"), true);
+  assert.equal(isValidTimeZone("  America/New_York  "), true);
+  assert.equal(isValidTimeZone(""), false);
+  assert.equal(isValidTimeZone("   "), false);
+  assert.equal(isValidTimeZone("+08:00"), false);
+  assert.equal(isValidTimeZone("Mars/Olympus"), false);
+});
+
+test("Time zone heading and row labels do not repeat in en or zh-CN, and SettingsView has one Save flow", () => {
+  assert.notEqual(settingsMessages["settings.timeZone.title"], settingsMessages["settings.timeZone.row"]);
+  assert.notEqual(zhSettings["settings.timeZone.title"], zhSettings["settings.timeZone.row"]);
+  assert.equal("settings.timeZone.saveA11y" in settingsMessages, false);
+  assert.equal("settings.timeZone.saveA11y" in zhSettings, false);
+
+  const src = readFileSync(new URL("../client/SettingsView.tsx", import.meta.url), "utf8");
+  const tzBlock = src.slice(src.indexOf("function TimeZoneSettings("), src.indexOf("function RequestSettings("));
+  assert.doesNotMatch(tzBlock, /common\.save|settings\.timeZone\.saveA11y/);
+  assert.match(tzBlock, /trailing=\{<Btn[^>]*settings\.timeZone\.reset/);
+  assert.match(tzBlock, /if \(!dirty && base !== zone\) setBase\(zone\)/);
+  assert.match(src, /type: "editTimeZone", value, currentZone: tzZone/);
 });
 
 test("SettingsView has no repeated block of six setters: Save and Discard both load", () => {
