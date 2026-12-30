@@ -390,7 +390,7 @@ test("isMachinePreflight keeps machine checks and drops repository-only checks (
   assert.equal(isMachinePreflight("paseo.version"), true);
   assert.equal(isMachinePreflight("hooks.paths"), true);
   assert.equal(isMachinePreflight("skills.claude"), true);
-  assert.equal(isMachinePreflight("skills:codex"), true);
+  assert.equal(isMachinePreflight("skills:codex"), false);
   assert.equal(isMachinePreflight("policies"), false);
   assert.equal(isMachinePreflight("engine"), false);
   assert.equal(isMachinePreflight("state.version"), false);

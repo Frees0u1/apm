@@ -9,7 +9,7 @@ const MACHINE_PREFLIGHT_EXACT = new Set(["engine.version", "paseo.version", "hoo
 export function isMachinePreflight(id) {
   if (typeof id !== "string" || !id) return false;
   if (MACHINE_PREFLIGHT_EXACT.has(id)) return true;
-  return id.startsWith("skills.") || id.startsWith("skills:");
+  return id.startsWith("skills.");
 }
 
 const MACHINE_TARGET_PREFIXES = ["provider-", "provider:", "host-", "host:", "machine-", "machine:"];
