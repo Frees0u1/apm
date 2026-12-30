@@ -1,7 +1,7 @@
 // APM configuration page: profile choice with edits, single-flight writes, timed Confirm revoke, focus on Change in profile.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { apmHeading, createConfirm, createFlight, focusRowControl, MONO_LABEL_WIDTH, parseMigrationWarning, profileChoice, REVOKE_CONFIRM_MS, splitDottedKey, type Timers } from "../client/apm-config-actions.ts";
+import { apmHeading, bannerRoles, createConfirm, createFlight, focusRowControl, MONO_LABEL_WIDTH, parseMigrationWarning, profileChoice, REVOKE_CONFIRM_MS, splitDottedKey, type Timers } from "../client/apm-config-actions.ts";
 import type { FocusDoc, Focusable } from "../client/focus-opener.ts";
 import { t } from "../client/i18n/index.ts";
 
@@ -161,4 +161,25 @@ test("parseMigrationWarning: backticks are stripped and the command is taken out
 test("parseMigrationWarning: a warning with no backticked command keeps its text", () => {
   const warning = "dispatch.maxImplementers: renamed to dispatch.capacity.implementer";
   assert.deepEqual(parseMigrationWarning(warning), { text: warning, command: null });
+});
+
+test("bannerRoles: a warning banner with children leaves the container role unset and keeps text on the message", () => {
+  assert.deepEqual(bannerRoles("warning", true), { container: undefined, message: "text" });
+});
+
+test("bannerRoles: a warning banner with no children keeps the text role on the container", () => {
+  assert.deepEqual(bannerRoles("warning", false), { container: "text", message: undefined });
+});
+
+test("bannerRoles: a danger banner keeps the alert role on the container with or without children", () => {
+  assert.deepEqual(bannerRoles("danger", false), { container: "alert", message: undefined });
+  assert.deepEqual(bannerRoles("danger", true), { container: "alert", message: undefined });
+});
+
+test("splitDottedKey: segments hold no zero-width character and join to the exact key", () => {
+  for (const key of ["dispatch.capacity.implementer", "dispatch.capacity.verifier", "profile"]) {
+    const segs = splitDottedKey(key);
+    assert.equal(segs.join(""), key);
+    assert.ok(segs.every((s) => !s.includes(String.fromCharCode(0x200b)) && !s.includes(String.fromCharCode(0x200c))), `segment of ${key} holds a hidden character`);
+  }
 });

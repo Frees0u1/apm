@@ -6,7 +6,7 @@ import { createContext, createElement, useContext, useEffect, useMemo, useRef, u
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ReturnKeyTypeOptions, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
-import { MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-actions";
+import { bannerRoles, MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-actions";
 import { errorText } from "./format";
 import { useT } from "./i18n";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
@@ -235,16 +235,10 @@ export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", chi
   const accent = tone === "warning" ? c.statusWarning : c.statusDanger;
   // A warning banner with children (a copy row) leaves the container role unset: a text role on the
   // container would hide the controls inside it from assistive tech. The message text keeps the role.
-  let containerRole: "text" | "alert" | undefined = "alert";
-  let messageRole: "text" | undefined;
-  if (tone === "warning") {
-    if (children) {
-      containerRole = undefined;
-      messageRole = "text";
-    } else {
-      containerRole = "text";
-    }
-  }
+  // The role table lives in `bannerRoles` (client/apm-config-actions.ts), which unit tests pin.
+  const roles = bannerRoles(tone, Boolean(children));
+  const containerRole = roles.container;
+  const messageRole = roles.message;
   return (
     <Animated.View accessibilityRole={containerRole} style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: accent, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
