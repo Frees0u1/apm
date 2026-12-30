@@ -27,7 +27,7 @@ export function rateLimitText(health: Health | undefined, now: number, t: Transl
   return { text: `${rl.remaining}/${rl.limit}${who}${reset}`, limited: false };
 }
 
-export type QuietState = { until: string | null; reason: string; provider?: string | null };
+type QuietState = { until: string | null; reason: string; provider?: string | null };
 
 // The Quiet row's words: the title names the reset time or the unknown end, the meta names the provider (or nothing),
 // the chip and the accessible label name the localized reason. The reason shows one time: in the chip only.
