@@ -3,10 +3,10 @@
 import type { MachineFeed } from "../shared/contracts.ts";
 import type { Translate } from "./engine-text.ts";
 
-export type HostVersions = MachineFeed["versions"];
-export type HostEngines = MachineFeed["engines"];
-export type HostHealth = MachineFeed["health"];
-export type HostHealthItem = HostHealth["items"][number];
+type HostVersions = MachineFeed["versions"];
+type HostEngines = MachineFeed["engines"];
+type HostHealth = MachineFeed["health"];
+type HostHealthItem = HostHealth["items"][number];
 
 // The plugin line: "0.7.5" normally, "Running 0.7.4, on disk 0.7.5" when drifted.
 export function pluginText(versions: HostVersions, t: Translate): string {
