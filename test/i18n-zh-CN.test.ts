@@ -383,6 +383,9 @@ test("zh-CN Review sheet, snapshot notes, load error and listed strings read nat
   }
   assert.equal(recAttribution("supervisor", zh.t), "监督者推荐");
   assert.equal(zh.t("settings.apm.active"), "当前");
+  assert.equal(zh.t("settings.apm.diffA11y"), "将当前配置档与另一个比较");
+  assert.equal(zh.t("settings.apm.suggest"), "建议将当前配置档作为模板");
+  assert.equal("needsYou.decision.asks" in zhMessages, false);
   assert.equal(zh.t("inFlight.fact.clearsWhen", { clears: "the checks finish" }), "解除条件：the checks finish");
   const allowsZh = allowsText({ pattern: "git push", run: "resume" }, zh.t);
   assert.ok(allowsZh && !allowsZh.includes(","));
