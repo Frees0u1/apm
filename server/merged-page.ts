@@ -13,7 +13,7 @@ import { mergedPageSchema, type MergedPage } from "../shared/panel.ts";
 export type MergedPr = { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null; commits?: unknown[]; additions?: number; deletions?: number; closingIssuesReferences?: { number: number }[] };
 type MergedLocalFact = { pr: number; priority?: string; epic?: boolean; rework?: number };
 // What a row can still get from GitHub: the true commit count (the list gives at most 100) and the tags of the closing issue.
-export type MergedGithub = { commits(pr: number): Promise<number | null>; tags(issue: number): Promise<{ priority?: string; epic?: boolean }> };
+type MergedGithub = { commits(pr: number): Promise<number | null>; tags(issue: number): Promise<{ priority?: string; epic?: boolean }> };
 const DAY_MS = 86_400_000;
 const LIST_COMMITS_MAX = 100;
 const PARENT_DEPTH = 2;
