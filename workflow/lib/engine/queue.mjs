@@ -260,13 +260,16 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     const d = admit(job, ctx);
     // An admitted job that stays queued (no launcher) keeps no stale refusal. A job fixed to a provider that cannot take
     // work names the provider and the command that moves it.
-    if (key) why.set(key, { reasons: [...d.reasons, ...handoffHint(key, job, d.reasons)], selfClearing: d.selfClearing });
+    if (key) {
+      const hints = handoffHint(key, job, d.reasons);
+      why.set(key, { reasons: [...d.reasons, ...hints], reasonFacts: [...(d.reasonFacts ?? d.reasons.map(() => null)), ...hints.map(() => null)], selfClearing: d.selfClearing });
+    }
     if (!d.ok) {
       if (ctx.completedDuplicate && !ctx.completedDuplicate.waived && !engine.dryRun && (issue || job.issue)) {
         openDuplicateAsk(engine, issue ?? { number: job.issue, title: ctx.issue?.title ?? "" }, ctx.completedDuplicate, engine.now());
       }
       flushQuotaRefusal(blocked, probed, d);
-      out.refused.push({ job, reasons: d.reasons });
+      out.refused.push({ job, reasons: d.reasons, reasonFacts: d.reasonFacts ?? d.reasons.map(() => null) });
       if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:") || r.startsWith("duplicate:"))) done.add(key);
       continue;
     }
@@ -284,7 +287,11 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
       out.admitted.push({ job, decision: d });
     }
   }
-  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => (why.has(x.key) && (x.job?.provider ?? null) === readProvider.get(x.key) ? { ...x, reasons: why.get(x.key).reasons, selfClearing: Boolean(why.get(x.key).selfClearing) } : x)));
+  if (!engine.dryRun) editQueue(engineState(engine), (q) => q.filter((x) => !done.has(x.key)).map((x) => {
+    if (!why.has(x.key) || (x.job?.provider ?? null) !== readProvider.get(x.key)) return x;
+    const entry = why.get(x.key);
+    return { ...x, reasons: entry.reasons, ...(Array.isArray(entry.reasonFacts) ? { reasonFacts: entry.reasonFacts } : {}), selfClearing: Boolean(entry.selfClearing) };
+  }));
   return out;
 }
 
@@ -362,9 +369,9 @@ async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { blocke
     const d = admit(job, ctx);
     if (!d.ok) {
       flushQuotaRefusal(blocked, probed, d);
-      out.refused.push({ job, reasons: d.reasons });
+      out.refused.push({ job, reasons: d.reasons, reasonFacts: d.reasonFacts ?? d.reasons.map(() => null) });
       const pinStall = pinnedStallReason(engine.config, ctx, b.provider, d.reasons); // only a model change ends it: a handoff decision; else the binding keeps the refusal's reasons
-      if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, selfClearing: d.selfClearing, pinWait: d.pinWait?.provider ?? null }, now);
+      if (!engine.dryRun) pinStall ? stallBinding(engine.state, b.issue, pinStall, now, { ask: "implementer-handoff" }) : setRefusal(engine.state, b.issue, { kind: plan.kind, reasons: d.reasons, reasonFacts: d.reasonFacts ?? d.reasons.map(() => null), selfClearing: d.selfClearing, pinWait: d.pinWait?.provider ?? null }, now);
       continue;
     }
     if (engine.launcher && !engine.dryRun) {

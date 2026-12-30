@@ -249,15 +249,22 @@ export function runningTurnEstimate(config, usage, target, runs, { excludeRun = 
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
-// { over, used, pct, resetsAt, detail } for a target against a threshold (percent used), over its session windows
+// The label of the first window in a list, or null.
+const firstLabelOf = (windows) => {
+  if (!Array.isArray(windows) || !windows.length) return null;
+  return windows[0]?.label ?? null;
+};
+
+// { over, used, pct, resetsAt, window, detail } for a target against a threshold (percent used), over its session windows
 // (and weekly windows against weeklyPct, default 100); detail still names every window. When estimate is supplied and
 // only usedPct + estimate crosses pct on a session window, returns over: true, estimated: true, resetsAt: null.
 // The fifth argument accepts either a numeric timestamp `now` or `{ now, weeklyPct, estimate }`.
+// window names the first window over the threshold, or null.
 export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
   const opts = typeof nowOrOpts === "object" && nowOrOpts !== null ? nowOrOpts : { now: nowOrOpts };
   const { now = Date.now(), weeklyPct = 100, estimate = null } = opts;
   const u = usageFor(config, usage, target, now);
-  if (!u) return { over: false, used: null, pct, resetsAt: null, detail: "usage unknown" };
+  if (!u) return { over: false, used: null, pct, resetsAt: null, window: null, detail: "usage unknown" };
   const useFableWeekly = weeklyPct < 100 && targetUsesFable(config, target);
   const limitOf = (w) => {
     if (!isLongWindow(w)) return pct;
@@ -268,7 +275,7 @@ export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
   if (over.length) {
     const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
     const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
-    return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${limitOf(w)}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
+    return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct, resetsAt, window: firstLabelOf(over), detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${limitOf(w)}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
   }
   if (estimate) {
     const next = estimate.perTurn ?? TURN_ESTIMATE_PCT;
@@ -279,10 +286,10 @@ export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
       const l = estimate.learned;
       const cost = estimate.source === "learned" ? ` (${next}%/turn, learned: ${l.starts} starts +${round1(l.rise)}% in ${round1(l.hours)}h)` : ` (${next}%/turn, default)`;
       const detail = `read ${estimate.read ?? "time unknown"}, measured ${used}%, ${estimate.started} turns, ${estimate.pending} pending, estimate ${estimate.pct}%${cost} + next ${next}% = ${round1(used + total)}% >= ${pct}%. This wait clears by itself`;
-      return { over: true, estimated: true, used, pct, resetsAt: null, detail };
+      return { over: true, estimated: true, used, pct, resetsAt: null, window: firstLabelOf(estOver), detail };
     }
   }
-  return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, detail: shown };
+  return { over: false, used: Math.max(0, ...u.windows.filter((w) => !isLongWindow(w)).map((w) => w.usedPct)), pct, resetsAt: null, window: null, detail: shown };
 }
 
 // Whether the usage of a pool is known and below its pause threshold: the provider shows quota left. Unknown usage and a
@@ -298,17 +305,24 @@ export function usageAvailable(config, usage, target, now = Date.now()) {
 // estimate (skipped for resumeRun).
 const resolveVal = (v) => (typeof v === "function" ? v() : v);
 
+const quotaFieldsOf = (c) => ({
+  window: c.window ?? null,
+  percent: c.used ?? null,
+  threshold: c.pct ?? null,
+  resetsAt: c.resetsAt ? new Date(c.resetsAt).toISOString() : null,
+});
+const emptyQuotaFields = { window: null, percent: null, threshold: null, resetsAt: null };
 export function usageProviderStatus(config, usage, now = Date.now(), { runs = null, blocked = null, history = null } = {}) {
   return (target, { startWork = false, admission = false, resumeRun = null } = {}) => {
     const s = quotaSettingsFor(config, target);
-    if (!s.enabled) return { available: true, detail: "guard off" };
+    if (!s.enabled) return { available: true, detail: "guard off", ...emptyQuotaFields };
     const pct = startWork && s.startWorkPercent != null ? Math.min(s.pausePercent, s.startWorkPercent) : s.pausePercent;
     const runList = admission ? resolveVal(runs) ?? [] : null;
     const estimate = runList ? runningTurnEstimate(config, usage, target, runList, { excludeRun: resumeRun, history, now }) : null;
     const c = quotaCheck(config, usage, target, pct, { now, estimate });
     if (c.estimated && estimate.started) blocked?.add(target);
-    if (c.over) return { available: false, detail: c.detail };
-    return { available: true, detail: c.detail };
+    if (c.over) return { available: false, detail: c.detail, ...quotaFieldsOf(c) };
+    return { available: true, detail: c.detail, ...emptyQuotaFields };
   };
 }
 

@@ -38,11 +38,12 @@ export { readJson, writeJson };
 // `where` is the engine's state object, or the state directory (callers outside the state interface still pass it).
 export const readQueue = (where) => stateOf(where).queue.get({ v: 1, jobs: [] }).jobs || [];
 
-// Why a queued job has not started: { reasons, selfClearing } as admit() refused it on the last tick, or null when no
+// Why a queued job has not started: { reasons, reasonFacts, selfClearing } as admit() refused it on the last tick, or null when no
 // such job waits or none was refused yet. slot narrows a reviewer to its slot.
 export function queuedRefusal(where, { role, pr, slot = null }) {
   const entry = readQueue(where).find((e) => e.job?.role === role && e.job?.pr === pr && (slot == null || e.job?.review?.slot === slot));
-  return entry?.reasons?.length ? { reasons: entry.reasons, selfClearing: Boolean(entry.selfClearing) } : null;
+  if (!entry?.reasons?.length) return null;
+  return { reasons: entry.reasons, ...(Array.isArray(entry.reasonFacts) ? { reasonFacts: entry.reasonFacts } : {}), selfClearing: Boolean(entry.selfClearing) };
 }
 
 // The words for a queued verifier's refusal, or null: `verifier not started: <admit's reasons>[; resumes by itself]`.

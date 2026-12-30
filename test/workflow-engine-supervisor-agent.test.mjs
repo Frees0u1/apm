@@ -383,7 +383,7 @@ test("quota: admission's provider status, start-work threshold, pools and unknow
   const u = normalizeUsage(usage(80), T0);
   const status = usageProviderStatus(config, u, T0);
   assert.equal(status("claude").available, true);
-  assert.deepEqual(status("claude", { startWork: true }), { available: false, detail: "5h 80% >= 70%, resets 2026-12-06T15:00:00Z" });
+  assert.deepEqual(status("claude", { startWork: true }), { available: false, detail: "5h 80% >= 70%, resets 2026-12-06T15:00:00Z", window: "5h", percent: 80, threshold: 70, resetsAt: "2026-12-06T15:00:00.000Z" });
   // agy pools read only their own windows; remainingPct counts as used = 100 - remaining.
   assert.deepEqual(usageFor(config, u, "agy:gemini", T0).windows.map((w) => w.label), ["Gemini 5h"]);
   assert.deepEqual(usageFor(config, u, "agy:claude-gpt", T0).windows.map((w) => [w.label, w.usedPct]), [["Claude and GPT 5h", 10]]);
@@ -444,7 +444,7 @@ test("quota: weekly 99% is advisory, while an exhausted weekly window stops disp
   }, T0);
   // Weekly 99%, session 60%: no pause, new work may start, the detail still names both windows.
   assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0), []);
-  assert.deepEqual(usageProviderStatus(engine.config, weekly(99), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 99%" });
+  assert.deepEqual(usageProviderStatus(engine.config, weekly(99), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 99%", window: null, percent: null, threshold: null, resetsAt: null });
   assert.equal(usageProviderStatus(engine.config, weekly(99.9), T0)("claude").available, true, "display rounding must not create an early wall");
   const exhausted = usageProviderStatus(engine.config, weekly(100), T0);
   assert.equal(exhausted("claude").available, false);
