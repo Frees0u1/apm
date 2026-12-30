@@ -212,6 +212,7 @@ export async function mergerOf(engine) {
 
 // The diff facts of a `gh pr view` read: `commits` (gh lists them), `additions` and `deletions`. A value gh does not
 // carry stays out, so a legacy record keeps its shape.
+const COMMITS_LISTED_MAX = 100;
 const count = (n) => (Number.isInteger(n) && n >= 0 ? n : null);
 function diffFactsOf(p) {
   const out = { commits: count(Array.isArray(p.commits) ? p.commits.length : p.commits), additions: count(p.additions), deletions: count(p.deletions) };
@@ -223,22 +224,22 @@ function rowFactsOf(engine, { pr, issue, facts, shown }) {
   const row = { ...diffFactsOf(facts), ...(shown?.priority ? { priority: shown.priority } : {}), ...(shown?.epic ? { epic: true } : {}) };
   let rework = 0;
   try {
-    rework = reworkOf(engine.state, { pr, issue, now: engine.now() });
+    rework = reworkOf(engine.state, { pr, issue });
   } catch (e) {
     ignore("the rework count never blocks the merge event: without it the row shows no rework mark", e);
   }
   return rework > 0 ? { ...row, rework } : row;
 }
 
-// The rounds of rework a PR had: the settled implementer runs of the PR or its issue in a rework phase. A crashed,
-// lost or cancelled run, and a run with no report, is no round.
+// The rounds of rework a PR had: the settled implementer runs of the PR in a rework phase. A run with no PR yet (it
+// has only the issue) counts for the issue. A stage PR leaves its issue open, so a run that names another PR of that
+// issue is no round of this one. A crashed, lost or cancelled run, and a run with no report, is no round.
 const REWORK_PHASES = ["revise", "review-fix", "ci-fix", "sync-main"];
 const SETTLED = ["reported", "published", "recorded"];
-const REWORK_WINDOW_MS = 30 * 86_400_000;
-function reworkOf(state, { pr, issue, now }) {
-  // `indexed()` would miss a settled and routed run (that is the usual one), so the read is by time, over the last 30 days.
-  return state.runs.list({ since: now - REWORK_WINDOW_MS, role: "implementer" }).filter((r) => REWORK_PHASES.includes(r.phase) && SETTLED.includes(r.state)
-    && ((pr != null && r.ref?.pr === pr) || (issue != null && r.ref?.issue === issue))).length;
+const ofThisPr = (r, pr, issue) => (r.ref?.pr != null ? r.ref.pr === pr : issue != null && r.ref?.issue === issue);
+function reworkOf(state, { pr, issue }) {
+  // `indexed()` would miss a settled and routed run (that is the usual one), so the read is by time, over every retained run.
+  return state.runs.list({ since: null, role: "implementer" }).filter((r) => REWORK_PHASES.includes(r.phase) && SETTLED.includes(r.state) && ofThisPr(r, pr, issue)).length;
 }
 
 // The facts of a merged PR from gh: { merged, sha, base, files, mergedAt } (merged false while it is open or closed
@@ -251,6 +252,14 @@ export function ghMergedFacts(gh) {
     if (p.state === "MERGED" && p.changedFiles > files.length) {
       const pages = gh.json("api", `repos/{owner}/{repo}/pulls/${pr}/files?per_page=100`, "--paginate", "--slurp") || [];
       files = pages.flat().map((f) => f.filename);
+    }
+    // `gh pr view --json commits` lists at most 100 commits: with 100 listed, GitHub's own count is the fact.
+    if (Array.isArray(p.commits) && p.commits.length >= COMMITS_LISTED_MAX) {
+      try {
+        p.commits = count(gh.json("api", `repos/{owner}/{repo}/pulls/${pr}`)?.commits) ?? p.commits;
+      } catch (e) {
+        ignore("a failed count read keeps the 100 listed commits", e);
+      }
     }
     return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null, ...(Array.isArray(p.labels) ? { labels: labelNames(p) } : {}), ...diffFactsOf(p) };
   };

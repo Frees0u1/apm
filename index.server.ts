@@ -303,6 +303,7 @@ export default function contribute(server: PluginServerContext) {
     prs: async (repo) => (await board.listPrs(false, repo)).items,
     records: (repo) => engineRecordsOf(repo),
     mergedLocal: (repo, days) => mergedLocalOf(repo, days),
+    mergedPriorities: async (repo) => (await repoWorkflow(repo)).workflow.labels.filter((l) => l.group === "priority").map((l) => l.name),
   });
   // A board change (a webhook burst, a new board state after a tick) reads the For you PR list again.
   watchers.add((e) => { if (e.repo) apm.prsChanged(e.repo); });

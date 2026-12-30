@@ -12,7 +12,7 @@ import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { permissionMatchSchema, replayPreviewSchema, type PermissionAnswerEntry, type PermissionEntryInput } from "../shared/permission-panel.ts";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
-import { mergedPageOf, type MergedPr } from "./merged-page.ts";
+import { githubReader, mergedPageOf, type MergedPr } from "./merged-page.ts";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
@@ -57,6 +57,8 @@ export type ApmDeps = {
   // The priority, Epic and rework facts that the engine wrote into the `merged` events of these UTC days (older pages of
   // Recently merged). Optional: a host without it shows the page with the GitHub facts only.
   mergedLocal?(repo: string, days: string[]): { pr: number; priority?: string; epic?: boolean; rework?: number }[];
+  // The repository's priority labels, highest first: with them an older row gets its priority from GitHub. Optional.
+  mergedPriorities?(repo: string): Promise<string[]>;
   // The board language (a BCP 47 tag) for the errors this file throws; null gives English.
   language(): string | null;
 };
@@ -760,9 +762,10 @@ export function createApm(deps: ApmDeps) {
       const t = Date.parse(before);
       if (!Number.isFinite(t)) throw fail("kit.server.before-not-time", undefined, "before is not a time.");
       const day = new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
-      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt,commits,additions,deletions", "--limit", String(MERGED_BATCH)]);
+      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt,commits,additions,deletions,closingIssuesReferences", "--limit", String(MERGED_BATCH)]);
       const list = JSON.parse(out) as MergedPr[];
-      return mergedPageOf(list, { t, skip: new Set(exclude), size: MERGED_PAGE, batch: MERGED_BATCH, localOf: deps.mergedLocal ? (days) => deps.mergedLocal!(repo, days) : undefined });
+      const priorities = await deps.mergedPriorities?.(repo).catch((e) => { ignore("an unread label catalog leaves the rows with no priority from GitHub", e); return []; });
+      return mergedPageOf(list, { t, skip: new Set(exclude), size: MERGED_PAGE, batch: MERGED_BATCH, github: githubReader(deps.gh, repo, priorities ?? []), localOf: deps.mergedLocal ? (days) => deps.mergedLocal!(repo, days) : undefined });
     },
     // Attention rows of the live run set (`engine runs --rows --attention`): no history read, cached for `READ_TTL_MS`.
     attentionPage: (repo: string, before?: string, limit?: number): Promise<AttentionPage> => pageReads.get(repo, `attention\n${before ?? ""}\n${limit ?? RUNS_PAGE}`, async () =>

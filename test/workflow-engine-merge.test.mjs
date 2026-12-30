@@ -282,17 +282,40 @@ test("merge step: the merged event and the record carry the diff facts, priority
   const withPriority = { ...config, labels: [...config.labels.filter((l) => l.group !== "priority"), { name: "Priority:P1", group: "priority" }] };
   const { dir, engine } = engineFor(t, gh, { config: withPriority });
   const at = new Date(engine.now()).toISOString();
-  const rework = (run, phase, state) => runs.createRun(engine.dir, { v: 2, run, role: "implementer", phase, ref: { issue: 12, pr: 30 }, state, routed: true, times: { admitted: at } }, engine.now());
+  const old = new Date(engine.now() - 60 * 86_400_000).toISOString();
+  const rework = (run, phase, state, ref = { issue: 12, pr: 30 }, admitted = at) => runs.createRun(engine.dir, { v: 2, run, role: "implementer", phase, ref, state, routed: true, times: { admitted } }, engine.now());
   rework("r1", "implement", "recorded");
   rework("r2", "revise", "recorded");
   rework("r3", "ci-fix", "published");
   rework("r4", "revise", "failed");
+  rework("r5", "revise", "recorded", { issue: 12, pr: 31 }); // a stage PR of the same issue: not a round of PR 30
+  rework("r6", "review-fix", "recorded", { issue: 12, pr: 30 }, old); // older than 30 days, still retained: a round
+  rework("r7", "revise", "recorded", { issue: 12 }); // no PR yet: counts for the issue
   engine.state.doc("merge-queue").set({ v: 2, prs: [], holds: [], recentMerged: [] });
   await mergeStep(engine, snapOf([prOf()]));
   const [m] = readEvents(dir, { kind: "merged" });
-  assert.deepEqual([m.commits, m.additions, m.deletions, m.priority, m.epic, m.rework], [3, 120, 45, "P1", true, 2], "rework counts the settled rework runs only");
+  assert.deepEqual([m.commits, m.additions, m.deletions, m.priority, m.epic, m.rework], [3, 120, 45, "P1", true, 4], "rework counts the settled rework runs of this PR (r2, r3, r6) and of the issue before a PR (r7)");
   const [entry] = queueView(engine.state, engine.now()).merged;
-  assert.deepEqual([entry.commits, entry.additions, entry.deletions, entry.priority, entry.epic, entry.rework], [3, 120, 45, "P1", true, 2]);
+  assert.deepEqual([entry.commits, entry.additions, entry.deletions, entry.priority, entry.epic, entry.rework], [3, 120, 45, "P1", true, 4]);
+});
+
+test("merge step: a PR with 100 listed commits gets GitHub's own count, and a failed count read keeps 100 (#2484)", async (t) => {
+  for (const [count, want] of [[125, 125], [null, 100]]) {
+    const gh = fakeGh();
+    const view = gh.json;
+    gh.json = (...args) => {
+      if (args[0] === "api" && /pulls\/30$/.test(args[1])) {
+        if (count === null) throw new Error("down");
+        return { commits: count };
+      }
+      const out = view(...args);
+      return args[0] === "pr" && args[1] === "view" ? { ...out, commits: Array.from({ length: 100 }, () => ({})) } : out;
+    };
+    const { dir, engine } = engineFor(t, gh);
+    engine.state.doc("merge-queue").set({ v: 2, prs: [], holds: [], recentMerged: [] });
+    await mergeStep(engine, snapOf([prOf()]));
+    assert.equal(readEvents(dir, { kind: "merged" })[0].commits, want);
+  }
 });
 
 test("merge step: a merge with no facts keeps the legacy shape of the event and the record (#2484)", async (t) => {
