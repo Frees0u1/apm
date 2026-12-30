@@ -13,7 +13,7 @@ test("Phone controls use a real 44 by 44 layout box", () => {
     [follow, "ItemRow"], [follow, "RefLink"], [follow, "HistoryList"],
   ]) {
     const body = file.split(`function ${control}(`)[1].split("\n}\n")[0];
-    const targets = body.match(/touch \? (?:\{ \.\.\.)?touchBox/g);
+    const targets = body.match(/touch \? (?:\{ \.\.\.)?touchBox\b(?!\.)/g);
     assert.equal(targets?.length, control === "ItemRow" ? 2 : 1, control);
     if (control === "FilterRow") {
       assert.match(body, /gap: space\[2\]/);
