@@ -40,6 +40,31 @@ test("an output that is too large because of the previous window commits nothing
   assert.equal(fs.existsSync(path.join(store(), "history", "checkpoints")), false);
 });
 
+test("the default record limit covers both windows together", async () => {
+  const repo = makeRepo();
+  const stateDir = addPrevious(makeState());
+  // Only the previous window reads Dec 7. The current lookback starts on Dec 8.
+  for (const [day, count] of [["2026-12-07", 45_000], ["2026-12-11", 60_000]]) {
+    const event = { at: `${day}T10:00:00Z`, kind: "merged", pr: 8, issue: 6, sha: "abcdef1234567", base: "main" };
+    const events = `${JSON.stringify(event)}\n`.repeat(count);
+    fs.appendFileSync(path.join(stateDir, "events", `${day}.jsonl`), events);
+  }
+  const result = await gen({ repo, stateDir });
+  assert.equal(result.complete, true, result.reason);
+  const report = JSON.parse(read("report.json"));
+  const records = ({ snapshotCoverage, coverage }) =>
+    [...Object.values(snapshotCoverage), ...coverage.collectors.map((c) => c.coverage)]
+      .reduce((sum, c) => sum + c.records, 0);
+  const current = records(report);
+  const previous = records(report.previous);
+  assert.ok(current < 100_000 && previous < 100_000);
+  assert.ok(current + previous > 100_000);
+
+  const limited = await gen({ repo, stateDir, rest: { limits: { maxRecords: 100_000 } } });
+  assert.equal(limited.reason, "budget:maxRecords");
+  assert.equal(JSON.parse(read("incomplete.json")).window, "previous");
+});
+
 test("default limits complete a two-window run whose snapshots read more than 64 MiB", async () => {
   const repo = makeRepo();
   const stateDir = addPrevious(makeState());
