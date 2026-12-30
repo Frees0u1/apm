@@ -203,7 +203,7 @@ export async function verdict(cli) {
 
 export async function admit(cli) {
   const { flag, option, fail, kit, print } = cli;
-  const [{ ctx, stateDir, primaryRoot, configStore }, { admit: admitJob, formatAdmit, gatherAdmitContext }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }, { hostThrottle }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor"), lib("engine/host-load")]);
+  const [{ ctx, stateDir, primaryRoot, configStore }, { admit: admitJob, formatAdmit, gatherAdmitContext }, { makeDuplicateChecker }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }, { hostThrottle }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/duplicate-work"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor"), lib("engine/host-load")]);
   const { config, gh } = ctx();
   const num = (name) => {
     const v = option(name, null);
@@ -223,7 +223,7 @@ export async function admit(cli) {
   };
   const dir = stateDir(primaryRoot(config.root));
   // Quota from the engine's cached Paseo usage report, as the engine's own admission reads it.
-  const gates = gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root) });
+  const gates = gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root), duplicateChecker: makeDuplicateChecker({ state: dir, gh }) });
   // The host start budget as the engine host wrote it for its last tick (engine/host-load.mjs): null when it wrote none.
   gates.hostStarts = hostThrottle(dir, Date.now());
   const d = admitJob(job, gates);

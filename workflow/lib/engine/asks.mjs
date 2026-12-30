@@ -35,6 +35,7 @@ import { OUTSIDE_ROLE } from "./outside-blocked.mjs";
 import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
 import { applyVerifierLoopAnswer, isVerifierLoopCard } from "./verifier-loop.mjs";
 import { applyHandbackAnswer, dismissHandbackCards, isHandbackCard } from "./handback.mjs";
+import { isDuplicateCard, recordDuplicateWaiver } from "./duplicate-work.mjs";
 export { stageAcceptStep } from "./stage-accept.mjs";
 export { handbackHold, handedBack, isHandbackCard, postQueuedEvent } from "./handback.mjs";
 
@@ -193,7 +194,7 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     const pr = snap.prs.find((p) => p.number === d.ref?.pr);
     return !pr || Boolean(d.context?.head && pr.headRefOid && pr.headRefOid !== d.context.head);
   }, "the PR closed or its head moved", now);
-  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && !isHandbackCard(d) && !isGrantCard(d) && replied(d), "the maintainer replied on GitHub", now);
+  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && !isHandbackCard(d) && !isGrantCard(d) && !isDuplicateCard(d) && replied(d), "the maintainer replied on GitHub", now);
   return [...runOver, ...closed, ...prGone, ...spoke, ...dismissHandbackCards(engine, snap, now)];
 }
 
@@ -310,6 +311,16 @@ function queueVerifier(engine, d, { issue, pr }, now) {
   enqueueJobs(engine.dir, [{ role: "verifier", issue, pr, cause: `decision:${d.id}` }], now);
 }
 
+function applyDuplicateReply(engine, d, done, issue, now) {
+  const st = engineState(engine);
+  if (!done.has("waive")) {
+    const matchId = d.context?.match?.id ?? d.context?.match ?? null;
+    if (issue && matchId) recordDuplicateWaiver(st, issue, matchId, { by: d.answer.by || "maintainer", decision: d.id, now });
+    markStep(st, d.id, "waive", now);
+  }
+  markApplied(st, d.id, REPLY, now);
+}
+
 // Carries out the answers. Returns the jobs to start (a planner woken by an answer).
 export async function askStep(engine, snap) {
   if (engine.dryRun) return [];
@@ -390,6 +401,10 @@ export async function askStep(engine, snap) {
           markStep(engineState(engine), d.id, "block", now);
         }
         markApplied(engineState(engine), d.id, BLOCK, now);
+        continue;
+      }
+      if (isDuplicateCard(d) && o.id === REPLY) {
+        applyDuplicateReply(engine, d, done, issue, now);
         continue;
       }
       if ((o.id === RETRY || o.id === REPLY) && ctx.role === "merge" && !done.has("retry")) {

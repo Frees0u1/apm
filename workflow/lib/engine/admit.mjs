@@ -29,6 +29,7 @@ import { readQueue } from "./store.mjs";
 import { filesState } from "./state/index.mjs";
 import { isSplit, issueSize, needsBrowser, planState } from "../plan.mjs";
 import { canRunBrowser } from "../providers/index.mjs";
+import { findCompletedDuplicate, formatDuplicateMatch } from "./duplicate-work.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the role takes these kit
 // defaults.
@@ -111,13 +112,14 @@ function planGate(job, ctx, reasons) {
   else if (labeledSize && ctx.plan.size && labeledSize !== ctx.plan.size) reasons.push(`plan: #${job.issue} size label is ${labeledSize}, but its plan is ${ctx.plan.size}`);
 }
 
-// The gates --force skips: manual and epic labels, an open decision, a pending pause.
+// The gates --force skips: manual and epic labels, an open decision, a pending pause, a completed/merged duplicate.
 function unforcedGates(job, ctx, reasons) {
   const startsWork = STARTS_WORK.includes(job.role);
   if (hasManualLabel(ctx.issue)) reasons.push(`manual: #${ctx.issue.number ?? job.issue} is managed manually`);
   else if (hasManualLabel(ctx.pr)) reasons.push(`manual: #${ctx.pr.number ?? job.pr} is managed manually`);
   if (startsWork && isEpic(ctx.issue)) reasons.push(`epic: #${ctx.issue.number ?? job.issue} is an epic: its items are the work`);
   if (isNewWork(job) && job.issue && ctx.openDecision) reasons.push(`waiting on maintainer: decision ${ctx.openDecision.id} (${ctx.openDecision.kind})`);
+  if (isNewWork(job) && job.issue && ctx.completedDuplicate && !ctx.completedDuplicate.waived) reasons.push(`duplicate: #${ctx.issue?.number ?? job.issue} matches ${formatDuplicateMatch(ctx.completedDuplicate)}`);
   if (startsWork && job.issue && ctx.pendingPause) reasons.push(`pause pending: #${job.issue}`);
 }
 
@@ -512,7 +514,7 @@ function openDependencies(gh, deps, known) {
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
 // implementer, null otherwise.
-export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, parked = undefined, requireParked = false, providerStatus = null, skillsDrift = [] } = {}) {
+export function gatherAdmitContext(config, dir, { state = filesState(dir), store = null, gh = null, job = {}, now = Date.now(), issue = undefined, pr = undefined, openIssues = undefined, parked = undefined, requireParked = false, providerStatus = null, skillsDrift = [], completedDuplicate = undefined, duplicateChecker = null } = {}) {
   const runs = listRuns(state);
   const activeRuns = runs.filter(ownsTarget).map((r) => ({ role: r.role, ref: refOf(r), pr: reviewerPrOf(r), run: r.run, slot: reviewerSlotOf(r), head: reviewerHeadOf(r), cause: r.startedBy?.cause ?? null }));
   // The providers the other reviewers of the job's PR use: live runs, and queued jobs with a fixed provider.
@@ -620,9 +622,17 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
   const pendingPause = job.issue
     ? readWorks(state).find((w) => (w.action === "pause" || w.action === "close") && w.issue === job.issue) ?? null
     : null;
+  let duplicate = completedDuplicate;
+  if (duplicate === undefined && isNewWork(job) && job.issue && iss && !openDecision) {
+    const candidate = { ...iss, number: iss.number ?? job.issue };
+    duplicate = typeof duplicateChecker === "function"
+      ? duplicateChecker(candidate)
+      : findCompletedDuplicate({ issue: candidate, state, gh: null });
+  }
   return {
     config, now, runs, activeRuns, reviewerProviders, implementerProvider: reviewerAvoid(state, job), active, orphanTurn, bound: new Set(listBindings(state).map((b) => b.issue)),
     activeBound: new Set(activeBindings(state, runs).map((b) => b.issue)), plan, openDecision, pendingPause,
+    completedDuplicate: duplicate ?? null,
     ...runtimeGates(store, { issue: iss && job.issue ? { ...iss, number: iss.number ?? job.issue } : null }),
     issue: iss ?? null, pr: prObj ?? null, openIssues: open ?? null,
     parked: parked ?? null, parkedUnknown,

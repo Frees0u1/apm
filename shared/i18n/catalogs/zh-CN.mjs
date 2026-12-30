@@ -18,6 +18,8 @@ export default {
     "kit.decision.option.reply.label": "回复",
     "kit.decision.option.replyVerifier.effect": "你的答复（备注）会发布到该 PR，并重新运行 verifier",
     "kit.decision.option.replyWorker.effect": "你的答复（备注）会发布到该 issue，worker 将据此继续",
+    "kit.decision.duplicate.issue.question": "{target} 与已完成 issue #{matchNumber}{matchTitle} 标题相同，未启动工作。APM 应如何处理？",
+    "kit.decision.duplicate.pr.question": "{target} 与已合并 PR #{matchNumber}{matchTitle} 标题相同，未启动工作。APM 应如何处理？",
     "kit.decision.option.giveUp.label": "放弃",
     "kit.decision.option.giveUpVerifier.effect": "放弃该 PR：停止其运行并关闭它",
     "kit.decision.option.giveUpWorker.effect": "放弃该工作：停止其运行，关闭其 PR，并将 issue 退回 Triage",
