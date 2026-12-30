@@ -301,7 +301,7 @@ On native the animated view animates only `transform`; hover and focus are plain
 | `MoreLink` | `url`, `n` or `label` | Link to the full content. On touch, the target is at least 44 × 44 px. |
 | `IconButton` | `icon`, `label`, `onPress`, `busy`, `pressed` (a toggle: filled and `aria-pressed`) | Icon-only actions |
 | `PickRow` | `label`, `current`, `onPress`, `detail`, `disabled`, `leading`, `sub`, `a11y` | One choice in a Sheet list; the current one is checked and inert. `leading` is a node before the label, `sub` a muted second line, `a11y` the accessible name when it differs from `label` |
-| `Banner`, `InlineError` | `text`, `onRetry` (`Banner` also takes `detail`, `retryLabel` and children) | Errors. `detail` is the cause, muted after the short message. They come in with `glide` (`useEnter` with `appear`); under reduce motion they only fade |
+| `Banner`, `InlineError` | `text`, `onRetry` (`Banner` also takes `detail`, `retryLabel` and children) | Errors. `detail` is the cause, muted after the short message. They come in with `glide` (`useEnter` with `appear`); under reduce motion they only fade. A warning banner with children leaves the container role unset and keeps the text role on the message, so assistive tech still finds the controls inside. |
 | `GhBanner` | `toast`, `onRetry` | The gh-not-signed-in banner with the copyable `gh auth login` row; `onRetry` adds **Check again** |
 | `Chip` / `Pill` | `label`, `dot` (state color), `check`, `count` (tabular), `selected` | A tag, filter or status; `radius.pill`, `caption` type |
 | `Segmented` | `options`, `value`, `onChange`, `a11y` | One of a few. Equal-width `tab`s in a `tablist`, selected state, an indicator that slides on `snap`. On touch each segment adds 8 px of vertical `hitSlop`, so the press target is 44 px tall; the look is the same |
@@ -309,7 +309,7 @@ On native the animated view animates only `transform`; hover and focus are plain
 | `CountBadge` | `count` | A filled caption badge that pops on `pop` when the number changes while shown |
 | `Card` | `outlined` | The card surface: `surface1`, `radius.card`, a `space[3]` padding |
 | `SettingGroup` | `title`, `aside`, children (rows) | A titled card (`surface1`, `radius.panel`, 1px `border`) of setting rows with hairline dividers. `type.section` title. |
-| `SettingRow` | `label`, `children` (the control), `badge`, `trailing`, `error`, `note`, `inline`, `mono` | One setting: wide has a 200 px label column and the control beside it, at least 52 high; compact stacks the label above the control, except `inline` (a switch) keeps it on the label's line. `error` and `note` (a status line, never advice) sit under the control. |
+| `SettingRow` | `label`, `children` (the control), `badge`, `trailing`, `error`, `note`, `inline`, `mono` | One setting: wide has a 200 px label column (280 px for every monospace row) and the control beside it, at least 52 high. Compact stacks the label above the control, except `inline` (a switch) keeps it on the label's line. A dotted label on a row with `wrapLabel` wraps only after a dot. `error` and `note` (a status line, never advice) sit under the control. |
 | `Switch` | `value`, `onValueChange`, `label` | `role="switch"`. The touch target is at least 44 × 44 px. The track is 36 × 20 px and the thumb is 16 × 16 px. The track (`statusSuccess` when on) and the callback update first; the thumb moves by `translateX` on `snap` from where it is, so a second tap mid-way reverses it. Under reduce motion it lands at once. |
 | `SettingInput` | `value`, `onChangeText`, `label`, `invalid`, `secure`, `mono`, `resetKey` | The text field of a row. Uncontrolled: typing never resets the cursor; a new `resetKey` shows another value. |
 | `AnchoredMenu` | `anchor` (the trigger's window box), `onClose`, `label` | A menu that opens from its trigger (`menuPlacement`: below, flipped above, clamped), grows from the trigger's corner on `snap`, closes on an outside press or Escape. The close backdrop sits behind the menu, not around it. |
@@ -634,7 +634,7 @@ Three things identify an agent, each with its own cue: the **provider** by the r
 
 **One provider, many spellings.** The color and the vendor mark depend only on the provider, never on the pool. `providerOf` (`shared/provider-of.mjs`) turns every spelling into one kit provider. It cuts the name at the colon, so `agy:gemini` and `agy:claude-gpt` are `agy`. It maps a Paseo provider id to its kit name with `PROVIDER_ALIASES`: `antigravity` is `agy` and `codebuddy-code` is `codebuddy`. A name the kit does not know is `other`. `vendorOf` uses `providerOf` and keeps `github`. A test checks `PROVIDER_ALIASES` against the `paseoId` of each provider adapter.
 
-**Vendor marks are for provider rows only.** The official marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time. A mark that is black on light (OpenAI, OpenCode, Google Antigravity, GitHub) has a white variant for dark themes. `VendorMark` draws them in the provider rows of the APM page (`client/ProvidersPanel.tsx`, `client/panel-kit.tsx`) and as the `Github` icon in the Engine rate-limit row. No agent avatar uses a mark. A mark has one color, so in the rate-limit row the rate-limited cue is the meta text in `statusDanger` only. Each mark is the vendor's own, unchanged. The vendor owns its trademark.
+**Vendor marks are for provider rows only.** The official marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time. A mark that is black on light (OpenAI, OpenCode, Google Antigravity, GitHub) has a white variant for dark themes. `VendorMark` draws them in the provider rows of the APM page (`client/ProvidersPanel.tsx`, `client/panel-kit.tsx`) and as the `Github` icon in the Engine rate-limit row. No agent avatar uses a mark. The Muse mark is a blue gradient. It is the same in both themes, because the blue stays readable on a dark tile. Every other mark has one color. The GitHub mark has one color, so in the rate-limit row the rate-limited cue is the meta text in `statusDanger` only. Each mark is the vendor's own, unchanged. The vendor owns its trademark.
 
 | Vendor | Source of the path data | License or brand guideline |
 | --- | --- | --- |
@@ -644,7 +644,7 @@ Three things identify an agent, each with its own cue: the **provider** by the r
 | `opencode` | OpenCode mark, `simple-icons` `opencode.svg` | `simple-icons` CC0 1.0; trademark of its owner |
 | GitHub | Invertocat, `simple-icons` `github.svg` | `simple-icons` CC0 1.0; trademark of GitHub |
 | `agy` | One-color and white icons from [Google Antigravity press assets](https://antigravity.google/press/) | Trademark of Google |
-| `muse` | No entry in `simple-icons` and no official SVG or PNG with a usable license or brand guideline located; no mark | none |
+| `muse` | Muse Code mark, LobeHub icon set (`@lobehub/icons`), path and blue gradient unchanged | LobeHub icons MIT; trademark of Meta |
 
 The provider comes from the Paseo snapshot (`provider`) or the ledger's `provider:` field (2.6.1). A pool name is cut at the colon, so `agy:gemini` and `agy:claude-gpt` are both `agy`: the model is in the list's second line, not in the avatar. A ledger line without a provider (lines written before the kit change, checklist item 25) draws the robot in the neutral gray family.
 
@@ -1444,7 +1444,9 @@ Status: **implemented** (`client/RunSlots.tsx`, with `runSlots` in `shared/panel
 
 ### 9.4 The APM configuration page
 
-The page shows the repository's run configuration on this host. It uses the rows in 1.7 (`SettingGroup`, `SettingRow`, `Switch`). Fields have no helper text below them. The header, the groups, the sticky save bar and the loading and error states share one centred column with a maximum width of 960 (`contentWidth.panel`). It has a quiet **Back** button with a `ChevronLeft` icon and a heading such as `APM configuration · acme/widgets`. On compact, the heading shows only `acme/widgets`. Its accessible name stays `APM configuration · acme/widgets`.
+The page shows the repository's run configuration on this host. It uses the rows in 1.7 (`SettingGroup`, `SettingRow`, `Switch`). Fields have no helper text below them. The header, the groups, the sticky save bar and the loading and error states share one centred column with a maximum width of 960 (`contentWidth.panel`). It has a quiet **Back** button with a `ChevronLeft` icon and a heading such as `APM configuration · acme/widgets`. On compact, the heading shows the short page title (`APM configuration`, `APM 配置` in `zh-CN`). Its accessible name stays `APM configuration · acme/widgets`.
+
+A renamed-key warning shows as a warning `Banner` with the backticks removed and a copyable monospace command row (`CommandRow` in `client/kit.tsx`, as the gh banner shows it) with a **Copy command** button. The button copies the command and shows a toast. A warning with no backticked command shows plain banner text.
 
 The Back button shows **APM** with the accessible name **Back to the APM view** when the user opens the page from APM. In **For you**, the active profile link in **Providers** opens this page at **Profile** for the card's repository. The Back button then shows **For you** with the accessible name **Back to For you**.
 
