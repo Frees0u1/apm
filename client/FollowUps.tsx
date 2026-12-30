@@ -14,7 +14,7 @@ import { RepoEnginesContext } from "./RepoEngines";
 import { useT, type Translate } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { FeedRetry } from "./FeedGate";
-import { Btn, Empty, InlineError, MONO, msg, open, Press, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { Btn, Empty, InlineError, MONO, msg, open, Press, Sheet, Skeleton, Switch, touchBox, useUi } from "./kit";
 import { useFollowUpHistory } from "./useFollowUpHistory";
 import {
   clockText, formatScheduleDays, isV2Report, latestReport, linkRefs, nextShown, REF_LABEL, refUrl, reportRunState, reportsNewestFirst, scheduleState, SCHEDULE_LABEL, selectedRow, skipKind, SKIP_LABEL, splitTables, statusText, unseenCardKey, whenText,
@@ -81,7 +81,7 @@ function IdLabel({ id }: { id: string }) {
 }
 
 function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: boolean; selected: boolean; env: RowEnv; onOpen(): void }) {
-  const { c } = useUi();
+  const { c, touch } = useUi();
   const t = useT();
   const timeZone = useBoardTimeZone();
   const last = latestReport(f);
@@ -92,11 +92,11 @@ function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: b
     <View style={{ paddingHorizontal: space[4], paddingVertical: space[3], gap: space[1], borderTopWidth: first ? 0 : 1, borderColor: c.border, backgroundColor: selected ? c.surface2 : undefined }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         {f.subject !== null ? (
-          <Press accessibilityRole="link" accessibilityLabel={t("followUp.openSubject", { n: f.subject })} hitSlop={6} onPress={() => open(`https://github.com/${env.repo}/issues/${f.subject}`)}>
+          <Press accessibilityRole="link" accessibilityLabel={t("followUp.openSubject", { n: f.subject })} hitSlop={touch ? undefined : 6} style={touch ? { ...touchBox, alignItems: "center", justifyContent: "center" } : undefined} onPress={() => open(`https://github.com/${env.repo}/issues/${f.subject}`)}>
             <Text style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, color: c.accent }}>#{f.subject}</Text>
           </Press>
         ) : null}
-        <Press accessibilityRole="button" accessibilityLabel={t("followUp.openReport", { title: f.title })} accessibilityState={{ selected }} onPress={onOpen} style={{ flex: 1, minWidth: 0 }}>
+        <Press accessibilityRole="button" accessibilityLabel={t("followUp.openReport", { title: f.title })} accessibilityState={{ selected }} onPress={onOpen} style={{ flex: 1, minWidth: 0, ...(touch ? touchBox : null), justifyContent: "center" }}>
           <Text numberOfLines={2} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>{f.title}</Text>
         </Press>
         <IdLabel id={f.id} />
@@ -114,10 +114,10 @@ function ItemRow({ f, first, selected, env, onOpen }: { f: FollowUpRow; first: b
 
 // The number of an issue or a PR, a link to its GitHub page in the selected repository.
 function RefLink({ repo, target }: { repo: string; target: FollowUpRef }) {
-  const { c } = useUi();
+  const { c, touch } = useUi();
   const t = useT();
   return (
-    <Press accessibilityRole="link" accessibilityLabel={t(REF_LABEL[target.kind], { n: target.number })} hitSlop={6} onPress={() => open(refUrl(repo, target))}>
+    <Press accessibilityRole="link" accessibilityLabel={t(REF_LABEL[target.kind], { n: target.number })} hitSlop={touch ? undefined : 6} style={touch ? { ...touchBox, alignItems: "center", justifyContent: "center" } : undefined} onPress={() => open(refUrl(repo, target))}>
       <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.accent }}>#{target.number}</Text>
     </Press>
   );
@@ -260,7 +260,7 @@ function ReportButton({ f, state, disabled, onPress }: { f: FollowUpRow; state: 
 function HistoryList({ reports, shown, history, onPick, head }: {
   reports: FollowUpReport[]; shown: FollowUpReport | null; history: { loading: boolean; error: string | null; retry(): void }; onPick(at: string): void; head: TextStyle;
 }) {
-  const { c } = useUi();
+  const { c, touch } = useUi();
   const t = useT();
   const timeZone = useBoardTimeZone();
   if (reports.length <= 1 && !history.loading && !history.error) return null;
@@ -271,7 +271,7 @@ function HistoryList({ reports, shown, history, onPick, head }: {
       {history.loading && reports.length <= 1 ? <Skeleton h={36} r={radius.control} /> : null}
       {reports.slice(1).map((r) => (
         <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at, timeZone), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
-          onPress={() => onPick(r.at)} style={{ minHeight: 36, justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>
+          onPress={() => onPick(r.at)} style={{ ...(touch ? touchBox : { minHeight: 36 }), justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>
           <View style={{ flexDirection: "row", gap: space[2] }}>
             <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{whenText(r.at, timeZone)}</Text>
             <StatusTag status={r.status} />

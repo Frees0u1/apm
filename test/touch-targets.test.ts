@@ -1,0 +1,24 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const source = (file: string) => readFileSync(new URL(`../client/${file}.tsx`, import.meta.url), "utf8");
+const kit = source("kit");
+const follow = source("FollowUps");
+
+test("Phone controls use a real 44 by 44 layout box", () => {
+  assert.match(kit, /touchBox = \{ minWidth: 44, minHeight: 44/);
+  for (const [file, control] of [
+    [kit, "MoreLink"], [kit, "Switch"], [source("NeedsYou"), "FilterRow"],
+    [follow, "ItemRow"], [follow, "RefLink"], [follow, "HistoryList"],
+  ]) {
+    const body = file.split(`function ${control}(`)[1].split("\n}")[0];
+    assert.match(body, /touch \? touchBox/, control);
+    if (control === "ItemRow") assert.equal(body.match(/touch \? touchBox/g)?.length, 2);
+  }
+  assert.match(source("NeedsYou"), /<Btn .*label=\{letters.get/);
+  assert.match(kit, /minHeight: touch \|\| p.full \? 44/);
+  assert.match(kit, /touch && !p.shrink \? \{ minWidth: 44 \}/);
+  assert.match(kit, /width: 36, height: 20/);
+  assert.match(kit, /width: 16, height: 16/);
+});

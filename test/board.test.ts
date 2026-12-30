@@ -764,11 +764,10 @@ test("Move sheet work actions: rows follow workControls and manual, and call the
     'handBack.begin({ repo: picking.repo, number: picking.number, kind: "issue" })', "manualMut.mutate({ repo: picking.repo, number: picking.number, manual: true })"]) {
     assert.ok(sheet.includes(call), `the sheet calls ${call}`);
   }
-  // Compact controls are at least 32 high and hitSlop stays under half the 8px gap.
-  assert.match(card, /height: compact \? 32 : 24/);
-  assert.ok(!/hitSlop=\{compact \? (?:[3-9]|\d\d)/.test(card), "compact hitSlop is 2");
+  assert.equal(card.match(/\.\.\.footerTarget/g)?.length, 2);
+  assert.match(card, /footerTarget = touch \? touchBox : \{ height: 24 \}/);
   // Wide: the two footer controls' hitSlops add up to at most the 8px gap.
-  assert.deepEqual([...card.matchAll(/hitSlop=\{compact \? \d+ : (\d+)\}/g)].map((m) => Number(m[1])), [4, 4]);
+  assert.equal(card.match(/hitSlop=\{touch \? undefined : 4\}/g)?.length, 2);
   // A pending take-over or hand-back disables both toggle rows.
   assert.ok(sheet.includes('(a.kind === "manual" || a.kind === "hand-back") && togglingManual.includes(keyOf(picking))'));
 });
