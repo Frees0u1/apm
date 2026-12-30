@@ -386,7 +386,8 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "inFlight.fact.tag.pausedNoBy": "已暂停 {provider}",
   "inFlight.fact.tag.pausedQuota": "{provider} {window} {percent}% · {time} 恢复 · {by} 暂停",
   "inFlight.fact.tag.pausedQuotaNoTime": "{provider} {window} {percent}% · {by} 暂停",
-  "inFlight.fact.tag.pausedQuotaNoBy": "{provider} {window} {percent}% · {time} 恢复",
+  "inFlight.fact.tag.pausedQuotaNoBy": "{provider} {window} {percent}% · {time} 恢复 · 已暂停",
+  "inFlight.fact.tag.pausedQuotaNoTimeNoBy": "{provider} {window} {percent}% · 已暂停",
 
   "merged.title": "最近合并",
   "merged.collapse": "收起“最近合并”",

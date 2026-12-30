@@ -225,7 +225,8 @@ function pausedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>): string
   if (!paused.by) return ctx.t("inFlight.fact.tag.pausedNoBy", { provider });
   return ctx.t("inFlight.fact.tag.paused", { provider, by: paused.by });
 }
-// The merged pause-quota tag in the board language. Each missing segment stays out of the tag.
+// The merged pause-quota tag in the board language. A missing time or actor segment stays out of the tag, but the
+// paused indicator always stays: without it the tag would read as an unpaused quota tag.
 function mergedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>, quota: NonNullable<AdmissionFact>): string {
   const provider = quota.provider ?? paused.provider ?? "";
   const window = quota.window ?? "";
@@ -235,7 +236,7 @@ function mergedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>, quota: 
   if (time && by) return ctx.t("inFlight.fact.tag.pausedQuota", { provider, window, percent, time, by });
   if (by) return ctx.t("inFlight.fact.tag.pausedQuotaNoTime", { provider, window, percent, by });
   if (time) return ctx.t("inFlight.fact.tag.pausedQuotaNoBy", { provider, window, percent, time });
-  return ctx.t("inFlight.fact.tag.quotaNoTime", { provider, window, percent });
+  return ctx.t("inFlight.fact.tag.pausedQuotaNoTimeNoBy", { provider, window, percent });
 }
 function emitMergedPausedQuota(ctx: FactCtx, detail: string | null): boolean {
   const { paused, quota } = ctx;

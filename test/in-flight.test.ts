@@ -318,22 +318,30 @@ test("#2638 finding 4: a tag with no reset time or actor shows no dangling segme
   const pausedFacts = inFlightFacts("queued", pausedNoBy, NOW, { kind: "sync", position: 1, why: null }, "UTC");
   const pausedTag = pausedFacts.find((f) => f.class === "paused");
   assert.equal(pausedTag?.label, "paused codex", "no trailing actor segment");
-  const mergedNeither = merge({
+  const quotaWith = (resetsAt: string | null) => merge({
     inbox: {
       count: 1,
       kinds: ["sync-main"],
-      refusal: { kind: "quota" as const, role: null, busy: null, cap: null, provider: "codex", window: "5-hour", percent: 91, threshold: null, resetsAt: null, by: null },
+      refusal: { kind: "quota" as const, role: null, busy: null, cap: null, provider: "codex", window: "5-hour", percent: 91, threshold: null, resetsAt, by: null },
     },
   });
-  const waitPausedNoBy = {
+  const waitPaused = (by: string | null) => ({
     kind: "sync" as const,
     position: 1 as number | null,
     why: null as string | null,
-    fact: { kind: "paused" as const, role: null, busy: null, cap: null, provider: "codex", window: null, percent: null, threshold: null, resetsAt: null, by: null },
-  };
-  const mergedFacts = inFlightFacts("queued", mergedNeither, NOW, waitPausedNoBy, "UTC");
-  const mergedTag = mergedFacts.find((f) => f.class === "paused");
-  assert.ok(mergedTag, "a merged tag shows");
-  assert.ok(!mergedTag.label.includes("resets"), "no dangling reset-time segment");
-  assert.ok(!mergedTag.label.includes("by"), "no dangling actor segment");
+    fact: { kind: "paused" as const, role: null, busy: null, cap: null, provider: "codex", window: null, percent: null, threshold: null, resetsAt: null, by },
+  });
+  const noTimeFacts = inFlightFacts("queued", quotaWith(null), NOW, waitPaused("engine"), "UTC");
+  const noTimeTag = noTimeFacts.find((f) => f.class === "paused");
+  assert.equal(noTimeTag?.label, "codex 5-hour 91% · paused by engine", "pausedQuotaNoTime keeps the actor");
+  const resetsAt = "2026-12-30T16:50:44Z";
+  const noByFacts = inFlightFacts("queued", quotaWith(resetsAt), NOW, waitPaused(null), "UTC");
+  const noByTag = noByFacts.find((f) => f.class === "paused");
+  assert.ok(noByTag, "a merged tag shows without an actor");
+  assert.ok(noByTag.label.includes("paused"), "the paused indicator stays without an actor");
+  assert.ok(noByTag.label.includes(whenText(resetsAt, "UTC")), "the reset time stays without an actor");
+  assert.ok(!noByTag.label.includes("by"), "no dangling actor segment");
+  const neitherFacts = inFlightFacts("queued", quotaWith(null), NOW, waitPaused(null), "UTC");
+  const neitherTag = neitherFacts.find((f) => f.class === "paused");
+  assert.equal(neitherTag?.label, "codex 5-hour 91% · paused", "the paused indicator stays without time or actor");
 });

@@ -50,5 +50,6 @@ export const inFlightMessages = {
   "inFlight.fact.tag.pausedNoBy": "paused {provider}",
   "inFlight.fact.tag.pausedQuota": "{provider} {window} {percent}% · resets {time} · paused by {by}",
   "inFlight.fact.tag.pausedQuotaNoTime": "{provider} {window} {percent}% · paused by {by}",
-  "inFlight.fact.tag.pausedQuotaNoBy": "{provider} {window} {percent}% · resets {time}",
+  "inFlight.fact.tag.pausedQuotaNoBy": "{provider} {window} {percent}% · resets {time} · paused",
+  "inFlight.fact.tag.pausedQuotaNoTimeNoBy": "{provider} {window} {percent}% · paused",
 } as const;
