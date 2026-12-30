@@ -25,12 +25,16 @@ test("every agent avatar is the shared robot: no client file draws one through F
   for (const [f, src] of sources) {
     assert.doesNotMatch(src, /\bFace\b|\bSHAPES\b|\bRunningRing\b|\bringColor\b/, `${f} keeps an old avatar part`);
   }
-  // The vendor mark stays only for provider rows: its definition in Agents.tsx and its two users.
+  // The vendor mark stays only for provider rows: its definition in Agents.tsx and its two users. The robot is the one
+  // avatar drawer of the mark: it renders the one-color bulb mark and the small provider badge.
   const marks = sources.filter(([, src]) => /<VendorMark\b/.test(src)).map(([f]) => f).sort();
   assert.deepEqual(marks, ["ProvidersPanel.tsx", "panel-kit.tsx"]);
-  assert.doesNotMatch(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /VendorMark|vendorIcon/, "ProviderAvatar draws no vendor mark");
+  assert.doesNotMatch(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /VendorMark|vendorIcon|vendorMark/, "ProviderAvatar draws no vendor mark");
   assert.match(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /<Robot\b/, "ProviderAvatar renders the shared Robot");
   assert.match(bodyOf(read("Agents.tsx"), "ProviderAvatar"), /width: size, height: size/, "ProviderAvatar keeps a size x size box");
+  const robot = read("Robot.tsx");
+  assert.match(robot, /vendorMark\(provider as Vendor/, "the robot draws the bulb mark");
+  assert.match(robot, /vendorIcon\(provider as Vendor, false\)/, "the robot draws the small provider badge");
 });
 
 test("the design and board docs name no removed avatar part", () => {
