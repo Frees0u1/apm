@@ -254,7 +254,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               splitting = true;
               const paused = pausedWork(store).some((p) => p.issue === issue);
               const state = APPROVED.find((s) => labelNames(i).includes(s)) ?? (wasBlocked && !paused ? "Ready" : "Triage");
-              out.children = fileChildren(g, config, i, issue, planned.plan.children, state);
+              out.children = fileChildren(g, config, i, issue, planned.plan.children, state, { openIssues: fresh?.issues });
               // The parent now only tracks its children: Blocked (task breakdown), so nothing starts it again.
               if (out.children.length || Object.keys(filedChildren(i.body)).length) {
                 blockBreakdown(g, issue);

@@ -101,7 +101,7 @@ test("launcher: the prompt names the role's work and carries the report contract
     const prompt = rolePrompt({ role: "planner", issue: 12, provider }, "r", config);
     assert.match(prompt, /For a split, list each child in apm-plan\.children/);
     assert.match(prompt, /Never create child issues manually/);
-    assert.match(prompt, /The engine files them when it publishes the plan/);
+    assert.match(prompt, /Only the engine files split children\. It uses only apm-plan\.children when it publishes the plan/);
     assert.doesNotMatch(prompt, /you create the child issues yourself/);
   }
   assert.match(rolePrompt({ role: "planner", issue: 12, provider: "codex" }, "r", config), outboxLine);
