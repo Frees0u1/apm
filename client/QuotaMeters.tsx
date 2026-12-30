@@ -116,7 +116,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
           const estimateMs = exhaustionEstimate(poolWindows, now);
           const estimateText = estimateMs == null ? null : t("engine.providers.exhaustion", { time: formatDurationMs(estimateMs) });
           const speedFace = !row ? null : showChart
-            ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track), "", hotText, hasPoints ? "%/h" : "no speed", null, null, { pressed: true, onPress: toggleChart })
+            ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track, { labelColor: c.foregroundMuted }), "", hotText, hasPoints ? "%/h" : "no speed", null, null, { pressed: true, onPress: toggleChart })
             : face(speedLabel(row, estimateMs), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", estimateText, null, { pressed: false, onPress: toggleChart });
           return (
             <View key={d.key} style={{ flexDirection: "row", gap: space[1], maxWidth: "100%" }}>

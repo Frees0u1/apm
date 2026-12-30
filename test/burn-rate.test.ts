@@ -114,16 +114,28 @@ test("speedSeries: a reset starts a new segment and gives no point at the drop",
 });
 
 test("speedSeries: a gap with no base reading starts a new segment", () => {
-  const segments = speedSeries(speedWin(40, hist([120, 10], [110, 20], [10, 30], [0, 40])), NOW);
-  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[1], [1]]);
+  const segments = speedSeries(speedWin(40, hist([55, 10], [50, 20], [10, 30], [0, 40])), NOW);
+  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[2], [1]]);
 });
 
-test("speedSeries: an empty history gives no segments, and points older than 12 h are left out", () => {
+test("speedSeries: an empty history gives no segments, and points older than one hour are left out", () => {
   assert.deepEqual(speedSeries(speedWin(40, []), NOW), []);
   assert.deepEqual(speedSeries({}, NOW), []);
-  const segments = speedSeries(speedWin(40, hist([800, 10], [790, 20], [10, 30], [0, 40])), NOW);
-  assert.ok(segments.flat().every((p) => p.at >= NOW - 12 * H));
+  const segments = speedSeries(speedWin(40, hist([80, 10], [70, 20], [10, 30], [0, 40])), NOW);
+  assert.ok(segments.flat().every((p) => p.at >= NOW - H));
   assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[1]]);
+});
+
+test("speedSeries: a sample before the cutoff can serve as the base of the first visible point", () => {
+  const segments = speedSeries(speedWin(40, hist([70, 10], [55, 20], [50, 30], [10, 35], [0, 40])), NOW);
+  assert.ok(segments.flat().some((p) => p.at === NOW - 55 * MIN));
+  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[0.666667, 2], [0.5]]);
+});
+
+test("speedSeries: a reading exactly at the one-hour cutoff is kept", () => {
+  const segments = speedSeries(speedWin(40, hist([75, 10], [60, 20], [55, 30], [0, 40])), NOW);
+  assert.ok(segments.flat().some((p) => p.at === NOW - H), "the hour is inclusive");
+  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[0.666667, 2]]);
 });
 
 test("speedHeat: 0 at 5 h or more, 1 at 1 h, 2 at 15 min or less, steady between", () => {
