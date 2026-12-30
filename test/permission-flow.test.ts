@@ -1,5 +1,6 @@
 // The Stats view's permission flow chart layout (client/permission-flow.ts): ribbon widths, small flows, overlap.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { t } from "../client/i18n/index.ts";
@@ -120,6 +121,14 @@ test("flowSvg: each bar is drawn at its node x, on a phone chart (tall) and on a
       assert.ok(Math.abs(m.scale * Number(rects[i][2]) + m.offsetY - n.y) < 1e-6, `${n.id} y, width ${size.width}`);
     });
   }
+});
+
+// The wiring flowSvg -> Icon is JSX that this test cannot render, so it reads the source: the chart draws the Icon at the size flowSvg returns.
+test("PermissionFlowChart draws the Icon at the iconSize that flowSvg returns, never at the chart width", () => {
+  const src = readFileSync(new URL("../client/Stats.tsx", import.meta.url), "utf8");
+  assert.match(src, /flowSvg\(layout, w, FLOW_NODE_W, tone\)/);
+  assert.match(src, /<Icon icon=\{\{ svg: chart!\.svg \}\} size=\{chart!\.iconSize\} \/>/);
+  assert.doesNotMatch(src, /<Icon icon=\{\{ svg \}\} size=\{w\} \/>/);
 });
 
 test("flowLabelLines: a count moves to a second line when the name and the count do not fit", () => {
