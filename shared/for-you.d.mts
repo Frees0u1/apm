@@ -38,11 +38,25 @@ export type ForYouPrInput = PrPlacementInput & {
   mine?: boolean;
 };
 
+export type ForYouAdmissionFactLike = {
+  kind: "capacity" | "quota" | "paused";
+  role: string | null;
+  busy: number | null;
+  cap: number | null;
+  provider: string | null;
+  window: string | null;
+  percent: number | null;
+  threshold: number | null;
+  resetsAt: string | null;
+  by: string | null;
+};
+
 export type ForYouBindingLike = {
   issue?: number | null;
   pr?: number | null;
   turn?: { kind?: string | null } | null;
   inbox?: readonly { kind?: string | null }[];
+  refusal?: { reasons?: readonly string[] | null; reasonFacts?: readonly (ForYouAdmissionFactLike | null)[] | null } | null;
 };
 
 export type ForYouReviewLike = {
@@ -125,18 +139,22 @@ export type InFlightMergeFacts = {
   why: string | null;
   /** What clears the hold, in short words, or null when the record names none. */
   clears?: string | null;
+  code?: string | null;
   until: string | null;
   step: { n: number; of: number; doing: string } | null;
   attempts: number | null;
   /** 1-based FIFO queue position for queued PRs (e.g. `next`), or null when not in the merge queue. */
   position: number | null;
   paused: string | null;
+  reviewers?: { open: number; planned: number; statuses: string[] } | null;
+  inbox?: { count: number; kinds: string[]; refusal: ForYouAdmissionFactLike | null } | null;
 };
 
 export type InFlightWait = {
   kind: "ci-fix" | "sync" | "review" | "review-fix" | "fix";
   position: number | null;
   why: string | null;
+  fact?: ForYouAdmissionFactLike | null;
 };
 
 export type InFlightRow = {

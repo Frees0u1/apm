@@ -150,24 +150,35 @@ function matchesQueuedJob(job, pr, issues) {
   if (job.issue != null && issues.includes(job.issue)) return true;
   return false;
 }
+// A raw queue.json entry keeps its admission refusal at the top level (`reasons` beside `job`,
+// as `normalizeQueued` in workflow/lib/engine/cli.mjs reads it); a flat entry keeps it on the job.
+const firstReasonsOf = (rawEntry, job) => {
+  if (Array.isArray(rawEntry?.reasons)) return rawEntry.reasons;
+  if (Array.isArray(job?.reasons)) return job.reasons;
+  return [];
+};
+const firstFactOf = (rawEntry, job) => {
+  if (Array.isArray(rawEntry?.reasonFacts)) return rawEntry.reasonFacts[0] ?? null;
+  if (Array.isArray(job?.reasonFacts)) return job.reasonFacts[0] ?? null;
+  return null;
+};
+const withFact = (base, fact) => (fact ? { ...base, fact } : base);
 function waitForQueued(engine, pr, issues) {
   const raw = Array.isArray(engine?.queued) ? engine.queued : [];
   const flat = raw.map((j) => j?.job ?? j);
   const idx = flat.findIndex((j) => j && j.role !== "verifier" && matchesQueuedJob(j, pr, issues));
   if (idx >= 0) {
-    // A raw queue.json entry keeps its admission refusal at the top level (`reasons` beside `job`,
-    // as `normalizeQueued` in workflow/lib/engine/cli.mjs reads it); a flat entry keeps it on the job.
     const job = flat[idx];
-    const kind = waitKindForQueuedJob(job);
-    const rawReasons = raw[idx]?.reasons;
-    const jobReasons = job?.reasons;
-    let reasons = [];
-    if (Array.isArray(rawReasons)) reasons = rawReasons;
-    else if (Array.isArray(jobReasons)) reasons = jobReasons;
-    return { kind, position: idx + 1, why: reasons.length ? reasons[0] : null };
+    const reasons = firstReasonsOf(raw[idx], job);
+    const fact = firstFactOf(raw[idx], job);
+    return withFact({ kind: waitKindForQueuedJob(job), position: idx + 1, why: reasons.length ? reasons[0] : null }, fact);
   }
   const inboxItem = engine?.binding?.inbox?.length ? engine.binding.inbox[0] : null;
-  if (inboxItem) return { kind: waitKindForInboxItem(inboxItem), position: null, why: null };
+  if (inboxItem) {
+    const facts = engine?.binding?.refusal?.reasonFacts;
+    const fact = Array.isArray(facts) && facts.length ? (facts[0] ?? null) : null;
+    return withFact({ kind: waitKindForInboxItem(inboxItem), position: null, why: null }, fact);
+  }
   return null;
 }
 
@@ -273,19 +284,43 @@ function buildQueueIndex(mergeQueue) {
   return { mqPrs, mqHolds, queuePositions };
 }
 
-function mergeFactsFor(queueEntry, holdEntry, prNum, queuePositions, paused) {
+function reviewersFactsOf(review) {
+  if (!review || !review.planned) return null;
+  const slots = Array.isArray(review.slots) ? review.slots : [];
+  const open = slots.filter((s) => s && s.status !== "returned" && s.status !== "skipped");
+  if (!open.length) return null;
+  return { open: open.length, planned: review.planned, statuses: open.map((s) => s.status) };
+}
+
+function inboxFactsOf(binding) {
+  if (!binding?.inbox?.length) return null;
+  const kinds = [...new Set(binding.inbox.map((e) => e?.kind).filter(Boolean))];
+  const facts = Array.isArray(binding.refusal?.reasonFacts) ? binding.refusal.reasonFacts : [];
+  return { count: binding.inbox.length, kinds, refusal: facts.length ? (facts[0] ?? null) : null };
+}
+
+const baseMergeFacts = (mergeEntry, position, paused) => ({
+  why: mergeEntry.why ?? null,
+  clears: mergeEntry.clears ?? null,
+  until: mergeEntry.until ?? null,
+  step: mergeEntry.step ?? null,
+  attempts: mergeEntry.attempts ?? null,
+  position,
+  paused: paused ?? null,
+});
+const attachStructuredFacts = (out, mergeEntry, engine) => {
+  if (mergeEntry.code != null) out.code = mergeEntry.code;
+  const reviewers = reviewersFactsOf(engine?.review);
+  if (reviewers) out.reviewers = reviewers;
+  const inbox = inboxFactsOf(engine?.binding);
+  if (inbox) out.inbox = inbox;
+  return out;
+};
+function mergeFactsFor(queueEntry, holdEntry, prNum, ctx, engine = null) {
   const mergeEntry = queueEntry ?? holdEntry;
   if (!mergeEntry) return null;
-  const position = queueEntry ? (queuePositions.get(prNum) ?? queueEntry.position ?? null) : null;
-  return {
-    why: mergeEntry.why ?? null,
-    clears: mergeEntry.clears ?? null,
-    until: mergeEntry.until ?? null,
-    step: mergeEntry.step ?? null,
-    attempts: mergeEntry.attempts ?? null,
-    position,
-    paused: paused ?? null,
-  };
+  const position = queueEntry ? (ctx?.queuePositions?.get(prNum) ?? queueEntry.position ?? null) : null;
+  return attachStructuredFacts(baseMergeFacts(mergeEntry, position, ctx?.mergeQueue?.paused ?? null), mergeEntry, engine);
 }
 
 function buildPrEngine(p, prNum, issues, ctx) {
@@ -386,7 +421,7 @@ function classifyPr(p, index, ctx) {
         reason: placed.reason,
         reasonMsg: placed.reasonMsg,
         position: 0,
-        merge: mergeFactsFor(queueEntry, holdEntry, prNum, ctx.queuePositions, ctx.mergeQueue?.paused),
+        merge: mergeFactsFor(queueEntry, holdEntry, prNum, ctx, engine),
         wait: stage === "queued" ? waitForQueued(engine, prNum, issues) : null,
         issues,
         updatedAt,

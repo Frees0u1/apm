@@ -52,6 +52,30 @@ export const capacityFor = (config, role) => {
 };
 export const maxOpenIssuesFor = (config) => config.dispatch?.maxOpenIssues ?? 2 * capacityFor(config, "implementer");
 
+// One structured admission fact beside an admission reason string, aligned by index with reasons.
+// kind is capacity, quota or paused; every other gate gives null. Fields the gate does not own stay null.
+export function admissionFact(kind, fields = {}) {
+  if (!kind) return null;
+  return {
+    kind,
+    role: fields.role ?? null,
+    busy: fields.busy ?? null,
+    cap: fields.cap ?? null,
+    provider: fields.provider ?? null,
+    window: fields.window ?? null,
+    percent: fields.percent ?? null,
+    threshold: fields.threshold ?? null,
+    resetsAt: fields.resetsAt ?? null,
+    by: fields.by ?? null,
+  };
+}
+
+// The author of a pause from its reason text (`, by <name>`), or null.
+function pauseBy(text) {
+  const m = String(text ?? "").match(/, by ([^,]+)\s*$/);
+  return m ? m[1].trim() : null;
+}
+
 // Checks the job's shape. Returns the problems (usage errors), empty when fine.
 export function jobProblems(job) {
   const p = [];
@@ -144,17 +168,23 @@ function workGates(job, ctx, reasons) {
 // pool names the plan problem first. 4d. Open issues: a new implementer binding only while fewer than
 // dispatch.maxOpenIssues bindings are in the active queue; a binding that waits (stalled, needing the maintainer,
 // failed, waiting for quota) takes no slot.
-function capacityGates(job, ctx, reasons) {
+function capacityGates(job, ctx, reasons, pushFact) {
   const { config } = ctx;
   const role = job.role;
   const cap = ctx.capacity?.[role] ?? capacityFor(config, role);
   const busy = ctx.active?.[role] ?? 0;
   // The turn of a binding whose session is already live in the backend claims that session: it takes no new slot.
-  if (busy >= cap && !ctx.orphanTurn) reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+  if (busy >= cap && !ctx.orphanTurn) {
+    reasons.push(`capacity: ${busy} of ${cap} ${role} slots busy`);
+    pushFact(admissionFact("capacity", { role, busy, cap }));
+  }
   if (role === "implementer" && isNewWork(job) && ctx.bound && !ctx.bound.has(job.issue)) {
     const open = maxOpenIssuesFor(config);
     const held = ctx.activeBound?.size ?? ctx.bound.size;
-    if (held >= open) reasons.push(`open issues: ${held} of ${open} issues hold an active implementer`);
+    if (held >= open) {
+      reasons.push(`open issues: ${held} of ${open} issues hold an active implementer`);
+      pushFact(admissionFact("capacity", { role, busy: held, cap: open }));
+    }
   }
 }
 
@@ -188,12 +218,13 @@ function namedProvider(job, ctx, { reasons, refuse }) {
   // A pinned turn refused for its own provider's pause or quota waits in place; pinWait lets the queue time the wait
   // (a quota-handoff card opens after a while).
   if (pauseOf(job.provider)) {
-    refuse(`paused: ${job.provider} (${pauseOf(job.provider)})`, pauseClears(job.provider));
+    const pauseText = pauseOf(job.provider);
+    refuse(`paused: ${job.provider} (${pauseText})`, pauseClears(job.provider), admissionFact("paused", { role: job.role, provider: job.provider, by: pauseBy(pauseText) }));
     if (job.pinned) pinWait = { provider: job.provider };
   }
   const st = statusOf(job.provider);
   if (!st.available) {
-    refuse(`quota: ${job.provider} unavailable (${st.detail})`, true);
+    refuse(`quota: ${job.provider} unavailable (${st.detail})`, true, admissionFact("quota", { role: job.role, provider: job.provider, window: st.window ?? null, percent: st.percent ?? null, threshold: st.threshold ?? null, resetsAt: st.resetsAt ?? null, by: st.by ?? null }));
     if (job.pinned) pinWait = { provider: job.provider };
   }
   return { provider: job.provider, providerReason: null, pinWait };
@@ -249,6 +280,16 @@ function pickList(job, ctx, { refuse, notes }) {
 }
 
 // No provider fixed: the preferred one when it can take work, else the first available in the role's list, or the
+// The structured fact for a `no provider available` refusal: paused when the first
+// provider waits on a pause, quota when it carries quota fields, else null.
+function noProviderFact(role, checked) {
+  const first = checked[0] ?? null;
+  if (!first) return null;
+  if (String(first.st.detail ?? "").startsWith("paused (")) return admissionFact("paused", { role, provider: first.t, by: pauseBy(first.st.detail) });
+  if (first.st.window != null || first.st.threshold != null) return admissionFact("quota", { role, provider: first.t, window: first.st.window ?? null, percent: first.st.percent ?? null, threshold: first.st.threshold ?? null, resetsAt: first.st.resetsAt ?? null, by: first.st.by ?? null });
+  return null;
+}
+
 // balancer's pick.
 function pickedProvider(job, ctx, sinks, prefer = null) {
   const { refuse, notes } = sinks;
@@ -262,7 +303,7 @@ function pickedProvider(job, ctx, sinks, prefer = null) {
   const avoid = job.avoid ?? (prefer ? ctx.implementerProvider ?? null : null);
   const { apart, picked, hit } = pickFrom(job, ctx, checked, avoid);
   if (!hit) {
-    refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears));
+    refuse(`no ${role} provider available (${checked.map((c) => `${c.t} ${c.st.detail}`).join("; ")})`, checked.length > 0 && checked.every((c) => c.st.clears), noProviderFact(role, checked));
     return { provider: null, providerReason: null, pinWait: null };
   }
   const why = [];
@@ -335,27 +376,33 @@ const personStart = (job) => String(job.cause ?? "").startsWith("start") && sour
 // 1. A dispatch-wide pause (or no-new-work drain for new issue starts). 1a. The host start budget (host-load.mjs): no
 // new start left on a host with little CPU headroom. A person's `apm-flow start` and --force are not limited.
 function dispatchGates(job, ctx, refuse) {
-  if (ctx.paused?.all) return refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all));
+  if (ctx.paused?.all) return refuse(`paused: ${ctx.paused.all}`, Boolean(ctx.paused.clears?.all), admissionFact("paused", { role: job.role, by: pauseBy(ctx.paused.all) }));
   if (!isNewWork(job)) return;
-  if (ctx.paused?.noNew) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew));
+  if (ctx.paused?.noNew) refuse(`paused (no new work): ${ctx.paused.noNew}`, Boolean(ctx.paused.clears?.noNew), admissionFact("paused", { role: job.role, by: pauseBy(ctx.paused.noNew) }));
   else if (ctx.hostStarts?.left <= 0 && !job.force && !personStart(job)) refuse(ctx.hostStarts.reason, true);
 }
 
 export function admit(job, ctx) {
   const { config } = ctx;
   const reasons = [];
+  const reasonFacts = [];
   // The refusals that clear by themselves: decided from the pause records and the quota status, never from the text.
   const clearing = [];
-  const refuse = (text, clears = false) => {
+  const refuse = (text, clears = false, fact = null) => {
     reasons.push(text);
+    reasonFacts.push(fact ?? null);
     if (clears) clearing.push(text);
+  };
+  const syncFacts = () => {
+    while (reasonFacts.length < reasons.length) reasonFacts.push(null);
   };
   const notes = [];
   const problems = jobProblems(job);
-  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, selfClearing: false, notes, paseo: null, job };
+  if (problems.length) return { ok: false, provider: null, model: null, thinking: null, permission: null, reasons: problems, reasonFacts: problems.map(() => null), selfClearing: false, notes, paseo: null, job };
   const role = job.role;
 
   dispatchGates(job, ctx, refuse);
+  syncFacts();
 
   // 1b. Skills/CLI version drift (hot-update window): hold non-setup runs until skills match the CLI version.
   // Skills of an older build of the same major version (blocking: false) only add a note. A string entry (an older
@@ -370,16 +417,21 @@ export function admit(job, ctx) {
   const ref = refOf({ ref: { issue: job.issue ?? null, pr: job.pr ?? null, followUp: job.followUp ?? null } });
   const dup = duplicateRun(job, ctx, ref);
   if (dup) reasons.push(`already running: ${ref} ${role}${dup.run ? ` (run ${dup.run})` : ""}`);
+  syncFacts();
 
   workGates(job, ctx, reasons);
-  capacityGates(job, ctx, reasons);
+  syncFacts();
+  capacityGates(job, ctx, reasons, (fact) => reasonFacts.push(fact ?? null));
+  syncFacts();
 
   const { provider, providerReason, pinWait } = chooseProvider(job, ctx, { reasons, refuse, notes });
+  syncFacts();
   const { model, thinking, paseo } = modelFor(job, ctx, provider, { reasons, notes });
+  syncFacts();
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
-  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, pinWait, notes, paseo, ...(browserWork(job, ctx) ? { browser: true } : {}), job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, reasonFacts, selfClearing: reasons.length > 0 && clearing.length === reasons.length, pinWait, notes, paseo, ...(browserWork(job, ctx) ? { browser: true } : {}), job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
 // Whether pinned work (a bound implementer's turn, a suspended run) may run on target: the active profile uses its
