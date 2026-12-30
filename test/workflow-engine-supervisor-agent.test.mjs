@@ -2159,3 +2159,62 @@ test("supervisor: a bound claim chat is briefed while the old engine agent's pro
   const r = await briefSupervisor(engine);
   assert.deepEqual([r.created, r.agentId], [false, chat.agentId], "the quota of the old engine agent does not silence the bound chat");
 });
+
+test("supervisor: a rotation drops the claim of the rotated-away agent, so its successor claims with no force (#2594 AC-1)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, id: "old" }).ok, true);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(readSession(dir).id, undefined, "the old claim is gone");
+  assert.equal(readSession(dir).agent.agentId, next.agentId, "the agent record stays");
+  const ev = engine.state.events.read({ kind: "supervisor.claim-released" }).at(-1);
+  assert.deepEqual([ev.id, ev.agentId, ev.reason], ["old", first.agentId, "rotation"]);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: next.agentId }).ok, true);
+});
+
+test("supervisor: replacing a missing bound agent drops its claim too (#2594 AC-2)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, id: "old" }).ok, true);
+  mem.agents.get(first.agentId).archived = true;
+  ask(dir, "run:r2:lost");
+  const next = await briefSupervisor(engine);
+  assert.equal(next.created, true);
+  assert.equal(readSession(dir).id, undefined);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: next.agentId }).ok, true);
+});
+
+test("supervisor: when the session write is refused after the rights moved, the successor still claims with no force (#2594 AC-4)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  withSupervisor(engine, { rotateAfterBriefs: 1, rotateAfterHours: 0 });
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, id: "old" }).ok, true);
+  idle(mem, first.agentId);
+  ask(dir, "run:r2:lost");
+  const create = mem.create;
+  const mutex = path.join(dir, "supervisor.claiming");
+  mem.create = (...args) => { const h = create(...args); fs.writeFileSync(mutex, `${T0} 1 busy`); return h; };
+  assert.deepEqual(await briefSupervisor(engine), { waiting: null });
+  mem.create = create;
+  fs.rmSync(mutex);
+  const second = supervisors(mem).find((a) => a.handle.agentId !== first.agentId).handle.agentId;
+  assert.equal(readSession(dir).id, "old", "the old claim is still in the file");
+  const authorizedAgentId = readMode(dir).authorizedAgentId;
+  assert.equal(authorizedAgentId, second);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: second }).ok, false, "without the authorized id: refused");
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: "stranger", authorizedAgentId }).ok, false, "a stranger is refused");
+  const r = claimSession(dir, { now: T0, paseoAgentId: second, authorizedAgentId });
+  assert.equal(r.ok, true);
+  assert.equal(r.other.id, "old");
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: second, authorizedAgentId }).resumed, true, "a retry resumes");
+});
