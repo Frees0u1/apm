@@ -104,6 +104,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.providers.what": "提供方",
   "engine.providers.noActiveProfile": "没有活动配置档",
   "engine.providers.profileLinkA11y": "配置档 {profile}。打开 APM 配置",
+  "engine.providers.profilePickA11y": "在本机使用配置档 {name}",
   "engine.providers.resumeInheritedA11y": "为 {key} 恢复 {target}",
   "engine.providers.toggleA11y": "{verb} {key}",
   "engine.providers.empty": "没有可显示的提供方",

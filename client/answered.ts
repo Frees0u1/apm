@@ -14,6 +14,10 @@ import { dropNeeds } from "./needs-you.ts";
 // Longer than the server's push interval (server/apm.ts), so one late push cannot undo a settled answer.
 export const SETTLED_GRACE_MS = 30_000;
 
+// The optimistic scope for machine-wide provider pauses. A repository name always
+// holds `owner/name`, so a scope without a slash cannot collide with one.
+export const MACHINE_SCOPE = "machine";
+
 type Rec =
   | { id: number; at: number; repo: string; kind: "inbox"; key: string; settledAt?: number }
   | { id: number; at: number; repo: string; kind: "pause"; key: string; to: boolean; settledAt?: number }

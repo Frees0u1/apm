@@ -147,6 +147,7 @@ const clientMessages = {
   "engine.providers.what": "the providers",
   "engine.providers.noActiveProfile": "No active profile",
   "engine.providers.profileLinkA11y": "Profile {profile}. Open the APM configuration",
+  "engine.providers.profilePickA11y": "Use profile {name} on this machine",
   "engine.providers.resumeInheritedA11y": "Resume {target} for {key}",
   "engine.providers.toggleA11y": "{verb} {key}",
   "engine.providers.empty": "No providers to show",
