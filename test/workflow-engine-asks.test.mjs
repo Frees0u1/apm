@@ -147,6 +147,16 @@ function recheckFixture(t, status) {
   return { dir, engine };
 }
 
+test("a live session cannot lift an unknown model key stall", async (t) => {
+  const { engine } = recheckFixture(t, () => ({ id: "a1", status: "idle", provider: "claude", model: "sonnet" }));
+  const { stallRecheck } = await import("../workflow/lib/engine/stall-lift.mjs");
+  implementers.stallBinding(engine.state, 13, "unknown key", engine.now(), {
+    cause: "executor-unknown-model-key", sessionGone: true,
+  });
+  assert.deepEqual(await stallRecheck(engine), []);
+  assert.equal(readStalls(engine.state).length, 1);
+});
+
 test("tick: a sessionGone stall lifts once the bound session can take turns again, and stays while it cannot (#513)", async (t) => {
   let current = () => null;
   const { dir, engine } = recheckFixture(t, () => current());

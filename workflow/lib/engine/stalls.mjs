@@ -9,6 +9,7 @@
 //   cause: a host fault the stall belongs to ("paseo-transport", host-health.mjs); the fault's one card replaces its per-run cards
 //   retry: the job a `retry` answer queues (a fresh run of the same role), and the run it cancels, when the kind has one
 
+export const UNKNOWN_MODEL_KEY = "executor-unknown-model-key";
 export const readStalls = (state) => state.stalls.get({ v: 1, stalls: [] }).stalls || [];
 
 // Records (or refreshes) the stall under `key`. Returns the entry.

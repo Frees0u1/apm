@@ -536,13 +536,13 @@ export const browserPinned = (b) => b?.browser === true && !canRunBrowser(b.prov
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
 // `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).
-export function stallBinding(state, issue, reason, now = Date.now(), { ask = null, sessionGone = false, notStarted = false, run = null } = {}) {
+export function stallBinding(state, issue, reason, now = Date.now(), { ask = null, sessionGone = false, notStarted = false, run = null, cause = null } = {}) {
   const b = editBinding(state, issue, (b) => {
     b.stall = { reason, at: new Date(now).toISOString() };
     remember(b, "stall", now, { reason });
     return b;
   }, now);
-  recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, run, provider: b.provider ?? null, model: b.model ?? null, reason, ask, ...(sessionGone ? { sessionGone: true } : {}), ...(notStarted ? { notStarted: true } : {}) }, now);
+  recordStall(state, { key: stallKey(issue), kind: "implementer", issue, pr: b.pr ?? null, run, provider: b.provider ?? null, model: b.model ?? null, reason, ask, cause, ...(sessionGone ? { sessionGone: true } : {}), ...(notStarted ? { notStarted: true } : {}) }, now);
   return b;
 }
 

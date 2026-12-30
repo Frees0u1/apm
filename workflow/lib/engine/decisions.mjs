@@ -12,6 +12,7 @@
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
 // supervisor may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
 // the answer (tick.mjs route); it never guesses.
+import { UNKNOWN_MODEL_KEY } from "./stalls.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { sameName } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -275,6 +276,9 @@ export function decide(st, id, option, { pattern, note = null, by = null, fromAg
         if (fromAgent) throw err(`decision ${id}: --on releases the hold into a retry that starts a new agent, which is the maintainer's; recommend instead`, "MAINTAINER_ONLY");
         if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id}: --on releases the hold into a maintainer-only retry: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
       }
+    }
+    if (fromAgent && o.id === "hold" && !sub && d.context?.cause === UNKNOWN_MODEL_KEY) {
+      throw err(`decision ${id}: recommend a new session or specify --on`, "MAINTAINER_ONLY");
     }
     const next = { ...d, status: "answered", answer: { option: o.id, ...(pattern === undefined ? {} : { pattern }), note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };
     state.decisions.put(next);
