@@ -16,6 +16,7 @@ test("missing item explanations name the action in both languages", () => {
 });
 import { askStep, openAsk } from "../workflow/lib/engine/asks.mjs";
 import { blockedStep } from "../workflow/lib/engine/blocked.mjs";
+import { openDuplicateAsk } from "../workflow/lib/engine/duplicate-work.mjs";
 import { DECISION_KINDS, decide, describeDecision, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { holdForHandback } from "../workflow/lib/engine/handback.mjs";
 import { evaluateHostHealth, noteTransportStartFailure } from "../workflow/lib/engine/host-health.mjs";
@@ -730,6 +731,15 @@ test("AC-2 (#1974): exhaustive guard covers every DECISION_KINDS entry, every fi
   fixedEngineCards.push({ source: "host-health.mjs", card: openHostFaultCard(t) });
   fixedEngineCards.push({ source: "follow-up-missing.mjs", card: openFollowUpMissingFixture(t) });
   fixedEngineCards.push({ source: "follow-up-missing.mjs (neutral title)", card: openFollowUpMissingFixture(t, "other") });
+  // ask: duplicate-work.mjs (completed issue and merged PR variants)
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir);
+    const issueCard = openDuplicateAsk(engine, { number: 201, title: "Fix cache" }, { kind: "issue", number: 10, id: "issue-10", title: "Fix cache", source: "github" }, T0).decision;
+    const prCard = openDuplicateAsk(engine, { number: 202, title: "Add widget" }, { kind: "pr", number: 20, id: "pr-20", title: "Add widget", source: "local" }, T0).decision;
+    fixedEngineCards.push({ source: "duplicate-work.mjs (issue)", card: issueCard });
+    fixedEngineCards.push({ source: "duplicate-work.mjs (pr)", card: prCard });
+  }
 
   // Every kind in DECISION_KINDS must be exercised.
   const seenKinds = new Set(fixedEngineCards.map((x) => x.card.kind));
