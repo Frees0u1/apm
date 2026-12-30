@@ -753,8 +753,10 @@ const autopilotInbox = {
     "pr:73:abc7300": { state: "failed", note: "The verifier proof is stale. Review this PR or wait for a new verifier run.", noteMsg: { key: "kit.forYou.supervisor.approveFailed.verifier-proof" }, details: "PR #73 at abc7300 failed verifier proof (recorded=false, verdict=pass, live=false, newer=true)", at: ago(2 * minute) },
   },
   handled: [
-    { key: "p:r9:q-ok", kind: "permission", category: "approval", title: "implementer asks to run git fetch origin", summary: "allowed once", ref: { issue: 705, pr: null }, pr: null, head: null, at: ago(3 * minute), supervisorStatus: { state: "handled", note: "allowed once: read-only command", at: ago(3 * minute) } },
+    { key: "p:r9:q-ok", kind: "permission", category: "approval", title: "implementer asks to run git fetch origin", summary: "Allowed once: read-only command", ref: { issue: 705, pr: null }, pr: null, head: null, at: ago(3 * minute), supervisorStatus: { state: "handled", note: "read-only command", at: ago(3 * minute) } },
     { key: "d:d-5", kind: "decision", category: "run", title: "Stalled · Fix flaky parser test", summary: "retried on claude", ref: { issue: 70, pr: null }, pr: null, head: null, at: ago(6 * minute), supervisorStatus: { state: "handled", note: "retried the run", at: ago(6 * minute) } },
+    // The real shape of a handled decision: the summary is "<option label>: <note>" and the status holds the same note.
+    { key: "d:d-14", kind: "decision", category: "question", title: "Which branch should the fix target?", summary: "Park it: the change waits for the release", ref: { issue: 71, pr: null }, pr: null, head: null, at: ago(8 * minute), supervisorStatus: { state: "handled", note: "the change waits for the release", at: ago(8 * minute) } },
   ],
 };
 // The For you model (`apm.for-you`): the shared classifier over the fixture PRs, the inbox and the runs, with the PR

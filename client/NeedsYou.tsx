@@ -15,7 +15,7 @@ import { getLanguage, useT, type MessageKey, type Translate, type Translator } f
 import { FeedRetry } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { mergeGates } from "./feed-gate";
-import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, sumCounts, supervisorNoteText, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
+import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, handledMeta, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, sumCounts, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
 import { Chip as ChoiceChip } from "./PermissionSettings";
 import { createRequestGuard } from "./requestGuard";
 import { useMarkSeen } from "./FollowUps";
@@ -799,7 +799,7 @@ function HandledCard({ h, first, tagged, now }: { h: SupervisorHandled; first: b
   return (
     <Row first={first} icon="CircleCheck" iconColor={c.statusSuccess} tag={t(CATEGORY_TAG[h.category])} {...sup}
       title={<Text numberOfLines={2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>}
-      meta={tagged([h.title && h.summary ? h.summary : null, supervisorNoteText(h.supervisorStatus, t), ago(h.at, now, t)].filter(Boolean).join(" · "))} />
+      meta={tagged([...handledMeta(h.summary, !!h.title, h.supervisorStatus, t), ago(h.at, now, t)].join(" · "))} />
   );
 }
 
