@@ -8,7 +8,7 @@ import { splitKey } from "../shared/config-schema.mjs";
 import en from "../client/i18n/catalogs/en.ts";
 import zhCN from "../client/i18n/catalogs/zh-CN.ts";
 import type { MessageKey } from "../client/i18n/index.ts";
-import { channelChange, channelKey, channelOf, eventLabel, formatModeRules, hasModeRule, historyPane, modeRulesOf, NOTIFY_ROWS, rowStep, shownChannel, writeRequest } from "../client/notifications.ts";
+import { channelChange, channelKey, channelOf, eventLabel, formatModeRules, hasModeRule, historyPane, isMachineEvent, modeRulesOf, NOTIFY_ROWS, rowStep, shownChannel, writeRequest } from "../client/notifications.ts";
 
 test("NOTIFY_ROWS: one row for every catalog event with localized human-readable titles in en and zh-CN", () => {
   assert.deepEqual(NOTIFY_ROWS.map((r) => r.id), NOTIFY_EVENT_IDS);
@@ -38,8 +38,17 @@ test("History shows the stored title once, for a new entry and an old entry with
   // The row prints `e.title` as stored: it adds no prefix and shows no second copy, so an old title stays old and a new one keeps its one prefix.
   assert.equal(src.match(/\be\.title\b/g)?.length, 1);
   assert.match(src, /\{e\.title\}<\/Text>/);
-  // An entry with no `ref` is the same row without the link wrapper.
-  assert.match(src, /if \(!ref\) return body;/);
+  // An entry with no `ref` and no machine event is the same row without the link wrapper.
+  assert.match(src, /if \(!isMachineEvent\(e\.event\)\) return body;/);
+});
+
+test("A machine event row opens the Machine page; a row with a ref keeps opening its card", () => {
+  const src = readFileSync(new URL("../client/NotificationsView.tsx", import.meta.url), "utf8");
+  assert.match(src, /onPress=\{onShowMachine\}/);
+  assert.match(src, /onShowIssue\(e\.repo \?\? repo, ref\.number\)/);
+  assert.equal(isMachineEvent("engine.host-overloaded"), true);
+  assert.equal(isMachineEvent("pr.merged"), false);
+  assert.ok(NOTIFY_EVENT_IDS.includes("engine.host-overloaded"));
 });
 
 test("channelOf, modeRulesOf, and hasModeRule: handle both string shorthand and { channel } objects", () => {

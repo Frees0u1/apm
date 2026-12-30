@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-148 views, 413 sites.
+150 views, 416 sites.
 
 ## Board
 
@@ -23,6 +23,24 @@ Component `Toolbar` in `client/Screen.tsx`.
 | Toolbar › Refresh | control |
 | Toolbar › Settings | control |
 | Toolbar › View tabs | control |
+
+## Toolbar
+
+Component `MachineButton` in `client/MachinePage.tsx`.
+
+The count at its corner is the open machine items. Zero stays hidden. The button also shows in the reduced toolbar row above Onboarding.
+
+| Name | Kind |
+|---|---|
+| Toolbar › Machine | control |
+
+## Machine page
+
+Component `MachinePage` in `client/MachinePage.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Back | control |
 
 ## Repository title
 
@@ -1302,6 +1320,7 @@ Component `LogRow` in `client/NotificationsView.tsx`.
 | Name | Kind |
 |---|---|
 | Notifications › Show the card of an entry | control |
+| Notifications › Show Machine from an entry | control |
 
 ## GitHub settings
 

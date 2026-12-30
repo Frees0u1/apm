@@ -1,7 +1,7 @@
 // The Board screen's navigation reducer (client/screen-nav.ts): every transition Screen.tsx dispatches.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { initialNav, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
+import { initialNav, machineLink, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
 
 const run = (s: NavState, ...actions: NavAction[]) => actions.reduce(navReducer, s);
 
@@ -111,4 +111,30 @@ test("the clears return the same state when nothing is left to clear", () => {
   assert.equal(run(s, { type: "consumeRun" }).apmRun, null);
   assert.equal(run(s, { type: "consumeRunsFilter" }).runsFilter, null);
   assert.equal(run(s, { type: "clearHighlight" }).highlight, null);
+});
+
+test("Machine opens over any view, toggles closed, and a view leaves it", () => {
+  const open = run(initialNav, { type: "showView", view: "tasks" }, { type: "openMachine" });
+  assert.equal(open.panel, "machine");
+  assert.equal(open.view, "tasks");
+  assert.equal(run(open, { type: "closePanel" }).panel, null);
+  assert.equal(run(open, { type: "showView", view: "stats" }).panel, null);
+  assert.equal(run(initialNav, { type: "openPanel", panel: "settings" }, { type: "openMachine" }).panel, "machine");
+});
+
+test("switchRepo keeps the Machine page open and still drops the repository requests", () => {
+  const s = run(initialNav, { type: "openReview", key: "acme/a#5" }, { type: "openRuns", run: "r1", filter: "attention" }, { type: "openMachine" });
+  const switched = navReducer(s, { type: "switchRepo" });
+  assert.equal(switched.panel, "machine");
+  assert.equal(switched.focusPr, null);
+  assert.equal(switched.apmRun, null);
+  assert.equal(switched.runsFilter, null);
+  assert.equal(switched.configRepo, undefined);
+});
+
+test("machineLink: view machine, providers or host, or a machine, provider or hostFault param", () => {
+  for (const view of ["machine", "providers", "host"]) assert.equal(machineLink({ view }), true);
+  for (const params of [{ machine: "1" }, { provider: "codex" }, { hostFault: "fseventsd" }]) assert.equal(machineLink(params), true);
+  // A repository link is no machine link, also when it names a repository.
+  for (const params of [{ view: "needs" }, { view: "stats", repo: "a/b" }, { issue: "5", repo: "a/b" }, { notifications: "1", repo: "a/b" }, {}, null, undefined]) assert.equal(machineLink(params), false);
 });

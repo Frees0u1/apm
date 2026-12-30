@@ -369,6 +369,7 @@ export const settingsMessages = {
   "settings.notifications.logFailed": "Couldn't read the notification log: {error}",
   "settings.notifications.empty": "No notifications yet.",
   "settings.notifications.showPr": "Show PR #{number} on the board",
+  "settings.notifications.showMachine": "Show the Machine page",
   "settings.notifications.showIssue": "Show #{number} on the board",
 
   // About (client/About.tsx).

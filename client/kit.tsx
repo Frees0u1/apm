@@ -214,7 +214,9 @@ export function Spinner({ size = "small", color }: { size?: "small" | "large"; c
   return reduceMotion ? <Icon name="LoaderCircle" size={size === "small" ? 14 : 20} color={color} /> : <ActivityIndicator size={size} color={color} />;
 }
 
-export function IconButton(p: { icon: string; label: string; onPress(): void; busy?: boolean; pressed?: boolean; expanded?: boolean; disabled?: boolean }) {
+// `badge`: a count drawn at the corner (hidden at 0); put it in `label` too, so it is not only drawn.
+// On touch the hit area reaches 44 by 44 px (the 40 px button and 2 px of slop on each side).
+export function IconButton(p: { icon: string; label: string; onPress(): void; busy?: boolean; pressed?: boolean; expanded?: boolean; disabled?: boolean; badge?: number }) {
   const { c, touch } = useUi();
   const size = touch ? 40 : 32;
   const active = Boolean(p.pressed || p.expanded);
@@ -224,6 +226,7 @@ export function IconButton(p: { icon: string; label: string; onPress(): void; bu
       style={{ width: size, height: size, borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: active ? c.surface2 : "transparent" }}>
       {p.busy ? <Spinner color={c.foregroundMuted} />
         : <Icon name={p.icon} size={16} color={active ? c.foreground : c.foregroundMuted} />}
+      {p.badge ? <View pointerEvents="none" style={{ position: "absolute", top: -2, right: -4 }}><CountBadge count={p.badge} /></View> : null}
     </Press>
   );
 }

@@ -12,6 +12,8 @@ import { lineBriefSchema } from "../../shared/agents-line.ts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
+import { failedRow } from "./failed-row-fixture.ts";
+import { machineFixture } from "./machine-fixture.ts";
 
 export const REPO = "acme/widgets";
 // The live Paseo snapshots (what `useAgents` returns, as the groups the cards read): one live agent on PR 73.
@@ -618,13 +620,9 @@ const regularInbox = scenario === "decision-card" || scenario === "kept"
   : inboxAll;
 const inbox = scenario === "missing" ? missingInbox : regularInbox;
 // The scenario "failed": two failed requests (an agent failure and a GitHub failure); Clear removes one.
-const failedRow = (id: string, text: string, error: string, retry: "agent" | "github") => requestRowSchema.parse({
-  id, repo: REPO, text, startedAt: ago(20 * minute), agentId: `agent-${id}`, status: "failed", archived: false, number: null, url: null, title: null, state: null,
-  draft: null, issueType: null, githubState: null, similar: [], error, retry, updatedAt: ago(19 * minute),
-});
 let failedRows = scenario === "failed" ? [
-  failedRow("req-0001-aaaa", "The login button is grey in dark mode", "The agent stopped: provider quota exhausted", "agent"),
-  failedRow("req-0002-bbbb", "Export fails with a timeout on big boards", "HTTP 422: Label does not exist", "github"),
+  failedRow(REPO, "req-0001-aaaa", "The login button is grey in dark mode", "The agent stopped: provider quota exhausted", "agent"),
+  failedRow(REPO, "req-0002-bbbb", "Export fails with a timeout on big boards", "HTTP 422: Label does not exist", "github"),
 ] : scenario === "preview" ? [
   requestRowSchema.parse({
     id: "req-prev-0001", repo: REPO, text: "The login button is grey in dark mode", startedAt: ago(3 * minute), agentId: "agent-prev-0001",
@@ -689,6 +687,8 @@ const apmEvents = {
     pauses: [], overrides: [], openDecisions: 0, counts: { runs: 3, waits: inboxItems(inbox).length },
   }),
   "apm.inbox": inbox,
+  // The machine feed (Toolbar › Machine): one machine decision and one actionable health item, so the badge shows 2.
+  "apm.machine": machineFixture(REPO, activeProfile),
   // The sidebar's states: loading sends nothing, quiet has only zeros, error has a failed engine.
   "apm.sidebar": scenario === "loading" ? undefined : scenario === "quiet"
     ? { repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 1, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [{ repo: REPO, needsYou: 0, inFlight: 0 }], running: 0, todayOpened: 0, todayMerged: 0, errors: [] }

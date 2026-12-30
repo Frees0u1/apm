@@ -4,7 +4,16 @@
 import type { RunFilter } from "../shared/panel.ts";
 
 export type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
-type Panel ="settings" | "apm-config" | "notifications";
+type Panel = "settings" | "apm-config" | "notifications" | "machine";
+
+// Screen params that open the Machine page: `view` machine | providers | host, or a `machine`, `provider` or `hostFault` param.
+// The page belongs to no repository, so the link needs no configured repository.
+const MACHINE_VIEWS = new Set(["machine", "providers", "host"]);
+export function machineLink(params: Record<string, string | undefined> | null | undefined): boolean {
+  if (!params) return false;
+  if (params.view && MACHINE_VIEWS.has(params.view)) return true;
+  return Boolean(params.machine || params.provider || params.hostFault);
+}
 
 export type NavState = {
   view: BoardView;
@@ -31,6 +40,7 @@ export type NavAction =
   | { type: "showView"; view: BoardView }
   | { type: "openPanel"; panel: Panel; focus?: "profile" | "permissions"; repo?: string }
   | { type: "closePanel" }
+  | { type: "openMachine" }
   | { type: "openReview"; key?: string }
   | { type: "openApm" }
   | { type: "openRuns"; run?: string; filter?: RunFilter }
@@ -53,6 +63,8 @@ const transitions: { [K in NavAction["type"]]: (s: NavState, a: Extract<NavActio
   // The configuration page opens with the focus it was asked for; the other pages keep the last one.
   openPanel: (s, a) => ({ ...s, panel: a.panel, configRepo: a.repo, configFocus: a.panel === "apm-config" ? a.focus : s.configFocus }),
   closePanel: (s) => ({ ...s, panel: s.panel === "apm-config" && s.configFocus === "permissions" ? "settings" : null, configRepo: undefined }),
+  // The Machine page replaces the view; it is no repository's page, so it keeps no repository request.
+  openMachine: (s) => ({ ...s, panel: "machine", configRepo: undefined }),
   // For you; with a pull request, its card is outlined and focused.
   openReview: (s, a) => (a.key === undefined
     ? { ...s, view: "reviews", panel: null }
