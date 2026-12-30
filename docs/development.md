@@ -482,6 +482,8 @@ npm run eva:report -- --since 2026-12-01T00:00:00Z --until 2026-12-08T00:00:00Z 
 - `--store-dir <dir>` is the output directory. The default is `.apm/eva/`. The sample history is in its `history/` directory.
 - `--max-bytes` (default 256 MiB), `--max-file-bytes` (default 8 MiB), `--max-records` (default 500,000), `--max-elapsed-ms` (default 300,000 ms), `--max-concurrency` (default 4) and `--max-output-bytes` (default 8 MiB) set the shared budget.
 
+For a larger run, check the reason in `incomplete.json`. Increase `--max-records` for `budget:maxRecords`, `--max-bytes` for `budget:maxBytes` or `--max-elapsed-ms` for `budget:maxElapsedMs`. The byte or time limit can stop the run before it reaches 500,000 records.
+
 A complete run writes `.apm/eva/report.json`, then `.apm/eva/summary.md`. Both files give the same counts, because the summary is made from the JSON. An incomplete run writes `.apm/eva/incomplete.json` with the reason. It keeps the last complete pair. The command exits with code 1 in that case. A run is incomplete after a cancel (Ctrl-C), an exhausted budget, a failed write or a failed history commit.
 
 The command also measures the previous window of equal length, `[since - (until - since), since)`, with the same budget. It runs CI recovery, quality, intervention and failure ranking on that window. `report.json` gets the keys `windows`, `previous` and `comparison`. The summary shows one table for each measure with the previous value, the current value and the change. A change is `unknown` when a denominator is 0 or missing in either window. It is never 0 in that case. A previous window that is incomplete makes the whole run incomplete. The sample sources run on the current window only.
