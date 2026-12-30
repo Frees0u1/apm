@@ -119,6 +119,15 @@ test("machineDecisionKey collapses identical quota cards and host-fault cards ac
   assert.equal(machineDecisionKey(hf1), "host-fault:paseo-transport");
   assert.equal(machineDecisionKey(hf1), machineDecisionKey(hf2));
   assert.equal(machineDecisionKey(hf1), machineDecisionKey(hfLegacy));
+
+  // Generic machine-scoped cards with the same key but different targets stay distinct.
+  const g1 = makeDecision({ id: "d-40", kind: "custom", key: "alert:disk", target: "host-a" });
+  const g2 = makeDecision({ id: "d-41", kind: "custom", key: "alert:disk", target: "host-b" });
+  const gPrefixed = makeDecision({ id: "d-42", kind: "custom", key: "host-a:alert:disk", target: "host-a" });
+  assert.equal(machineDecisionKey(g1), "host-a:alert:disk");
+  assert.equal(machineDecisionKey(g2), "host-b:alert:disk");
+  assert.notEqual(machineDecisionKey(g1), machineDecisionKey(g2));
+  assert.equal(machineDecisionKey(gPrefixed), "host-a:alert:disk");
 });
 
 test("aggregateMachineState deduplicates decisions, health, stale ticks, version drift, and computes machineBadgeCount", () => {
@@ -253,6 +262,7 @@ test("createMachine.decide settles matching machine decisions across all repos a
   }));
 
   const res = await machine.decide({ key: "quota:claude@2026-12-31T00:00:00Z", option: "pause" });
+  assert.equal(res.matched, true);
   assert.deepEqual(res.settled, [{ repo: "acme/one", id: "d-1" }]);
   assert.equal(res.errors.length, 1);
   assert.equal(res.errors[0].repo, "acme/two");
@@ -262,6 +272,14 @@ test("createMachine.decide settles matching machine decisions across all repos a
     "acme/two:claude:true",
     "acme/three:claude:true",
   ]);
+
+  // A quota-like key matching no open card reports matched: false and pauses no provider.
+  paused.length = 0;
+  const noMatch = await machine.decide({ key: "quota:codex@2026-12-31T00:00:00Z", option: "pause" });
+  assert.equal(noMatch.matched, false);
+  assert.deepEqual(noMatch.settled, []);
+  assert.equal(noMatch.paused, undefined);
+  assert.equal(paused.length, 0);
 });
 
 test("createMachine.pause pauses and resumes across configured repos and skips repos without a checkout", async (t) => {
@@ -315,6 +333,23 @@ test("createMachine.profileUse handles zero checkouts, new machine layout, and l
   assert.equal(cliCalls.length, 1);
   assert.deepEqual(cliCalls[0].args, ["profile", "use", "work", "--drain", "--by", "alice"]);
   assert.deepEqual(nudged, ["acme/one", "acme/two"]);
+
+  // 2b. New machine layout: if the first checkout fails, falls back to the next checkout and records the failure.
+  const fallbackCalls: string[] = [];
+  const mFallback = createMachine(makeDeps({
+    env: envZero,
+    repos: async () => ["acme/one", "acme/two"],
+    checkoutOf: async (repo) => `/src/${repo.split("/")[1]}`,
+    cli: async (checkout) => {
+      fallbackCalls.push(checkout);
+      if (checkout === "/src/one") throw new Error("stale checkout CLI");
+      return "switched to work";
+    },
+  }));
+  const rFallback = await mFallback.profileUse({ name: "work" });
+  assert.deepEqual(fallbackCalls, ["/src/one", "/src/two"]);
+  assert.deepEqual(rFallback.applied, ["acme/two"]);
+  assert.deepEqual(rFallback.errors, [{ repo: "acme/one", error: "stale checkout CLI" }]);
 
   // 3. Legacy layout (no settings.yml, no machine profiles dir): runs across every checkout.
   const envLegacy = tempConfigHome(t, {});

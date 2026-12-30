@@ -232,6 +232,7 @@ export function createMachine(deps: MachineDeps) {
     const repoList = await deps.repos();
     const settled: { repo: string; id: string }[] = [];
     const errors: { repo: string; error: string }[] = [];
+    let matchedCount = 0;
     let matchedKind: string | null = null;
     let matchedTarget: string | null = null;
 
@@ -248,6 +249,7 @@ export function createMachine(deps: MachineDeps) {
         continue;
       }
       const matches = (inboxRead.panel?.decisions ?? []).filter((d) => isMachineDecision(d) && machineDecisionKey(d) === key);
+      matchedCount += matches.length;
       for (const d of matches) {
         if (!matchedKind && d.kind) matchedKind = d.kind;
         if (!matchedTarget && d.target) matchedTarget = d.target;
@@ -260,12 +262,12 @@ export function createMachine(deps: MachineDeps) {
       }
     }
 
-    const isQuotaPause = option.toLowerCase() === "pause" && (key.startsWith("quota:") || matchedKind === "quota");
+    const isQuotaPause = settled.length > 0 && option.toLowerCase() === "pause" && (key.startsWith("quota:") || matchedKind === "quota");
     const provider = isQuotaPause ? quotaProviderFrom(key, matchedTarget) : null;
     const paused = provider ? await pauseQuotaAcrossRepos(repoList, provider, note, errors) : [];
 
     notify();
-    return { ok: true as const, settled, ...(paused.length ? { paused } : {}), errors };
+    return { ok: true as const, matched: matchedCount > 0, settled, ...(paused.length ? { paused } : {}), errors };
   }
 
   async function pause(opts: { provider: string; pause: boolean; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) {
@@ -328,21 +330,28 @@ export function createMachine(deps: MachineDeps) {
     const by = await deps.login();
     const args = ["profile", "use", name, ...(drain ? ["--drain"] : []), "--by", by];
 
-    // New machine layout: `profile use <name>` without `--repo` updates settings.yml profiles.default once.
+    // New machine layout: try checkouts in order until one updates settings.yml profiles.default without `--repo`.
     if (!profileState.legacy) {
-      const first = withCheckout[0];
-      const out = await deps.cli(first.checkout, args);
-      for (const repo of repoList) {
-        deps.changed(repo);
-        deps.nudge(repo);
+      const errors: { repo: string; error: string }[] = [];
+      for (const { repo, checkout } of withCheckout) {
+        try {
+          const out = await deps.cli(checkout, args);
+          for (const r of repoList) {
+            deps.changed(r);
+            deps.nudge(r);
+          }
+          notify();
+          return {
+            ok: true as const,
+            message: out.trim().split("\n").at(-1) || `Switched machine default profile to ${name}.`,
+            applied: [repo],
+            errors,
+          };
+        } catch (e) {
+          errors.push({ repo, error: firstLine(e) });
+        }
       }
-      notify();
-      return {
-        ok: true as const,
-        message: out.trim().split("\n").at(-1) || `Switched machine default profile to ${name}.`,
-        applied: [first.repo],
-        errors: [],
-      };
+      throw new Error(errors.map((e) => `${e.repo}: ${e.error}`).join("; "));
     }
 
     // Legacy per-repository layout: switch each configured repository checkout.

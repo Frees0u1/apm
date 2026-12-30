@@ -90,7 +90,12 @@ export function machineDecisionKey(decision) {
   if (decision.kind === "host-fault" || (typeof decision.key === "string" && decision.key.startsWith("host-fault:"))) {
     return extractHostFaultKey(decision);
   }
-  if (typeof decision.key === "string" && decision.key) return decision.key;
+  if (typeof decision.key === "string" && decision.key) {
+    if (typeof decision.target === "string" && decision.target) {
+      return decision.key.startsWith(`${decision.target}:`) ? decision.key : `${decision.target}:${decision.key}`;
+    }
+    return decision.key;
+  }
   return `${decision.kind || "machine"}:${decision.target || decision.id || "unknown"}`;
 }
 

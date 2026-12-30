@@ -98,6 +98,7 @@ export const machineDecide = defineRpc({
   }),
   output: z.object({
     ok: z.literal(true),
+    matched: z.boolean(),
     settled: z.array(z.object({ repo: z.string(), id: z.string() })),
     paused: z.array(z.string()).optional(),
     errors: z.array(repoErrorSchema),
