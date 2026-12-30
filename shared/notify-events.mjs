@@ -67,9 +67,35 @@ const renderPart = (tag, part) => {
   return renderMessage(tag, part, renderMessage("en", part, part.key ?? ""));
 };
 
+// One emoji per event id, the same in every language. Both stall titles share the stall emoji.
+export const NOTIFY_EMOJI = Object.freeze({
+  "report.needs-you": "🔔",
+  "report.status": "📊",
+  "follow-up.report": "📋",
+  "follow-up.needs-you": "🔔",
+  "engine.stalled": "⏳",
+  "engine.host-overloaded": "🔥",
+  "permission.waiting": "🔑",
+  "permission.still-waiting": "⏰",
+  "supervisor.escalate": "🚨",
+  "supervisor.reauth-needed": "🔐",
+  "pr.ready": "✅",
+  "pr.merged": "🎉",
+  "issue.blocked": "⛔",
+});
+
+// These catalog titles already start with `APM `. The key tells them from a title that starts with a repository name.
+const BUILT_IN_PREFIX = new Set(["kit.notify.report.needs-you.title", "kit.notify.report.status.title"]);
+
+// `APM <emoji> <title>`, with exactly one `APM`.
+const brandTitle = (eventId, title, text) => {
+  const rest = typeof title === "object" && BUILT_IN_PREFIX.has(title.key) ? text.replace(/^APM\s+/, "") : text;
+  return `APM ${NOTIFY_EMOJI[eventId]} ${rest}`;
+};
+
 export function renderNotify(eventId, vars, tag = "en") {
   const ev = notifyEvent(eventId);
   if (!ev) throw new Error(`unknown notify event: ${eventId}`);
   const { title, message } = ev.template(vars ?? {});
-  return { title: renderPart(tag, title), message: renderPart(tag, message) };
+  return { title: brandTitle(eventId, title, renderPart(tag, title)), message: renderPart(tag, message) };
 }

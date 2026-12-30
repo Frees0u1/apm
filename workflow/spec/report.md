@@ -223,7 +223,7 @@ The reader never copies `subject`, `by`, `reason`, `note`, `answers` or a grant 
 
 - `maxBytes`: total bytes read across all files (default `268435456`, 256 MiB).
 - `maxFileBytes`: maximum size of one file (default `8388608`, 8 MiB).
-- `maxRecords`: total records read across all inputs and collectors (default `100000`).
+- `maxRecords`: total records read across all inputs and collectors (default `500000`).
 - `maxElapsedMs`: maximum wall-clock time for the run (default `300000`, 5 minutes).
 - `maxConcurrency`: maximum collectors that run at once (default `4`).
 - `maxOutputBytes`: maximum size of `report.json` (default `8388608`, 8 MiB).

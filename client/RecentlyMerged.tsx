@@ -99,7 +99,7 @@ function TagChip({ tag }: { tag: MergedTag }) {
 }
 
 function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; row: MergedRow; first: boolean; now: number; onFollowUp(row: MergedRow): void }) {
-  const { c } = useUi();
+  const { c, touch } = useUi();
   const t = useT();
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   const diff = mergedDiff(row);
@@ -111,22 +111,28 @@ function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; ro
       <Text style={{ ...small, color, fontVariant: TABULAR }}>{n}</Text>
     </View>
   );
+  const url = `https://github.com/${repo}/pull/${row.pr}`;
   return (
-    <View style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, flexDirection: "row", alignItems: "center", gap: space[2] }}>
-      <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(`https://github.com/${repo}/pull/${row.pr}`)}
-        style={{ flex: 1, minWidth: 0, minHeight: 36, justifyContent: "center", gap: space[1] }}>
+    <View style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: space[1] }}>
+      <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(url)}
+        style={{ minHeight: touch ? 44 : 32, justifyContent: "center" }}>
         <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
           <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}
         </Text>
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minWidth: 0 }}>
-          {diff ? fact("GitCommitHorizontal", diff.commits, c.foregroundMuted) : null}
-          {diff ? fact("Plus", diff.additions, c.statusSuccess) : null}
-          {diff ? fact("Minus", diff.deletions, c.statusDanger) : null}
-          {tags.map((x) => <TagChip key={x.kind} tag={x} />)}
-          <Text style={{ ...small, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(row.at, now)}</Text>
-        </View>
       </Press>
-      <Btn kind="quiet" icon="Plus" label={t("merged.followUp")} a11y={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)} />
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], minWidth: 0 }}>
+        <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(url)}
+          style={{ flex: 1, minWidth: 0, minHeight: touch ? 44 : 32, justifyContent: "center" }}>
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minWidth: 0 }}>
+            {diff ? fact("GitCommitHorizontal", diff.commits, c.foregroundMuted) : null}
+            {diff ? fact("Plus", diff.additions, c.statusSuccess) : null}
+            {diff ? fact("Minus", diff.deletions, c.statusDanger) : null}
+            {tags.map((x) => <TagChip key={x.kind} tag={x} />)}
+            <Text style={{ ...small, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(row.at, now)}</Text>
+          </View>
+        </Press>
+        <Btn kind="quiet" icon="Plus" label={t("merged.followUp")} a11y={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)} />
+      </View>
     </View>
   );
 }

@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT } from "../workflow/lib/config.mjs";
 import * as notifyModule from "../workflow/lib/notify.mjs";
-import { NOTIFY_EVENTS, notifyEvent, renderNotify } from "../shared/notify-events.mjs";
+import { NOTIFY_EMOJI, NOTIFY_EVENTS, notifyEvent, renderNotify } from "../shared/notify-events.mjs";
 
 const config = { notify: ["notify-test", "{title}", "{message}"] };
 
@@ -43,17 +43,35 @@ test("templates: each event returns kit.notify.* messages or plain pass-through 
   }
   // The strings the callers built before the templates existed.
   const t = (id, v) => renderNotify(id, { ...vars, ...v }, "en");
-  assert.deepEqual(t("permission.waiting", { ref: { kind: "pr", number: 3 } }), { title: "o/r: PR #3 implementer is waiting", message: "PR #3 implementer has waited 5m for permission to run: git push" });
-  assert.deepEqual(t("supervisor.escalate", { ref: null }), { title: "o/r: supervisor could not finish PR review", message: "stuck item waits; check Paseo." });
-  assert.deepEqual(t("report.needs-you", {}), { title: "APM needs you", message: "S" });
+  assert.deepEqual(t("permission.waiting", { ref: { kind: "pr", number: 3 } }), { title: "APM 🔑 o/r: PR #3 implementer is waiting", message: "PR #3 implementer has waited 5m for permission to run: git push" });
+  assert.deepEqual(t("supervisor.escalate", { ref: null }), { title: "APM 🚨 o/r: supervisor could not finish PR review", message: "stuck item waits; check Paseo." });
+  assert.deepEqual(t("report.needs-you", {}), { title: "APM 🔔 needs you", message: "S" });
   // The board notices, as server/notices.ts worded them before the catalog.
-  assert.deepEqual(t("pr.ready", { ref: { kind: "pr", number: 4 } }), { title: "Ready for approval", message: "PR #4 git push" });
-  assert.deepEqual(t("pr.merged", { ref: { kind: "pr", number: 4 } }), { title: "Merged", message: "PR #4 git push" });
-  assert.deepEqual(t("issue.blocked", { ref: { kind: "issue", number: 5 } }), { title: "Blocked", message: "#5 Reply A" });
-  assert.deepEqual(t("issue.blocked", { ref: { kind: "issue", number: 5 }, needed: undefined }), { title: "Blocked", message: "#5 git push" });
-  // A stall push while a decision waits keeps the "needs you" title, as report() gave it before the templates.
-  assert.deepEqual(t("engine.stalled", { needs: true }), { title: "APM needs you", message: "S" });
-  assert.deepEqual(t("engine.stalled", { needs: false }), { title: "APM status", message: "S" });
+  assert.deepEqual(t("pr.ready", { ref: { kind: "pr", number: 4 } }), { title: "APM ✅ Ready for approval", message: "PR #4 git push" });
+  assert.deepEqual(t("pr.merged", { ref: { kind: "pr", number: 4 } }), { title: "APM 🎉 Merged", message: "PR #4 git push" });
+  assert.deepEqual(t("issue.blocked", { ref: { kind: "issue", number: 5 } }), { title: "APM ⛔ Blocked", message: "#5 Reply A" });
+  assert.deepEqual(t("issue.blocked", { ref: { kind: "issue", number: 5 }, needed: undefined }), { title: "APM ⛔ Blocked", message: "#5 git push" });
+  // A stall push while a decision waits keeps the "needs you" wording, with the stall emoji for both branches.
+  assert.deepEqual(t("engine.stalled", { needs: true }), { title: "APM ⏳ needs you", message: "S" });
+  assert.deepEqual(t("engine.stalled", { needs: false }), { title: "APM ⏳ status", message: "S" });
+});
+
+test("titles: every event in en and zh-CN starts with `APM <emoji> ` once and keeps its text and variables", () => {
+  const vars = { summary: "S", title: "FT", subject: "git push", needed: "Reply A", msg: "m", what: "PR review", why: "w", run: "run1", role: "implementer", waitMin: 5, repo: "APMrepo/x", minutes: 30, reason: "CPU", needs: true, ref: null };
+  assert.deepEqual(Object.keys(NOTIFY_EMOJI).sort(), NOTIFY_EVENTS.map((e) => e.id).sort());
+  for (const tag of ["en", "zh-CN", "xx"]) {
+    for (const e of NOTIFY_EVENTS) {
+      const { title } = renderNotify(e.id, vars, tag);
+      const emoji = NOTIFY_EMOJI[e.id];
+      assert.ok(title.startsWith(`APM ${emoji} `), `${tag} ${e.id}: ${title}`);
+      assert.equal(title.match(/APM /g).length, 1, `${tag} ${e.id}: ${title}`);
+    }
+  }
+  // A repository name that starts with APM stays intact.
+  assert.equal(renderNotify("permission.waiting", { ...vars, repo: "APM-kit/x" }, "en").title, "APM 🔑 APM-kit/x: run1 implementer is waiting");
+  // The kit text of the title stays as the catalog has it.
+  assert.equal(renderNotify("report.needs-you", vars, "zh-CN").title, "APM 🔔 需要你处理");
+  assert.equal(renderNotify("follow-up.report", vars, "en").title, "APM 📋 Follow-up report");
 });
 
 test("renderNotify: renders zh-CN, falls back to English for unknown tags, and leaves summaries unchanged", () => {
@@ -61,19 +79,19 @@ test("renderNotify: renders zh-CN, falls back to English for unknown tags, and l
   assert.throws(() => renderNotify("nope", {}, "zh-CN"), /unknown notify event/);
   // Summaries pass through unchanged under zh-CN.
   for (const [id, extra, title] of [
-    ["report.needs-you", {}, "APM 需要你处理"],
-    ["report.status", {}, "APM 状态"],
-    ["engine.stalled", { needs: true }, "APM 需要你处理"],
-    ["engine.stalled", { needs: false }, "APM 状态"],
+    ["report.needs-you", {}, "APM 🔔 需要你处理"],
+    ["report.status", {}, "APM 📊 状态"],
+    ["engine.stalled", { needs: true }, "APM ⏳ 需要你处理"],
+    ["engine.stalled", { needs: false }, "APM ⏳ 状态"],
   ]) {
     assert.deepEqual(renderNotify(id, { ...vars, ...extra }, "zh-CN"), { title, message: "Agent summary text" }, id);
   }
   // Kit event and board event in zh-CN keep `PR #7` in English and translate the chrome.
   assert.deepEqual(renderNotify("permission.waiting", vars, "zh-CN"), {
-    title: "o/r：PR #7 implementer 正在等待",
+    title: "APM 🔑 o/r：PR #7 implementer 正在等待",
     message: "PR #7 implementer 已等待 5 分钟获取运行权限：Fix bug",
   });
-  assert.deepEqual(renderNotify("pr.ready", vars, "zh-CN"), { title: "待批准", message: "PR #7 Fix bug" });
+  assert.deepEqual(renderNotify("pr.ready", vars, "zh-CN"), { title: "APM ✅ 待批准", message: "PR #7 Fix bug" });
   // Unknown language tag falls back to English.
   assert.deepEqual(renderNotify("permission.waiting", vars, "xx"), renderNotify("permission.waiting", vars, "en"));
   assert.deepEqual(renderNotify("pr.ready", vars, "xx"), renderNotify("pr.ready", vars, "en"));
@@ -93,7 +111,7 @@ test("emitNotify: unknown id throws, empty config is silent, a failing command d
   assert.equal(notifyModule.emitNotify(config, "report.status", { summary: "m" }, { run: () => { throw new Error("boom"); } }), false);
   const seen = [];
   assert.equal(notifyModule.emitNotify(config, "permission.waiting", { run: "r1", role: "implementer", waitMin: 5, subject: "git push" }, { repo: "o/r", run: (cmd, args) => seen.push([cmd, ...args]) }), true);
-  assert.deepEqual(seen, [["notify-test", "o/r: r1 implementer is waiting", "r1 implementer has waited 5m for permission to run: git push"]]);
+  assert.deepEqual(seen, [["notify-test", "APM 🔑 o/r: r1 implementer is waiting", "r1 implementer has waited 5m for permission to run: git push"]]);
 });
 
 test("single path: sendNotify is not exported and no file outside notify.mjs calls it", () => {
