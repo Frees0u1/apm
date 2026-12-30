@@ -280,7 +280,7 @@
   }
   function byAgent(f) {
     if (!f.delivery) return "";
-    if (empty) return sec(t("By agent","按 Agent"), `<div class="panel empty-line">${t("No agent opened a PR in this window.","此时间范围内没有 Agent 打开 PR。")}</div>`);
+    if (empty) return sec(t("By agent","按 Agent"), `<div class="panel empty-line">${t("No agent PRs in this window.","此时间范围内没有 Agent 的 PR。")}</div>`);
     const head = `<div class="tr head"><span>${t("Agent","Agent")}</span>${[t("PRs","PR"),t("Merged","已合并"),t("Revise","修订"),t("Median","中位数"),t("Cost","成本"),t("Tokens","Token")].map(h=>`<span>${h}</span>`).join("")}</div>`;
     const rows = agents.map(([a,p,m,r,med,c,tk]) => `<div class="tr" role="group" aria-label="${a}: ${p} PRs, ${m} merged, ${r} revise rounds, median ${med}">
       <span style="font-weight:500">${a}</span><span>${p}</span><span class="m">${m}</span><span>${r}</span><span>${med}</span><span>${c}</span><span>${tk}</span>

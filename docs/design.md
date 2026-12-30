@@ -1992,7 +1992,7 @@ Four tiles in one row on wide screens, a 2 × 2 grid on a phone. Each tile is a 
 
 | Tile | Label | Value rule | Source field | Window | Denominator line | Comparison |
 |---|---|---|---|---|---|---|
-| 1 | **Merged PRs** | Count of `merged` events with a time in [`since`, `until`) | `delivery.merged` | Selected window | "in the last 7 days" (the window itself; a count has no other denominator) | `delivery.change.merged` against `delivery.previous` (the window of equal length before `since`). Trend: `delivery.series[].merged` |
+| 1 | **Merged PRs** | Count of `merged` events with a time in [`since`, `until`) | `delivery.merged` | Selected window | "in the last 7 days" (the window itself. A count has no other denominator) | `delivery.change.merged` against `delivery.previous` (the window of equal length before `since`). Trend: `delivery.series[].merged` |
 | 2 | **Median cycle time** | Median of (merge time − the earliest start of an implementer run of that PR), over merged PRs that have a start time | `delivery.cycleMedianMs`, `delivery.cycleN` | Selected window | "of 9 merged PRs", or "of 8 PRs with a start time" when `cycleN` < `merged` | `delivery.change.cycleMedianMs` (lower is better). Trend: `series[].cycleMedianMs` |
 | 3 | **First-pass verifier** | Share of merged PRs with no verifier run whose result is `fail` | `delivery.firstPassRate` | Selected window | "of 9 merged PRs" (`delivery.merged`) | `delivery.change.firstPassRate`, in points. Trend: `series[].firstPassRate` |
 | 4 | **Est. cost** | Sum of the list-price estimates of every transcript run with activity in the window. The value ends in `*` when a run is partly priced | `totals.costUsd`, `totals.unpriced` | Selected window | "142 runs" (`totals.runs`) | None: the stats read has no previous window for transcript totals. In place of the change figure, one muted line: "97.9M tokens · 31h12m active" |
@@ -2018,10 +2018,10 @@ Four tiles in one row on wide screens, a 2 × 2 grid on a phone. Each tile is a 
 
 - Row 1, **Merged PRs**: one bar per UTC day (`series[].merged`), 72 high, muted foreground. A day with no merge has no bar. Under the bars: the first day, "Days in UTC" and the last day (11 muted). The bars have one accessible label that reads every day ("Merged PRs per UTC day: Dec 23 1, Dec 24 0, …").
 - Rows 2 to 4, **Median cycle time**, **First-pass verifier**, **Reviewer findings**: a 28-high line of `series[].cycleMedianMs`, `firstPassRate` and `findingsPerPr`. The line joins the non-null days across the null days, like the trend line of 8.2 item 2. It is `statusSuccess` when the window change is an improvement, else muted. The value is `cycleMedianMs`, `firstPassRate` and `findingsPerPr` (`1.1 / PR`), with the change of 8.2 item 2.
-- The days are UTC days (`series` has one row per UTC day of [`since`, `until`)), not days of `report.timeZone`. The "Days in UTC" label says so. A 7-day window has 8 rows, because the first and the last day are partial. A 30-day window has 31 rows.
+- The days are UTC days (`series` has one row per UTC day of [`since`, `until`)), not days of `report.timeZone`. The "Days in UTC" label says so. The first row starts at the UTC midnight before `since`, so a 7-day window usually has 8 rows (the first and the last day are partial) and a 30-day window usually has 31. When `since` falls on a UTC midnight, the window has 7 or 30 rows.
 - On a phone each row has two lines: the label, the value and the change on line 1, and the chart over the full width on line 2.
 
-**2. By agent.** As 8.2 item 4 and 8.3, with no change.
+**2. By agent.** As 8.2 item 4 and 8.3, with one change: with no rows, the section shows an empty line (13.5) where today it is left out.
 
 **3. Permission requests.** As 8.2 item 3a and 8.3, with no change. The section does not show `permissionStats.top` (13.6).
 
@@ -2060,7 +2060,7 @@ All sections except Supervisor today come from one `apm.stats` read. They share 
 | View | Four tile skeletons and one skeleton per section (`Skeleton`, no shimmer). The content is marked busy, "Loading agent statistics" | No transcript runs and no delivery activity: "No agent runs in the last 7 days" with **Show 30 days** or **Show all time** (8.7) | A kept read (`keptSince`): `KeptMark` "Old data from 3m ago" in the filter row in place of "Updated …". A saved server read (`stale: true`): "Updated 3m ago" from its `computedAt`, and a silent read again every 2 s (8.5). The figures show as normal | The error banner with **Retry** above the earlier figures. With no earlier figures: the banner alone (8.7) |
 | Hero row | Tile skeletons | Per tile, 13.2: `0` for Merged PRs, `–` for the others | As the view | As the view |
 | Delivery by day | Skeleton | `merged` is 0: "No merged PRs in this window." in the panel. Older CLI: not shown | As the view | As the view |
-| By agent | Skeleton | `byAgent` is empty: "No agent opened a PR in this window." in the panel. Older CLI: not shown | As the view | As the view |
+| By agent | Skeleton | `byAgent` is empty (no PR started or merged in the window): "No agent PRs in this window." in the panel. Older CLI: not shown | As the view | As the view |
 | Permission requests | Skeleton | "No permission requests in this window." An older CLI with no `flow`: not shown | As the view | As the view |
 | Where the cost went | Skeleton | `totals.runs` is 0: "No transcript runs in this window." | As the view | As the view |
 | Supervisor today | Skeleton, 72 high | All counts 0 and no defects: "No supervisor activity today." No checkout: not shown | Its own `KeptMark` under the heading | `InlineError` with **Retry** in the section only, "Couldn't read the supervisor summary: <error>". The other sections are not affected |
@@ -2081,7 +2081,7 @@ The prototype `empty` frame shows every section's empty state at the same time. 
 ### 13.7 Open decisions
 
 1. **By role and By issue.** The maintainer removed both from the view on #725 (8.2 item 5) to give the space to delivery figures.
-   - A. Show them again as one section, **Where the cost went**, after the delivery and permission sections (13.3). **Recommended**: tile 4 shows the cost of the window, and this section is the only place in the board that says where that cost went. The delivery figures keep the top of the view.
+   - A. Show them again as one section, **Where the cost went**, after the delivery and permission sections (13.3). **Recommended**: tile 4 shows the cost of the window, and this section is the only place in the board that splits the cost of a whole window (the PR summary's Agents section, 8.4, splits the cost of one PR). The delivery figures keep the top of the view.
    - B. Keep them out. The view then asks for no issue rows, as today.
 2. **Reviewer findings.** The current tile is not in the inventory's hero candidates.
    - A. Keep it as a fifth tile (or in place of Est. cost).
