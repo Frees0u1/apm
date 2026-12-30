@@ -165,21 +165,11 @@ function appendUnique(list, seen, values, keyOf) {
   }
 }
 
-function mergeProviderInto(acc, p, repo, repoPauses) {
+function mergeProviderInto(acc, p, repo) {
   acc.allowed ||= Boolean(p.allowed);
   if (!acc.repos.includes(repo)) acc.repos.push(repo);
   appendUnique(acc.targets, acc.targetSet, p.targets);
   appendUnique(acc.running, acc.runningSet, p.running, (run) => run.run);
-  let hasRepoPause = false;
-  for (const provider of repoPauses.keys()) {
-    if (baseProviderOf(provider) === p.name) {
-      hasRepoPause = true;
-      break;
-    }
-  }
-  if (hasRepoPause && !acc.pausedRepos.includes(repo)) {
-    acc.pausedRepos.push(repo);
-  }
   if (p.quota && (!acc.quota || (hasGoodQuota(p.quota) && !hasGoodQuota(acc.quota)))) {
     acc.quota = p.quota;
   }
@@ -191,10 +181,20 @@ function mergeProviderInto(acc, p, repo, repoPauses) {
 function mergeProvidersAndPauses(repos) {
   const byName = new Map();
   const allPauses = new Map();
+  const pausedReposByBase = new Map();
   for (const r of repos) {
     const repoPauses = repoPausesOf(r);
     for (const [provider, entry] of repoPauses) {
       if (!allPauses.has(provider)) allPauses.set(provider, entry);
+      const base = baseProviderOf(provider);
+      if (base) {
+        let list = pausedReposByBase.get(base);
+        if (!list) {
+          list = [];
+          pausedReposByBase.set(base, list);
+        }
+        if (!list.includes(r.repo)) list.push(r.repo);
+      }
     }
     const providers = Array.isArray(r.panel?.providers) ? r.panel.providers : [];
     for (const p of providers) {
@@ -211,17 +211,17 @@ function mergeProvidersAndPauses(repos) {
           quota: null,
           status: null,
           repos: [],
-          pausedRepos: [],
         };
         byName.set(p.name, acc);
       }
-      mergeProviderInto(acc, p, r.repo, repoPauses);
+      mergeProviderInto(acc, p, r.repo);
     }
   }
   const pauses = [...allPauses.values()].sort((a, b) => a.provider.localeCompare(b.provider));
   const providers = [...byName.values()].map((acc) => {
     const matched = pauses.filter((entry) => baseProviderOf(entry.provider) === acc.name);
     const providerPauses = sortProviderPauses(acc.name, matched);
+    const pausedRepos = pausedReposByBase.get(acc.name) ?? [];
     return {
       name: acc.name,
       allowed: acc.allowed,
@@ -232,8 +232,8 @@ function mergeProvidersAndPauses(repos) {
       quota: acc.quota,
       status: acc.status,
       repos: acc.repos,
-      pausedRepos: acc.pausedRepos,
-      allPaused: acc.repos.length > 0 && acc.pausedRepos.length === acc.repos.length,
+      pausedRepos,
+      allPaused: acc.repos.length > 0 && acc.repos.every((repo) => pausedRepos.includes(repo)),
     };
   });
   return { providers, pauses };

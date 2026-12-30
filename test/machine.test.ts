@@ -476,6 +476,32 @@ test("aggregateMachineState merges multi-pool, dropped-pool, expired, and cross-
   });
   assert.deepEqual(poolOnly.providers[0].pauses.map((p) => p.provider), ["agy:claude-gpt", "agy:gemini"]);
   assert.equal(poolOnly.providers[0].pause?.provider, "agy:claude-gpt");
+
+  // A repository with a runtime-only pause (provider absent from its panel.providers) is still recorded in pausedRepos without falsely setting allPaused.
+  const runtimeOnlyRepo = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [
+      {
+        repo: "acme/one",
+        host: { checkout: "/src/one", running: true, lastTick: NOW, error: null },
+        panel: { providers: [makeProvider("agy", { targets: ["agy:gemini"] })], runtime: [] },
+        runtime: [],
+      },
+      {
+        repo: "acme/two",
+        host: { checkout: "/src/two", running: true, lastTick: NOW, error: null },
+        panel: null,
+        runtime: [geminiPause],
+      },
+    ],
+  });
+  assert.deepEqual(runtimeOnlyRepo.providers[0].pauses.map((p) => p.provider), ["agy:gemini"]);
+  assert.deepEqual(runtimeOnlyRepo.providers[0].repos, ["acme/one"]);
+  assert.deepEqual(runtimeOnlyRepo.providers[0].pausedRepos, ["acme/two"]);
+  assert.equal(runtimeOnlyRepo.providers[0].allPaused, false);
 });
 
 test("createMachine.read reads runtime in parallel, treats authoritative runtime as source of truth, and falls back on error", async (t) => {
