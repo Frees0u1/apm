@@ -1,4 +1,4 @@
-import type { Decision, HostState, Panel, ProviderBlock } from "./panel.ts";
+import type { Decision, HostState, Panel, ProviderBlock, RuntimeEntry } from "./panel.ts";
 import type { WireMessage } from "./wire-message.ts";
 
 export type MachineDecisionLike = {
@@ -35,6 +35,7 @@ export type MachinePreflightItem = {
 };
 
 export type MachineProvider = ProviderBlock & {
+  pauses: RuntimeEntry[];
   repos: string[];
   pausedRepos: string[];
   allPaused: boolean;
@@ -91,6 +92,7 @@ export type MachineState = {
     items: MachineHealthItem[];
   };
   providers: MachineProvider[];
+  pauses: RuntimeEntry[];
   decisions: MachineDecision[];
   badgeCount: number;
 };
@@ -99,6 +101,7 @@ export type AggregateMachineRepoInput = {
   repo: string;
   host: HostState | null;
   panel: Partial<Pick<Panel, "health" | "stale" | "alerts" | "hostThrottle" | "hostFseventsd" | "preflight" | "profile" | "providers" | "runtime">> | null;
+  runtime?: RuntimeEntry[] | null;
   decisions?: Decision[];
   error?: string | null;
 };
