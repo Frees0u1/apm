@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { aggregateMachineState, isMachineDecision, isMachinePreflight, machineBadgeCount, machineDecisionKey } from "../shared/machine.mjs";
 import { machineFeedSchema } from "../shared/machine-rpc.ts";
-import { decisionSchema, type Decision, type ProviderBlock } from "../shared/panel.ts";
+import { decisionSchema, type Decision, type ProviderBlock, type RuntimeEntry } from "../shared/panel.ts";
 import { createMachine, type MachineDeps, type MachinePanelRead } from "../server/machine.ts";
 import { parseSettings } from "../server/settings.mjs";
 
@@ -24,6 +24,17 @@ function makeDecision(over: Partial<Decision> & { id: string }): Decision {
     at: AT,
     ...over,
   });
+}
+
+function makePause(provider: string, over: Partial<RuntimeEntry> = {}): RuntimeEntry {
+  return {
+    id: `pause:${provider}`,
+    kind: "pause",
+    provider,
+    by: "alice",
+    at: AT,
+    ...over,
+  };
 }
 
 function makeProvider(name: string, over: Partial<ProviderBlock> = {}): ProviderBlock {
@@ -582,4 +593,183 @@ test("machineFeedSchema parses a base-shape feed without the new optional fields
   assert.ok("rateLimitBackoff" in feed.health, "the key stays present as null for older readers");
   assert.ok("command" in feed.health.items[0], "the key stays present as null for older readers");
   assert.ok("msg" in feed.health.items[0], "the key stays present as null for older readers");
+});
+
+test("aggregateMachineState merges multi-pool, dropped-pool, expired, and cross-repo pauses deterministically", () => {
+  const geminiPause = makePause("agy:gemini", { reason: "gemini quota" });
+  const gptPause = makePause("agy:claude-gpt", { reason: "gpt quota" });
+  const basePause = makePause("agy", { reason: "base pause" });
+  const expiredPause = makePause("codex", { expired: true });
+  const orphanPause = makePause("muse:spark", { reason: "not in panel.providers" });
+  const nonPause: RuntimeEntry = { id: "hold:1", kind: "hold", provider: "claude", by: "alice", at: AT };
+
+  const state = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [
+      {
+        repo: "acme/one",
+        host: { checkout: "/src/one", running: true, lastTick: NOW, error: null },
+        panel: {
+          providers: [
+            makeProvider("agy", { targets: ["agy:gemini"] }),
+            makeProvider("codex", { pause: expiredPause }),
+          ],
+          runtime: [],
+        },
+        runtime: [geminiPause, expiredPause, nonPause, orphanPause],
+      },
+      {
+        repo: "acme/two",
+        host: { checkout: "/src/two", running: true, lastTick: NOW, error: null },
+        panel: {
+          providers: [
+            makeProvider("agy", { targets: ["agy:gemini", "agy:claude-gpt"] }),
+            makeProvider("codex"),
+          ],
+          runtime: [],
+        },
+        runtime: [gptPause, basePause],
+      },
+    ],
+  });
+
+  // Top-level pauses are deduplicated and sorted by provider name; expired and non-pause entries are excluded.
+  assert.deepEqual(
+    state.pauses.map((p) => p.provider),
+    ["agy", "agy:claude-gpt", "agy:gemini", "muse:spark"],
+  );
+  // No synthetic provider block is created for base providers absent from every repository's panel.providers.
+  assert.deepEqual(state.providers.map((p) => p.name), ["agy", "codex"]);
+
+  const agy = state.providers.find((p) => p.name === "agy");
+  assert.ok(agy);
+  // Base pause comes first, then sorted pool pauses; pause keeps the base pause for backward compatibility.
+  assert.deepEqual(agy.pauses.map((p) => p.provider), ["agy", "agy:claude-gpt", "agy:gemini"]);
+  assert.equal(agy.pause?.provider, "agy");
+  assert.deepEqual(agy.pausedRepos, ["acme/one", "acme/two"]);
+  assert.equal(agy.allPaused, true);
+
+  const codex = state.providers.find((p) => p.name === "codex");
+  assert.ok(codex);
+  assert.deepEqual(codex.pauses, []);
+  assert.equal(codex.pause, null);
+  assert.deepEqual(codex.pausedRepos, []);
+  assert.equal(codex.allPaused, false);
+
+  // When only pool pauses exist (no base pause), pause falls back to the first sorted pool pause.
+  const poolOnly = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [{
+      repo: "acme/one",
+      host: { checkout: "/src/one", running: true, lastTick: NOW, error: null },
+      panel: { providers: [makeProvider("agy", { targets: ["agy:gemini"] })] },
+      runtime: [geminiPause, gptPause],
+    }],
+  });
+  assert.deepEqual(poolOnly.providers[0].pauses.map((p) => p.provider), ["agy:claude-gpt", "agy:gemini"]);
+  assert.equal(poolOnly.providers[0].pause?.provider, "agy:claude-gpt");
+
+  // A repository with a runtime-only pause (provider absent from its panel.providers) is still recorded in pausedRepos without falsely setting allPaused.
+  const runtimeOnlyRepo = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [
+      {
+        repo: "acme/one",
+        host: { checkout: "/src/one", running: true, lastTick: NOW, error: null },
+        panel: { providers: [makeProvider("agy", { targets: ["agy:gemini"] })], runtime: [] },
+        runtime: [],
+      },
+      {
+        repo: "acme/two",
+        host: { checkout: "/src/two", running: true, lastTick: NOW, error: null },
+        panel: null,
+        runtime: [geminiPause],
+      },
+    ],
+  });
+  assert.deepEqual(runtimeOnlyRepo.providers[0].pauses.map((p) => p.provider), ["agy:gemini"]);
+  assert.deepEqual(runtimeOnlyRepo.providers[0].repos, ["acme/one"]);
+  assert.deepEqual(runtimeOnlyRepo.providers[0].pausedRepos, ["acme/two"]);
+  assert.equal(runtimeOnlyRepo.providers[0].allPaused, false);
+});
+
+test("createMachine.read reads runtime in parallel, treats authoritative runtime as source of truth, and falls back on error", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const stalePause = makePause("claude", { reason: "stale status pause" });
+  const geminiPause = makePause("agy:gemini", { reason: "runtime-only gemini pause" });
+  const gptPause = makePause("agy:claude-gpt", { reason: "runtime-only gpt pause" });
+  const fallbackPause = makePause("codex", { reason: "status fallback pause" });
+  const runtimeCalls: { repo: string; fresh?: boolean }[] = [];
+
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one", "acme/two"],
+    readStatus: async (repo) => ({
+      checkout: `/src/${repo}`,
+      panel: {
+        providers: repo === "acme/one"
+          ? [makeProvider("agy", { targets: ["agy:gemini", "agy:claude-gpt"] }), makeProvider("claude", { pause: stalePause })]
+          : [makeProvider("codex", { pause: fallbackPause })],
+        runtime: [],
+      },
+      error: null,
+    }),
+    readRuntime: async (repo, fresh) => {
+      runtimeCalls.push({ repo, fresh });
+      if (repo === "acme/one") {
+        // Authoritative runtime has both agy pools paused and does not contain claude's stale status pause.
+        return { checkout: `/src/${repo}`, panel: { runtime: [geminiPause, gptPause], runtimeError: null }, error: null };
+      }
+      // Error in runtime read causes fallback to status panel runtime and p.pause.
+      return { checkout: `/src/${repo}`, panel: { runtime: [], runtimeError: "runtime unavailable" }, error: null };
+    },
+  }));
+
+  const feed = await machine.read(true);
+  assert.deepEqual(runtimeCalls, [
+    { repo: "acme/one", fresh: true },
+    { repo: "acme/two", fresh: true },
+  ]);
+  assert.deepEqual(feed.pauses.map((p) => p.provider), ["agy:claude-gpt", "agy:gemini", "codex"]);
+
+  const agy = feed.providers.find((p) => p.name === "agy");
+  assert.deepEqual(agy?.pauses.map((p) => p.provider), ["agy:claude-gpt", "agy:gemini"]);
+  assert.equal(agy?.pause?.provider, "agy:claude-gpt");
+
+  // Authoritative runtime without claude overrides stale p.pause on acme/one.
+  const claude = feed.providers.find((p) => p.name === "claude");
+  assert.deepEqual(claude?.pauses, []);
+  assert.equal(claude?.pause, null);
+  assert.deepEqual(claude?.pausedRepos, []);
+
+  // Fallback on runtimeError preserves codex's status pause.
+  const codex = feed.providers.find((p) => p.name === "codex");
+  assert.deepEqual(codex?.pauses.map((p) => p.provider), ["codex"]);
+  assert.equal(codex?.pause?.provider, "codex");
+});
+
+test("machineFeedSchema parses older payloads without pauses by defaulting pauses to []", () => {
+  const legacyPayload = {
+    at: AT,
+    hostname: "legacy.local",
+    versions: { pluginRunning: "0.7.4", pluginOnDisk: "0.7.4", cli: "0.7.4", pluginDrift: false },
+    profile: { default: "work", profiles: ["work"], legacy: false, byRepo: [] },
+    engines: { repos: [], summary: { total: 0, running: 0, healthy: 0, stale: 0, error: 0, noCheckout: 0 } },
+    health: { hostThrottle: null, hostFseventsd: null, staleRepos: [], preflight: [], items: [] },
+    providers: [{ ...makeProvider("claude"), repos: ["acme/one"], pausedRepos: [], allPaused: false }],
+    decisions: [],
+    badgeCount: 0,
+  };
+  const parsed = machineFeedSchema.parse(legacyPayload);
+  assert.deepEqual(parsed.pauses, []);
+  assert.deepEqual(parsed.providers[0].pauses, []);
 });
