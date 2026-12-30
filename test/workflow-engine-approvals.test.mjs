@@ -427,3 +427,45 @@ test("older projection versions are not valid under v3 and the source fold still
   assert.equal(checkProjection({ meta: { v: 1, files: [] }, runs: [], events: [], checksum: "x" }, digest), "invalid");
   assert.equal(checkProjection({ meta: { v: 2, files: [] }, runs: [], events: [], checksum: "x" }, digest), "invalid");
 });
+
+// The bounded event reads: a read starts at the oldest approval time on the open PRs, minus a 1-day margin.
+const reader = (state, seen) => {
+  const real = state.events.read;
+  state.events.read = (filter = {}) => (seen.push(filter), real(filter));
+  return state;
+};
+
+test("bounded reads: a delegated approval older than 7 days still shows supervisor and is recorded once (AC-2)", () => {
+  const old = min(0) - 10 * 86_400_000;
+  const seen = [];
+  const state = reader(memoryState(), seen);
+  state.events.append({ kind: "supervisor.approve", pr: 30, head: HEAD, verifierRun: "v1", by: "alice", agentId: "a1", reviewId: "99", id: "review:99" }, old);
+  state.events.append({ kind: "approval", pr: 30, head: HEAD, by: "alice", role: "supervisor", decision: "approved", reason: "supervisor", id: "review:99", agentId: "a1", decidedAt: iso(old) }, old);
+  const snap = snapOf([pr({ reviewItems: [review({ approved: true, at: iso(old), reviewId: "99", body: `automated review: verified head ${HEAD} (verifier run v1).` })] })]);
+  const engine = engineOf(state, min(10));
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 0);
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 0);
+  assert.equal(state.events.read({ kind: "approval" }).length, 1, "one approval in total");
+  const reads = seen.filter((f) => f.kind === "supervisor.approve");
+  assert.ok(reads.length >= 1 && reads.every((f) => f.since === old - 86_400_000), "the read starts at the approval time minus the margin");
+});
+
+test("bounded reads: no open PR with an approval reads no supervisor.approve events (AC-2)", () => {
+  const seen = [];
+  const state = reader(memoryState(), seen);
+  recordApprovals(engineOf(state, min(10)), snapOf([pr()]), { now: min(10) });
+  assert.deepEqual(seen.filter((f) => f.kind === "supervisor.approve"), []);
+});
+
+test("bounded reads: the same pr, head and source writes one approval event only (AC-3)", () => {
+  const seen = [];
+  const state = reader(memoryState(), seen);
+  const snap = snapOf([pr({ reviewItems: [review({ changes: true, at: iso(min(5)), reviewId: "7" })] })]);
+  const engine = engineOf(state, min(10));
+  assert.equal(recordApprovals(engine, snap, { now: min(10) }).length, 1);
+  assert.equal(recordApprovals(engine, snap, { now: min(11) }).length, 0);
+  const reads = seen.filter((f) => f.kind === "approval");
+  assert.equal(reads.length, 2);
+  assert.ok(reads.every((f) => f.since === min(5) - 86_400_000), "approval reads start at decidedAt minus the margin");
+  assert.equal(state.events.read({ kind: "approval" }).length, 1);
+});

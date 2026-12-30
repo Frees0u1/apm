@@ -57,7 +57,7 @@ import { makeDuplicateChecker } from "./duplicate-work.mjs";
 export { readyFromSnapshot };
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
-import { recordStall } from "./stalls.mjs";
+import { UNKNOWN_MODEL_KEY, recordStall } from "./stalls.mjs";
 import { evaluateHostHealth, stallCauseOf } from "./host-health.mjs";
 import { syncHostLoadPause } from "./host-load.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
@@ -510,6 +510,11 @@ function endedImplementerNext(ctx, r, what) {
   }
   // The same session was re-asked (collect); a missing report never replaces the agent.
   endTurn(engine.state, r.ref.issue, r.run, r.state, now);
+  if (r.delivery?.stallCause === UNKNOWN_MODEL_KEY) {
+    if (closedRuns?.has(r.run)) return "none";
+    stallBinding(engine.state, r.ref.issue, r.delivery.lastError, now, { run: r.run, cause: UNKNOWN_MODEL_KEY });
+    return "stall";
+  }
   if (resumeUnpushed(engine, r, closedRuns, now)) return "retry";
   return closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${r.delivery?.refusal ? `; its report was refused: ${r.delivery.refusal}` : ""}${evidenceText(r)}`, now, { run: r.run }), "stall");
 }

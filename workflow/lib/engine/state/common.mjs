@@ -126,7 +126,10 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
   // The per-tick run cache (runs.withCache): while a scope is open, every run list reads one Map of the live/indexed
   // records and the day folders in the 2-UTC-day recent window (never runs/archive/), loaded at the first read; this
   // state's own writes update it. A write by another process is not seen until the scope ends.
+  // The decisions cache lives in the same scope: decisions.all() and open() read decisions/ once; put and update keep it in
+  // step, a prune clears it, and a card written by another process shows at the next scope.
   let cache = null;
+  let decisionCache = null;
   let scopes = 0;
   let scopeNow = null;
   const recentMs = () => (scopeNow ? scopeNow() : now()) - (RECENT_DAYS - 1) * 86_400_000;
@@ -189,6 +192,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
         scopes -= 1;
         if (!scopes) {
           cache = null;
+          decisionCache = null;
           scopeNow = null;
         }
       };
@@ -273,17 +277,28 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     get: (id) => clone(p.get("decisions", id)),
     put: (d) => lock("decisions", () => {
       p.put("decisions", d.id, clone(d));
+      if (decisionCache) decisionCache.set(d.id, clone(d));
       return d;
     }),
-    // fn(decision | null) returns the next record, or undefined to write nothing; read, check and write run under the lock.
+    // fn(decision | null) returns the next record, or undefined to write nothing; read, check and write run under the lock,
+    // from the backend and never from the cache.
     update: (id, fn) => lock("decisions", () => {
       const cur = clone(p.get("decisions", id));
       const next = fn(cur);
       if (next === undefined) return cur;
       p.put("decisions", id, clone(next));
+      if (decisionCache) decisionCache.set(id, clone(next));
       return next;
     }),
-    all: () => p.all("decisions").map(clone).sort((a, b) => a.seq - b.seq),
+    // While a runs.withCache scope is open, the folder is read once, at the first call. A call made while the caller holds
+    // the decisions lock reads the files (and refreshes the cache): code that checks and then writes a card must see the
+    // answer another process wrote a moment ago.
+    all: () => {
+      if (scopes && !held.has("decisions") && decisionCache) return [...decisionCache.values()].map(clone).sort((a, b) => a.seq - b.seq);
+      const records = p.all("decisions");
+      if (scopes) decisionCache = new Map(records.map((d) => [d.id, d]));
+      return records.map(clone).sort((a, b) => a.seq - b.seq);
+    },
     open: () => decisions.all().filter((d) => d.status === "open"),
     // The highest seq ever issued: past every record and past the stored mark, which a prune keeps so an id it removed is
     // never reused. Raises the mark.
@@ -378,6 +393,7 @@ export function buildState(p, { store = null, now = () => Date.now() } = {}) {
     });
     Object.assign(removed, { testRuns: 0 }, p.prune?.({ first, ms }) ?? {});
     cache = null; // the prune removed records behind the cache's back
+    decisionCache = null;
     return removed;
   };
 

@@ -51,7 +51,7 @@ apm-flow supervisor say --now '<what runs now>' --stuck '<what is stuck, and why
 
 - In **Copilot** mode: never call `apm-flow decide <id> <option>` (the engine refuses it). Always write your advice on the decision card with `apm-flow decide recommend <id> <option> --why "<text>"` in `report.language`.
 - In **Autopilot** mode:
-  - **stalled** (`retry`, `fresh`, `hold`, `drop`): you may answer `hold` (or `hold --on <signal>[:<number>]`) and same-session/merge `retry`. Maintainer-only options (`fresh`, `drop`, or replacing a gone session) are refused: recommend one in `report.language` and notify the maintainer.
+  - **stalled** — If all recovery options are maintainer-only, use `apm-flow decide recommend <id> <option> --why "<text>"` in `report.language`. Recommend `fresh` or eligible `repin` for an unknown model key. Notify the maintainer. Never answer `hold` without `--on` in this case. Otherwise you may answer `hold` or same-session or merge `retry`.
   - **implementer-handoff**, **ask**, **quota**: maintainer-only. Never answer them. Recommend one option in `report.language` with `apm-flow decide recommend` and notify the maintainer.
 
 Before ending a turn, run `apm-flow supervisor checkpoint`.

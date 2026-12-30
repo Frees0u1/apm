@@ -1422,6 +1422,56 @@ test("collect: a no_report run also records its skills (#1026)", async (t) => {
   assert.deepEqual(got.skills.skills.map((x) => x.name), ["oil-ui"]);
 });
 
+test("collect: only a current structured model key error skips both re-asks", async (t) => {
+  const { collect } = await import("../workflow/lib/engine/delivery.mjs");
+  const error = "failed to construct executor: unknown model key retired: model not found";
+  const { finalTurn } = await import("../workflow/lib/engine/backends/test-support.mjs");
+  for (const kind of ["fatal", "prose", "stale", "previous", "other", "mixed", "untimed", "unidentified"]) {
+    const s = setup(t);
+    const r = await implementerRun(s);
+    if (kind === "previous") {
+      runs.updateRun(s.dir, r.run, { delivery: { dispatchedAt: new Date(s.engine.now()).toISOString(), previousTurn: "old" } });
+    }
+    const lastTurn = s.mem.lastTurn;
+    s.mem.lastTurn = (handle) => {
+      const turn = lastTurn(handle);
+      if (!turn || kind === "prose") return turn;
+      const failure = { item: { type: "error", message: error } };
+      if (kind === "mixed") return finalTurn([
+        { ...failure, timestamp: "2020-01-01T00:00:00Z" },
+        { item: { type: "assistant_message", text: "progress" }, timestamp: turn.at },
+      ]);
+      if (kind === "untimed") return finalTurn([{ ...failure, turnId: "new" }]);
+      if (kind === "unidentified") return finalTurn([failure]);
+      return { ...turn, id: kind === "previous" ? "old" : turn.id, error: kind === "other" ? "model not found" : error,
+        at: kind === "stale" ? "2020-01-01T00:00:00Z" : turn.at };
+    };
+    const immediate = kind === "fatal" || kind === "untimed";
+    for (let i = 0; i < (immediate ? 1 : 3); i++) {
+      s.mem.finish(r.run, kind === "prose" ? error : "", new Date(s.engine.now()).toISOString());
+      s.advance(130_000);
+      const ended = runs.transition(s.dir, r.run, "ended", {}, s.engine.now());
+      await collect(s.engine, [ended]);
+    }
+    assert.equal(runs.readRun(s.dir, r.run).state, "no_report", kind);
+    assert.equal(s.mem.sent.length, immediate ? 0 : 2, kind);
+    if (kind === "fatal") {
+      const { bindAgent } = await import("../workflow/lib/engine/implementers.mjs");
+      const { route } = await import("../workflow/lib/engine/tick.mjs");
+      const { readStalls } = await import("../workflow/lib/engine/stalls.mjs");
+      bindAgent(s.engine.state, 12, { agent: r.backend }, "create", s.engine.now());
+      s.engine.readLeftovers = () => ({ commits: ["abc123"] });
+      const ended = runs.readRun(s.dir, r.run);
+      route(s.engine, [ended]);
+      route(s.engine, [ended]);
+      const stalls = readStalls(s.engine.state);
+      assert.equal(stalls.length, 1);
+      assert.equal(stalls[0].cause, "executor-unknown-model-key");
+      assert.match(stalls[0].reason, /model key is unknown/);
+    }
+  }
+});
+
 // An accepted design (the PR is no longer a draft) never goes back to PendingDesign.
 const implementerRun = async (s, run = "i1") => {
   const r = runs.createRun(s.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", run }, s.engine.now()), s.engine.now());

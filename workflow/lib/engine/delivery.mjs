@@ -10,6 +10,7 @@
 // (a verifier starts on a head whose checks are green and whose implementer is not mid-turn; a red head stops a live
 // one), and "every PendingReview PR has a verdict for its head or a live verifier run; otherwise the engine queues one"
 // (subject to admit(), like every job).
+import { UNKNOWN_MODEL_KEY } from "./stalls.mjs";
 import { engineState } from "./state/index.mjs";
 import { stateFromAgent } from "./backend.mjs";
 import { hasActiveTest } from "../test-slot.mjs";
@@ -316,6 +317,20 @@ export async function collect(engine, runs) {
     if (r.quotaProbe) {
       clearQuotaRejection(engine.dir, r.quotaProbe, now);
       updateRun(engineState(engine), r.run, { quotaProbe: null }, now);
+    }
+    const errorTime = turn?.errorAt === undefined ? turn?.at : turn.errorAt;
+    const currentError = errorTime === null
+      ? Boolean(turn.id && !turn.text)
+      : Date.parse(errorTime) >= Date.parse(asked ?? dispatched ?? r.times?.started);
+    if (r.role === "implementer" && !stale && turn && turnKey(turn) !== r.delivery?.failedTurn &&
+        currentError && /^failed to construct executor: unknown model key\b/i.test(turn.error)) {
+      const lastError = "The executor could not start because the session model key is unknown.";
+      transition(engineState(engine), r.run, "no_report", {
+        note: lastError, skills: await readSkills(engine, backend, r),
+        delivery: { ...r.delivery, checked, lastError, stallCause: UNKNOWN_MODEL_KEY },
+      }, now);
+      out.push({ run: r.run, to: "no_report", checked });
+      continue;
     }
     const grace = engine.reportGraceMs ?? (backend.kind === "paseo" ? 30_000 : 0);
     const idleSince = r.delivery?.idleObservedAt ?? r.times?.ended;

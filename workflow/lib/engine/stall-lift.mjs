@@ -7,7 +7,7 @@ import { resolveProvider } from "../providers.mjs";
 import { isPinStall, providerEnabled, runtimeGates } from "./admit.mjs";
 import { listBindings, postEvent, unstallBinding } from "./implementers.mjs";
 import { liveSession } from "./recovery.mjs";
-import { readStalls } from "./stalls.mjs";
+import { UNKNOWN_MODEL_KEY, readStalls } from "./stalls.mjs";
 
 // The tick rechecks what keeps a binding from its turn: a stall whose cause is gone, and a wait that holds (waits.mjs).
 export { holdReleaseStep, waitPatch, waitStep } from "./waits.mjs";
@@ -87,7 +87,7 @@ export function pinStallRecovery(engine) {
 export async function stallRecheck(engine) {
   if (engine.dryRun) return [];
   const out = pinStallRecovery(engine);
-  const gone = new Set(readStalls(engine.state).filter((s) => s.sessionGone && s.kind === "implementer" && !NOT_LIVE_SESSION.test(s.reason)).map((s) => s.issue));
+  const gone = new Set(readStalls(engine.state).filter((s) => s.cause !== UNKNOWN_MODEL_KEY && s.sessionGone && s.kind === "implementer" && !NOT_LIVE_SESSION.test(s.reason)).map((s) => s.issue));
   for (const b of listBindings(engine.state)) {
     if (!b.stall || !gone.has(b.issue) || b.replaceApproved || b.freshSession || !b.agent?.kind) continue;
     const backend = engine.backends?.[b.agent.kind];

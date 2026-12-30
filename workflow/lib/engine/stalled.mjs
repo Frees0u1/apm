@@ -36,7 +36,7 @@ import { isVerifierLoopCard } from "./verifier-loop.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
-import { clearStall, readStalls, recordStall } from "./stalls.mjs";
+import { UNKNOWN_MODEL_KEY, clearStall, readStalls, recordStall } from "./stalls.mjs";
 import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
 import { isGapRule } from "./rule-gaps.mjs";
 import { FOLLOW_UP_ROLE, readOnlyProposal, stillUnresolved } from "./follow-up-missing.mjs";
@@ -378,7 +378,7 @@ function stallOptions(engine, s, original, repin = null) {
   const target = where(s);
   const gone = [s.issue ? `#${s.issue} returns to Triage` : null, pr ? `PR #${pr} is closed (branch kept)` : null].filter(Boolean).join(" and ");
   return [
-    retry,
+    ...(s.cause === UNKNOWN_MODEL_KEY ? [] : [retry]),
     ...fresh,
     ...repinOpt,
     {
@@ -424,7 +424,7 @@ function stalledDecision(engine, s, now, snap = null, { gates = null, repin = re
     facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
     options: stallOptions(engine, s, original, repin),
     ...(replaceOpenId ? { replaceOpen: true, replaceOpenId } : {}),
-    context: { stall: s.key, at: s.at, kind: s.kind, ...(repin ? { repin } : {}) },
+    context: { stall: s.key, at: s.at, kind: s.kind, ...(s.cause ? { cause: s.cause } : {}), ...(repin ? { repin } : {}) },
   }, now);
   return replaceOpenId && !res.created ? null : res.decision;
 }
@@ -561,6 +561,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   if (d.kind === "ask") return authorized || (isVerifierLoopCard(d) && opt !== "approve") ? [] : reject();
   if (d.kind !== "stalled") return done("ignored");
   if (!stall) return done("ignored-lifted");
+  if (stall.cause === UNKNOWN_MODEL_KEY && opt === "retry") return reject();
   const chosen = d.options.find((o) => o.id.toLowerCase() === opt);
   if (chosen?.maintainerOnly && !authorized) return reject();
   if (opt === "drop") {
@@ -597,6 +598,7 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
   }
   if (opt === "hold") {
     const on = d.answer.on ? subscriptionOf(d.answer.on) : null;
+    if (stall.cause === UNKNOWN_MODEL_KEY && !on && !authorized) return reject();
     // The release retries the stall as the engine; when that retry is the maintainer's, so is a hold that ends in it.
     if (on && !authorized && d.options.some((o) => o.id === "retry" && o.maintainerOnly)) return reject();
     engine.store?.addRuntime?.({

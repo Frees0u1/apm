@@ -632,3 +632,64 @@ test("cliEngine: the engine's state is the object stateOf(dir) returns (AC-6)", 
   assert.equal(stateOf(engine.dir), engine.state);
   assert.equal(engineState(engine), stateOf(engine.dir));
 });
+
+// The per-tick decisions cache:decisions.all() and open() read decisions/ once inside a runs.withCache scope.
+function decisionState() {
+  const docs = new Map();
+  const reads = { all: 0 };
+  const prims = {
+    get: (space, key) => structuredClone(docs.get(`${space}/${key}`)) ?? null,
+    put: (space, key, value) => void docs.set(`${space}/${key}`, structuredClone(value)),
+    del: (space, key) => void docs.delete(`${space}/${key}`),
+    all: (space) => {
+      if (space === "decisions") reads.all += 1;
+      return [...docs].filter(([k]) => k.startsWith(`${space}/`)).map(([, v]) => structuredClone(v));
+    },
+    named: (name, fn) => fn(),
+  };
+  return { state: buildState(prims), reads, docs };
+}
+const card = (id, seq, status = "open") => ({ id, seq, status, at: "2026-12-01T00:00:00.000Z" });
+
+test("state/decisions cache: all and open read decisions once per scope; put and update keep the cache in step (AC-4)", () => {
+  const { state: s, reads, docs } = decisionState();
+  s.decisions.put(card("d-1", 1));
+  s.runs.withCache(() => {
+    for (let i = 0; i < 4; i += 1) {
+      assert.equal(s.decisions.all().length, 1);
+      assert.equal(s.decisions.open().length, 1);
+    }
+    s.decisions.put(card("d-2", 2));
+    assert.deepEqual(s.decisions.open().map((d) => d.id), ["d-1", "d-2"]);
+    s.decisions.update("d-1", (d) => ({ ...d, status: "answered" }));
+    assert.deepEqual(s.decisions.open().map((d) => d.id), ["d-2"]);
+    docs.set("decisions/d-3", card("d-3", 3)); // another process: seen at the next scope
+    assert.equal(s.decisions.all().length, 2);
+    assert.equal(s.decisions.update("d-3", (d) => ({ ...d, status: "answered" })).status, "answered", "update reads the backend");
+  });
+  assert.equal(reads.all, 1);
+  assert.equal(s.decisions.all().length, 3, "outside a scope every call reads the files");
+  assert.equal(reads.all, 2);
+});
+
+test("state/decisions cache: a prune clears the cache (AC-4)", () => {
+  const { state: s } = decisionState();
+  s.decisions.put({ ...card("d-1", 1, "dismissed"), closedAt: "2026-11-01T00:00:00.000Z" });
+  s.runs.withCache(() => {
+    assert.equal(s.decisions.all().length, 1);
+    s.prune({ keepDays: 1, at: Date.parse("2026-12-20T00:00:00Z") });
+    assert.equal(s.decisions.all().length, 0);
+  });
+});
+
+test("state/decisions cache: a read under the decisions lock sees a card another process wrote (AC-4)", () => {
+  const { state: s, docs } = decisionState();
+  s.decisions.put(card("d-1", 1));
+  s.runs.withCache(() => {
+    assert.equal(s.decisions.open().length, 1);
+    docs.set("decisions/d-1", card("d-1", 1, "answered")); // another process answers the card
+    assert.equal(s.decisions.open().length, 1, "outside the lock the cache serves the tick");
+    s.lock("decisions", () => assert.equal(s.decisions.open().length, 0, "under the lock the files decide"));
+    assert.equal(s.decisions.open().length, 0, "the lock read refreshed the cache");
+  });
+});

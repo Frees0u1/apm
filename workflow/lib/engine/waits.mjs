@@ -22,7 +22,7 @@ import { SUBSCRIBE_ROLES } from "../report.mjs";
 import { resumeSlot, waitingSlot } from "./reviews.mjs";
 import { listIndexedRuns, listRuns, readRun, updateRun } from "./runs.mjs";
 import { retryStall } from "./stalled.mjs";
-import { readStalls } from "./stalls.mjs";
+import { UNKNOWN_MODEL_KEY, readStalls } from "./stalls.mjs";
 
 import { enqueueJobs } from "./queue.mjs";
 import { subscriptionOf, subscriptionText } from "./subscription.mjs";
@@ -231,6 +231,7 @@ export async function holdReleaseStep(engine, snap, enqueue = null) {
       if (!removed.length) continue;
       const stall = readStalls(engine.state).find((s) => s.key === hold.stall?.key && s.at === hold.stall?.at);
       if (!stall) continue;
+      if (stall.cause === UNKNOWN_MODEL_KEY) continue;
       const jobs = retryStall(engine, stall, {
         by: "engine", key: `hold-release:${hold.id}`, cause: hold.decision, now: engine.now(),
         why: `released because ${subscriptionText(sub)} holds (${text})`,

@@ -104,7 +104,7 @@ function backlogSkip(engine, snap, runs, gates) {
   const snapAt = Date.parse(snap.at) || 0;
   const backlogNums = new Set(snap.issues.filter((i) => labelNames(i).includes("Backlog")).map((i) => i.number));
   const justPromoted = new Set(
-    engineState(engine).events.read({ kind: "backlog.promote" })
+    engineState(engine).events.read({ kind: "backlog.promote", since: snapAt })
       .filter((e) => e.issue && backlogNums.has(e.issue) && Date.parse(e.at) >= snapAt)
       .map((e) => e.issue),
   );

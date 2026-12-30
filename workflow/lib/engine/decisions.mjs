@@ -12,6 +12,7 @@
 // quota now) and what each option does; it is answered with `apm-flow decide <id> <option> [--note ...]`, and the
 // supervisor may store a recommendation on it (`apm-flow decide recommend <id> <option> --why ...`). The engine applies
 // the answer (tick.mjs route); it never guesses.
+import { UNKNOWN_MODEL_KEY } from "./stalls.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { sameName } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
@@ -276,6 +277,9 @@ export function decide(st, id, option, { pattern, note = null, by = null, fromAg
         if (checkMaintainer && !isMaintainer(by, maintainers)) throw err(`decision ${id}: --on releases the hold into a maintainer-only retry: ${notMaintainer(by, maintainers)}`, "MAINTAINER_ONLY");
       }
     }
+    if (fromAgent && o.id === "hold" && !sub && d.context?.cause === UNKNOWN_MODEL_KEY) {
+      throw err(`decision ${id}: recommend a new session or specify --on`, "MAINTAINER_ONLY");
+    }
     const next = { ...d, status: "answered", answer: { option: o.id, ...(pattern === undefined ? {} : { pattern }), note: note || null, by, ...(fromAgent ? { fromAgent: true } : {}), ...(sub ? { on: { signal: sub.signal, target: sub.target } } : {}), at: new Date(now).toISOString(), applied: null } };
     state.decisions.put(next);
     state.events.append({ kind: "decision.answer", id, option: o.id, by, ...(note ? { note } : {}) }, now);
@@ -407,6 +411,8 @@ export function markLifted(st, id) {
 // closed). Returns the ids closed.
 export function dismissDecisions(st, pick, reason, now = Date.now()) {
   const state = stateOf(st);
+  // Most calls close nothing: look first without the lock (the tick's cache), then pick again from the files under it.
+  if (!state.decisions.open().some(pick)) return [];
   return state.lock("decisions", () => {
     const ids = [];
     for (const d of state.decisions.open().filter(pick)) {
