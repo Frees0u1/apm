@@ -2217,7 +2217,7 @@ test("supervisor: when the session write is refused after the rights moved, the 
   assert.equal(r.ok, true);
   assert.equal(r.other.id, "old");
   assert.equal(claimSession(dir, { now: T0, paseoAgentId: second, authorizedAgentId }).resumed, true, "a retry resumes");
-  // Two claims at once: the mutex orders them, so the second one meets the winner's fresh claim and loses.
+  // A later claim meets the winner's fresh claim and loses. One winner among concurrent claims rests on the existing editSession mutex.
   assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, authorizedAgentId }).ok, false, "the rotated-away agent cannot take it back");
   assert.equal(readSession(dir).paseoAgentId, second);
 });
