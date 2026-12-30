@@ -190,6 +190,7 @@ export function speedGaugeSvg(position: number | null, color: string, track: str
 // of that hour. Each segment draws as its own line. A one-point segment draws as a dot. Empty input draws
 // the axis only. `perHour` is the only conversion from percent per minute to percent per hour. The top
 // label and the y coordinates share one positive upper bound, also when every value is zero or missing.
+// The labels show the numbers only, so long values fit the label column. The face caption names the unit.
 export function speedChartSvg(segments: SpeedSegment[], now: number, color: string, track: string, sizeOrOptions: number | { size?: number; labelColor?: string } = DIAL_SIZE): string {
   const size = typeof sizeOrOptions === "number" ? sizeOrOptions : (sizeOrOptions.size ?? DIAL_SIZE);
   const labelColor = typeof sizeOrOptions === "number" ? track : (sizeOrOptions.labelColor ?? track);
@@ -217,7 +218,7 @@ export function speedChartSvg(segments: SpeedSegment[], now: number, color: stri
     return plotBottom - ratio * plotH;
   };
   const fmt = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : `${pad}`);
-  const topText = `${String(top)} %/h`;
+  const topText = String(top);
   const axis = `<path d="M${fmt(plotLeft)} ${fmt(plotBottom)} L${fmt(plotRight)} ${fmt(plotBottom)}" fill="none" stroke="${track}" stroke-width="1"/>`;
   const labels = `<text x="${fmt(plotLeft - 2)}" y="${fmt(plotTop + 3)}" font-size="6" text-anchor="end" dominant-baseline="middle" fill="${labelColor}">${topText}</text>` +
     `<text x="${fmt(plotLeft - 2)}" y="${fmt(plotBottom)}" font-size="6" text-anchor="end" dominant-baseline="middle" fill="${labelColor}">0</text>`;

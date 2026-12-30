@@ -132,6 +132,12 @@ test("speedSeries: a sample before the cutoff can serve as the base of the first
   assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[0.666667, 2], [0.5]]);
 });
 
+test("speedSeries: a reading exactly at the one-hour cutoff is kept", () => {
+  const segments = speedSeries(speedWin(40, hist([75, 10], [60, 20], [55, 30], [0, 40])), NOW);
+  assert.ok(segments.flat().some((p) => p.at === NOW - H), "the hour is inclusive");
+  assert.deepEqual(segments.map((s) => s.map((p) => near(p.perMinute))), [[0.666667, 2]]);
+});
+
 test("speedHeat: 0 at 5 h or more, 1 at 1 h, 2 at 15 min or less, steady between", () => {
   assert.equal(speedHeat(0), 0);
   assert.equal(speedHeat(100 / 300), 0);

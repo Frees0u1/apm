@@ -287,8 +287,8 @@ test("speedChartSvg: segments stay separate, points stay in the viewBox, and the
   assert.match(svg, /data-segment="0"/);
   const topY = Math.min(...coords.map((m) => Number(m[2])));
   assert.equal(topY, 3);
-  // the top label shows the same bound the points scale to, in %/h
-  assert.match(svg, />60 %\/h<\/text>/);
+  // the top label shows the same bound the points scale to
+  assert.match(svg, />60<\/text>/);
   assert.match(svg, />0<\/text>/);
   assert.ok(svg.includes('fill="#l"'), "labels use the readable label colour");
 });
@@ -304,6 +304,16 @@ test("speedChartSvg: the hour maps start, midpoint and end to the left, centre a
   assert.equal(cxOf(NOW), 61);
 });
 
+test("speedChartSvg: a long top value gives a number-only label that fits the label column", () => {
+  // 0.0728 %/min is 4.368 %/h, so the top is 4.37. The label shows the number only: the face caption
+  // already names %/h, and a unit in the SVG would push long values past the left viewBox edge.
+  const svg = speedChartSvg([[{ at: NOW - 30 * MIN, perMinute: 0.05 }, { at: NOW, perMinute: 0.0728 }]], NOW, "#h", "#t");
+  const label = svg.match(/<text[^>]*>([^<]*)<\/text>/)![1];
+  assert.equal(label, "4.37");
+  assert.doesNotMatch(svg, /%\/h/);
+  assert.ok(label.length <= 5, "four characters at font-size 6 fit the 20-unit label column");
+});
+
 test("speedChartSvg: empty, zero-only and one-point inputs give valid SVG with no NaN", () => {
   for (const svg of [speedChartSvg([], NOW, "#h", "#t"), speedChartSvg([[{ at: NOW, perMinute: 0.5 }]], NOW, "#h", "#t"), speedChartSvg([[{ at: NOW, perMinute: 0 }]], NOW, "#h", "#t")]) {
     assert.match(svg, /^<svg /);
@@ -312,8 +322,8 @@ test("speedChartSvg: empty, zero-only and one-point inputs give valid SVG with n
   }
   assert.match(speedChartSvg([[{ at: NOW, perMinute: 0.5 }]], NOW, "#h", "#t"), /<circle /);
   // zero-only input falls back to a positive bound, so the point stays finite at the bottom
-  assert.match(speedChartSvg([[{ at: NOW, perMinute: 0 }]], NOW, "#h", "#t"), />1 %\/h<\/text>/);
-  assert.match(speedChartSvg([], NOW, "#h", "#t"), />1 %\/h<\/text>/);
+  assert.match(speedChartSvg([[{ at: NOW, perMinute: 0 }]], NOW, "#h", "#t"), />1<\/text>/);
+  assert.match(speedChartSvg([], NOW, "#h", "#t"), />1<\/text>/);
   assert.equal(speedChartSvg([], NOW, "#h", "#t").match(/data-segment="/g), null, "empty input draws the axis only");
 });
 
