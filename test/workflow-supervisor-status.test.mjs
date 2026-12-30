@@ -7,11 +7,14 @@ import {
   buildSupervisorInbox,
   prStatusReader,
   pruneSupervisorOutcomes,
+  quietPendingStatus,
   recordSupervisorOutcome,
   SUPERVISOR_FAILED_NOTES,
   SUPERVISOR_HANDLED_MS,
   SUPERVISOR_OUTCOME_KEEP_MS,
+  SUPERVISOR_QUIET_NOTES,
 } from "../workflow/lib/engine/supervisor-status.mjs";
+import { classifyForYou, countNeedsYou } from "../shared/for-you.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 
 const T0 = Date.parse("2026-12-24T12:00:00.000Z");
@@ -256,4 +259,82 @@ test("AC-8: a handled outcome still wins, and the ledger state of a new head is 
   doc.outcomes[`pr:30:${H1}`] = { kind: "pr", state: "handled", note: "approved", at: iso(T0) };
   assert.deepEqual(statusOf30(doc), { state: "handled", note: "approved", at: iso(T0) });
   assert.equal(prStatusReader({ supervisorDoc: doc })(30, H2).state, "pending");
+});
+
+test("AC-4 (#2628): quiet period attaches localized note and noteMsg to waiting PR cards while keeping pending state, counts, and non-pending states unchanged", () => {
+  // T0 is 2026-12-24T12:00:00Z = 20:00 in Asia/Singapore.
+  const sameDayUntil = "2026-12-24T15:30:00.000Z"; // 23:30 in Asia/Singapore
+  const nextDayUntil = "2026-12-24T17:30:00.000Z"; // 2026-12-25 01:30 in Asia/Singapore
+
+  const qPausedSame = quietPendingStatus({ reason: "paused", until: sameDayUntil }, { now: T0, timeZone: "Asia/Singapore" });
+  assert.deepEqual(qPausedSame, {
+    state: "pending",
+    note: "Supervisor is paused until 23:30.",
+    at: null,
+    noteMsg: { key: "kit.forYou.supervisor.quiet.pausedUntil", vars: { time: "23:30" } },
+  });
+
+  const qExhaustedNext = quietPendingStatus({ reason: "exhausted", until: nextDayUntil }, { now: T0, timeZone: "Asia/Singapore" });
+  assert.deepEqual(qExhaustedNext, {
+    state: "pending",
+    note: "Supervisor is out of quota until 2026-12-25 01:30.",
+    at: null,
+    noteMsg: { key: "kit.forYou.supervisor.quiet.exhaustedUntil", vars: { time: "2026-12-25 01:30" } },
+  });
+  assert.doesNotMatch(qExhaustedNext.note, /exhausted/i);
+
+  const qNoEnd = quietPendingStatus({ reason: "exhausted", until: null }, { now: T0, timeZone: "Asia/Singapore" });
+  assert.deepEqual(qNoEnd, {
+    state: "pending",
+    note: SUPERVISOR_QUIET_NOTES.exhausted,
+    at: null,
+    noteMsg: { key: "kit.forYou.supervisor.quiet.exhausted" },
+  });
+  assert.doesNotMatch(qNoEnd.note, /exhausted/i);
+
+  const supervisorDoc = {
+    quiet: { since: T0 - 60_000, until: sameDayUntil, reason: "paused", provider: null },
+    ledger: {
+      "review:30": { id: "review:30", kind: "review", subject: { pr: 30, head: H1 }, deliveries: [], acked: null, first: T0 - 30_000 },
+      "review:31": { id: "review:31", kind: "review", subject: { pr: 31, head: H1 }, deliveries: [], acked: { at: iso(T0 - 1000), by: "supervisor:a1", reason: "risky" }, first: T0 - 30_000 },
+      "review:32": { id: "review:32", kind: "review", subject: { pr: 32, head: H1 }, deliveries: [], acked: { at: iso(T0 - 1000), by: "engine", reason: "idle" }, first: T0 - 30_000 },
+    },
+    outcomes: {
+      [`pr:33:${H1}`]: { kind: "pr", state: "handled", note: "approved", at: iso(T0 - 1000) },
+      [`pr:34:${H1}`]: { kind: "pr", state: "failed", code: "checks", note: "CI red", at: iso(T0 - 1000) },
+    },
+  };
+
+  const inbox = buildSupervisorInbox({ mode: "autopilot", supervisorDoc, now: T0, timeZone: "Asia/Singapore" });
+  assert.deepEqual(inbox.quietPrStatus, qPausedSame);
+  assert.deepEqual(inbox.byKey[`pr:30:${H1}`], qPausedSame, "pending ledger PR gets quiet note");
+  assert.equal(inbox.byKey[`pr:31:${H1}`].state, "escalated", "escalated stays unchanged");
+  assert.equal(inbox.byKey[`pr:32:${H1}`].state, "out-of-scope", "out-of-scope stays unchanged");
+  assert.equal(inbox.byKey[`pr:33:${H1}`].state, "handled", "handled stays unchanged");
+  assert.equal(inbox.byKey[`pr:34:${H1}`].state, "failed", "failed stays unchanged");
+
+  // prStatusReader agrees and keeps state pending (never escalated in merge queue).
+  const readPr = prStatusReader({ supervisorDoc, now: T0, timeZone: "Asia/Singapore" });
+  assert.deepEqual(readPr(30, H1), qPausedSame);
+  assert.deepEqual(readPr(35, H1), qPausedSame);
+  assert.equal(readPr(31, H1).state, "escalated");
+
+  // classifyForYou applies quietPrStatus to eligible waiting PRs without a byKey entry, leaves mine and drafts out-of-scope, and keeps countNeedsYou unchanged.
+  const fy = classifyForYou({
+    supervisorMode: "autopilot",
+    supervisorInbox: inbox,
+    prs: [
+      { pr: 30, title: "in ledger", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
+      { pr: 35, title: "not in ledger yet", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
+      { pr: 36, title: "mine", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", mine: true },
+      { pr: 37, title: "draft", headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "pass", verdict: "none" },
+    ],
+  });
+  const byPr = new Map(fy.needsYou.items.filter((i) => i.kind === "pr").map((i) => [i.pr, i.supervisorStatus]));
+  assert.deepEqual(byPr.get(30), qPausedSame);
+  assert.deepEqual(byPr.get(35), qPausedSame);
+  assert.equal(byPr.get(36).state, "out-of-scope");
+  assert.equal(byPr.get(37).state, "out-of-scope");
+  // Only mine (36) and draft (37) count in Needs you; pending quiet PRs (30, 35) do not increase countNeedsYou.
+  assert.equal(countNeedsYou(fy.needsYou.items).counts.pr, 2);
 });
