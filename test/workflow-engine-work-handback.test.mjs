@@ -160,6 +160,20 @@ test("handback: a fail on the current head drops the verifier's event and queues
   assert.equal(readQueue(s.dir).length, 1);
 });
 
+test("handback: a requeued verifier revise event on the current head is still dropped (#2575)", async (t) => {
+  const s = setup(t, { issues: [issue(12, ["Working", "Manual"])], prs: [pr(30, 12, ["Manual", "Working"])], verdict: true });
+  const agent = agentIn(s);
+  impl.postEvent(s.state, 12, { key: "revise:requeued-r1", kind: "revise", head: H1, source: "verifier", pr: 30, text: "evidence" }, T0);
+  impl.beginTurn(s.state, 12, { run: "r1", kind: "revise", head: H1, events: impl.readBinding(s.state, 12).inbox, pr: 30 }, T0);
+  impl.requeueTurn(s.state, { run: "r1", role: "implementer", phase: "revise", ref: { issue: 12, pr: 30 } }, "lost", T0 + 1000);
+  assert.equal(impl.readBinding(s.state, 12).inbox[0].head, null);
+  assert.equal(impl.readBinding(s.state, 12).inbox[0].fromHead, H1);
+  request(s, { agent: agent.agentId });
+  await workStep(s.engine, s.snapshot);
+  assert.deepEqual(impl.readBinding(s.state, 12).inbox, [], "requeued verifier revise event is dropped on handback");
+  assert.deepEqual(readQueue(s.dir).map((q) => [q.job.role, q.job.pr, q.job.cause]), [["verifier", 30, `handback:12@${H1}`]]);
+});
+
 test("handback: a head with a pass or no verdict queues no verifier job", async (t) => {
   const s = setup(t, manualItems());
   request(s, { agent: agentIn(s).agentId });

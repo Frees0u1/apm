@@ -370,7 +370,7 @@ async function handback(engine, snap, req, { rateLimited }) {
     const head = prObj.headRefOid ?? null;
     // A fail only for evidence stays on the head: the verifier looks at it again, and its own report replaces the fail.
     if (head && verdictFor(gh.issueItems(prObj.number), head, config) === "fail") {
-      const stale = (readBinding(state, issue)?.inbox ?? []).filter((e) => e.source === "verifier" && e.kind === "revise" && e.head === head).map((e) => e.key);
+      const stale = (readBinding(state, issue)?.inbox ?? []).filter((e) => e.source === "verifier" && e.kind === "revise" && (e.head ?? e.fromHead) === head).map((e) => e.key);
       dropStale(state, issue, stale, now);
       enqueueJobs(state, [{ role: "verifier", issue, pr: prObj.number, cause: `handback:${issue}@${head}` }], now);
     }

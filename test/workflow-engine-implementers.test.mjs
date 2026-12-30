@@ -1312,3 +1312,31 @@ test("requeueTurn: an unused inbox event on an old head still drops with impleme
   assert.equal(drops[0].issue, 12);
   assert.deepEqual(drops[0].keys, ["revise:unused-old-head"]);
 });
+
+test("requeueTurn: requeued ci-fix and sync-main events keep head and drop on a new PR head (#2575)", async (t) => {
+  for (const kind of ["ci-fix", "sync-main"]) {
+    const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+    const first = (await tick(engine)).started[0].run;
+    snapshot.prs.push(pr(30, 12, H0));
+    mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", head: H0 }));
+    advance(30_000);
+    await tick(engine);
+    const key = `${kind}:head-bound`;
+    impl.postEvent(engine.state, 12, { key, kind, head: H0, source: "engine", text: `${kind} on H0`, pr: 30 }, engine.now());
+    advance(30_000);
+    const t1 = await tick(engine);
+    const started = t1.started.find((s) => s.job.role === "implementer");
+    assert.ok(started, `${kind} turn starts on head H0`);
+    const run = runs.readRun(dir, started.run);
+    snapshot.prs[0].headRefOid = H1;
+    runs.transition(dir, run.run, "lost", { note: "lost", routed: { at: new Date(engine.now()).toISOString(), next: "retry" } }, engine.now());
+    impl.requeueTurn(engine.state, run, "lost", engine.now());
+    assert.equal(impl.readBinding(engine.state, 12).inbox[0].head, H0, `${kind} keeps its head on requeue`);
+    advance(30_000);
+    const t2 = await tick(engine);
+    assert.equal(t2.started.filter((s) => s.job.role === "implementer").length, 0, `${kind} does not dispatch on new head`);
+    const drops = readEvents(dir, { kind: "implementer.drop" });
+    assert.equal(drops.length, 1);
+    assert.deepEqual(drops[0].keys, [key]);
+  }
+});

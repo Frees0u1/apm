@@ -31,6 +31,8 @@ import { listRuns, transition } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
 
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
+// Events that describe a single PR head and still go stale if the PR moves to another head during a requeued turn.
+const HEAD_BOUND_KINDS = new Set(["ci-fix", "sync-main"]);
 // A merged turn takes the kind of its most urgent event.
 const PRIORITY = ["sync-main", "ci-fix", "revise", "review-fix", "implement"];
 // Bounded loops (section 11.6): CI fixes per head, merge syncs, turns per issue, and automatic recoveries in a row (a
@@ -332,10 +334,11 @@ export function requeueTurn(state, run, reason, now = Date.now(), { countRecover
   const b = editBinding(state, issue, (b) => {
     const own = b.turn?.run === run.run;
     // The turn's events are sent again: they give back the budgets they used, so a recovered turn counts once.
-    // Requeued events clear `head` to null so a commit pushed during the turn does not make them stale.
+    // Requeued events whose cause survives a head change clear `head` to null (keeping `fromHead` for head-aware
+    // readers such as work handback). Head-bound events (ci-fix, sync-main) keep `head` so they still drop on a new head.
     if (own) b.counts = countTurn(b.counts, b.turn.events, b.turn.head, -1);
     const events = own
-      ? b.turn.events.map((e) => ({ ...e, head: null }))
+      ? b.turn.events.map((e) => (HEAD_BOUND_KINDS.has(e.kind) ? e : { ...e, head: null, ...(e.head ? { fromHead: e.head } : {}) }))
       : [{ key: `retry:${run.run}`, kind: TURN_KINDS.includes(run.phase) ? run.phase : run.ref?.pr ? "revise" : "implement", head: null, source: "engine", text: `Continue the ${run.phase ?? "implement"} work of run ${run.run}.`, at: new Date(now).toISOString() }];
     const keys = events.map((e) => e.key);
     b.inbox = [...events, ...b.inbox.filter((e) => !keys.includes(e.key))];
