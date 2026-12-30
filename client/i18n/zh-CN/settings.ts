@@ -86,6 +86,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.apm.backApm": "APM",
   "settings.apm.backApmA11y": "返回 APM 视图",
   "settings.apm.pageTitle": "APM 配置 · {repo}",
+  "settings.apm.title": "APM 配置",
   "settings.apm.changesTo": { other: "对 {profile} 的 {count} 项更改" },
   "settings.apm.noProfile": "没有活动配置档",
   "settings.apm.discardA11y": "放弃更改",

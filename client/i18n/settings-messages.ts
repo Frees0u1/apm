@@ -103,6 +103,7 @@ export const settingsMessages = {
   "settings.apm.backApm": "APM",
   "settings.apm.backApmA11y": "Back to the APM view",
   "settings.apm.pageTitle": "APM configuration · {repo}",
+  "settings.apm.title": "APM configuration",
   "settings.apm.changesTo": { one: "{count} change to {profile}", other: "{count} changes to {profile}" },
   "settings.apm.noProfile": "No active profile",
   "settings.apm.discardA11y": "Discard the changes",

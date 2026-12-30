@@ -106,3 +106,32 @@ export function saveTargets(view: Pick<ConfigView, "profile" | "selection" | "so
   const split = splitSave(view, edits);
   return [...(Object.keys(split.profile).length ? [view.profile ?? ""] : []), ...(Object.keys(split.settings).length ? [SETTINGS_FILE] : [])].join(", ");
 }
+
+// The wide label column width for monospace SettingRow labels (docs/design.md 1.7, 9.4). Monospace dotted
+// config keys are longer than prose labels, so they get a wider column; prose rows stay at 200 px.
+export const MONO_LABEL_WIDTH = 280;
+
+// Split a dotted config key at dot boundaries, keeping the dot with the segment before it.
+// "dispatch.capacity.implementer" becomes ["dispatch.", "capacity.", "implementer"].
+// A key with no dot returns as one segment. Empty segments stay, so the join never loses a dot.
+export function splitDottedKey(key: string): string[] {
+  if (!key.includes(".")) return [key];
+  const parts = key.split(".");
+  return parts.map((p, i) => (i < parts.length - 1 ? `${p}.` : p));
+}
+
+// The heading of the APM configuration page: the short localized title on compact,
+// the full "title · repo" text on wide. The accessible name always stays the full text.
+export function apmHeading(compact: boolean, title: string, full: string): string {
+  return compact ? title : full;
+}
+
+// A renamed-key migration warning with its backticked command taken out.
+// The text keeps the command without backticks, and `command` holds it for the copy row.
+// A warning with no backticked span has a null command and keeps its text as is.
+export type MigrationWarning = { text: string; command: string | null };
+export function parseMigrationWarning(warning: string): MigrationWarning {
+  const m = /`([^`]+)`/.exec(warning);
+  if (!m) return { text: warning, command: null };
+  return { text: warning.replace(/`([^`]+)`/g, "$1"), command: m[1] };
+}

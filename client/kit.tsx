@@ -2,10 +2,11 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ReturnKeyTypeOptions, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
+import { MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-actions";
 import { errorText } from "./format";
 import { useT } from "./i18n";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
@@ -248,17 +249,25 @@ export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", chi
 
 // The toast comes from the caller: this banner also renders inside Sheet, where host hooks are not safe on native.
 export function GhBanner({ toast, onRetry }: { toast: ToastApi; onRetry?(): void }) {
-  const { c } = useUi();
   const t = useT();
   const cmd = "gh auth login";
   // GH_SIGNED_OUT is what signedOut() looks for in an error; the banner shows the catalog text.
   return (
     <Banner text={t("kit.ghSignedOut")} onRetry={onRetry} retryLabel={t("kit.checkAgain")}>
-      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
-        <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{cmd}</Text>
-        <IconButton icon="Copy" label={t("kit.copyCommand")} onPress={() => void copyText(cmd).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")))} />
-      </View>
+      <CommandRow command={cmd} toast={toast} />
     </Banner>
+  );
+}
+
+// A monospace command row with a copy button, as the gh banner shows it. The caller holds the toast.
+export function CommandRow({ command, toast }: { command: string; toast: ToastApi }) {
+  const { c } = useUi();
+  const t = useT();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
+      <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{command}</Text>
+      <IconButton icon="Copy" label={t("kit.copyCommand")} onPress={() => void copyText(command).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")))} />
+    </View>
   );
 }
 
@@ -500,11 +509,23 @@ export function SettingGroup({ title, aside, children }: { title: string; aside?
   );
 }
 
-// label, control, optional source badge and trailing button. Wide: a 200 px label column, the control beside it. Compact: the label
-// above the control; `inline` (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
+// label, control, optional source badge and trailing button. Wide: a 200 px label column (280 px for monospace
+// dotted keys, docs/design.md 1.7), the control beside it. Compact: the label above the control; `inline`
+// (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
+// A monospace dotted label wraps only after a dot: on web a `wbr` break (no copied character), on native a
+// zero-width space. Copying on web gives the exact key.
 export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean }) {
   const { c, compact } = useUi();
-  const label = (
+  const dotted = p.mono && p.wrapLabel && p.label.includes(".");
+  const label = dotted ? (
+    <Text selectable numberOfLines={undefined} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: MONO }}>
+      {Platform.OS === "web"
+        ? splitDottedKey(p.label).map((seg, i, arr) => (
+          <Text key={i}>{seg}{i < arr.length - 1 ? createElement("wbr" as never) : null}</Text>
+        ))
+        : splitDottedKey(p.label).join("​")}
+    </Text>
+  ) : (
     <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>
   );
   const side = p.badge || p.trailing ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>{p.badge}{p.trailing}</View> : null;
@@ -524,7 +545,7 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
   }
   return (
     <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[2] + optical, flexDirection: "row", alignItems: "center", gap: space[4] }}>
-      <View style={{ width: 200, flexShrink: 0 }}>{label}</View>
+      <View style={{ width: p.mono ? MONO_LABEL_WIDTH : 200, flexShrink: 0 }}>{label}</View>
       <View style={{ flex: 1, minWidth: 0, gap: space[1], alignItems: "flex-start" }}>{p.children}{below}</View>
       {side}
     </View>

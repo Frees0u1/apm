@@ -14,8 +14,8 @@ import {
 import { useT, type MessageKey } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { localDate } from "../shared/time-zone.mjs";
-import { AnchoredMenu, Banner, Btn, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
-import { createFlight, focusRowControl, profileChoice, needsProfile, REVOKE_CONFIRM_MS, runSaves, saveTargets, type Flight } from "./apm-config-actions";
+import { AnchoredMenu, Banner, Btn, CommandRow, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
+import { apmHeading, createFlight, focusRowControl, parseMigrationWarning, profileChoice, needsProfile, REVOKE_CONFIRM_MS, runSaves, saveTargets, type Flight, type MigrationWarning } from "./apm-config-actions";
 import { useConfirm } from "./useConfirm";
 import { cssEscaper, type FocusDoc } from "./focus-opener";
 import { contentWidth, optical, radius, space, type } from "./tokens";
@@ -101,13 +101,13 @@ export function ApmConfigPage({ repo, focus, onBack, onDirty }: { repo: string; 
       <View style={{ paddingHorizontal: pad, paddingTop: space[2] }}>
         <View style={{ ...column, flexDirection: "row", alignItems: "center", gap: space[3] }}>
             <Btn kind="quiet" icon="ChevronLeft" label={focus === "permissions" ? t("settings.board.title") : backLabel} a11y={focus === "permissions" ? t("settings.about.backA11y") : backA11y} onPress={onBack} />
-            <Text accessibilityRole="header" accessibilityLabel={t("settings.apm.pageTitle", { repo })} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{compact ? repo : t("settings.apm.pageTitle", { repo })}</Text>
+            <Text accessibilityRole="header" accessibilityLabel={t("settings.apm.pageTitle", { repo })} numberOfLines={1} style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{apmHeading(compact, t("settings.apm.title"), t("settings.apm.pageTitle", { repo }))}</Text>
         </View>
       </View>
       <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ ...column, gap: space[6] }}>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
-          {v.warnings.filter((w) => / renamed to /.test(w)).map((w) => <Banner key={w} text={w} tone="warning" />)}
+          {v.warnings.filter((w) => / renamed to /.test(w)).map((w) => <MigrationWarningBanner key={w} warning={w} toast={toast} />)}
           <View onLayout={focus === "profile" ? (e) => {
             if (didFocus.current || !scroller.current) return;
             didFocus.current = true;
@@ -181,6 +181,19 @@ export function DiscardEditsDialog({ leaving, onKeep, onDiscard, action }: { lea
         <Btn kind="danger" label={t("common.discard")} a11y={action ?? t("settings.apm.discardLeave")} onPress={onDiscard} />
       </View>
     </Sheet>
+  );
+}
+
+/* ---------- Migration warning ---------- */
+
+// A renamed-key warning without raw backticks and with a copyable command row (docs/design.md 9.4).
+// Warnings without a backticked command show plain banner text.
+export function MigrationWarningBanner({ warning, toast }: { warning: string; toast: ToastApi }) {
+  const parsed: MigrationWarning = parseMigrationWarning(warning);
+  return (
+    <Banner text={parsed.text} tone="warning">
+      {parsed.command ? <CommandRow command={parsed.command} toast={toast} /> : null}
+    </Banner>
   );
 }
 

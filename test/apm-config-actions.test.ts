@@ -1,7 +1,7 @@
 // APM configuration page: profile choice with edits, single-flight writes, timed Confirm revoke, focus on Change in profile.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createConfirm, createFlight, focusRowControl, profileChoice, REVOKE_CONFIRM_MS, type Timers } from "../client/apm-config-actions.ts";
+import { apmHeading, createConfirm, createFlight, focusRowControl, MONO_LABEL_WIDTH, parseMigrationWarning, profileChoice, REVOKE_CONFIRM_MS, splitDottedKey, type Timers } from "../client/apm-config-actions.ts";
 import type { FocusDoc, Focusable } from "../client/focus-opener.ts";
 import { t } from "../client/i18n/index.ts";
 
@@ -131,4 +131,34 @@ test("focusRowControl: the stepper is found by the label the caller gives, whate
   assert.equal(focusRowControl("dispatch.capacity.planner", doc, (s) => s, "Erhöhen dispatch.capacity.planner"), stepper);
   assert.equal(focusRowControl("dispatch.capacity.planner", doc, (s) => s, t("settings.apm.increase", { key: "dispatch.capacity.planner" })), null);
   assert.equal(focused, 1);
+});
+
+test("splitDottedKey: dotted keys split after each dot, plain keys stay whole", () => {
+  assert.deepEqual(splitDottedKey("dispatch.capacity.implementer"), ["dispatch.", "capacity.", "implementer"]);
+  assert.deepEqual(splitDottedKey("dispatch.capacity.verifier"), ["dispatch.", "capacity.", "verifier"]);
+  assert.deepEqual(splitDottedKey("profile"), ["profile"]);
+  assert.equal(splitDottedKey("dispatch.capacity.implementer").join(""), "dispatch.capacity.implementer");
+});
+
+test("MONO_LABEL_WIDTH: monospace dotted keys get a wider column than prose rows", () => {
+  assert.ok(MONO_LABEL_WIDTH > 200, `mono width ${MONO_LABEL_WIDTH} is wider than 200`);
+});
+
+test("apmHeading: compact shows the short title, wide keeps the full title", () => {
+  assert.equal(apmHeading(true, "APM configuration", "APM configuration · acme/widgets"), "APM configuration");
+  assert.equal(apmHeading(false, "APM configuration", "APM configuration · acme/widgets"), "APM configuration · acme/widgets");
+  assert.equal(apmHeading(true, "APM 配置", "APM 配置 · acme/widgets"), "APM 配置");
+});
+
+test("parseMigrationWarning: backticks are stripped and the command is taken out", () => {
+  const warning = ".github/apm.example.yml: intake.language: renamed to submit.language; its value is used as submit.language; run `apm-flow migrate` to rewrite the file";
+  const parsed = parseMigrationWarning(warning);
+  assert.equal(parsed.command, "apm-flow migrate");
+  assert.ok(!parsed.text.includes("`"), "no literal backtick stays");
+  assert.ok(parsed.text.includes("apm-flow migrate"), "the command stays in the text");
+});
+
+test("parseMigrationWarning: a warning with no backticked command keeps its text", () => {
+  const warning = "dispatch.maxImplementers: renamed to dispatch.capacity.implementer";
+  assert.deepEqual(parseMigrationWarning(warning), { text: warning, command: null });
 });
