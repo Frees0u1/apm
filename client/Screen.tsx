@@ -124,11 +124,6 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (own) switchRepo(own);
     return own;
   };
-  const openProfile = (name: string) => guard(() => {
-    if (!select(name)) return;
-    rememberApmOpener();
-    dispatch({ type: "openPanel", panel: "apm-config", focus: "profile" });
-  });
   // The notifications page of the selected repository (a board notice names it with `notifications` and `repo`; Settings links to it).
   const openNotifications = (name?: string) => guard(() => {
     if (name && !select(name)) return;
@@ -281,7 +276,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       docs: () => <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />,
       agents: () => <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} runsFilter={runsFilter} onConsumeOpenRun={() => dispatch({ type: "consumeRun" })} onConsumeRunsFilter={() => dispatch({ type: "consumeRunsFilter" })} onSettings={openApmConfig} />,
       apm: () => <ApmView repo={repo} onSettings={openApmConfig} openAgent={openAgent} />,
-      reviews: () => <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>,
+      reviews: () => <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} /></TabEnginesProvider>,
     };
     // A tab open starts when the view or the repository changes (a page that is not a tab ends the recording). It is a plain call
     // that changes no state, so the same render twice starts one open (client/tab-timings.ts).

@@ -1,17 +1,15 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Animated, Easing, Platform, Text, View } from "react-native";
-import { providerPause, type RepoEngineSnapshot } from "../shared/contracts";
+import { machineProfileUse, machineProviderPause, type MachineFeed } from "../shared/contracts";
 import { providerPauses, providerTiles } from "../shared/panel";
 import { useAct } from "./act";
 import { VendorMark } from "./Agents";
-import { answered } from "./answered";
-import { mergeGates } from "./feed-gate";
-import { FeedGate } from "./FeedGate";
+import { answered, MACHINE_SCOPE } from "./answered";
 import { useT } from "./i18n";
-import { Press, Skeleton, useUi } from "./kit";
-import { runningIndicatorLabel } from "./engine-text";
+import { PickRow, Press, Sheet, useUi } from "./kit";
+import { machinePauseError, machineProfileError, machineProfileKind, runningIndicatorLabel } from "./engine-text";
 import { useAnimatedValue } from "./motion";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
@@ -40,37 +38,34 @@ function RunningMark({ color }: { color: string }) {
   );
 }
 
-export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: RepoEngineSnapshot; repo: string; onOpenProfile(repo: string): void }) {
+export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
   const { c, compact } = useUi();
   const t = useT();
-  const a = useAct(useToast());
-  const pause = useRpc(providerPause);
+  const toast = useToast();
+  const a = useAct(toast);
+  const pause = useRpc(machineProviderPause);
+  const profileUse = useRpc(machineProfileUse);
   const now = useNow();
-  const panel = snapshot?.status?.panel;
-  const entries = snapshot?.runtimeError ? null : snapshot?.runtime ?? null;
-  const live = useMemo(() => panel && providerPauses(panel.providers, entries), [panel, entries]);
+  const live = useMemo(() => providerPauses(feed.providers, null), [feed]);
   useSyncExternalStore(answered.subscribe, answered.version);
   useEffect(() => {
-    if (live && entries) answered.settlePauses(repo, live);
-  }, [repo, entries, live]);
-  if (!panel || !live) {
-    // The tiles wait on the status and the runtime feeds; one that failed or stalled shows its error with Retry.
-    const gate = mergeGates(snapshot?.feeds?.status, snapshot?.feeds?.runtime);
-    if (snapshot?.status && gate?.state !== "failed") return null;
-    return <View style={{ gap: space[2] }}><Title text={t("engine.providers.title")} /><FeedGate gate={gate} what={t("engine.providers.what")} skeleton={<Skeleton h={96} r={radius.panel} />} /></View>;
-  }
+    answered.settlePauses(MACHINE_SCOPE, live);
+  }, [live]);
+  const [picking, setPicking] = useState(false);
 
-  const profile = panel.profile.name;
-  const tiles = providerTiles(panel.providers, live, (name) =>
-    answered.overlayProvider(repo, { name, pause: live.get(name) ?? null }).pause);
+  const profile = feed.profile.default;
+  const profiles = feed.profile.profiles;
+  const tiles = providerTiles(feed.providers, live, (name) =>
+    answered.overlayProvider(MACHINE_SCOPE, { name, pause: live.get(name) ?? null }).pause);
   return (
     <View style={{ marginTop: space[3], gap: space[2] }}>
-      <Title text={t("engine.providers.title")} count={String(tiles.length)} beside={profile === null ? (
-        <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("engine.providers.noActiveProfile")}</Text>
+      <Title text={t("engine.providers.title")} count={String(tiles.length)} beside={machineProfileKind(profiles) === "text" ? (
+        <Text style={{ ...type.body, color: c.foregroundMuted }}>{profile ?? t("engine.providers.noActiveProfile")}</Text>
       ) : (
-        <Press accessibilityRole="link" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile })}
-          onPress={() => onOpenProfile(repo)} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center", paddingHorizontal: space[1] }}>
-          <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile}</Text>
+        <Press accessibilityRole="button" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}
+          accessibilityState={{ disabled: !!a.busy }} disabled={!!a.busy}
+          onPress={() => setPicking(true)} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center", paddingHorizontal: space[1] }}>
+          <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile ?? t("engine.providers.noActiveProfile")}</Text>
         </Press>
       )} />
       {tiles.length ? (
@@ -99,8 +94,13 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
                   <Press accessibilityRole="switch" accessibilityState={{ checked, disabled: !!a.busy }}
                     accessibilityLabel={inherited ? t("engine.providers.resumeInheritedA11y", { target, key }) : t("engine.providers.toggleA11y", { verb, key })} disabled={!!a.busy}
                     onPress={() => {
-                      const id = answered.pause(repo, target, checked);
-                      void a.act(`p:${target}`, () => pause({ repo, provider: target, pause: checked }), undefined, () => answered.drop(id));
+                      const id = answered.pause(MACHINE_SCOPE, target, checked);
+                      void a.act(`p:${target}`, async () => {
+                        const r = await pause({ provider: target, pause: checked });
+                        const err = machinePauseError(r, t);
+                        if (err) throw err;
+                        return {};
+                      }, undefined, () => answered.drop(id));
                     }}
                     style={{ width: 44, height: 44, marginRight: -space[2], paddingRight: space[2], alignItems: "flex-end", justifyContent: "center" }}>
                     <View style={{ width: 28, height: 16, paddingHorizontal: optical, borderRadius: radius.pill, backgroundColor: checked ? c.accent : c.foregroundMuted, justifyContent: "center", alignItems: checked ? "flex-end" : "flex-start" }}>
@@ -108,7 +108,7 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
                     </View>
                   </Press>
                 </View>
-                <QuotaMeters repo={repo} provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
+                <QuotaMeters provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
                 {runningLabel ? (
                   <View accessible accessibilityLabel={runningLabel} style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[1] }}>
                     <RunningMark color={c.accent} />
@@ -120,6 +120,22 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
           })}
         </View>
       ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("engine.providers.empty")}</Text>}
+      <Sheet title={t("engine.providers.title")} open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
+        {profiles.map((name) => (
+          <PickRow key={name} label={name} current={name === profile}
+            a11y={t("engine.providers.profilePickA11y", { name })} disabled={!!a.busy}
+            onPress={() => {
+              setPicking(false);
+              if (name === profile) return;
+              void a.act(`profile:${name}`, async () => {
+                const r = await profileUse({ name });
+                const err = machineProfileError(feed.profile.legacy, r);
+                if (err) throw err;
+                return { message: r.message };
+              });
+            }} />
+        ))}
+      </Sheet>
     </View>
   );
 }
