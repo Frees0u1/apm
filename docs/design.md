@@ -2095,4 +2095,4 @@ The prototype `empty` frame shows every section's empty state at the same time. 
 
 New controls, with proposed names in `PROPOSED` (`scripts/feature-map/map.mjs`): **Stats › Show more issues** (decision 1, option A) and **Stats › Retry supervisor day** (decision 3, option A). The window toggle, **Show 30 days**, the checkout row and the error banner keep their live names.
 
-Issue #2601 builds the accepted design: `client/Stats.tsx` and `client/stats-kpis.ts` (hero row, Delivery by day, Where the cost went), the i18n catalogs (English and `zh-CN`), the screenshot fixtures, and section 8 of this document. It changes no server read, except the issue page of rule 2.
+Issue #2601 builds the accepted design: `client/Stats.tsx` and `client/stats-kpis.ts` (hero row, Delivery by day, Where the cost went), the i18n catalogs (English and `zh-CN`), the screenshot fixtures, and section 8 of this document. It changes no server read, except the issue page of rule 2. The screenshot scenarios `loading`, `empty` and `error` render the normal Stats view today, so #2601 also adds Stats fixtures for the states of 13.5 (`scripts/screenshots/`).
