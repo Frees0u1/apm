@@ -402,7 +402,7 @@ Configure role rules and timeouts in your local profile or in `.github/apm/confi
 
 ### Notifications (`notify`)
 
-`notify` is a desktop notification command. The kit runs it for each event in the [notification catalog](../workflow/spec/notify.md). It accepts the placeholders `{title}` and `{message}`. Pass each placeholder as its own argument, as `workflow/templates/settings.yml` shows for `osascript` (`on run argv`). Do not put a placeholder inside a script string. `apm-flow doctor` gives a `notify.args` warning when `osascript -e`, `sh -c` or `bash -c` gets a script argument that holds a placeholder. The check also covers `env` in front and flags such as `-lc`.
+`notify` is a desktop notification command. The kit runs it for each event in the [notification catalog](../workflow/spec/notify.md). It accepts the placeholders `{title}` and `{message}`. Each title starts with `APM` and an emoji for the event, for example `APM ✅ Ready for approval`. The inbox log shows the same title. An older log entry keeps its old title. Pass each placeholder as its own argument, as `workflow/templates/settings.yml` shows for `osascript` (`on run argv`). Do not put a placeholder inside a script string. `apm-flow doctor` gives a `notify.args` warning when `osascript -e`, `sh -c` or `bash -c` gets a script argument that holds a placeholder. The check also covers `env` in front and flags such as `-lc`.
 
 ### Notification rules (`notifications`)
 
