@@ -238,7 +238,7 @@ export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", chi
   // The role table lives in `bannerRoles` (client/apm-config-actions.ts), which unit tests pin.
   const roles = bannerRoles(tone, Boolean(children));
   const containerRole = roles.container;
-  const messageRole = roles.message;
+  const messageRole = roles.messageText;
   return (
     <Animated.View accessibilityRole={containerRole} style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: accent, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>

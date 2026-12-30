@@ -164,16 +164,16 @@ test("parseMigrationWarning: a warning with no backticked command keeps its text
 });
 
 test("bannerRoles: a warning banner with children leaves the container role unset and keeps text on the message", () => {
-  assert.deepEqual(bannerRoles("warning", true), { container: undefined, message: "text" });
+  assert.deepEqual(bannerRoles("warning", true), { container: undefined, messageText: "text" });
 });
 
 test("bannerRoles: a warning banner with no children keeps the text role on the container", () => {
-  assert.deepEqual(bannerRoles("warning", false), { container: "text", message: undefined });
+  assert.deepEqual(bannerRoles("warning", false), { container: "text", messageText: undefined });
 });
 
 test("bannerRoles: a danger banner keeps the alert role on the container with or without children", () => {
-  assert.deepEqual(bannerRoles("danger", false), { container: "alert", message: undefined });
-  assert.deepEqual(bannerRoles("danger", true), { container: "alert", message: undefined });
+  assert.deepEqual(bannerRoles("danger", false), { container: "alert", messageText: undefined });
+  assert.deepEqual(bannerRoles("danger", true), { container: "alert", messageText: undefined });
 });
 
 test("splitDottedKey: segments hold no zero-width character and join to the exact key", () => {

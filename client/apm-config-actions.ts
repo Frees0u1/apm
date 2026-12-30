@@ -139,10 +139,10 @@ export function parseMigrationWarning(warning: string): MigrationWarning {
 // The accessibility roles of a Banner (client/kit.tsx). A warning banner with children (a copy row)
 // leaves the container role unset so assistive tech still finds the controls inside, and the message
 // keeps the text role. All other banners keep the container role.
-export function bannerRoles(tone: "danger" | "warning", hasChildren: boolean): { container: "text" | "alert" | undefined; message: "text" | undefined } {
+export function bannerRoles(tone: "danger" | "warning", hasChildren: boolean): { container: "text" | "alert" | undefined; messageText: "text" | undefined } {
   if (tone === "warning") {
-    if (hasChildren) return { container: undefined, message: "text" }; // eslint-disable-line apm/no-ui-literal -- ARIA role tokens, never user-visible text
-    return { container: "text", message: undefined };
+    if (hasChildren) return { container: undefined, messageText: "text" };
+    return { container: "text", messageText: undefined };
   }
-  return { container: "alert", message: undefined };
+  return { container: "alert", messageText: undefined };
 }
