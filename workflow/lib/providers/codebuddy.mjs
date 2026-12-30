@@ -15,6 +15,9 @@ export default {
   id: "codebuddy",
   paseoId: "codebuddy-code",
   modes: { cli: { "accept-edits": "acceptEdits", auto: "auto", plan: "plan" }, flag: "--permission-mode", paseo: {}, bypass: ["bypassPermissions"] },
+  // A new supervisor agent starts in the prompting `default` mode: `acceptEdits` auto-accepts file edits, and the
+  // primary checkout (where the supervisor runs) keeps only shared deny rules, so the broker would never see an edit.
+  supervisorMode: "default",
   localProfile,
   paseoModel,
   observableSkills: true,
