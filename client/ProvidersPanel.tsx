@@ -10,10 +10,11 @@ import { answered } from "./answered";
 import { mergeGates } from "./feed-gate";
 import { FeedGate } from "./FeedGate";
 import { useT } from "./i18n";
-import { Press, Skeleton, useUi } from "./kit";
+import { Press, Skeleton, Spinner, useUi } from "./kit";
+import { runningIndicatorLabel } from "./engine-text";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
-import { optical, radius, space, type } from "./tokens";
+import { TABULAR, optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 import { vendorOf } from "./vendor-icons";
 
@@ -59,6 +60,8 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
             const verb = t(checked ? "common.pause" : "common.resume");
             const vendor = vendorOf(key);
             const plan = block.quota?.plan;
+            const runningCount = block.running.length;
+            const runningLabel = runningIndicatorLabel(runningCount, t);
             return (
               <View key={key} style={{ flexBasis: compact ? 168 : 208, flexGrow: compact ? 1 : 0, flexShrink: 1, maxWidth: compact ? 179 : "100%", paddingHorizontal: space[2], paddingBottom: space[2], gap: space[1], backgroundColor: c.surface1, borderRadius: radius.panel }}>
                 <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space[1] }}>
@@ -84,6 +87,13 @@ export function ProvidersPanel({ snapshot, repo, onOpenProfile }: { snapshot?: R
                   </Press>
                 </View>
                 <QuotaMeters repo={repo} provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
+                {runningLabel ? (
+                  <View accessible accessibilityLabel={runningLabel} style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[1] }}>
+                    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: c.statusSuccess }} />
+                    <Spinner color={c.foregroundMuted} />
+                    <Text style={{ ...type.caption, color: c.foreground, fontVariant: TABULAR }}>{runningCount}</Text>
+                  </View>
+                ) : null}
               </View>
             );
           })}
