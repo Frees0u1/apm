@@ -26,11 +26,12 @@ export const isWeeklyWindow = (w: { id?: string | null; name: string }): boolean
 
 export type SpeedPoint = { at: number; perMinute: number };
 export type SpeedSegment = SpeedPoint[];
-export const SPEED_SERIES_MS = 12 * HOUR;
+export const SPEED_SERIES_MS = HOUR;
 
-// The speed at each reading in the last 12 hours, grouped in segments. Each point uses the base rule of
+// The speed at each reading in the last hour, grouped in segments. Each point uses the base rule of
 // `currentSpeed`. A drop in used percent starts a new segment. A reading with no base starts a new segment.
-// A reading with no base gives no point. The result never gives a negative speed.
+// A reading with no base gives no point. The result never gives a negative speed. A sample before the cutoff
+// can serve as the base of the first visible point.
 export function speedSeries(w: { history?: UsageSample[] }, now: number): SpeedSegment[] {
   const samples = [...(w.history ?? [])].sort((a, b) => a.at - b.at).filter((s) => s.at <= now);
   const segments: SpeedSegment[] = [];

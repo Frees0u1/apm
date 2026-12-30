@@ -199,25 +199,50 @@ export function speedGaugeSvg(position: number | null, color: string, track: str
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, 1, track)}${fill}${marks}</svg>`;
 }
 
-// The 12 hour speed curve at the gauge size. The x-axis runs from 12 hours before `now` to `now`. The y-axis
-// uses percent per hour. Each segment draws as its own line. A one-point segment draws as a dot. Empty input
-// draws the axis only. `perHour` is the only conversion from percent per minute to percent per hour.
-export function speedChartSvg(segments: SpeedSegment[], now: number, color: string, track: string, size = DIAL_SIZE): string {
+// The one-hour speed curve at the gauge size. The x-axis runs from one hour before `now` to `now`.
+// The y-axis uses percent per hour. The left, centre and right of the plot are the start, midpoint and end
+// of that hour. Each segment draws as its own line. A one-point segment draws as a dot. Empty input draws
+// the axis only. `perHour` is the only conversion from percent per minute to percent per hour. The top
+// label and the y coordinates share one positive upper bound, also when every value is zero or missing.
+// The labels show the numbers only, so long values fit the label column. The face caption names the unit.
+export function speedChartSvg(segments: SpeedSegment[], now: number, color: string, track: string, sizeOrOptions: number | { size?: number; labelColor?: string } = DIAL_SIZE): string {
+  const size = typeof sizeOrOptions === "number" ? sizeOrOptions : (sizeOrOptions.size ?? DIAL_SIZE);
+  const labelColor = typeof sizeOrOptions === "number" ? track : (sizeOrOptions.labelColor ?? track);
   const pad = 3;
-  const inner = Math.max(1, size - pad * 2);
+  const labelW = 20;
+  const plotLeft = pad + labelW;
+  const plotRight = size - pad;
+  const plotTop = pad;
+  const plotBottom = size - pad;
+  const plotW = Math.max(1, plotRight - plotLeft);
+  const plotH = Math.max(1, plotBottom - plotTop);
   const values = segments.flat().map((p) => perHour(p.perMinute)).filter((v) => Number.isFinite(v) && v > 0);
-  const max = values.length ? Math.max(...values) : 1;
-  const x = (at: number) => pad + Math.min(1, Math.max(0, (at - (now - SPEED_SERIES_MS)) / SPEED_SERIES_MS)) * inner;
-  const y = (perMinute: number) => pad + (1 - Math.min(1, Math.max(0, perHour(perMinute) / max))) * inner;
+  const rawMax = values.length ? Math.max(...values) : 1;
+  const safeRaw = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 1;
+  const ceilScale = (v: number): number => {
+    if (v >= 100) return Math.ceil(v - 1e-9);
+    if (v >= 10) return Math.ceil(v * 10 - 1e-9) / 10;
+    return Math.ceil(v * 100 - 1e-9) / 100;
+  };
+  const top = ceilScale(safeRaw);
+  const x = (at: number) => plotLeft + Math.min(1, Math.max(0, (at - (now - SPEED_SERIES_MS)) / SPEED_SERIES_MS)) * plotW;
+  const y = (perMinute: number) => {
+    const v = perHour(perMinute);
+    const ratio = Number.isFinite(v) ? Math.min(1, Math.max(0, v / top)) : 0;
+    return plotBottom - ratio * plotH;
+  };
   const fmt = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : `${pad}`);
-  const axis = `<path d="M${fmt(pad)} ${fmt(pad + inner)} L${fmt(pad + inner)} ${fmt(pad + inner)}" fill="none" stroke="${track}" stroke-width="1"/>`;
+  const topText = String(top);
+  const axis = `<path d="M${fmt(plotLeft)} ${fmt(plotBottom)} L${fmt(plotRight)} ${fmt(plotBottom)}" fill="none" stroke="${track}" stroke-width="1"/>`;
+  const labels = `<text x="${fmt(plotLeft - 2)}" y="${fmt(plotTop + 3)}" font-size="6" text-anchor="end" dominant-baseline="middle" fill="${labelColor}">${topText}</text>` +
+    `<text x="${fmt(plotLeft - 2)}" y="${fmt(plotBottom)}" font-size="6" text-anchor="end" dominant-baseline="middle" fill="${labelColor}">0</text>`;
   const lines = segments.map((seg, i) => {
     const pts = seg.filter((p) => Number.isFinite(p.at) && Number.isFinite(p.perMinute));
     if (pts.length === 1) return `<circle cx="${fmt(x(pts[0].at))}" cy="${fmt(y(pts[0].perMinute))}" r="1.5" fill="${color}" data-segment="${i}"/>`;
     if (!pts.length) return "";
     return `<path d="M${pts.map((p) => `${fmt(x(p.at))} ${fmt(y(p.perMinute))}`).join(" L")}" fill="none" stroke="${color}" stroke-width="1.5" data-segment="${i}"/>`;
   }).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${axis}${lines}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${axis}${labels}${lines}</svg>`;
 }
 
 // A grey empty dial for a provider with no usage report.
