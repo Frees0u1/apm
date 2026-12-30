@@ -17,7 +17,7 @@ import { type ConfigData } from "./login";
 import { enterChoice, matchesRepo } from "./format";
 import { ApmLockup } from "./brand";
 import { LiveUpdatesFlow, LiveUpdatesRow } from "./LiveUpdates";
-import { draftReducer, initialDraft } from "./settings-draft";
+import { draftReducer, initialDraft, isValidTimeZone, timeZonePatch, type TimeZoneDraft, type TimeZonePatch } from "./settings-draft";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 
 /* ---------- Onboarding and Settings ---------- */
@@ -25,6 +25,7 @@ import { contentWidth, optical, radius, space, type } from "./tokens";
 // Saves plugin settings after checking every repository is readable with this gh login.
 // The refusal is its own class, so the form finds it by type and not by its text (which is in the board language).
 class RepoRefusedError extends Error {}
+class TimeZoneSaveError extends Error {}
 
 function useSaveSettings(data: ConfigData) {
   const t = useT();
@@ -157,50 +158,89 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
   const qc = useQueryClient();
   const toast = useToast();
   const save = useSaveSettings(data);
-  // The edited values, their errors and the key of the uncontrolled text fields (client/settings-draft.ts).
+  const setPref = useRpc(preferencesSet);
+  const prefs = usePreferences();
+  // The edited values, their errors and the keys of the uncontrolled text fields (client/settings-draft.ts).
   const [form, dispatch] = useReducer(draftReducer, data.settings, initialDraft);
   const [pickingPermissions, setPickingPermissions] = useState(false);
   const savedRepos = data.settings.repos;
-  const { ghUser, ghPath, repos, requests, notify, sidebar, web, gen, errors } = form;
+  const { ghUser, ghPath, repos, requests, notify, sidebar, web, timeZone, gen, tzGen, errors } = form;
   const webhook = { ...data.settings.webhook, notify };
   const draft = { repos, ghUser, ghPath, requests, webhook, sidebar, web };
-  const dirty = boardSettingsDirty(data.settings, draft);
+  const tzHost = prefs.data?.hostTimeZone;
+  const tzZone = prefs.data?.timeZone;
+  const tzStored = prefs.data?.timeZoneSource === "settings";
+  const tzCurrent = tzHost && tzZone ? { zone: tzZone, host: tzHost, stored: tzStored } : null;
+  const boardDirty = boardSettingsDirty(data.settings, draft);
+  const tzPatch = timeZonePatch(timeZone, tzCurrent);
+  const dirty = boardDirty || tzPatch !== null;
   const webUrl = webBoardUrl(web);
   const copyWebUrl = () => void copyText(webUrl).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")));
   const mut = useMutation({
-    mutationFn: save,
-    onSuccess: async (_, saved) => {
-      // Saving normalizes (trimmed webhook text, no duplicate repositories): show what was stored, so the form is clean
-      // again and Save reads Saved.
-      dispatch({ type: "load", settings: saved });
-      // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
-      if (saved.repos.join() !== data.settings.repos.join()) {
-        await Promise.all(["issues", "prs", "summary", "workflows", "stats"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
+    mutationFn: async (req: { board: Settings | null; tz: TimeZonePatch | null }) => {
+      if (req.board) await save(req.board);
+      if (req.tz) {
+        try {
+          await setPref(req.tz);
+          await applyPreferenceWrite(qc, req.tz);
+        } catch (e) {
+          const text = t("settings.timeZone.failed", { error: msg(e) });
+          if (!req.board) throw new TimeZoneSaveError(text);
+          return { board: req.board, tz: req.tz, tzError: text };
+        }
       }
-      await qc.invalidateQueries({ queryKey: ["apm"] });
-      toast.show(t("settings.board.saved"), { variant: "success" });
+      return { board: req.board, tz: req.tz };
+    },
+    onSuccess: async (res) => {
+      if (res.board) {
+        // Saving normalizes (trimmed webhook text, no duplicate repositories): show what was stored, so the form is clean
+        // again and Save reads Saved. If preferencesSet failed after the board save, keep the Time zone draft and error.
+        dispatch({ type: "load", settings: res.board, keepTimeZone: !!res.tzError, errors: res.tzError ? { timeZone: res.tzError } : undefined });
+        // A new repository must not show the old one's cards while it loads: reset boards to their loading state.
+        if (res.board.repos.join() !== data.settings.repos.join()) {
+          await Promise.all(["issues", "prs", "summary", "workflows", "stats"].map((k) => qc.resetQueries({ queryKey: ["apm", k] })));
+        }
+        await qc.invalidateQueries({ queryKey: ["apm"] });
+        if (!res.tzError) toast.show(t("settings.board.saved"), { variant: "success" });
+      } else if (res.tz) {
+        dispatch({ type: "clearTimeZone" });
+        toast.show(res.tz.timeZone === null ? t("settings.timeZone.resetDone") : t("settings.timeZone.saved"), { variant: "success" });
+      }
     },
     // A refused repository is the account's or gh path's fault when either changed: the error shows beside that choice (draft kept).
-    onError: (e) => dispatch({ type: "invalid", errors: e instanceof RepoRefusedError ? { [refusedField(data.settings, { ghUser, ghPath })]: msg(e) } : { other: msg(e) } }),
+    onError: (e) => {
+      if (e instanceof TimeZoneSaveError) return dispatch({ type: "invalid", errors: { timeZone: e.message } });
+      dispatch({ type: "invalid", errors: e instanceof RepoRefusedError ? { [refusedField(data.settings, { ghUser, ghPath })]: msg(e) } : { other: msg(e) } });
+    },
   });
   const saved = mut.isSuccess && !dirty;
   const submit = () => {
-    // The live settings are the base, so a checkout path Stats saved meanwhile is kept, not written back as it was.
-    // A removed repository leaves no checkout path behind.
-    const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, web, statsCheckouts: keepCheckouts(data.settings.statsCheckouts, repos) });
-    if (!parsed.success) {
-      const next: typeof errors = {};
-      for (const i of parsed.error.issues) {
-        let key: keyof typeof errors = FIELDS.find((f) => f === i.path[0]) ?? "other";
-        if (i.path[0] === "web" && i.path[1] === "host") key = "webHost";
-        else if (i.path[0] === "web" && i.path[1] === "port") key = "webPort";
-        next[key] ??= i.message;
+    const next: typeof errors = {};
+    let parsedBoard: Settings | null = null;
+    if (boardDirty) {
+      // The live settings are the base, so a checkout path Stats saved meanwhile is kept, not written back as it was.
+      // A removed repository leaves no checkout path behind.
+      const parsed = settingsSchema.safeParse({ ...data.settings, repos, ghUser, ghPath, requests, webhook, sidebar, web, statsCheckouts: keepCheckouts(data.settings.statsCheckouts, repos) });
+      if (!parsed.success) {
+        for (const i of parsed.error.issues) {
+          let key: keyof typeof errors = FIELDS.find((f) => f === i.path[0]) ?? "other";
+          if (i.path[0] === "web" && i.path[1] === "host") key = "webHost";
+          else if (i.path[0] === "web" && i.path[1] === "port") key = "webPort";
+          next[key] ??= i.message;
+        }
+      } else if (!parsed.data.repos.length) {
+        next.repos = t("settings.board.chooseAtLeastOne");
+      } else {
+        parsedBoard = parsed.data;
       }
-      return dispatch({ type: "invalid", errors: next });
     }
-    if (!parsed.data.repos.length) return dispatch({ type: "invalid", errors: { repos: t("settings.board.chooseAtLeastOne") } });
+    if (tzPatch && tzPatch.timeZone !== null && !isValidTimeZone(tzPatch.timeZone)) {
+      next.timeZone = t("settings.timeZone.invalid");
+    }
+    if (Object.keys(next).length) return dispatch({ type: "invalid", errors: next });
+    if (!parsedBoard && !tzPatch) return;
     dispatch({ type: "clearErrors" });
-    mut.mutate(parsed.data);
+    mut.mutate({ board: parsedBoard, tz: tzPatch });
   };
   const discard = () => {
     dispatch({ type: "load", settings: data.settings });
@@ -238,7 +278,9 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
             </SettingRow>
           </SettingGroup>
           <LanguageSettings />
-          <TimeZoneSettings />
+          <TimeZoneSettings host={tzHost} zone={tzZone} stored={tzStored} draft={timeZone} dirty={tzPatch !== null} tzGen={tzGen} error={errors.timeZone} disabled={mut.isPending}
+            onChange={(value) => dispatch({ type: "editTimeZone", value, currentZone: tzZone })}
+            onReset={() => dispatch({ type: "resetTimeZone", stored: tzStored })} />
           <SettingGroup title={t("settings.live.title")}>
             <LiveUpdatesRow webhook={data.settings.webhook} onOpen={onLive} />
             <SettingRow label={t("settings.board.notifications")} inline note={data.settings.webhook.enabled ? null : <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{t("settings.board.needsLive")}</Text>}>
@@ -334,56 +376,36 @@ function LanguageSettings() {
   );
 }
 
-// Time zone (docs/design.md 2.4.2): the zone that report.timeZone sets for every repository on the host. Save and reset write at
-// once, outside the Save/Discard draft. An older server sends no host zone: the group is hidden then. The input keeps what the
-// user types while the preference query polls. Without a typed draft it follows the effective zone.
-function TimeZoneSettings() {
+// Time zone (docs/design.md 2.4.2): the zone that report.timeZone sets for every repository on the host. Edits and
+// host-default resets save or discard through the BoardSettings sticky footer. An older server sends no host zone: the
+// group is hidden then. The input keeps what the user types while the preference query polls; without a draft it follows
+// the effective zone.
+function TimeZoneSettings({ host, zone, stored, draft, dirty, tzGen, error, disabled, onChange, onReset }: {
+  host: string | undefined;
+  zone: string | undefined;
+  stored: boolean;
+  draft: TimeZoneDraft;
+  dirty: boolean;
+  tzGen: number;
+  error?: string;
+  disabled: boolean;
+  onChange(value: string): void;
+  onReset(): void;
+}) {
   const { c } = useUi();
   const t = useT();
-  const toast = useToast();
-  const qc = useQueryClient();
-  const set = useRpc(preferencesSet);
-  const prefs = usePreferences();
-  const [draft, setDraft] = useState<string | null>(null);
-  const [zoneKey, setZoneKey] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const done = async (patch: { timeZone: string | null }, text: string) => {
-    await applyPreferenceWrite(qc, patch);
-    setDraft(null);
-    setZoneKey((k) => k + 1);
-    toast.show(text, { variant: "success" });
-  };
-  const save = useMutation({
-    mutationFn: (timeZone: string) => set({ timeZone }),
-    onSuccess: (_, timeZone) => done({ timeZone }, t("settings.timeZone.saved")),
-    onError: (e) => setError(t("settings.timeZone.failed", { error: msg(e) })),
-  });
-  const reset = useMutation({
-    mutationFn: () => set({ timeZone: null }),
-    onSuccess: () => done({ timeZone: null }, t("settings.timeZone.resetDone")),
-    onError: (e) => setError(t("settings.timeZone.failed", { error: msg(e) })),
-  });
-  const host = prefs.data?.hostTimeZone;
-  const zone = prefs.data?.timeZone;
-  // A zone that changes in the poll (a CLI set or unset) shows in the input at once, unless the user has typed a draft.
+  // A zone that changes in the poll (a CLI set or unset) shows in the input at once whenever the field is not dirty.
   const [base, setBase] = useState(zone);
-  if (draft === null && base !== zone) setBase(zone);
+  if (!dirty && base !== zone) setBase(zone);
   if (!host || !zone) return null;
-  const stored = prefs.data?.timeZoneSource === "settings";
-  const pending = save.isPending || reset.isPending;
-  const typed = (draft ?? zone).trim();
+  const resetDisabled = disabled || draft.kind === "reset" || (!stored && draft.kind === "clean");
   return (
     <SettingGroup title={t("settings.timeZone.title")}>
       <SettingRow label={t("settings.timeZone.row")} error={error}
+        trailing={<Btn kind="quiet" label={t("settings.timeZone.reset")} a11y={t("settings.timeZone.resetA11y", { zone: host })} disabled={resetDisabled} onPress={onReset} />}
         note={<Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{stored ? t("settings.timeZone.hostIs", { zone: host }) : t("settings.timeZone.hostDefault", { zone: host })}</Text>}>
-        <SettingInput label={t("settings.timeZone.row")} value={zone} resetKey={`tz${zoneKey}:${base}`} placeholder={host} mono
-          onChangeText={(v) => { setDraft(v); setError(null); }} />
-        <View style={{ flexDirection: "row", gap: space[2], marginTop: space[2] }}>
-          <Btn kind="secondary" label={t("common.save")} a11y={t("settings.timeZone.saveA11y")} disabled={pending || !typed || typed === zone}
-            onPress={() => { setError(null); save.mutate(typed); }} />
-          <Btn kind="quiet" label={t("settings.timeZone.reset")} a11y={t("settings.timeZone.resetA11y", { zone: host })} disabled={pending || !stored}
-            onPress={() => { setError(null); reset.mutate(); }} />
-        </View>
+        <SettingInput label={t("settings.timeZone.row")} value={draft.kind === "reset" && dirty ? host : zone} resetKey={`tz${tzGen}:${base}`} placeholder={host} mono invalid={!!error}
+          onChangeText={onChange} />
       </SettingRow>
     </SettingGroup>
   );

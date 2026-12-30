@@ -23,8 +23,8 @@ import { requestWork, readWorks } from "../workflow/lib/engine/work.mjs";
 
 const T0 = Date.parse("2026-12-10T10:00:00Z");
 
-function tmp(t) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-upgrade-"));
+function tmp(t, prefix = "apm-upgrade-") {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -161,12 +161,13 @@ function assertUpgradeError(err, { dir, recorded, supported }) {
   assert.equal(err?.code, INCOMPATIBLE_STATE_VERSION);
   assert.equal(err?.recorded, recorded);
   assert.equal(err?.supported, supported);
-  assert.match(err.message, new RegExp(`version ${recorded}`));
-  assert.match(err.message, new RegExp(`version ${supported}`));
   assert.ok(err.message.includes(dir), "error names the state directory");
-  assert.match(err.message, /install or update apm-flow/i);
-  assert.match(err.message, /restart the engine/i);
-  assert.doesNotMatch(err.message, /delete|rm -rf|wipe/i);
+  const text = err.message.replace(dir, " ");
+  assert.match(text, new RegExp(`version ${recorded}`));
+  assert.match(text, new RegExp(`version ${supported}`));
+  assert.match(text, /install or update apm-flow/i);
+  assert.match(text, /restart the engine/i);
+  assert.doesNotMatch(text, /delete|rm -rf|wipe/i);
 }
 
 test("AC-1: a tick on day-partitioned state stamps STATE_VERSION once, and a second tick changes nothing", async (t) => {
@@ -186,7 +187,7 @@ test("AC-1: a tick on day-partitioned state stamps STATE_VERSION once, and a sec
 });
 
 test("AC-2: simulated old reader fails closed before reading or writing, leaving state byte-for-byte unchanged", async (t) => {
-  const dir = tmp(t);
+  const dir = tmp(t, "apm-upgrade-wIPE-");
   runs.createRun(dir, runs.newRun({ repo: "acme/widgets", role: "implementer", issue: 42, run: "r42" }, T0), T0);
   decisions.requestDecision(dir, { key: "stall:42", kind: "stalled", ref: { issue: 42 }, question: "stuck", options: [{ id: "retry", label: "Retry", effect: "retry" }, { id: "hold", label: "Hold", effect: "hold" }] }, T0);
   upgradeState(dir, { now: T0 });
@@ -260,7 +261,7 @@ test("AC-3: both flat state and v3 day-partitioned state upgrade in place preser
 });
 
 test("AC-4: state directory at a future version refuses tick, upgrade, cached stateOf, and CLI reads (rollback fails closed)", async (t) => {
-  const dir = tmp(t);
+  const dir = tmp(t, "apm-upgrade-wIPE-");
   // Populate cache first at current version, then simulate a newer process bumping state.json.
   stateOf(dir);
   const future = STATE_VERSION + 1;
