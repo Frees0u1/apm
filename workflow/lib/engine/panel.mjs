@@ -324,7 +324,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const bindings = listBindings(state);
   const permissions = pendingPermissions(runs, lock, bindings, heldFilings(state));
   const supervisorInbox = supMode === "autopilot"
-    ? buildSupervisorInbox({ mode: supMode, supervisorDoc, deadLetters: state.deadLetters.list(), sessionLock: lock, allDecisions: allDecisions(stateOf(dir)), permissions, snap, now })
+    ? buildSupervisorInbox({ mode: supMode, supervisorDoc, deadLetters: state.deadLetters.list(), sessionLock: lock, allDecisions: allDecisions(stateOf(dir)), permissions, snap, now, timeZone: config.report?.timeZone })
     : null;
 
   // A PR whose verifier job waits in the queue (a quota pause, no free slot) stays listed, with why it waits.
@@ -415,7 +415,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       ...(previousAgentId ? { previousAgentId } : {}),
       ...claimField(dir, online),
       // Only for the agent the engine created (not a claiming session): its provider and why it was chosen.
-      ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
+      ...((!online?.paseoAgentId || isEngineAgent(lock ?? online, online.paseoAgentId)) && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null,
     preflight: panelPreflight,
     nonBlocking: nonBlockingState(state, config),
@@ -550,7 +550,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       ...(staleBrief ? { stale: staleBrief } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
       ...claimField(dir, online),
-      ...(!online?.paseoAgentId && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
+      ...((!online?.paseoAgentId || isEngineAgent(lock ?? online, online.paseoAgentId)) && lock?.agent?.providerReason ? { provider: lock.agent.provider ?? null, providerReason: lock.agent.providerReason } : {}),
     } : null;
   });
   c.supervisorDeadLetters = once(() => {
@@ -572,6 +572,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       permissions: c.permissions(),
       snap: c.snap(),
       now,
+      timeZone: config.report?.timeZone,
     });
   });
   c.decisions = once(() => {

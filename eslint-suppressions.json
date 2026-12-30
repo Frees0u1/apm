@@ -1202,10 +1202,10 @@
   },
   "workflow/lib/engine/supervisor-agent.mjs": {
     "complexity": {
-      "count": 4
+      "count": 3
     },
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     }
   },
   "workflow/lib/engine/supervisor.mjs": {

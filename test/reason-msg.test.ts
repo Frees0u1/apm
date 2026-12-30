@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { classifyForYou } from "../shared/for-you.mjs";
 import { renderMessage } from "../shared/i18n/render.mjs";
-import { forYouSchema, supervisorCardStatusSchema } from "../shared/panel.ts";
+import { forYouSchema, supervisorCardStatusSchema, supervisorInboxSchema } from "../shared/panel.ts";
 import { placePrReview, type PrPlacementInput } from "../shared/review-placement.mjs";
 import { keptTermsIn } from "../client/i18n/glossary.ts";
 
 // The engine is plain JavaScript with no declarations: its module comes in as `any`.
 const load = async (file: string) => import(file);
-const { SUPERVISOR_FAILED_NOTES, SUPERVISOR_SKIP_NOTE } = await load("../workflow/lib/engine/supervisor-status.mjs");
+const { SUPERVISOR_FAILED_NOTES, SUPERVISOR_QUIET_NOTES, SUPERVISOR_SKIP_NOTE } = await load("../workflow/lib/engine/supervisor-status.mjs");
 
 const H1 = "1111111111111111111111111111111111111111";
 const run = (role: string, state = "running") => ({ role, state, ref: { pr: 7 } });
@@ -113,6 +113,26 @@ test("the supervisor card status schema keeps noteMsg and details, and still par
   const full = { state: "failed", note: "n", at: null, noteMsg: { key: "kit.forYou.supervisor.approveFailed.other" }, details: "raw" };
   assert.deepEqual(supervisorCardStatusSchema.parse(full), full);
   assert.deepEqual(supervisorCardStatusSchema.parse({ state: "escalated", note: "old" }), { state: "escalated", note: "old", at: null });
+});
+
+test("AC-5 (#2628): quiet-period supervisor note messages are in both catalogs, avoid raw exhausted, and supervisorInboxSchema keeps optional quietPrStatus", () => {
+  const messages = Object.entries(SUPERVISOR_QUIET_NOTES as Record<string, string>).map(([kind, text]) => ({
+    key: `kit.forYou.supervisor.quiet.${kind}`,
+    vars: kind.endsWith("Until") ? { time: "23:30" } : undefined,
+    text: kind.endsWith("Until") ? text.replace("{time}", "23:30") : text,
+  }));
+  for (const { key, vars, text } of messages) {
+    const en = renderMessage("en", { key, vars }, "MISSING");
+    const zh = renderMessage("zh-CN", { key, vars }, "MISSING");
+    assert.equal(en, text, key);
+    assert.doesNotMatch(en, /exhausted/i, key);
+    assert.notEqual(zh, "MISSING", key);
+    assert.notEqual(zh, en, key);
+    for (const term of keptTermsIn(en)) assert.ok(keptTermsIn(zh).includes(term), `${key} keeps ${term}`);
+  }
+  const quietPrStatus = { state: "pending" as const, note: "Supervisor is paused until 23:30.", at: null, noteMsg: { key: "kit.forYou.supervisor.quiet.pausedUntil", vars: { time: "23:30" } } };
+  assert.deepEqual(supervisorInboxSchema.parse({ byKey: {}, handled: [], quietPrStatus }).quietPrStatus, quietPrStatus);
+  assert.equal(supervisorInboxSchema.parse({ byKey: {}, handled: [] }).quietPrStatus, undefined);
 });
 
 test("held reasons carry the hold why as a value; syncing with pending CI has its own key", () => {

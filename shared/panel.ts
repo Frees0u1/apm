@@ -364,6 +364,7 @@ export const supervisorHandledSchema = z.object({
 export const supervisorInboxSchema = z.object({
   byKey: z.record(z.string(), supervisorCardStatusSchema),
   handled: z.array(supervisorHandledSchema),
+  quietPrStatus: supervisorCardStatusSchema.optional(),
 });
 export type SupervisorInbox = z.infer<typeof supervisorInboxSchema>;
 

@@ -33,7 +33,7 @@ Set the supervisor's provider, model, and reasoning effort in your local profile
 
 The defaults apply when you set no `supervisor` key. A supervisor agent that a different kit version created is also over its limit. After an upgrade or hot update, the next due brief goes to a fresh agent that loads the new skills. You do not restart the engine's own agent. The engine never replaces your own claiming session, so restart that chat yourself to load the new skills.
 
-When a brief is due and the engine's own agent is idle and over a limit, the engine archives the agent and starts a new one on the same provider. The new agent has an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine does not replace a busy agent or your own claiming session. A `supervisor.handoff` event with `reason: "rotated"` records each replacement. When the engine replaces an agent, in a rotation or because the agent is gone, the claim of that agent goes with it. The new agent runs `apm-flow supervisor start` with no `--force`. A claim of your own chat stays.
+When a brief is due and the engine's own agent is idle and over a limit, the engine archives the agent and starts a new one on the same provider. When the agent's current provider is paused or out of quota and another candidate provider in your profile is available, the engine also rotates the idle agent to an available candidate provider (and transfers Autopilot rights with no click). The new agent has an empty conversation. Its first prompt holds the rules, all open decisions, and the current watch facts. The engine does not replace a busy agent, an unbound Autopilot agent, or your own claiming chat (including a chat bound with `--bind-claim`). A `supervisor.handoff` event with `reason: "rotated"` records each replacement. When the engine replaces an agent, in a rotation or because the agent is gone, the claim of that agent goes with it. The new agent runs `apm-flow supervisor start` with no `--force`. A claim of your own chat stays.
 
 The live mode (`idle`, `copilot`, `autopilot`) is stored in runtime state rather than in the profile file.
 
@@ -57,13 +57,13 @@ When briefs wait in the queue and the supervisor gets no delivery for 30 minutes
 
 ## Quiet period
 
-A quiet period starts when the provider of the supervisor has no quota, or is paused. The quota-protection pause is one such pause. During the period the engine sends no brief and creates no supervisor agent. The engine also stops the clock for redelivery. No event becomes a dead letter, and no notification about a busy supervisor goes to you.
+A quiet period starts only when every candidate provider for the supervisor is paused or out of quota, or during an engine-wide quota-protection pause. If another candidate provider is available, an idle engine-owned supervisor rotates to it instead of entering a quiet period. Your own claiming chat (or a chat bound with `--bind-claim`) never enters a quiet period, while a claim held by the engine's own agent or an unbound chat in Autopilot does not hide it. During the period the engine sends no brief and creates no supervisor agent. The engine also stops the clock for redelivery. No event becomes a dead letter, and no notification about a busy supervisor goes to you.
 
-When the quota returns, the supervisor gets one brief. It holds only the events that are still live. The redelivery schedule continues where it stopped.
+When quota returns, the supervisor gets one brief. It holds only the events that are still live. The redelivery schedule continues where it stopped.
 
 If a brief fails because the quota ran out, the engine acks its events with the reason `quiet-period`. The supervisor did not handle these events. After the period, the first brief lists each such event that is still live one more time, with a note to check the live state.
 
-`apm-flow supervisor status` shows `quiet period (<reason>) until <time>`. The board shows "Quiet until HH:MM" in the engine panel.
+`apm-flow supervisor status` shows `quiet period (<reason>) until <time>`. The board shows "Quiet until HH:MM" in the engine panel, and waiting verified PR cards display a localized quiet-period note while remaining pending.
 
 ## Commands
 
