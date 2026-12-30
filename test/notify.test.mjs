@@ -84,6 +84,8 @@ test("emitNotify: off sends nothing, inbox records without the command, push run
   assert.equal(send("engine.stalled", "c"), true);
   assert.equal(calls.length, 1);
   assert.deepEqual(log().map((e) => [e.event, e.channel]), [["permission.waiting", "inbox"], ["engine.stalled", "push"]]);
+  // The inbox entry holds the same branded title as the push, and the log shows it once.
+  assert.deepEqual(log().map((e) => e.title), ["APM 🔑 null: run1 implementer is waiting", "APM ⏳ status"]);
 });
 
 test("emitNotify: a mode override wins over the event channel", (t) => {
@@ -222,13 +224,13 @@ test("emitNotify: the log records repo and ref, and readNotifyLog reads old and 
   send("permission.waiting", "a", { now: T0, repo: "o/r", ref: { kind: "pr", number: 7 } });
   send("report.status", "b", { now: T0 + 1 });
   const entries = readNotifyLog(dir);
-  assert.deepEqual(entries.map((e) => [e.title, e.repo, e.ref]), [["APM status", null, null], ["o/r: PR #7 implementer is waiting", "o/r", { kind: "pr", number: 7 }], ["old", null, null]]);
+  assert.deepEqual(entries.map((e) => [e.title, e.repo, e.ref]), [["APM 📊 status", null, null], ["APM 🔑 o/r: PR #7 implementer is waiting", "o/r", { kind: "pr", number: 7 }], ["old", null, null]]);
 });
 
 test("emitNotify: the command gets only the expanded title and message", (t) => {
   const { calls, send } = rules(t);
   send("permission.still-waiting", "m", { repo: "o/r", ref: { kind: "issue", number: 5 } });
-  assert.deepEqual(calls, [["notify-test", "o/r: #5 implementer is still waiting", "#5 implementer has waited 5m for permission to run: m. It keeps waiting until you answer."]]);
+  assert.deepEqual(calls, [["notify-test", "APM ⏰ o/r: #5 implementer is still waiting", "#5 implementer has waited 5m for permission to run: m. It keeps waiting until you answer."]]);
 });
 
 test("routeNotify: records a push without running the command, even with no notify command", (t) => {
@@ -237,7 +239,7 @@ test("routeNotify: records a push without running the command, even with no noti
   const T0 = Date.parse("2026-12-22T10:00:00Z");
   const vars = { subject: "Fix it" };
   const ref = { kind: "pr", number: 4 };
-  assert.deepEqual(routeNotify(config, "pr.ready", vars, { dir, now: T0, repo: "o/r", ref, key: "k1" }), { channel: "push", title: "Ready for approval", message: "PR #4 Fix it" });
+  assert.deepEqual(routeNotify(config, "pr.ready", vars, { dir, now: T0, repo: "o/r", ref, key: "k1" }), { channel: "push", title: "APM ✅ Ready for approval", message: "PR #4 Fix it" });
   assert.equal(routeNotify(config, "pr.ready", vars, { dir, now: T0 + 1, repo: "o/r", ref, key: "k1" }).channel, null, "the same key collapses");
   assert.deepEqual(readNotifyLog(dir).map((e) => [e.event, e.channel, e.repo, e.ref]), [["pr.ready", "push", "o/r", ref]]);
   assert.throws(() => routeNotify(config, "nope", {}, { dir }), /unknown notify event/);
@@ -256,37 +258,37 @@ test("emitNotify and routeNotify: render in config.report.language (en, zh-CN, u
   const permVars = { run: "r1", role: "implementer", waitMin: 5, subject: "git push" };
   const permOpts = { repo: "o/r", ref: { kind: "pr", number: 7 } };
   assert.deepEqual(runFor("en", "permission.waiting", permVars, permOpts), [
-    "o/r: PR #7 implementer is waiting",
+    "APM 🔑 o/r: PR #7 implementer is waiting",
     "PR #7 implementer has waited 5m for permission to run: git push",
   ]);
   assert.deepEqual(runFor("zh-CN", "permission.waiting", permVars, permOpts), [
-    "o/r：PR #7 implementer 正在等待",
+    "APM 🔑 o/r：PR #7 implementer 正在等待",
     "PR #7 implementer 已等待 5 分钟获取运行权限：git push",
   ]);
   assert.deepEqual(runFor("xx", "permission.waiting", permVars, permOpts), [
-    "o/r: PR #7 implementer is waiting",
+    "APM 🔑 o/r: PR #7 implementer is waiting",
     "PR #7 implementer has waited 5m for permission to run: git push",
   ]);
 
   // Summaries pass through unchanged under zh-CN.
-  assert.deepEqual(runFor("zh-CN", "report.needs-you", { summary: "1 PR awaiting review" }), ["APM 需要你处理", "1 PR awaiting review"]);
-  assert.deepEqual(runFor("zh-CN", "report.status", { summary: "All quiet" }), ["APM 状态", "All quiet"]);
-  assert.deepEqual(runFor("zh-CN", "engine.stalled", { summary: "Engine has not ticked", needs: true }), ["APM 需要你处理", "Engine has not ticked"]);
+  assert.deepEqual(runFor("zh-CN", "report.needs-you", { summary: "1 PR awaiting review" }), ["APM 🔔 需要你处理", "1 PR awaiting review"]);
+  assert.deepEqual(runFor("zh-CN", "report.status", { summary: "All quiet" }), ["APM 📊 状态", "All quiet"]);
+  assert.deepEqual(runFor("zh-CN", "engine.stalled", { summary: "Engine has not ticked", needs: true }), ["APM ⏳ 需要你处理", "Engine has not ticked"]);
 
   // Board event via routeNotify: en, zh-CN, unknown tag ("xx" -> English).
   const dir = tmp(t, "apm-notify-lang-");
   const ref = { kind: "pr", number: 4 };
   assert.deepEqual(
     routeNotify(withLang("en"), "pr.ready", { subject: "Fix it" }, { dir, now: T0, repo: "o/r", ref, key: "k-en" }),
-    { channel: "push", title: "Ready for approval", message: "PR #4 Fix it" },
+    { channel: "push", title: "APM ✅ Ready for approval", message: "PR #4 Fix it" },
   );
   assert.deepEqual(
     routeNotify(withLang("zh-CN"), "pr.ready", { subject: "Fix it" }, { dir, now: T0 + 1, repo: "o/r", ref, key: "k-zh" }),
-    { channel: "push", title: "待批准", message: "PR #4 Fix it" },
+    { channel: "push", title: "APM ✅ 待批准", message: "PR #4 Fix it" },
   );
   assert.deepEqual(
     routeNotify(withLang("xx"), "pr.ready", { subject: "Fix it" }, { dir, now: T0 + 2, repo: "o/r", ref, key: "k-xx" }),
-    { channel: "push", title: "Ready for approval", message: "PR #4 Fix it" },
+    { channel: "push", title: "APM ✅ Ready for approval", message: "PR #4 Fix it" },
   );
 });
 
@@ -307,7 +309,7 @@ test("notify emit: prints the channel, records the entry, and never runs the not
   const config = { ...base, notify: ["touch", marker] };
   const fail = (m) => { throw new Error(m); };
   const out = notifyEmit(config, "issue.blocked", { dir, repo: "o/r", vars: JSON.stringify({ subject: "T", needed: "Reply A" }), ref: "issue:5", key: "k", json: true, fail });
-  assert.deepEqual(JSON.parse(out), { channel: "push", title: "Blocked", message: "#5 Reply A" });
+  assert.deepEqual(JSON.parse(out), { channel: "push", title: "APM ⛔ Blocked", message: "#5 Reply A" });
   assert.equal(fs.existsSync(marker), false);
   assert.equal(notifyEmit(config, "issue.blocked", { dir, repo: "o/r", vars: "{}", ref: "issue:5", key: "k", json: false, fail }), "collapsed");
   assert.deepEqual(readNotifyLog(dir).map((e) => [e.event, e.ref]), [["issue.blocked", { kind: "issue", number: 5 }]]);

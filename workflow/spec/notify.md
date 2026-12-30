@@ -41,6 +41,25 @@ A test keeps the table in section 1 equal to `NOTIFY_EVENTS`.
 
 Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the `vars` of the call, plus `repo` and `ref` from `opts`. It returns `{ title, message }`, where each part is a `kit.notify.*` catalog message (`{ key, vars }`) or a plain string. `renderNotify(eventId, vars, tag)` renders both parts in `report.language`, with English as the default. An unknown language tag gives English. The key, the log and the `notify` command all use the rendered text. The `notify` command still gets only `{title}` and `{message}`.
 
+`renderNotify` adds the brand to each title, after it renders the title. The title is `APM <emoji> <text>`. `<text>` is the catalog title. The `APM` prefix and the emoji are the same in every language. A push, a board push and an inbox entry all use this title, because they all take it from `renderNotify`. The title of `report.needs-you` and `report.status` already starts with `APM `. The renderer removes that built-in prefix, so `APM` shows once. The renderer decides by the catalog key of the title and not by the text. A repository name that starts with `APM` stays unchanged.
+
+| event | emoji |
+|---|---|
+| `report.needs-you`, `follow-up.needs-you` | 🔔 |
+| `report.status` | 📊 |
+| `follow-up.report` | 📋 |
+| `engine.stalled` (both titles) | ⏳ |
+| `engine.host-overloaded` | 🔥 |
+| `permission.waiting` | 🔑 |
+| `permission.still-waiting` | ⏰ |
+| `supervisor.escalate` | 🚨 |
+| `supervisor.reauth-needed` | 🔐 |
+| `pr.ready` | ✅ |
+| `pr.merged` | 🎉 |
+| `issue.blocked` | ⛔ |
+
+The default merge key is the title and message, so the new title changes the default key. A key that was saved before the update can let one repeat go out during its remaining merge window. An explicit `key` does not change. The log keeps the title as stored. An older entry keeps its title without the brand, and no migration runs.
+
 - Agent-written summaries and engine summaries stay unchanged as plain strings.
 - PR titles, issue titles and `needed` lines stay unchanged.
 - Glossary terms (`PR`, `AI`, `Agent`, `Rebase`) stay English in every `kit.notify.*` value.
@@ -60,7 +79,7 @@ Each event in `NOTIFY_EVENTS` has a `template` function. The function takes the 
 
 The title of a follow-up event is "Follow-up report" or "Follow-up needs you". The message is the follow-up title, a colon and the summary. The notification stays on the local machine. It never goes to GitHub.
 
-The title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM status" in all other cases.
+The catalog title of `engine.stalled` is "APM needs you" when `needs` is true, and "APM status" in all other cases. Both titles show the stall emoji.
 
 ### Stopped engine
 
@@ -75,7 +94,7 @@ Paseo does not restart a plugin that stopped. The `report` job (`reloadStalledPl
 - **Dry run.** `apm-flow report --dry-run` prints `would reload the APM plugin` on the second look and runs and records nothing.
 - **PATH.** `apm-flow schedule install` adds the directory of `paseo` to the job's `PATH`.
 
-The titles of the board events are "Ready for approval", "Merged" and "Blocked". The message is the ref text and `subject`. For `issue.blocked`, the message is the ref text and `needed` when `needed` is set.
+The catalog titles of the board events are "Ready for approval", "Merged" and "Blocked". The message is the ref text and `subject`. For `issue.blocked`, the message is the ref text and `needed` when `needed` is set.
 
 When `ref` is set, the text shows `#<n>` for an issue or `PR #<n>` for a PR. The permission events show the run id when `ref` is null. The `supervisor.escalate` event shows `msg` when `ref` is null.
 
