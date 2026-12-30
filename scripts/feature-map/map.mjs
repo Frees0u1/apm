@@ -446,7 +446,7 @@ export const GROUPS = [
 // out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
 // name is in both.
 export const PROPOSED = [
-  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Show more issues", "Stats › Retry supervisor day"] },
+  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Show more issues", "Stats › Retry Eva figures", "Stats › Retry supervisor day"] },
 ];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.
