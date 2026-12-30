@@ -359,7 +359,7 @@
     const label = shown.map(([n,,l]) => `${l} ${n}`).join(", ");
     const ofM = t(`of ${merged} merged`,`共 ${merged} 个已合并`), ofC = t(`of ${cohort}`,`共 ${cohort} 个`);
     return sec(title, `<div class="panel eva">
-        <div class="row" style="flex-wrap:wrap"><b>${t(`${cohort} issues started`,`开始了 ${cohort} 个 Issue`)}</b><span class="grow"></span><small>${t("Issues whose first run started in this window","第一次运行在此时间范围内开始的 Issue")}</small></div>
+        <div class="row" style="flex-wrap:wrap"><b>${t(`${cohort} issues started`,`已开始 ${cohort} 个 Issue`)}</b><span class="grow"></span><small>${t("Issues whose first run started in this window","第一次运行在此时间范围内开始的 Issue")}</small></div>
         <div class="stack" role="img" aria-label="${t(`Outcomes of ${cohort} issues: ${label}`,`${cohort} 个 Issue 的结果：${label}`)}">${shown.map(([n,c]) => `<i style="flex:${n};background:var(${c})"></i>`).join("")}</div>
         <div class="legend muted" aria-hidden="true">${shown.map(([n,c,l]) => `<span style="--c:var(${c})">${l} <b>${n}</b></span>`).join("")}</div>
         <div class="figs">
@@ -391,7 +391,7 @@
           ${fig(t("Failure chains","失败链"), c.chains, t(`on ${c.prs} PR${c.prs===1?"":"s"}`,`涉及 ${c.prs} 个 PR`))}
           ${fig(t("Merged after the failure","失败后已合并"), c.merged, ofC)}
           ${fig(t("Unresolved","未解决"), c.unres, ofC, null, false, c.unres ? "warnt" : "")}
-          ${fig(t("Time to merge","到合并的时间"), c.med, t(`median · p90 ${c.p90}`,`中位数 · p90 ${c.p90}`))}
+          ${fig(t("Time to merge","到合并用时"), c.med, t(`median · p90 ${c.p90}`,`中位数 · p90 ${c.p90}`))}
         </div>
         <small>${t(`${c.repairs} repair${c.repairs===1?"":"s"} · ${c.reruns} rerun${c.reruns===1?"":"s"} · ${c.repeated} chain${c.repeated===1?"":"s"} needed more than one repair`,`${c.repairs} 次修复 · ${c.reruns} 次重跑 · ${c.repeated} 条链需要多次修复`)}</small></div>`);
   }
