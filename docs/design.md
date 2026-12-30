@@ -634,7 +634,7 @@ Three things identify an agent, each with its own cue: the **provider** by the r
 
 **One provider, many spellings.** The color and the vendor mark depend only on the provider, never on the pool. `providerOf` (`shared/provider-of.mjs`) turns every spelling into one kit provider. It cuts the name at the colon, so `agy:gemini` and `agy:claude-gpt` are `agy`. It maps a Paseo provider id to its kit name with `PROVIDER_ALIASES`: `antigravity` is `agy` and `codebuddy-code` is `codebuddy`. A name the kit does not know is `other`. `vendorOf` uses `providerOf` and keeps `github`. A test checks `PROVIDER_ALIASES` against the `paseoId` of each provider adapter.
 
-**Vendor marks are for provider rows only.** The official marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time. A mark that is black on light (OpenAI, OpenCode, Google Antigravity, GitHub) has a white variant for dark themes. `VendorMark` draws them in the provider rows of the APM page (`client/ProvidersPanel.tsx`, `client/panel-kit.tsx`) and as the `Github` icon in the Engine rate-limit row. No agent avatar uses a mark. A mark has one color, so in the rate-limit row the rate-limited cue is the meta text in `statusDanger` only. Each mark is the vendor's own, unchanged. The vendor owns its trademark.
+**Vendor marks are for provider rows only.** The official marks are inline SVGs in `client/vendor-icons.ts` (`vendorIcon(vendor, dark)`), never fetched at run time. A mark that is black on light (OpenAI, OpenCode, Google Antigravity, GitHub) has a white variant for dark themes. `VendorMark` draws them in the provider rows of the APM page (`client/ProvidersPanel.tsx`, `client/panel-kit.tsx`) and as the `Github` icon in the Engine rate-limit row. No agent avatar uses a mark. The Muse mark is a blue gradient. It is the same in both themes, because the blue stays readable on a dark tile. Every other mark has one color. The GitHub mark has one color, so in the rate-limit row the rate-limited cue is the meta text in `statusDanger` only. Each mark is the vendor's own, unchanged. The vendor owns its trademark.
 
 | Vendor | Source of the path data | License or brand guideline |
 | --- | --- | --- |
@@ -644,7 +644,7 @@ Three things identify an agent, each with its own cue: the **provider** by the r
 | `opencode` | OpenCode mark, `simple-icons` `opencode.svg` | `simple-icons` CC0 1.0; trademark of its owner |
 | GitHub | Invertocat, `simple-icons` `github.svg` | `simple-icons` CC0 1.0; trademark of GitHub |
 | `agy` | One-color and white icons from [Google Antigravity press assets](https://antigravity.google/press/) | Trademark of Google |
-| `muse` | No entry in `simple-icons` and no official SVG or PNG with a usable license or brand guideline located; no mark | none |
+| `muse` | Muse Code mark, LobeHub icon set (`@lobehub/icons`), path and blue gradient unchanged | LobeHub icons MIT; trademark of Meta |
 
 The provider comes from the Paseo snapshot (`provider`) or the ledger's `provider:` field (2.6.1). A pool name is cut at the colon, so `agy:gemini` and `agy:claude-gpt` are both `agy`: the model is in the list's second line, not in the avatar. A ledger line without a provider (lines written before the kit change, checklist item 25) draws the robot in the neutral gray family.
 
