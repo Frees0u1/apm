@@ -100,8 +100,9 @@ export type RunRow = z.infer<typeof runRowSchema>;
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.
 
-// A compact `apm.inbox` card (`compactInbox` in server/compact.ts) keeps only `id`, `ref`, `at` and `notifySupervisor`, so the
-// other fields default here: the shell reads the inbox for counts and placement, and the Needs you card reads `apm.for-you`.
+// A compact `apm.inbox` card (`compactInbox` in server/compact.ts) keeps `id`, `ref`, `at`, plus optional `key`,
+// `target`, and `notifySupervisor` when set, so the other fields default here: the shell reads the inbox for counts
+// and placement, and the Needs you card reads `apm.for-you`.
 export const decisionSchema = z.object({
   id: z.string(), kind: z.string().default(""), key: z.string().optional(), target: z.string().optional(), title: z.string().nullable().optional(), titleMsg: wireMessageSchema.nullable().optional(),
   question: z.string().default(""), questionMsg: wireMessageSchema.nullable().optional(),
