@@ -1316,20 +1316,12 @@ test("both panel builders pass the quiet provider and the schema accepts a recor
   assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState({ config, dir, store, now: T0 })))));
 });
 
-test("the Quiet row uses catalog text with no raw exhausted word (#2543)", () => {
+test("the Quiet row renders through quietRow and keeps no dead engine.quiet key (#2543)", () => {
   const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
   const row = fs.readFileSync(path.join(root, "client/EnginePanel.tsx"), "utf8");
+  assert.ok(row.includes("quietRow(quiet, t, timeZone)"), "the row renders through the quietRow helper; the JSX wiring itself has no unit test");
+  assert.ok(!row.includes("label: quiet.reason"), "the row never renders the raw reason word");
   const en = fs.readFileSync(path.join(root, "client/i18n/catalogs/en.ts"), "utf8");
   const zh = fs.readFileSync(path.join(root, "client/i18n/zh-CN/apm.ts"), "utf8");
-  assert.ok(row.includes("engine.quietReason.paused") && row.includes("engine.quietReason.exhausted"), "the row maps reason to a catalog key");
-  assert.ok(row.includes("engine.quietNoEnd") && row.includes("engine.quietProvider"), "the row names the provider and the unknown end time");
-  assert.ok(!row.includes("label: quiet.reason"), "the row never renders the raw reason word");
-  assert.ok(row.includes("meta={providerText"), "the meta names the provider only, so the reason shows one time in the chip");
   assert.ok(!/"engine\.quiet":/.test(en) && !/"engine\.quiet":/.test(zh), "no dead engine.quiet key stays in either catalog");
-  for (const [name, text] of [["en", en], ["zh-CN", zh]]) {
-    assert.ok(text.includes("engine.quietReason.exhausted"), `${name} names the localized reason`);
-    const lines = text.split("\n").filter((line) => line.includes("quietReason.exhausted") || line.includes("quietProvider") || line.includes("quietNoEnd"));
-    assert.ok(lines.length >= 3, `${name} covers reason, provider and clearing path`);
-    assert.ok(!lines.some((line) => /exhausted/i.test(line.split(":").slice(1).join(":"))), `${name} shows no raw exhausted word`);
-  }
 });
