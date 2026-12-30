@@ -153,7 +153,8 @@ test("config: designSkills recommends one primary and up to two secondary skills
 
 test("config: docSkills maps a language to a writing skill, enforced by doctor", () => {
   assert.deepEqual(parseConfig(template).config.docSkills, {});
-  assert.deepEqual(parseConfig(repoConfig).config.docSkills, { en: "asd-ste100" });
+  assert.deepEqual(parseConfig(repoConfig).config.docSkills, { en: "asd-ste100", zh: "stc" });
+  assert.equal(docSkillFor(parseConfig(repoConfig).config.docSkills, "zh-CN"), "stc");
   const errorsFor = (yaml) => parseConfig(template.replace(/^docSkills:.*$/m, yaml)).errors.join();
   assert.equal(errorsFor("docSkills: {en: asd-ste100, zh-CN: my-zh-skill, en-US: ''}"), "");
   assert.match(errorsFor("docSkills: {english: asd-ste100}"), /docSkills\.english: a language tag/);
