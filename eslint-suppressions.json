@@ -95,10 +95,10 @@
   },
   "client/Requests.tsx": {
     "complexity": {
-      "count": 3
+      "count": 2
     },
     "no-nested-ternary": {
-      "count": 15
+      "count": 7
     }
   },
   "client/ReviewBoard.tsx": {
