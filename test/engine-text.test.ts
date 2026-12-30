@@ -1,8 +1,8 @@
 // The words and choices of the engine panel and the engine-control sheet (client/engine-text.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldedRows, menuChoices, pauseIntro, providerMeta, rateLimitText, resumeArgs, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
-import { t } from "../client/i18n/index.ts";
+import { foldedRows, menuChoices, pauseIntro, providerMeta, quietRow, rateLimitText, resumeArgs, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
+import { getLanguage, setLanguage, t } from "../client/i18n/index.ts";
 import type { ProviderBlock } from "../shared/contracts.ts";
 
 const NOW = Date.parse("2026-12-19T10:00:00Z");
@@ -71,6 +71,39 @@ test("the provider caption gives the reason and counts down to recovery", () => 
   assert.equal(providerMeta({ ...paused, pause: { ...paused.pause, by: "ann", reason: "Maintenance" } }, NOW, t).text, "Maintenance · 2h 0m left");
   const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
   assert.equal(providerMeta(gated, NOW, t).text, "Session limit · 2h 0m left");
+});
+
+test("the Quiet row names the provider, the reason once, and the clearing path (#2543)", () => {
+  const until = "2026-12-19T12:00:00Z";
+  const known = quietRow({ until, reason: "exhausted", provider: "claude" }, t, "UTC");
+  assert.match(known.title, /^Quiet until /);
+  assert.equal(known.meta, "Provider claude");
+  assert.equal(known.chip, "Out of quota");
+  assert.ok(![known.title, known.meta, known.chip, known.a11y].some((s) => /exhausted/i.test(s ?? "")), "no raw exhausted word");
+  assert.ok(!(known.meta ?? "").includes(known.chip), "the reason shows one time: the meta names the provider, the chip names the reason");
+  const pausedNoProvider = quietRow({ until, reason: "paused", provider: null }, t, "UTC");
+  assert.match(pausedNoProvider.title, /^Quiet until /);
+  assert.equal(pausedNoProvider.meta, undefined);
+  assert.equal(pausedNoProvider.chip, "Paused");
+  const noEnd = quietRow({ until: null, reason: "exhausted", provider: "claude" }, t, "UTC");
+  assert.equal(noEnd.title, "Quiet, no end time known");
+  assert.equal(noEnd.meta, "Provider claude");
+  assert.equal(noEnd.chip, "Out of quota");
+  const before = getLanguage();
+  setLanguage("zh-CN");
+  try {
+    const zh = quietRow({ until, reason: "exhausted", provider: "claude" }, t, "UTC");
+    assert.match(zh.title, /^静默至 /);
+    assert.equal(zh.meta, "提供方 claude");
+    assert.equal(zh.chip, "额度已用完");
+    assert.ok(![zh.title, zh.meta, zh.chip, zh.a11y].some((s) => /exhausted/i.test(s ?? "")), "no raw exhausted word in zh-CN");
+    const zhNoEndNoProvider = quietRow({ until: null, reason: "paused" }, t, "UTC");
+    assert.equal(zhNoEndNoProvider.title, "静默，结束时间未知");
+    assert.equal(zhNoEndNoProvider.meta, undefined);
+    assert.equal(zhNoEndNoProvider.chip, "已暂停");
+  } finally {
+    setLanguage(before);
+  }
 });
 
 test("the GitHub row's times use the board zone (#2384)", () => {

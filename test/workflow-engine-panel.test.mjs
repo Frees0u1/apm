@@ -1302,3 +1302,26 @@ test("a stored record without lastSkip or seenAt reads both as null, and both pa
   assert.doesNotThrow(() => liveInboxSchema.parse(JSON.parse(JSON.stringify(liveInboxPart(input)))));
   assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState(input)))));
 });
+
+test("both panel builders pass the quiet provider and the schema accepts a record without it (#2543)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  const until = new Date(T0 + 3600_000).toISOString();
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "exhausted", provider: "claude" } }));
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisor?.quiet?.provider, "claude");
+  assert.equal(livePanelState({ config, dir, store, now: T0 }).supervisor?.quiet?.provider, "claude");
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "exhausted" } }));
+  const oldFull = panelState({ config, dir, store, now: T0 });
+  assert.equal(oldFull.supervisor?.quiet?.provider ?? null, null, "an old panel has no provider field");
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(oldFull))));
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState({ config, dir, store, now: T0 })))));
+});
+
+test("the Quiet row renders through quietRow and keeps no dead engine.quiet key (#2543)", () => {
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+  const row = fs.readFileSync(path.join(root, "client/EnginePanel.tsx"), "utf8");
+  assert.ok(row.includes("quietRow(quiet, t, timeZone)"), "the row renders through the quietRow helper; the JSX wiring itself has no unit test");
+  assert.ok(!row.includes("label: quiet.reason"), "the row never renders the raw reason word");
+  const en = fs.readFileSync(path.join(root, "client/i18n/catalogs/en.ts"), "utf8");
+  const zh = fs.readFileSync(path.join(root, "client/i18n/zh-CN/apm.ts"), "utf8");
+  assert.ok(!/"engine\.quiet":/.test(en) && !/"engine\.quiet":/.test(zh), "no dead engine.quiet key stays in either catalog");
+});

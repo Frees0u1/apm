@@ -1,14 +1,16 @@
 // Official vendor marks for the external agents and GitHub (docs/design.md 2.6.2). Self-contained inline SVGs, as
 // client/brand-svg.ts: no external fonts, images or URLs. Paths are the vendors' published marks, unchanged (source
 // recorded per entry in docs/design.md); each vendor owns its trademark.
-// A vendor with no entry (Muse Code and `other`) returns null and the caller draws the neutral fallback.
+// A vendor with no entry (`other`) returns null and the caller draws the neutral fallback.
 import type { PluginSvgIcon } from "@getpaseo/plugin";
 import type { AgentProvider } from "../shared/agents.ts";
 import { providerOf } from "../shared/provider-of.mjs";
 
 export type Vendor = AgentProvider | "github";
 
-type Mark = { path: string; light: string; dark: string; viewBox?: string };
+// `gradient` (user space of the viewBox) fills the path instead of the flat color, for a mark whose official form is a gradient.
+type Gradient = { x1: number; y1: number; x2: number; y2: number; stops: [number, string][] };
+type Mark = { path: string; light: string; dark: string; viewBox?: string; gradient?: Gradient };
 
 const CLAUDE =
   "m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z";
@@ -21,6 +23,9 @@ const GITHUB =
 const OPENCODE = "M22 24H2V0h20zM17 4.8H7v14.4h10z";
 const CODEBUDDY =
   "M18.636.289a1 1 0 0 0-.11 0c-.18.01-.195.02-.442.24-.716.636-1.722 2.546-2.703 5.137l-.274.72-.499.16c-1.554.498-2.934 1.128-4.157 1.893-1.174.73-1.81 1.207-2.768 2.056l-.578.51-.262-.045c-2.528-.447-4.8-.612-5.843-.43-.414.077-.757.216-.862.35-.092.12-.138.263-.138.474 0 .182.034.414.098.727.265 1.236.952 2.854 2.035 4.78l.7 1.236-.023.466c-.027.499 0 1.27.06 1.793.036.319.031.327-.135.516-.565.647-.708 1.676-.408 2.84h5.364l-.33-.57c-.64-1.108-.96-1.663-1.134-2.177a5.46 5.46 0 0 1 1.564-5.84c.408-.358.962-.678 2.072-1.32l6.38-3.683c1.11-.64 1.665-.96 2.18-1.134A5.46 5.46 0 0 1 24 10.275V6.462l-.117-.06-.504-.25-.357-.662c-.924-1.702-2.41-3.696-3.477-4.666-.4-.364-.655-.517-.91-.535M11.57 17.634a1.26 1.26 0 0 1 1.722.462l1.358 2.35c.842 1.455-1.341 2.717-2.183 1.262l-1.358-2.352a1.26 1.26 0 0 1 .461-1.722m6.802-3.926a1.26 1.26 0 0 1 1.721.46l1.358 2.352c.84 1.455-1.343 2.715-2.183 1.26l-1.358-2.35a1.26 1.26 0 0 1 .462-1.722";
+// Muse Code mark from the LobeHub icon set (MIT, (c) 2023 LobeHub), path and gradient unchanged.
+const MUSE =
+  "M5.91 3.869C6.777 3.869 7.396 4.546 7.396 5.607 7.396 6.669 7.225 7.626 6.941 9.659 6.738 11.084 6.389 13.258 6.243 14.162 6.523 13.628 7.178 12.378 7.294 12.144 8.666 9.375 10.096 6.901 10.508 6.246 11.054 5.372 11.535 5.021 12.278 5.021 12.664 5.022 13.124 5.217 13.352 5.477 13.66 5.829 13.725 6.398 13.714 7.019 13.698 7.97 13.574 9.486 13.405 11.177 13.33 11.929 13.185 13.466 13.087 14.496 13.965 12.925 15.591 10.035 16.246 9.025 16.817 8.146 17.392 7.579 18.164 7.579 18.83 7.579 19.651 8.05 19.603 9.302 19.531 11.149 19.264 15.174 19.143 16.979 19.96 15.79 21.033 14.029 21.436 13.367 21.842 12.698 22.26 12.157 22.894 12.139 23.544 12.12 23.979 12.562 23.999 13.244 24.019 13.927 23.612 14.694 23.072 15.565 22.486 16.511 21.831 17.523 21.033 18.468 20.236 19.413 19.502 20.131 18.384 20.131 17.382 20.131 16.677 19.465 16.628 18.246 16.602 17.607 16.723 16.234 16.814 15.16 16.92 13.917 17.048 12.717 17.137 11.923 16.256 13.535 14.402 16.912 13.568 18.23 12.752 19.52 12.355 19.974 11.493 19.975 10.631 19.975 10.253 19.354 10.241 18.42 10.227 17.407 10.988 11.324 11.246 9.297 10.828 10.191 9.801 12.385 9.157 13.69 8.534 14.953 7.489 17.135 6.73 18.393 6.184 19.298 5.57 19.975 4.66 19.975 3.75 19.975 3.236 19.363 3.236 18.379 3.236 17.395 3.521 15.756 3.827 13.723 3.98 12.739 4.155 11.667 4.352 10.53 4.496 9.708 4.746 8.26 4.9 7.371 4.2 8.461 2.941 10.423 2.558 11.014 2.131 11.671 1.749 12.15 1.115 12.15 0.416 12.15 0 11.605 0 10.971 0 10.337 0.322 9.848 0.846 8.988 1.518 7.883 2.726 6.377 3.388 5.586 4.168 4.654 4.947 3.869 5.91 3.869Z";
 
 // Brand color on a light tile, and the variant that stays readable on a dark tile.
 const MARKS: Partial<Record<Vendor, Mark>> = {
@@ -29,11 +34,23 @@ const MARKS: Partial<Record<Vendor, Mark>> = {
   agy: { path: ANTIGRAVITY, light: "#202124", dark: "#FFFFFF", viewBox: "0 0 180 180" },
   codebuddy: { path: CODEBUDDY, light: "#6C4DFF", dark: "#9C86FF" },
   opencode: { path: OPENCODE, light: "#000000", dark: "#FFFFFF" },
+  muse: {
+    path: MUSE, light: "#0082FB", dark: "#0082FB",
+    gradient: { x1: 31.979, y1: 26.171, x2: 5.981, y2: -3.014, stops: [[0.255, "#0082FB"], [0.697, "#0064E0"], [1, "#0040DC"]] },
+  },
   github: { path: GITHUB, light: "#181717", dark: "#FFFFFF" },
 };
 
-const svgOf = (m: Mark, dark: boolean) =>
-  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m.viewBox ?? "0 0 24 24"}" role="img"><path fill="${dark ? m.dark : m.light}" d="${m.path}"/></svg>`;
+// A gradient id is the same in every copy of one vendor's mark, so two marks on one page share one definition.
+const gradientOf = (id: string, g: Gradient) =>
+  `<defs><linearGradient id="${id}" gradientUnits="userSpaceOnUse" x1="${g.x1}" y1="${g.y1}" x2="${g.x2}" y2="${g.y2}">${g.stops.map(([o, c]) => `<stop offset="${o}" stop-color="${c}"/>`).join("")}</linearGradient></defs>`;
+
+const svgOf = (vendor: Vendor, m: Mark, dark: boolean) => {
+  const id = `apm-mark-${vendor}`;
+  const flat = dark ? m.dark : m.light;
+  const fill = m.gradient ? `url(#${id})` : flat;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${m.viewBox ?? "0 0 24 24"}" role="img">${m.gradient ? gradientOf(id, m.gradient) : ""}<path fill="${fill}" d="${m.path}"/></svg>`;
+};
 
 const CACHE = new Map<string, PluginSvgIcon>();
 
@@ -43,7 +60,7 @@ export function vendorIcon(vendor: Vendor, dark: boolean): PluginSvgIcon | null 
   if (!m) return null;
   const key = `${vendor}:${dark}`;
   let icon = CACHE.get(key);
-  if (!icon) CACHE.set(key, (icon = { svg: svgOf(m, dark) }));
+  if (!icon) CACHE.set(key, (icon = { svg: svgOf(vendor, m, dark) }));
   return icon;
 }
 
