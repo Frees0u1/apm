@@ -348,6 +348,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.notifications.logFailed": "无法读取通知日志：{error}",
   "settings.notifications.empty": "还没有通知。",
   "settings.notifications.showPr": "在看板上显示 PR #{number}",
+  "settings.notifications.showMachine": "打开本机页面",
   "settings.notifications.showIssue": "在看板上显示 #{number}",
   "settings.about.title": "关于",
   "settings.about.backLabel": "设置",

@@ -1,0 +1,386 @@
+// Machine-level decision classifier, deduplication, state aggregation, feed, and cross-repo machine RPCs.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { aggregateMachineState, isMachineDecision, machineBadgeCount, machineDecisionKey } from "../shared/machine.mjs";
+import { decisionSchema, type Decision, type ProviderBlock } from "../shared/panel.ts";
+import { createMachine, type MachineDeps, type MachinePanelRead } from "../server/machine.ts";
+import { parseSettings } from "../server/settings.mjs";
+
+const AT = "2026-12-30T10:00:00.000Z";
+const AT_LATER = "2026-12-30T10:05:00.000Z";
+const NOW = Date.parse(AT);
+
+function makeDecision(over: Partial<Decision> & { id: string }): Decision {
+  return decisionSchema.parse({
+    kind: "ask",
+    question: "Question?",
+    options: [{ id: "ok", label: "OK", effect: "does ok" }],
+    ref: null,
+    run: null,
+    at: AT,
+    ...over,
+  });
+}
+
+function makeProvider(name: string, over: Partial<ProviderBlock> = {}): ProviderBlock {
+  return {
+    name,
+    allowed: true,
+    running: [],
+    pause: null,
+    quota: {
+      error: null,
+      windows: [{ id: "w1", name: "5h", usedPercent: 40, resetsAt: "2026-12-30T15:00:00.000Z", history: [{ at: NOW - 60_000, usedPercent: 39 }, { at: NOW, usedPercent: 40 }] }],
+    },
+    status: { available: true, kind: null, detail: "ok", pausePercent: 90, resetsAt: null },
+    ...over,
+  };
+}
+
+function tempConfigHome(t: test.TestContext, files: Record<string, string>) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-machine-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  for (const [rel, content] of Object.entries(files)) {
+    const full = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, content, "utf8");
+  }
+  return { ...process.env, APM_CONFIG_HOME: dir };
+}
+
+function makeDeps(over: Partial<MachineDeps> = {}): MachineDeps {
+  return {
+    repos: async () => [],
+    checkoutOf: async () => null,
+    host: () => null,
+    readStatus: async () => ({ checkout: null, panel: null, error: null }),
+    readInbox: async () => ({ checkout: null, panel: null, error: null }),
+    decide: async () => ({ ok: true, message: "answered" }),
+    pause: async () => ({ ok: true, message: "paused" }),
+    cli: async () => "ok",
+    login: async () => "alice",
+    changed: () => {},
+    nudge: () => {},
+    hostname: () => "test-host.local",
+    pluginVersion: "0.7.5",
+    onDiskPluginVersion: () => "0.7.5",
+    cliVersion: async () => "0.7.5",
+    now: () => NOW,
+    setTimer: () => 1,
+    clearTimer: () => {},
+    ...over,
+  };
+}
+
+test("isMachineDecision classifies provider, host, machine, legacy quota/host-fault, and repository targets", () => {
+  assert.equal(isMachineDecision({ kind: "quota", target: "provider-claude", ref: null }), true);
+  assert.equal(isMachineDecision({ kind: "host-fault", target: "host", ref: null }), true);
+  assert.equal(isMachineDecision({ kind: "custom", target: "machine", ref: null }), true);
+  assert.equal(isMachineDecision({ kind: "custom", target: "machine:disk", ref: null }), true);
+
+  // Legacy fallback: older engine builds omitted target or emitted target: "repo" on host-fault.
+  assert.equal(isMachineDecision({ kind: "quota", ref: null }), true);
+  assert.equal(isMachineDecision({ kind: "host-fault", ref: null }), true);
+  assert.equal(isMachineDecision({ kind: "host-fault", target: "repo", ref: null }), true);
+
+  // Repository-scoped targets and work references return false.
+  assert.equal(isMachineDecision({ kind: "quota", target: "repo", ref: null }), false);
+  assert.equal(isMachineDecision({ kind: "quota", ref: { issue: 42, pr: null } }), false);
+  assert.equal(isMachineDecision({ kind: "host-fault", target: "repo", ref: { issue: null, pr: 9 } }), false);
+  assert.equal(isMachineDecision({ kind: "stalled", target: "issue-12", ref: { issue: 12, pr: null } }), false);
+  assert.equal(isMachineDecision({ kind: "ask", target: "pr-7", ref: { issue: null, pr: 7 } }), false);
+  assert.equal(isMachineDecision({ kind: "quota-handoff", target: "run-r1", ref: { issue: 5, pr: null } }), false);
+  assert.equal(isMachineDecision(null), false);
+});
+
+test("machineDecisionKey collapses identical quota cards and host-fault cards across repositories", () => {
+  const q1 = makeDecision({ id: "d-1", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude" });
+  const q2 = makeDecision({ id: "d-9", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude" });
+  const qLegacy = makeDecision({
+    id: "d-3",
+    kind: "quota",
+    question: "claude is at Weekly 98% of its weekly quota, reset 2026-12-31T00:00:00Z. Pause it until the reset?",
+    questionMsg: { key: "kit.decision.quota.questionUntil", vars: { provider: "claude", quota: "Weekly 98%", until: "2026-12-31T00:00:00Z" } },
+  });
+  const qOther = makeDecision({ id: "d-4", kind: "quota", key: "quota:codex@2026-12-31T00:00:00Z", target: "provider-codex" });
+
+  assert.equal(machineDecisionKey(q1), "quota:claude@2026-12-31T00:00:00Z");
+  assert.equal(machineDecisionKey(q1), machineDecisionKey(q2));
+  assert.equal(machineDecisionKey(q1), machineDecisionKey(qLegacy));
+  assert.notEqual(machineDecisionKey(q1), machineDecisionKey(qOther));
+
+  // Host-fault cards with different @<since> timestamps collapse by cause.
+  const hf1 = makeDecision({ id: "d-10", kind: "host-fault", key: "host-fault:paseo-transport@2026-12-30T10:00:00Z", target: "host", title: "Paseo connection" });
+  const hf2 = makeDecision({ id: "d-20", kind: "host-fault", key: "host-fault:paseo-transport@2026-12-30T10:02:00Z", target: "host", title: "Paseo connection" });
+  const hfLegacy = makeDecision({ id: "d-30", kind: "host-fault", target: "repo", title: "Paseo connection" });
+  assert.equal(machineDecisionKey(hf1), "host-fault:paseo-transport");
+  assert.equal(machineDecisionKey(hf1), machineDecisionKey(hf2));
+  assert.equal(machineDecisionKey(hf1), machineDecisionKey(hfLegacy));
+
+  // Generic machine-scoped cards with the same key but different targets stay distinct.
+  const g1 = makeDecision({ id: "d-40", kind: "custom", key: "alert:disk", target: "host-a" });
+  const g2 = makeDecision({ id: "d-41", kind: "custom", key: "alert:disk", target: "host-b" });
+  const gPrefixed = makeDecision({ id: "d-42", kind: "custom", key: "host-a:alert:disk", target: "host-a" });
+  assert.equal(machineDecisionKey(g1), "host-a:alert:disk");
+  assert.equal(machineDecisionKey(g2), "host-b:alert:disk");
+  assert.notEqual(machineDecisionKey(g1), machineDecisionKey(g2));
+  assert.equal(machineDecisionKey(gPrefixed), "host-a:alert:disk");
+});
+
+test("aggregateMachineState deduplicates decisions, health, stale ticks, version drift, and computes machineBadgeCount", () => {
+  const quotaA = makeDecision({ id: "d-1", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude", at: AT });
+  const quotaB = makeDecision({ id: "d-7", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude", at: AT_LATER });
+  const hfA = makeDecision({ id: "d-2", kind: "host-fault", key: "host-fault:paseo-transport@2026-12-30T10:00:00Z", target: "host", at: AT });
+  const hfB = makeDecision({ id: "d-8", kind: "host-fault", key: "host-fault:paseo-transport@2026-12-30T10:01:00Z", target: "host", at: AT_LATER });
+  const repoAsk = makeDecision({ id: "d-3", kind: "ask", key: "ask:r1", target: "issue-5", ref: { issue: 5, pr: null } });
+
+  const state = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.4", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default", "fast"], legacy: false },
+    repos: [
+      {
+        repo: "acme/one",
+        host: { checkout: "/src/one", running: true, lastTick: NOW, error: null },
+        panel: {
+          stale: true,
+          alerts: [{ kind: "stale", text: "no tick for 3 intervals" }],
+          hostThrottle: { at: AT, cpuPercent: 92, limit: 85, left: 0, reason: "CPU high" },
+          hostFseventsd: { at: AT, rssMB: 1200, limitMB: 1024 },
+          preflight: { at: AT, failed: [{ id: "skills.claude", level: "warn", detail: "skills drift", fix: "apm-flow skills install" }] },
+          profile: { name: "default", overrides: 1 },
+          providers: [makeProvider("claude")],
+          runtime: [],
+        },
+        decisions: [quotaA, hfA, repoAsk],
+        error: null,
+      },
+      {
+        repo: "acme/two",
+        host: { checkout: "/src/two", running: false, lastTick: NOW - 60_000, error: null },
+        panel: {
+          stale: true,
+          alerts: [{ kind: "stale", text: "no tick for 3 intervals" }],
+          hostFseventsd: { at: AT_LATER, rssMB: 1400, limitMB: 1024 },
+          preflight: { at: AT_LATER, failed: [{ id: "skills.claude", level: "fail", detail: "skills drift fail", fix: "apm-flow skills install" }] },
+          profile: { name: "fast", overrides: 0 },
+          providers: [makeProvider("claude")],
+          runtime: [],
+        },
+        decisions: [quotaB, hfB],
+        error: null,
+      },
+    ],
+  });
+
+  assert.equal(state.versions.pluginDrift, true);
+  assert.equal(state.decisions.length, 2, "identical quota and host-fault decisions collapse; repo ask is excluded");
+  assert.deepEqual(state.decisions.map((d) => d.key).sort(), ["host-fault:paseo-transport", "quota:claude@2026-12-31T00:00:00Z"]);
+  assert.deepEqual(state.decisions.find((d) => d.key === "quota:claude@2026-12-31T00:00:00Z")?.repos, [
+    { repo: "acme/one", id: "d-1" },
+    { repo: "acme/two", id: "d-7" },
+  ]);
+
+  // Stale ticks are aggregated into one health item with both repos.
+  assert.deepEqual(state.health.staleRepos, ["acme/one", "acme/two"]);
+  assert.equal(state.engines.summary.stale, 2);
+  const staleItem = state.health.items.find((i) => i.kind === "stale-ticks");
+  assert.ok(staleItem && staleItem.actionable);
+  assert.deepEqual(staleItem.repos, ["acme/one", "acme/two"]);
+
+  // Newer hostFseventsd wins; preflight deduplicates and promotes severity.
+  assert.equal(state.health.hostFseventsd?.rssMB, 1400);
+  assert.equal(state.health.preflight.length, 1);
+  assert.equal(state.health.preflight[0].level, "fail");
+  assert.deepEqual(state.health.preflight[0].repos, ["acme/one", "acme/two"]);
+
+  // Actionable health items: plugin-drift, host-fseventsd, stale-ticks, preflight:skills.claude (host-throttle is non-actionable).
+  assert.equal(state.health.items.filter((i) => i.actionable).length, 4);
+  assert.equal(state.badgeCount, 6);
+  assert.equal(machineBadgeCount(state), 6);
+});
+
+test("createMachine.read works with zero configured repositories", async (t) => {
+  const env = tempConfigHome(t, {
+    "settings.yml": "profiles:\n  default: work\n",
+    "profiles/work.yml": "providers: {}\n",
+    "profiles/home.yml": "providers: {}\n",
+  });
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => [],
+    hostname: () => "zero-repo-box.local",
+    pluginVersion: "0.7.5",
+    onDiskPluginVersion: () => "0.7.6",
+    cliVersion: async () => "0.7.5",
+  }));
+  const feed = await machine.read();
+  assert.equal(feed.hostname, "zero-repo-box.local");
+  assert.equal(feed.versions.pluginRunning, "0.7.5");
+  assert.equal(feed.versions.pluginOnDisk, "0.7.6");
+  assert.equal(feed.versions.cli, "0.7.5");
+  assert.equal(feed.versions.pluginDrift, true);
+  assert.equal(feed.profile.default, "work");
+  assert.deepEqual(feed.profile.profiles, ["home", "work"]);
+  assert.equal(feed.profile.legacy, false);
+  assert.equal(feed.engines.summary.total, 0);
+  assert.deepEqual(feed.decisions, []);
+  assert.deepEqual(feed.providers, []);
+  assert.equal(feed.badgeCount, 1, "version drift counts as 1 actionable health item");
+});
+
+test("createMachine.decide settles matching machine decisions across all repos and pauses provider on quota pause", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const decided: { repo: string; id: string; option: string }[] = [];
+  const paused: { repo: string; provider?: string; pause: boolean }[] = [];
+  const q1 = makeDecision({ id: "d-1", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude" });
+  const q2 = makeDecision({ id: "d-5", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude" });
+
+  const inboxes: Record<string, MachinePanelRead> = {
+    "acme/one": { checkout: "/src/one", panel: { decisions: [q1] }, error: null },
+    "acme/two": { checkout: "/src/two", panel: { decisions: [q2] }, error: null },
+    "acme/three": { checkout: "/src/three", panel: { decisions: [] }, error: null },
+  };
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one", "acme/two", "acme/three"],
+    checkoutOf: async (repo) => `/src/${repo.split("/")[1]}`,
+    readInbox: async (repo) => inboxes[repo],
+    decide: async (repo, id, option) => {
+      if (repo === "acme/two") throw new Error("repo two locked");
+      decided.push({ repo, id, option });
+      return { ok: true, message: "ok" };
+    },
+    pause: async (repo, opts) => {
+      paused.push({ repo, provider: opts.provider, pause: opts.pause });
+      return { ok: true, message: "paused" };
+    },
+  }));
+
+  const res = await machine.decide({ key: "quota:claude@2026-12-31T00:00:00Z", option: "pause" });
+  assert.equal(res.matched, true);
+  assert.deepEqual(res.settled, [{ repo: "acme/one", id: "d-1" }]);
+  assert.equal(res.errors.length, 1);
+  assert.equal(res.errors[0].repo, "acme/two");
+  assert.deepEqual(res.paused, ["acme/one", "acme/two", "acme/three"], "quota pause pauses provider across all repos with a checkout");
+  assert.deepEqual(paused.map((p) => `${p.repo}:${p.provider}:${p.pause}`), [
+    "acme/one:claude:true",
+    "acme/two:claude:true",
+    "acme/three:claude:true",
+  ]);
+
+  // A quota-like key matching no open card reports matched: false and pauses no provider.
+  paused.length = 0;
+  const noMatch = await machine.decide({ key: "quota:codex@2026-12-31T00:00:00Z", option: "pause" });
+  assert.equal(noMatch.matched, false);
+  assert.deepEqual(noMatch.settled, []);
+  assert.equal(noMatch.paused, undefined);
+  assert.equal(paused.length, 0);
+});
+
+test("createMachine.pause pauses and resumes across configured repos and skips repos without a checkout", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const calls: string[] = [];
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one", "acme/two", "acme/three"],
+    checkoutOf: async (repo) => (repo === "acme/two" ? null : `/src/${repo.split("/")[1]}`),
+    pause: async (repo, opts) => {
+      calls.push(`${repo}:${opts.provider}:${opts.pause}`);
+      return { ok: true, message: "ok" };
+    },
+  }));
+  const res = await machine.pause({ provider: "codex", pause: true });
+  assert.deepEqual(res.applied, ["acme/one", "acme/three"]);
+  assert.deepEqual(res.skipped, ["acme/two"]);
+  assert.deepEqual(res.errors, []);
+  assert.deepEqual(calls, ["acme/one:codex:true", "acme/three:codex:true"]);
+});
+
+test("createMachine.profileUse handles zero checkouts, new machine layout, and legacy per-repo layout", async (t) => {
+  // 1. Zero checkouts: updates settings.yml directly via server/settings.mjs.
+  const envZero = tempConfigHome(t, {
+    "settings.yml": "profiles:\n  default: work\n",
+    "profiles/work.yml": "providers: {}\n",
+    "profiles/home.yml": "providers: {}\n",
+  });
+  const mZero = createMachine(makeDeps({ env: envZero, repos: async () => [] }));
+  await assert.rejects(mZero.profileUse({ name: "missing" }), /not found/);
+  await assert.rejects(mZero.profileUse({ name: "../settings" }), /Invalid profile name/);
+  const rZero = await mZero.profileUse({ name: "home" });
+  assert.equal(rZero.ok, true);
+  assert.equal((parseSettings(envZero).raw?.profiles as { default?: string })?.default, "home");
+
+  // 2. New machine layout with checkouts: runs `profile use <name>` without `--repo` once.
+  const cliCalls: { checkout: string; args: string[] }[] = [];
+  const nudged: string[] = [];
+  const mNew = createMachine(makeDeps({
+    env: envZero,
+    repos: async () => ["acme/one", "acme/two"],
+    checkoutOf: async (repo) => `/src/${repo.split("/")[1]}`,
+    cli: async (checkout, args) => {
+      cliCalls.push({ checkout, args });
+      return "switched to work";
+    },
+    nudge: (repo) => { if (repo) nudged.push(repo); },
+  }));
+  const rNew = await mNew.profileUse({ name: "work", drain: true });
+  assert.deepEqual(rNew.applied, ["acme/one"]);
+  assert.equal(cliCalls.length, 1);
+  assert.deepEqual(cliCalls[0].args, ["profile", "use", "work", "--drain", "--by", "alice"]);
+  assert.deepEqual(nudged, ["acme/one", "acme/two"]);
+
+  // 2b. New machine layout: if the first checkout fails, falls back to the next checkout and records the failure.
+  const fallbackCalls: string[] = [];
+  const mFallback = createMachine(makeDeps({
+    env: envZero,
+    repos: async () => ["acme/one", "acme/two"],
+    checkoutOf: async (repo) => `/src/${repo.split("/")[1]}`,
+    cli: async (checkout) => {
+      fallbackCalls.push(checkout);
+      if (checkout === "/src/one") throw new Error("stale checkout CLI");
+      return "switched to work";
+    },
+  }));
+  const rFallback = await mFallback.profileUse({ name: "work" });
+  assert.deepEqual(fallbackCalls, ["/src/one", "/src/two"]);
+  assert.deepEqual(rFallback.applied, ["acme/two"]);
+  assert.deepEqual(rFallback.errors, [{ repo: "acme/one", error: "stale checkout CLI" }]);
+
+  // 3. Legacy layout (no settings.yml, no machine profiles dir): runs across every checkout.
+  const envLegacy = tempConfigHome(t, {});
+  const legacyCalls: string[] = [];
+  const mLegacy = createMachine(makeDeps({
+    env: envLegacy,
+    repos: async () => ["acme/one", "acme/two"],
+    checkoutOf: async (repo) => `/src/${repo.split("/")[1]}`,
+    cli: async (checkout, args) => {
+      legacyCalls.push(`${checkout}:${args.join(" ")}`);
+      return "switched";
+    },
+  }));
+  const rLegacy = await mLegacy.profileUse({ name: "default" });
+  assert.deepEqual(rLegacy.applied, ["acme/one", "acme/two"]);
+  assert.equal(legacyCalls.length, 2);
+});
+
+test("createMachine.quotaHistory resolves provider history without repo", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one", "acme/two"],
+    readStatus: async (repo) => ({
+      checkout: `/src/${repo}`,
+      panel: { providers: repo === "acme/two" ? [makeProvider("claude")] : [] },
+      error: null,
+    }),
+  }));
+  const res = await machine.quotaHistory("claude");
+  assert.equal(res.windows.length, 1);
+  assert.equal(res.windows[0].name, "5h");
+  assert.equal(res.windows[0].history.length, 2);
+});

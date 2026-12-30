@@ -34,7 +34,10 @@ import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
-import { initialNav, navReducer, type BoardView } from "./screen-nav";
+import { initialNav, machineLink, machineLinkStep, navReducer, type BoardView } from "./screen-nav";
+import { MachineProvider } from "./MachineContext";
+import { MachineButton, MachinePage } from "./MachinePage";
+import { ApmBrandMark } from "./brand";
 import { TAB, tabTimings } from "./tab-timings.ts";
 import { logTabOpens } from "./tab-open-log.ts";
 import { tabOpenRecord } from "../shared/tab-open-contract";
@@ -57,6 +60,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const settings = store.status === "ready" ? store.values : null;
   const repos = settings?.repos ?? [];
   const configured = repos.length > 0;
+  const ready = store.status === "ready";
   const login = loginState(who), gate = boardGate(store.status, login, configured);
   const multi = repos.length > 1;
   // The repository the title selects; every view under it shows and changes this one only (docs/design.md 7).
@@ -91,6 +95,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (dirtyRef.current > 0) setLeaving({ n: dirtyRef.current, go });
     else go();
   };
+  // The toolbar's Machine button opens the page, or closes it when it is open.
+  const machineOpen = panel === "machine";
+  const toggleMachine = () => guard(() => dispatch(machineOpen ? { type: "closePanel" } : { type: "openMachine" }));
   const discardAndGo = () => {
     const go = leaving?.go;
     dirtyRef.current = 0;
@@ -207,7 +214,15 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   }, [highlight]);
   // Screen params from a notification, the command center or the sidebar: issue (+repo), preview, requests, compose, view. An effect: showIssue also invalidates a query.
   const paramKey = JSON.stringify(params ?? {});
+  const machineHandled = useRef<string | null>(null);
   useEffect(() => {
+    // A machine link belongs to no repository: it needs the settings read, not a configured repository.
+    // Each link opens the page once: a later change of `configured` or `ready` (a first repository, a settings reload) runs this effect again.
+    const isMachine = machineLink(params);
+    const step = machineLinkStep(machineHandled.current, paramKey, isMachine, ready);
+    machineHandled.current = step.handled;
+    if (step.open) guard(() => dispatch({ type: "openMachine" }));
+    if (isMachine) return;
     // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
     if (!configured) return;
     // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
@@ -218,8 +233,20 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));
     if (params?.compose) setCompose((x) => ({ ...x, open: x.open + 1 }));
-  }, [paramKey, configured]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
+  }, [paramKey, configured, ready]); // eslint-disable-line react-hooks/exhaustive-deps -- paramKey stands for params
 
+  // A reduced toolbar row (the mark and the Machine button) stays above `content`, which the Machine page replaces while open.
+  // It serves the screens that have no board toolbar: Onboarding (no repository) and the GitHub login error.
+  const noRepoShell = (content: ReactNode) => (
+    <>
+      <View style={{ paddingHorizontal: ui.compact ? space[3] : space[4], minHeight: ui.compact ? 52 : 56, flexDirection: "row", alignItems: "center", gap: space[2], borderBottomWidth: 1, borderColor: c.border }}>
+        <ApmBrandMark size={ui.compact ? 26 : 28} />
+        <View style={{ flex: 1 }} />
+        <MachineButton open={machineOpen} onPress={toggleMachine} />
+      </View>
+      {machineOpen ? <MachinePage onBack={() => dispatch({ type: "closePanel" })} /> : content}
+    </>
+  );
   let body: ReactNode;
   let boardShown = false;
   if (gate === "loading") body = <Loading />;
@@ -231,8 +258,11 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         </Banner>
       </View>
     );
-  } else if (gate === "login-failed" || !data) body = <View style={{ padding: space[4] }}><LoadError what={t("shell.githubLogin")} error={who.error} onRetry={retry} /></View>;
-  else if (gate === "onboarding") body = <Onboarding data={data} onRetry={retry} />;
+  } else if (gate === "login-failed" || !data) {
+    const loginError = <View style={{ padding: space[4] }}><LoadError what={t("shell.githubLogin")} error={who.error} onRetry={retry} /></View>;
+    // The Machine page needs no GitHub login: once the settings are read, the reduced toolbar row and the page stay reachable.
+    body = ready ? noRepoShell(loginError) : loginError;
+  } else if (gate === "onboarding") body = noRepoShell(<Onboarding data={data} onRetry={retry} />);
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
     const openApmConfig = () => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config" }); };
@@ -240,7 +270,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
     const panelPages: Record<NonNullable<typeof panel>, () => ReactNode> = {
       settings: () => <SettingsView onPermissions={(selected) => guard(() => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config", focus: "permissions", repo: selected }); })} data={data} onRetry={retry} repo={repo} onStats={() => showView("stats")} onNotifications={() => openNotifications()} />,
-      notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => dispatch({ type: "openPanel", panel: "settings" })} onShowIssue={showIssue} />,
+      notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => dispatch({ type: "openPanel", panel: "settings" })} onShowIssue={showIssue} onShowMachine={() => guard(() => dispatch({ type: "openMachine" }))} />,
+      machine: () => <MachinePage onBack={() => guard(() => dispatch({ type: "closePanel" }))} />,
       "apm-config": () => <ApmConfigPage key={nav.configRepo ?? repo} repo={nav.configRepo ?? repo} focus={configFocus} onBack={() => guard(() => dispatch({ type: "closePanel" }))} onDirty={reportDirty} />,
     };
     // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
@@ -263,7 +294,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         onFiled={(row) => { if (row.number && sameName(row.repo, repo)) showIssue(row.repo, row.number); }}>
         <RepoEnginesProvider repo={repo}>
         <OpenRequests signal={compose} />
-        {full ? null : <Toolbar view={panel === "settings" || panel === "notifications" ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
+        {full ? null : <Toolbar view={panel === "settings" || panel === "notifications" || panel === "machine" ? null : view} repos={repos} repo={repo} onRepo={switchRepo} settings={settingsOpen}
+          machine={machineOpen} onMachine={toggleMachine}
           onView={showView} onSettings={() => guard(() => dispatch(settingsOpen ? { type: "closePanel" } : { type: "openPanel", panel: "settings" }))} />}
         <DiscardEditsDialog leaving={leaving} onKeep={() => setLeaving(null)} onDiscard={discardAndGo} />
         <HighlightContext.Provider value={highlight}>
@@ -295,7 +327,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   if (!boardShown) tabTimings.ensure(null);
   return (
     <UiContext.Provider value={ui}>
-      <View style={{ flex: 1, backgroundColor: c.surface0 }}>{body}</View>
+      <MachineProvider>
+        <View style={{ flex: 1, backgroundColor: c.surface0 }}>{body}</View>
+      </MachineProvider>
     </UiContext.Provider>
   );
 }
@@ -305,7 +339,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
 // The list each view's Refresh button reads again; For you (and no view) reads the pull requests.
 const REFRESH_KEY: Record<BoardView, string> = { tasks: "issues", stats: "stats", apm: "config", agents: "line", docs: "docs", reviews: "prs" };
 
-function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; onView(v: BoardView): void; onSettings(): void }) {
+function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onRepo(repo: string): void; settings: boolean; machine: boolean; onMachine(): void; onView(v: BoardView): void; onSettings(): void }) {
   const { c, compact } = useUi();
   const t = useT();
   const forYou = useContext(ForYouContext);
@@ -336,9 +370,10 @@ function Toolbar(p: { view: BoardView | null; repos: string[]; repo: string; onR
         <View style={{ flex: 1 }} />
         {one ? <SupervisorOutbox repo={one} /> : null}
         <RequestsIndicator />
-        {compact ? null : (
+        {compact || p.machine ? null : (
           <IconButton icon="RefreshCw" label={t("common.refresh")} busy={press.refreshing} onPress={press.start} />
         )}
+        <MachineButton open={p.machine} onPress={p.onMachine} />
         <IconButton icon="Settings" label={t("settings.board.title")} pressed={p.settings} onPress={p.onSettings} />
       </View>
       <Tabs a11y={t("shell.tabsA11y")} value={p.view} onChange={p.onView}

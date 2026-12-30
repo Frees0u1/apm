@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, machineFeed, machineDecide, machineProviderPause, machineProfileUse, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
 import { followUpEdit, followUpGet, followUpRewrite } from "./shared/follow-up-edit-rpc";
@@ -36,6 +36,7 @@ import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegist
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, feedHandler, sidebarHandler, type Part } from "./server/apm";
+import { createMachine, machineHandler } from "./server/machine";
 import { boardChangesHandler, requestsFeedHandler, type BoardChange } from "./server/feeds";
 import { createLineReader, fsLineDeps } from "./server/line";
 import { connectBoard } from "./server/paseo-connection";
@@ -305,13 +306,35 @@ export default function contribute(server: PluginServerContext) {
     mergedLocal: (repo, days) => mergedLocalOf(repo, days),
     mergedPriorities: async (repo) => (await repoWorkflow(repo)).workflow.labels.filter((l) => l.group === "priority").map((l) => l.name),
   });
+  const machine = createMachine({
+    repos: async () => (await readSettings()).repos,
+    checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
+    host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,
+    readStatus: (repo, fresh) => apm.read(repo, "status", fresh),
+    readInbox: (repo, fresh) => apm.read(repo, "inbox", fresh),
+    decide: (repo, id, option, note, pattern) => apm.decide(repo, id, option, note, pattern),
+    pause: (repo, opts) => apm.pause(repo, opts),
+    cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
+    login: ghWhoami,
+    changed: (repo) => apm.changed(repo),
+    nudge: (repo, opts) => engines.nudge(repo, opts),
+    pluginVersion,
+    onDiskPluginVersion: readOnDiskVersion,
+    cliVersion: async () => {
+      const bin = await locateEngineCli();
+      return bin ? installedVersionOf(bin) : null;
+    },
+    now: Date.now,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  });
   // A board change (a webhook burst, a new board state after a tick) reads the For you PR list again.
   watchers.add((e) => { if (e.repo) apm.prsChanged(e.repo); });
   const hooks = createBoardHooks({
     repos: async () => (await readSettings()).repos,
     supervisorOf: (repo) => repoAgents(repo).supervisor,
     fingerprint: boardStateFingerprint,
-    apmChanged: apm.changed,
+    apmChanged: (repo) => { apm.changed(repo); machine.changed(); },
     lineTicked: apm.lineTicked,
     notifyBoard,
     nudge: (repo, opts) => engines.nudge(repo, opts),
@@ -329,6 +352,7 @@ export default function contribute(server: PluginServerContext) {
       try {
         const next = (await readSettings()).repos;
         forgetRemoved(prev, next, forgetters);
+        machine.changed();
         return next;
       } catch (e) {
         console.warn(`forget removed repos: ${(e as Error).message}`);
@@ -346,13 +370,17 @@ export default function contribute(server: PluginServerContext) {
   handle(runtimeFeed, watchPart("runtime"));
   handle(forYouFeed, feedHandler(({ repo, compact, delta }: { repo: string; compact?: boolean; delta?: boolean }, push, signal) => apm.watchForYou(repo, push, signal, { compact: compact === true, delta: delta === true })));
   handle(sidebarSummary, sidebarHandler(async () => (await readSettings()).repos, apm.watchSidebar));
+  handle(machineFeed, machineHandler(machine.watch));
+  handle(machineDecide, (input) => machine.decide(input));
+  handle(machineProviderPause, (input) => machine.pause(input));
+  handle(machineProfileUse, (input) => machine.profileUse(input));
   handle(configGet, ({ repo }) => apm.config(repo));
   handle(permissionsGet, ({ repo }) => apm.permissions(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   handle(notifyLog, ({ repo }) => apm.notifyLog(repo));
   handle(tabOpenRecord, ({ repo, record }) => { recordTabOpen(repo, record); return { ok: true as const }; });
   handle(outboxList, ({ repo }) => apm.outboxList(repo));
-  handle(quotaHistory, ({ repo, provider }) => apm.quotaHistory(repo, provider));
+  handle(quotaHistory, ({ repo, provider }) => (repo ? apm.quotaHistory(repo, provider) : machine.quotaHistory(provider)));
   handle(runGet,({ repo, run }) => apm.run(repo, run));
   handle(mergedPage, ({ repo, before, exclude }) => apm.mergedPage(repo, before, exclude));
   handle(runsPage,({ repo, before }) => apm.runsPage(repo, before));

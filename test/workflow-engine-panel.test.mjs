@@ -206,7 +206,7 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   // The rule expired 5 minutes ago is still shown (struck through on the board); the hour-old one is gone.
   assert.deepEqual(p.runtime.map((e) => [e.kind, e.expired]), [["override", false], ["rule", true]]);
   assert.deepEqual(p.decisions, [{
-    id: "d-1", kind: "stalled", title: null, question: "PR #137 stalled.", refused: null, facts: { original: "codex", proposed: null, quota: "codex available" },
+    id: "d-1", kind: "stalled", key: "k1", target: "pr-137", title: null, question: "PR #137 stalled.", refused: null, facts: { original: "codex", proposed: null, quota: "codex available" },
     options: [{ id: "retry", label: "Retry the merge", effect: "the back-off starts over" }, { id: "hold", label: "Hold PR #137", effect: "a runtime hold" }],
     ref: { pr: 137 }, run: null, at: new Date(T0).toISOString(), agentId: null, maintainerOnly: false, notifySupervisor: true, context: { role: null },
     recommendation: { option: "retry", why: "GitHub is back", by: "supervisor:1", at: p.decisions[0].recommendation.at },
@@ -214,6 +214,8 @@ test("panel: header facts, decisions, runtime with recently expired entries, cap
   // A worker's ask carries its role and each option's needsNote.
   requestDecision(dir, { kind: "ask", key: "ask:r9", target: "issue-5", ref: { issue: 5, pr: null }, maintainerOnly: true, question: "Which way?", options: [{ id: "reply", label: "Reply", needsNote: true, effect: "your note is posted" }, { id: "drop", label: "Give up", effect: "the work is given up" }], context: { role: "implementer", issue: 5 } }, T0);
   const ask = panelState({ config, dir, store, now: T0 + 1000 }).decisions.find((d) => d.kind === "ask");
+  assert.equal(ask.key, "ask:r9");
+  assert.equal(ask.target, "issue-5");
   assert.equal(ask.context.role, "implementer");
   assert.equal(ask.options[0].needsNote, true);
   assert.equal(ask.maintainerOnly, true);

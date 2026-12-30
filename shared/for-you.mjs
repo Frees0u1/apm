@@ -3,6 +3,7 @@
 // `{ needsYou: { items, counts, total }, inFlight }`.
 // Used by the board server, CLI status (`workflow/lib/status.mjs`) and shared panel helpers.
 import { LIVE_RUN_STATES, placePrReview } from "./review-placement.mjs";
+import { isMachineDecision } from "./machine.mjs";
 
 export const FOR_YOU_CATEGORIES = ["question", "approval", "run", "pr", "followUp"];
 
@@ -507,6 +508,9 @@ function liveIssues(prs, runs) {
   return [...rows.values()].sort((a, b) => a.stage.localeCompare(b.stage) || a.issue - b.issue);
 }
 
+// The board shows a machine decision on the Machine page only (docs/board.md). The CLI has no such page, so the filter is opt-in.
+const boardDecisions = (input, decisions) => (input?.excludeMachineDecisions ? decisions.filter((d) => !isMachineDecision(d)) : decisions);
+
 export function classifyForYou(input = {}) {
   const {
     prs = [],
@@ -524,7 +528,7 @@ export function classifyForYou(input = {}) {
 
   const isAutopilot = supervisorMode === "autopilot";
   const followUpItems = classifyFollowUps(input?.followUps, isAutopilot);
-  const { questionItems, approvalItems, runItems } = classifyInbox(permissions, decisions, isAutopilot, supervisorInbox);
+  const { questionItems, approvalItems, runItems } = classifyInbox(permissions, boardDecisions(input, decisions), isAutopilot, supervisorInbox);
   const { mqPrs, mqHolds, queuePositions } = buildQueueIndex(mergeQueue);
   const ctx = { mergeQueue, runs, queued, noVerdict, bindings, reviews, mqPrs, mqHolds, queuePositions, isAutopilot, supervisorInbox };
 

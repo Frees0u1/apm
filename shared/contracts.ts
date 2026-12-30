@@ -11,6 +11,7 @@ import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSche
 import { permissionAnswerEntryShape, permissionEntryInput, permissionMatchShape, permissionMatchSchema, replayPreviewSchema } from "./permission-panel.ts";
 import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId, followUpTrial } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
+import { machineFeedSchema } from "./machine-rpc.ts";
 
 export * from "./request.ts";
 export * from "./stats.ts";
@@ -20,7 +21,7 @@ export * from "./preferences-rpc.ts";
 export * from "./permission-panel.ts";
 export * from "./follow-up-reports-rpc.ts";
 export * from "./engine-chips.ts";
-export * from "./cards.ts"; export * from "./waiting.ts";
+export * from "./cards.ts"; export * from "./waiting.ts"; export * from "./machine-rpc.ts";
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
 
@@ -234,6 +235,7 @@ export const sidebarSummarySchema = z.object({
 });
 export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
 export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: withHeartbeat(sidebarSummarySchema) });
+export const machineFeed = defineSubscription({ name: "apm.machine", input: z.object({}), event: withHeartbeat(machineFeedSchema) });
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
 export const permissionsGet = defineRpc({ name: "apm.permissions.get", input: repoIn, output: permissionViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
@@ -241,15 +243,8 @@ export const notifyLog = defineRpc({ name: "apm.notify.log", input: repoIn, outp
 export const outboxList = defineRpc({ name: "apm.outbox.list", input: repoIn, output: z.object({ messages: z.array(narrativeSchema) }) });
 export const quotaHistory = defineRpc({
   name: "apm.quota.history",
-  input: repoIn.extend({ provider: z.string().min(1) }),
-  output: z.object({
-    windows: z.array(z.object({
-      id: z.string().nullish(),
-      name: z.string(),
-      pool: z.string().nullish(),
-      history: z.array(usageSampleSchema),
-    })),
-  }),
+  input: z.object({ repo: z.string().min(1).optional(), provider: z.string().min(1) }),
+  output: z.object({ windows: z.array(z.object({ id: z.string().nullish(), name: z.string(), pool: z.string().nullish(), history: z.array(usageSampleSchema) })) }),
 });
 export const runGet = defineRpc({ name: "apm.run.get", input: repoIn.extend({ run: z.string() }), output: z.object({ run: z.record(z.string(), z.unknown()), events: z.array(z.record(z.string(), z.unknown())) }) });
 // The next page of the Runs list's All filter: the first page with no `before` (50 non-pinned rows with `more` and
