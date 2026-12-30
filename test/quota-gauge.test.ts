@@ -1,6 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isWeeklyWindow } from "../shared/burn-rate.ts";
 import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedChartSvg, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
@@ -350,6 +351,12 @@ test("speedChartSvg: empty, zero-only and one-point inputs give valid SVG with n
   assert.match(speedChartSvg([[{ at: NOW, perMinute: 0 }]], NOW, "#h", "#t"), />1<\/text>/);
   assert.match(speedChartSvg([], NOW, "#h", "#t"), />1<\/text>/);
   assert.equal(speedChartSvg([], NOW, "#h", "#t").match(/data-segment="/g), null, "empty input draws the axis only");
+});
+
+test("the weekly predicate is shared with the exhaustion estimate: Fable never counts", () => {
+  assert.equal(isWeeklyWindow({ id: "seven_day", name: "Weekly" }), true);
+  assert.equal(isWeeklyWindow({ id: "weekly_model_fable", name: "Weekly · Fable" }), false);
+  assert.equal(isWeeklyWindow({ id: "five_hour", name: "Session" }), false);
 });
 
 test("a panel provider keeps the plan its quota reports", () => {

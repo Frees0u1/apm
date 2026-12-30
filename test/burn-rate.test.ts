@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import * as burnRate from "../shared/burn-rate.ts";
-import { HEAT_STOPS_PER_MINUTE, currentSpeed, isFableWindow, isSessionWindow, perHour, poolName, providerSpeeds, speedHeat, speedHourText, speedLabel, speedSeries, speedText, windowLengthMs, windowSpeed } from "../shared/burn-rate.ts";
+import { HEAT_STOPS_PER_MINUTE, currentSpeed, exhaustionEstimate, formatDurationMs, isFableWindow, isSessionWindow, isWeeklyWindow, perHour, poolName, providerSpeeds, speedHeat, speedHourText, speedLabel, speedSeries, speedText, windowExhaustionMs, windowLengthMs, windowSpeed, windowSpeedValue } from "../shared/burn-rate.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
 const H = 3600_000;
@@ -297,4 +297,119 @@ test("compactHistoryStamp: refreshes open compact charts when speed.at or usedPe
     { id: "5h", name: "Session", pool: "claude-gpt", usedPercent: 80, resetsAt: null, speed: { perMinute: 2, at: NOW + 10 * MIN } },
   ]), openGemini);
   assert.equal(sOtherPool, sUsed);
+});
+
+test("isWeeklyWindow: a weekly window of 7 days or longer, never Fable", () => {
+  assert.equal(isWeeklyWindow({ id: "seven_day", name: "Weekly" }), true);
+  assert.equal(isWeeklyWindow({ id: "7d", name: "7d" }), true);
+  assert.equal(isWeeklyWindow({ id: "five_hour", name: "Session" }), false);
+  assert.equal(isWeeklyWindow({ id: "monthly", name: "Credits" }), false);
+  assert.equal(isWeeklyWindow({ id: "weekly_model_fable", name: "Weekly · Fable" }), false);
+  assert.equal(isSessionWindow({ id: "weekly_model_fable", name: "Weekly · Fable" }), false);
+});
+
+test("formatDurationMs: the short reset form, rounded up to a minute, at least 1min", () => {
+  assert.equal(formatDurationMs(35 * MIN), "35min");
+  assert.equal(formatDurationMs(34 * MIN + 1), "35min");
+  assert.equal(formatDurationMs(60 * MIN), "1h 0m");
+  assert.equal(formatDurationMs((4 * 60 + 20) * MIN), "4h 20m");
+  assert.equal(formatDurationMs((2 * 1440 + 180) * MIN), "2d 3h");
+  assert.equal(formatDurationMs(-5 * MIN), "1min");
+  assert.equal(formatDurationMs(1), "1min");
+});
+
+test("windowSpeedValue: inline history first, a fresh scalar only without history", () => {
+  const fresh = windowSpeedValue({ history: undefined, speed: { perMinute: 2.5, at: NOW - 10 * MIN } }, NOW)!;
+  assert.equal(near(fresh.perMinute), 2.5);
+  assert.equal(windowSpeedValue({ history: undefined, speed: { perMinute: 2.5, at: NOW - 20 * MIN - 1 } }, NOW), null, "stale scalar");
+  assert.equal(windowSpeedValue({ history: undefined, speed: null }, NOW), null, "missing scalar");
+  assert.equal(windowSpeedValue({}, NOW), null, "neither source");
+  // history wins over a scalar, even a fresh one
+  const both = windowSpeedValue({ history: hist([10, 10], [0, 40]), speed: { perMinute: 99, at: NOW } }, NOW)!;
+  assert.equal(near(both.perMinute), 3);
+});
+
+test("windowExhaustionMs: remaining percent over the unrounded speed in %/h", () => {
+  // 60% left at 3 %/min (180 %/h): exactly 20 minutes.
+  const w = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: null, history: hist([10, 10], [0, 40]) };
+  assert.equal(windowExhaustionMs(w, NOW), 1_200_000);
+  assert.equal(formatDurationMs(windowExhaustionMs(w, NOW)!), "20min");
+  // the unrounded speed counts, not the displayed one: 17% to 23% in 11.6 minutes
+  const live = { id: "five_hour", name: "Session", usedPercent: 23, resetsAt: null, history: hist([11.6, 17], [0, 23]) };
+  const ms = windowExhaustionMs(live, NOW)!;
+  assert.ok(Math.abs(ms - ((77 / (0.52 * 60)) * H)) < 60_000, `live estimate ${ms}`);
+});
+
+test("windowExhaustionMs: a fresh scalar counts only without history", () => {
+  const scalar = { id: "five_hour", name: "Session", usedPercent: 90, resetsAt: null, speed: { perMinute: 1, at: NOW } };
+  assert.equal(windowExhaustionMs(scalar, NOW), 600_000, "10% left at 60 %/h is 10 minutes");
+  assert.equal(windowExhaustionMs({ ...scalar, speed: { perMinute: 1, at: NOW - 20 * MIN - 1 } }, NOW), null, "stale scalar");
+  assert.equal(windowExhaustionMs({ id: "five_hour", name: "Session", usedPercent: 90, resetsAt: null, speed: null }, NOW), null);
+  assert.equal(windowExhaustionMs({ id: "five_hour", name: "Session", usedPercent: 90, resetsAt: null }, NOW), null);
+});
+
+test("windowExhaustionMs: each drop-out case gives no candidate", () => {
+  const base = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: null, history: hist([10, 10], [0, 40]) };
+  assert.equal(windowExhaustionMs({ ...base, usedPercent: null }, NOW), null, "unknown usage");
+  assert.equal(windowExhaustionMs({ ...base, usedPercent: 100 }, NOW), null, "no quota left");
+  assert.equal(windowExhaustionMs({ ...base, usedPercent: 130 }, NOW), null, "over 100% used");
+  assert.equal(windowExhaustionMs({ id: "weekly_model_fable", name: "Weekly · Fable", usedPercent: 40, resetsAt: null, history: hist([10, 10], [0, 40]) }, NOW), null, "Fable");
+  // idle: the speed is 0
+  assert.equal(windowExhaustionMs({ ...base, history: hist([10, 40], [0, 40]) }, NOW), null, "zero speed");
+  // one reading: the speed is unknown
+  assert.equal(windowExhaustionMs({ ...base, history: hist([0, 40]) }, NOW), null, "unknown speed");
+  // stale history: the newest reading is over 20 minutes old
+  assert.equal(windowExhaustionMs({ ...base, history: hist([30, 10], [25, 20]) }, NOW), null, "stale history");
+});
+
+test("windowExhaustionMs: a reset before the estimated end drops the candidate; the end itself stays", () => {
+  const base = { id: "five_hour", name: "Session", usedPercent: 40, resetsAt: null, history: hist([10, 10], [0, 40]) };
+  const exact = 1_200_000;
+  assert.equal(windowExhaustionMs(base, NOW), exact);
+  assert.equal(windowExhaustionMs({ ...base, resetsAt: new Date(NOW + exact).toISOString() }, NOW), exact, "reset at the end stays");
+  assert.equal(windowExhaustionMs({ ...base, resetsAt: new Date(NOW + exact - 1).toISOString() }, NOW), null, "reset 1 ms before drops");
+  assert.equal(windowExhaustionMs({ ...base, resetsAt: new Date(NOW + exact + 1).toISOString() }, NOW), exact, "reset after stays");
+  // the full duration counts, not the rounded one: 12.5 minutes rounds to 13min but a 12.6-minute reset still drops it
+  const codebuddy = { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: null, history: hist([15, 67], [10, 74], [5, 80], [0, 85]) };
+  const cb = windowExhaustionMs(codebuddy, NOW)!;
+  assert.equal(formatDurationMs(cb), "13min");
+  assert.equal(windowExhaustionMs({ ...codebuddy, resetsAt: new Date(NOW + 12.4 * MIN).toISOString() }, NOW), null);
+  assert.equal(windowExhaustionMs({ ...codebuddy, resetsAt: new Date(NOW + 60 * MIN).toISOString() }, NOW), cb);
+  // no reset or an unreadable one keeps the candidate
+  assert.equal(windowExhaustionMs({ ...base, resetsAt: null }, NOW), exact);
+  assert.equal(windowExhaustionMs({ ...base, resetsAt: "not a date" }, NOW), exact);
+});
+
+test("exhaustionEstimate: the shorter of the weekly and session candidates wins", () => {
+  const sessionFast = { id: "five_hour", name: "Session", usedPercent: 90, resetsAt: null, speed: { perMinute: 1, at: NOW } };
+  const weeklySlow = { id: "seven_day", name: "Weekly", usedPercent: 50, resetsAt: null, speed: { perMinute: 1, at: NOW } };
+  assert.equal(exhaustionEstimate([weeklySlow, sessionFast] as never, NOW), 600_000, "session wins");
+  const sessionSlow = { id: "five_hour", name: "Session", usedPercent: 10, resetsAt: null, speed: { perMinute: 0.1, at: NOW } };
+  assert.equal(exhaustionEstimate([weeklySlow, sessionSlow] as never, NOW), 3_000_000, "weekly wins with the session speed intact");
+  // the session speed still comes from the session window only
+  assert.equal(near(windowSpeed("p", [sessionSlow, weeklySlow] as never, NOW)!.speed!.perMinute), 0.1);
+});
+
+test("exhaustionEstimate: one valid candidate, unrelated windows and pool isolation", () => {
+  const session = { id: "five_hour", name: "Session", usedPercent: 90, resetsAt: null, speed: { perMinute: 1, at: NOW } };
+  const credits = { id: "monthly", name: "Credits", usedPercent: 1, resetsAt: null, speed: { perMinute: 10, at: NOW } };
+  const fable = { id: "weekly_model_fable", name: "Weekly · Fable", usedPercent: 1, resetsAt: null, speed: { perMinute: 10, at: NOW } };
+  assert.equal(exhaustionEstimate([session, credits, fable] as never, NOW), 600_000, "credits and Fable never count");
+  assert.equal(exhaustionEstimate([credits, fable] as never, NOW), null, "no weekly or session window");
+  assert.equal(exhaustionEstimate([], NOW), null);
+  assert.equal(exhaustionEstimate([{ ...session, usedPercent: 100 }] as never, NOW), null, "a single spent window");
+  // a new report updates or removes the estimate
+  assert.equal(exhaustionEstimate([{ ...session, usedPercent: 95 }] as never, NOW), 300_000);
+  assert.equal(exhaustionEstimate([{ ...session, usedPercent: null }] as never, NOW), null);
+  // the first weekly and session windows count; a second session window does not move the result
+  const second = { id: "five_hour", name: "Session 2", usedPercent: 1, resetsAt: null, speed: { perMinute: 10, at: NOW } };
+  assert.equal(exhaustionEstimate([session, second] as never, NOW), 600_000);
+});
+
+test("speedLabel: the estimate joins the label; no estimate leaves it unchanged", () => {
+  const row = windowSpeed("claude", [{ id: "five_hour", name: "Session", usedPercent: 40, resetsAt: null, history: hist([10, 10], [0, 40]) }], NOW)!;
+  assert.equal(speedLabel(row, 1_200_000), "claude Session: 180 percent per hour; 40% used; about 20min left");
+  assert.equal(speedLabel(row), "claude Session: 180 percent per hour; 40% used");
+  const none = windowSpeed("agy", [{ id: "five_hour", name: "Session", usedPercent: 40, resetsAt: null, history: hist([0, 40]) }], NOW)!;
+  assert.equal(speedLabel(none, 600_000), "agy Session: no speed yet; 40% used; about 10min left");
 });

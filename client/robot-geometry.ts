@@ -10,17 +10,25 @@ export const VISOR = { x: 9, y: 14, w: 22, h: 11 } as const;
 // The two round eyes in drawing units: their left edges, their top edge and their diameter.
 export const EYES = { x: [12.6, 22.6], y: 17.1, d: 4.8 } as const;
 
-// The inks that do not change with the theme: the dark visor, the light eyes, the unlit lamp of an idle agent and the
-// role icon on the badge. The lit lamp, the amber eyes and the ring take the theme's status colors.
-export const ROBOT_INK = { visor: "#0e1114", eye: "#e8f1ff", off: "#4c525c", icon: "#ffffff" } as const;
+// The inks that do not change with the theme: the dark visor, the light eyes, the unlit lamp of an idle agent, the
+// role icon on the badge and the mark on an unlit bulb. The lit lamp, the amber eyes and the ring take the theme's status colors.
+export const ROBOT_INK = { visor: "#0e1114", eye: "#e8f1ff", off: "#4c525c", icon: "#ffffff", markOff: "#c9ced6" } as const;
 
-// The robot in a box `h` px tall: `u` is px per drawing unit, the largest that keeps the ring and the bob range inside the
-// box. `top`: the drawing's top at rest. `bob`: the px it moves each way. `w`: the drawing's width (the ring stands out of it
-// at the sides). `ringW`: the ring's width. `step`: how far the next robot on a crate starts, so the heads stand side by side.
+// The antenna bulb with the provider mark (docs/design.md 10.3): the stem, the bulb's centre and radius, and the square
+// that the mark fills, all in drawing units. Below `BULB_MIN_H` px the robot keeps the round lamp and shows the provider
+// in a badge instead.
+export const BULB = { stem: { x: 19, y: 5, w: 2, h: 4 }, cx: 20, cy: 0.2, r: 6.2, mark: 8 } as const;
+export const BULB_MIN_H = 32;
+const BULB_TOP = BULB.cy - BULB.r;
+
+// The robot in a box `h` px tall: `u` is px per drawing unit, the largest that keeps the bulb, the ring and the bob range
+// inside the box. `top`: the drawing's top at rest. `bob`: the px it moves each way. `w`: the drawing's width (the ring
+// stands out of it at the sides). `ringW`: the ring's width. `step`: how far the next robot on a crate starts, so the
+// heads stand side by side.
 export function robotBox(h: number) {
   const { ring } = ROBOT;
   const bob = ROBOT.bob * ROBOT.h;
-  const above = ring.r + ring.stroke / 2 - ring.cy + bob;
+  const above = Math.max(ring.r + ring.stroke / 2 - ring.cy, -BULB_TOP) + bob;
   const below = ring.cy + ring.r + ring.stroke / 2 - ROBOT.h + bob;
   const u = h / (above + ROBOT.h + below);
   return { u, h, w: ROBOT.w * u, top: above * u, bob: bob * u, ringW: (2 * ring.r + ring.stroke) * u, step: ROBOT.headW * u };
