@@ -233,11 +233,23 @@ export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", chi
   const retry = retryLabel ?? t("common.retry");
   const enter = useEnter(true, { appear: true, reduceMotion });
   const accent = tone === "warning" ? c.statusWarning : c.statusDanger;
+  // A warning banner with children (a copy row) leaves the container role unset: a text role on the
+  // container would hide the controls inside it from assistive tech. The message text keeps the role.
+  let containerRole: "text" | "alert" | undefined = "alert";
+  let messageRole: "text" | undefined;
+  if (tone === "warning") {
+    if (children) {
+      containerRole = undefined;
+      messageRole = "text";
+    } else {
+      containerRole = "text";
+    }
+  }
   return (
-    <Animated.View accessibilityRole={tone === "warning" ? "text" : "alert"} style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: accent, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
+    <Animated.View accessibilityRole={containerRole} style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: accent, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={accent} />
-        <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
+        <Text accessibilityRole={messageRole} style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
           {text}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
         </Text>
         {onRetry ? <Btn kind="secondary" label={retry} a11y={retry} onPress={onRetry} /> : null}
@@ -512,8 +524,8 @@ export function SettingGroup({ title, aside, children }: { title: string; aside?
 // label, control, optional source badge and trailing button. Wide: a 200 px label column (280 px for monospace
 // dotted keys, docs/design.md 1.7), the control beside it. Compact: the label above the control; `inline`
 // (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
-// A monospace dotted label wraps only after a dot: on web a `wbr` break (no copied character), on native a
-// zero-width space. Copying on web gives the exact key.
+// A monospace dotted label wraps only after a dot: on web a `wbr` break, on native nested text pieces.
+// Both add no copied character, so copying gives the exact key on every host.
 export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean }) {
   const { c, compact } = useUi();
   const dotted = p.mono && p.wrapLabel && p.label.includes(".");
@@ -523,7 +535,9 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
         ? splitDottedKey(p.label).map((seg, i, arr) => (
           <Text key={i}>{seg}{i < arr.length - 1 ? createElement("wbr" as never) : null}</Text>
         ))
-        : splitDottedKey(p.label).join("​")}
+        : splitDottedKey(p.label).map((seg, i) => (
+          <Text key={i}>{seg}</Text>
+        ))}
     </Text>
   ) : (
     <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>
