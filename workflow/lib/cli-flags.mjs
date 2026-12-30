@@ -121,5 +121,6 @@ export const FLAGS = {
   stats: { "--since": true, "--by": true, "--json": false, "--quality": false, "--flow": false, "--tabs": false, "--slow-rpc": false, "--method": true, "--limit": true },
   schedule: { "--format": true },
   hooks: { "--provider": true, "--scope": true },
+  "memory prune": { "--apply": true, "--out": true },
   memory: { "--section": true, "--pr": true, "--issue": true },
 };

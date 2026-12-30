@@ -1,5 +1,6 @@
 // The verifier's repository memory: a short, versioned file of what must hold in this repository.
 // Rules for adding and pruning: workflow/spec/memory.md.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWrite } from "./atomic-write.mjs";
@@ -47,12 +48,96 @@ export function addEntry(text, section, entry, date = utcDay(Date.now())) {
   return { text: lines.join("\n"), added: true };
 }
 
+const size = (text) => ({ lines: text.split("\n").length, bytes: Buffer.byteLength(text) });
+const over = ({ lines, bytes }) => lines > MAX_LINES || bytes > MAX_BYTES;
+export const pruneWarning = (text) => over(size(text)) ? "Verifier memory exceeds a limit. Run apm-flow memory prune." : "";
+
+const hash = (text) => createHash("sha256").update(text).digest("hex");
+
+function entries(text) {
+  let section;
+  return text.split("\n").flatMap((text, index) => {
+    if (text.startsWith("#")) section = Object.values(SECTIONS).find(title => text.trim() === `## ${title}`);
+    const match = /^- (\d{4}-\d\d-\d\d): (.+)/.exec(text);
+    return section && match ? [{ line: index + 1, text, date: match[1], rule: match[2] }] : [];
+  });
+}
+
+// Only equate explicit prohibitions with the same subject and action.
+function equivalent(rule) {
+  return rule.replace(/^(?:never|do not|must not) /, "never ");
+}
+
+export function proposePrune(text, { today = utcDay(Date.now()), missing = () => false, checks = [] } = {}) {
+  const cutoff = new Date(today);
+  cutoff.setUTCMonth(cutoff.getUTCMonth() - 3);
+  if (cutoff.getUTCDate() !== Number(today.slice(-2))) cutoff.setUTCDate(0);
+  const actions = [];
+  const retained = new Map();
+  const remaining = [];
+  const projected = size(text);
+  const lines = text.split("\n");
+  function remove(entry, reason, keep) {
+    const { line, text } = entry;
+    actions.push({ line, text, reason, action: keep ? "merge" : "delete", ...(keep && { keep: keep.line }) });
+    projected.lines--;
+    projected.bytes -= Buffer.byteLength(text) + (line === lines.length ? 0 : 1);
+  }
+  for (const entry of entries(text).sort((a, b) => b.date.localeCompare(a.date))) {
+    const key = norm(entry.rule);
+    const source = /\(([\w.-]+(?:\/[\w.-]+)*\.\w+)\)\.?$/.exec(entry.rule)?.[1];
+    const check = checks.find(name => entry.rule === `Run ${name}`);
+    if (source && missing(source)) remove(entry, `Missing source ${source}`);
+    else if (check) remove(entry, `Configured check ${check}`);
+    else if (entry.date < utcDay(cutoff.getTime())) remove(entry, "Older than three months");
+    else if (retained.has(key)) remove(entry, "Duplicate", retained.get(key));
+    else if (retained.has(equivalent(key))) remove(entry, "Equivalent rule", retained.get(equivalent(key)));
+    else {
+      retained.set(key, entry);
+      retained.set(equivalent(key), entry);
+      remaining.push(entry);
+    }
+  }
+  for (const entry of remaining.sort((a, b) => a.date.localeCompare(b.date))) {
+    if (!over(projected)) break;
+    remove(entry, "Oldest entry to meet limits");
+  }
+  // A merge target can itself fall under the size limit cut.
+  const removed = new Set(actions.map(a => a.line));
+  for (const action of actions) {
+    if (removed.has(action.keep)) {
+      delete action.keep;
+      action.action = "delete";
+      action.reason = "Oldest entry to meet limits";
+    }
+  }
+  return { hash: hash(text), actions, projected };
+}
+
+export function applyPrune(text, proposal) {
+  if (proposal?.hash !== hash(text)) throw new Error("Stale memory proposal");
+  const valid = new Map(entries(text).map(e => [e.line, e.text]));
+  const removed = new Set();
+  if (!Array.isArray(proposal.actions)) throw new Error("Invalid memory proposal");
+  for (const a of proposal.actions) {
+    if (!valid.has(a.line) || valid.get(a.line) !== a.text || removed.has(a.line) ||
+        typeof a.reason !== "string" || !a.reason.trim() ||
+        !(a.action === "delete" && a.keep === undefined || a.action === "merge" && valid.has(a.keep))) {
+      throw new Error("Invalid memory action");
+    }
+    removed.add(a.line);
+  }
+  if (proposal.actions.some(a => removed.has(a.keep))) throw new Error("Missing merge target");
+  return text.split("\n").filter((_, i) => !removed.has(i + 1)).join("\n");
+}
+
 export function checkMemory(text) {
+  const { lines, bytes } = size(text);
   const problems = [];
   for (const t of Object.values(SECTIONS)) if (!text.split("\n").some((l) => l.trim() === `## ${t}`)) problems.push(`missing section "## ${t}"`);
-  const lines = text.split("\n").length;
+
   if (lines > MAX_LINES) problems.push(`${lines} lines; prune to at most ${MAX_LINES}`);
-  const bytes = Buffer.byteLength(text);
+
   if (bytes > MAX_BYTES) problems.push(`${bytes} bytes; prune to at most ${MAX_BYTES}`);
   return problems;
 }
@@ -109,5 +194,6 @@ export function collectMemoryFile(config, items) {
   if (target === path.join(root, rel) && isTracked(root, rel)) return { added: 0, skipped: "the memory is tracked: it changes through a PR" };
   const { text, added } = collectProposals(fs.readFileSync(target, "utf8"), verifierProposals(items, config));
   if (added.length) atomicWrite(target, text);
-  return { added: added.length };
+  const warning = pruneWarning(text);
+  return { added: added.length, ...(warning ? { warning } : {}) };
 }

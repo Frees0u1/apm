@@ -22,6 +22,8 @@ Every issue is planned before implementation starts. The engine starts a planner
 
 ## Verification and verdicts
 
+Run `apm-flow memory prune` to preview changes to verifier memory. Save the proposal with `apm-flow memory prune --out proposal.json`. Review each reason. Approve the file once with `apm-flow memory prune --apply proposal.json`. If memory changes, make a new proposal.
+
 **What the verifier checks.** The verifier checks process compliance only ([apm-verifier](../agents/apm-verifier.md)):
 
 - Every maintainer comment is carried out.

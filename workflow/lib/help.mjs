@@ -228,6 +228,7 @@ Setup
   identity facts [--slug <app>]             the GitHub App's public facts as JSON (default: this repository's App)
   identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;
                                             exit 1 on a failure
+  memory prune [--out <file>|--apply <file>]  preview changes, save a proposal or approve it once
   memory path|check                         the verifier memory file, and its size and sections
   memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
   memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment

@@ -5,7 +5,29 @@ import path from "node:path";
 import test from "node:test";
 import { parseConfig } from "../workflow/lib/config.mjs";
 import { cliCopiesCheck, memoryCheck, probeRun } from "../workflow/lib/doctor.mjs";
-import { addEntry, checkMemory, collectMemoryFile, collectProposals, extractProposals, MAX_LINES, TEMPLATE, verifierProposals } from "../workflow/lib/memory.mjs";
+import { proposePrune, applyPrune, addEntry, checkMemory, collectMemoryFile, collectProposals, extractProposals, MAX_LINES, TEMPLATE, verifierProposals } from "../workflow/lib/memory.mjs";
+
+test("prune reasons and approved merge targets", () => {
+  const text = TEMPLATE + [
+    "Never push", "Do not push", "NEVER PUSH!", "Rule (gone.js)", "Run npm test",
+  ].map(rule => `- 2026-06-01: ${rule}\n`).join("") + "- 2025-01-01: old\n";
+  const p = proposePrune(text, { today: "2026-07-01", missing: () => true, checks: ["npm test"] });
+  assert.deepEqual(p.actions.map(a => a.reason), ["Equivalent rule", "Duplicate", "Missing source gone.js", "Configured check npm test", "Older than three months"]);
+  assert.equal(applyPrune(text, p), TEMPLATE + "- 2026-06-01: Never push\n");
+  assert.throws(() => applyPrune(text + "\n", p), /Stale/);
+  p.actions[0].keep = 1;
+  assert.throws(() => applyPrune(text, p), /Invalid/);
+});
+
+test("prune oldest entries until both limits pass", () => {
+  const text = TEMPLATE + Array.from({ length: 130 }, (_, i) => `- 2026-06-01: ${i} ${"字".repeat(30)}\n`).join("");
+  const p = proposePrune(text, { today: "2026-07-01" });
+  const next = applyPrune(text, p);
+  assert.deepEqual(checkMemory(next), []);
+  assert.match(p.actions[0].text, /: 0 /);
+  assert.match(p.actions[0].reason, /Oldest/);
+  assert.deepEqual(p.projected, { lines: next.split("\n").length, bytes: Buffer.byteLength(next) });
+});
 
 test("memory: the template is valid and entries land dated under their section", () => {
   assert.deepEqual(checkMemory(TEMPLATE), []);
@@ -34,6 +56,7 @@ test("memory: missing sections and oversize files fail doctor with a fix", () =>
   for (let i = 0; i < MAX_LINES; i++) big = addEntry(big, "checks", `rule number ${i}`, "2026-01-01").text;
   const r = memoryCheck("m.md", big);
   assert.equal(r.ok, false);
+  assert.match(r.fix, /apm-flow memory prune/);
   assert.match(r.detail, /prune to at most/);
 });
 
