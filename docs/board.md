@@ -347,7 +347,7 @@ In the machine layout, the heading shows the profile that `settings.yml` selects
 
 Each selected dispatch target gets one tile, such as `claude` or `agy:gemini`. A selected pool shows the quota windows that the engine uses for that pool. This can include all measured provider windows if the quota group matches none. When a provider has both a bare target and named pools (for example a default `agy` next to `agy:gemini`), only the pool tiles show: the pools already track the base's quota, pauses and runs separately, and each tile shows its own pool's live runs. The panel also shows providers that still have live runs after the profile drops them.
 
-Each tile shows the target name and the provider logo when available. If Paseo reports a subscription plan, the tile shows its name. Gauges show the quota and speed. A caption below the gauges gives the pause reason and recovery countdown when known. The tiles wrap on narrow screens.
+Each tile shows the target name and the provider logo when available. If Paseo reports a subscription plan, the tile shows its name. Gauges show the quota and speed. A caption below the gauges gives the pause reason. The recovery countdown shows one time: under the dial when the dial shows the same reset instant, else in the caption. The tiles wrap on narrow screens.
 
 **Pause** applies to the tile's provider or pool. **Resume** lifts the displayed pause. If a provider-wide pause holds a pool, the tile names the provider and **Resume** lifts that shared pause. An active pause on an unselected pool of a listed provider keeps a tile for **Resume**.
 

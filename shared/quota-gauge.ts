@@ -95,6 +95,13 @@ export function resetIn(iso: string | null, now: number): string | null {
   return `${minutes}min`;
 }
 
+// True when both times parse to the same instant, whatever their ISO form ("…:00Z" and "…:00.000Z"). A missing or unreadable time never matches.
+export function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = a ? Date.parse(a) : NaN;
+  const y = b ? Date.parse(b) : NaN;
+  return Number.isFinite(x) && Number.isFinite(y) && x === y;
+}
+
 // The tile title: the provider as the engine names it, with the pool when it has one ("agy:gemini", "claude").
 export const dialTitle = (provider: string, d: Dial): string => poolName(provider, d.label);
 

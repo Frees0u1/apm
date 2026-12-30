@@ -73,6 +73,18 @@ test("the provider caption gives the reason and counts down to recovery", () => 
   assert.equal(providerMeta(gated, NOW, t).text, "Session limit · 2h 0m left");
 });
 
+test("the provider caption leaves the countdown to the dial that shows the same instant (#2605)", () => {
+  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
+  const until = "2026-12-19T12:00:00.000Z";
+  const paused = { ...base, pause: { id: "p1", kind: "pause" as const, by: "engine", reason: "quota: 5h 95%", at: until, until } };
+  const withReset = (resetsAt: string | null): ProviderBlock => ({ ...paused, quota: { error: null, plan: null, windows: [{ id: "5h", name: "Session", usedPercent: 95, resetsAt, blocked: true }] } } as ProviderBlock);
+  assert.equal(providerMeta(withReset("2026-12-19T12:00:00Z"), NOW, t).text, "Quota limit", "same instant in another ISO form");
+  assert.equal(providerMeta(withReset(until), NOW, t).text, "Quota limit", "same string");
+  assert.equal(providerMeta(withReset("2026-12-19T13:00:00Z"), NOW, t).text, "Quota limit · 2h 0m left", "different instants: both show");
+  assert.equal(providerMeta(withReset(null), NOW, t).text, "Quota limit · 2h 0m left", "no dial reset");
+  assert.equal(providerMeta(paused, NOW, t).text, "Quota limit · 2h 0m left", "no dial");
+});
+
 test("the Quiet row names the provider, the reason once, and the clearing path (#2543)", () => {
   const until = "2026-12-19T12:00:00Z";
   const known = quietRow({ until, reason: "exhausted", provider: "claude" }, t, "UTC");
