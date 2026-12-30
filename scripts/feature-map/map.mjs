@@ -22,6 +22,7 @@ export const GROUPS = [
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", '{t("settings.board.connectA11y")}']] },
 
   // ── Tasks ────────────────────────────────────────────────────
+  { view: "Tasks", file: "TaskBoard.tsx", component: "EmptyTasks", controls: [["New request", "{t(\"requests.compose.title\")}"]] },
   { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", note: "The Trackers section is the last column. It holds each epic and each standalone split parent, by repository and issue number. It is not a state: nothing drops in it and the Move sheet does not list it.", sheets: [["Move sheet", "{picking ? `#${picking.number}` : t(\"tasks.move.title\")}"]], controls: [["Move target", "{columnTitle(s, t)}"], ["Move sheet action", "{`${t.message({ key: SHEET_ACTION_KEYS[a.kind] }, a.label)} #${picking.number}`}"]] },
   { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockBody", sheets: [["Block dialog", "{t(\"tasks.block.title\", { ref: refOf(target, multi) })}"]], controls: [["Cancel", "{t(\"common.cancel\")}"], ["Block", "{t(\"tasks.block.a11y\", { ref: refOf(target, multi) })}"]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
@@ -240,6 +241,7 @@ export const GROUPS = [
   { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", '{t("supervisor.outbox.title")}']] },
   { view: "APM row", file: "panel-kit.tsx", component: "Row", controls: [["Row", "{p.label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", '{t("engine.banner.copyFix")}'], ["Create new supervisor", '{t("engine.banner.createSupervisorA11y")}'], ["Bind this chat", '{t("engine.banner.bindChatA11y")}']] },
+  { view: "Engine control", file: "EngineChips.tsx", component: "EngineChips", controls: [["Attention chip", '{t(ACTION_A11Y[action], { label: x.label })}']] },
   {
     view: "Engine control", file: "EnginePanel.tsx", component: "EngineActions",
     controls: [["On/off menu", '{t("engine.control.menuA11y")}'], ["Tick now", '{t("engine.action.retryNowA11y")}'], ["Start supervisor", '{t("engine.action.startSupervisorA11y")}'], ["Set up APM", '{t("engine.action.setUpA11y")}'], ["Open supervisor", '{t("engine.action.openSupervisorA11y")}']],

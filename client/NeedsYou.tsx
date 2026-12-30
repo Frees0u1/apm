@@ -22,7 +22,7 @@ import { useMarkSeen } from "./FollowUps";
 import { statusText } from "./follow-ups";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
-import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, useUi } from "./kit";
+import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, touchBox, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
@@ -165,7 +165,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   };
   return (
     <Row first={p.first} icon="CircleHelp" iconColor={c.accent} tag={p.tag} {...sup}
-      title={p.strong(t("needsYou.question.asks", { who }))}
+      title={p.strong(who)}
       meta={p.tagged(waitingMeta(q, p.now, t).filter(Boolean).join(" · "))}>
       <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -455,7 +455,7 @@ function EntryEditorBody({ p, q, form }: { p: CardEnv; q: Ask; form: EntryForm }
 function decisionTitle(d: Decision, refLabel: string, role: string | null, title: string | null, t: Translate): string {
   const worker = role ?? t("needsYou.decision.worker");
   if (d.kind === "ask" && role === "handback") return [refLabel, t("needsYou.decision.handBack")].filter(Boolean).join(" · ");
-  if (d.kind === "ask") return refLabel ? `${refLabel} · ${t("needsYou.decision.asks", { who: worker })}` : t("needsYou.decision.asks", { who: actorText(undefined, worker) });
+  if (d.kind === "ask") return refLabel ? `${refLabel} · ${worker}` : actorText(undefined, worker);
   return [t(KIND_TITLES[d.kind] ?? "needsYou.kind.decision"), refText(d.ref), title].filter(Boolean).join(" · ");
 }
 
@@ -773,12 +773,13 @@ function itemName(it: ForYouItem, t: Translate): string {
 
 // The filter row: All, then one chip per category that has items, each with its count (client/needs-you.ts).
 function FilterRow({ chips, active, onPick }: { chips: { key: NeedsFilter; labelKey: MessageKey; count: number }[]; active: NeedsFilter; onPick(key: NeedsFilter): void }) {
+  const { touch } = useUi();
   const t = useT();
   return (
     <View accessibilityRole="tablist" accessibilityLabel={t("needsYou.filter.label")} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {chips.map((chip) => (
         <Press key={chip.key} accessibilityRole="tab" accessibilityLabel={`${t(chip.labelKey)}, ${chip.count}`} accessibilityState={{ selected: active === chip.key }} aria-selected={active === chip.key}
-          hover={false} hitSlop={6} onPress={() => onPick(chip.key)}>
+          hover={false} hitSlop={touch ? undefined : space[1]} style={touch ? { ...touchBox, alignItems: "center", justifyContent: "center" } : undefined} onPress={() => onPick(chip.key)}>
           <Chip label={t(chip.labelKey)} count={chip.count} selected={active === chip.key} />
         </Press>
       ))}

@@ -14,6 +14,7 @@ The command opens a **public** issue on the kit's repository, never on the repos
 
 - The command adds the `apm-flow`, Node and OS versions in an `### Environment` section. Pass `--no-env` to leave the section out. The command adds no other fact about your machine or repository.
 - `request check --upstream` runs the same check and writes nothing. Use it to validate a draft before you file.
+- Both `request check` and `request file` check open issues for the same normalized title. By default (`intake.duplicateTitle: warn`), each match prints a `warning:` line and exits 0. Set `intake.duplicateTitle: error` to fail before any write, or `off` to skip the check. `request check` skips the live lookup when offline or when no repository slug or `gh` runner is available.
 - A second run with the same `--request-id` finds the issue by its marker and creates no second issue.
 - If the kit's repository refuses the issue type (HTTP 422), the command files the issue once more without the type.
 - GitHub drops the labels and the type of a filer without push access, and that filer cannot repair them. The readback prints each difference as a `note:` line with no `recover:` line. The command exits 0 when the issue exists. The kit's maintainer triages it.

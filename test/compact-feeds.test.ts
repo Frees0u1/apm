@@ -193,10 +193,10 @@ test("compact for-you leaves out what no view reads, parses with the schema and 
   assert.deepEqual(parsed.followUps, full.followUps);
   // The handled row keeps what its card draws; the In flight and Recently merged lists keep theirs.
   assert.deepEqual(parsed.needsYou.handled?.map((h) => [h.key, h.title, h.summary, h.at, h.supervisorStatus]), full.needsYou.handled?.map((h) => [h.key, h.title, h.summary, h.at, h.supervisorStatus]));
-  assert.deepEqual(parsed.inFlight.map((r) => [r.pr, r.title, r.stage, r.issues, r.merge?.step, r.merge?.why, r.merge?.clears, r.merge?.attempts, r.merge?.position, r.merge?.paused, r.merge?.until]),
+  assert.deepEqual(parsed.inFlight.map((r) => [r.pr, r.title, r.stage, r.issues, r.merge?.step, r.merge?.why, r.merge?.clears, r.merge?.attempts, r.merge?.position, r.merge?.paused, r.merge?.until, r.wait]),
     full.inFlight.map((r) => {
       const moving = ["merging", "syncing", "next"].includes(r.stage);
-      return [r.pr, r.title, r.stage, r.issues, r.merge?.step ?? null, moving ? null : r.merge?.why ?? null, moving ? undefined : r.merge?.clears, r.merge?.attempts ?? null, r.merge?.position ?? null, r.merge?.paused ?? null, r.merge?.until ?? null];
+      return [r.pr, r.title, r.stage, r.issues, r.merge?.step ?? null, moving ? null : r.merge?.why ?? null, moving ? undefined : r.merge?.clears, r.merge?.attempts ?? null, r.merge?.position ?? null, r.merge?.paused ?? null, r.merge?.until ?? null, r.wait ?? null];
     }));
   assert.deepEqual(parsed.recentlyMerged, full.recentlyMerged);
   // A full model parses unchanged, and a model with nothing in it is the counts alone.
@@ -208,6 +208,17 @@ test("compact for-you leaves out what no view reads, parses with the schema and 
   assert.deepEqual(forYouSchema.parse(wire).inFlightIssues, [issue]);
   assert.equal(JSON.stringify(wire).includes("agentId"), false);
   assert.doesNotThrow(() => forYouFeedSchema.parse({ repo: REPO, forYou: compactForYou(empty), error: null }));
+});
+
+test("#2527: compact for-you keeps wait when set and an older client still parses", () => {
+  const model = forYouModel();
+  const queued = { pr: 53, title: "Queued", stage: "queued" as const, reason: "", position: 0, merge: null, wait: { kind: "fix" as const, position: 2, why: "capacity busy" }, issues: [530], updatedAt: null };
+  const withWait = forYouSchema.parse({ ...model, inFlight: [...model.inFlight, queued] });
+  const compact = compactForYou(withWait) as { inFlight: { wait?: unknown }[] };
+  assert.deepEqual(compact.inFlight.at(-1)?.wait, queued.wait);
+  assert.deepEqual(forYouSchema.parse(compact).inFlight.at(-1)?.wait, queued.wait);
+  const without = forYouSchema.parse({ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [{ pr: 1, title: "T", stage: "queued", reason: "", position: 0, merge: null, issues: [] }] });
+  assert.equal(without.inFlight[0].wait, null);
 });
 
 test("compact for-you keeps an empty action of a follow-up report and drops only a null one", () => {

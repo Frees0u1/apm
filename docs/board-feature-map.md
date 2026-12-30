@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-146 views, 410 sites.
+148 views, 412 sites.
 
 ## Board
 
@@ -43,6 +43,14 @@ Component `Onboarding` in `client/SettingsView.tsx`.
 | Name | Kind |
 |---|---|
 | Onboarding › Connect repository | control |
+
+## Tasks
+
+Component `EmptyTasks` in `client/TaskBoard.tsx`.
+
+| Name | Kind |
+|---|---|
+| Tasks › New request | control |
 
 ## Tasks
 
@@ -721,6 +729,14 @@ Component `EngineBanners` in `client/EngineBanners.tsx`.
 | Engine banners › Copy the fix | control |
 | Engine banners › Create new supervisor | control |
 | Engine banners › Bind this chat | control |
+
+## Engine control
+
+Component `EngineChips` in `client/EngineChips.tsx`.
+
+| Name | Kind |
+|---|---|
+| Engine control › Attention chip | control |
 
 ## Engine control
 

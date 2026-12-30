@@ -391,3 +391,75 @@ describe("the epic example of the apm-request skill", () => {
     assert.equal(repo.issues.length, 3);
   });
 });
+
+describe("duplicate open-issue checks for epic drafts", () => {
+  it("checkRequest and fileRequest warn on matching epic and item titles by default, fail under error, skip under off, and exclude own markers on retry", () => {
+    const openIssues = [
+      { number: 20, title: "[codex] Epic: tracker", state: "open" },
+      { number: 21, title: "  second  ", state: "open" },
+    ];
+    const warnCheck = checkRequest(DRAFT, CONFIG, { openIssues });
+    assert.equal(warnCheck.ok, true);
+    assert.deepEqual(warnCheck.warnings, [
+      "open issue with the same normalized title: #20 [codex] Epic: tracker",
+      "item b: open issue with the same normalized title: #21 second",
+    ]);
+    assert.match(formatCheck(warnCheck), /warning: item b: open issue with the same normalized title: #21 second/);
+
+    const strictCfg = { ...CONFIG, intake: { ...CONFIG.intake, duplicateTitle: "error" } };
+    const errCheck = checkRequest(DRAFT, strictCfg, { openIssues });
+    assert.equal(errCheck.ok, false);
+    assert.equal(errCheck.errors.length, 2);
+
+    // fileRequest under warn: files epic + items and includes warnings.
+    const warnRepo = fakeRepo();
+    warnRepo.issues.push({ number: 21, id: 9021, html_url: "https://github.com/acme/app/issues/21", title: "Second", body: "Other", labels: ["Triage"], type: "Task" });
+    const warnFile = fileRequest(DRAFT, { gh: warnRepo.gh, config: CONFIG, repo: "acme/app", requestId: "ep-dup-w" });
+    assert.equal(warnFile.ok, true, formatFile(warnFile));
+    assert.deepEqual(warnFile.warnings, ["item b: open issue with the same normalized title: #21 Second"]);
+    assert.match(formatFile(warnFile), /^warning: item b: open issue with the same normalized title: #21 Second$/m);
+
+    // fileRequest under error: fails before any GitHub write.
+    const errRepo = fakeRepo();
+    errRepo.issues.push({ number: 21, id: 9021, html_url: "https://github.com/acme/app/issues/21", title: "Second", body: "Other", labels: ["Triage"], type: "Task" });
+    const errFile = fileRequest(DRAFT, { gh: errRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-dup-e" });
+    assert.equal(errFile.ok, false);
+    assert.equal(errFile.stage, "validate");
+    assert.equal(errRepo.creates(), 0);
+
+    // fileRequest under off: skips state=open lookup.
+    const offCfg = { ...CONFIG, intake: { ...CONFIG.intake, duplicateTitle: "off" } };
+    const offRepo = fakeRepo();
+    offRepo.issues.push({ number: 21, id: 9021, html_url: "https://github.com/acme/app/issues/21", title: "Second", body: "Other", labels: ["Triage"], type: "Task" });
+    const offFile = fileRequest(DRAFT, { gh: offRepo.gh, config: offCfg, repo: "acme/app", requestId: "ep-dup-o" });
+    assert.equal(offFile.ok, true, formatFile(offFile));
+    assert.equal(offFile.warnings, undefined);
+    assert.equal(offRepo.calls.some((c) => c.a.includes("state=open")), false);
+
+    // Retrying an already-filed epic with the same --request-id under error mode does not fail against its own epic or items.
+    const retryRepo = fakeRepo();
+    const first = fileRequest(DRAFT, { gh: retryRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-dup-retry" });
+    assert.equal(first.ok, true, formatFile(first));
+    const again = fileRequest(DRAFT, { gh: retryRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-dup-retry" });
+    assert.equal(again.ok, true, formatFile(again));
+    assert.equal(again.warnings, undefined);
+    assert.equal(retryRepo.issues.length, 3);
+
+    // Retrying an epic whose two items share a title after a partial create excludes all own markers so error mode lets the retry finish.
+    const sameTitleDraft = {
+      ...DRAFT,
+      items: [
+        { key: "a", title: "Fix login", body: "Part 1.", size: "S" },
+        { key: "b", title: "Fix login", body: "Part 2.", size: "S" },
+      ],
+    };
+    const partialRepo = fakeRepo({ crash: (a) => a.includes("title=Fix login") });
+    const partial = fileRequest(sameTitleDraft, { gh: partialRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-same-title" });
+    assert.equal(partial.ok, false);
+    assert.equal(partialRepo.issues.length, 2, "epic and first item were created before crash");
+    const resumed = fileRequest(sameTitleDraft, { gh: partialRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-same-title" });
+    assert.equal(resumed.ok, true, formatFile(resumed));
+    assert.equal(resumed.warnings, undefined);
+    assert.equal(partialRepo.issues.length, 3);
+  });
+});

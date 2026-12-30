@@ -27,6 +27,17 @@ export function rateLimitText(health: Health | undefined, now: number, t: Transl
   return { text: `${rl.remaining}/${rl.limit}${who}${reset}`, limited: false };
 }
 
+type QuietState = { until: string | null; reason: string; provider?: string | null };
+
+// The Quiet row's words: the title names the reset time or the unknown end, the meta names the provider (or nothing),
+// the chip and the accessible label name the localized reason. The reason shows one time: in the chip only.
+export function quietRow(quiet: QuietState, t: Translate, timeZone?: string): { title: string; meta?: string; chip: string; a11y: string } {
+  const reason = t(quiet.reason === "paused" ? "engine.quietReason.paused" : "engine.quietReason.exhausted");
+  const meta = quiet.provider ? t("engine.quietProvider", { provider: quiet.provider }) : undefined;
+  const title = quiet.until ? t("engine.quietUntil", { time: timeText(quiet.until, timeZone) }) : t("engine.quietNoEnd");
+  return { title, meta, chip: reason, a11y: t("engine.quietReasonA11y", { reason: meta ? `${reason}, ${meta}` : reason }) };
+}
+
 export type FoldKey = "host" | "github" | "profile" | "provider";
 
 // The Engine rows that fold into the Details row on compact. Wide folds nothing; a rate-limited GitHub row stays visible.

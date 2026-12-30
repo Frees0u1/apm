@@ -97,6 +97,13 @@ test("launcher: the prompt names the role's work and carries the report contract
   assert.match(rolePrompt({ role: "planner", issue: 12 }, "r", config), /"role": "planner".*status is one of planned, needs-user, failed/);
   // Codex sends only the bare JSON report as its final message, so its planner prompt says to write the plan to the outbox; claude's does not change.
   const outboxLine = /final message is only the bare JSON report/;
+  for (const provider of ["codex", "claude"]) {
+    const prompt = rolePrompt({ role: "planner", issue: 12, provider }, "r", config);
+    assert.match(prompt, /For a split, list each child in apm-plan\.children/);
+    assert.match(prompt, /Never create child issues manually/);
+    assert.match(prompt, /The engine files them when it publishes the plan/);
+    assert.doesNotMatch(prompt, /you create the child issues yourself/);
+  }
   assert.match(rolePrompt({ role: "planner", issue: 12, provider: "codex" }, "r", config), outboxLine);
   assert.doesNotMatch(rolePrompt({ role: "planner", issue: 12, provider: "claude" }, "r", config), outboxLine);
   // Roles without a report envelope get no prompt: their report could never be collected.

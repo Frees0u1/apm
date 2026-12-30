@@ -230,7 +230,8 @@ const out = {
   "apm.permissions.entry.add": { ok: true, message: "added" },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {
-    headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
+    headSha: "abc5100", stats: { additions: 412, deletions: 96, changedFiles: 14 },
+    checks: [{ name: "build", state: "success" }, { name: "lint", state: "success" }, { name: "typecheck", state: "success" }, { name: "test", state: "success" }],
     files: Array.from({ length: 14 }, (_, i) => `client/components/Section${i + 1}.tsx`), verdict: "pass",
     body: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}. The card now stays in its new column after Approve, until the server's view has caught up with the action; a refusal puts it back. This is long on purpose so that the sheet has to scroll.`).join("\n\n"),
   },
@@ -674,7 +675,7 @@ const apmEvents = {
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       nonBlocking: { enabled: true, waitMinutes: 15, updatedAt: ago(10 * minute), updatedBy: "maintainer", source: "runtime" },
-      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}), ...(scenario === "bind-claim" ? { claim: { agentId: "agent-c", bound: false } } : {}) },
+      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted", provider: "claude" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}), ...(scenario === "bind-claim" ? { claim: { agentId: "agent-c", bound: false } } : {}) },
       ...(scenario === "bind-claim" ? { supervisorMode: "autopilot" } : {}),
       preflight: { at: ago(minute), failed: [] }, profile: { name: noProfile ? null : activeProfile, overrides: 0 },
       providers: shownProviders,
@@ -735,6 +736,9 @@ const apmEvents = {
   },
   "apm.work.handback": { ok: true, message: "recorded; the engine does this at its next tick" },
 } as Record<string, unknown>;
+// Scenario "quiet-noend": the quiet period has no known end, so the Quiet row names the provider, the reason, and the unknown end.
+const quietPanel = (apmEvents["apm.engine.status"] as { panel?: { supervisor?: Record<string, unknown> } }).panel;
+if (scenario === "quiet-noend" && quietPanel?.supervisor) quietPanel.supervisor = { ...quietPanel.supervisor, quiet: { until: null, reason: "exhausted", provider: "claude" } };
 // The stale-supervisor banner: two briefs wait with the oldest 45 minutes old, and health.error names the brief error.
 if (scenario === "supervisor-stale") {
   const status = apmEvents["apm.engine.status"] as { panel: { supervisor: Record<string, unknown>; health: Record<string, unknown> } | null };

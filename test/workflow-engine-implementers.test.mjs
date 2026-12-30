@@ -11,7 +11,8 @@ import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as impl from "../workflow/lib/engine/implementers.mjs";
-import { readStalls } from "../workflow/lib/engine/stalls.mjs";
+import { readStalls, recordStall } from "../workflow/lib/engine/stalls.mjs";
+import { applyDecision, openStallDecisions } from "../workflow/lib/engine/stalled.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { startJob } from "../workflow/lib/engine/launcher.mjs";
@@ -956,4 +957,284 @@ test("refusal: a stall, pause or wait ends it for good; lifting one brings no ol
   // Admission refusing again for the same reasons now records a new time.
   impl.setRefusal(state, 12, { kind: "revise", reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }, T0 + 9000);
   assert.equal(impl.readBinding(state, 12).refusal.at, new Date(T0 + 9000).toISOString());
+});
+
+test("decisions: repin supersedes open stalled card on profile change and re-pins binding in a fresh session", async (t) => {
+  const exploreIssue = issue(12, ["Ready", "Explore"]);
+  const { dir, mem, engine, advance } = setup(t, {
+    issues: [exploreIssue],
+    dispatch: { provider: "codex", providers: ["codex"], roles: { implementer: ["codex"] } },
+  });
+  engine.config = {
+    ...engine.config,
+    providers: {
+      ...engine.config.providers,
+      codex: {
+        ...engine.config.providers?.codex,
+        command: ["codex", "exec", "-c", "model_reasoning_effort={effort}"],
+        tiers: { light: "gpt-6-luna", standard: "gpt-6.2-sol", deep: "gpt-6.3-astra" },
+        models: { Explore: "light", M: "standard", default: "M" },
+        efforts: { light: "low", standard: "high", default: "medium" },
+      },
+    },
+  };
+
+  // Start on light tier (gpt-6-luna) and stall.
+  const first = (await tick(engine)).started[0].run;
+  const b0 = impl.readBinding(filesState(dir), 12);
+  const oldAgentId = b0.agent.agentId;
+  assert.equal(b0.provider, "codex");
+  assert.equal(b0.model, "gpt-6-luna");
+  assert.equal(b0.thinking, "low");
+  assert.equal(b0.worktree, "/tmp/wt");
+
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: null, status: "failed", next: "retry", summary: "light model failed" }));
+  advance(30_000);
+  await tick(engine);
+
+  const [d1] = decisions.openDecisions(dir);
+  assert.equal(d1.kind, "stalled");
+  assert.equal(d1.facts.original, "codex/gpt-6-luna");
+  assert.equal(d1.facts.proposed, "codex/gpt-6-luna");
+  assert.equal(d1.options.some((o) => o.id === "repin"), false, "no repin when resolved model equals pinned model");
+
+  // Update profile mapping for Explore from light to standard (gpt-6.2-sol).
+  engine.config.providers.codex.models.Explore = "standard";
+  advance(30_000);
+  await tick(engine);
+
+  const oldCard = decisions.readDecision(dir, d1.id);
+  const openAfterChange = decisions.openDecisions(dir);
+  assert.equal(openAfterChange.length, 1);
+  const d2 = openAfterChange[0];
+  assert.notEqual(d2.id, d1.id);
+  assert.equal(oldCard.status, "superseded");
+  assert.equal(oldCard.supersededBy, d2.id);
+  assert.equal(d2.facts.original, "codex/gpt-6-luna");
+  assert.equal(d2.facts.proposed, "codex/gpt-6.2-sol");
+  assert.deepEqual(d2.context.repin, { provider: "codex", model: "gpt-6.2-sol", thinking: "high" });
+  const repinOpt = d2.options.find((o) => o.id === "repin");
+  assert.ok(repinOpt, "repin option offered");
+  assert.equal(repinOpt.maintainerOnly, true);
+  assert.match(decisions.describeDecision(d2), /repin \(Use codex\/gpt-6\.2-sol, maintainer only\)/);
+
+  // Unchanged profile does not churn the open card.
+  advance(30_000);
+  await tick(engine);
+  assert.deepEqual(decisions.openDecisions(dir).map((d) => d.id), [d2.id], "no churn when profile unchanged");
+
+  // Missing snapshot does not churn or remove repin.
+  assert.deepEqual(openStallDecisions(engine, null, engine.now()), []);
+  assert.deepEqual(decisions.openDecisions(dir).map((d) => d.id), [d2.id]);
+
+  // Supervisor may recommend repin, but cannot answer it.
+  const rec = decisions.recommend(dir, d2.id, "repin", { why: "profile now maps Explore to standard", by: "supervisor:1" });
+  assert.equal(rec.recommendation.option, "repin");
+  assert.throws(() => decisions.decide(dir, d2.id, "repin", { by: "supervisor:1", fromAgent: true }), (e) => e.code === "MAINTAINER_ONLY");
+  assert.throws(() => decisions.decide(dir, d2.id, "repin", { by: "stranger", maintainers: ["alice"] }), (e) => e.code === "MAINTAINER_ONLY");
+
+  // Unauthorized answer reaching applyDecision is reopened without modifying the binding.
+  const unauth = { ...d2, status: "answered", answer: { option: "repin", by: "stranger", at: new Date(engine.now()).toISOString(), applied: null } };
+  engine.state.decisions.put(unauth);
+  applyDecision(engine, unauth, { authorized: false, now: engine.now() });
+  assert.equal(decisions.readDecision(dir, d2.id).status, "open");
+  assert.equal(impl.readBinding(filesState(dir), 12).model, "gpt-6-luna");
+
+  // Maintainer answers repin: binding re-pins, stall lifts, fresh session starts on standard model in same worktree.
+  decisions.decide(dir, d2.id, "repin", { by: "alice", maintainers: ["alice"] });
+  advance(30_000);
+  const tNext = await tick(engine);
+  const turn = tNext.started.find((s) => s.job.role === "implementer");
+  assert.ok(turn, "next turn starts after repin");
+  const nextRun = runs.readRun(dir, turn.run);
+  assert.equal(nextRun.provider, "codex");
+  assert.equal(nextRun.model, "gpt-6.2-sol");
+  assert.equal(nextRun.thinking, "high");
+
+  const b1 = impl.readBinding(filesState(dir), 12);
+  assert.equal(b1.provider, "codex");
+  assert.equal(b1.model, "gpt-6.2-sol");
+  assert.equal(b1.thinking, "high");
+  assert.equal(b1.worktree, "/tmp/wt", "worktree stays");
+  assert.equal(b1.stall, null, "stall lifted");
+  assert.equal(b1.freshSession, undefined, "freshSession consumed");
+  assert.notEqual(b1.agent.agentId, oldAgentId, "fresh agent started");
+  assert.equal(b1.history.findLast((h) => h.what === "bind").how, "fresh");
+  assert.equal(mem.agents.get(oldAgentId).archived, true, "old agent archived");
+  assert.equal(readEvents(dir, { kind: "run.handoff" }).at(-1).context, "github");
+  assert.equal(readEvents(dir, { kind: "implementer.repin" }).at(-1).model, "gpt-6.2-sol");
+  assert.equal(decisions.readDecision(dir, d2.id).answer.applied.what, "repin:codex/gpt-6.2-sol");
+});
+
+test("decisions: repin edge cases and backward compatibility for legacy stalled cards", (t) => {
+  const exploreIssue = issue(21, ["Ready", "Explore"]);
+  const { dir, engine, snapshot } = setup(t, {
+    issues: [exploreIssue],
+    dispatch: { provider: "codex", providers: ["codex"], roles: { implementer: ["codex"] } },
+  });
+  engine.config = {
+    ...engine.config,
+    providers: {
+      ...engine.config.providers,
+      codex: {
+        command: ["codex", "exec"],
+        tiers: { light: "gpt-6-luna", standard: "gpt-6.2-sol" },
+        models: { Explore: "light", M: "standard", default: "M" },
+        efforts: { light: "low", standard: "high", default: "medium" },
+      },
+    },
+  };
+
+  // Legacy binding and legacy open stalled card without context.repin load and behave cleanly.
+  impl.bindAgent(engine.state, 21, {
+    agent: { kind: "memory", agentId: "ag-21" }, provider: "codex", model: "gpt-6-luna", thinking: "low", worktree: "/tmp/wt",
+  }, "create", T0);
+  recordStall(engine.state, {
+    key: "implementer:21", kind: "implementer", issue: 21, provider: "codex", model: "gpt-6-luna",
+    reason: "failed", at: new Date(T0).toISOString(),
+  }, T0);
+  const { decision: legacy } = decisions.requestDecision(engine.state, {
+    kind: "stalled", key: `stall:implementer:21@${new Date(T0).toISOString()}`, target: "issue-21",
+    ref: { issue: 21, pr: null }, question: "The implementer stopped: failed.",
+    facts: { original: "codex/gpt-6-luna", proposed: "codex/gpt-6-luna", quota: "codex available" },
+    options: [
+      { id: "retry", label: "Retry", effect: "retries" },
+      { id: "fresh", label: "Start fresh from GitHub", effect: "fresh", maintainerOnly: true },
+      { id: "hold", label: "Park it", effect: "holds" },
+    ],
+    context: { stall: "implementer:21", at: new Date(T0).toISOString(), kind: "implementer" },
+  }, T0);
+
+  // Effort-only change (same resolved model id) does not offer repin or supersede the open card.
+  engine.config.providers.codex.efforts.light = "high";
+  assert.deepEqual(openStallDecisions(engine, snapshot, T0 + 1000), []);
+  assert.deepEqual(decisions.openDecisions(dir).map((d) => d.id), [legacy.id]);
+
+  // Profile model change supersedes the legacy open card to offer repin.
+  engine.config.providers.codex.models.Explore = "standard";
+  const [replacedId] = openStallDecisions(engine, snapshot, T0 + 2000);
+  assert.ok(replacedId && replacedId !== legacy.id);
+  assert.equal(decisions.readDecision(dir, legacy.id).status, "superseded");
+  assert.equal(decisions.readDecision(dir, replacedId).facts.proposed, "codex/gpt-6.2-sol");
+
+  // Snapshot lacking the issue (while its PR is still open) does not churn or remove repin.
+  recordStall(engine.state, {
+    key: "implementer:21", kind: "implementer", issue: 21, pr: 210, provider: "codex", model: "gpt-6-luna",
+    reason: "failed", at: new Date(T0).toISOString(),
+  }, T0);
+  assert.deepEqual(openStallDecisions(engine, { ...snapshot, issues: [], prs: [pr(210, 21, H1)] }, T0 + 2500), []);
+  assert.deepEqual(decisions.openDecisions(dir).map((d) => d.id), [replacedId]);
+
+  // Reverting profile back to pinned model supersedes the repin card and removes repin.
+  engine.config.providers.codex.models.Explore = "light";
+  const [revertedId] = openStallDecisions(engine, snapshot, T0 + 3000);
+  assert.ok(revertedId && revertedId !== replacedId);
+  const reverted = decisions.readDecision(dir, revertedId);
+  assert.equal(reverted.facts.proposed, "codex/gpt-6-luna");
+  assert.equal(reverted.options.some((o) => o.id === "repin"), false);
+
+  // Answered card is never superseded when profile changes again.
+  decisions.decide(dir, revertedId, "hold", { by: "alice" });
+  engine.config.providers.codex.models.Explore = "standard";
+  assert.deepEqual(openStallDecisions(engine, snapshot, T0 + 4000), []);
+  assert.equal(decisions.readDecision(dir, revertedId).status, "answered");
+
+  // Binding with no pinned model or unresolvable provider: facts.proposed === facts.original and no repin.
+  impl.bindAgent(engine.state, 22, {
+    agent: { kind: "memory", agentId: "ag-22" }, provider: "codex", model: null, worktree: "/tmp/wt2",
+  }, "create", T0);
+  recordStall(engine.state, {
+    key: "implementer:22", kind: "implementer", issue: 22, provider: "codex", model: null,
+    reason: "failed", at: new Date(T0).toISOString(),
+  }, T0);
+  impl.bindAgent(engine.state, 23, {
+    agent: { kind: "memory", agentId: "ag-23" }, provider: "unknown-provider", model: "x", worktree: "/tmp/wt3",
+  }, "create", T0);
+  recordStall(engine.state, {
+    key: "implementer:23", kind: "implementer", issue: 23, provider: "unknown-provider", model: "x",
+    reason: "failed", at: new Date(T0).toISOString(),
+  }, T0);
+  const snap2 = {
+    ...snapshot,
+    issues: [exploreIssue, issue(22, ["Ready", "Explore"]), issue(23, ["Ready", "Explore"])],
+  };
+  const opened = openStallDecisions(engine, snap2, T0 + 5000).map((id) => decisions.readDecision(dir, id));
+  const d22 = opened.find((d) => d.ref.issue === 22);
+  const d23 = opened.find((d) => d.ref.issue === 23);
+  assert.equal(d22.facts.proposed, d22.facts.original);
+  assert.equal(d22.options.some((o) => o.id === "repin"), false);
+  assert.equal(d23.facts.proposed, d23.facts.original);
+  assert.equal(d23.options.some((o) => o.id === "repin"), false);
+});
+
+test("decisions: replaceOpenId skips replacement if the open card was answered before the lock", (t) => {
+  const dir = tmp(t);
+  const state = filesState(dir);
+  const req = {
+    kind: "stalled", key: "stall:implementer:31@2026-12-06T10:00:00.000Z", target: "issue-31",
+    ref: { issue: 31, pr: null }, question: "The implementer stopped: failed.",
+    facts: { original: "codex/gpt-6-luna", proposed: "codex/gpt-6-luna", quota: "codex available" },
+    options: [
+      { id: "retry", label: "Retry", effect: "retries" },
+      { id: "hold", label: "Park it", effect: "holds" },
+    ],
+    context: { stall: "implementer:31", at: "2026-12-06T10:00:00.000Z", kind: "implementer" },
+  };
+  const { decision: d1 } = decisions.requestDecision(state, req, T0);
+  // Stale id does not replace an open card.
+  const stale = decisions.requestDecision(state, { ...req, replaceOpen: true, replaceOpenId: "d-999" }, T0 + 500);
+  assert.equal(stale.created, false);
+  assert.deepEqual(decisions.openDecisions(state).map((d) => d.id), [d1.id]);
+
+  // Answering d1 before the replacement takes the lock prevents creating a duplicate card.
+  decisions.decide(state, d1.id, "retry", { by: "alice" });
+  const raced = decisions.requestDecision(state, { ...req, replaceOpen: true, replaceOpenId: d1.id }, T0 + 1000);
+  assert.equal(raced.created, false);
+  assert.equal(raced.superseded, null);
+  assert.deepEqual(decisions.openDecisions(state), []);
+  assert.equal(decisions.readDecision(state, d1.id).status, "answered");
+  assert.equal(decisions.allDecisions(state).length, 1);
+});
+
+test("decisions: repin is not offered when the pinned provider is dropped from the active profile unless draining", (t) => {
+  const exploreIssue = issue(32, ["Ready", "Explore"]);
+  const { dir, engine, snapshot } = setup(t, {
+    issues: [exploreIssue],
+    dispatch: { provider: "claude", providers: ["claude"], roles: { implementer: ["claude"] } },
+  });
+  engine.config = {
+    ...engine.config,
+    review: { ...engine.config.review, providers: ["claude"] },
+    providers: {
+      ...engine.config.providers,
+      codex: {
+        command: ["codex", "exec", "-c", "model_reasoning_effort={effort}"],
+        tiers: { light: "gpt-6-luna", standard: "gpt-6.2-sol" },
+        models: { Explore: "standard", M: "standard", default: "M" },
+        efforts: { standard: "high", default: "medium" },
+      },
+    },
+  };
+  impl.bindAgent(engine.state, 32, {
+    agent: { kind: "memory", agentId: "ag-32" }, provider: "codex", model: "gpt-6-luna", thinking: "low", worktree: "/tmp/wt32",
+  }, "create", T0);
+  recordStall(engine.state, {
+    key: "implementer:32", kind: "implementer", issue: 32, provider: "codex", model: "gpt-6-luna",
+    reason: "failed", at: new Date(T0).toISOString(),
+  }, T0);
+
+  // Without codex in the active profile or draining, repin is not offered.
+  const [d1Id] = openStallDecisions(engine, snapshot, T0 + 1000);
+  const d1 = decisions.readDecision(dir, d1Id);
+  assert.equal(d1.facts.proposed, "codex/gpt-6-luna");
+  assert.equal(d1.options.some((o) => o.id === "repin"), false);
+
+  // Adding a runtime drain entry for codex enables repin and supersedes the open card.
+  engine.store = { runtime: () => [{ kind: "drain", provider: "codex" }] };
+  const [d2Id] = openStallDecisions(engine, snapshot, T0 + 2000);
+  assert.ok(d2Id && d2Id !== d1Id);
+  const d2 = decisions.readDecision(dir, d2Id);
+  assert.equal(decisions.readDecision(dir, d1Id).status, "superseded");
+  assert.equal(d2.facts.proposed, "codex/gpt-6.2-sol");
+  assert.ok(d2.options.some((o) => o.id === "repin" && o.maintainerOnly));
 });

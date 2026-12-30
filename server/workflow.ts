@@ -1,5 +1,5 @@
 import YAML from "yaml";
-import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
+import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, DUPLICATE_TITLE_MODES, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { applyRenamedKeys } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
@@ -85,6 +85,10 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
       if (intake.guidance !== undefined && typeof intake.guidance !== "string") {
         errors.push("intake.guidance: a string");
         delete intake.guidance;
+      }
+      if (intake.duplicateTitle !== undefined && !(DUPLICATE_TITLE_MODES as readonly unknown[]).includes(intake.duplicateTitle)) {
+        errors.push(`intake.duplicateTitle: one of ${DUPLICATE_TITLE_MODES.join(", ")}`);
+        delete intake.duplicateTitle;
       }
     }
   }

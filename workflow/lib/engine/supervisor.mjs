@@ -558,8 +558,8 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
 // Runs one supervisor event evaluation pass inside the engine: selects events, reconciles leases, escalates stuck
 // items to the maintainer via `emitNotify`, and (in autopilot) queues a one-time verifier re-run for stale-target PRs.
 // Returns { state, fresh, alerts, reverified } to feed into `briefSupervisor`.
-// `quiet` is `{ until, reason }` while the supervisor's provider is out of quota or paused, else null. The period is kept
-// in supervisor.json (`quiet: { since, until, reason }`), so a restart does not lose it.
+// `quiet` is `{ until, reason, provider }` while the supervisor's provider is out of quota or paused, else null. The period is kept
+// in supervisor.json (`quiet: { since, until, reason, provider }`), so a restart does not lose it.
 export function evaluateSupervisor(engine, { panel, snap, mode, now = engine.now(), enqueueJob = null, quiet = null }) {
   const st = engineState(engine);
   // The whole read-modify-write runs under the state lock, so an ack that the CLI wrote earlier is in `old.ledger` and a
@@ -592,13 +592,13 @@ function evaluateLocked(engine, st, old, { panel, snap, mode, now, enqueueJob, n
   let ledgerIn = ledgerOf(old, now);
   let quiet = old.quiet ?? null;
   if (quietNow) {
-    const next = { since: quiet?.since ?? now, until: quietNow.until ?? null, reason: quietNow.reason };
-    if (!quiet) st.events.append({ kind: "supervisor.quiet", phase: "start", until: next.until, reason: next.reason }, now);
-    else if (quiet.until !== next.until || quiet.reason !== next.reason) st.events.append({ kind: "supervisor.quiet", phase: "update", until: next.until, reason: next.reason }, now);
+    const next = { since: quiet?.since ?? now, until: quietNow.until ?? null, reason: quietNow.reason, provider: quietNow.provider ?? null };
+    if (!quiet) st.events.append({ kind: "supervisor.quiet", phase: "start", until: next.until, reason: next.reason, provider: next.provider }, now);
+    else if (quiet.until !== next.until || quiet.reason !== next.reason || (quiet.provider ?? null) !== next.provider) st.events.append({ kind: "supervisor.quiet", phase: "update", until: next.until, reason: next.reason, provider: next.provider }, now);
     quiet = next;
   } else if (quiet) {
     ledgerIn = shiftLedger(ledgerIn, quiet.since, now);
-    st.events.append({ kind: "supervisor.quiet", phase: "end", until: quiet.until, reason: quiet.reason, pausedMs: now - quiet.since }, now);
+    st.events.append({ kind: "supervisor.quiet", phase: "end", until: quiet.until, reason: quiet.reason, provider: quiet.provider ?? null, pausedMs: now - quiet.since }, now);
     quiet = null;
   }
   // Retirement follows the widest selection, so a copilot tick keeps the entries (and acks) of events only autopilot selects.

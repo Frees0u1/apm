@@ -22,11 +22,19 @@ export type QueuedJobLike = {
   phase?: string | null;
   issue?: number | null;
   pr?: number | null;
+  attempt?: number | null;
+  at?: string | null;
+  reasons?: readonly string[] | null;
+  selfClearing?: boolean | null;
   job?: {
     role?: string | null;
     phase?: string | null;
     issue?: number | null;
     pr?: number | null;
+    attempt?: number | null;
+    at?: string | null;
+    reasons?: readonly string[] | null;
+    selfClearing?: boolean | null;
   } | null;
 };
 
