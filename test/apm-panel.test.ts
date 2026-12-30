@@ -20,6 +20,7 @@ import {
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
+import { engineHeadSchema } from "../shared/agents-line.ts";
 import { HEARTBEAT_MS } from "../shared/heartbeat.ts";
 import { createFeedReceiver, isDelta } from "../shared/feed-delta.ts";
 import { forYouFeedSchema } from "../shared/panel.ts";
@@ -2693,11 +2694,17 @@ test("overrideUntil tomorrow is 09:00 on the next calendar day in the zone, acro
 const zhTr: Translate = { message: (msg, fallback) => renderMessage("zh-CN", msg, fallback) };
 const enTr: Translate = { message: (msg, fallback) => renderMessage("en", msg, fallback) };
 
-test("engine chips: the attention chip agrees with its verb at one, zero and two (#2536)", () => {
-  const label = (n: number, tr?: Translate) => engineChips(status({ attention: n }), null, null, NOW, { tr }).find((x) => x.key === "attention")?.label;
+test("engine chips: the attention chip agrees with its verb at one, zero and two (#2536) and is the only chip with an action (#2542)", () => {
+  const chip = (n: number, tr?: Translate) => engineChips(status({ attention: n }), null, null, NOW, { tr }).find((x) => x.key === "attention");
+  const label = (n: number, tr?: Translate) => chip(n, tr)?.label;
   assert.equal(label(1), "1 needs attention");
   assert.equal(label(2), "2 need attention");
   assert.equal(label(0), undefined, "no run needs attention: no chip");
+  assert.equal(chip(1)?.action, "attention");
+  assert.equal(chip(2)?.action, "attention");
+  const parsed = engineHeadSchema.parse({ word: "Running", tone: "ok", facts: ["1 needs attention"], chips: engineChips(status({ attention: 1 }), null, null, NOW), running: true });
+  assert.equal(parsed.chips?.find((x) => x.key === "attention")?.action, "attention");
+  assert.equal(parsed.chips?.find((x) => x.key === "tick")?.action, undefined);
   assert.equal(label(1, enTr), "1 needs attention");
   assert.equal(label(2, enTr), "2 need attention");
   assert.equal(label(1, zhTr), "1 项需要处理");
@@ -2729,6 +2736,9 @@ test("engine chips: every state reads from the board language, and no translator
   for (const c of cases) {
     assert.deepEqual(labels(c, enTr), labels(c), `${c[0]}: the English catalog gives the fallback text, with the same keys, tones and icons`);
     assert.deepEqual(labels(c, ENGLISH), labels(c), c[0]);
+    for (const ch of engineChips(c[1], c[2], c[3], NOW)) {
+      assert.equal(ch.action, ch.key === "attention" ? "attention" : undefined, `${c[0]}:${ch.key} action`);
+    }
   }
   const zh = (name: string) => labels(cases.find((x) => x[0] === name)!, zhTr).map((x) => x[1] as string);
   assert.deepEqual(zh("running"), ["CPU 78%：放慢启动", "1 项需要处理", "fseventsd 9.2 GB：运行 sudo killall fseventsd", "2 个挂起", "实时更新未开启", "心跳 12 秒前"]);

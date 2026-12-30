@@ -2,7 +2,7 @@
 // the runtime feed and the engine status, and the Runs sections on demand; it mounts no line query, no line push and no
 // frame scheduler (those live in the Full flow body, client/AgentsTab.tsx).
 import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { RefreshControl, View } from "react-native";
 import type { RunFilter, RunRow } from "../shared/contracts";
 import { useAct } from "./act";
@@ -25,7 +25,7 @@ import { useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
 
 const LITE_VIEW: readonly string[] = ["agents"];
 
-type Props = { repo: string; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; onConsumeOpenRun?(): void; modeSwitch: ReactNode; onSettings?(): void };
+type Props = { repo: string; openAgent?: (agentId: string) => void; openRun?: { run: string; nonce: number } | null; runsFilter?: { filter: RunFilter; nonce: number } | null; onConsumeOpenRun?(): void; onConsumeRunsFilter?(): void; modeSwitch: ReactNode; onSettings?(): void };
 
 export function AgentsLite(p: Props) {
   const { c, compact } = useUi();
@@ -38,7 +38,15 @@ export function AgentsLite(p: Props) {
   const runtime = useRuntimeFeed(p.repo);
   const [sheet, setSheet] = useState<RunRow | null>(null);
   // The Runs filter opens on Active, from the live feed alone. Attention and history read on demand.
-  const [filter, setFilter] = useState<RunFilter>("active");
+  const [filter, setFilter] = useState<RunFilter>(() => p.runsFilter?.filter ?? "active");
+  const appliedFilter = useRef<typeof p.runsFilter>(null);
+  const { runsFilter, onConsumeRunsFilter } = p;
+  useEffect(() => {
+    if (!runsFilter || appliedFilter.current === runsFilter) return;
+    appliedFilter.current = runsFilter;
+    setFilter(runsFilter.filter);
+    onConsumeRunsFilter?.();
+  }, [runsFilter, onConsumeRunsFilter]);
   // The open-run request (a nonce) opens its run's sheet, then tells the parent it was consumed.
   const { live, attention, historyRows, historyLoading, historyKeptAt, more, retry } = useRunsPaging(p.repo, feed.data, filter, { request: p.openRun, onRow: setSheet, onConsume: p.onConsumeOpenRun });
   useEffect(() => { setLiteRetry(retry); return () => setLiteRetry(null); }, [retry]);

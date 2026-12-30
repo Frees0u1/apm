@@ -6,7 +6,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { lineAt, lineChanged } from "../shared/contracts";
+import { lineAt, lineChanged, type RunFilter } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
@@ -38,14 +38,14 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // `full` and `onFull` belong to the Board screen, which hides its toolbar in full screen; this view stays in the same place in the tree, so nothing here remounts.
 // The tab is a shell: it keeps the mode and mounts one body. Full flow holds every line hook (the query and the push);
 // Lite reads the runs feeds only. The other body is not mounted, so it reads nothing (`modeReads`).
-export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest, onConsumeOpenRun, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; liteRequest?: number; onConsumeOpenRun?(): void; onSettings?(): void }) {
+export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest, runsFilter, onConsumeOpenRun, onConsumeRunsFilter, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; liteRequest?: number; runsFilter?: { filter: RunFilter; nonce: number } | null; onConsumeOpenRun?(): void; onConsumeRunsFilter?(): void; onSettings?(): void }) {
   const t = useT();
   const [kept, setKept] = useKept<AgentsMode>(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE);
-  const mode = effectiveMode(kept, openRun);
+  const mode = effectiveMode(kept, openRun ?? runsFilter);
   // Lite has no full screen; leaving it for Lite (or opening a run) puts the board toolbar back.
   useEffect(() => { if (mode === "lite" && full) onFull(false); }, [mode, full, onFull]);
-  // The open-run request is consumed once its brief opens; the kept mode must be Lite by then, or the tab would fall back to Full flow and drop the brief.
-  useEffect(() => { if (openRun && kept !== "lite") setKept("lite"); }, [openRun, kept, setKept]);
+  // The open-run or runs-filter request is consumed once handled; the kept mode must be Lite by then, or the tab would fall back to Full flow.
+  useEffect(() => { if ((openRun || runsFilter) && kept !== "lite") setKept("lite"); }, [openRun, runsFilter, kept, setKept]);
   // A request to show Lite (the sidebar Running tile, an open-run link without a run) reaches a tab that is already mounted.
   // The last request applied is kept too, so a tab that mounts with a request applies it once, and a later remount does not.
   useEffect(() => {
@@ -54,9 +54,9 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
     keptWrite("agents.liteSeen", 0, n);
     setKept("lite");
   }, [liteRequest, setKept]);
-  const modeSwitch = <Segmented options={AGENTS_MODES.map((m) => ({ value: m.value, label: t(m.labelKey) }))} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo, "agents"); if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y={t("agents.mode.a11y")} />;
+  const modeSwitch = <Segmented options={AGENTS_MODES.map((m) => ({ value: m.value, label: t(m.labelKey) }))} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo, "agents"); if (m === "full") { onConsumeOpenRun?.(); onConsumeRunsFilter?.(); } setKept(m); if (m === "lite") onFull(false); }} a11y={t("agents.mode.a11y")} />;
   return mode === "lite"
-    ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
+    ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} runsFilter={runsFilter} onConsumeOpenRun={onConsumeOpenRun} onConsumeRunsFilter={onConsumeRunsFilter} onSettings={onSettings} modeSwitch={modeSwitch} />
     : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;
 }
 

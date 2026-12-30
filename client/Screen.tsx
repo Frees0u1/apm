@@ -4,7 +4,7 @@ import { Loading } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Animated, View } from "react-native";
-import { apmSettings, boardChanges, isRepoSwitch, DEFAULT_WINDOW, createScopeMerger, keyOf, webhookScopes, whoami, type Pr, type StatsWindow } from "../shared/contracts";
+import { apmSettings, boardChanges, isRepoSwitch, DEFAULT_WINDOW, createScopeMerger, keyOf, webhookScopes, whoami, type Pr, type RunFilter, type StatsWindow } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
@@ -74,7 +74,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // The view, the page that replaces it (Settings, notifications, the APM configuration page; docs/design.md 9.1) and the
   // one-shot requests the views consume (client/screen-nav.ts).
   const [nav, dispatch] = useReducer(navReducer, initialNav);
-  const { view, panel, configFocus, apmRun, liteRequest, focusPr, needsNonce, highlight } = nav;
+  const { view, panel, configFocus, apmRun, runsFilter, liteRequest, focusPr, needsNonce, highlight } = nav;
   const rememberApmOpener = useFocusReturn(panel === "apm-config");
   // Full screen of the Agents tab (docs/design.md 10.2): the Toolbar is not drawn. Any move to another view or page ends it.
   const [agentsFull, setAgentsFull] = useState(false);
@@ -131,10 +131,10 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     select(name);
     dispatch({ type: "openApm" });
   });
-  // The Runs panel is in Agents › Lite: with a run its task brief opens, without one the list.
-  const openRuns = (name?: string, runId?: string) => guard(() => {
+  // The Runs panel is in Agents › Lite: with a run its task brief opens, without one the list (optionally on a filter).
+  const openRuns = (name?: string, runId?: string, filter?: RunFilter) => guard(() => {
     select(name);
-    dispatch({ type: "openRuns", run: runId });
+    dispatch({ type: "openRuns", run: runId, filter });
   });
   const enter = useViewEnter(panel ? "settings" : view, VIEW_ORDER, reduceMotion);
   const openReview = (pr: Pr | null) => guard(() => dispatch({ type: "openReview", key: pr ? keyOf(pr) : undefined }));
@@ -248,7 +248,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
       tasks: () => <TabEnginesProvider repo={repo}><TaskBoard key={repo} picked={picked.tasks} onPick={pick} openAgent={openAgent} prs={prs.data?.prs ?? NO_PRS} onOpenReview={openReview} /></TabEnginesProvider>,
       stats: () => <StatsView key={repo} repo={repo} window={statsWindow} onWindow={setStatsWindow} />,
       docs: () => <DocsView key={repo} repo={repo} open={docsOpen?.repo === repo ? docsOpen.path : null} onOpen={(path) => setDocsOpen(path ? { repo, path } : null)} />,
-      agents: () => <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} onConsumeOpenRun={() => dispatch({ type: "consumeRun" })} onSettings={openApmConfig} />,
+      agents: () => <AgentsTab key={repo} repo={repo} openAgent={openAgent} full={full} onFull={setAgentsFull} openRun={apmRun} liteRequest={liteRequest} runsFilter={runsFilter} onConsumeOpenRun={() => dispatch({ type: "consumeRun" })} onConsumeRunsFilter={() => dispatch({ type: "consumeRunsFilter" })} onSettings={openApmConfig} />,
       apm: () => <ApmView repo={repo} onSettings={openApmConfig} openAgent={openAgent} />,
       reviews: () => <TabEnginesProvider repo={repo}><ReviewBoard key={repo} q={prs} repo={repo} preview={preview.data} loginFailed={loginFailed} retrying={retrying} openAgent={openAgent} onOpenProfile={openProfile} /></TabEnginesProvider>,
     };
