@@ -117,15 +117,39 @@ function newerByAt(current, candidate) {
   return current;
 }
 
-function runtimePausesOf(runtime) {
+function baseProviderOf(provider) {
+  if (typeof provider !== "string" || !provider) return "";
+  const colon = provider.indexOf(":");
+  return colon === -1 ? provider : provider.slice(0, colon);
+}
+
+function addActivePause(map, entry) {
+  if (entry?.kind === "pause" && !entry.expired && typeof entry.provider === "string" && entry.provider && !map.has(entry.provider)) {
+    map.set(entry.provider, entry);
+  }
+}
+
+function repoPausesOf(r) {
   const map = new Map();
-  if (!Array.isArray(runtime)) return map;
-  for (const entry of runtime) {
-    if (entry?.kind === "pause" && !entry.expired && entry.provider && !map.has(entry.provider)) {
-      map.set(entry.provider, entry);
-    }
+  if (Array.isArray(r.runtime)) {
+    for (const entry of r.runtime) addActivePause(map, entry);
+    return map;
+  }
+  if (Array.isArray(r.panel?.runtime)) {
+    for (const entry of r.panel.runtime) addActivePause(map, entry);
+  }
+  if (Array.isArray(r.panel?.providers)) {
+    for (const p of r.panel.providers) addActivePause(map, p?.pause);
   }
   return map;
+}
+
+function sortProviderPauses(baseName, entries) {
+  return [...entries].sort((a, b) => {
+    if (a.provider === baseName && b.provider !== baseName) return -1;
+    if (b.provider === baseName && a.provider !== baseName) return 1;
+    return a.provider.localeCompare(b.provider);
+  });
 }
 
 function hasGoodQuota(quota) {
@@ -141,17 +165,11 @@ function appendUnique(list, seen, values, keyOf) {
   }
 }
 
-function mergeProviderInto(acc, p, repo, runtimePauses) {
+function mergeProviderInto(acc, p, repo) {
   acc.allowed ||= Boolean(p.allowed);
   if (!acc.repos.includes(repo)) acc.repos.push(repo);
   appendUnique(acc.targets, acc.targetSet, p.targets);
   appendUnique(acc.running, acc.runningSet, p.running, (run) => run.run);
-  const ownPause = p.pause && !p.pause.expired ? p.pause : null;
-  const activePause = ownPause ?? runtimePauses.get(p.name) ?? null;
-  if (activePause) {
-    acc.pause ??= activePause;
-    if (!acc.pausedRepos.includes(repo)) acc.pausedRepos.push(repo);
-  }
   if (p.quota && (!acc.quota || (hasGoodQuota(p.quota) && !hasGoodQuota(acc.quota)))) {
     acc.quota = p.quota;
   }
@@ -160,11 +178,25 @@ function mergeProviderInto(acc, p, repo, runtimePauses) {
   }
 }
 
-function mergeProviders(repos) {
+function mergeProvidersAndPauses(repos) {
   const byName = new Map();
+  const allPauses = new Map();
+  const pausedReposByBase = new Map();
   for (const r of repos) {
+    const repoPauses = repoPausesOf(r);
+    for (const [provider, entry] of repoPauses) {
+      if (!allPauses.has(provider)) allPauses.set(provider, entry);
+      const base = baseProviderOf(provider);
+      if (base) {
+        let list = pausedReposByBase.get(base);
+        if (!list) {
+          list = [];
+          pausedReposByBase.set(base, list);
+        }
+        if (!list.includes(r.repo)) list.push(r.repo);
+      }
+    }
     const providers = Array.isArray(r.panel?.providers) ? r.panel.providers : [];
-    const runtimePauses = runtimePausesOf(r.panel?.runtime);
     for (const p of providers) {
       if (!p?.name) continue;
       let acc = byName.get(p.name);
@@ -176,29 +208,35 @@ function mergeProviders(repos) {
           targetSet: new Set(),
           running: [],
           runningSet: new Set(),
-          pause: null,
           quota: null,
           status: null,
           repos: [],
-          pausedRepos: [],
         };
         byName.set(p.name, acc);
       }
-      mergeProviderInto(acc, p, r.repo, runtimePauses);
+      mergeProviderInto(acc, p, r.repo);
     }
   }
-  return [...byName.values()].map((acc) => ({
-    name: acc.name,
-    allowed: acc.allowed,
-    ...(acc.targets.length ? { targets: acc.targets } : {}),
-    running: acc.running,
-    pause: acc.pause,
-    quota: acc.quota,
-    status: acc.status,
-    repos: acc.repos,
-    pausedRepos: acc.pausedRepos,
-    allPaused: acc.repos.length > 0 && acc.pausedRepos.length === acc.repos.length,
-  }));
+  const pauses = [...allPauses.values()].sort((a, b) => a.provider.localeCompare(b.provider));
+  const providers = [...byName.values()].map((acc) => {
+    const matched = pauses.filter((entry) => baseProviderOf(entry.provider) === acc.name);
+    const providerPauses = sortProviderPauses(acc.name, matched);
+    const pausedRepos = pausedReposByBase.get(acc.name) ?? [];
+    return {
+      name: acc.name,
+      allowed: acc.allowed,
+      ...(acc.targets.length ? { targets: acc.targets } : {}),
+      running: acc.running,
+      pause: providerPauses[0] ?? null,
+      pauses: providerPauses,
+      quota: acc.quota,
+      status: acc.status,
+      repos: acc.repos,
+      pausedRepos,
+      allPaused: acc.repos.length > 0 && acc.repos.every((repo) => pausedRepos.includes(repo)),
+    };
+  });
+  return { providers, pauses };
 }
 
 function mergeDecisions(repos) {
@@ -457,6 +495,7 @@ export function aggregateMachineState(input) {
     preflight: facts.preflight,
     items: healthItems,
   };
+  const { providers, pauses } = mergeProvidersAndPauses(repos);
   const result = {
     at: input?.at ?? new Date().toISOString(),
     hostname,
@@ -464,7 +503,8 @@ export function aggregateMachineState(input) {
     profile: resolveProfileSummary(input?.profile, facts.byRepoProfile),
     engines: { repos: facts.engineRepos, summary: facts.summary },
     health,
-    providers: mergeProviders(repos),
+    providers,
+    pauses,
     decisions,
     badgeCount: 0,
   };

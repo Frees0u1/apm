@@ -1,7 +1,7 @@
 // Machine-level feed schema and cross-repository machine write RPCs (re-exported by shared/contracts.ts).
 import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
-import { decisionSchema, panelSchema, providerSchema } from "./panel.ts";
+import { decisionSchema, panelSchema, providerSchema, runtimeEntrySchema } from "./panel.ts";
 import { wireMessageSchema } from "./wire-message.ts";
 
 const machineHealthItemSchema = z.object({
@@ -25,6 +25,7 @@ const machinePreflightItemSchema = z.object({
 });
 
 const machineProviderSchema = providerSchema.extend({
+  pauses: z.array(runtimeEntrySchema).default([]),
   repos: z.array(z.string()),
   pausedRepos: z.array(z.string()),
   allPaused: z.boolean(),
@@ -81,6 +82,7 @@ export const machineFeedSchema = z.object({
     items: z.array(machineHealthItemSchema),
   }),
   providers: z.array(machineProviderSchema),
+  pauses: z.array(runtimeEntrySchema).default([]),
   decisions: z.array(machineDecisionSchema),
   badgeCount: z.number(),
 });

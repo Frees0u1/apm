@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAnswered } from "../client/answered.ts";
+import { aggregateMachineState } from "../shared/machine.mjs";
+import { machineFeedSchema } from "../shared/machine-rpc.ts";
 import { providerPauses, providerSchema, providerTiles, type ProviderBlock, type RuntimeEntry } from "../shared/panel.ts";
 
 const window = (pool: string) => ({ name: "Session", usedPercent: 42, resetsAt: null, pool });
@@ -133,4 +135,39 @@ test("a provider tile shows an active pool pause when quota windows have no pool
     assert.equal(tiles([poolPause, basePause], [provider])[0].block.pause, basePause);
     assert.equal(tiles([{ ...poolPause, expired: true }], [provider])[0].block.pause, null);
   }
+});
+
+test("providerPauses and providerTiles expose every paused pool and dropped pool from MachineFeed", () => {
+  const geminiPause = pause("agy:gemini");
+  const gptPause = pause("agy:claude-gpt");
+  const state = aggregateMachineState({
+    at: "2026-12-30T10:00:00.000Z",
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "work", profiles: ["work"], legacy: false },
+    repos: [
+      {
+        repo: "acme/one",
+        host: { checkout: "/src/one", running: true, lastTick: 1, error: null },
+        panel: {
+          providers: [{ ...agy, targets: ["agy:gemini"] }],
+          runtime: [],
+        },
+        runtime: [geminiPause, gptPause],
+      },
+    ],
+  });
+  const feed = machineFeedSchema.parse(state);
+
+  // runtime === null reads p.pauses alongside p.pause, exposing both the active pool and the dropped pool.
+  const live = providerPauses(feed.providers, null);
+  assert.deepEqual([...live.keys()].sort(), ["agy:claude-gpt", "agy:gemini"]);
+  const machineTiles = providerTiles(feed.providers, live);
+  assert.deepEqual(
+    machineTiles.map(({ key, block }) => [key, block.pause?.provider ?? null]),
+    [["agy:gemini", "agy:gemini"], ["agy:claude-gpt", "agy:claude-gpt"]],
+  );
+
+  // Explicit empty runtime array still clears pauses and returns an empty map.
+  assert.equal(providerPauses(feed.providers, []).size, 0);
 });
