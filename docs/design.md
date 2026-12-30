@@ -84,7 +84,7 @@ Exits use `cubic-bezier(0.55, 0, 1, 0.45)` and take 60–70% of the entry time. 
 | --- | --- |
 | For you | **Needs you** leads (the PRs to review included), followed by In flight, Recently merged, Providers and Supervisor today. |
 | APM | One column shows Engine, Runtime, Supervisor says and Recent activity. Runs is in Agents › Lite (10.1). |
-| Tasks header | Follows the board: a refresh control and a repository group header. The Filter and Sort buttons go out. New request is not in the header (it is in the Requests sheet, 6.1). |
+| Tasks header | Follows the board: a refresh control and a repository group header. The Filter and Sort buttons go out. New request is not in the header (it is in the Requests sheet, 6.1, and in the empty Tasks state). |
 | Settings | Follows the board: GitHub (Account only with a choice, gh path under Advanced) and Sidebar, and a **Discard** and **Save** footer. The prototype's Webhook and Workflow sections go out; the board's Webhook and Workflow groups are not drawn, and the checkout path is in Stats (8.6). |
 
 Filter, Sort and an accent New request would be new product work; each needs its own issue.
@@ -589,7 +589,7 @@ Frames: `redesign/states-wide-light.png`, `redesign/states-wide-dark.png`, `rede
 | Board error | Banner at the top of the content: `surface1`, 1px `statusDanger` outline, radius 8, padding 10×12. `AlertCircle` in `statusDanger`, message 13 `foreground` ("Couldn't load issues") with the cause muted after it (`· GitHub returned 502`), secondary **Retry** in place. Stale data, if any, stays visible below. |
 | gh not signed in | The same banner with "gh is not signed in", a mono row `gh auth login` on `surface2` with a Copy icon button (`copyText`, label "Copy command") and a secondary **Check again**. Shown on boards, onboarding and Settings. |
 | Empty column | Wide: dashed 1px `border` slot, 64 high, no text. Compact: `No issues in <State>` / `No pull requests in <Column>`. |
-| Everything empty | Tasks, read without error and with no issue in any repository: kit `Empty` "No open issues", instead of the columns. Errors and loading take precedence. For you: **Needs you** is one line, a check and `Nothing needs you`, when its model loaded with no error and has no item (In flight still shows below it when it has rows). |
+| Everything empty | Tasks, read without error and with no issue in any repository: kit `Empty` "No open issues" with one accent **New request** button (it opens the New request sheet, 6.1, and is absent without a Requests context), instead of the columns. The Move control on a card has no reserved width: the chevron sits beside the label, and **Moving…** may widen it. Errors and loading take precedence. For you: **Needs you** is one line, a check and `Nothing needs you`, when its model loaded with no error and has no item (In flight still shows below it when it has rows). |
 | Moving / approving / summary | See 2.2.4, 2.3.2, 2.3.3. |
 
 ### 2.6 Agent avatars on PR and issue cards
