@@ -370,16 +370,49 @@ async function statsSlowRpc(cli) {
   return print(slowRpcReport(daemonLogFiles({ env: cli.env }), { since: slowSince, method: option("--method", ""), json: flag("--json") }));
 }
 
+// Yesterday is a calendar-day window, not a duration: the incompatible views exit before any work.
+function rejectYesterdayMix(sinceArg, flag, fail) {
+  if (sinceArg !== "yesterday") return;
+  for (const name of ["--flow", "--tabs", "--slow-rpc", "--quality"]) {
+    if (flag(name)) fail(`apm-flow stats: --since yesterday cannot be used with ${name}`);
+  }
+}
+
+// The stats window for a `--since` value: { since, until, previous }. Only yesterday has an upper bound
+// (the previous full calendar day); every other input is an open window with a null `until`.
+function statsWindow(runStats, sinceArg, now, timeZone, fail) {
+  try {
+    const window = runStats.parseStatsWindow(sinceArg, now, timeZone);
+    return { since: window.since, until: window.until, previous: window.previous ?? null };
+  } catch (e) {
+    return fail(`apm-flow stats: ${e.message}`);
+  }
+}
+
+// GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
+async function statsQuality(cli, deps, config, since) {
+  const { flag, option, fail } = cli;
+  if (!flag("--quality")) return null;
+  const limit = Number(option("--limit", "200"));
+  if (!Number.isInteger(limit) || limit < 1) fail("apm-flow stats: --limit is a positive integer");
+  try {
+    return deps.qualityStats({ ...deps.readQualityInputs(deps.makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config });
+  } catch (e) {
+    return fail(`apm-flow stats --quality: ${e.message}`);
+  }
+}
+
 export async function stats(cli) {
   const { flag, option, fail, kit, print } = cli;
+  const sinceArg = option("--since", "30d");
+  rejectYesterdayMix(sinceArg, flag, fail);
   // --slow-rpc reads Paseo's daemon.log in-process (no GitHub, no write, no repo config); the default window is 7 days.
   if (flag("--slow-rpc")) return statsSlowRpc(cli);
   const [{ loadRepoConfig, primaryRoot, stateDir, statePath, makeGh }, runStats, { flowReport }, { listRuns: listEngineRuns }, { deliveryFrom, formatDelivery }, { formatQuality, qualityStats, readQualityInputs }, { formatAskStats }] = await Promise.all([kit(), lib("stats"), lib("flow-stats"), lib("engine/runs"), lib("delivery-stats"), lib("quality"), lib("engine/asktimeout")]);
   const config = loadRepoConfig();
   const by = option("--by", "role");
   if (!runStats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${runStats.GROUP_BY.join(", ")}`);
-  let since;
-  try { since = runStats.parseSince(option("--since", "30d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+  const { since, until, previous } = statsWindow(runStats, sinceArg, Date.now(), config.report?.timeZone, fail);
   // --tabs reads only the board's tab open log in the state directory (no GitHub, no write); the default window is 14 days.
   if (flag("--tabs")) {
     let tabsSince;
@@ -390,19 +423,13 @@ export async function stats(cli) {
   // --flow reads only the engine's run registry: turns per PR, handover to verifier, handovers no verifier ran on.
   if (flag("--flow")) return print(flowReport(listEngineRuns(stateDir(primaryRoot(config.root))), { since: since || 0, json: flag("--json") }));
   // The run records first: they name the Paseo worktrees and sessions of the engine's runs, which collect() also reads.
-  const { runRecords, merged, permissions, asks } = runStats.readStatsState(statePath(primaryRoot(config.root)), since || null);
-  const runs = runStats.collect(config, { root: primaryRoot(config.root), since, runRecords });
+  const { runRecords, merged, permissions, asks } = runStats.readStatsState(statePath(primaryRoot(config.root)), since || null, until);
+  const runs = runStats.collect(config, { root: primaryRoot(config.root), since, until, runRecords });
   const rows = runStats.group(runs, by);
-  // GitHub is read only with --quality: the board's Stats view runs plain `stats --json` and stays offline.
-  let quality = null;
-  if (flag("--quality")) {
-    const limit = Number(option("--limit", "200"));
-    if (!Number.isInteger(limit) || limit < 1) fail("apm-flow stats: --limit is a positive integer");
-    try { quality = qualityStats({ ...readQualityInputs(makeGh(config.root), { since: since || null, limit, appSlug: config.appSlug }), since: since || null, config }); } catch (e) { fail(`apm-flow stats --quality: ${e.message}`); }
-  }
+  const quality = await statsQuality(cli, { makeGh, qualityStats, readQualityInputs }, config, since);
   // Delivery: registry and event log only, no GitHub; null without a bounded window (--since all).
-  const delivery = deliveryFrom(runRecords, merged, since, Date.now(), runs);
-  if (flag("--json")) return print(JSON.stringify({ since: since ? new Date(since).toISOString() : null, by, groups: rows, runs, asks, permissions, delivery, ...(quality ? { quality } : {}) }, null, 2));
+  const delivery = since ? deliveryFrom(runRecords, merged, since, until ?? Date.now(), { transcripts: runs, previous }) : null;
+  if (flag("--json")) return print(JSON.stringify({ since: since ? new Date(since).toISOString() : null, until: until ? new Date(until).toISOString() : null, by, groups: rows, runs, asks, permissions, delivery, ...(quality ? { quality } : {}) }, null, 2));
   return print(runStats.format(rows, by, { runs, since }) + formatAskStats(asks) + runStats.formatPermissionStats(permissions) + (delivery ? formatDelivery(delivery) : "") + (quality ? formatQuality(quality) : ""));
 }
 

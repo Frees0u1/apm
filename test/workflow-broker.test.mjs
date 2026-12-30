@@ -88,6 +88,27 @@ test("bare reads and non-blocking switches use their actual effects", () => {
   }
 });
 
+test("supervisor mode read forms need no card, every change form stays held", () => {
+  for (const role of ["supervisor", "implementer"]) {
+    for (const cmd of ["apm-flow supervisor mode", "apm-flow supervisor mode --json"]) {
+      const result = ask(role, bash(cmd));
+      assert.equal(result.decision, "approve", `${role} ${cmd}`);
+      assert.equal(result.held, undefined, `${role} ${cmd}`);
+    }
+    for (const tail of ["idle", "copilot", "autopilot", "autopilot --authorize", "autopilot --bind-claim", "--by x", "$MODE",
+      '"$(printf autopilot)"', "--json autopilot"]) {
+      assert.equal(ask(role, bash("apm-flow supervisor mode " + tail)).held, "admin-ask", tail);
+    }
+    assert.equal(ask(role, bash("apm-flow supervisor mode --json && apm-flow supervisor mode autopilot")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow supervisor mode --json && apm-flow merge 1")).decision, "deny");
+    assert.notEqual(ask(role, bash("echo autopilot | xargs apm-flow supervisor mode")).decision, "approve");
+    assert.notEqual(ask(role, bash("apm-flow supervisor mode --json > out.txt")).decision, "approve");
+  }
+  const denied = decide({ run: { role: "supervisor", provider: "codebuddy" }, policy: rolePolicy({}, "supervisor"), grants: [],
+    request: bash("apm-flow supervisor mode --json"), ctx: { ...ctx, rules: [{ match: "command apm-flow supervisor mode *", decision: "deny" }] } });
+  assert.equal(denied.decision, "deny");
+});
+
 test("maintainer commands need a fresh answer despite local grants and unattended mode", () => {
   for (const role of ["implementer", "supervisor"]) {
     for (const command of ["apm-flow profile set x y", "node bin/apm-flow.mjs engine handoff 1",
