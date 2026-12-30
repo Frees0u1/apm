@@ -1,7 +1,7 @@
 import { type RepoEngineSnapshot } from "../shared/cards.ts";
-import type { Pr } from "../shared/contracts";
+import type { Pr, PrSummary } from "../shared/contracts";
 import type { PrActKind } from "./applied.ts";
-import type { Translate } from "./i18n/index.ts";
+import type { MessageKey, Translate } from "./i18n/index.ts";
 import { boardPrManaged, placePrReview } from "../shared/review-placement.mjs";
 import { shortSha } from "../shared/helpers.mjs";
 
@@ -10,12 +10,51 @@ import { shortSha } from "../shared/helpers.mjs";
 // (a failed list read), where no action may be sent.
 export const canRetryAct = (stale: boolean, listed: boolean): boolean => !stale && listed;
 
-export function age(iso: string, now = Date.now()): string {
+export function age(iso: string, now = Date.now(), t?: Translate): string {
   const m = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
-  if (m < 60) return `${m}m`;
-  if (m < 1440) return `${Math.floor(m / 60)}h`;
-  if (m < 14 * 1440) return `${Math.floor(m / 1440)}d`;
-  return `${Math.floor(m / 10080)}w`;
+  if (m < 60) return t ? t("common.age.m", { n: m }) : `${m}m`;
+  if (m < 1440) { const n = Math.floor(m / 60); return t ? t("common.age.h", { n }) : `${n}h`; }
+  if (m < 14 * 1440) { const n = Math.floor(m / 1440); return t ? t("common.age.d", { n }) : `${n}d`; }
+  const n = Math.floor(m / 10080);
+  return t ? t("common.age.w", { n }) : `${n}w`;
+}
+
+// Strip a trailing CJK full stop when a banner appends ` · detail`, avoiding `。 · `.
+export function bannerLead(text: string, detail?: string): string {
+  return detail ? text.replace(/。\s*$/, "") : text;
+}
+
+const CHECK_STATE_KEYS: Record<string, MessageKey> = {
+  success: "review.sheet.checkState.success",
+  pass: "review.sheet.checkState.pass",
+  failure: "review.sheet.checkState.failure",
+  error: "review.sheet.checkState.error",
+  timed_out: "review.sheet.checkState.timed_out",
+  cancelled: "review.sheet.checkState.cancelled",
+  action_required: "review.sheet.checkState.action_required",
+  startup_failure: "review.sheet.checkState.startup_failure",
+  neutral: "review.sheet.checkState.neutral",
+  skipped: "review.sheet.checkState.skipped",
+  stale: "review.sheet.checkState.stale",
+  pending: "review.sheet.checkState.pending",
+  in_progress: "review.sheet.checkState.in_progress",
+  queued: "review.sheet.checkState.queued",
+  waiting: "review.sheet.checkState.waiting",
+  requested: "review.sheet.checkState.requested",
+  expected: "review.sheet.checkState.expected",
+  completed: "review.sheet.checkState.completed",
+};
+
+// Render PR diff counts in the active language while keeping English byte-identical to `+A −D · N file(s)`.
+export function formatSummaryStats(stats: PrSummary["stats"], t: Translate): string {
+  return t("review.sheet.stats", { additions: stats.additions, deletions: stats.deletions, count: stats.changedFiles });
+}
+
+// Render one PR check line with its name unchanged and known GitHub result words translated; unknown words stay visible.
+export function formatSummaryCheck(check: PrSummary["checks"][number], t: Translate): string {
+  const key = CHECK_STATE_KEYS[check.state.toLowerCase()];
+  const state = key ? t(key) : check.state;
+  return t("review.sheet.checkLine", { name: check.name, state });
 }
 
 // Picker search: every space-separated term must appear in owner/name, case-insensitive.

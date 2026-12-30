@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { markerOf, validateIntakeDraft, verifyIntakeIssue } from "../shared/intake.mjs";
-import { checkRequest, environment, extractDependencies, fileRequest, formatCheck, formatFile, formatVerify, kitRepo, loadUpstreamConfig, readPackage, verifyRequest, withEnvironment } from "../workflow/lib/request.mjs";
+import { findDuplicateOpenIssues, markerOf, normalizeTitle, validateIntakeDraft, verifyIntakeIssue } from "../shared/intake.mjs";
+import { checkRequest, environment, extractDependencies, fileRequest, formatCheck, formatFile, formatVerify, kitRepo, loadUpstreamConfig, readPackage, runRequestCli, verifyRequest, withEnvironment } from "../workflow/lib/request.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = path.join(ROOT, "bin/apm-flow.mjs");
@@ -222,10 +222,16 @@ describe("verifyIntakeIssue and verifyRequest", () => {
 });
 
 describe("apm-flow request check CLI", () => {
+  // Stub gh that exits non-zero so CLI checks in this suite never hit the live network.
+  const offlineDir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-offline-gh-"));
+  fs.writeFileSync(path.join(offlineDir, "gh"), "#!/bin/sh\necho offline >&2\nexit 1\n", { mode: 0o755 });
+  const offlineEnv = { ...process.env, PATH: `${offlineDir}${path.delimiter}${process.env.PATH}` };
+
   it("exits 0 on valid draft and 1 on invalid draft with --json", () => {
     const out = execFileSync(process.execPath, [CLI, "request", "check", "--title", "Valid request", "--type", "Feature", "--label", "Priority:P2", "--json"], {
       cwd: ROOT,
       encoding: "utf8",
+      env: offlineEnv,
     });
     const parsed = JSON.parse(out);
     assert.equal(parsed.ok, true);
@@ -238,6 +244,7 @@ describe("apm-flow request check CLI", () => {
       execFileSync(process.execPath, [CLI, "request", "check", "--title", "Bad request", "--type", "Unknown", "--label", "Priority:P0", "--label", "Priority:P1", "--json"], {
         cwd: ROOT,
         encoding: "utf8",
+        env: offlineEnv,
       });
     } catch (e) {
       exitCode = e.status;
@@ -256,7 +263,7 @@ describe("apm-flow request check CLI", () => {
     const json = path.join(dir, "draft.json");
     fs.writeFileSync(body, "# Heading\n\nText `code` and $(not run)\n");
     fs.writeFileSync(json, JSON.stringify({ title: "From JSON", body: "old", type: "Task", labels: ["Priority:P2"] }));
-    const run = (args, input) => spawnSync(process.execPath, [CLI, "request", "check", ...args, "--json"], { cwd: ROOT, encoding: "utf8", input });
+    const run = (args, input) => spawnSync(process.execPath, [CLI, "request", "check", ...args, "--json"], { cwd: ROOT, encoding: "utf8", input, env: offlineEnv });
 
     it("uses the file text as the body (AC-1)", () => {
       const r = run(["--title", "T", "--body-file", body, "--type", "Bug"]);
@@ -834,5 +841,162 @@ else if (args[1] === "-X" && args[2] === "POST") {
     assert.equal(gone.status, 2);
     assert.match(gone.stderr, /Unknown command "feedback"/);
     assert.deepEqual(gone.calls, []);
+  });
+});
+
+describe("title normalization and duplicate open-issue checks", () => {
+  it("normalizeTitle strips markers, recognized leading agent prefixes, extra whitespace, and lowercases while preserving other brackets", () => {
+    assert.equal(normalizeTitle("  [agy]   Fix   login\tbug  "), "fix login bug");
+    assert.equal(normalizeTitle("[codex] [agy:gemini] Fix login bug <!-- apm:request id-1 -->"), "fix login bug");
+    assert.equal(normalizeTitle("[codex]修复登录"), "修复登录");
+    assert.equal(normalizeTitle("[agy:claude-gpt]Fix login"), "fix login");
+    assert.equal(normalizeTitle("[iOS] Fix login"), "[ios] fix login");
+    assert.equal(normalizeTitle("[Android] Fix login"), "[android] fix login");
+    assert.notEqual(normalizeTitle("[iOS] Fix login"), normalizeTitle("[Android] Fix login"));
+    assert.equal(normalizeTitle("[agy] [iOS] Fix login"), "[ios] fix login");
+    assert.equal(normalizeTitle("FIX LOGIN BUG"), "fix login bug");
+    assert.notEqual(normalizeTitle("Fix login bug"), normalizeTitle("Fix logout bug"));
+    assert.equal(normalizeTitle("Fix [agy] login"), "fix [agy] login");
+    assert.equal(normalizeTitle("[two words] Fix"), "[two words] fix");
+    assert.equal(normalizeTitle("[agy]"), "");
+    assert.equal(normalizeTitle(null), "");
+  });
+
+  it("findDuplicateOpenIssues matches open non-PR issues and skips PRs, closed issues, and empty titles", () => {
+    const issues = [
+      { number: 10, title: "[codex] Fix retry", state: "open" },
+      { number: 11, title: "Fix retry", state: "open", pull_request: { url: "https://example/pr/11" } },
+      { number: 12, title: "Fix retry", state: "closed" },
+      { number: 13, title: "Other issue", state: "open" },
+    ];
+    assert.deepEqual(findDuplicateOpenIssues("  [agy]  fix   retry ", issues).map((i) => i.number), [10]);
+    assert.deepEqual(findDuplicateOpenIssues("[agy]", issues), []);
+  });
+
+  it("checkRequest warns by default, fails under error, skips under off, and stays compatible with 2 args and offline failures", () => {
+    const openIssues = [{ number: 12, title: "[codex] Fix retry", state: "open" }];
+    // Two-argument caller keeps exact shape with no warnings.
+    const twoArg = checkRequest(DRAFT, STANDARD_CONFIG);
+    assert.equal(twoArg.ok, true);
+    assert.equal(twoArg.warnings, undefined);
+    assert.equal(formatCheck(twoArg), "ok (state: Triage; type: Bug; labels: Priority:P2)");
+
+    // Default (missing duplicateTitle key -> warn): ok true, warning attached and formatted.
+    const warned = checkRequest(DRAFT, STANDARD_CONFIG, { openIssues });
+    assert.equal(warned.ok, true);
+    assert.deepEqual(warned.warnings, ["open issue with the same normalized title: #12 [codex] Fix retry"]);
+    assert.match(formatCheck(warned), /^ok \(state: Triage; type: Bug; labels: Priority:P2\)\nwarning: open issue with the same normalized title: #12 \[codex\] Fix retry$/);
+
+    // Strict mode (error): ok false with error message.
+    const strictCfg = { ...STANDARD_CONFIG, intake: { ...STANDARD_CONFIG.intake, duplicateTitle: "error" } };
+    const errored = checkRequest(DRAFT, strictCfg, { openIssues });
+    assert.equal(errored.ok, false);
+    assert.deepEqual(errored.errors, ["open issue with the same normalized title: #12 [codex] Fix retry"]);
+    assert.match(formatCheck(errored), /^error: open issue with the same normalized title: #12 \[codex\] Fix retry$/);
+
+    // Off mode: skips gh lookup entirely.
+    let ghCalled = false;
+    const offCfg = { ...STANDARD_CONFIG, intake: { ...STANDARD_CONFIG.intake, duplicateTitle: "off" } };
+    const off = checkRequest(DRAFT, offCfg, { gh: () => { ghCalled = true; return "[[]]"; }, repo: "acme/app" });
+    assert.equal(off.ok, true);
+    assert.equal(off.warnings, undefined);
+    assert.equal(ghCalled, false);
+
+    // Offline / failing gh in checkRequest skips lookup cleanly.
+    const offline = checkRequest(DRAFT, strictCfg, { gh: () => { throw new Error("network down"); }, repo: "acme/app" });
+    assert.equal(offline.ok, true);
+    assert.equal(offline.warnings, undefined);
+  });
+
+  it("fileRequest warns under default warn, fails before any write under error, skips under off, and excludes its own marker on retry", () => {
+    const existingDup = { number: 42, html_url: "https://github.com/acme/app/issues/42", title: "[agy] Fix retry", state: "open", body: "Other body", labels: ["Triage"], type: "Bug" };
+
+    // Warn mode: creates issue, exits ok, attaches warning, formats warning line.
+    const warnRepo = fakeRepo({ existing: [existingDup] });
+    const warnRes = fileRequest(DRAFT, { gh: warnRepo.gh, config: STANDARD_CONFIG, repo: "acme/app", requestId: "dup-w1" });
+    assert.equal(warnRes.ok, true);
+    assert.equal(warnRes.created, true);
+    assert.deepEqual(warnRes.warnings, ["open issue with the same normalized title: #42 [agy] Fix retry"]);
+    assert.match(formatFile(warnRes), /^warning: open issue with the same normalized title: #42 \[agy\] Fix retry$/m);
+
+    // Error mode: fails before any POST write.
+    const strictCfg = { ...STANDARD_CONFIG, intake: { ...STANDARD_CONFIG.intake, duplicateTitle: "error" } };
+    const errRepo = fakeRepo({ existing: [existingDup] });
+    const errRes = fileRequest(DRAFT, { gh: errRepo.gh, config: strictCfg, repo: "acme/app", requestId: "dup-e1" });
+    assert.equal(errRes.ok, false);
+    assert.equal(errRes.stage, "validate");
+    assert.deepEqual(errRes.errors, ["open issue with the same normalized title: #42 [agy] Fix retry"]);
+    assert.equal(errRepo.posts(), 0);
+
+    // Off mode: makes no state=open lookup.
+    const offCfg = { ...STANDARD_CONFIG, intake: { ...STANDARD_CONFIG.intake, duplicateTitle: "off" } };
+    const offRepo = fakeRepo({ existing: [existingDup] });
+    const offRes = fileRequest(DRAFT, { gh: offRepo.gh, config: offCfg, repo: "acme/app", requestId: "dup-o1" });
+    assert.equal(offRes.ok, true);
+    assert.equal(offRes.warnings, undefined);
+    assert.equal(offRepo.calls.some((c) => String(c.args[1]).includes("state=open")), false);
+
+    // Marker retry exclusion: retrying with the same --request-id does not warn or fail against its own issue.
+    const ownIssue = { number: 55, html_url: "https://github.com/acme/app/issues/55", title: "Fix retry", state: "open", body: "Details\n\n<!-- apm:request dup-retry -->", labels: ["Triage", "Priority:P2"], type: "Bug" };
+    const retryRepo = fakeRepo({ existing: [ownIssue] });
+    const retryRes = fileRequest(DRAFT, { gh: retryRepo.gh, config: strictCfg, repo: "acme/app", requestId: "dup-retry" });
+    assert.equal(retryRes.ok, true);
+    assert.equal(retryRes.recovered, true);
+    assert.equal(retryRes.warnings, undefined);
+    assert.equal(retryRepo.posts(), 0);
+  });
+
+  it("runRequestCli request check handles warn/json, non-callable gh, and missing repo slug safely", () => {
+    const run = ({ makeGh, repoSlug, json = false }) => {
+      const out = [];
+      const code = runRequestCli({
+        sub: "check",
+        rootFor: () => ROOT,
+        kit: { packageRoot: ROOT, version: "0.0.0" },
+        flag: (name) => name === "--json" && json,
+        option: (name, fallback) => ({ "--title": "Fix retry", "--type": "Bug", "--body": "Details" }[name] ?? fallback),
+        options: () => [],
+        positional: () => [],
+        fail: (m) => { throw new Error(m); },
+        makeGh,
+        repoSlug,
+        log: (m) => out.push(m),
+        warn: () => {},
+        cwd: ROOT,
+        env: process.env,
+      });
+      return { code, out: out.join("\n") };
+    };
+
+    // Matching open issue in --json mode keeps exit 0 and emits one valid JSON document.
+    const withDup = run({
+      json: true,
+      repoSlug: () => "acme/app",
+      makeGh: () => ({ gh: () => JSON.stringify([[{ number: 9, title: "[agy] Fix retry", state: "open" }]]) }),
+    });
+    assert.equal(withDup.code, 0);
+    const parsed = JSON.parse(withDup.out);
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.warnings, ["open issue with the same normalized title: #9 [agy] Fix retry"]);
+
+    // Non-callable makeGh (like test/workflow-config-renamed.test.mjs) skips lookup cleanly.
+    const noGh = run({ repoSlug: () => "acme/app", makeGh: () => ({}) });
+    assert.equal(noGh.code, 0);
+    assert.doesNotMatch(noGh.out, /warning:/);
+
+    // Missing repo slug skips lookup cleanly.
+    const noSlug = run({ repoSlug: () => { throw new Error("no remote"); }, makeGh: () => ({ gh: () => { throw new Error("should not call"); } }) });
+    assert.equal(noSlug.code, 0);
+    assert.doesNotMatch(noSlug.out, /warning:/);
+
+    // Local fallback slug (no origin remote) skips lookup cleanly without calling gh.
+    let ghCalledForLocal = false;
+    const localSlug = run({
+      repoSlug: () => "local/my-folder",
+      makeGh: () => ({ gh: () => { ghCalledForLocal = true; return JSON.stringify([[{ number: 9, title: "Fix retry", state: "open" }]]); } }),
+    });
+    assert.equal(localSlug.code, 0);
+    assert.equal(ghCalledForLocal, false);
+    assert.doesNotMatch(localSlug.out, /warning:/);
   });
 });

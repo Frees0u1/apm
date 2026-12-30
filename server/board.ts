@@ -534,8 +534,8 @@ export async function summarize(repo: string, number: number) {
   }
   return {
     headSha: d.headRefOid,
-    stats: `+${d.additions} −${d.deletions} · ${d.changedFiles} ${d.changedFiles === 1 ? "file" : "files"}`,
-    checks: d.statusCheckRollup.map((c) => `${c.name ?? c.context ?? "check"}: ${result(c).toLowerCase()}`),
+    stats: { additions: d.additions, deletions: d.deletions, changedFiles: d.changedFiles },
+    checks: d.statusCheckRollup.map((c) => ({ name: c.name ?? c.context ?? "check", state: result(c).toLowerCase() })),
     files: d.files.map((f) => f.path),
     verdict: verdictComment(d.comments, d.headRefOid, labelNames(d), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),

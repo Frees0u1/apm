@@ -22,7 +22,7 @@ import { useMarkSeen } from "./FollowUps";
 import { statusText } from "./follow-ups";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
-import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, useUi } from "./kit";
+import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, touchBox, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
@@ -773,12 +773,13 @@ function itemName(it: ForYouItem, t: Translate): string {
 
 // The filter row: All, then one chip per category that has items, each with its count (client/needs-you.ts).
 function FilterRow({ chips, active, onPick }: { chips: { key: NeedsFilter; labelKey: MessageKey; count: number }[]; active: NeedsFilter; onPick(key: NeedsFilter): void }) {
+  const { touch } = useUi();
   const t = useT();
   return (
     <View accessibilityRole="tablist" accessibilityLabel={t("needsYou.filter.label")} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {chips.map((chip) => (
         <Press key={chip.key} accessibilityRole="tab" accessibilityLabel={`${t(chip.labelKey)}, ${chip.count}`} accessibilityState={{ selected: active === chip.key }} aria-selected={active === chip.key}
-          hover={false} hitSlop={6} onPress={() => onPick(chip.key)}>
+          hover={false} hitSlop={touch ? undefined : space[1]} style={touch ? { ...touchBox, alignItems: "center", justifyContent: "center" } : undefined} onPress={() => onPick(chip.key)}>
           <Chip label={t(chip.labelKey)} count={chip.count} selected={active === chip.key} />
         </Press>
       ))}

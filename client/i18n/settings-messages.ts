@@ -16,6 +16,10 @@ export const settingsMessages = {
   "settings.timeZone.failed": "Couldn't save the time zone: {error}",
   // Text that many views share.
   "common.ago": "{age} ago",
+  "common.age.m": "{n}m",
+  "common.age.h": "{n}h",
+  "common.age.d": "{n}d",
+  "common.age.w": "{n}w",
   "common.copy": "Copy",
   "common.copyFailed": "Couldn't copy",
   "common.discard": "Discard",
@@ -103,6 +107,7 @@ export const settingsMessages = {
   "settings.apm.backApm": "APM",
   "settings.apm.backApmA11y": "Back to the APM view",
   "settings.apm.pageTitle": "APM configuration · {repo}",
+  "settings.apm.title": "APM configuration",
   "settings.apm.changesTo": { one: "{count} change to {profile}", other: "{count} changes to {profile}" },
   "settings.apm.noProfile": "No active profile",
   "settings.apm.discardA11y": "Discard the changes",

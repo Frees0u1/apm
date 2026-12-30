@@ -5,7 +5,7 @@ import { useConfirm } from "./useConfirm";
 import { useT, type MessageKey, type Translate } from "./i18n";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Animated, RefreshControl, Text, View, type ScrollView as NativeScrollView } from "react-native";
-import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprovePr, STALE_DESIGN, STALE_HEAD, toggleManual, type Pr } from "../shared/contracts";
+import { acceptDesign, approvePr, requestChangesPr, keyOf, prSummary, selfApprovePr, STALE_DESIGN, STALE_HEAD, toggleManual, type Pr, type PrSummary } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS, applied, prActKey, type PrAct } from "./applied";
 import { clearActErrors, isStale, usePrAct } from "./usePrAct";
@@ -27,7 +27,7 @@ import { AgentRow, AgentsProvider } from "./Agents";
 import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
-import { age, approvalConfirmation, canRetryAct, neededPreview, reviewsWhileVerifying, stageOf } from "./format";
+import { age, approvalConfirmation, canRetryAct, formatSummaryCheck, formatSummaryStats, neededPreview, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY, SupervisorDay } from "./SupervisorDay";
@@ -181,7 +181,7 @@ function PrPreviewList({ preview }: { preview: NonNullable<PreviewRead["preview"
   return (
     <View accessibilityLabel={t("review.snapshot.label")} style={{ gap: space[1] }}>
       <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, marginTop: space[3], paddingHorizontal: space[3] }}>
-        {t("review.snapshot.note", { age: age(preview.at) })}
+        {t("review.snapshot.note", { age: age(preview.at, undefined, t) })}
       </Text>
       {preview.prs.length ? preview.prs.map((p) => (
         <Press key={p.number} accessibilityRole="link" accessibilityLabel={t("review.snapshot.open", { n: p.number, title: p.title })} onPress={() => open(p.url)}
@@ -333,7 +333,7 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   const facts: { labelKey: MessageKey; value: ReactNode }[] = [
     { labelKey: "review.sheet.checks", value: <ChecksChip pr={pr} /> },
     ...(verdictShown(pr) ? [{ labelKey: "review.sheet.verifier" as const, value: <VerdictChip pr={pr} /> }] : []),
-    ...(sum.data ? [{ labelKey: "review.sheet.changes" as const, value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{sum.data.stats}</Text> }] : []),
+    ...(sum.data ? [{ labelKey: "review.sheet.changes" as const, value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{formatSummaryStats(sum.data.stats, t)}</Text> }] : []),
   ];
 
   // The footer groups. Take over / Open on GitHub hide while a confirm, a pending action or the Revise box shows.
@@ -425,13 +425,14 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
     return <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>;
   };
 
+  const updatedAge = age(pr.updatedAt, undefined, t);
   return (
     <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
     <>
       {handBack.sheet}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
         <AgentRow item={pr} refText={refOf(pr, multi)} />
-        <Meta label={t("review.sheet.meta", { author: pr.author, age: age(pr.updatedAt) })}>{pr.author} · {age(pr.updatedAt)}</Meta>
+        <Meta label={t("review.sheet.meta", { author: pr.author, age: updatedAge })}>{pr.author} · {updatedAge}</Meta>
         {pr.manual ? <ManualBadge /> : null}
         {stage ? <Chip label={stage} /> : null}
         {pr.mine ? <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t("review.sheet.yourPr")}</Text> : null}
@@ -461,7 +462,7 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   );
 }
 
-type SummaryData = { stats: string; checks: string[]; files: string[]; verdict: string | null; body: string };
+type SummaryData = Omit<PrSummary, "headSha">;
 
 const DESCRIPTION_MAX = 240;
 
@@ -479,7 +480,7 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
       ) : null}
       {data.checks.length ? (
         <Section title={t("review.sheet.checks")}>
-          {data.checks.slice(0, 6).map((line, i) => <Text key={i} style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{line}</Text>)}
+          {data.checks.slice(0, 6).map((check, i) => <Text key={i} style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{formatSummaryCheck(check, t)}</Text>)}
           {data.checks.length > 6 ? <MoreLink n={data.checks.length - 6} url={`${pr.url}/checks`} /> : null}
         </Section>
       ) : null}

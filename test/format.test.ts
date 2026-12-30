@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { age, approvalConfirmation, enterChoice, errorText, firstLine, matchesRepo, neededPreview, reviewsWhileVerifying, stageOf } from "../client/format.ts";
-import { t } from "../client/i18n/index.ts";
+import { age, approvalConfirmation, bannerLead, enterChoice, errorText, firstLine, formatSummaryCheck, formatSummaryStats, matchesRepo, neededPreview, reviewsWhileVerifying, stageOf } from "../client/format.ts";
+import { createI18n, t } from "../client/i18n/index.ts";
+import en from "../client/i18n/catalogs/en.ts";
+import zhCN from "../client/i18n/catalogs/zh-CN.ts";
 import { bodyExcerpt } from "../server/logic.ts";
 import { inboxSchema, runsFeedSchema } from "../shared/panel.ts";
 
@@ -14,6 +16,37 @@ test("card age is compact and rounds down", () => {
   assert.equal(age(ago(6 * 1440), now), "6d");
   assert.equal(age(ago(15 * 1440), now), "2w");
   assert.equal(age(new Date(now + 60_000).toISOString(), now), "0m"); // clock skew
+
+  // With a translator: English stays byte-identical, zh-CN localizes every unit.
+  assert.equal(age(ago(12), now, t), "12m");
+  assert.equal(age(ago(5 * 60 + 59), now, t), "5h");
+  assert.equal(age(ago(6 * 1440), now, t), "6d");
+  assert.equal(age(ago(15 * 1440), now, t), "2w");
+  const zh = createI18n([en, zhCN]);
+  zh.setLanguage("zh-CN");
+  assert.equal(age(ago(0), now, zh.t), "0 分钟");
+  assert.equal(age(ago(12), now, zh.t), "12 分钟");
+  assert.equal(age(ago(5 * 60 + 59), now, zh.t), "5 小时");
+  assert.equal(age(ago(6 * 1440), now, zh.t), "6 天");
+  assert.equal(age(ago(15 * 1440), now, zh.t), "2 周");
+});
+
+test("bannerLead strips a trailing CJK full stop only when detail follows", () => {
+  assert.equal(bannerLead("无法加载 PR。", "GitHub returned 502"), "无法加载 PR");
+  assert.equal(bannerLead("无法加载 PR。"), "无法加载 PR。");
+  assert.equal(bannerLead("Couldn't load PRs", "GitHub returned 502"), "Couldn't load PRs");
+});
+
+test("formatSummaryStats and formatSummaryCheck localize facts without losing unknown states", () => {
+  const zh = createI18n([en, zhCN]);
+  zh.setLanguage("zh-CN");
+  assert.equal(formatSummaryStats({ additions: 10, deletions: 2, changedFiles: 1 }, t), "+10 −2 · 1 file");
+  assert.equal(formatSummaryStats({ additions: 10, deletions: 2, changedFiles: 3 }, t), "+10 −2 · 3 files");
+  assert.equal(formatSummaryStats({ additions: 10, deletions: 2, changedFiles: 3 }, zh.t), "+10 −2 · 3 个文件");
+  assert.equal(formatSummaryCheck({ name: "build", state: "success" }, t), "build: success");
+  assert.equal(formatSummaryCheck({ name: "build", state: "success" }, zh.t), "build：通过");
+  assert.equal(formatSummaryCheck({ name: "ci/custom", state: "in_progress" }, zh.t), "ci/custom：运行中");
+  assert.equal(formatSummaryCheck({ name: "ci/custom", state: "unknown_word" }, zh.t), "ci/custom：unknown_word");
 });
 
 test("repo search matches every term in owner/name, case-insensitive", () => {

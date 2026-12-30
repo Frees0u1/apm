@@ -1,4 +1,5 @@
 export const INTAKE_STATES: readonly ["Triage", "Backlog"];
+export const DUPLICATE_TITLE_MODES: readonly ["warn", "error", "off"];
 export const LANGUAGE_TAG: RegExp;
 export const LABEL_GROUPS: readonly ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
 export const SUGGESTED_GROUPS: string[];
@@ -10,10 +11,23 @@ export type LabelCheck = { labels: string[]; stale: string[]; conflicts: LabelCo
 export type DraftRecheck = { type: string | null; state: string; labels: string[]; text: string };
 export type TypeDiscrepancy = { requested: string; observed: string | null };
 
+export type DuplicateTitleMode = (typeof DUPLICATE_TITLE_MODES)[number];
+
+export type OpenIssueCandidate = {
+  number: number;
+  title?: string | null;
+  state?: string | null;
+  githubState?: string | null;
+  pull_request?: unknown;
+  html_url?: string | null;
+  url?: string | null;
+  body?: string | null;
+};
+
 export type IntakeConfig = {
   labels?: readonly IntakeLabel[];
   issueTypes?: readonly string[];
-  intake?: { state?: string };
+  intake?: { state?: string; duplicateTitle?: DuplicateTitleMode };
   dependsPattern?: string;
 };
 
@@ -93,6 +107,11 @@ export function appendRequestMarker(body: string, id: string): string;
 export function requestMarker(id: string): string;
 export function stripMarkers(s: string): string;
 export function markerOf(body: string | null | undefined): string | null;
+export function normalizeTitle(title: string | null | undefined): string;
+export function findDuplicateOpenIssues<T extends OpenIssueCandidate>(
+  title: string | null | undefined,
+  openIssues: readonly T[] | null | undefined,
+): T[];
 export function checkLabels(labels: string[], catalog: IntakeLabel[]): LabelCheck;
 export function labelConflictText(conflicts: LabelConflict[]): string;
 export function labelConflictProblem(labels: string[], catalog: IntakeLabel[]): string | null;

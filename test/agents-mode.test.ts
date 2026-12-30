@@ -35,12 +35,12 @@ test("agents mode: an open-run request shows Lite, whatever mode was kept", () =
   assert.equal(effectiveMode("lite", undefined), "lite");
 });
 
-test("agents mode: an open-run request also keeps Lite, so consuming it does not fall back to Full flow", () => {
-  assert.match(src("AgentsTab.tsx"), /if \(openRun && kept !== "lite"\) setKept\("lite"\)/);
+test("agents mode: an open-run or runs-filter request also keeps Lite, so consuming it does not fall back to Full flow", () => {
+  assert.match(src("AgentsTab.tsx"), /if \(\(openRun \|\| runsFilter\) && kept !== "lite"\) setKept\("lite"\)/);
 });
 
-test("agents mode: picking Full flow drops a pending open-run request, so the switch is never dead", () => {
-  assert.match(src("AgentsTab.tsx"), /if \(m === "full"\) onConsumeOpenRun\?\.\(\); setKept\(m\)/);
+test("agents mode: picking Full flow drops pending open-run and runs-filter requests, so the switch is never dead", () => {
+  assert.match(src("AgentsTab.tsx"), /if \(m === "full"\) \{ onConsumeOpenRun\?\.\(\); onConsumeRunsFilter\?\.\(\); \} setKept\(m\)/);
 });
 
 test("agents mode: a Lite request reaches a mounted tab and is applied once", () => {
@@ -50,7 +50,7 @@ test("agents mode: a Lite request reaches a mounted tab and is applied once", ()
   const screen = src("Screen.tsx");
   assert.match(screen, /running: \(\) => openRuns\(params\?\.repo\)/);
   // The openRuns action bumps the Lite request (test/screen-nav.test.ts).
-  assert.match(screen, /dispatch\(\{ type: "openRuns", run: runId \}\)/);
+  assert.match(screen, /dispatch\(\{ type: "openRuns", run: runId, filter \}\)/);
 });
 
 test("agents mode: the toolbar Refresh reads the Runs sections in Lite, and the dialog and tasks open Lite without a run too", () => {
