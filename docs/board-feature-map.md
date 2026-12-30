@@ -182,7 +182,7 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub.
+An issue row opens the agent or the issue on GitHub. A PR row shows each repeated fact class as one outlined tag and the reason, clears, attempt and queue pause as short fields.
 
 | Name | Kind |
 |---|---|
