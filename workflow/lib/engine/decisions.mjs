@@ -108,7 +108,8 @@ function checkedMessage(msg, field) {
 // request with the same key is open it is returned as it is; an open one of the same kind and target with another key is
 // superseded by the new one. Returns { created, decision, superseded }.
 function canReplace(same, req) {
-  return req.replaceOpen && !same.options.some((o) => o.id === "fresh");
+  if (!req.replaceOpen) return false;
+  return same.kind !== "quota-handoff" || !same.options.some((o) => o.id === "fresh");
 }
 
 export function requestDecision(st, req, now = Date.now()) {
