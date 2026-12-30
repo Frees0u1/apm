@@ -250,6 +250,42 @@ test("AC-2: stalled.mjs cards (every retryOption branch, stallOptions, handoffDe
     assertCardMessagesMatch(d, c.name);
   }
 
+  // implementer stalled card with repin option when active profile resolves a different model
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir, {
+      config: {
+        root: dir,
+        maintainers: ["alice"],
+        branchPrefix: "agent/issue-",
+        board: { unblockTo: "Ready" },
+        labels: [{ name: "Explore", group: "mode" }],
+        dispatch: { provider: "codex", providers: ["codex"], roles: { implementer: ["codex"] } },
+        providers: {
+          codex: {
+            command: ["codex", "exec"],
+            tiers: { light: "gpt-6-luna", standard: "gpt-6.2-sol" },
+            models: { Explore: "standard", default: "standard" },
+            efforts: { standard: "medium", default: "medium" },
+          },
+        },
+      },
+    });
+    bindAgent(engine.state, 77, {
+      agent: { kind: "paseo", agentId: "ag-77" }, provider: "codex", model: "gpt-6-luna", thinking: "low", worktree: dir,
+    }, "test", T0);
+    recordStall(engine.state, {
+      key: "implementer:77", kind: "implementer", issue: 77, provider: "codex", model: "gpt-6-luna",
+      reason: "light model failed", at: new Date(T0).toISOString(),
+    }, T0);
+    const snap = { issues: [{ number: 77, title: "Explore issue", labels: [{ name: "Explore" }] }], prs: [] };
+    const ids = openStallDecisions(engine, snap, T0);
+    assert.equal(ids.length, 1);
+    const d = readDecision(engine.state, ids[0]);
+    assert.ok(d.options.some((o) => o.id === "repin" && o.maintainerOnly));
+    assertCardMessagesMatch(d, "implementer-repin");
+  }
+
   // handoffDecision
   const dir = makeDir(t);
   const engine = makeEngine(dir);

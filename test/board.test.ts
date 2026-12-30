@@ -729,12 +729,20 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
   const primaryPos = cardBody.indexOf("accessibilityLabel={primaryA11y}");
   assert.ok(agentsPos > 0 && movePos > agentsPos && primaryPos > movePos, "IssueCard renders AgentRow, then Move, then primary button");
 
-  // Busy labels keep the control's width: Move stays a (disabled) button and its label goes through StableLabel.
+  // Move stays a (disabled) button; its chevron sits beside the label, with no hidden wider label that reserves space.
   assert.match(cardBody, /disabled=\{p\.moving\}/);
-  assert.match(cardBody, /<StableLabel idle=\{t\("tasks\.card\.move"\)\} busy=\{t\("tasks\.card\.moving"\)\} isBusy=\{p\.moving\} \/>/);
+  assert.match(cardBody, /\{p\.moving \? t\("tasks\.card\.moving"\) : t\("tasks\.card\.move"\)\}/);
   assert.deepEqual([translate("tasks.card.move"), translate("tasks.card.moving")], ["Move", "Moving…"]);
   assert.doesNotMatch(cardBody, /<Meta>Moving…<\/Meta>/);
-  assert.match(screenSrc, /function StableLabel[\s\S]*?opacity: 0/);
+  assert.doesNotMatch(screenSrc, /StableLabel|opacity: 0/);
+
+  // The empty Tasks state has one New request button that opens the compose sheet and renders nothing without the Requests context.
+  assert.match(screenSrc, /empty=\{<EmptyTasks \/>\}/);
+  const emptyMatch = screenSrc.match(/function EmptyTasks[\s\S]*?\n\}\n/);
+  assert.ok(emptyMatch, "EmptyTasks exists");
+  assert.match(emptyMatch[0], /useRequests\(\)/);
+  assert.match(emptyMatch[0], /requests \? <Btn kind="accent"[^\n]*t\("requests\.compose\.title"\)[^\n]*requests\.compose\(\)/);
+  assert.equal(translate("requests.compose.title"), "New request");
 
   // The Blocked sheet does not open the phone keyboard: Reply takes focus on wide only.
   const blockedMatch = screenSrc.match(/label=\{t\("tasks\.reply\.label"\)\}[^\n]*/);

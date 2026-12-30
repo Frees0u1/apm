@@ -12,7 +12,10 @@ import shell from "../client/i18n/zh-CN/shell.ts";
 import tasks from "../client/i18n/zh-CN/tasks.ts";
 import zhCN from "../client/i18n/catalogs/zh-CN.ts";
 import { createI18n } from "../client/i18n/index.ts";
+import { age, bannerLead, formatSummaryCheck, formatSummaryStats } from "../client/format.ts";
+import { allowsText, recAttribution } from "../client/recommendation.ts";
 import { columnTitle } from "../client/state-icon.ts";
+import { prSummary } from "../shared/contracts.ts";
 import { formProblems } from "./i18n-catalog-check.ts";
 
 const PARTS: Record<string, { messages: object; prefixes: string[] }> = {
@@ -102,8 +105,8 @@ test("zh-CN For you card terms match the rest of the board", () => {
   assert.equal(zhMessages["needsYou.title"], "需要你");
   assert.equal(zhMessages["needsYou.title"], zhMessages["sidebar.tile.needsYou"]);
   assert.match(String(zhMessages["needsYou.filter.label"]), new RegExp(`“${zhMessages["needsYou.title"]}”`));
-  assert.equal(zhMessages["needsYou.decision.worker"], "worker");
-  assert.match(String(zhMessages["needsYou.decision.brokerDenied"]), /^权限 broker /);
+  assert.equal(zhMessages["needsYou.decision.worker"], "执行者");
+  assert.match(String(zhMessages["needsYou.decision.brokerDenied"]), /^权限仲裁已拒绝：/);
   for (const [key, message] of Object.entries(zhMessages)) {
     const forms = typeof message === "string" ? [message] : Object.values(message ?? {});
     for (const form of forms) assert.doesNotMatch(form, /(?<!等)待你处理/, `${key}: the view is named 需要你`);
@@ -352,6 +355,85 @@ test("the sidebar engine tile uses the engine state words 已启用 and 已停�
   assert.equal(zhMessages["sidebar.engine.off"], "已停用");
   assert.equal(zhMessages["sidebar.engine.on"], "已启用");
   assert.match(String(zhMessages["sidebar.engine.someOn"]), /已启用$/);
+});
+
+test("zh-CN Review sheet, snapshot notes, load error and listed strings read naturally", () => {
+  const zh = createI18n([en, zhCN]);
+  zh.setLanguage("zh-CN");
+  const enI18n = createI18n([en, zhCN]);
+  enI18n.setLanguage("en");
+
+  // AC-1: listed strings have no bare worker/broker, dangling pronouns, extra spaces, or ASCII commas.
+  const listedKeys = [
+    "followUp.noProfile",
+    "needsYou.decision.worker",
+    "needsYou.decision.allows",
+    "needsYou.decision.allowsResume",
+    "needsYou.decision.allowsRun",
+    "needsYou.decision.brokerDenied",
+    "inFlight.fact.clearsWhen",
+    "review.rec.recommends",
+    "settings.apm.active",
+    "settings.about.landInNote",
+  ] as const;
+  for (const key of listedKeys) {
+    const val = String(zhMessages[key]);
+    assert.doesNotMatch(val, /\b(worker|broker)\b/i, key);
+    assert.doesNotMatch(val, /需要一个|这些/, key);
+  }
+  assert.equal(recAttribution("supervisor", zh.t), "监督者推荐");
+  assert.equal(zh.t("settings.apm.active"), "当前");
+  assert.equal(zh.t("settings.apm.diffA11y"), "将当前配置档与另一个比较");
+  assert.equal(zh.t("settings.apm.suggest"), "建议将当前配置档作为模板");
+  assert.equal("needsYou.decision.asks" in zhMessages, false);
+  assert.equal(zh.t("inFlight.fact.clearsWhen", { clears: "the checks finish" }), "解除条件：the checks finish");
+  const allowsZh = allowsText({ pattern: "git push", run: "resume" }, zh.t);
+  assert.ok(allowsZh && !allowsZh.includes(","));
+  assert.doesNotMatch(allowsZh, /此答复启动的那次运行/);
+
+  // AC-2: load error has space before PR and no "。 · " double punctuation; English is unchanged.
+  const loadZh = zh.t("kit.loadFailed", { what: zh.t("review.loadWhat") });
+  assert.equal(loadZh, "无法加载 PR");
+  assert.equal(`${bannerLead(loadZh, "GitHub returned 502")} · GitHub returned 502`, "无法加载 PR · GitHub returned 502");
+  assert.equal(`${bannerLead("无法从 o/r 加载 PR。", "GitHub returned 502")} · GitHub returned 502`, "无法从 o/r 加载 PR · GitHub returned 502");
+  const loadEn = enI18n.t("kit.loadFailed", { what: enI18n.t("review.loadWhat") });
+  assert.equal(`${bannerLead(loadEn, "GitHub returned 502")} · GitHub returned 502`, "Couldn't load pull requests · GitHub returned 502");
+
+  // AC-3: snapshot notes and Review sheet meta render Chinese ages.
+  const now = Date.parse("2026-12-04T12:00:00Z");
+  const fourMinAgo = new Date(now - 4 * 60_000).toISOString();
+  const twoWeeksAgo = new Date(now - 15 * 1440 * 60_000).toISOString();
+  const tasksSnap = zh.t("tasks.snapshot.note", { age: age(fourMinAgo, now, zh.t) });
+  const reviewSnap = zh.t("review.snapshot.note", { age: age(fourMinAgo, now, zh.t) });
+  const sheetMeta = zh.t("review.sheet.meta", { author: "alice", age: age(twoWeeksAgo, now, zh.t) });
+  assert.match(tasksSnap, /4 分钟前/);
+  assert.doesNotMatch(tasksSnap, /\b4m\b/);
+  assert.match(reviewSnap, /4 分钟前/);
+  assert.doesNotMatch(reviewSnap, /\b4m\b/);
+  assert.match(sheetMeta, /2 周前/);
+  assert.doesNotMatch(sheetMeta, /\b2w\b/);
+
+  // AC-4: Review sheet stats and check results localize in zh-CN while English stays byte-identical.
+  const parsed = prSummary.output.parse({
+    headSha: "abc5100",
+    stats: { additions: 412, deletions: 96, changedFiles: 14 },
+    checks: [
+      { name: "build", state: "success" },
+      { name: "lint", state: "failure" },
+      { name: "custom", state: "mystery" },
+    ],
+    files: ["a.ts"],
+    verdict: null,
+    body: "",
+  });
+  assert.equal(formatSummaryStats(parsed.stats, zh.t), "+412 −96 · 14 个文件");
+  assert.equal(formatSummaryStats(parsed.stats, enI18n.t), "+412 −96 · 14 files");
+  assert.equal(formatSummaryStats({ additions: 1, deletions: 0, changedFiles: 1 }, enI18n.t), "+1 −0 · 1 file");
+  assert.equal(formatSummaryCheck(parsed.checks[0], zh.t), "build：通过");
+  assert.equal(formatSummaryCheck(parsed.checks[1], zh.t), "lint：失败");
+  assert.equal(formatSummaryCheck(parsed.checks[2], zh.t), "custom：mystery");
+  assert.equal(formatSummaryCheck(parsed.checks[0], enI18n.t), "build: success");
+  assert.equal(formatSummaryCheck(parsed.checks[2], enI18n.t), "custom: mystery");
 });
 
 test("each complete part has every English client key of its prefixes", () => {

@@ -165,7 +165,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   };
   return (
     <Row first={p.first} icon="CircleHelp" iconColor={c.accent} tag={p.tag} {...sup}
-      title={p.strong(t("needsYou.question.asks", { who }))}
+      title={p.strong(who)}
       meta={p.tagged(waitingMeta(q, p.now, t).filter(Boolean).join(" · "))}>
       <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -455,7 +455,7 @@ function EntryEditorBody({ p, q, form }: { p: CardEnv; q: Ask; form: EntryForm }
 function decisionTitle(d: Decision, refLabel: string, role: string | null, title: string | null, t: Translate): string {
   const worker = role ?? t("needsYou.decision.worker");
   if (d.kind === "ask" && role === "handback") return [refLabel, t("needsYou.decision.handBack")].filter(Boolean).join(" · ");
-  if (d.kind === "ask") return refLabel ? `${refLabel} · ${t("needsYou.decision.asks", { who: worker })}` : t("needsYou.decision.asks", { who: actorText(undefined, worker) });
+  if (d.kind === "ask") return refLabel ? `${refLabel} · ${worker}` : actorText(undefined, worker);
   return [t(KIND_TITLES[d.kind] ?? "needsYou.kind.decision"), refText(d.ref), title].filter(Boolean).join(" · ");
 }
 
