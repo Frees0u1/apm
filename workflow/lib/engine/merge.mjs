@@ -498,6 +498,7 @@ async function cleanUp(engine, gh, rec, facts) {
   let memory = null;
   await step("collect verifier memory", () => {
     memory = collectMemory(engine, gh.issueItems(rec.pr));
+    if (memory.warning) leftovers.push(memory.warning);
   });
   let archived = [];
   let retired = false;

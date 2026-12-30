@@ -456,9 +456,41 @@ export async function hooks(cli) {
   return print(runHooks(sub, loadRepoConfig(root), provider, scope, root));
 }
 
+function printMemoryCheck(print, problems, rel) {
+  print(problems.length ? problems.map(p => `- ${p}`).join("\n") : `${rel}: ok`);
+  return problems.length ? 1 : 0;
+}
+
+function pruneMemory(cli, { root, rel, file, text, memoryLib, loadRepoConfig, atomicWrite }) {
+  const { option, positional, fail, print } = cli;
+  const { proposePrune, applyPrune, checkMemory } = memoryLib;
+  const out = option("--out");
+  const apply = option("--apply");
+  if (cli.options("--out").length + cli.options("--apply").length > 1 || positional(2).length) fail("memory prune [--out <file>|--apply <file>]");
+  if (apply) {
+    const proposal = JSON.parse(fs.readFileSync(apply, "utf8"));
+    const next = applyPrune(fs.readFileSync(file, "utf8"), proposal);
+    if (proposal.actions.length) atomicWrite(file, next);
+    return printMemoryCheck(print, checkMemory(fs.readFileSync(file, "utf8")), rel);
+  }
+  const checks = Object.values(loadRepoConfig(root).checks ?? {}).filter(c => typeof c === "string");
+  const proposal = proposePrune(text, {
+    checks,
+    missing: source => !source.split("/").includes("..") && !fs.existsSync(path.join(root, source)),
+  });
+  if (out) {
+    const target = path.join(fs.realpathSync(path.dirname(out)), path.basename(out));
+    if (target === fs.realpathSync(file) || fs.existsSync(out) && fs.realpathSync(out) === fs.realpathSync(file)) fail("Choose a separate proposal file");
+    atomicWrite(out, JSON.stringify(proposal, null, 2) + "\n");
+  }
+  for (const a of proposal.actions) print(`${a.action} ${a.line} ${a.text} ${a.keep ? "into line " + a.keep : ""} (${a.reason})`);
+  return print(`Projected: ${proposal.projected.lines} lines, ${proposal.projected.bytes} bytes`);
+}
+
 export async function memory(cli) {
   const { sub, option, positional, fail, kit, print } = cli;
-  const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
+  const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, memoryLib, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
+  const { addEntry, checkMemory, collectProposals, verifierProposals, pruneWarning } = memoryLib;
   const root = repoRoot();
   const rel = loadRepoConfig(root).verifierMemory;
   // In a linked worktree a git-ignored memory is the primary checkout's file.
@@ -466,10 +498,9 @@ export async function memory(cli) {
   if (sub === "path") return print(file === path.join(root, rel) ? rel : file);
   if (!fs.existsSync(file)) fail(`${rel} is missing. Run \`apm-flow init\` or the apm-setup skill.`);
   const text = fs.readFileSync(file, "utf8");
+  if (sub === "prune") return pruneMemory(cli, { root, rel, file, text, memoryLib, loadRepoConfig, atomicWrite });
   if (sub === "check") {
-    const problems = checkMemory(text);
-    print(problems.length ? problems.map((p) => `- ${p}`).join("\n") : `${rel}: ok`);
-    return problems.length ? 1 : 0;
+    return printMemoryCheck(print, checkMemory(text), rel);
   }
   if (sub === "collect") {
     const n = option("--pr") || option("--issue");
@@ -478,6 +509,8 @@ export async function memory(cli) {
     const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
     if (added.length) atomicWrite(file, next);
     print(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
+    const warning = pruneWarning(next);
+    if (warning) print(warning);
     return checkMemory(next).length ? 1 : 0;
   }
   if (sub !== "add") fail("memory path|check|add|collect");

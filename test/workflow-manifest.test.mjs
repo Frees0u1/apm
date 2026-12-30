@@ -43,6 +43,8 @@ test("manifest: every entry names known capabilities and roles, and each role's 
 });
 
 test("manifest: lookup takes the sub-command's entry, else the command's; apmRules allow and deny by prefix", () => {
+  assert.deepEqual(lookup("memory", "prune").roles, ["supervisor"]);
+  assert.deepEqual(lookup("memory", "prune").caps, ["state"]);
   assert.equal(lookup("profile", "use").key, "profile use");
   assert.deepEqual(lookup("profile", "use").roles, []);
   assert.equal(lookup("profile", "ls").key, "profile ls");

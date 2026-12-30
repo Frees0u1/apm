@@ -139,6 +139,15 @@ test("merge failure kinds: transient back-off, a moved head, everything else is 
   assert.equal(mergeFailure(new Error("gh: Service Unavailable (HTTP 503)")), "transient");
 });
 
+test("merge warns when memory stays over the limit", async (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  engine.config.root = dir;
+  engine.config.verifierMemory = "memory.md";
+  fs.writeFileSync(path.join(dir, "memory.md"), "x".repeat(8001));
+  const [result] = await mergeStep(engine, snapOf([prOf()]));
+  assert.match(result.leftovers.join(), /apm-flow memory prune/);
+});
+
 test("merge step: merges the approved green head pinned to it, cleans up, retires the binding and records one merged event", async (t) => {
   const gh = fakeGh();
   const { dir, engine, archived } = engineFor(t, gh);

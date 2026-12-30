@@ -67,7 +67,7 @@ export function memoryCheck(rel, text) {
   const problems = checkMemory(text);
   // Over the size limit is a warning: memory collect can push it over, and that must not stop every agent run.
   const oversize = problems.length && problems.every((p) => p.includes("prune to"));
-  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
+  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, oversize ? `run apm-flow memory prune` : `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
 // agy's permission rules for headless runs. text: the file's content; source: "repository" (additions to
