@@ -1425,7 +1425,7 @@ test("collect: a no_report run also records its skills (#1026)", async (t) => {
 test("collect: only a current structured model key error skips both re-asks", async (t) => {
   const { collect } = await import("../workflow/lib/engine/delivery.mjs");
   const error = "failed to construct executor: unknown model key retired: model not found";
-  const { finalTurn } = await import("../workflow/lib/engine/backends/paseo.mjs");
+  const { finalTurn } = await import("../workflow/lib/engine/backends/test-support.mjs");
   for (const kind of ["fatal", "prose", "stale", "previous", "other", "mixed", "untimed", "unidentified"]) {
     const s = setup(t);
     const r = await implementerRun(s);
