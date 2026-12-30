@@ -102,7 +102,7 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
     panel: {
       health: { lastTick: iso(now - 12_000), error: null, ...(state === "backoff" ? { rateLimitBackoff: { attempts: 2, until: iso(now + 2.5 * min) } } : {}) }, stale: false, supervisorMode: state === "live" ? "autopilot" : "idle",
         supervisor: state === "live" ? { id: "s1", host: "mira", since: iso(now - 3600_000), seen: iso(now - 20_000), agentId: "agent-sup", online: true, provider: "claude" } : null, preflight: null, profile: { name: "default", overrides: 0 },
-      providers: [claude], attention: 0, queue: 0,
+      providers: [claude], attention: 1, queue: 0,
       capacity: [{ role: "planner", active: 1, max: 2 }, { role: "implementer", active: 2, max: 3 }, { role: "verifier", active: 1, max: 2 }, { role: "reviewer", active: 2, max: 2 }],
     },
     pauses: state === "warnings" ? [{ id: "p1", kind: "pause", at: iso(now - 20 * min), by: "maintainer", role: "planner", until: iso(now + 40 * min), reason: "planner freeze" }] : [],
