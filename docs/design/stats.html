@@ -395,8 +395,8 @@
         <svg class="brand" width="28" height="28" viewBox="0 0 22 22" aria-hidden="true"><path stroke="currentColor" stroke-width="3" fill="none" d="M1 15l4-4 3 2 4-6 4 6 2-2 3 4"/></svg>
         <h1 class="grow">${REPO}</h1>
       </div>
-      <nav><span>${t("For you","待办")} <span class="count">20</span></span>
-        ${[t("Agents","智能体"),t("Tasks","任务")].map(s=>`<span>${s}</span>`).join("")}
+      <nav><span>For you <span class="count">20</span></span>
+        ${[t("Agents","Agent"),t("Tasks","任务")].map(s=>`<span>${s}</span>`).join("")}
         <span class="on" aria-current="page">${t("Stats","统计")}</span>${[t("Docs","文档"),"APM"].map(s=>`<span>${s}</span>`).join("")}</nav>`;
   }
   function filterRow() {
