@@ -47,6 +47,7 @@ const clientMessages = {
   "engine.title": "Engine",
   "engine.statusWhat": "the APM status",
   "engine.stateA11y": "Engine state: {state}",
+  "engine.chips.attentionA11y": "{label}, open the runs that need attention",
   "engine.rateLimit.until": "rate limited until {time}",
   "engine.rateLimit.resets": "resets {time}",
   "engine.pause.intro.noNew": "No new issues will be picked from Ready or Backlog. In-flight issues and open PRs continue through revise, verify and land.",
