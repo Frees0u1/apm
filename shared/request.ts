@@ -4,20 +4,24 @@
 import { z } from "zod";
 import { sameName } from "./helpers.mjs";
 import {
-  INTAKE_STATES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
-  requestMarker, stripMarkers, markerOf, checkLabels, labelConflictText, labelConflictProblem,
+  INTAKE_STATES, DUPLICATE_TITLE_MODES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
+  requestMarker, stripMarkers, markerOf, normalizeTitle, findDuplicateOpenIssues,
+  checkLabels, labelConflictText, labelConflictProblem,
   labelRecheck, draftRecheck, createLabels, patchLabels, issueTypeOf, typeDiscrepancyOf,
   reconcileTypeDiscrepancy, validateIntakeDraft, verifyIntakeIssue,
+  type DuplicateTitleMode, type OpenIssueCandidate,
   type LabelConflict, type LabelCheck, type DraftRecheck, type TypeDiscrepancy,
   type IntakeConfig, type IntakeDraftInput, type IntakeDraftValidation,
   type RequestedIssueMeta, type ObservedIssueMeta, type VerifyDifference, type VerifyIntakeResult,
 } from "./intake.mjs";
 
 export {
-  INTAKE_STATES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
-  requestMarker, stripMarkers, markerOf, checkLabels, labelConflictText, labelConflictProblem,
+  INTAKE_STATES, DUPLICATE_TITLE_MODES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
+  requestMarker, stripMarkers, markerOf, normalizeTitle, findDuplicateOpenIssues,
+  checkLabels, labelConflictText, labelConflictProblem,
   labelRecheck, draftRecheck, createLabels, patchLabels, issueTypeOf, typeDiscrepancyOf,
   reconcileTypeDiscrepancy, validateIntakeDraft, verifyIntakeIssue,
+  type DuplicateTitleMode, type OpenIssueCandidate,
   type LabelConflict, type LabelCheck, type DraftRecheck, type TypeDiscrepancy,
   type IntakeConfig, type IntakeDraftInput, type IntakeDraftValidation,
   type RequestedIssueMeta, type ObservedIssueMeta, type VerifyDifference, type VerifyIntakeResult,
@@ -32,6 +36,7 @@ export const REQUEST_TTL_MS = 24 * 60 * 60_000;
 export const intakeSchema = z.object({
   state: z.enum(INTAKE_STATES).default("Triage"),
   guidance: z.string().default(""),
+  duplicateTitle: z.enum(DUPLICATE_TITLE_MODES).default("warn"),
 });
 export type Intake = z.infer<typeof intakeSchema>;
 // The `submit` keys of .github/apm.example.yml: the language of GitHub text. The same rules are checked by workflow/lib/config.mjs.
@@ -207,7 +212,7 @@ export function changeLine(before: { title: string; body: string; labels: string
   return parts.length ? parts.join(" · ") : "No changes";
 }
 
-export type PromptInput = { repo: string; text: string; formats: Format[]; labels: RepoLabel[]; intake: Intake; submitLanguage?: string; images?: number };
+export type PromptInput = { repo: string; text: string; formats: Format[]; labels: RepoLabel[]; intake: Pick<Intake, "state" | "guidance">; submitLanguage?: string; images?: number };
 
 // The whole prompt for the drafting agent (6.4 step 1). It holds only trusted text; the maintainer's images go beside it,
 // and the prompt tells the agent that they, and any text in them, are data.

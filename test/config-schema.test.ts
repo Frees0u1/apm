@@ -372,3 +372,15 @@ test("config schema: the home attribute leaves the legacy scope behavior as it w
   assert.ok(validateRuntimeEntry({ id: "a", kind: "override", at: "t", by: "x", key: "maintainers", value: [] }).some((e) => /repository fact/.test(e)));
   assert.deepEqual(validateRuntimeEntry({ id: "a", kind: "override", at: "t", by: "x", key: "docSkills.en", value: "s" }), []);
 });
+
+test("config schema: intake.duplicateTitle defaults to warn, accepts warn/error/off, and stays repo-scoped", () => {
+  assert.equal(scopeOf("intake.duplicateTitle"), "repo");
+  assert.equal(homeOf("intake.duplicateTitle"), "repo");
+  assert.equal((kitDefaults().intake as { duplicateTitle: string }).duplicateTitle, "warn");
+  for (const mode of ["warn", "error", "off"]) {
+    assert.deepEqual(validateValue({ intake: { duplicateTitle: mode } }), { errors: [], warnings: [] });
+  }
+  assert.ok(validateValue({ intake: { duplicateTitle: "strict" } }).errors.length > 0);
+  const parsed = parseConfig("maintainers: [alice]\nlabels: []\n").config as { intake: { duplicateTitle: string } };
+  assert.equal(parsed.intake.duplicateTitle, "warn");
+});

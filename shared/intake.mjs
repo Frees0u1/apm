@@ -4,6 +4,7 @@ import { sameName } from "./helpers.mjs";
 
 // Where new issues may start (workflow/spec/states.md section 1), and the language tag rule the CLI uses.
 export const INTAKE_STATES = ["Triage", "Backlog"];
+export const DUPLICATE_TITLE_MODES = ["warn", "error", "off"];
 export const LANGUAGE_TAG = /^[a-z]{2,3}(-[A-Za-z0-9]+)*$/;
 // Label groups (workflow/spec/labels.md) and the ones the drafting agent may suggest from.
 export const LABEL_GROUPS = ["state", "priority", "size", "mode", "source", "verdict", "area", "custom"];
@@ -27,6 +28,28 @@ export function appendRequestMarker(body, id) {
 export function markerOf(body) {
   const last = (body ?? "").trimEnd().split("\n").at(-1)?.trim() ?? "";
   return /^<!-- apm:request ([A-Za-z0-9-]+) -->$/.exec(last)?.[1] ?? null;
+}
+
+// Normalize an issue title for duplicate comparison: strip markers, trim, remove leading single-token bracket
+// agent prefixes (such as [agy] or [codex]), collapse repeated whitespace, and lowercase.
+const LEADING_AGENT_PREFIX = /^(?:\[[^\s[\]]+\](?:\s+|$))+/;
+export function normalizeTitle(title) {
+  if (typeof title !== "string") return "";
+  const cleaned = stripMarkers(title).trim().replace(LEADING_AGENT_PREFIX, "");
+  return cleaned.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+// Return open non-PR issues whose normalized title equals the target title. Ignores empty normalized titles.
+export function findDuplicateOpenIssues(title, openIssues) {
+  const target = normalizeTitle(title);
+  if (!target || !Array.isArray(openIssues)) return [];
+  return openIssues.filter((issue) => {
+    if (!issue || issue.pull_request) return false;
+    const state = typeof issue.state === "string" ? issue.state.toLowerCase() : "";
+    const ghState = typeof issue.githubState === "string" ? issue.githubState.toLowerCase() : "";
+    if (state === "closed" || ghState === "closed") return false;
+    return normalizeTitle(issue.title) === target;
+  });
 }
 
 // Check labels against the current catalog. Keep only labels in the suggested groups. Report the rest as
