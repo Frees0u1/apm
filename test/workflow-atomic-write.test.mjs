@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +40,22 @@ test("atomicWrite leaves existing target unchanged and removes temp file when re
     assert.equal(fs.readFileSync(target, "utf8"), '{"v":1}\n');
     const leftovers = fs.readdirSync(dir).filter((f) => f.endsWith(".tmp"));
     assert.deepEqual(leftovers, []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("atomicWrite keeps the existing temp file and target and rethrows EEXIST when the exclusive write collides", (t) => {
+  const dir = makeTmp("apm-atomic-collide-");
+  try {
+    const target = path.join(dir, "state.json");
+    atomicWrite(target, '{"v":1}\n');
+    t.mock.method(crypto, "randomBytes", () => Buffer.from([1, 2, 3, 4, 5, 6]));
+    const tmp = `${target}.${process.pid}.010203040506.tmp`;
+    fs.writeFileSync(tmp, "other writer\n");
+    assert.throws(() => atomicWrite(target, '{"v":2}\n'), { code: "EEXIST" });
+    assert.equal(fs.readFileSync(tmp, "utf8"), "other writer\n");
+    assert.equal(fs.readFileSync(target, "utf8"), '{"v":1}\n');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

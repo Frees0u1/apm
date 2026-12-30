@@ -630,8 +630,17 @@ test("report and due times show in the board zone (#2384)", () => {
   assert.match(clockText(at, "Asia/Tokyo"), /01:30/);
   assert.equal(clockText(at, "UTC"), new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }));
   // No zone from the server: the zone of the runtime, as before.
-  assert.equal(whenText(at), new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
-  assert.equal(clockText(at), new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  assert.equal(whenText(at), new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+  assert.equal(clockText(at), new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
+});
+
+test("report times follow the board language, not the host locale (#2526)", () => {
+  const at = "2026-12-19T16:30:00Z";
+  assert.match(whenText(at, "UTC", "en-US"), /Dec/);
+  assert.doesNotMatch(whenText(at, "UTC", "en-US"), /[\u4e00-\u9fff]/);
+  assert.match(whenText(at, "UTC", "zh-CN"), /月/);
+  assert.match(clockText(at, "UTC", "en-US"), /PM|AM/);
+  assert.doesNotMatch(clockText(at, "UTC", "zh-CN"), /AM|PM/);
 });
 
 test("The rewrite proposal shows as a line diff and runs the checks of a manual edit", () => {
