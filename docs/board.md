@@ -80,7 +80,9 @@ The **Machine** button in the toolbar opens the Machine page. The page shows wha
 - **Deep links:** a screen link with `view` set to `machine`, `providers` or `host`, or with a `machine`, `provider` or `hostFault` parameter, opens the page. It works with no repository configured. Links for a repository (`issue` and `repo`, `notifications` and `repo`, `view` set to `needs`, `reviews`, `apm`, `running` or `stats`) work as before.
 - **Notification log:** a row of the notification log for a machine event (`engine.host-overloaded`) opens the Machine page. A row with an issue or PR reference still opens the card.
 
-The page has three empty sections: Decisions, Providers and Host. Later work fills them.
+The page has three sections: Decisions, Providers and Host. Host stays empty until later work fills it.
+
+- **Providers:** the provider tiles of this machine from `apm.machine`. Each tile shows the same quota dials, speed chart, running indicator and exhaustion estimate as the former For you tiles. A pause or resume switch calls `apm.machine.pause` across every repository with a checkout. The active machine profile shows above the tiles. Press it to pick another profile. The pick calls `apm.machine.profile.use` and applies to the machine with zero or with multiple repositories.
 
 ### Supervisor outbox and APM panel
 
@@ -112,7 +114,7 @@ The views and their feeds:
 |---|---|
 | Needs you | `apm.for-you` |
 | Follow-up list | `apm.for-you` (rows) and `apm.runs` (Running, Queued) |
-| Providers | `apm.engine.status` and `apm.runtime` |
+| Providers | `apm.machine` |
 | APM Engine panel | `apm.engine.status` |
 | Runtime | `apm.runtime` |
 | Runs (Agents › Lite) | `apm.runs` and `apm.engine.status` |
@@ -138,7 +140,7 @@ Press the toolbar's **APM** segment to open the APM panel ([design.md section 9]
 - **Supervisor, Recent activity:** The supervisor's plain-language status (**Now**, **Stuck**, **Needs you**, from `apm-flow supervisor say`) and watch facts. Each row opens on a press to show its full text and details. A second press closes the row. Recent activity shows the newest webhook deliveries when Live updates is on.
 
 **Machine feed and cross-repository machine RPCs.** The board server exposes one machine-level subscription (`apm.machine`, with heartbeat) and three cross-repository machine write RPCs. They work with zero or multiple configured repositories.
-- `apm.machine` returns the host name, running and on-disk plugin versions, plugin version drift flag, installed CLI version, active machine default profile and profile list, engine host state for each repository, deduplicated host health (plugin drift, `fseventsd` memory, CPU throttle, aggregated stale ticks, failed preflight checks, and engine errors), deduplicated providers, deduplicated machine decisions (`provider`, `host`, and `machine` targets, plus legacy `quota` and `host-fault` cards without issue or PR refs), and the machine badge count (open machine decisions plus actionable health items).
+- `apm.machine` reads each repository's status, inbox, and runtime parts. It returns the host name, running and on-disk plugin versions, plugin version drift flag, installed CLI version, active machine default profile and profile list, and engine host state for each repository. It also returns deduplicated host health (plugin drift, `fseventsd` memory, CPU throttle, aggregated stale ticks, failed preflight checks, and engine errors), deduplicated providers, deduplicated active provider and pool pauses (per provider in `providers[].pauses` and across all repositories in `pauses`, keeping `providers[].pause` for compatibility), deduplicated machine decisions (`provider`, `host`, and `machine` targets, plus legacy `quota` and `host-fault` cards without issue or PR refs), and the machine badge count (open machine decisions plus actionable health items).
 - `apm.machine.decide` takes `{ key, option, note?, pattern? }`. It settles every open matching machine decision across all configured repositories, reports `matched: false` when no open card matches, and collects per-repository errors without stopping other repositories. On a `quota` `pause` answer that settled at least one card, it also pauses that provider across every configured repository with a checkout.
 - `apm.machine.pause` takes `{ provider, pause, ... }`. It pauses or resumes the provider across every configured repository with a checkout, skips repositories without a checkout, and reports per-repository errors.
 - `apm.machine.profile.use` takes `{ name, drain? }`. It switches the machine default profile (`profile use <name>` without `--repo`). When zero checkouts exist, it updates `settings.yml` directly. In the legacy per-repository layout, it switches each configured checkout.

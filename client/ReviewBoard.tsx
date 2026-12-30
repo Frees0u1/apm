@@ -29,7 +29,6 @@ import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
 import { age, approvalConfirmation, canRetryAct, formatSummaryCheck, formatSummaryStats, neededPreview, reviewsWhileVerifying, stageOf } from "./format";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
-import { ProvidersPanel } from "./ProvidersPanel";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY, SupervisorDay } from "./SupervisorDay";
 import { stateFamily } from "./tint";
 import { optical, radius, space, type } from "./tokens";
@@ -57,9 +56,9 @@ const NO_MERGED_ROWS: MergedRow[] = [];
 const NO_FOLLOW_UPS: FollowUpRow[] = [];
 const NO_FOR_YOU: ForYouShown = { needsYou: null, inFlight: null, recentlyMerged: [], followUps: NO_FOLLOW_UPS, acted: [], error: null, feedError: null };
 
-export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent, onOpenProfile }: {
+export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent }: {
   q: ReturnType<typeof usePrs>; repo: string; preview: PreviewRead | undefined; loginFailed: boolean; retrying: boolean;
-  openAgent?: (agentId: string) => void; onOpenProfile(repo: string): void;
+  openAgent?: (agentId: string) => void;
 }) {
   const queryClient = useQueryClient();
   const pull = useUserRefresh(() => Promise.all([q.refetch(), refreshSupervisorDay(() => queryClient.invalidateQueries({ queryKey: SUPERVISOR_DAY_KEY }))]));
@@ -165,7 +164,6 @@ export function ReviewBoard({ q, repo, preview, loginFailed, retrying, openAgent
           </>
         )}
         {view.kind === "preview" ? null : <RecentlyMerged repo={repo} model={forYou.get(repo.toLowerCase())?.recentlyMerged ?? NO_MERGED_ROWS} onFollowUp={(row) => setAddDraft({ subject: row.pr, title: row.title ?? "" })} />}
-        {sources[0] ? <ProvidersPanel key={sources[0].repo} repo={sources[0].repo} snapshot={engines.get(sources[0].repo.toLowerCase())} onOpenProfile={onOpenProfile} /> : null}
         {sources[0] ? <SupervisorDay repo={sources[0].repo} /> : null}
       </ScrollView>
       {live ? <ReviewSheet key={sel!.key} pr={live} listed={!!listed && view.kind === "full"} canSend={() => !q.keptNow()} onClose={() => setSel(null)} /> : null}

@@ -196,9 +196,16 @@ export const providerSchema = z.object({
 });
 export type ProviderBlock = z.infer<typeof providerSchema>;
 
-export function providerPauses(providers: ProviderBlock[], runtime: RuntimeEntry[] | null) {
+export function providerPauses(
+  providers: readonly (ProviderBlock & { pauses?: readonly RuntimeEntry[] })[],
+  runtime: readonly RuntimeEntry[] | null,
+) {
   const pauses = new Map<string, RuntimeEntry>();
-  for (const entry of runtime ?? providers.flatMap(({ pause }) => pause ? [pause] : [])) {
+  const entries = runtime ?? providers.flatMap(({ pause, pauses: list }) => [
+    ...(list ?? []),
+    ...(pause ? [pause] : []),
+  ]);
+  for (const entry of entries) {
     if (entry.kind === "pause" && !entry.expired && entry.provider && !pauses.has(entry.provider)) {
       pauses.set(entry.provider, entry);
     }
