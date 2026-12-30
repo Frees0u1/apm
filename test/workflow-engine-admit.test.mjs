@@ -532,9 +532,23 @@ test("needsBrowser: the planner's browser mark counts with no overlapping path, 
   const cfg = { verification: [{ name: "shots", paths: ["client/**"], artifact: "a", command: "c", browser: true }] };
   const audit = { paths: ["docs/reports/board-ui-audit-2026-12-29.md"] };
   assert.equal(needsBrowser(audit, cfg), false, "paths alone miss it");
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-1 the report is written"] }, cfg), false, "an AC that names no command does not count");
   assert.equal(needsBrowser({ ...audit, browser: true }, cfg), true);
   assert.equal(needsBrowser({ ...audit, browser: true }, {}), true, "the mark needs no verification entry");
   assert.equal(needsBrowser({ paths: ["client/x.ts"], browser: false }, cfg), true, "false does not undo a path overlap");
+});
+
+test("needsBrowser: an AC that names the command of a browser:true entry needs a browser, like the unmarked #2441 plan (#2478)", () => {
+  const cfg = { verification: [{ name: "shots", paths: ["client/**"], artifact: "a", command: "npm run screenshots", browser: true }, { name: "trace", paths: ["workflow/**"], artifact: "a", command: "npm run trace" }] };
+  const audit = { paths: ["docs/reports/board-ui-audit-2026-12-29.md"] };
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-1 the report exists", "AC-2 `npm run screenshots` ran and the images are in the PR body"] }, cfg), true);
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-2 run npm run screenshots."] }, cfg), true, "whole tokens next to punctuation");
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-2 npm run trace passes"] }, cfg), false, "an entry without browser does not count");
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-2 the report exists"], nonGoals: ["Do not run npm run screenshots"] }, cfg), false, "nonGoals do not count");
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-2 npm run screenshots-x passes"] }, cfg), false, "a longer command is another command");
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-2 xnpm run screenshots"] }, cfg), false, "a longer word before it");
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-2 npm run screenshots"] }, { verification: [] }), false);
+  assert.equal(needsBrowser({ ...audit, ac: ["AC-2 npm run screenshots"] }, {}), false);
 });
 
 test("admit: browser work goes to codex, which runs the browser outside its sandbox after the broker approves (#2466)", () => {
