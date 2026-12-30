@@ -13,6 +13,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { withoutImage } from "./draftImages";
 import { useBoardSubscription } from "./board-subscription";
 import { feedGate } from "./feed-gate";
+import { INDICATOR_A11Y, INDICATOR_WORDS, indicatorStatus } from "./request-indicator";
 import { FeedGate } from "./FeedGate";
 import { useT } from "./i18n";
 import { createSlotTimer } from "./timers";
@@ -685,24 +686,17 @@ function RequestToast(p: ToastProps) {
 
 /* ---------- Requests indicator and list ---------- */
 
-const counts = (rows: RequestRow[]) => ({
-  drafting: rows.filter((r) => r.status === "drafting").length,
-  preview: rows.filter((r) => r.status === "preview").length,
-  filing: rows.filter((r) => r.status === "filing").length,
-  failed: rows.filter((r) => r.status === "failed").length,
-});
-
 // Wide: a chip "1 to review" / "Drafting 1" / "Filing 1" / "1 failed", or a quiet "Requests" otherwise. It always shows: its sheet holds New request.
 export function RequestsIndicator() {
   const t = useT();
   const ctl = useRequests();
   const { c, compact } = useUi();
   if (!ctl) return null;
-  const { drafting, preview, filing, failed } = counts(ctl.rows);
-  const words = failed ? t("requests.indicator.failed", { count: failed }) : preview ? t("requests.indicator.review", { count: preview }) : filing ? t("requests.indicator.filing", { count: filing }) : drafting ? t("requests.indicator.drafting", { count: drafting }) : t("requests.indicator.idle");
+  const { kind, count } = indicatorStatus(ctl.rows);
+  const failed = kind === "failed", preview = kind === "preview";
+  const words = t(INDICATOR_WORDS[kind], { count });
   if (compact) {
-    const n = failed || preview || filing || drafting;
-    const label = failed ? t("requests.indicator.failedA11y", { count: failed }) : preview ? t("requests.indicator.reviewA11y", { count: preview }) : filing ? t("requests.indicator.filingA11y", { count: filing }) : drafting ? t("requests.indicator.draftingA11y", { count: drafting }) : t("requests.indicator.idle");
+    const label = t(INDICATOR_A11Y[kind], { count });
     // A failure shows in words, not only as a red number: "N failed" in a red pill (no icon, so the repository name keeps its room).
     if (failed) {
       return (
@@ -717,10 +711,10 @@ export function RequestsIndicator() {
     return (
       <Press accessibilityRole="button" accessibilityLabel={label} onPress={ctl.openList} hitSlop={2}
         style={{ width: 40, height: 40, borderRadius: radius.control, alignItems: "center", justifyContent: "center" }}>
-        <Icon name={failed ? "AlertCircle" : preview ? "FileText" : "Inbox"} size={16} color={failed ? c.statusDanger : preview ? c.accent : c.foregroundMuted} />
-        {n ? (
-          <View style={{ position: "absolute", top: 4, right: 4, minWidth: 16, height: 16, borderRadius: radius.card, paddingHorizontal: space[1], alignItems: "center", justifyContent: "center", backgroundColor: failed ? c.statusDanger : c.accent }}>
-            <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: failed ? c.surface0 : c.accentForeground, fontVariant: TABULAR }}>{n}</Text>
+        <Icon name={preview ? "FileText" : "Inbox"} size={16} color={preview ? c.accent : c.foregroundMuted} />
+        {count ? (
+          <View style={{ position: "absolute", top: 4, right: 4, minWidth: 16, height: 16, borderRadius: radius.card, paddingHorizontal: space[1], alignItems: "center", justifyContent: "center", backgroundColor: c.accent }}>
+            <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: c.accentForeground, fontVariant: TABULAR }}>{count}</Text>
           </View>
         ) : null}
       </Press>
@@ -732,7 +726,7 @@ export function RequestsIndicator() {
 }}>
       {failed ? <Icon name="AlertCircle" size={14} color={c.statusDanger} />
         : preview ? <Icon name="FileText" size={14} color={c.accent} />
-        : filing || drafting ? <Spinner color={c.foregroundMuted} />
+        : kind === "filing" || kind === "drafting" ? <Spinner color={c.foregroundMuted} />
         : <Icon name="Inbox" size={14} color={c.foregroundMuted} />}
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: failed ? c.statusDanger : preview ? c.accent : c.foreground, fontVariant: TABULAR }}>{words}</Text>
     </Press>
