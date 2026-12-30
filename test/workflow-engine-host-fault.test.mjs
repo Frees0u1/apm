@@ -46,6 +46,7 @@ test("N failures of different runs in the window record the fact and open one ca
   s.tickOnce();
   assert.equal(hostFaultActive(s.engine.state), true);
   assert.deepEqual(s.open(), [["host-fault", "host-fault:paseo-transport"]], "one card; the earlier per-run card is dismissed");
+  assert.equal(decisions.openDecisions(s.dir)[0].target, "host", "host-fault decision targets host");
   s.tickOnce();
   assert.equal(s.open().length, 1, "a later tick opens no second card");
   assert.equal(readStalls(s.engine.state).length, 3, "the stalls stay");
