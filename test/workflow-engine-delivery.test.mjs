@@ -1422,18 +1422,20 @@ test("collect: a no_report run also records its skills (#1026)", async (t) => {
   assert.deepEqual(got.skills.skills.map((x) => x.name), ["oil-ui"]);
 });
 
-// An accepted design (the PR is no longer a draft) never goes back to PendingDesign.
 test("collect: only a current structured model key error skips both re-asks", async (t) => {
   const { collect } = await import("../workflow/lib/engine/delivery.mjs");
   const error = "failed to construct executor: unknown model key retired: model not found";
-  for (const kind of ["fatal", "prose", "stale", "other"]) {
+  for (const kind of ["fatal", "prose", "stale", "previous", "other"]) {
     const s = setup(t);
     const r = await implementerRun(s);
+    if (kind === "previous") {
+      runs.updateRun(s.dir, r.run, { delivery: { dispatchedAt: new Date(s.engine.now()).toISOString(), previousTurn: "old" } });
+    }
     const lastTurn = s.mem.lastTurn;
     s.mem.lastTurn = (handle) => {
       const turn = lastTurn(handle);
       if (!turn || kind === "prose") return turn;
-      return { ...turn, error: kind === "other" ? "model not found" : error,
+      return { ...turn, id: kind === "previous" ? "old" : turn.id, error: kind === "other" ? "model not found" : error,
         at: kind === "stale" ? "2020-01-01T00:00:00Z" : turn.at };
     };
     for (let i = 0; i < (kind === "fatal" ? 1 : 3); i++) {
@@ -1461,6 +1463,7 @@ test("collect: only a current structured model key error skips both re-asks", as
   }
 });
 
+// An accepted design (the PR is no longer a draft) never goes back to PendingDesign.
 const implementerRun = async (s, run = "i1") => {
   const r = runs.createRun(s.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", run }, s.engine.now()), s.engine.now());
   runs.transition(s.dir, r.run, "starting", {}, s.engine.now());

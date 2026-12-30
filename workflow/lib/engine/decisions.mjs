@@ -236,8 +236,6 @@ const openOne = (state, id) => {
 const notMaintainer = (by, maintainers) =>
   !maintainers.length ? "the configured maintainers could not be read (fix the config)" : by ? `"${by}" is not in configured maintainers (${maintainers.join(", ")})` : `no GitHub login: sign in with gh as one of the configured maintainers (${maintainers.join(", ")})`;
 
-
-
 export function decide(st, id, option, { pattern, note = null, by = null, fromAgent = false, on = null, supervisorMode = "autopilot", maintainers = null, now = Date.now() } = {}) {
   const state = stateOf(st);
   return state.lock("decisions", () => {

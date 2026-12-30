@@ -49,6 +49,10 @@ test("a model key stall rejects plain agent holds and reopens after a signal", a
   assert.deepEqual(s.store.runtime({ kind: "hold" }), []);
   const { setMode } = await import("../workflow/lib/supervisor-mode.mjs");
   setMode(s.dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  answer(s);
+  applyDecision(s.engine, decisions.readDecision(s.dir, s.d.id), { authorized: false, now: T0 + 1000 });
+  assert.equal(decisions.readDecision(s.dir, s.d.id).status, "open");
+  assert.deepEqual(s.store.runtime({ kind: "hold" }), []);
   answer(s, { fromAgent: true, on: parseOn("main-green") });
   apply(s);
   const out = await holdReleaseStep(s.engine, s.state);
