@@ -4,7 +4,41 @@ import { NOTIFY_EVENTS } from "../shared/notify-events.mjs";
 import type { MessageKey } from "./i18n/index.ts";
 
 type NotifyChannel = "push" | "inbox" | "off";
-export const NOTIFY_ROWS = NOTIFY_EVENTS.map((e) => ({ id: e.id, category: e.category }));
+
+const EVENT_LABEL_KEYS: Record<string, MessageKey> = {
+  "report.needs-you": "settings.notifications.event.report.needs-you",
+  "report.status": "settings.notifications.event.report.status",
+  "follow-up.report": "settings.notifications.event.follow-up.report",
+  "follow-up.needs-you": "settings.notifications.event.follow-up.needs-you",
+  "engine.stalled": "settings.notifications.event.engine.stalled",
+  "engine.host-overloaded": "settings.notifications.event.engine.host-overloaded",
+  "permission.waiting": "settings.notifications.event.permission.waiting",
+  "permission.still-waiting": "settings.notifications.event.permission.still-waiting",
+  "supervisor.escalate": "settings.notifications.event.supervisor.escalate",
+  "supervisor.reauth-needed": "settings.notifications.event.supervisor.reauth-needed",
+  "pr.ready": "settings.notifications.event.pr.ready",
+  "pr.merged": "settings.notifications.event.pr.merged",
+  "issue.blocked": "settings.notifications.event.issue.blocked",
+};
+
+const MODE_LABEL_KEYS: Record<string, MessageKey> = {
+  idle: "engine.supervisorMode.idle",
+  copilot: "engine.supervisorMode.copilot",
+  autopilot: "engine.supervisorMode.autopilot",
+};
+
+const CHANNEL_LABEL_KEYS: Record<NotifyChannel, MessageKey> = {
+  push: "shell.channel.push",
+  inbox: "shell.channel.inbox",
+  off: "shell.channel.off",
+};
+
+export const NOTIFY_ROWS = NOTIFY_EVENTS.map((e) => ({ id: e.id, category: e.category, labelKey: EVENT_LABEL_KEYS[e.id] }));
+
+export const eventLabel = (id: string, t: (key: MessageKey) => string): string => {
+  const key = EVENT_LABEL_KEYS[id];
+  return key ? t(key) : id;
+};
 
 type EventConfig = { channel?: NotifyChannel; modes?: Record<string, unknown> };
 const eventsOf = (config: Record<string, unknown>): Record<string, EventConfig | undefined> =>
@@ -51,5 +85,23 @@ export const writeRequest = (profile: string | null | undefined, id: string, rea
 export const historyPane = (q: { isLoading: boolean; error: unknown; entries: number | undefined }): "loading" | "error" | "empty" | "list" =>
   q.isLoading ? "loading" : q.error && q.entries === undefined ? "error" : q.entries ? "list" : "empty";
 
+const isChannel = (v: unknown): v is NotifyChannel => v === "push" || v === "inbox" || v === "off";
+type ModeRule = { mode: string; channel: NotifyChannel };
+
+// Per-mode channel overrides for one event. Reads both the `{ channel }` schema object and string shorthand used in fixtures.
+export function modeRulesOf(config: Record<string, unknown>, id: string): ModeRule[] {
+  const modes = eventsOf(config)[id]?.modes;
+  if (!modes || typeof modes !== "object") return [];
+  const out: ModeRule[] = [];
+  for (const [mode, entry] of Object.entries(modes)) {
+    const ch = typeof entry === "string" ? entry : (entry as { channel?: unknown } | null)?.channel;
+    if (isChannel(ch)) out.push({ mode, channel: ch });
+  }
+  return out;
+}
+
+export const formatModeRules = (rules: ModeRule[], t: (key: MessageKey) => string): string =>
+  rules.map((r) => `${MODE_LABEL_KEYS[r.mode] ? t(MODE_LABEL_KEYS[r.mode]) : r.mode}: ${t(CHANNEL_LABEL_KEYS[r.channel])}`).join(", ");
+
 // True when the event has a per-mode rule: it can win over the base channel.
-export const hasModeRule = (config: Record<string, unknown>, id: string): boolean => Object.keys(eventsOf(config)[id]?.modes ?? {}).length > 0;
+export const hasModeRule = (config: Record<string, unknown>, id: string): boolean => modeRulesOf(config, id).length > 0;
