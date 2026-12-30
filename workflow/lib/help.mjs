@@ -291,8 +291,10 @@ Work
   supervisor ack <id...> [--reason <text>] [--skip-approval <reason>]
                                             record that a briefed event is handled; the engine never briefs an acked
                                             event again (an unknown or acked id is no error). A verified review whose
-                                            brief says approvedOnHead false is refused (nothing acked) unless
-                                            --skip-approval gives a reason; run supervisor approve for it first
+                                            brief says approvedOnHead false is refused (nothing acked) unless live
+                                            reviews confirm a maintainer approval on the same PR and head, or
+                                            --skip-approval gives a reason; run supervisor approve for it first,
+                                            and use --skip-approval only when the live check cannot confirm it
   supervisor defect <issue> --title <text>  record a process-defect issue the supervisor filed (the summary counts an issue once)
   supervisor summary [--json] [--since <iso>]
                                             the supervisor's work since then (default 1d): swaps, permissions, code, defects
@@ -462,7 +464,7 @@ Work
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   state export                              print every state record kind and the runtime entries as one JSON document
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--slow-rpc [--method <prefix>]] [--json]
+  stats [--since <7d|12h|date|yesterday|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--slow-rpc [--method <prefix>]] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
                                             transcripts on this machine; nothing is recorded. --json lists every run.
@@ -477,6 +479,10 @@ Work
                                             --slow-rpc instead reads ws_slow_request lines from Paseo's daemon log
                                             in-process (default --since 7d) and prints only time, method and duration
                                             ms. --method <prefix> keeps matching methods
+                                            --since yesterday reports the previous full calendar day in
+                                            config.report.timeZone (host zone when unset) as [since, until).
+                                            --json adds until (ISO for yesterday, else null). --flow, --tabs,
+                                            --slow-rpc and --quality reject --since yesterday with exit 2
 
 Maintenance
   lint                                      lint the kit's own skills and agents

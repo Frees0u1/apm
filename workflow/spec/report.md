@@ -138,13 +138,13 @@ Each matching line must parse as JSON, have `msg === "ws_slow_request"`, have a 
 
 ## Delivery metrics
 
-`apm-flow stats --json` includes a `delivery` block. Text output adds a "Delivery" section. With `--since all`, `delivery` is `null`.
+`apm-flow stats --json` includes a `delivery` block and an `until` key. Text output adds a "Delivery" section. With `--since all`, `delivery` is `null`. `until` is an ISO timestamp for `--since yesterday`, else null.
 
 The delivery source uses run facts from a valid activity projection. If the projection is unavailable or invalid, the source reads version 2 run records with `runsStore.peek()`. The source sorts both sets of runs by admission time and run ID.
 
 The read-only merge query folds legacy event lines in memory to match the result of migration. The delivery source makes no GitHub calls and leaves the state directory unchanged.
 
-The current window starts at `--since` (default `30d`) and ends at the current time. The previous window has the same length and ends at `--since`. Both are half-open `[start, end)`. A PR belongs to the window of its `merged` event. Runs match by `ref.pr`, or `ref.issue` before a PR exists.
+The current window starts at `--since` (default `30d`) and ends at the current time. The previous window has the same length and ends at `--since`. Both are half-open `[start, end)`. A PR belongs to the window of its `merged` event. Runs match by `ref.pr`, or `ref.issue` before a PR exists. `--since yesterday` reports the previous full calendar day in `config.report.timeZone` (host zone when unset) as `[since, until)`; its previous window is the calendar day before yesterday in the same zone, whose length can differ across a clock change. `--since yesterday` rejects `--flow`, `--tabs`, `--slow-rpc` and `--quality` with exit 2.
 
 - **Merged PRs**: `merged` events in the window.
 - **Median cycle time** (mean of two middle values for an even count): from first implementer start (`times.started`, else `times.admitted`) to `merged`, for merged PRs with a start (`cycleN` counts them).

@@ -819,3 +819,50 @@ test("approvedOnHead depends on the reviews being complete, not on a long commen
   assert.equal("approvedOnHead" in withFlags({ complete: false, reviewsComplete: false }).proof, false);
   assert.equal("approvedOnHead" in withFlags({ complete: false }).proof, false, "an older snapshot falls back to complete");
 });
+
+test("a confirmed approval on the same PR head acks at once; other heads and mixed batches keep the guard (#2595)", (t) => {
+  const dir = tmp(t);
+  const x = reviewEvent(dir, reviewSnap(rv("alice", "APPROVED", OLDER)));
+  const st = stateOf(dir);
+  const confirmed = (pr, head) => pr === 7 && head === HEAD;
+
+  // AC-1: a live approval on the same PR and full head acks at once with no skip reason.
+  assert.deepEqual(cliAck(st, [x.key], { by: "supervisor:a1", reason: "handled", now: T0 + 1, isApprovedOnHead: confirmed }).acked, [x.key]);
+  assert.equal(ledgerOn(dir)[x.key].acked.reason, "handled");
+  assert.equal("skipApproval" in ledgerOn(dir)[x.key].acked, false);
+  const firstAck = readEvents(dir).find((e) => e.kind === "supervisor.ack");
+  assert.equal(firstAck.skipApproval, undefined);
+  assert.equal(firstAck.skippedIds, undefined);
+
+  // AC-2 and AC-3 use a fresh ledger: one confirmed review, one unconfirmed review and one plain event.
+  const dir2 = tmp(t);
+  const y = reviewEvent(dir2, reviewSnap(rv("alice", "APPROVED", OLDER)));
+  const plain = Object.values(ledgerOn(dir2)).find((i) => i.kind === "blocked");
+  plain.key = plain.id;
+  const st2 = stateOf(dir2);
+  st2.doc("supervisor").update((cur) => ({
+    ...cur,
+    ledger: { ...cur.ledger, stale: { id: "stale", kind: "review", subject: { pr: 7, head: OLDER, verdict: "pass", approvedOnHead: false }, deliveries: [], acked: null, first: T0 } },
+  }));
+  // A different PR, a different head and a throwing checker each keep the all-or-nothing refusal.
+  assert.throws(() => cliAck(st2, [y.key], { by: "supervisor:a1", now: T0 + 1, isApprovedOnHead: () => false }), /--skip-approval/);
+  assert.throws(() => cliAck(st2, [y.key], { by: "supervisor:a1", now: T0 + 1, isApprovedOnHead: (pr, head) => pr === 99 && head === HEAD }), /--skip-approval/);
+  assert.throws(() => cliAck(st2, [y.key], { by: "supervisor:a1", now: T0 + 1, isApprovedOnHead: () => { throw new Error("read failed"); } }), /--skip-approval/);
+  assert.equal(ledgerOn(dir2)[y.key].acked, null);
+  assert.equal(readEvents(dir2).filter((e) => e.kind === "supervisor.ack").length, 0);
+
+  // A mixed batch with one confirmed review, one unconfirmed review and one plain event refuses as a whole.
+  assert.throws(() => cliAck(st2, [plain.key, y.key, "stale"], { by: "supervisor:a1", now: T0 + 2, isApprovedOnHead: confirmed }), /stale/);
+  assert.equal(ledgerOn(dir2)[y.key].acked, null);
+  assert.equal(ledgerOn(dir2).stale.acked, null);
+  assert.equal(ledgerOn(dir2)[plain.key].acked, null);
+  // With a skip reason the confirmed review and the plain event get plain acks; only the unconfirmed review is skipped.
+  const mixed = cliAck(st2, [plain.key, y.key, "stale"], { by: "supervisor:a1", reason: "handled", skipApproval: "live check missed one", now: T0 + 3, isApprovedOnHead: confirmed });
+  assert.deepEqual(mixed.acked.sort(), [plain.key, y.key, "stale"].sort());
+  assert.equal("skipApproval" in ledgerOn(dir2)[y.key].acked, false);
+  assert.equal("skipApproval" in ledgerOn(dir2)[plain.key].acked, false);
+  assert.equal(ledgerOn(dir2).stale.acked.skipApproval, "live check missed one");
+  const mixedEvent = readEvents(dir2).find((e) => e.kind === "supervisor.ack");
+  assert.equal(mixedEvent.skipApproval, "live check missed one");
+  assert.deepEqual(mixedEvent.skippedIds, ["stale"]);
+});

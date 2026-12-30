@@ -22,7 +22,7 @@ import { readRepoBase } from "./config/repo-base.mjs";
 import { isMaintainer } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
-import { approvedOnHead } from "./supervisor-approval.mjs";
+import { liveApprovedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
 import { contractChanges, isContractTestFile, normalizeRepoPath } from "./core-contracts.mjs";
 import { toolsFor } from "./providers/index.mjs";
@@ -213,19 +213,6 @@ function assertNoCoreContractChanges({ prNum, slug, baseOid, head, changedFiles,
       .join(", ");
     throw gateError("core-contract", `PR #${prNum} changes a core contract: ${summary}`);
   }
-}
-
-// True when a maintainer's newest Approve/Request-changes review on commit `head` is an approval (merge.mjs approvalOf).
-// Reads every page of the PR's reviews; a failed read throws, so the caller refuses (fail closed).
-function liveApprovedOnHead(prNum, slug, head, maintainers, ghExec) {
-  let out;
-  try {
-    out = ghExec(["api", `repos/${slug}/pulls/${prNum}/reviews`, "--paginate", "--jq", '.[] | [.user.login, .state, .commit_id] | @tsv']);
-  } catch (e) {
-    throw new Error(`PR #${prNum} reviews could not be read: ${firstLine(e)}`, { cause: e });
-  }
-  const reviews = String(out || "").split("\n").map((l) => l.split("\t")).map(([login, state, commit]) => ({ login, state, commit }));
-  return approvedOnHead(reviews, head, maintainers);
 }
 
 // Deterministically verifies every PR approval gate and submits an `automated review` APPROVE bound to `commit_id`.
