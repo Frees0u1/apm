@@ -115,7 +115,7 @@ If a source file disappears during the scan, the writer treats it as an inventor
 
 The read-only merge query folds legacy event lines in memory and preserves repeated events. See [Delivery metrics](report.md#delivery-metrics).
 
-For a bounded `--since` window, `readStatsState` reads event day files in one pass from `since - 6h`. It collects permission, ask, and merge events and filters them in memory. Queries earlier than that bound, or with `--since all`, call `source.events` directly. The transcript digest cache lives at `$XDG_CACHE_HOME/apm/stats/transcripts.json`, outside the state directory. Plain `stats` leaves the state directory unchanged.
+For a bounded `--since` window, `readStatsState` reads event day files in one pass from `since - 6h`. It collects permission, ask, and merge events and filters them in memory to `[since, until)` (`until` is null for an open window). Queries earlier than that bound, or with `--since all`, call `source.events` directly. The transcript digest cache lives at `$XDG_CACHE_HOME/apm/stats/transcripts.json`, outside the state directory. Plain `stats` leaves the state directory unchanged. `readStatsState` takes an optional upper bound for `--since yesterday`; each query keeps its own lower bound, and a delivery read for the previous window starts before the cached bound.
 
 ### Line history
 

@@ -15,6 +15,7 @@ import { openStatsCache } from "./stats-cache.mjs";
 import os from "node:os";
 import path from "node:path";
 import { addTokens, GROUP_BY, group, human, minutes, money, ROLES, TOKEN_KEYS, zeroTokens as zero } from "../../shared/stats-view.mjs";
+import { addCalendarDays, dayStart, localParts, localToInstant, resolveTimeZone } from "../../shared/time-zone.mjs";
 
 export { GROUP_BY, group, human, minutes, money, ROLES };
 
@@ -166,7 +167,7 @@ function startsNewClaudeRun(cur, c) {
   return c.phase !== cur.phase || Boolean(c.issue && c.issue !== cur.issue);
 }
 
-function claudeRunsFromDigest(digest, base, prices = {}, since = 0) {
+function claudeRunsFromDigest(digest, base, prices = {}, since = 0, until = null) {
   const runs = [];
   let cur = null;
   const open = (c) => {
@@ -183,7 +184,8 @@ function claudeRunsFromDigest(digest, base, prices = {}, since = 0) {
     if (!cur) open(c && !base.fixed ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
     // A new role or phase starts a new run; a passing mention of another issue does not.
     else if (startsNewClaudeRun(cur, c)) open({ ...c, issue: c.issue ?? cur.issue, pr: c.pr ?? cur.pr });
-    if (t === null || t < since) continue;
+    // Prompts outside the window still classify, so a session that started before `since` keeps its role.
+    if (!inStatsWindow(t, since, until)) continue;
     cur.times.push(t);
     if (u) seen.set(u[0], [seen.get(u[0])?.[0] || cur, u[1], u]);
   }
@@ -199,9 +201,20 @@ function claudeRunsFromDigest(digest, base, prices = {}, since = 0) {
 // One Claude Code transcript (a session or a subagent) as runs. A prompt that names another role or issue starts a new
 // run, so an implementer called back to land counts its landing as a lander run. base: { id, role, issue, pr, label }
 // to use until a prompt says otherwise. Only entries at or after `since` count; earlier prompts still classify.
-export function claudeRuns(entries, base, prices = {}, since = 0) {
-  return claudeRunsFromDigest(claudeDigest(entries), base, prices, since);
+export function claudeRuns(entries, base, prices = {}, since = 0, until = null) {
+  return claudeRunsFromDigest(claudeDigest(entries), base, prices, since, until);
 }
+
+// Whether a timestamp falls in [since, until). A null timestamp never counts; a nullish upper bound is an open window.
+const inStatsWindow = (t, since, until) => t !== null && t >= since && (until === null || until === undefined || t < until);
+
+// The last Codex cumulative row before `bound` (null when none). Token counts are cumulative, so a window's tokens
+// are the last row before `until` less the last row before `since`.
+const lastCountBefore = (counts, bound) => {
+  let row = null;
+  for (const r of counts) if (r[0] !== null && r[0] < bound) row = r;
+  return row;
+};
 
 const parse = (line) => {
   try {
@@ -346,7 +359,7 @@ function readClaudeDigest(file, stat, cache, onParse) {
   return digest;
 }
 
-export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects, runRecords = [], cache, onParse } = {}) {
+export function readClaude(root, worktreeDir, { since = 0, until = null, prices = {}, projects, runRecords = [], cache, onParse } = {}) {
   const runs = [];
   const registry = registryOf(runRecords);
   const folderOf = new Map(registry.cwds.map((c) => [claudeSlug(c), c]));
@@ -365,9 +378,9 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
         if (st) {
           const digest = readClaudeDigest(file, st, store, onParse);
           // The supervisor is a long session in the primary checkout: one run for all of it, whatever it was asked.
-          runs.push(...claudeRunsFromDigest(digest, sessionBase(session, { isSupervisor: digest.isSupervisor, record, dirIssue }), prices, since));
+          runs.push(...claudeRunsFromDigest(digest, sessionBase(session, { isSupervisor: digest.isSupervisor, record, dirIssue }), prices, since, until));
         }
-        runs.push(...subagentRuns(path.join(dir, session, "subagents"), { fallbackIssue: record?.issue ?? dirIssue, prices, since, cache: store, onParse }));
+        runs.push(...subagentRuns(path.join(dir, session, "subagents"), { fallbackIssue: record?.issue ?? dirIssue, prices, since, until, cache: store, onParse }));
       }
     }
   } finally {
@@ -377,7 +390,7 @@ export function readClaude(root, worktreeDir, { since = 0, prices = {}, projects
 }
 
 // The runs of one session's subagents. fallbackIssue: the session's issue, for a subagent that names none.
-function subagentRuns(subDir, { fallbackIssue, prices, since, cache, onParse }) {
+function subagentRuns(subDir, { fallbackIssue, prices, since, until = null, cache, onParse }) {
   if (!fs.existsSync(subDir)) return [];
   const runs = [];
   const subs = fs
@@ -404,7 +417,7 @@ function subagentRuns(subDir, { fallbackIssue, prices, since, cache, onParse }) 
     const role = x.fromMeta?.role || ((x.meta.spawnDepth || 1) >= 2 ? "reviewer" : "other");
     const base = { id: x.id, role, issue: issueOf(x) ?? fallbackIssue, pr: x.fromMeta?.pr ?? null, label: x.meta.description || "" };
     const digest = readClaudeDigest(x.file, st, cache, onParse);
-    runs.push(...claudeRunsFromDigest(digest, base, prices, since));
+    runs.push(...claudeRunsFromDigest(digest, base, prices, since, until));
   }
   return runs;
 }
@@ -467,31 +480,28 @@ function codexDigest(entries) {
   };
 }
 
-function codexRunFromDigest(digest, root, prices = {}, since = 0, registry = registryOf()) {
+function codexRunFromDigest(digest, root, prices = {}, since = 0, { until = null, registry = registryOf() } = {}) {
   if (!digest?.cwd || !inRepo(digest.cwd, [root, ...registry.cwds])) return null;
   // The primary checkout also holds the maintainer's own sessions: only a session key names a record there.
   const record = registry.session(digest.id) ?? (digest.cwd === root ? null : registry.cwd(digest.cwd));
   const c = record || digest.promptClass;
   const totals = (row) => (row ? { input: row[1], output: row[2], cacheRead: row[3], cacheWrite: row[4], cacheWrite1h: 0 } : zero());
-  let beforeRow = null;
-  let messages = 0;
-  for (const row of digest.counts) {
-    if (row[0] !== null && row[0] < since) beforeRow = row;
-    if (row[0] !== null && row[0] >= since) messages++;
-  }
-  const before = totals(beforeRow);
-  const t = totals(digest.counts.at(-1));
+  const before = totals(lastCountBefore(digest.counts, since));
+  // The last total before `until` (the last row for an open window) less the last total before `since`.
+  const t = totals(until === null || until === undefined ? digest.counts.at(-1) : lastCountBefore(digest.counts, until));
   TOKEN_KEYS.forEach((k) => (t[k] = Math.max(0, t[k] - before[k])));
-  const times = digest.times.filter((x) => x >= since);
+  const messages = digest.counts.filter((row) => inStatsWindow(row[0], since, until)).length;
+  const times = digest.times.filter((x) => inStatsWindow(x, since, until));
   if (!times.length) return null;
   const run = { provider: "codex", id: digest.id ?? undefined, ...c, issue: c.issue ?? issueFromDir(digest.cwd), label: "", times, byModel: { [digest.model]: t }, messages };
   return finishRun(run, prices);
 }
 
-// One Codex session as a run, or null when it ran elsewhere or not since `since`. Token counts are cumulative: the
-// run's tokens are the last total less the last total before `since`.
-export function codexRun(entries, root, prices = {}, since = 0, registry = registryOf()) {
-  return codexRunFromDigest(codexDigest(entries), root, prices, since, registry);
+// One Codex session as a run, or null when it ran elsewhere or not in [since, until). Token counts are
+// cumulative: the run's tokens are the last total before `until` (the last row for an open window) less the last
+// total before `since`.
+export function codexRun(entries, root, prices = {}, since = 0, { until = null, registry = registryOf() } = {}) {
+  return codexRunFromDigest(codexDigest(entries), root, prices, since, { until, registry });
 }
 
 function walkJsonlFiles(dirs) {
@@ -543,7 +553,7 @@ function readCodexDigest(file, stat, roots, store, onParse) {
 
 // `sessions` holds YYYY/MM/DD/*.jsonl. Codex moves a finished session to `archived_sessions` (by default next to
 // `sessions`), which keeps its files in the top folder. A session in both folders counts once.
-export function readCodex(root, { since = 0, prices = {}, sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions"), archived = path.join(path.dirname(sessions), "archived_sessions"), runRecords = [], cache, onParse } = {}) {
+export function readCodex(root, { since = 0, until = null, prices = {}, sessions = path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "sessions"), archived = path.join(path.dirname(sessions), "archived_sessions"), runRecords = [], cache, onParse } = {}) {
   const runs = new Map();
   const registry = registryOf(runRecords);
   const roots = [root, ...registry.cwds];
@@ -556,7 +566,7 @@ export function readCodex(root, { since = 0, prices = {}, sessions = path.join(p
       if (!st) continue;
       const digest = readCodexDigest(f, st, roots, store, onParse);
       if (!digest) continue;
-      const run = codexRunFromDigest(digest, root, prices, since, registry);
+      const run = codexRunFromDigest(digest, root, prices, since, { until, registry });
       if (!run) continue;
       // An archived copy of a session still in `sessions` is the same session: keep the one with more messages.
       const key = run.id || f;
@@ -574,20 +584,38 @@ export function parseSince(value, now = Date.now()) {
   const m = /^(\d+)([dh])$/.exec(value);
   if (m) return now - Number(m[1]) * (m[2] === "d" ? 86400_000 : 3600_000);
   const t = Date.parse(value);
-  if (!Number.isFinite(t)) throw new Error(`--since: a duration such as 7d or 12h, a date such as 2026-12-01, or all (got "${value}")`);
+  if (!Number.isFinite(t)) throw new Error(`--since: a duration such as 7d or 12h, a date such as 2026-12-01, yesterday, or all (got "${value}")`);
   return t;
 }
 
+// The stats window for a `--since` value: { since, until, yesterday }. Only `yesterday` has an upper bound:
+// the previous full calendar day in the zone, [since, until) = yesterday 00:00 to today 00:00. Every other input
+// delegates to parseSince with a null upper bound. One clock reading: `now` sets both bounds. `timeZoneValue` is
+// config.report.timeZone; an invalid name falls back to the host zone. `previous` (for delivery comparisons) is the
+// calendar day before yesterday in the same zone.
+export function parseStatsWindow(value, now = Date.now(), timeZoneValue) {
+  if (value !== "yesterday") return { since: parseSince(value, now), until: null, yesterday: false };
+  const { timeZone } = resolveTimeZone(timeZoneValue);
+  const until = dayStart(now, timeZone);
+  const today = localParts(now, timeZone);
+  const yesterdayParts = addCalendarDays(today, -1);
+  const beforeParts = addCalendarDays(today, -2);
+  const midnight = (p) => localToInstant({ year: p.year, month: p.month, day: p.day }, timeZone);
+  const since = midnight(yesterdayParts);
+  const prevSince = midnight(beforeParts);
+  return { since, until, previous: { since: prevSince, until: since }, yesterday: true };
+}
+
 // root: the primary checkout. Run from a linked worktree, config.root is that worktree, whose transcripts are a subset.
-// Each run counts only its activity at or after `since`.
+// Each run counts only its activity in [since, until) (until is null for an open window).
 // runRecords: the engine's run records, which name the Paseo worktrees and sessions of this repository's runs.
-export function collect(config, { root = config.root, since = 0, projects, sessions, archived, runRecords = [], cache, onParse } = {}) {
+export function collect(config, { root = config.root, since = 0, until = null, projects, sessions, archived, runRecords = [], cache, onParse } = {}) {
   const prices = config.stats?.prices || {};
   const { store, own } = resolveCache(cache);
   try {
     const runs = [
-      ...readClaude(root, config.worktreeDir, { since, prices, projects, runRecords, cache: store ?? false, onParse }),
-      ...readCodex(root, { since, prices, sessions, archived, runRecords, cache: store ?? false, onParse }),
+      ...readClaude(root, config.worktreeDir, { since, until, prices, projects, runRecords, cache: store ?? false, onParse }),
+      ...readCodex(root, { since, until, prices, sessions, archived, runRecords, cache: store ?? false, onParse }),
     ];
     return runs.sort((a, b) => String(a.start).localeCompare(String(b.start)));
   } finally {
@@ -799,10 +827,23 @@ function parseSinceMs(value) {
   return typeof value === "string" ? Date.parse(value) : value;
 }
 
-export function readStatsState(dir, since, source = deliverySource(dir)) {
+export function readStatsState(dir, since, untilOrSource, source) {
+  // Backward compatible: the third argument used to be the source.
+  let until = null;
+  if (untilOrSource !== undefined && typeof untilOrSource === "object" && untilOrSource !== null && typeof untilOrSource.events === "function") {
+    source = untilOrSource;
+  } else {
+    until = untilOrSource ?? null;
+    source ??= deliverySource(dir);
+  }
   const runRecords = source.runs();
   const baseSince = parseSinceMs(since);
-  let read = source.events;
+  const baseUntil = parseSinceMs(until);
+  const beforeUntil = (events) =>
+    baseUntil === null || baseUntil === undefined || !Number.isFinite(baseUntil)
+      ? events
+      : events.filter((e) => Date.parse(e.at) < baseUntil);
+  let read = ({ since: reqSince = null, kinds } = {}) => beforeUntil(source.events({ since: reqSince, kinds }));
   if (baseSince != null && Number.isFinite(baseSince)) {
     const lowerBound = baseSince - MAX_ALLOW_MS;
     const cached = source.events({ since: lowerBound, kinds: STATS_EVENT_KINDS });
@@ -810,9 +851,11 @@ export function readStatsState(dir, since, source = deliverySource(dir)) {
       const reqFrom = parseSinceMs(reqSince);
       if (Number.isNaN(reqFrom)) return [];
       if (reqFrom == null || reqFrom < lowerBound || (kinds && [...kinds].some((k) => !STATS_EVENT_KINDS.has(k)))) {
-        return source.events({ since: reqSince, kinds });
+        // A delivery read for the previous window starts before the cached lower bound;
+        // the upper bound still applies.
+        return beforeUntil(source.events({ since: reqSince, kinds }));
       }
-      return cached.filter((e) => (!kinds || kinds.has(e.kind)) && Date.parse(e.at) >= reqFrom);
+      return beforeUntil(cached.filter((e) => (!kinds || kinds.has(e.kind)) && Date.parse(e.at) >= reqFrom));
     };
   }
   return {

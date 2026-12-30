@@ -77,6 +77,8 @@ The suite runs inside a provider's sandbox because `test/setup.mjs` (loaded befo
 
 Maintainer-only commands ask. A grant, a local entry or an unattended run cannot approve them. The broker sets `held: "admin-ask"` and gives the card no grant pattern. Only the maintainer can allow one call or deny it, with the supervisor exceptions in section 4. The filing rules below still apply.
 
+Two read forms of an admin command are the exception. The broker approves `engine non-blocking [--json]` and `supervisor mode [--json]` with no card. The broker holds every other word after them as `admin-ask`. These words include a mode, `--by`, `--authorize`, `--bind-claim` and a shell variable. A unit that uses `xargs`, a redirect or an unsafe shape is also held. A configured deny rule still wins.
+
 The engine replaces the shared deny list on refresh. It adds prompts to the existing ask list. Mixed commands use separate read prefixes. For agy, replace a parent rule such as `command(apm-flow engine)` with specific read rules such as `command(apm-flow engine status)`. The kit ignores repository additions until the file passes validation. Bare reads go to the broker.
 
 The broker denies `merge` (engine only), `ci` (maintainer only), `identity token` (secret), `notify emit` (board only) and `epic park` and `epic release` (human login). The provider also denies `merge`.

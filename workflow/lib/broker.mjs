@@ -370,7 +370,7 @@ const INTAKE_MATCH = /^intake-file(?: |$)/;
 const hasAdminAskSub = (cmd) => Object.values(MANIFEST[cmd]?.subs || {}).some((x) => x.ask && x.caps.includes("admin"));
 const isAdminAsk = (u) => Boolean(
   (u.c?.apm?.ask && u.c.apm.key !== "request file" &&
-    (u.c.apm.key !== "engine non-blocking" || !nonBlockingRead(u, u.words))) ||
+    !adminRead(u, u.words)) ||
   (u.c?.xargs && u.c.apm && (u.c.apm.key === "help" || hasAdminAskSub(u.c.apm.key))),
 );
 // Exceptions that may match an unsafe unit: recognized figma-upload, loopback-curl, memory-write, or intake-file.
@@ -450,9 +450,13 @@ const trustedFetch = (url, domains = []) => {
   return { host, trusted: !!host && domains.some((d) => hostIn(host, d)) };
 };
 
-function nonBlockingRead(unit, words) {
-  if (unit.unsafe || unit.c?.xargs || unit.c?.redirect) return false;
-  const index = words.indexOf("non-blocking");
+// Admin read forms with no effect: `engine non-blocking [--json]` and `supervisor mode [--json]`. Any other word
+// (a mode, `--by`, `--authorize`, a variable) is a change and stays admin-ask.
+const ADMIN_READ_KEYS = new Set(["engine non-blocking", "supervisor mode"]);
+function adminRead(unit, words) {
+  const key = unit.c?.apm?.key;
+  if (!ADMIN_READ_KEYS.has(key) || unit.unsafe || unit.c?.xargs || unit.c?.redirect) return false;
+  const index = words.indexOf(key === "supervisor mode" ? "mode" : "non-blocking");
   return index >= 0 && words.slice(index + 1).every((word) => word === "--json");
 }
 
@@ -467,7 +471,7 @@ function maintainerDecision(env, hit, out) {
       if (command[0] === "repos" && command[1] && !Object.hasOwn(MANIFEST.repos.subs, command[1])) {
         return { key: "repos invalid", ask: true };
       }
-      if (command[0] === "engine" && command[1] === "non-blocking" && nonBlockingRead(u, words)) return null;
+      if (adminRead(u, words)) return null;
       return lookup(...command);
     });
   }).filter((entry) => entry?.ask && entry.key !== "request file");
@@ -574,7 +578,7 @@ function judge(u, run, policy) {
   if (!c) return out("pending", needsRule(u));
   if ("apm" in c) {
     if (!c.apm) return out("pending", "needs:command/apm-flow");
-    if (c.apm.key === "engine non-blocking" && nonBlockingRead(u, u.words)) return out("approve", "manifest:engine non-blocking");
+    if (adminRead(u, u.words)) return out("approve", `manifest:${c.apm.key}`);
     if (c.apm.ask && c.apm.key !== "request file") return out("pending", `manifest:${c.apm.key}`, "admin");
     if (!allows(c.apm, run.role)) return out("deny", `manifest:${c.apm.key}`);
 
