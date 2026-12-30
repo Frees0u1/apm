@@ -14,6 +14,25 @@ const tmp = (t) => {
 };
 const T0 = Date.parse("2026-12-06T10:00:00Z");
 
+test("settlement protects live, open and new signals and gates GitHub cleanup", async (t) => {
+  const { settleSignals } = await import("../workflow/lib/engine/signal-expiry.mjs");
+  const { memoryState, filesState } = await import("../workflow/lib/engine/state/index.mjs");
+  const dir = tmp(t);
+  for (const state of [memoryState(), filesState(dir)]) {
+    const engine = { dir, state, now: () => T0, config: { state: { keepDays: 1 } } };
+    for (const key of ["1:land", "2:land", "3:land", "4:land", "5:land"]) {
+      signals.enqueue(state, { key, kind: "github" }, T0 - (key.startsWith("3") ? 86400001 : 1));
+    }
+    signals.enqueue(state, { key: "ready:x:pr-6", kind: "ready" }, T0 - 1);
+    signals.enqueue(state, { key: "ready:x:issue-7", kind: "ready" }, T0);
+    const snap = { issues: [{ number: 1 }, { number: 3 }], prs: [{ number: 2 }] };
+    assert.deepEqual(settleSignals(engine, snap, [], T0), ["ready:x:pr-6"]);
+    engine.gh = {};
+    assert.deepEqual(settleSignals(engine, snap, [{ key: "5:land" }], T0).sort(), ["3:land", "4:land"]);
+    assert.equal(signals.allSignals(state).length, 4);
+  }
+});
+
 test("signals: expiry drops settled or old unacked kinds, never a signal queued at or after `before`, never github or ready", (t) => {
   const dir = tmp(t);
   const DAY = 24 * 60 * 60 * 1000;

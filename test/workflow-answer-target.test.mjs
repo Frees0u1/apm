@@ -377,3 +377,46 @@ test("#2122 AC-7: always on a request held by a user ask is answered once and wr
   assert.equal(formatPermissionAnswer(plain, "run"), `allowed request req-plain of run; grant ${plain.grant.id} (implementer: ${ask.pattern}) applies under every profile`);
   assert.equal(store.grants().length, 1);
 });
+
+test("#2460: admin-ask accepts once or deny, never saves a persistent grant or entry", async (t) => {
+  const { dir, engine, backend, store, startRun } = setup(t);
+  backend.fail = false;
+  const r = startRun();
+  const makeAsk = (pattern = null) => ({
+    subject: "apm-flow profile set Top3 providers.codex.tiers.light gpt-6.2-sol",
+    rule: "manifest:profile set",
+    held: "admin-ask",
+    pattern,
+    at: iso(T0),
+  });
+  updateRun(dir, r.run, {
+    permissions: { "req-once": "pending", "req-deny": "pending", "req-always": "pending", "req-entry": "pending" },
+    asks: {
+      "req-once": makeAsk(null),
+      "req-deny": makeAsk(null),
+      "req-always": makeAsk("apm-flow profile set *"),
+      "req-entry": makeAsk("apm-flow profile set *"),
+    },
+  }, T0);
+  const once = await answerPermission(engine, r.run, "req-once", "once", { by: "alice", backend });
+  assert.equal(once.answer, "once");
+  assert.equal(once.grant, null);
+  assert.equal(backend.sent.at(-1).response.behavior, "allow");
+
+  const denied = await answerPermission(engine, r.run, "req-deny", "deny", { by: "alice", backend });
+  assert.equal(denied.answer, "deny");
+  assert.equal(denied.grant, null);
+  assert.equal(backend.sent.at(-1).response.behavior, "deny");
+
+  const always = await answerPermission(engine, r.run, "req-always", "always", { by: "alice", backend });
+  assert.equal(always.grant, null);
+  assert.match(always.notice, /no grant was written/);
+  assert.equal(backend.sent.at(-1).response.behavior, "allow");
+
+  await assert.rejects(
+    answerPermission(engine, r.run, "req-entry", "always", { by: "alice", backend, entry: { pattern: "apm-flow profile set *", decision: "allow" } }),
+    { code: "INVALID_ANSWER" },
+  );
+  assert.equal(store.grants().length, 0);
+  assert.equal(fs.existsSync(engine.store.permissionsFile), false);
+});

@@ -49,7 +49,7 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
-  { view: "In flight row", file: "InFlight.tsx", component: "InFlightRowView", controls: [["Open agent, review or GitHub", "{label}"]] },
+  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
   { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"], ["Follow-up", '{t("merged.followUpA11y", { pr: row.pr })}']] },
@@ -101,6 +101,13 @@ export const GROUPS = [
     controls: [
       ["Title", '{t("followUp.form.title")}'], ["Issue or PR", '{t("followUp.form.subject")}'], ["Question", '{t("followUp.form.question")}'],
       ["Hints", '{t("followUp.form.hints")}'], ["End date", '{t("followUp.form.until")}'],
+    ],
+  },
+  {
+    view: "Edit follow-up", file: "FollowUpForms.tsx", component: "RewriteBox",
+    controls: [
+      ["Instruction", '{t("followUp.rewrite.instruction")}'], ["Rewrite", '{t("followUp.rewrite.runA11y")}'],
+      ["Accept", '{t("followUp.rewrite.acceptA11y")}'], ["Discard", '{t("followUp.rewrite.discardA11y")}'],
     ],
   },
   {
@@ -166,7 +173,7 @@ export const GROUPS = [
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "DecisionCard",
     controls: [
-      ["Answer", "{answerA11y(o)}"], ["Workflow answer", "{answerA11y(o, recommendedWorkflow?.id === o.id)}"],
+      ["Workflow answer", "{answerA11y(o, recommendedWorkflow?.id === o.id)}"],
       ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'], ["Copy run ID", '{t("needsYou.decision.copyRunA11y", { run: runId })}'],
       ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'],
       ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}'], ["Cancel confirm", "{cancelConfirmA11y(o)}"],

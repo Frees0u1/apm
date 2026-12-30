@@ -18,7 +18,7 @@ export default {
   localProfile,
   paseoModel,
   observableSkills: true,
-  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported" },
+  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", browser: "supported" },
   protectedPaths: () => [localProfile.worktreeFile],
   compile: compileToolRules,
   validateRules: (settings) => validateToolRules("codebuddy", settings),

@@ -217,9 +217,11 @@ const out = {
   "apm.follow-up.missing.get": { followUp: "fu-1", items: [
     { key: "git status", pattern: "git status", shape: "git status", grantable: true, count7d: 4, reason: "The run could not read the working tree." },
     { key: "git log *", pattern: "git log *", shape: "git log *", grantable: true, count7d: 2, reason: null },
-    { key: "git fetch", pattern: null, shape: "git fetch", grantable: false, count7d: 0, sandboxNote: "The Codex sandbox refuses this command.", reason: "The sandbox has no network." },
-    { key: "gh issue view <n> --repo <owner>/<repo>", pattern: null, shape: "gh issue view <n> --repo <owner>/<repo>", grantable: false, count7d: 0, reason: "GraphQL could not resolve the repository" },
+    { key: "git fetch", pattern: null, shape: "git fetch", grantable: false, count7d: 0, sandboxNote: "The Codex sandbox refuses this command.", reason: "The sandbox has no network.", whyMsg: { key: "kit.followUpMissing.why.sandbox", vars: { id: "fu-1" } } },
+    { key: "Daemon log", pattern: null, shape: "Daemon log", grantable: false, count7d: 0, reason: "The run could not read ~/.paseo/daemon.log.", whyMsg: { key: "kit.followUpMissing.why.tier0", vars: { id: "fu-1" } } },
+    { key: "gh issue view <n> --repo <owner>/<repo>", pattern: null, shape: "gh issue view <n> --repo <owner>/<repo>", grantable: false, count7d: 0, reason: "GraphQL could not resolve the repository", whyMsg: { key: "kit.followUpMissing.why.unmatched", vars: { id: "fu-1" } } },
   ] },
+  "apm.follow-up.rewrite": { question: "Does every PR in the merge queue show on the board within one tick? Read the tab open records, not the daemon log.", hints: ["Compare apm-flow merge-queue with the board", "Use the tab open records"] },
   "apm.follow-up.get": { title: "Do all queued PRs appear on the board?", question: "Does every PR in the merge queue show on the board within one tick?", subject: 12, hints: ["Compare apm-flow merge-queue with the board", "Check the queue after a restart"], until: "2027-02-28" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
@@ -422,8 +424,8 @@ const mergeQueue = {
     entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
   merged: [
-    { pr: 58, issue: 580, title: "Board: show merge queue rows", sha: "5b7c129aa", at: ago(3 * minute) },
-    { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute) },
+    { pr: 58, issue: 580, title: "Board: show merge queue rows", sha: "5b7c129aa", at: ago(3 * minute), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
+    { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute), commits: 1, additions: 18, deletions: 4 },
     { pr: 56, issue: 560, title: "Board: keep the queue order after a refresh", sha: "c3a07d5e1", at: ago(25 * minute) },
   ],
 };
@@ -450,9 +452,10 @@ const providers = [
   { name: "codebuddy", allowed: true, running: [], pause: null, quota: { error: null, windows: [
     { id: "five_hour", name: "Session", usedPercent: 85, resetsAt: ago(-60 * minute), pool: null, blocked: false, history: samples([67, 74, 80, 85]) },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
-  // one reading only: no speed
+  // one reading only: no speed. The session has 87% left but the weekly window only 2%: the dial leads with the weekly window
   { name: "codex", allowed: true, running: [], pause: null, quota: { error: null, plan: "plus", windows: [
-    { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([22]) },
+    { id: "five_hour", name: "Session", usedPercent: 13, resetsAt: ago(-180 * minute), pool: null, blocked: false, history: samples([13]) },
+    { id: "seven_day", name: "Weekly", usedPercent: 98, resetsAt: ago(-26 * 60 * minute), pool: null, blocked: false },
   ] }, status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null } },
 ];
 const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("prs-") ? {
@@ -584,11 +587,12 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     ],
     recommendation: null,
   }, {
-    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota since 2 hours ago; claude has quota now.",
-    questionMsg: msg("kit.decision.quotaHandoff.run.question", { role: "implementer", run: "r2", since: "2 hours ago", own: "agy:gemini", proposed: "claude" }),
-    facts: { original: "agy:gemini", proposed: "claude", quota: "agy:gemini unavailable (quota exhausted); claude available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
+    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota since 2 hours ago; claude or codex has quota now.",
+    questionMsg: msg("kit.decision.quotaHandoff.run.question", { role: "implementer", run: "r2", since: "2 hours ago", own: "agy:gemini", proposed: "claude or codex" }),
+    facts: { original: "agy:gemini", proposed: "claude or codex", quota: "agy:gemini unavailable (quota exhausted); claude, codex available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
     options: [
       { id: "model-1", label: "Move to claude", labelMsg: msg("kit.decision.handoff.move.label", { target: "claude" }), effect: "cancels the waiting implementer run r2 and continues the work on claude", effectMsg: msg("kit.decision.quotaHandoff.runMove.effect", { role: "implementer", run: "r2", target: "claude" }) },
+      { id: "model-2", label: "Move to codex", labelMsg: msg("kit.decision.handoff.move.label", { target: "codex" }), effect: "cancels the waiting implementer run r2 and continues the work on codex", effectMsg: msg("kit.decision.quotaHandoff.runMove.effect", { role: "implementer", run: "r2", target: "codex" }) },
       { id: "wait", label: "Wait for agy:gemini", labelMsg: msg("kit.decision.handoff.wait.label", { provider: "agy:gemini" }), effect: "keeps run r2 waiting on agy:gemini until its quota returns; this card is not asked again", effectMsg: msg("kit.decision.quotaHandoff.runWait.effect", { run: "r2", own: "agy:gemini" }) },
     ],
     recommendation: null,
@@ -701,6 +705,9 @@ const apmEvents = {
       run: "r1", role: "implementer", phase: "implement", ref: { issue: 70, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(5 * minute), updated: ago(5_000) }, note: null, agentId: "a1", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
+      run: "r4", role: "planner", phase: "plan", ref: { issue: 74, pr: null }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
+      times: { admitted: ago(minute), updated: ago(4_000) }, agentId: null, title: "Board: group tasks by owner",
+    }, {
       run: "r2", role: "verifier", phase: "verify", ref: { issue: 68, pr: 65 }, state: "running", attempt: 1, provider: "claude", model: "sonnet", startedBy: { kind: "engine" },
       times: { admitted: ago(2 * minute), updated: ago(4_000) }, note: null, agentId: "a2", title: "Board: show merge queue rows", slot: true, result: null, delivery: null, routed: null,
     }, {
@@ -749,8 +756,10 @@ const autopilotInbox = {
     "pr:73:abc7300": { state: "failed", note: "The verifier proof is stale. Review this PR or wait for a new verifier run.", noteMsg: { key: "kit.forYou.supervisor.approveFailed.verifier-proof" }, details: "PR #73 at abc7300 failed verifier proof (recorded=false, verdict=pass, live=false, newer=true)", at: ago(2 * minute) },
   },
   handled: [
-    { key: "p:r9:q-ok", kind: "permission", category: "approval", title: "implementer asks to run git fetch origin", summary: "allowed once", ref: { issue: 705, pr: null }, pr: null, head: null, at: ago(3 * minute), supervisorStatus: { state: "handled", note: "allowed once: read-only command", at: ago(3 * minute) } },
+    { key: "p:r9:q-ok", kind: "permission", category: "approval", title: "implementer asks to run git fetch origin", summary: "Allowed once: read-only command", ref: { issue: 705, pr: null }, pr: null, head: null, at: ago(3 * minute), supervisorStatus: { state: "handled", note: "read-only command", at: ago(3 * minute) } },
     { key: "d:d-5", kind: "decision", category: "run", title: "Stalled · Fix flaky parser test", summary: "retried on claude", ref: { issue: 70, pr: null }, pr: null, head: null, at: ago(6 * minute), supervisorStatus: { state: "handled", note: "retried the run", at: ago(6 * minute) } },
+    // The real shape of a handled decision: the summary is "<option label>: <note>" and the status holds the same note.
+    { key: "d:d-14", kind: "decision", category: "question", title: "Which branch should the fix target?", summary: "Park it: the change waits for the release", ref: { issue: 71, pr: null }, pr: null, head: null, at: ago(8 * minute), supervisorStatus: { state: "handled", note: "the change waits for the release", at: ago(8 * minute) } },
   ],
 };
 // The For you model (`apm.for-you`): the shared classifier over the fixture PRs, the inbox and the runs, with the PR
@@ -784,7 +793,7 @@ apmEvents["apm.for-you"] = initialForYou;
 if (scenario === "repos") {
   const { forYou } = initialForYou;
   const needsYou = forYou.needsYou.total;
-  const inFlight = forYou.inFlight.length;
+  const inFlight = forYou.inFlight.length + forYou.inFlightIssues.length;
   apmEvents["apm.sidebar"] = {
     ...apmEvents["apm.sidebar"] as object,
     needsYou: needsYou + 2, inFlight: inFlight + 1,
@@ -796,7 +805,7 @@ if (scenario === "repos") {
 if (scenario === "autopilot") {
   const { forYou } = initialForYou;
   const needsYou = forYou.needsYou.total;
-  const inFlight = forYou.inFlight.length;
+  const inFlight = forYou.inFlight.length + forYou.inFlightIssues.length;
   apmEvents["apm.sidebar"] = {
     ...apmEvents["apm.sidebar"] as object,
     repos: 1, engine: { running: 1, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 1, offline: 0 },

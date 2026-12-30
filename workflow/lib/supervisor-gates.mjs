@@ -3,7 +3,10 @@
 // Both commands enforce that an agent caller (`PASEO_AGENT_ID`) MUST be the exact `authorizedAgentId` bound when the
 // maintainer explicitly clicked Autopilot / Start supervisor in Paseo. Engine auto-created agents have no such binding
 // and are hard-refused here and by the permission broker.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { firstLine, sameName, shortSha } from "../../shared/helpers.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
@@ -15,12 +18,15 @@ import { stateOf } from "./engine/state/index.mjs";
 import { prApprovalProof } from "./engine/supervisor.mjs";
 import { recordSupervisorOutcome } from "./engine/supervisor-status.mjs";
 import { humanGhEnv, isAgentSession, parseGhLogin } from "./identity.mjs";
+import { readRepoBase } from "./config/repo-base.mjs";
 import { isMaintainer } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
 import { approvedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
-import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
+import { contractChanges, isContractTestFile, normalizeRepoPath } from "./core-contracts.mjs";
+import { toolsFor } from "./providers/index.mjs";
+import { hostContext, answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
 export const WORKER_ALLOW_ROLES = ["implementer", "planner", "reviewer", "verifier"];
@@ -46,7 +52,167 @@ const gateError = (gateCode, message) => Object.assign(new Error(message), { gat
 
 function defaultGhExec(root, args) {
   // PR approval always runs through the maintainer's own authenticated `gh` CLI, not the bot wrapper.
-  return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000 }).trim();
+  return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }).trim();
+}
+
+const MAX_PR_FILES_API = 3000;
+const VALID_PR_FILE_STATUSES = new Set(["added", "removed", "modified", "renamed", "copied", "changed", "unchanged"]);
+
+function encodeContentsPath(filePath) {
+  return normalizeRepoPath(filePath).split("/").map(encodeURIComponent).join("/");
+}
+
+function parsePrFilesOutput(prNum, raw) {
+  const text = String(raw ?? "").trim();
+  if (!text) return [];
+  if (text.startsWith("[")) {
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch (e) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list could not be parsed: ${firstLine(e)}`);
+    }
+    if (!Array.isArray(parsed)) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list was not an array`);
+    }
+    if (parsed.length > 0 && Array.isArray(parsed[0])) {
+      if (!parsed.every(Array.isArray)) {
+        throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list pages were invalid`);
+      }
+      return parsed.flat();
+    }
+    return parsed;
+  }
+  const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
+  try {
+    return lines.map((line) => JSON.parse(line));
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list could not be parsed: ${firstLine(e)}`);
+  }
+}
+
+function validatePrFileEntries(prNum, files, changedFiles) {
+  if (!Number.isSafeInteger(changedFiles) || changedFiles < 0) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR changedFiles count is missing or invalid`);
+  }
+  if (changedFiles >= MAX_PR_FILES_API || files.length >= MAX_PR_FILES_API) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list was truncated (${files.length} files read)`);
+  }
+  const distinctNames = new Set();
+  for (const f of files) {
+    if (!f || typeof f !== "object" || typeof f.filename !== "string" || !normalizeRepoPath(f.filename)) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list entry was invalid`);
+    }
+    if (typeof f.status !== "string" || !VALID_PR_FILE_STATUSES.has(f.status)) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file ${f.filename} has invalid status ${JSON.stringify(f.status)}`);
+    }
+    if (f.status === "renamed" && (typeof f.previous_filename !== "string" || !normalizeRepoPath(f.previous_filename))) {
+      throw gateError("core-contract", `PR #${prNum} core-contract check failed: renamed entry ${f.filename} has no previous_filename`);
+    }
+    distinctNames.add(normalizeRepoPath(f.filename));
+  }
+  if (files.length !== changedFiles || distinctNames.size !== changedFiles) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list count mismatch (${distinctNames.size} distinct / ${files.length} read vs ${changedFiles} changedFiles)`);
+  }
+}
+
+function readPrFiles(prNum, slug, changedFiles, ghExec) {
+  let raw;
+  try {
+    raw = ghExec([
+      "api",
+      `repos/${slug}/pulls/${prNum}/files?per_page=100`,
+      "--paginate",
+      "--jq",
+      ".[] | {filename, status, previous_filename} | @json",
+    ]);
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR file list could not be read: ${firstLine(e)}`);
+  }
+  const files = parsePrFilesOutput(prNum, raw);
+  validatePrFileEntries(prNum, files, changedFiles);
+  return files;
+}
+
+function recheckPrHeadAndBase(prNum, slug, expectedHead, expectedBaseOid, ghExec) {
+  let after;
+  try {
+    after = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "headRefOid,baseRefOid"]));
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR head/base could not be re-verified: ${firstLine(e)}`);
+  }
+  if (after?.headRefOid !== expectedHead) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR head moved during check (${after?.headRefOid} !== ${expectedHead})`);
+  }
+  if (after?.baseRefOid !== expectedBaseOid) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR base moved during check (${after?.baseRefOid} !== ${expectedBaseOid})`);
+  }
+}
+
+function readMergeBase(prNum, slug, baseOid, head, ghExec) {
+  let out;
+  try {
+    out = ghExec(["api", `repos/${slug}/compare/${baseOid}...${head}`, "--jq", ".merge_base_commit.sha"]);
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: merge base could not be read: ${firstLine(e)}`);
+  }
+  const sha = String(out || "").trim();
+  if (!FULL_SHA.test(sha)) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: merge base SHA was invalid (${JSON.stringify(sha)})`);
+  }
+  return sha;
+}
+
+function readFileAtRef(prNum, slug, filePath, ref, ghExec) {
+  let out;
+  try {
+    out = ghExec(["api", "-H", "Accept: application/vnd.github.raw", `repos/${slug}/contents/${encodeContentsPath(filePath)}?ref=${ref}`]);
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: could not read ${filePath} at ${shortSha(ref)}: ${firstLine(e)}`);
+  }
+  if (typeof out !== "string") {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: missing content for ${filePath} at ${shortSha(ref)}`);
+  }
+  return out;
+}
+
+function assertNoCoreContractChanges({ prNum, slug, baseOid, head, changedFiles, ghExec }) {
+  if (!FULL_SHA.test(String(baseOid || ""))) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR baseRefOid is missing or invalid`);
+  }
+  const files = readPrFiles(prNum, slug, changedFiles, ghExec);
+  recheckPrHeadAndBase(prNum, slug, head, baseOid, ghExec);
+  const testEntries = files.filter((f) => {
+    if (f.status === "added" || f.status === "copied") return false;
+    const basePath = f.status === "renamed" ? f.previous_filename : f.filename;
+    return isContractTestFile(basePath);
+  });
+
+  const baseText = {};
+  const headText = {};
+  if (testEntries.length > 0) {
+    const mergeBase = readMergeBase(prNum, slug, baseOid, head, ghExec);
+    for (const f of testEntries) {
+      const basePath = normalizeRepoPath(f.status === "renamed" ? f.previous_filename : f.filename);
+      if (!Object.hasOwn(baseText, basePath)) {
+        baseText[basePath] = readFileAtRef(prNum, slug, basePath, mergeBase, ghExec);
+      }
+      if (f.status !== "removed" && f.status !== "renamed") {
+        const headPath = normalizeRepoPath(f.filename);
+        if (!Object.hasOwn(headText, headPath)) {
+          headText[headPath] = readFileAtRef(prNum, slug, headPath, head, ghExec);
+        }
+      }
+    }
+  }
+
+  const changes = contractChanges({ files, baseText, headText });
+  if (changes.length > 0) {
+    const summary = changes
+      .map((c) => (c.kind === "file" ? c.file : `${c.file} (${c.name})`))
+      .join(", ");
+    throw gateError("core-contract", `PR #${prNum} changes a core contract: ${summary}`);
+  }
 }
 
 // True when a maintainer's newest Approve/Request-changes review on commit `head` is an approval (merge.mjs approvalOf).
@@ -96,7 +262,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (!isMaintainer(login, maintainers)) throw new Error(`PR approval requires a configured maintainer account, not ${login}`);
 
     const slug = repoSlug(root);
-    const view = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "state,headRefOid,isDraft,isCrossRepository,baseRefName,mergeable,reviewDecision,labels,author"]));
+    const view = JSON.parse(ghExec(["pr", "view", String(prNum), "-R", slug, "--json", "state,headRefOid,isDraft,isCrossRepository,baseRefName,baseRefOid,mergeable,reviewDecision,labels,author,changedFiles"]));
     const defaultBranch = readSnapOnce()?.defaultBranch || "main";
     const labels = labelNames(view);
 
@@ -126,6 +292,8 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (badChecks.length) {
       throw gateError("checks", `PR #${prNum} has non-green checks: ${badChecks.map((c) => `${c.name}(${c.bucket || c.state})`).join(", ")}`);
     }
+
+    assertNoCoreContractChanges({ prNum, slug, baseOid: view.baseRefOid, head, changedFiles: view.changedFiles, ghExec });
 
     note = String(reason || "").trim();
     const body = `automated review: verified head ${head} (verifier run ${proof.run}).${note ? ` ${note}` : ""}`;
@@ -185,7 +353,154 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
 
 const refuse = (message, code = "REFUSED") => Object.assign(new Error(message), { code });
 
-// Answers one pending worker permission request once (allow or deny) with a reason, as the authorized Autopilot agent.
+function pendingTarget(state, run, request) {
+  const live = readRun(state, run);
+  if (live?.permissions?.[request] === "pending") return { r: live, ask: live.asks?.[request] ?? null };
+  const b = findBindingForPermission(state, run, request);
+  if (b?.permissions?.[request] === "pending" && bindingHandle(b)) return { r: bindingRun(b), ask: b.asks?.[request] ?? null };
+  return null;
+}
+
+// The fixture harness and the sources it bundles are trusted only when they equal the default branch: the commit the engine
+// recorded in the state directory (readRepoBase: outside every checkout, so a worktree cannot move it), read from the primary
+// checkout with `--no-replace-objects`. A browser verification entry alone cannot establish what a worker's script loads, and
+// a change on a branch is not reviewed yet. Host-side runner scripts stay behind the core-contract gate (core-contracts.mjs).
+// Fails closed: any error, a link, an extra or a missing file, or a changed byte gives false.
+const CAPTURE_DIRS = ["scripts/screenshots", "client", "shared"];
+
+const blobId = (content, oidLength) => createHash(oidLength === 64 ? "sha256" : "sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+
+function worktreeFiles(root) {
+  const files = new Map();
+  function visit(file) {
+    const stat = fs.lstatSync(file);
+    if (stat.isDirectory()) {
+      for (const name of fs.readdirSync(file)) visit(path.join(file, name));
+    } else {
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error("linked capture source");
+      files.set(path.relative(root, file).split(path.sep).join("/"), fs.readFileSync(file));
+    }
+  }
+  for (const dir of CAPTURE_DIRS) visit(path.join(root, dir));
+  return files;
+}
+
+function reviewedCapture({ worktree, repo, state, defaultBranch }) {
+  try {
+    if (!worktree || !repo || !state || !defaultBranch) return false;
+    const recorded = readRepoBase(state);
+    if (!recorded || recorded.branch !== defaultBranch) return false;
+    const git = (...args) => spawnSync("git", ["--no-replace-objects", "-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (git("cat-file", "-e", `${recorded.sha}^{commit}`).status !== 0) return false;
+    const listed = git("ls-tree", "-r", "-z", "--full-tree", recorded.sha, "--", ...CAPTURE_DIRS);
+    if (listed.status !== 0) return false;
+    const base = new Map();
+    for (const entry of listed.stdout.split("\0").filter(Boolean)) {
+      const m = /^(100644|100755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/s.exec(entry);
+      if (!m) return false;
+      base.set(m[3], m[2]);
+    }
+    const files = worktreeFiles(worktree);
+    if (base.size === 0 || files.size !== base.size) return false;
+    for (const [file, oid] of base) {
+      const content = files.get(file);
+      if (!content || blobId(content, oid.length) !== oid) return false;
+    }
+    return true;
+  } catch (e) {
+    ignore("an unreadable capture source: not reviewed", e);
+    return false;
+  }
+}
+
+const capture = /^(npm run screenshots(?: --)?|node scripts\/screenshots\/run\.mjs)(?: --out (\.apm\/tmp\/[a-zA-Z0-9_-]+))?$/;
+function safeCapture(root, command, host) {
+  const match = capture.exec(command);
+  if (!match || (match[2] && match[1] === "npm run screenshots") || !path.isAbsolute(root) || fs.realpathSync(root) !== path.resolve(root)) return false;
+  const out = path.join(root, match[2] ?? ".apm/tmp/shots");
+  for (const file of ["package.json", "scripts", ".apm", ".apm/tmp", "node_modules", ".npmrc"]) {
+    const stat = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink() || (file === ".npmrc" && stat)) return false;
+  }
+  if (fs.lstatSync(out, { throwIfNoEntry: false })) return false;
+  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+  if (scripts?.screenshots !== "node scripts/screenshots/run.mjs" || scripts.prescreenshots || scripts.postscreenshots) return false;
+  return reviewedCapture({ worktree: root, ...host });
+}
+
+function eligibleCapture(engine, target, listed) {
+  const { r, ask } = target;
+  if (!r.backend?.agentId || !r.provider || !WORKER_ALLOW_ROLES.includes(r.role) || !captureDecision(ask, ask?.subject)) return false;
+  if (ask.provider && ask.provider !== r.provider) return false;
+  if (!capture.test(ask.subject) || (r.state && !["running", "waiting"].includes(r.state))) return false;
+  return captureRequest(listed, toolsFor(r.provider).shell, ask.subject) &&
+    captureDecision(freshDecision(engine, r, listed), ask.subject) &&
+    safeCapture(r.cwd, ask.subject, { repo: engine.config.root, state: engine.dir, defaultBranch: hostContext(engine.config.root).defaultBranch });
+}
+
+function captureRequest(q, shellNames, subject) {
+  if (!shellNames.includes(q?.name) || !q.input) return false;
+  const { command, sandbox_permissions: sandbox } = q.input;
+  if (Array.isArray(command)) {
+    if (!command.every((word) => typeof word === "string" && /^\S+$/.test(word)) || command.join(" ") !== subject) return false;
+  } else if (command !== subject) return false;
+  if (Object.keys(q.input).some((key) => !["command", "description", "timeout", "sandbox_permissions", "justification", "timeout_ms"].includes(key)) ||
+      (sandbox !== undefined && sandbox !== "require_escalated")) return false;
+  return true;
+}
+
+function captureDecision(d, subject) {
+  return Boolean(d?.subject && d.subject === subject && !d.held && !d.userAsk && !isQuestionAsk(d) &&
+    typeof d.rule === "string" && !d.rule.startsWith("broker-error") && ["pending", "approve"].includes(d.decision ?? "pending"));
+}
+
+export const answerArgs = (rest) => rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
+
+function parseCaptureAnswer(command) {
+  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) allow --reason (?:[\w.,:-]+|"[\w.,: -]+"|'[\w.,: -]+')$/.exec(command);
+  if (!parts || /^(supervisor|overseer)$/.test(parts[1])) return false;
+  const reason = command.slice(command.indexOf("--reason ") + 9).replace(/['"]/g, "").trim();
+  const args = answerArgs([parts[1], parts[2], "allow", "--reason", reason]);
+  if (!reason || reason.startsWith("--") || args.length !== 3) return false;
+  return { run: args[0], request: args[1], reason };
+}
+
+export function ordinaryAnswer(engine, command) {
+  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) (?:allow|deny|ask) --reason \S/.exec(command);
+  if (!parts) return false;
+  try {
+    const subject = pendingTarget(stateOf(engine.dir), parts[1], parts[2])?.ask?.subject;
+    return typeof subject === "string" && subject.trim() !== "" && !/screen|capture|snapshot/i.test(subject);
+  } catch {
+    return false;
+  }
+}
+
+export async function screenshotAnswer(engine, command, backend) {
+  const args = parseCaptureAnswer(command);
+  if (!args) return false;
+  try {
+    const target = pendingTarget(stateOf(engine.dir), args.run, args.request);
+    if (!target?.r.backend || !capture.test(target.ask?.subject)) return false;
+    const agent = await backend.status(target.r.backend);
+    const listed = agent?.requests?.find((q) => q.id === args.request);
+    return !agent?.archived && eligibleCapture(engine, target, listed);
+  } catch {
+    return false;
+  }
+}
+
+// The CLI receives only the answer arguments. Use the supervisor's permission event to
+// recognize an automatic approval even if the stored worker command has since changed.
+function automaticAnswer(state, agentId, run, request, reason) {
+  const event = state.events.read({ kind: "permission" }).findLast((e) => {
+    if (e.decision !== "approve" || e.agentId !== agentId || e.role !== "supervisor") return false;
+    const args = parseCaptureAnswer(e.subject);
+    return args && args.run === run && args.request === request && args.reason === reason;
+  });
+  return event?.rule === "autopilot-screenshot";
+}
+
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
 // broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized
 // agent. `backend` is the engine's Paseo backend.
@@ -236,12 +551,7 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
     if (!run || !request) throw refuse(usage);
     if (run === "supervisor" || run === "overseer") throw refuse(`supervisor answer cannot answer the ${run}'s own requests`);
 
-    const live = readRun(state, run);
-    if (live && live.permissions?.[request] === "pending") target = { r: live, ask: live.asks?.[request] ?? null };
-    else {
-      const b = findBindingForPermission(state, run, request);
-      if (b && b.permissions?.[request] === "pending" && bindingHandle(b)) target = { r: bindingRun(b), ask: b.asks?.[request] ?? null };
-    }
+    target = pendingTarget(state, run, request);
     if (!target) throw refuse(`run ${run} has no pending request ${request}`, "NOT_PENDING");
     if (isQuestionAsk(target.ask)) throw refuse("supervisor answer cannot answer a question; the maintainer does");
 
@@ -259,13 +569,24 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
     // may deny those. A filing stays with the maintainer for both answers: a deny drops the finding. A decision that
     // throws (`broker-error`) carries no `held`, so the stored ask, or else the command text, also marks a filing.
     const brokerError = String(d.rule).startsWith("broker-error");
+    if (d.held === "maintainer" || target.ask?.held === "maintainer") throw refuse("Only the maintainer can answer this request.");
     const filing = d.held === "intake-file" || target.ask?.held === "intake-file" || (brokerError && /\brequest\s+file\b/.test(String(d.subject ?? "")));
     if (filing) throw refuse("this request waits for the maintainer (intake-file); the supervisor cannot answer it");
+    const adminAsk = d.held === "admin-ask" || target.ask?.held === "admin-ask" || (brokerError && /\b(?:profile\s+(?:set|unset|edit)|engine\s+handoff)\b/.test(String(d.subject ?? "")));
+    if (adminAsk) throw refuse("this request waits for the maintainer (admin-ask); the supervisor cannot answer it");
     if (answer === "allow") {
       if (brokerError) throw refuse(`the broker could not judge this request (${d.rule}); only the maintainer can allow it`);
       if (d.held) throw refuse(`this request waits for the maintainer (${d.held}${d.heldWhy ? `: ${d.heldWhy}` : ""}); the supervisor can deny it but cannot allow it; do not send allow again, deny with the fix or answer ask`);
     }
 
+    if (answer === "allow" && automaticAnswer(state, paseoAgentId, run, request, why)) {
+      const current = pendingTarget(state, run, request);
+      if (!current || agent.archived || current.r.backend?.agentId !== target.r.backend?.agentId || current.r.cwd !== target.r.cwd ||
+          current.r.provider !== target.r.provider || current.ask?.subject !== target.ask.subject ||
+          !isAuthorizedAgent(dir, paseoAgentId) || !eligibleCapture(engine, current, listed)) {
+        throw refuse("The screenshot request changed or needs maintainer review.");
+      }
+    }
     res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
   } catch (e) {
     failAnswer(e);

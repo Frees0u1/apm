@@ -703,6 +703,12 @@ test("supervisor summary: no checkout, a failed run and a shape the schema refus
   const bad = fake({ supervisor: async () => JSON.stringify({ swaps: "two" }) });
   const r = await bad.stats.supervisorSummary(bad.api, { repo: "acme/widgets" });
   assert.equal(r.status, "error");
+  const parsedObj = fake({ supervisor: async () => ({ ...day }) });
+  const okObj = await parsedObj.stats.supervisorSummary(parsedObj.api, { repo: "acme/widgets" });
+  assert.equal(okObj.status, "ok");
+  assert.deepEqual(okObj.status === "ok" && okObj.day, day);
+  const badObj = fake({ supervisor: async () => ({ swaps: "two" }) });
+  assert.equal((await badObj.stats.supervisorSummary(badObj.api, { repo: "acme/widgets" })).status, "error");
   const text = fake({ supervisor: async () => "not json" });
   const t = await text.stats.supervisorSummary(text.api, { repo: "acme/widgets" });
   assert.deepEqual(t, { status: "error", message: "apm-flow supervisor summary printed no JSON." });

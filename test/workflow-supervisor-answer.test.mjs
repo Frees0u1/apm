@@ -1,10 +1,12 @@
 // `apm-flow supervisor answer`: the authorized Autopilot supervisor answers one pending worker request, once, with a reason.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { withBackend as factoryWithBackend } from "../workflow/lib/engine/backends/factory.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
@@ -52,16 +54,68 @@ function setup(t, mode = "autopilot") {
   setMode(dir, mode, { by: "alice", now: T0, authorize: mode === "autopilot" });
   if (mode === "autopilot") bindAuthorizedAgent(dir, AUTH, { now: T0 });
   const call = (over) => answerPermissionGated({ dir, config, store, run: "run-1", request: HOOK.id, answer: "allow", reason: "routine hook call", paseoAgentId: AUTH, backend, now: T0 + 1000, ...over });
-  const seedRun = (requests = [HOOK], { run = "run-1", agentId = "worker-1", ask = {} } = {}) => {
+  const seedRun = (requests = [HOOK], { run = "run-1", agentId = "worker-1", ask = {}, provider = "claude" } = {}) => {
     const permissions = Object.fromEntries(requests.map((q) => [q.id, "pending"]));
     const asks = Object.fromEntries(requests.map((q) => [q.id, { subject: "x", rule: "needs:net", pattern: null, at: new Date(T0).toISOString(), ...ask }]));
-    createRun(filesState(dir), { v: 2, run, role: "implementer", provider: "claude", state: "waiting", ref: { issue: 5 }, cwd: worktree, backend: { kind: "paseo", agentId }, times: { admitted: new Date(T0).toISOString() }, permissions, asks }, T0);
+    createRun(filesState(dir), { v: 2, run, role: "implementer", provider, state: "waiting", ref: { issue: 5 }, cwd: worktree, backend: { kind: "paseo", agentId }, times: { admitted: new Date(T0).toISOString() }, permissions, asks }, T0);
     agents.set(agentId, { status: "waiting", archived: false, requests, pendingPermissions: requests.length });
   };
   return { root, dir, worktree, config, store, agents, responses, backend, call, seedRun };
 }
 
 const answers = (dir) => readEvents(dir).filter((e) => e.kind === "permission.answer");
+
+for (const [provider, name, input] of [
+  ["claude", "Bash", { command: "npm run screenshots", description: "Capture board", timeout: 5000 }],
+  ["agy:gemini", "run_command", { command: "npm run screenshots" }],
+  ["codex", "exec_command", { command: ["npm", "run", "screenshots"], sandbox_permissions: "require_escalated" }],
+  ["codex", "exec_command", { command: "npm run screenshots -- --out .apm/tmp/after", sandbox_permissions: "require_escalated" }],
+]) {
+  test(`#2468: ${provider} delivers one answer only for the same live capture (${input.command})`, async (t) => {
+    const s = setup(t);
+    const git = (...args) => execFileSync("git", ["-C", s.root, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
+    for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
+      fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
+      fs.cpSync(file, path.join(s.root, file), { recursive: true });
+    }
+    git("init", "-q", "-b", "main");
+    git("add", "-f", "client", "shared", "scripts", "package.json");
+    git("commit", "-q", "-m", "base");
+    const sha = git("rev-parse", "HEAD");
+    git("update-ref", "refs/remotes/origin/main", sha);
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    writeRepoBase(s.dir, { branch: "main", sha });
+    const subject = Array.isArray(input.command) ? input.command.join(" ") : input.command;
+    const q = { id: HOOK.id, name, kind: "tool", input };
+    s.seedRun([q], { provider, ask: { subject } });
+    const event = {
+      kind: "permission", role: "supervisor", agentId: AUTH,
+      subject: 'apm-flow supervisor answer run-1 perm-hook allow --reason "routine hook call"',
+    };
+    filesState(s.dir).events.append({ ...event, decision: "approve", rule: "autopilot-screenshot" }, T0);
+    filesState(s.dir).events.append({ ...event, decision: "deny", async: true, rule: "manifest:supervisor answer" }, T0 + 1);
+    for (const change of [{ command: "screencapture" }, { workdir: "/" }, { env: { CHROME_PATH: "other" } }]) {
+      q.input = { ...input, ...change };
+      await assert.rejects(s.call({}), /screenshot|broker denies|maintainer/);
+    }
+    q.input = input;
+    const worker = s.agents.get("worker-1");
+    worker.requests = [];
+    await assert.rejects(s.call({}), /no longer lists/);
+    worker.requests = [q];
+    fs.symlinkSync(s.root, path.join(s.worktree, ".apm"));
+    await assert.rejects(s.call({}), /screenshot/);
+    fs.unlinkSync(path.join(s.worktree, ".apm"));
+    assert.equal(s.responses.length, 0);
+    await s.call({});
+    await assert.rejects(s.call({}), /no pending/);
+    assert.equal(s.responses.length, 1);
+    assert.equal(answers(s.dir).length, 1);
+    assert.equal(answers(s.dir)[0].resolution, "supervisor:once");
+    assert.equal(answers(s.dir)[0].reason, "routine hook call");
+    assert.deepEqual(s.store.grants(), []);
+  });
+}
 
 test("AC-1: allow answers a pending run request once and records the supervisor, resolution and reason", async (t) => {
   const s = setup(t);
@@ -168,7 +222,7 @@ test("AC-4: no supervisor answer writes a grant", async (t) => {
   assert.ok(answers(s.dir).every((e) => !e.grant));
 });
 
-test("AC-5: the broker approves `supervisor answer` only for the authorized agent in autopilot, never chained", async (t) => {
+test("AC-5: the bound agent can answer an ordinary request in autopilot", async (t) => {
   const s = setup(t);
   const mem = memoryBackend();
   const engine = { dir: s.dir, config: s.config, store: s.store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
@@ -185,6 +239,7 @@ test("AC-5: the broker approves `supervisor answer` only for the authorized agen
   const other = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "supervisor" }, prompt: "p" });
   setMode(s.dir, "autopilot", { by: "alice", now: T0 + 1, authorize: true });
   bindAuthorizedAgent(s.dir, auth.agentId, { now: T0 + 1 });
+  s.seedRun([HOOK], { ask: { subject: HOOK.input.command } });
   assert.equal(await run(auth.agentId, cmd), "allow");
   assert.equal(await run(auth.agentId, `${cmd} && rm -rf /`), "deny");
   assert.equal(await run(auth.agentId, `${cmd}; echo x`), "deny");
@@ -424,6 +479,38 @@ test("ask: records a note on a run request, keeps it pending, sends nothing and 
   assert.equal(answers(s.dir).length, 0);
 });
 
+test("#2460: supervisor answer refuses both allow and deny for admin-ask commands, including on broker-error", async (t) => {
+  const s = setup(t);
+  const adminCmds = [
+    { id: "p-pset", name: "Bash", input: { command: "apm-flow profile set Top3 providers.codex.tiers.light gpt-6.2-sol" } },
+    { id: "p-punset", name: "Bash", input: { command: "apm-flow profile unset Top3 providers.codex.tiers.light" } },
+    { id: "p-pedit", name: "Bash", input: { command: "apm-flow profile edit Top3 --changes '{}'" } },
+    { id: "p-ehand", name: "Bash", input: { command: "apm-flow engine handoff --issue 2441 --to claude" } },
+    { id: "p-xprof", name: "Bash", input: { command: "echo set Top3 k v | xargs apm-flow profile" } },
+    { id: "p-xeng", name: "Bash", input: { command: "echo handoff --issue 2441 --to claude | xargs apm-flow engine" } },
+  ];
+  s.seedRun(adminCmds);
+  for (const q of adminCmds) {
+    await assert.rejects(s.call({ request: q.id, answer: "allow", reason: "ok" }), /admin-ask/, `${q.id} allow`);
+    await assert.rejects(s.call({ request: q.id, answer: "deny", reason: "no" }), /admin-ask/, `${q.id} deny`);
+  }
+  assert.equal(s.responses.length, 0);
+  // Stored admin-ask whose fresh decision throws (broker-error) still refuses allow and deny.
+  const s2 = setup(t);
+  const qStored = { id: "p-adm-err1", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return adminCmds[0].input; }, reads: 0 };
+  s2.seedRun([qStored], { ask: { rule: "manifest:profile set", held: "admin-ask" } });
+  await assert.rejects(s2.call({ request: qStored.id, answer: "deny", reason: "no" }), /admin-ask/);
+  await assert.rejects(s2.call({ request: qStored.id, answer: "allow", reason: "ok" }), /admin-ask/);
+  assert.equal(s2.responses.length, 0);
+  // Broker-error at arrival too (no stored held): command text still refuses allow and deny.
+  const s3 = setup(t);
+  const qText = { id: "p-adm-err2", name: "Bash", get input() { if (this.reads++ === 0) throw new Error("boom"); return adminCmds[3].input; }, reads: 0 };
+  s3.seedRun([qText], { ask: { rule: "broker-error: boom" } });
+  await assert.rejects(s3.call({ request: qText.id, answer: "deny", reason: "no" }), /admin-ask/);
+  await assert.rejects(s3.call({ request: qText.id, answer: "allow", reason: "ok" }), /admin-ask/);
+  assert.equal(s3.responses.length, 0);
+});
+
 test("ask: records a note on a bound implementer's request", async (t) => {
   const s = setup(t);
   const state = filesState(s.dir);
@@ -555,6 +642,16 @@ test("reviewer finding #1 (#1910): a busy supervisor.json write after answerPerm
   assert.equal(readEvents(s.dir).filter((e) => e.kind === "supervisor.answer-failed").length, 0);
 });
 
+test("stored and fresh maintainer holds refuse both supervisor answers", async (t) => {
+  for (const stored of [true, false]) {
+    const s = setup(t);
+    const request = stored ? HOOK : { ...HOOK, input: { command: "apm-flow profile set x y" } };
+    s.seedRun([request], { ask: stored ? { held: "admin-ask" } : {} });
+    for (const answer of ["allow", "deny"]) await assert.rejects(s.call({ answer }), /admin-ask/);
+    assert.equal(s.responses.length, 0);
+  }
+});
+
 test("#2122 AC-5: supervisor answer refuses allow for a request held by the user's own ask, and deny still works", async (t) => {
   const s = setup(t);
   s.config.permissions = { ...s.config.permissions, rules: { implementer: [{ match: "command curl *", decision: "ask" }] } };
@@ -563,4 +660,16 @@ test("#2122 AC-5: supervisor answer refuses allow for a request held by the user
   assert.equal(s.responses.length, 0);
   const res = await s.call({ answer: "deny", reason: "not needed" });
   assert.equal(res.answer, "deny");
+});
+
+test("#2469 AC-2: supervisor answer refuses allow for screencapture with escapes-worktree, and deny still works", async (t) => {
+  const s = setup(t);
+  const cap = { id: "perm-cap", name: "Bash", input: { command: "screencapture -x .apm/tmp/s.png" } };
+  s.seedRun([cap]);
+  await assert.rejects(s.call({ request: cap.id, answer: "allow", reason: "take screenshot" }), /escapes-worktree/);
+  assert.equal(s.responses.length, 0);
+  const res = await s.call({ request: cap.id, answer: "deny", reason: "use headless browser screenshots instead" });
+  assert.equal(res.answer, "deny");
+  assert.equal(s.responses.length, 1);
+  assert.equal(s.responses[0].response.behavior, "deny");
 });

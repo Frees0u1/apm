@@ -312,6 +312,7 @@ const batchCoverage: Record<string, number[]> = {
   kept: [2290],
   kit: [2290],
   "kit.decision": [2300],
+  "kit.followUpMissing": [2492],
   "kit.panel": [2301],
   "kit.cards": [2302],
   "kit.waiting": [2302],

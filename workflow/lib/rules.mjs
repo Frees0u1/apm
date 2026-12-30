@@ -60,6 +60,7 @@ const labelValues = (words, flags) => words.flatMap((w, i) => {
 });
 // The words after `apm-flow` or after `node <path>/bin/apm-flow.mjs`; null when the command is neither.
 function apmFlowArgs(words) {
+  if (words[0] === "npx" && words[1] === "apm-flow") return words.slice(2);
   if (words[0] === "apm-flow") return words.slice(1);
   if (words[0] === "node" && /bin\/apm-flow\.mjs$/.test(words[1] || "")) return words.slice(2);
   return null;
@@ -462,7 +463,7 @@ const WORD_INVARIANTS = [
     || apmFlowArgs(w)?.[0] === "merge"],
   ["paseo-control", (w) => w[0] === "paseo" && /^(agent|agents|workspace|workspaces|daemon)$/.test(w[1] || "")],
   ["privilege-escalation", (w) => {
-    const args = apmFlowArgs(w);
+    const args = apmFlowArgs(w)?.filter((word) => !word.startsWith("-"));
     // `permissions entry`: the CLI drops its flags and `--` before it reads the action, so the verb can come after them.
     if (args?.[0] === "permissions" && args[1] === "entry" && args.slice(2).some((a) => /^(?:add|edit|remove|rm)$/.test(a))) return true;
     return Boolean(args) && /^(permissions\s+(grant|revoke|run)|runtime\s+allow|engine\s+(permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)/.test(args.join(" "));
@@ -482,6 +483,18 @@ const WORD_INVARIANTS = [
   ["approve-work-maintainer-only", (w, { role }) => role !== "supervisor" && approvesWork(w)],
   ["blocked-engine-only", (w, { role }) => role !== "supervisor" && setsBlocked(w)],
 ];
+
+// Only explicit paths in free text. A bare directory name can be a search term.
+export function namesGuardedPath(text) {
+  const line = String(text ?? "");
+  const scanned = scanText(line) ?? line;
+  // Keep parent segments intact when a sentence ends with a period.
+  return scanned.split(/[^\w./~-]+/).some((word) => {
+    const path = tidy(word.replace(/(?<!\.)\.$/, ""));
+    if (!path.includes("/")) return false;
+    return HOME_SECRETS.test(path) || (CREDENTIALS.test(path) && /(?:^|\/)\.(?:paseo|config\/apm|git\/(?:hooks|config))(?:\/|$)/.test(path));
+  });
+}
 
 // Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
@@ -503,7 +516,7 @@ export function invariant(unit, role, ctx = {}) {
       if (/\bpaseo\s+(?:agent|agents|workspace|workspaces|daemon)\b/.test(t)) return "paseo-control";
       if (role !== "supervisor" && APPROVE_WORK_TEXT.test(t)) return "approve-work-maintainer-only";
       if (role !== "supervisor" && (SET_BLOCKED_TEXT.test(t) || (/\bgh\s+api\b/.test(t) && /\bissues\b/.test(t) && API_BLOCKED_LABEL.test(t) && /(?:^|\s)(?:-[fF]|--field|--raw-field|--input)/.test(t)))) return "blocked-engine-only";
-      if (/\bapm-flow(?:\.mjs)?\b[^\n]*\b(?:permissions\s+(?:grant|revoke|run|entry\b[^\n]*\b(?:add|edit|remove|rm))|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
+      if (/\bapm-flow(?:\.mjs)?\)?\s+(?:permissions\s+(?:grant|revoke|run|entry\b[^\n]*\b(?:add|edit|remove|rm))|runtime\s+allow|engine\s+(?:permission|retry|cancel)|resume\b|override\s+(?!(?:ls|list)\b)\S+)\b/.test(t)) return "privilege-escalation";
       if (/\bapm-flow(?:\.mjs)?\b[^\n]*\bdecide\s+\S+\s+(?:model-\d+|wait)\b/i.test(t)) return "maintainer-only-decision";
       if (/\bgh\s+api\b/.test(t) && (/\s(?:-X|--method)\s*DELETE\b/i.test(t) ||
           (/\s(?:-X|--method)\s*(?!GET\b)\S+|\s(?:-[fF]\S*|--field\b|--raw-field\b|--input\b)/.test(t) && GH_ADMIN_PATH.test(t)))) return "gh-admin-api";

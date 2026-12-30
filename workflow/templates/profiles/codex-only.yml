@@ -22,7 +22,8 @@ review:
 # Design work runs on the deep tier; planner, verifier and reviewer on the standard tier. The supervisor uses the
 # middle tier by default (#1064). The built-in codex command has no {effort} placeholder, so an `efforts` map has no
 # effect until you add one to providers.codex.command.
+# Explore uses standard because large audits can exceed the capacity of the light model.
 providers:
   codex:
-    models: { S: standard, M: standard, L: standard, Design: deep, Explore: light, default: M }
+    models: { S: standard, M: standard, L: standard, Design: deep, Explore: standard, default: M }
     roles: { planner: standard, verifier: standard, reviewer: standard, setup: light }

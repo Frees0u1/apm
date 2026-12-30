@@ -1,3 +1,4 @@
+import { apmRules } from "../workflow/lib/manifest.mjs";
 // The Codex adapter compiles a role's denied commands to execpolicy `prefix_rule(..., decision="forbidden")` text. No codex
 // binary runs here: a small evaluator with Codex's argv-prefix semantics (the most restrictive matching decision wins)
 // checks the text against the commands the workflow mandates and forbids.
@@ -33,11 +34,20 @@ function evaluate(text, cmd) {
   return hits.includes("forbidden") ? "forbidden" : hits.includes("prompt") ? "prompt" : hits.includes("allow") ? "allow" : null;
 }
 
-test("codex: every role's rules make `apm-flow request file` ask, and the grammar check accepts them", () => {
+test("codex: every role's rules make `apm-flow request file` and admin ask commands prompt, and the grammar check accepts them", () => {
   for (const role of POLICY_ROLES) {
     const text = rulesOf(role);
+    for (const key of apmRules(role).ask) assert.equal(evaluate(text, `apm-flow ${key}`), "prompt", key);
     assert.equal(evaluate(text, "apm-flow request file --file .apm/tmp/draft.json"), "prompt", role);
     assert.equal(evaluate(text, "apm-flow request check --file .apm/tmp/draft.json"), null, role);
+    for (const cmd of [
+      "apm-flow profile set Top3 providers.codex.tiers.light gpt-6.2-sol",
+      "apm-flow profile unset Top3 providers.codex.tiers.light",
+      "apm-flow profile edit Top3 --changes '{}'",
+      "apm-flow engine handoff --issue 2441 --to claude",
+    ]) assert.equal(evaluate(text, cmd), "prompt", `${role}: ${cmd}`);
+    for (const cmd of ["apm-flow profile ls", "apm-flow engine status --json"]) assert.equal(evaluate(text, cmd), null, `${role}: ${cmd}`);
+    for (const cmd of ["apm-flow profile use Top3", "apm-flow engine cancel r1"]) assert.equal(evaluate(text, cmd), "prompt", `${role}: ${cmd}`);
     assert.deepEqual(validateRulesText(text), [], role);
   }
 });
@@ -169,4 +179,13 @@ test("codex: parseAllowRules extracts allow rules across formats and ignores for
   );
   assert.deepEqual(parseAllowRules(""), []);
   assert.deepEqual(parseAllowRules('prefix_rule(pattern=[], decision="allow")'), []);
+});
+
+test("a browser verification command gets no codex rule: it leaves the sandbox only by a request the broker decides", () => {
+  const browserConfig = { ...config, verification: [{ name: "screenshots", paths: ["client/**"], artifact: "shots", command: "npm run screenshots", browser: true }] };
+  const text = compile(browserConfig, "implementer", "codex", vars).rules;
+  assert.equal(/decision="allow"/.test(text), false, "no rule runs a command outside the sandbox without a request");
+  assert.equal(text.includes('"screenshots"'), false, "no rule names the browser command");
+  assert.equal(evaluate(text, "npm run screenshots -- --views tasks"), null, "the sandbox and the broker decide it");
+  assert.equal(codex.capabilities.browser, "escalate");
 });

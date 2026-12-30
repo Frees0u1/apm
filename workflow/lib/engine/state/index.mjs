@@ -63,7 +63,7 @@ function pruneQuotaRejections(st, at) {
 
 // The tick's daily prune: drops what is older than state.keepDays (default 30), at most once per UTC day (the day is kept in
 // the retention document). It also drops quota rejections long past their retry time and backup folders older than keepDays. A failure throws before the day is recorded, so the next tick retries it. Returns what was
-// removed, or null when today's prune has run.
+// removed, including signals, reviews, deadLetters and testRuns, or null when today's prune has run.
 export function retention(engine, at) {
   const st = engineState(engine);
   const today = utcDay(at);

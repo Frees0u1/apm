@@ -18,7 +18,7 @@ import { answerPermission, brokerRequests } from "../workflow/lib/engine/permiss
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { markOpened, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { attentionRunRows, readQueueView, runRows } from "../workflow/lib/engine/reads.mjs";
+import { attentionRunRows, readQueueView, readRunRows, runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
@@ -47,6 +47,22 @@ function setup(t) {
   };
   return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
 }
+
+test("panel and live status show the profile selected for this repository (#2474)", (t) => {
+  const { dir, store, config } = setup(t);
+  const input = { dir, store, config, now: T0 };
+  const settings = path.join(store.env.APM_CONFIG_HOME, "settings.yml");
+  for (const [yaml, name] of [
+    ["profiles: { default: fast }", "fast"],
+    ["profiles: { default: fast, repos: { acme/widgets: slow } }", "slow"],
+    ["profiles: {}", null],
+    ["profiles: [", null],
+  ]) {
+    fs.writeFileSync(settings, yaml);
+    assert.equal(panelState(input).profile.name, name);
+    assert.equal(liveStatusPart(input).profile.name, name);
+  }
+});
 
 test("panel: supervisorDeadLetters counts the dead, unacked ledger entries of the log; retired or acked records stay history (#1155, #1294)", (t) => {
   const { dir, store, config, engine } = setup(t);
@@ -725,6 +741,55 @@ test("runs: a run that leaves attention between pages is missed by the next page
   // The prescribed recovery is a re-read from the first page, which returns the run.
   const fresh = runRows(listRuns(dir), { since: "24h", before: null, limit: "50", now: T0 + 1000 });
   assert.deepEqual(fresh.runs.map((r) => r.run).slice(0, 3), ["f0", "fail1", "f1"]);
+});
+
+test("readRunRows: full scan by default preserves recently routed runs from older admission days; recentDays narrows with --since, widens for an older --before cursor, and restarts on missing cursor (#2450)", (t) => {
+  const { dir } = setup(t);
+  const oldAt = T0 - 5 * 24 * 3600_000;
+  const recentAt = T0 - 3600_000;
+  // Admitted 5 days ago, cancelled and routed today: leaves active.json and stays in its admission-day folder.
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 1, run: "old1" }, oldAt), oldAt);
+  transition(dir, "old1", "cancelled", { routed: { next: "none" } }, recentAt);
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 2, run: "new1" }, recentAt), recentAt);
+  transition(dir, "new1", "cancelled", { routed: { next: "none" } }, recentAt);
+  // Spy on state.runs.list calls via a wrapper state.
+  const real = filesState(dir);
+  const listFilters = [];
+  const spied = {
+    ...real,
+    runs: {
+      ...real.runs,
+      list: (filter = {}) => {
+        listFilters.push(filter);
+        return real.runs.list(filter);
+      },
+    },
+  };
+  // Default CLI form (recentDays: false) scans the full registry and includes the recently routed run from 5 days ago.
+  const full = readRunRows(spied, { since: "24h", before: null, limit: "50", now: T0 });
+  assert.deepEqual(full.runs.map((r) => r.run), ["new1", "old1"]);
+  assert.equal(full.restarted, false);
+  assert.equal(listFilters.length, 1);
+  assert.equal(listFilters[0].since, undefined);
+  // Explicit recentDays: true narrows the disk scan with `{ since }` (omitting older admission-day folders).
+  listFilters.length = 0;
+  const narrowed = readRunRows(spied, { since: "24h", before: null, limit: "50", recentDays: true, now: T0 });
+  assert.deepEqual(narrowed.runs.map((r) => r.run), ["new1"]);
+  assert.equal(narrowed.restarted, false);
+  assert.equal(listFilters.length, 1);
+  assert.equal(listFilters[0].since, T0 - 24 * 3600_000);
+  // A --before cursor naming a run in an older day folder widens to the full registry and preserves anchor (`restarted: false`).
+  listFilters.length = 0;
+  const afterOld = readRunRows(spied, { since: "24h", before: "old1", limit: "50", recentDays: true, now: T0 });
+  assert.equal(afterOld.restarted, false);
+  assert.deepEqual(afterOld.runs.map((r) => r.run), []);
+  assert.equal(listFilters.length, 2, "narrowed first, then widened when cursor was outside the window");
+  // A --before cursor that does not exist anywhere restarts at the first page with `restarted: true`.
+  listFilters.length = 0;
+  const missing = readRunRows(spied, { since: "24h", before: "nope", limit: "50", recentDays: true, now: T0 });
+  assert.equal(missing.restarted, true);
+  assert.deepEqual(missing.runs.map((r) => r.run), ["new1", "old1"]);
+  assert.equal(listFilters.length, 2);
 });
 
 test("liveRunSet: merges the index with the card facts, newer updated wins, a tie keeps the indexed record (#1303)", (t) => {

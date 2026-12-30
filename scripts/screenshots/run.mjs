@@ -25,6 +25,7 @@ import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./r
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
 import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
+import { launchBrowser } from "./launch.mjs";
 
 // An Agents shot waits until every crate, lane, robot box, stamp and mark has stopped moving (only the robot bob differs).
 const settle = (page) => waitForSettled(() => page.evaluate(readPage));
@@ -317,6 +318,12 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await page.waitForTimeout(400);
     await page.getByLabel(/^Edit the title, question, hints and end date of /).first().click({ timeout: 3000 });
     await shoot(14);
+    // The AI rewrite: an instruction, then the proposal as a change against the current text (fixture answer, no agent).
+    await page.getByLabel("Ask for a rewrite (optional)").first().fill("Do not read the daemon log. Use the tab open records.");
+    await page.getByLabel("Propose a new question and hints from the instruction").first().click({ timeout: 3000 });
+    await page.getByLabel("Put the proposed question and hints into the fields").first().waitFor({ timeout: 3000 });
+    await page.waitForTimeout(400);
+    await shoot(1);
   } else if (name === "follow-up-add") {
     // The Add follow-up sheet (Add and try now), then the report of the item with no report (Try now).
     await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
@@ -439,7 +446,7 @@ try {
     await bundle("agents-harness.tsx", "agents.js", agentsHere);
     html("agents.html", "agents.js");
   }
-  browser = await chromium.launch({ executablePath: chrome });
+  browser = await launchBrowser(chromium, { executablePath: chrome });
   if (FRAMES.length) {
     for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" || name.startsWith("exit-") ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {

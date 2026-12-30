@@ -56,14 +56,18 @@ async function followUpAdd(cli, { fu, state, trial, by }) {
 }
 
 // `follow-up missing <id> [--allow <key>]... [--ignore <key>]...`: lists the unresolved missing-permission items, or answers some.
-function followUpMissing(cli, { fm, engine, id, by, json }) {
+export function followUpMissing(cli, { fm, engine, id, by, json }) {
   const { options, fail } = cli;
   const allow = options("--allow");
   const ignore = options("--ignore");
   try {
     if (!allow.length && !ignore.length) {
       const items = fm.currentMissingItems(engine, id);
-      const lines = items.map((i) => `${i.key}  ${i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable"}${i.sandboxNote ? `  (${i.sandboxNote})` : ""}${i.reason ? `  reason: ${i.reason}` : ""}`);
+      const lines = items.map((i) => {
+        const why = fm.missingExplanation(i, engine.config.report?.language ?? "en");
+        const status = i.pattern ? `allows ${i.pattern}, ${i.count7d} in 7d` : "not grantable";
+        return [i.key, status, i.reason && `reason: ${i.reason}`, why].filter(Boolean).join("  ");
+      });
       return json ? { json: { followUp: id, items } } : { out: lines.join("\n") || `no unresolved missing items on ${id}` };
     }
     const res = fm.answerMissingItems(engine, id, { allow, ignore, by });
@@ -251,22 +255,23 @@ export async function test(cli) {
   const example = config.files.example;
   if (primaryRoot(root) !== root && example && path.isAbsolute(example)) fail(`apm-flow test: no readable default-branch config is recorded for this repository, so it will not run ${path.relative(root, example)} of this branch. Wait for the engine to record the default branch, or ask a maintainer to run the tests.`);
   const { stateDir } = await kit();
+  const { withFileLock } = await lib("mutex");
   return runTest({
     command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
     ...containerSettings(config),
-    onEnd: (record) => appendTestRun(() => path.join(stateDir(primaryRoot(root)), TEST_RUNS_FILE), () => ({ ...record, head: headOf(root) }), cli.stderr),
+    onEnd: (record) => appendTestRun(() => stateDir(primaryRoot(root)), () => ({ ...record, head: headOf(root) }), cli.stderr, withFileLock),
   });
 }
 
 // The run log of `apm-flow test`: one JSON line for each full run in the state directory of the primary checkout. The
 // host-load experiment reads it (scripts/host-load-experiment.mjs). A failed write prints one warning line and nothing else.
 const TEST_RUNS_FILE = "test-runs.jsonl";
-// `fileOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
-function appendTestRun(fileOf, recordOf, stderr) {
+// `dirOf()` and `recordOf()` run inside the guard: `stateDir` makes folders and can fail (a file named `logs` there).
+function appendTestRun(dirOf, recordOf, stderr, withFileLock) {
   try {
-    const file = fileOf();
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, `${JSON.stringify(recordOf())}\n`);
+    const dir = dirOf();
+    const line = `${JSON.stringify(recordOf())}\n`;
+    withFileLock(dir, "test-runs.lock", () => fs.appendFileSync(path.join(dir, TEST_RUNS_FILE), line), { timeoutMs: 2000 });
   } catch (e) {
     stderr.write(`warning: the test run log was not written (${e.code ?? e.message})\n`);
   }
@@ -357,8 +362,18 @@ export async function state(cli) {
   return print(sub === "export" ? exportState(stateDir(primaryRoot(repoRoot())), configStore(repoRoot())) : stateDir(repoRoot()));
 }
 
+async function statsSlowRpc(cli) {
+  const { flag, option, fail, print } = cli;
+  const [runStats, { daemonLogFiles, slowRpcReport }] = await Promise.all([lib("stats"), lib("slow-rpc")]);
+  let slowSince;
+  try { slowSince = runStats.parseSince(option("--since", "7d")); } catch (e) { fail(`apm-flow stats: ${e.message}`); }
+  return print(slowRpcReport(daemonLogFiles({ env: cli.env }), { since: slowSince, method: option("--method", ""), json: flag("--json") }));
+}
+
 export async function stats(cli) {
   const { flag, option, fail, kit, print } = cli;
+  // --slow-rpc reads Paseo's daemon.log in-process (no GitHub, no write, no repo config); the default window is 7 days.
+  if (flag("--slow-rpc")) return statsSlowRpc(cli);
   const [{ loadRepoConfig, primaryRoot, stateDir, statePath, makeGh }, runStats, { flowReport }, { listRuns: listEngineRuns }, { deliveryFrom, formatDelivery }, { formatQuality, qualityStats, readQualityInputs }, { formatAskStats }] = await Promise.all([kit(), lib("stats"), lib("flow-stats"), lib("engine/runs"), lib("delivery-stats"), lib("quality"), lib("engine/asktimeout")]);
   const config = loadRepoConfig();
   const by = option("--by", "role");
@@ -441,9 +456,41 @@ export async function hooks(cli) {
   return print(runHooks(sub, loadRepoConfig(root), provider, scope, root));
 }
 
+function printMemoryCheck(print, problems, rel) {
+  print(problems.length ? problems.map(p => `- ${p}`).join("\n") : `${rel}: ok`);
+  return problems.length ? 1 : 0;
+}
+
+function pruneMemory(cli, { root, rel, file, text, memoryLib, loadRepoConfig, atomicWrite }) {
+  const { option, positional, fail, print } = cli;
+  const { proposePrune, applyPrune, checkMemory } = memoryLib;
+  const out = option("--out");
+  const apply = option("--apply");
+  if (cli.options("--out").length + cli.options("--apply").length > 1 || positional(2).length) fail("memory prune [--out <file>|--apply <file>]");
+  if (apply) {
+    const proposal = JSON.parse(fs.readFileSync(apply, "utf8"));
+    const next = applyPrune(fs.readFileSync(file, "utf8"), proposal);
+    if (proposal.actions.length) atomicWrite(file, next);
+    return printMemoryCheck(print, checkMemory(fs.readFileSync(file, "utf8")), rel);
+  }
+  const checks = Object.values(loadRepoConfig(root).checks ?? {}).filter(c => typeof c === "string");
+  const proposal = proposePrune(text, {
+    checks,
+    missing: source => !source.split("/").includes("..") && !fs.existsSync(path.join(root, source)),
+  });
+  if (out) {
+    const target = path.join(fs.realpathSync(path.dirname(out)), path.basename(out));
+    if (target === fs.realpathSync(file) || fs.existsSync(out) && fs.realpathSync(out) === fs.realpathSync(file)) fail("Choose a separate proposal file");
+    atomicWrite(out, JSON.stringify(proposal, null, 2) + "\n");
+  }
+  for (const a of proposal.actions) print(`${a.action} ${a.line} ${a.text} ${a.keep ? "into line " + a.keep : ""} (${a.reason})`);
+  return print(`Projected: ${proposal.projected.lines} lines, ${proposal.projected.bytes} bytes`);
+}
+
 export async function memory(cli) {
   const { sub, option, positional, fail, kit, print } = cli;
-  const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, { addEntry, checkMemory, collectProposals, verifierProposals }, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
+  const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, memoryLib, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
+  const { addEntry, checkMemory, collectProposals, verifierProposals, pruneWarning } = memoryLib;
   const root = repoRoot();
   const rel = loadRepoConfig(root).verifierMemory;
   // In a linked worktree a git-ignored memory is the primary checkout's file.
@@ -451,10 +498,9 @@ export async function memory(cli) {
   if (sub === "path") return print(file === path.join(root, rel) ? rel : file);
   if (!fs.existsSync(file)) fail(`${rel} is missing. Run \`apm-flow init\` or the apm-setup skill.`);
   const text = fs.readFileSync(file, "utf8");
+  if (sub === "prune") return pruneMemory(cli, { root, rel, file, text, memoryLib, loadRepoConfig, atomicWrite });
   if (sub === "check") {
-    const problems = checkMemory(text);
-    print(problems.length ? problems.map((p) => `- ${p}`).join("\n") : `${rel}: ok`);
-    return problems.length ? 1 : 0;
+    return printMemoryCheck(print, checkMemory(text), rel);
   }
   if (sub === "collect") {
     const n = option("--pr") || option("--issue");
@@ -463,6 +509,8 @@ export async function memory(cli) {
     const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
     if (added.length) atomicWrite(file, next);
     print(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
+    const warning = pruneWarning(next);
+    if (warning) print(warning);
     return checkMemory(next).length ? 1 : 0;
   }
   if (sub !== "add") fail("memory path|check|add|collect");

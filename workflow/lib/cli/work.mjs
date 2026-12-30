@@ -37,9 +37,20 @@ export async function merge(cli) {
   return Object.hasOwn(MERGE_EXIT, r.state) ? MERGE_EXIT[r.state] : 1;
 }
 
+// An agent's start on a stalled implementer: nothing is queued, the exit code is 1.
+function stalledStart({ st, issue, state, openDecisions, json, print }) {
+  const card = openDecisions(state).find((d) => d.kind === "stalled" && d.ref?.issue === issue) ?? null;
+  if (json) print(JSON.stringify({ added: false, stalled: { reason: st.reason, decision: card?.id ?? null } }, null, 2));
+  else {
+    const next = card ? `answer the open stalled card: apm-flow decide ${card.id} retry` : "the engine opens a fresh stalled card on its next tick; answer it with retry or fresh";
+    print(`#${issue} is stalled (${st.reason}); nothing was queued. ${next}`);
+  }
+  return 1;
+}
+
 export async function start(cli) {
   const { sub, arg, flag, option, fail, kit, print } = cli;
-  const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot")]);
+  const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }, { filesState }, { readBinding }, { openDecisions }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot"), lib("engine/cli"), lib("engine/implementers"), lib("engine/decisions")]);
   const { config } = ctx();
   const dir = stateDir(primaryRoot(config.root));
   const num = (name) => {
@@ -69,10 +80,14 @@ export async function start(cli) {
       by: fromAgent ? `agent:${agentId.slice(0, 8)}` : option("--by", os.userInfo().username),
       snapshot: readSnapshot(dir),
     });
+    // A stalled implementer: an agent's start lifts nothing (dispatchTurns skips the binding), so it queues nothing and
+    // names the card that can. A maintainer's start lifts the stall (postEvent).
+    const st = sub === "implementer" && job.issue ? readBinding(filesState(dir), job.issue)?.stall : null;
+    if (st && fromAgent) return stalledStart({ st, issue: job.issue, state: filesState(dir), openDecisions, json: flag("--json"), print });
     const queued = queueStart(dir, job);
     if (flag("--json")) return print(JSON.stringify(queued, null, 2));
     return print(queued.added
-      ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)`
+      ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)${st ? `; the start lifts the stall on #${job.issue}` : ""}`
       : `already queued: ${describeJob(job)}`);
   } catch (e) {
     if (e.code === "USAGE") fail(`${e.message}\n${usageLine}`);
@@ -97,32 +112,35 @@ export async function say(cli) {
 
 export async function status(cli) {
   const { flag, kit, print } = cli;
-  const [{ ctx, stateDir, repoSlug, configStore }, { freshSnapshot, snapshotAge, snapshotGh }, { listRuns: listEngineRuns, ACTIVE_STATES }, { readQueue, readHealth, engineAlerts }, { queuedList, filesState, listWaits, attentionRuns, dispatchStatus, formatStatusSections, recentPromotions }, { formatSummary, needsUser, scan, summarize }, { readMergeQueue, queueView, formatMergeQueue }, { listBindings }, { readReview }, { pausedWork }, engineDecisions, { runtimeGates }, { hostThrottle }] = await Promise.all([kit(), lib("engine/snapshot"), lib("engine/runs"), lib("engine/tick"), lib("engine/cli"), lib("status"), lib("engine/merge-queue"), lib("engine/implementers"), lib("engine/reviews"), lib("config/runtime"), lib("engine/decisions"), lib("engine/admit"), lib("engine/host-load")]);
+  const [{ ctx, stateDir, repoSlug, configStore }, { freshSnapshot, snapshotAge, snapshotGh }, { listIndexedRuns, ACTIVE_STATES }, { readQueue, readHealth, engineAlerts }, { queuedList, stateOf, listWaits, attentionRuns, dispatchStatus, formatStatusSections, recentPromotions }, { formatSummary, needsUser, scan, summarize }, { readMergeQueue, queueView, formatMergeQueue }, { listBindings }, { readReview }, { pausedWork }, engineDecisions, { runtimeGates }, { hostThrottle }] = await Promise.all([kit(), lib("engine/snapshot"), lib("engine/runs"), lib("engine/tick"), lib("engine/cli"), lib("status"), lib("engine/merge-queue"), lib("engine/implementers"), lib("engine/reviews"), lib("config/runtime"), lib("engine/decisions"), lib("engine/admit"), lib("engine/host-load")]);
   const { config, gh: liveGh } = ctx();
   const fast = flag("--fast");
   const dir = stateDir(config.root);
+  const state = stateOf(dir);
+  const store = configStore(config.root);
   // The engine's snapshot while it is fresh (engine/snapshot.mjs): one GraphQL read instead of a scan per item.
   const snap = freshSnapshot(dir, { repo: repoSlug(config.root) });
   const gh = snap ? snapshotGh(liveGh, snap) : liveGh;
-  const runs = listEngineRuns(dir);
+  const runs = listIndexedRuns(state);
+  const bindings = listBindings(state);
   const rawQueued = readQueue(dir);
   const queued = queuedList(dir);
-  const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(filesState(dir)), runs, queued: rawQueued, bindings: listBindings(filesState(dir)), reviews: (pr) => readReview(filesState(dir), pr) ?? null, paused: pausedWork(configStore(config.root)), decisions: engineDecisions.showDecisions(engineDecisions.openDecisions(dir), engineDecisions.configuredSupervisorMode(() => config, dir)), waits: listWaits(dir), supervisorMode: engineDecisions.configuredSupervisorMode(() => config, dir), engineAlerts: engineAlerts(readHealth(dir)) });
+  const supervisorMode = engineDecisions.configuredSupervisorMode(() => config, dir);
+  const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(state), supervisorMode);
+  const sum = summarize(scan(config, gh, { withUnanswered: !fast }), { queue: readMergeQueue(state), runs, queued: rawQueued, bindings, reviews: (pr) => readReview(state, pr) ?? null, paused: pausedWork(store), decisions: openDecisions, waits: listWaits(dir, state, { runs, bindings }), supervisorMode, engineAlerts: engineAlerts(readHealth(dir)) });
   // Runs come from the run registry only (engine/runs.mjs): live runs, and runs lost, failed or ended without a
   // report. Pauses and holds come from the runtime layer; decisions from the engine.
   const live = runs.filter((r) => ACTIVE_STATES.includes(r.state) || r.state === "suspended");
   const attention = attentionRuns(runs);
-  const store = configStore(config.root);
   const gates = runtimeGates(store);
   const { off, dispatchLine } = dispatchStatus(store, gates, live);
   // The host start budget (engine/host-load.mjs) holds new work like a pause, and clears by itself. A dispatch-wide
   // pause already holds all new work, so the budget line shows only without one (as the board's chips do).
-  const throttle = gates.paused.all || gates.paused.noNew ? null : hostThrottle(filesState(dir), Date.now());
+  const throttle = gates.paused.all || gates.paused.noNew ? null : hostThrottle(state, Date.now());
   const pauses = [...(dispatchLine ? [dispatchLine] : []), ...(throttle ? [`${throttle.reason} (${throttle.left} left)`] : []), ...Object.entries(gates.paused.providers).map(([p, why]) => `${p}: ${why}`)];
-  const openDecisions = engineDecisions.showDecisions(engineDecisions.openDecisions(dir), sum.supervisorMode);
   const promotions = recentPromotions(dir);
   const { driftText, liveText, runsText, queuedText, pausedText, stoppedText, heldText, promotedText } = formatStatusSections({ dir, live, attention, queued, pauses, stoppedRuns: off.stopped || [], held: gates.held, promotions });
-  const mergeQueue = queueView(filesState(dir));
+  const mergeQueue = queueView(state);
   const snapText = snap ? `\nSnapshot     ${Math.round(snapshotAge(snap) / 1000)}s old (apm-flow engine tick refreshes it)` : "";
   // `decisions` in --json is the full open records on purpose, over the summary's short cards.
   print(flag("--json") ? JSON.stringify({ ...sum, runs: live, attention, queued, off, paused: gates.paused, hostThrottle: throttle, held: gates.held, decisions: openDecisions, promotions, snapshot: snap ? { at: snap.at } : null, mergeQueue, needsUser: needsUser(sum) }, null, 2) : `${formatSummary(sum)}${snapText}${driftText}${liveText}${runsText}${queuedText}${pausedText}${stoppedText}${heldText}${mergeQueue ? `\n\n${formatMergeQueue(mergeQueue)}` : ""}${promotedText}`);

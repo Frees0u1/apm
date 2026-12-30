@@ -2,7 +2,7 @@
 // Turns one repository's open PR facts and engine inbox, runs, queued jobs and noVerdict into
 // `{ needsYou: { items, counts, total }, inFlight }`.
 // Used by the board server, CLI status (`workflow/lib/status.mjs`) and shared panel helpers.
-import { placePrReview } from "./review-placement.mjs";
+import { LIVE_RUN_STATES, placePrReview } from "./review-placement.mjs";
 
 export const FOR_YOU_CATEGORIES = ["question", "approval", "run", "pr", "followUp"];
 
@@ -406,6 +406,25 @@ export function countNeedsYou(items) {
   return { counts, total };
 }
 
+// The optional facts of a Recently merged row that the record carries: the diff facts, the priority, the Epic tag and the
+// rework count. A fact the record lacks stays out, so a record of an older engine keeps its shape.
+const MERGED_FACTS = ["commits", "additions", "deletions", "priority", "epic", "rework"];
+const mergedFacts = (m) => Object.fromEntries(MERGED_FACTS.filter((k) => m[k] != null).map((k) => [k, m[k]]));
+
+function liveIssues(prs, runs) {
+  const linked = new Set(prs.flatMap(prIssuesOf));
+  const rows = new Map();
+  for (const { ref, role, state, title, agentId } of runs) {
+    const issue = ref?.issue;
+    if (!issue || ref.pr != null || linked.has(issue) || !LIVE_RUN_STATES.has(state)) continue;
+    if (role !== "planner" && role !== "implementer") continue;
+    if (rows.get(issue)?.stage === "coding") continue;
+    const stage = role === "implementer" ? "coding" : "planning";
+    rows.set(issue, { issue, stage, title: title ?? null, agentId: agentId ?? null });
+  }
+  return [...rows.values()].sort((a, b) => a.stage.localeCompare(b.stage) || a.issue - b.issue);
+}
+
 export function classifyForYou(input = {}) {
   const {
     prs = [],
@@ -456,7 +475,7 @@ export function classifyForYou(input = {}) {
   // The 2 newest merges of the record's tail. A PR in this list never shows in In flight.
   const recentlyMerged = (Array.isArray(mergeQueue?.merged) ? mergeQueue.merged : [])
     .filter((m) => Number.isFinite(m?.pr))
-    .map((m) => ({ pr: m.pr, title: m.title ?? null, sha: m.sha ?? null, at: typeof m.at === "number" ? new Date(m.at).toISOString() : String(m.at) }))
+    .map((m) => ({ pr: m.pr, title: m.title ?? null, sha: m.sha ?? null, at: typeof m.at === "number" ? new Date(m.at).toISOString() : String(m.at), ...mergedFacts(m) }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .slice(0, 2);
   const mergedPrs = new Set(recentlyMerged.map((m) => m.pr));
@@ -464,6 +483,7 @@ export function classifyForYou(input = {}) {
   return {
     needsYou: { items, handled, counts, total },
     inFlight: sortInFlight(inFlightEntries.filter((e) => !mergedPrs.has(e.row.pr))),
+    inFlightIssues: liveIssues(prs, runs),
     recentlyMerged,
   };
 }

@@ -2,14 +2,18 @@
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import sharedEn, { type KitMessageKey, type Message } from "../../../shared/i18n/catalogs/en.mjs";
 import { decisionNoteMessages } from "../decision-note-messages.ts";
+import { mergedMessages } from "../merged-messages.ts";
 import { permissionEntryMessages } from "../permission-entry-messages.ts";
 import { settingsMessages } from "../settings-messages.ts";
 import { shellMessages } from "../shell-messages.ts";
+import { inFlightMessages } from "../in-flight-messages.ts";
 
 export type { Message };
 const clientMessages = {
   ...settingsMessages,
   ...shellMessages,
+  ...mergedMessages,
+  ...inFlightMessages,
   ...decisionNoteMessages,
   ...permissionEntryMessages,
   "i18n.sample.title": "Board",
@@ -825,44 +829,6 @@ const clientMessages = {
   "supervisor.outbox.message": "{age}. {parts}",
   "supervisor.outbox.messageBy": "{age} by {by}. {parts}",
 
-  "inFlight.title": "In flight",
-  "inFlight.collapse": "Collapse In flight",
-  "inFlight.expand": "Expand In flight",
-  "inFlight.stage.merging": "Merging",
-  "inFlight.stage.syncing": "Syncing",
-  "inFlight.stage.next": "Next",
-  "inFlight.stage.backingOff": "Backing off",
-  "inFlight.stage.held": "Held",
-  "inFlight.stage.approved": "Approved",
-  "inFlight.stage.verifying": "Verifying",
-  "inFlight.stage.pendingCi": "CI running",
-  "inFlight.stage.queued": "Queued",
-  "inFlight.stage.reviewing": "Reviewing",
-  "inFlight.stage.coding": "Coding",
-  "inFlight.stage.conflict": "Conflict",
-  "inFlight.stage.ciFailed": "CI failed",
-  "inFlight.stage.verifyFailed": "Verify failed",
-  "inFlight.stage.changesRequested": "Changes requested",
-  "inFlight.stage.designing": "Designing",
-  "inFlight.stage.blocked": "Blocked",
-  "inFlight.row.openAgent": "Open the agent on PR #{pr}{title}",
-  "inFlight.row.openReview": "Open review of PR #{pr}{title}",
-  "inFlight.row.openGithub": "Open on GitHub PR #{pr}{title}",
-  "inFlight.row.position": "position {n}",
-  "inFlight.fact.step": "{n}/{of} {doing}",
-  "inFlight.fact.retryIn": "retry in {minutes} m",
-  "inFlight.fact.clearsWhen": "clears when {clears}",
-  "inFlight.fact.attempt": "attempt {n} of {max}",
-  "inFlight.fact.paused": "paused: {reason}",
-
-  "merged.title": "Recently merged",
-  "merged.collapse": "Collapse Recently merged",
-  "merged.expand": "Expand Recently merged",
-  "merged.newer": "Newer merges",
-  "merged.older": "Older merges",
-  "merged.loadFailed": "Couldn't load older merges: {error}",
-  "merged.row.label": "Open merged PR #{pr}{title} on GitHub, merged {age} ago",
-  "merged.row.labelCommit": "Open merged PR #{pr}{title} on GitHub, commit {sha}, merged {age} ago",
 
   "review.loadWhat": "pull requests",
   "review.loginFailed": "Couldn't confirm your GitHub login",

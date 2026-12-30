@@ -20,7 +20,7 @@ import { stateOf } from "./state/index.mjs";
 import { ciState } from "./snapshot.mjs";
 import { SUBSCRIBE_ROLES } from "../report.mjs";
 import { resumeSlot, waitingSlot } from "./reviews.mjs";
-import { listRuns, readRun, updateRun } from "./runs.mjs";
+import { listIndexedRuns, listRuns, readRun, updateRun } from "./runs.mjs";
 import { retryStall } from "./stalled.mjs";
 import { readStalls } from "./stalls.mjs";
 
@@ -98,10 +98,12 @@ export function waitPatch(run, res, now) {
 
 // Everything that waits on a subscription now, for `apm-flow status`: [{ role, issue, pr, wait }] of the implementer
 // bindings and of the planner, reviewer and verifier runs.
-export function listWaits(dir, state = stateOf(dir)) {
+export function listWaits(dir, state = stateOf(dir), { runs = null, bindings = null } = {}) {
+  const allBindings = bindings ?? listBindings(state);
+  const allRuns = runs ?? listIndexedRuns(state);
   return [
-    ...listBindings(state).filter((b) => b.wait).map((b) => ({ role: "implementer", issue: b.issue, pr: b.pr ?? null, wait: b.wait })),
-    ...listRuns(dir).filter((r) => r.wait && SUBSCRIBE_ROLES.includes(r.role)).map((r) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, wait: r.wait })),
+    ...allBindings.filter((b) => b.wait).map((b) => ({ role: "implementer", issue: b.issue, pr: b.pr ?? null, wait: b.wait })),
+    ...allRuns.filter((r) => r.wait && SUBSCRIBE_ROLES.includes(r.role)).map((r) => ({ role: r.role, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, wait: r.wait })),
   ];
 }
 

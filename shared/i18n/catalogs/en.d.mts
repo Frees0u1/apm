@@ -103,6 +103,12 @@ type Messages = {
   readonly "kit.decision.followUpMissing.edit.effect": string;
   readonly "kit.decision.followUpMissing.edit.label": string;
   readonly "kit.decision.followUpMissing.ignore.effect": string;
+  readonly "kit.followUpMissing.why.tier0": string;
+  readonly "kit.followUpMissing.why.sandbox": string;
+  readonly "kit.followUpMissing.why.write": string;
+  readonly "kit.followUpMissing.why.network": string;
+  readonly "kit.followUpMissing.why.program": string;
+  readonly "kit.followUpMissing.why.unmatched": string;
   readonly "kit.decision.followUpMissing.ignore.label": string;
   readonly "kit.decision.followUpMissing.question": string;
   readonly "kit.decision.followUpMissing.title.permissions": string;
@@ -323,6 +329,7 @@ type Messages = {
   readonly "kit.forYou.supervisor.approveFailed.changes-requested": string;
   readonly "kit.forYou.supervisor.approveFailed.already-approved": string;
   readonly "kit.forYou.supervisor.approveFailed.self-authored": string;
+  readonly "kit.forYou.supervisor.approveFailed.core-contract": string;
   readonly "kit.forYou.supervisor.approveFailed.other": string;
   readonly "kit.cards.engineError": string;
   readonly "kit.cards.noCheckout": string;

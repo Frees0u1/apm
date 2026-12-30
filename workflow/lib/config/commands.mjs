@@ -666,7 +666,10 @@ export function configView(store, { primary, config } = {}) {
 export function permissionPanel(store, config) {
   try {
     const shared = { config, layers: ruleLayers(store), grants: store.localPermissions(), unattended: store.runtime({ kind: "unattended-allow" }), files: { grants: store.permissionsFile, runtime: store.runtimeFile } };
-    return { permissionRules: POLICY_ROLES.map((role) => effectiveRules({ ...shared, role })), permissionEntries: entryList(store, { json: true }).json };
+    const entries = entryList(store, { json: true }).json;
+    // The board links matching entries to Edit and Remove. Machine profile rules only support inspection.
+    const permissionEntries = store.layout() === "machine" ? entries.filter((e) => !e.source.startsWith("profile:")) : entries;
+    return { permissionRules: POLICY_ROLES.map((role) => effectiveRules({ ...shared, role })), permissionEntries };
   } catch {
     return {};
   }

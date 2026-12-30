@@ -4,13 +4,12 @@ import { shortSha } from "../../shared/helpers.mjs";
 import { isAgentSession } from "./identity.mjs";
 import * as sessionLock from "./supervisor-session.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
-import { allowWorkerGated, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
+import { allowWorkerGated, answerArgs, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
 import { ackSupervisorEvents } from "./engine/supervisor.mjs";
 import { proposeGrant } from "./engine/decision-grants.mjs";
 import { stateOf } from "./engine/state/index.mjs";
-import { parseSince, supervisorDay, SUPERVISOR_LOOKBACK_MS } from "./stats.mjs";
-import { readEvents } from "./engine/store.mjs";
+import { readSupervisorSummary } from "./stats.mjs";
 import { withBackend } from "./engine/backends/factory.mjs";
 import { readNarrative, readWatch, writeNarrative } from "./engine/watch.mjs";
 
@@ -99,7 +98,7 @@ function allow({ dir, root, paseoAgentId, option, fail, configStore, print }) {
 
 // Async: the answer goes to the agent through the backend factory, which disposes and closes afterwards.
 async function answer({ dir, root, rest, paseoAgentId, option, fail, ctx, configStore, print, withBackend: openBackend = withBackend }) {
-  const [run, request, reply] = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
+  const [run, request, reply] = answerArgs(rest);
   try {
     return await openBackend({}, async (backend) => {
       const res = await answerPermissionGated({ dir, config: ctx().config, store: configStore(root), run, request, answer: reply, reason: option("--reason", ""), paseoAgentId, backend });
@@ -191,13 +190,12 @@ function defect({ dir, rest, paseoAgentId, option, fail, print }) {
 }
 
 function summary({ dir, flag, option, fail, print }) {
-  let since;
+  let s;
   try {
-    since = parseSince(option("--since", "1d"));
+    s = readSupervisorSummary(dir, option("--since", "1d"));
   } catch (e) {
     return fail(e.message);
   }
-  const s = supervisorDay(readEvents(dir, { since: since ? since - SUPERVISOR_LOOKBACK_MS : null }), { since });
   if (flag("--json")) return print(JSON.stringify(s, null, 2));
   return print([
     `since ${s.since ?? "the start"}`,

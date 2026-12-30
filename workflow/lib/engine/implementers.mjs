@@ -25,6 +25,7 @@
 // drops waits: admit.mjs providerEnabled; other profile changes affect new issues only); every loop is bounded
 // (LIMITS): past a budget the binding stalls, a recorded fact (stalls.mjs) that the maintainer's next comment lifts.
 import { shortSha } from "../../../shared/helpers.mjs";
+import { canRunBrowser } from "../providers/index.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { listRuns, transition } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
@@ -386,14 +387,17 @@ export function boundHandle(b, backend) {
   const handle = { ...(b?.agent ?? {}) };
   delete handle.provider;
   delete handle.model;
+  delete handle.kitVersion;
   return handle.agentId && handle.kind === backend.kind ? handle : null;
 }
 
 // Binds a (new) session to the issue: the agent (with the provider and model it runs on), and on the first binding the
 // pinned provider, model and thinking. how: "create" (the first session), "fork" (a replacement carrying the
 // conversation) or "github" (a replacement that reads its context from GitHub).
-export function bindAgent(state, issue, { agent, provider, model, thinking, worktree = null, worktreeKey = null, pr = null }, how, now = Date.now()) {
+export function bindAgent(state, issue, { agent, provider, model, thinking, worktree = null, worktreeKey = null, pr = null, browser = false }, how, now = Date.now()) {
   return editBinding(state, issue, (b) => {
+    // The plan of the issue needs a browser (admission saw it on the first start): a later handoff keeps to providers that can run one.
+    if (browser) b.browser = true;
     b.agent = { ...agent, provider: provider ?? null, model: model ?? null };
     // An external session (the maintainer's own, hand-back card) runs on its own provider and model: the pin follows it.
     if (!b.provider || agent?.external === true) Object.assign(b, { provider: provider ?? null, model: model ?? null, thinking: thinking ?? null });
@@ -405,6 +409,17 @@ export function bindAgent(state, issue, { agent, provider, model, thinking, work
     delete b.freshSession;
     delete b.replaceApproved;
     remember(b, "bind", now, { how, agentId: agent?.agentId ?? null });
+    return b;
+  }, now);
+}
+
+// A continuation turn reached the bound session: the session now knows the kit version of that prompt. Called only after
+// the send succeeded, so a failed or quota-suspended send keeps the older version and the next try repeats the line.
+export function recordSessionKitVersion(state, issue, kitVersion, now = Date.now()) {
+  if (!kitVersion) return null;
+  return editBinding(state, issue, (b, cur) => {
+    if (!cur?.agent || cur.agent.kitVersion === kitVersion) return null;
+    b.agent = { ...b.agent, kitVersion };
     return b;
   }, now);
 }
@@ -509,6 +524,15 @@ export function markSplit(state, issue, pr = null, now = Date.now()) {
     return b;
   }, now);
 }
+
+// Marks a binding whose plan needs a browser (one bound before the field existed). Nothing is written for a binding
+// that is gone or already marked.
+export function recordBrowser(state, issue, now = Date.now()) {
+  return editBinding(state, issue, (b, cur) => (!cur || cur.browser === true ? null : Object.assign(b, { browser: true })), now);
+}
+
+// Whether the binding's work needs a browser and its pinned provider cannot run one: only a handoff ends a stall of it.
+export const browserPinned = (b) => b?.browser === true && !canRunBrowser(b.provider);
 
 // Stalls the binding (no turn is sent until the maintainer's next event) and records the fact in stalls.json.
 // `ask: "implementer-handoff"`: only a model change ends this stall (stalled.mjs asks for one).

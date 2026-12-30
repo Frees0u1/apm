@@ -90,7 +90,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     }
   },
   "client/Requests.tsx": {
@@ -749,9 +749,6 @@
     }
   },
   "workflow/lib/broker.mjs": {
-    "complexity": {
-      "count": 1
-    },
     "no-nested-ternary": {
       "count": 2
     }
@@ -1073,7 +1070,7 @@
       "count": 2
     },
     "max-depth": {
-      "count": 5
+      "count": 3
     },
     "no-nested-ternary": {
       "count": 1
@@ -1108,7 +1105,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 3
+      "count": 2
     }
   },
   "workflow/lib/engine/recovery.mjs": {
@@ -1301,11 +1298,6 @@
       "count": 1
     }
   },
-  "workflow/lib/manifest.mjs": {
-    "max-depth": {
-      "count": 1
-    }
-  },
   "workflow/lib/mcp-auth.mjs": {
     "complexity": {
       "count": 1
@@ -1465,9 +1457,6 @@
   "workflow/lib/stats.mjs": {
     "complexity": {
       "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 4
     }
   },
   "workflow/lib/status.mjs": {

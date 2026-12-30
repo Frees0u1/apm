@@ -139,6 +139,15 @@ test("merge failure kinds: transient back-off, a moved head, everything else is 
   assert.equal(mergeFailure(new Error("gh: Service Unavailable (HTTP 503)")), "transient");
 });
 
+test("merge warns when memory stays over the limit", async (t) => {
+  const { dir, engine } = engineFor(t, fakeGh());
+  engine.config.root = dir;
+  engine.config.verifierMemory = "memory.md";
+  fs.writeFileSync(path.join(dir, "memory.md"), "x".repeat(8001));
+  const [result] = await mergeStep(engine, snapOf([prOf()]));
+  assert.match(result.leftovers.join(), /apm-flow memory prune/);
+});
+
 test("merge step: merges the approved green head pinned to it, cleans up, retires the binding and records one merged event", async (t) => {
   const gh = fakeGh();
   const { dir, engine, archived } = engineFor(t, gh);
@@ -161,6 +170,41 @@ test("merge step: merges the approved green head pinned to it, cleans up, retire
   // Nothing again: the PR is gone from the next snapshot.
   assert.deepEqual(await mergeStep(engine, snapOf([])), []);
   assert.equal(readEvents(dir, { kind: "merged" }).length, 1);
+});
+
+test("merge step: the cleanup hands setState the labels it already read, the issue's and the PR's from the facts (#2446 AC-5)", async (t) => {
+  const gh = fakeGh();
+  const json = gh.json;
+  gh.json = (...a) => {
+    const r = json(...a);
+    if (a[0] === "pr" && a[1] === "view") return { ...r, labels: [{ name: "PendingReview" }] };
+    return a[0] === "api" && /issues\/12$/.test(a[1]) ? { ...r, labels: [{ name: "PendingReview" }, { name: "Size:M" }] } : r;
+  };
+  const given = [];
+  gh.setState = (n, _states, to, opts) => given.push([n, to, opts?.have]);
+  const { engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.deepEqual(given, [[12, null, ["PendingReview", "Size:M"]], [30, null, ["PendingReview"]]]);
+});
+
+test("apm-flow merge: one batched read gives the items, the default branch and the closing issues, so no per-issue read (#2446 AC-5)", async (t) => {
+  const gh = fakeGh();
+  const { engine } = engineFor(t, gh);
+  const calls = [];
+  const read = {
+    json: (...args) => {
+      calls.push(args.join(" "));
+      return args[0] === "pr"
+        ? { number: 30, state: "OPEN", isDraft: false, headRefName: "agent/issue-12", headRefOid: H, baseRefName: "main", isCrossRepository: false, author: { login: "bot" }, labels: [], commits: [{ committedDate: "2026-12-06T09:00:00Z" }], statusCheckRollup: [{ name: "test", status: "IN_PROGRESS", conclusion: "" }], closingIssuesReferences: [{ number: 12 }] }
+        : { state: "open", labels: [], behind_by: 0 };
+    },
+    prBundle: () => ({ parts: { comments: [report("pass")], reviews: [approve()], inline: [] }, defaultBranch: "main", closing: [{ number: 12, state: "open", labels: [{ name: "Ready" }] }] }),
+    prItems: () => { throw new Error("the bundle replaces prItems"); },
+    issueItems: () => { throw new Error("the bundle's comments replace issueItems"); },
+    defaultBranch: () => { throw new Error("the bundle holds the default branch"); },
+  };
+  assert.deepEqual(await mergeNow(engine, 30, { gh, read }), { pr: 30, state: "not-ready", why: "checks pending" });
+  assert.deepEqual(calls.filter((c) => c.startsWith("api")), [], "the closing issue's state and labels came with the bundle");
 });
 
 test("merge step: a PR with Refs and no closing reference keeps its issue open in Ready with one stage-accepted comment", async (t) => {
@@ -231,6 +275,66 @@ test("merge step: the merged event carries the origin, size and domain of the cl
   const [m] = readEvents(dir, { kind: "merged" });
   assert.deepEqual([m.origin, m.size, m.domain], ["generated", "M", "Kit"]);
   assert.doesNotMatch(JSON.stringify(m), /secret/);
+});
+
+test("merge step: the merged event and the record carry the diff facts, priority, Epic and rework of the row (#2484)", async (t) => {
+  const gh = fakeGh();
+  gh.issue.number = 12;
+  gh.issue.body = "Part of #5.";
+  gh.issue.labels = [{ name: "Priority:P1" }];
+  const view = gh.json;
+  gh.json = (...args) => {
+    if (args[0] === "api" && args[1] === "repos/{owner}/{repo}/issues/5") return { number: 5, state: "open", labels: [{ name: "Epic" }], body: "" };
+    const out = view(...args);
+    return args[0] === "pr" && args[1] === "view" ? { ...out, commits: [{}, {}, {}], additions: 120, deletions: 45 } : out;
+  };
+  const withPriority = { ...config, labels: [...config.labels.filter((l) => l.group !== "priority"), { name: "Priority:P1", group: "priority" }] };
+  const { dir, engine } = engineFor(t, gh, { config: withPriority });
+  const at = new Date(engine.now()).toISOString();
+  const old = new Date(engine.now() - 60 * 86_400_000).toISOString();
+  const rework = (run, phase, state, ref = { issue: 12, pr: 30 }, admitted = at) => runs.createRun(engine.dir, { v: 2, run, role: "implementer", phase, ref, state, routed: true, times: { admitted } }, engine.now());
+  rework("r1", "implement", "recorded");
+  rework("r2", "revise", "recorded");
+  rework("r3", "ci-fix", "published");
+  rework("r4", "revise", "failed");
+  rework("r5", "revise", "recorded", { issue: 12, pr: 31 }); // a stage PR of the same issue: not a round of PR 30
+  rework("r6", "review-fix", "recorded", { issue: 12, pr: 30 }, old); // older than 30 days, still retained: a round
+  rework("r7", "revise", "recorded", { issue: 12 }); // no PR yet: counts for the issue
+  engine.state.doc("merge-queue").set({ v: 2, prs: [], holds: [], recentMerged: [] });
+  await mergeStep(engine, snapOf([prOf()]));
+  const [m] = readEvents(dir, { kind: "merged" });
+  assert.deepEqual([m.commits, m.additions, m.deletions, m.priority, m.epic, m.rework], [3, 120, 45, "P1", true, 4], "rework counts the settled rework runs of this PR (r2, r3, r6) and of the issue before a PR (r7)");
+  const [entry] = queueView(engine.state, engine.now()).merged;
+  assert.deepEqual([entry.commits, entry.additions, entry.deletions, entry.priority, entry.epic, entry.rework], [3, 120, 45, "P1", true, 4]);
+});
+
+test("merge step: a PR with 100 listed commits gets GitHub's own count, and a failed count read keeps 100 (#2484)", async (t) => {
+  for (const [count, want] of [[125, 125], [null, 100]]) {
+    const gh = fakeGh();
+    const view = gh.json;
+    gh.json = (...args) => {
+      if (args[0] === "api" && /pulls\/30$/.test(args[1])) {
+        if (count === null) throw new Error("down");
+        return { commits: count };
+      }
+      const out = view(...args);
+      return args[0] === "pr" && args[1] === "view" ? { ...out, commits: Array.from({ length: 100 }, () => ({})) } : out;
+    };
+    const { dir, engine } = engineFor(t, gh);
+    engine.state.doc("merge-queue").set({ v: 2, prs: [], holds: [], recentMerged: [] });
+    await mergeStep(engine, snapOf([prOf()]));
+    assert.equal(readEvents(dir, { kind: "merged" })[0].commits, want);
+  }
+});
+
+test("merge step: a merge with no facts keeps the legacy shape of the event and the record (#2484)", async (t) => {
+  const gh = fakeGh();
+  const { dir, engine } = engineFor(t, gh);
+  engine.state.doc("merge-queue").set({ v: 2, prs: [], holds: [], recentMerged: [] });
+  await mergeStep(engine, snapOf([prOf()]));
+  const [m] = readEvents(dir, { kind: "merged" });
+  for (const k of ["commits", "additions", "deletions", "priority", "epic", "rework"]) assert.equal(k in m, false, k);
+  assert.deepEqual(Object.keys(queueView(engine.state, engine.now()).merged[0]).sort(), ["at", "issue", "pr", "sha", "title"]);
 });
 
 test("merge step: a failed issue read still completes the merge and the event, with no delivery fields", async (t) => {
@@ -423,7 +527,7 @@ test("apm-flow merge: the same gate on a live read; not-ready names why", async 
   assert.deepEqual(gh.calls, []);
 });
 
-test("Tier 0: no agent role may merge, by gh, the merge API or apm-flow merge", () => {
+test("contract: Tier 0: no agent role may merge, by gh, the merge API or apm-flow merge", () => {
   const cmd = (line) => ({ kind: "command", cmd: line, words: line.split(" ") });
   for (const role of ["implementer", "verifier", "planner", "reviewer", "setup", "supervisor"]) {
     assert.equal(invariant(cmd(`gh pr merge 30 --squash --match-head-commit ${H}`), role), "merge-engine-only", role);
@@ -521,7 +625,7 @@ test("signals: the maintainer's feedback after an approval is a revise, not the 
   assert.equal(userSignal([{ login: "alice", bot: false, at: "2026-12-06T09:58:00Z", body: "nit" }, approve()], opts).action, "approve");
 });
 
-test("Tier 0 in the providers' own rules: every role denies gh pr merge and apm-flow merge; no merge capability", () => {
+test("contract: Tier 0 in the providers' own rules: every role denies gh pr merge and apm-flow merge; no merge capability", () => {
   for (const provider of ["claude", "codebuddy"]) {
     for (const role of ["implementer", "verifier", "reviewer", "planner", "setup", "supervisor"]) {
       const { settings } = compile(config, role, provider, { worktree: "/w", repo: "/r", state: "/s", skills: "/k" });
@@ -534,7 +638,7 @@ test("Tier 0 in the providers' own rules: every role denies gh pr merge and apm-
   const granted = { ...config, permissions: { ...config.permissions, policies: { implement: ["read", "merge"] } } };
   const c = compile(granted, "implementer", "claude", { worktree: "/w", repo: "/r", state: "/s", skills: "/k" });
   assert.match(c.problems.join("\n"), /unknown capabilities: merge/);
-  assert.ok(!c.settings?.permissions.allow.some((r) => /merge/.test(r) && !/git merge/.test(r)));
+  assert.ok(!c.settings?.permissions.allow.some((r) => /merge\b/.test(r) && !/git merge|engine merge-queue/.test(r)));
 });
 
 test("closeFinishedTracker: the last child merged closes its tracker, boxes ticked; an open sibling or a foreign parent leaves it (#298)", async () => {
