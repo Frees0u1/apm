@@ -320,6 +320,14 @@ export function tierDepth(value, tiers = {}) {
   return byName >= 0 ? byName : names.findIndex((t) => tiers[t] === value);
 }
 
+export function exploreLightProblem(provider) {
+  const first = toList(provider.models?.Explore)[0];
+  if (first && (first === "light" || first === provider.tiers?.light)) {
+    return "models.Explore starts with the light tier";
+  }
+  return null;
+}
+
 // The doctor warning for a provider: models.default resolves to a deeper first model than the M entry. null when fine.
 export function defaultDepthProblem(provider) {
   const models = provider.models || {};

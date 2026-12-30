@@ -2,7 +2,8 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, READ_TTL_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { carriesDiagnostics } from "../client/task-brief.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
 import { ENGLISH, renderMessage } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
@@ -15,7 +16,7 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, runsPageSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
@@ -333,6 +334,68 @@ test("apm server: runsPage reads the first page with no before and omits --befor
   f.outputs["engine runs --rows --json --attention --before w1 --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
   assert.deepEqual((await createApm(f.deps).attentionPage("acme/widgets", "w1")).cursor, null);
   await assert.rejects(createApm(f.deps).attentionPage("evil/repo"), /not one of/);
+});
+
+test("apm server: runsPage compacts rows (passing runsPageSchema, carriesDiagnostics false) and caches for READ_TTL_MS with changed/forgetRepo invalidation (#2450)", async () => {
+  let now = NOW;
+  const f = fakes({ now: () => now });
+  const raw = run({
+    run: "f1",
+    note: null,
+    agentId: null,
+    delivery: { source: "comment", checked: { ok: true }, lastError: null, publishError: null, evidence: [{ at: iso(1000), seconds: 2, text: "hi", error: null }] },
+    denials: [{ shape: "git push", rule: "deny" }],
+  });
+  f.outputs["engine runs --rows --json --all --since 24h --limit 50"] = { runs: [raw], more: 0, cursor: "f1", restarted: false };
+  f.outputs["engine runs --rows --json --attention --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
+  const apm = createApm(f.deps);
+  const page = await apm.runsPage("acme/widgets");
+  const wire = page.runs[0] as unknown as Record<string, unknown>;
+  assert.equal("note" in wire, false, "null fields stripped");
+  assert.equal("denials" in wire, false, "denials stripped");
+  assert.equal("evidence" in (wire.delivery as Record<string, unknown>), false, "delivery.evidence stripped");
+  assert.equal("checked" in (wire.delivery as Record<string, unknown>), false, "delivery.checked stripped");
+  const reparsed = runsPageSchema.parse(page);
+  assert.equal(carriesDiagnostics(reparsed.runs[0]), false, "TaskBrief fetches full diagnostics on demand via apm.run.get");
+  // Cache hit inside READ_TTL_MS for both runsPage and attentionPage.
+  await apm.runsPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  assert.equal(f.calls.length, 2, "one worker call each inside READ_TTL_MS");
+  // changed(repo) clears both caches.
+  apm.changed("acme/widgets");
+  await apm.runsPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  assert.equal(f.calls.length, 4, "changed invalidates cached pages");
+  // forgetRepo(repo) clears both caches.
+  apm.forgetRepo("acme/widgets");
+  await apm.runsPage("acme/widgets");
+  assert.equal(f.calls.length, 5, "forgetRepo invalidates cached pages");
+  // Expiry after READ_TTL_MS reads again.
+  now += READ_TTL_MS;
+  await apm.runsPage("acme/widgets");
+  assert.equal(f.calls.length, 6, "expired page reads again");
+});
+
+test("apm server: cached runsPage and attentionPage still run checkRepo on cache hits (#2450)", async () => {
+  let allowed = "Acme/Widgets";
+  const f = fakes({
+    checkoutOf: async () => "/work/acme",
+    checkRepo: async (repo) => {
+      if (repo !== allowed) throw new Error(`${repo} is not one of the configured repositories.`);
+    },
+  });
+  f.outputs["engine runs --rows --json --all --since 24h --limit 50"] = { runs: [run({ run: "f1" })], more: 0, cursor: "f1", restarted: false };
+  f.outputs["engine runs --rows --json --attention --limit 50"] = { runs: [run({ run: "w1" })], more: 0, cursor: "w1", restarted: false };
+  const apm = createApm(f.deps);
+  await apm.runsPage("Acme/Widgets");
+  await apm.attentionPage("Acme/Widgets");
+  assert.equal(f.calls.length, 2);
+  // Settings renames Acme/Widgets to acme/widgets without calling forgetRepo (case-equal).
+  allowed = "acme/widgets";
+  await assert.rejects(apm.runsPage("Acme/Widgets"), /not one of/);
+  await assert.rejects(apm.attentionPage("Acme/Widgets"), /not one of/);
+  assert.equal(f.calls.length, 2, "rejected before worker read");
 });
 
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
@@ -987,7 +1050,7 @@ const decision = (id: string) => ({ id, kind: "stalled", question: "Retry?", fac
 // The sidebar's read of a repository (`panel-sidebar`), cut from a whole panel fixture.
 const counts = (needs: number, flight = 0) => ({
   needsYou: { items: [], handled: [], counts: { question: needs, approval: 0, run: 0, pr: 0 }, total: needs },
-  inFlight: Array<never>(flight), recentlyMerged: [],
+  inFlight: Array<never>(flight), inFlightIssues: [], recentlyMerged: [],
 });
 const side = (checkout: string, p: Panel) => ({ checkout, panel: null, side: partJson("panel-sidebar", p) as LiveSidebar, error: null });
 
@@ -995,7 +1058,7 @@ test("sidebarOf: totals the repositories and counts today from dayStart", () => 
   const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { opened: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
   const b = panel({ supervisorMode: "autopilot", decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { opened: [NOW - 5], merged: [] }, runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", drain: false, hard: true }] });
   const s = sidebarOf([
-    { repo: "acme/widgets", forYou: counts(2, 1), read: side("/x", a), host: hostOf(false) },
+    { repo: "acme/widgets", forYou: { ...counts(2), inFlightIssues: [{ issue: 7, stage: "coding", title: null, agentId: null }] }, read: side("/x", a), host: hostOf(false) },
     { repo: "acme/gadgets", forYou: counts(1, 2), read: side("/y", b), host: hostOf(false) },
   ], DAY);
   assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, needsYou: 3, inFlight: 3, byRepo: [{ repo: "acme/widgets", needsYou: 2, inFlight: 1 }, { repo: "acme/gadgets", needsYou: 1, inFlight: 2 }], running: 2, todayOpened: 3, todayMerged: 1, errors: [] });
@@ -2315,6 +2378,55 @@ test("apm server: mergedPage reads one batch from GitHub, cuts it at `before`, s
   assert.deepEqual(skipped.rows.map((r) => r.pr), [6, 5], "a PR the client shows already is dropped before the page is cut");
   const last = await createApm(fakes({ gh: async () => JSON.stringify([pr(3, "2026-12-24T01:00:00Z")]) }).deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
   assert.deepEqual([last.rows.length, last.more], [1, false]);
+});
+
+test("apm server: mergedPage rows carry the GitHub diff facts and the local priority, Epic and rework facts (#2484)", async () => {
+  const days: string[][] = [];
+  const pr = (number: number, mergedAt: string) => ({ number, title: `Change ${number}`, mergeCommit: null, mergedAt, commits: [{}, {}, {}], additions: 120, deletions: 45 });
+  const f = fakes({
+    gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z"), { ...pr(6, "2026-12-24T08:00:00Z"), commits: undefined, additions: undefined, deletions: undefined }]),
+    mergedLocal: (_repo: string, d: string[]) => { days.push(d); return [{ pr: 7, priority: "P1", epic: true, rework: 2 }]; },
+  });
+  const page = await createApm(f.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual(page.rows[0], { pr: 7, title: "Change 7", sha: null, at: "2026-12-24T09:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 });
+  assert.deepEqual(page.rows[1], { pr: 6, title: "Change 6", sha: null, at: "2026-12-24T08:00:00Z" }, "a row with no data keeps the old shape");
+  assert.ok(days[0].includes("2026-12-24") && days[0].includes("2026-12-25"), "the day of the merge and the next day are read");
+  const broken = fakes({ gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z")]), mergedLocal: () => { throw new Error("boom"); } });
+  assert.equal((await createApm(broken.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z")).rows[0].additions, 120, "a failed local read still gives the page");
+});
+
+test("apm server: mergedPage reads the true commit count of a 100-commit row, and the priority and Epic of the closing issue from GitHub (#2484)", async () => {
+  const calls: string[][] = [];
+  const full = (n: number) => Array.from({ length: n }, () => ({}));
+  const row = (number: number, mergedAt: string, extra: object) => ({ number, title: `Change ${number}`, mergeCommit: null, mergedAt, commits: full(3), additions: 1, deletions: 1, ...extra });
+  const list = [
+    row(9, "2026-12-24T09:00:00Z", { commits: full(100), closingIssuesReferences: [{ number: 40 }] }),
+    row(8, "2026-12-24T08:00:00Z", { closingIssuesReferences: [{ number: 41 }] }),
+  ];
+  const issues: Record<string, object> = {
+    "40": { body: "", labels: [{ name: "Priority:P2" }, { name: "Priority:P1" }] },
+    "41": { body: "Part of #50.", labels: [] },
+    "50": { body: "", labels: [{ name: "Epic" }] },
+  };
+  const f = fakes({
+    gh: async (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "pr") return JSON.stringify(list);
+      if (args[1].endsWith("/pulls/9")) return "125\n";
+      const n = args[1].split("/").pop() as string;
+      if (!issues[n]) throw new Error("not found");
+      return JSON.stringify(issues[n]);
+    },
+    mergedPriorities: async () => ["Priority:P1", "Priority:P2"],
+  });
+  const page = await createApm(f.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual([page.rows[0].commits, page.rows[0].priority], [125, "P1"], "GitHub's total, and the highest priority label");
+  assert.deepEqual([page.rows[1].priority, page.rows[1].epic], [undefined, true], "an item of an Epic");
+  assert.equal(calls.filter((c) => c[1]?.endsWith("/pulls/8")).length, 0, "a list under 100 commits needs no count read");
+  const down = fakes({ gh: async (args: string[]) => { if (args[0] === "pr") return JSON.stringify(list); throw new Error("down"); }, mergedPriorities: async () => { throw new Error("no labels"); } });
+  const kept = await createApm(down.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual([kept.rows.length, kept.rows[0].commits], [2, 100], "failed reads keep the page, the listed count and no tags");
+  assert.deepEqual([kept.rows[0].priority, kept.rows[1].epic], [undefined, undefined]);
 });
 
 test("apm server: result messages carry a kit key beside the English text, and errors follow the board language", async () => {

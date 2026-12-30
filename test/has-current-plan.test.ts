@@ -69,6 +69,7 @@ test("hasCurrentPlan and planState agree on the same issues", () => {
   const plan = bot("2026-12-01T10:00:00Z");
   const full = { ...(config as object), identity: "app", maintainers: ["boss", "acme"] };
   const cases: PlanIssue[] = [issue(), issue({ items: [plan, item("2026-12-01T11:00:00Z")] }), issue({ items: [bot("2026-12-01T10:00:00Z", { ...PLAN, v: 2 })] }),
-    issue({ labels: [{ name: "Size:S" }] }), issue({ lastEditedAt: "2026-12-01T11:00:00Z", editor: "boss" }), issue({ items: [] })];
+    issue({ labels: [{ name: "Size:S" }] }), issue({ lastEditedAt: "2026-12-01T11:00:00Z", editor: "boss" }), issue({ items: [] }),
+    issue({ items: [bot("2026-12-01T10:00:00Z", { ...PLAN, browser: true })] }), issue({ items: [bot("2026-12-01T10:00:00Z", { ...PLAN, browser: "yes" })] })];
   for (const c of cases) assert.equal(yes(c), planState({ ...c, created_at: "2026-12-01T09:00:00Z" }, full).ok, JSON.stringify(c));
 });

@@ -22,6 +22,8 @@ Every issue is planned before implementation starts. The engine starts a planner
 
 ## Verification and verdicts
 
+Run `apm-flow memory prune` to preview changes to verifier memory. Save the proposal with `apm-flow memory prune --out proposal.json`. Review each reason. Approve the file once with `apm-flow memory prune --apply proposal.json`. If memory changes, make a new proposal.
+
 **What the verifier checks.** The verifier checks process compliance only ([apm-verifier](../agents/apm-verifier.md)):
 
 - Every maintainer comment is carried out.
@@ -170,7 +172,11 @@ When a provider reports an explicit quota failure, the run enters **Waiting for 
   4. The command runs one `gh issue edit` call with one `--add-label` or `--remove-label`. If the repository has no `Epic:Parked` label, the command exits non-zero and names `apm-flow labels sync`. It never creates a label.
 
   After a successful write, the command sets the new labels of that issue in the cached engine snapshot. It does this under the snapshot lock, and only when the snapshot is for this repository. The next tick then sees the change with no new fetch. A failed write leaves the snapshot unchanged. `--json` prints `{issue, parked, changed}`. The commands and the board use one operation, `setEpicParked` in `workflow/lib/epic-park.mjs`. The board runs `apm-flow epic park|release <n> --json` through the `apm.epic.park` call. The Tasks tab shows a **Released** or **Parked** switch on each epic card ([board.md](board.md)). The board checks no maintainer rule itself: the command refuses, and the board shows the refusal text.
-- **End-of-issue cleanup:** On merge (and after the grace period on close without merge), the engine archives agents and Paseo workspaces, removes the worktree and planner/reviewer/verifier checkouts, and deletes local branches whose commits are on the remote or in the merged PR. It matches by Paseo labels (`apm.repo`, `apm.issue`), path, and run records. Anything with uncommitted or unpushed work is kept, shown on the board, and flagged by `apm-flow doctor`.
+- **End-of-issue cleanup:** On merge (and after the grace period on close without merge), the engine archives agents and Paseo workspaces, removes the worktree and planner/reviewer/verifier checkouts, and deletes local branches whose commits are on the remote or in the merged PR. It matches by Paseo labels (`apm.repo`, `apm.issue`), path, and run records. The engine keeps worktrees with uncommitted changes and reports them on the board.
+
+  Merge cleanup skips issues with the `Manual` label. If a branch tip changes during cleanup, the engine keeps the branch and checks it again on the next tick.
+
+  If GitHub reports `not_planned` and the issue has no `Manual` label, cleanup also removes clean worktrees and branches with unpushed commits. The `issue.cleaned` event lists deleted branches in `branches` and their tip SHAs in `branchTips`. Use `git branch <name> <sha>` to restore a branch while Git still has the commit.
 - **Paseo report collection:** The engine checks the active turn before treating idle as complete. A valid report is collected immediately; if both report sources are empty, the engine waits 30 seconds for the timeline and outbox to catch up before asking again.
 
 ### Interactive questions and stalls
@@ -183,7 +189,7 @@ When a provider reports an explicit quota failure, the run enters **Waiting for 
 ### Waiting, holding, pausing, and closing work
 
 - **Waiting on a signal:** An implementer, planner, reviewer, or verifier can wait without being blocked via a subscription to one of five signals: `main-green`, `issue-closed`, `pr-merged`, `pr-closed`, or `pr-ci-finished`. The engine parks a PR on `main-green` automatically when `main` is red and every failed PR check is also red on `main`. While waiting, the run takes no slot and appears under `Waiting on` in `apm-flow status`; a maintainer comment ends an implementer wait early.
-- **Holding a stall:** Answer a stall with `apm-flow decide <id> hold --on <signal>[:<number>]` (for example `--on pr-merged:627` or `--on main-green`) so the hold lifts itself and retries once when the signal holds. A plain `hold` stays until `apm-flow hold release` (which does not retry).
+- **Holding a stall:** Answer a stall with `apm-flow decide <id> hold --on <signal>[:<number>]` (for example `--on pr-merged:627` or `--on main-green`) so the hold lifts itself and retries once when the signal holds. A plain `hold` stays until `apm-flow hold release` (which does not retry). After you release the hold of an implementer stall, the engine opens a fresh `stalled` card for it on its next tick, so you can answer `retry` or `fresh`. `apm-flow start implementer <n>` from an agent session on a stalled issue queues nothing. It prints the reason and the card to answer, and exits 1. Your own start still queues the job and lifts the stall.
 - **Pausing work (`apm-flow work pause`):** `apm-flow work pause <issue> --reason "<why>" [--wait-for <issue>[,...]]` stops all runs on the issue and its PR at the next tick, archives agents, drops queued jobs, keeps the workspace and branch, and marks the issue `Blocked` with `apm:paused`. Without `--wait-for`, the pause is indefinite. With `--wait-for`, the engine releases the pause once every named dependency issue is confirmed closed as `completed` (never on missing, inaccessible, PR, or `not_planned` issues). Running an unconditional `work pause` upgrades a conditional pause to indefinite. `apm-flow work resume <issue>` (maintainers only) resumes in the same workspace and branch on a replacement session carrying the old conversation. To park work by hand, set `Blocked` with `apm-flow issue-state <issue> Blocked` from your own agent session. The command refuses `Blocked` only for an engine run.
 - **Closing work (`apm-flow work close`):** `apm-flow work close <issue> --reason "<why>"` (maintainers only; reason required) stops all runs, closes the PR with `apm:closed`, deletes its branch once GitHub shows the PR closed, removes the worktree and workspace (discarding uncommitted changes), and closes the issue as not planned. Unlike `drop`, nothing is kept.
 

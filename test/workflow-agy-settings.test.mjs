@@ -203,7 +203,8 @@ test("agy settings: written per role and directory with real absolute paths, fro
     // Supervisor is exempt from AGY_BLOCKED_DENY.
     const sup = read(writeRoleSettings(config, "supervisor", wt)).permissions;
     for (const r of AGY_BLOCKED_DENY) assert.ok(!(sup.deny || []).includes(r), `supervisor should not deny ${r}`);
-    assert.ok(permissions.deny.includes("command(apm-flow profile use)"));
+    assert.ok(!permissions.deny.includes("command(apm-flow profile use)"));
+    assert.ok(!permissions.allow.includes("command(apm-flow profile)"));
     // No role merges: `apm-flow merge` is the maintainer's.
     assert.ok(!permissions.allow.includes("command(apm-flow merge)"));
     // Another role in the same directory gets its own file; the repository's file adds to the kit's rules.
@@ -334,4 +335,13 @@ test("doctor: a repository file is checked as additions to the kit's rules", () 
   assert.deepEqual([c.ok, c.level], [false, "error"]);
   assert.match(c.detail, /groups\.git redefines the kit's group/);
   assert.match(agySettingsCheck(JSON.stringify(ownFile), "repository").detail, /kit's agy rules with \.github\/apm\/agy-settings\.json's additions/);
+});
+
+test("old agy parent rules name the approval conflict and a read replacement", () => {
+  for (const cmd of ["engine", "profile", "permissions", "settings"]) {
+    const spec = { groups: { old: { allow: [`command(apm-flow ${cmd})`] } }, roles: { verifier: ["old"] } };
+    const problems = additionProblems(spec, agyKitSpec());
+    assert.match(problems.join(), /require maintainer approval/);
+    assert.match(problems.join(), new RegExp(`command\\(apm-flow ${cmd} [a-z-]+\\)`));
+  }
 });

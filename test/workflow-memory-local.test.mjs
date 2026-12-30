@@ -57,6 +57,32 @@ test("memory: a git-ignored file in the primary checkout is what a worktree read
   assert.equal(cli(tree, "memory", "check").status, 0);
 });
 
+test("memory prune only applies approved actions", () => {
+  const { root, tree } = repoWithWorktree();
+  ensureIgnored(root, REL);
+  const file = path.join(root, REL);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text = MEMORY_TEMPLATE + "- 2020-01-01: first\n- 2020-01-01: second\n";
+  fs.writeFileSync(file, text);
+  const run = (...args) => cli(tree, "memory", "prune", ...args);
+  assert.match(run().stdout, /Projected:/);
+  assert.notEqual(run("--out", file).status, 0);
+  assert.notEqual(run("--out", "p", "--apply", "p").status, 0);
+  assert.equal(fs.readFileSync(file, "utf8"), text);
+  const saved = run("--out", "p");
+  assert.equal(saved.status, 0, saved.stderr);
+  const proposal = path.join(tree, "p");
+  const data = JSON.parse(fs.readFileSync(proposal));
+  data.actions.pop();
+  fs.writeFileSync(proposal, JSON.stringify(data));
+  assert.match(run("--apply", "p").stdout, /ok/);
+  const next = fs.readFileSync(file, "utf8");
+  assert.match(next, /second/);
+  assert.doesNotMatch(next, /first/);
+  assert.notEqual(run("--apply", "p").status, 0);
+  assert.equal(fs.readFileSync(file, "utf8"), next);
+});
+
 test("memory: a tracked file is read from the checkout itself", () => {
   const { root, tree } = repoWithWorktree();
   fs.mkdirSync(path.join(tree, ".github", "apm"), { recursive: true });

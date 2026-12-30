@@ -12,6 +12,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { skillsDriftText } from "../../../shared/skills-drift.mjs";
 import { parkedReason, parkedWork } from "../parked.mjs";
+import { normalizeIssue } from "./snapshot.mjs";
 import { hasManualLabel, isEpic, issueDependencies, issueFromBranch, modelChoice, modelForRole, effortForRole } from "../protocol.mjs";
 import { modeFor, rolePolicy } from "../policy.mjs";
 import { allParticipatingProviders, resolveProvider, roleProviders, parseTarget } from "../providers.mjs";
@@ -26,7 +27,8 @@ import { readWorks } from "./work.mjs";
 import { parseReviewCause, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { readQueue } from "./store.mjs";
 import { filesState } from "./state/index.mjs";
-import { isSplit, issueSize, planState } from "../plan.mjs";
+import { isSplit, issueSize, needsBrowser, planState } from "../plan.mjs";
+import { canRunBrowser } from "../providers/index.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the role takes these kit
 // defaults.
@@ -227,11 +229,30 @@ function pickFrom(job, ctx, checked, avoid) {
   return { apart, picked, hit: picked?.target ? pool.find((c) => c.t === picked.target) : pool[0] };
 }
 
+// Whether a start is new implementer work that the plan says needs a browser.
+const browserWork = (job, ctx) => job.role === "implementer" && isNewWork(job) && ctx.plan?.ok === true && ctx.plan.browser === true;
+
+// The role's providers for a pick. New implementer work that starts a browser never goes to a provider that cannot run
+// one: each is dropped with a note, and when none is left the start is refused (null). A forced start keeps the list;
+// its decision still records the need.
+function pickList(job, ctx, { refuse, notes }) {
+  const checked = checkedProviders(job, ctx);
+  if (!browserWork(job, ctx) || job.force) return checked;
+  const skipped = checked.filter((c) => !canRunBrowser(c.t));
+  notes.push(...skipped.map((c) => `${c.t} skipped: cannot run a browser`));
+  const left = checked.filter((c) => canRunBrowser(c.t));
+  if (left.length) return left;
+  refuse(`#${job.issue} needs a browser (its plan is marked browser: true or touches a verification entry with browser: true), but no ${job.role} provider can run one (${skipped.map((c) => c.t).join(", ") || "none listed"})`);
+  return null;
+}
+
 // No provider fixed: the preferred one when it can take work, else the first available in the role's list, or the
 // balancer's pick.
-function pickedProvider(job, ctx, { refuse, notes }, prefer = null) {
+function pickedProvider(job, ctx, sinks, prefer = null) {
+  const { refuse, notes } = sinks;
   const role = job.role;
-  const checked = checkedProviders(job, ctx);
+  const checked = pickList(job, ctx, sinks);
+  if (!checked) return { provider: null, providerReason: null, pinWait: null };
   const wanted = prefer ? checked.find((c) => c.t === prefer) ?? null : null;
   if (wanted?.st.available) return { provider: wanted.t, providerReason: null, pinWait: null };
   // A job that carries no `avoid` (a preference queued before `avoid` was written with it) keeps the reviewer apart from
@@ -356,7 +377,7 @@ export function admit(job, ctx) {
   // The role's policy (with the profile's override); the mode comes from the policy compiler.
   const rp = rolePolicy(config, role);
   const permission = { policy: rp.policy, caps: rp.caps, mode: modeFor(rp.caps) };
-  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, pinWait, notes, paseo, job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
+  return { ok: reasons.length === 0, provider, providerReason, model: model || null, thinking: thinking || null, permission, reasons, selfClearing: reasons.length > 0 && clearing.length === reasons.length, pinWait, notes, paseo, ...(browserWork(job, ctx) ? { browser: true } : {}), job: { ...job, phase: job.phase ?? ROLE_PHASE[role] } };
 }
 
 // Whether pinned work (a bound implementer's turn, a suspended run) may run on target: the active profile uses its
@@ -431,6 +452,62 @@ export function orphanSlots(state, runs, exceptIssue = null) {
 // The provider of the issue's bound implementer, for a reviewer job (a reviewer keeps apart from it); null otherwise.
 const reviewerAvoid = (state, job) => (job.role === "reviewer" && job.issue ? readBinding(state, job.issue)?.provider ?? null : null);
 
+// The live fallback of gatherAdmitContext (no snapshot) in one GraphQL query: the job's issue (labels, body, native
+// blockers with their states, last body edit and, for a new implementer, its comments) and the job's PR. Returns
+// { issue, pr, states } in the shapes the snapshot path gives admit (issue.state lowercase; `states` maps each native
+// blocker's number to whether it is open), or null when GraphQL cannot answer (an error, a missing issue, a blocker or
+// comment list longer than one page): the caller then reads with REST, as before.
+const ADMIT_QUERY = (withPr, withItems) => `query($owner:String!,$name:String!,$issue:Int!${withPr ? ",$pr:Int!" : ""}){repository(owner:$owner,name:$name){
+  issue(number:$issue){number state title body createdAt updatedAt lastEditedAt editor{__typename login} author{__typename login} labels(first:50){nodes{name}} blockedBy(first:20){totalCount nodes{number state}}${withItems ? " comments(first:100){totalCount nodes{body createdAt url author{__typename login}}}" : ""}}
+  ${withPr ? "pullRequest(number:$pr){number state headRefName labels(first:50){nodes{name}}}" : ""}}}`;
+function liveAdmitRead(gh, job, { withPr, withItems }) {
+  let repo;
+  try {
+    repo = gh.graphql(ADMIT_QUERY(withPr, withItems), { issue: job.issue, ...(withPr ? { pr: job.pr } : {}) }).repository;
+  } catch (e) {
+    ignore("the batched admission read failed: REST reads the issue and PR", e);
+    return null;
+  }
+  const raw = repo?.issue;
+  if (!raw || (raw.blockedBy?.totalCount ?? 0) > (raw.blockedBy?.nodes?.length ?? 0)) return null;
+  const issue = { ...normalizeIssue(raw, { withType: false }), state: String(raw.state).toLowerCase() };
+  // normalizeIssue reads missing comments as an empty list: leave `items` unset unless the whole thread came.
+  if (!withItems || !issue.complete) delete issue.items;
+  delete issue.complete;
+  const pr = withPr && repo.pullRequest
+    ? { number: repo.pullRequest.number, state: String(repo.pullRequest.state).toLowerCase(), labels: (repo.pullRequest.labels?.nodes || []).map((l) => ({ name: l.name })), headRefName: repo.pullRequest.headRefName, head: { ref: repo.pullRequest.headRefName } }
+    : null;
+  return { issue, pr, states: new Map((raw.blockedBy?.nodes || []).map((b) => [b.number, b.state === "OPEN"])) };
+}
+
+// Whether each issue number is open, in one GraphQL query (a PR counts open only while OPEN). A number GitHub does not
+// know, or any error, leaves the entry out: the caller treats it as unknown.
+function openStates(gh, numbers) {
+  const out = new Map();
+  if (!numbers.length || typeof gh.graphql !== "function") return out;
+  try {
+    const repo = gh.graphql(`query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${numbers.map((n) => `n${n}:issueOrPullRequest(number:${Number(n)}){... on Issue{state} ... on PullRequest{state}}`).join(" ")}}}`).repository;
+    for (const n of numbers) if (repo?.[`n${n}`]?.state) out.set(n, repo[`n${n}`].state === "OPEN");
+  } catch (e) {
+    ignore("the batched dependency read failed: each dependency is read on its own", e);
+  }
+  return out;
+}
+
+// The dependencies that are open (or unknown: never start work on a dependency we could not check). `known` holds the
+// native blockers' states that came with the issue; one query answers the body's other references.
+function openDependencies(gh, deps, known) {
+  const asked = openStates(gh, deps.filter((n) => !known.has(n)));
+  const isOpen = (n) => {
+    try {
+      return known.get(n) ?? asked.get(n) ?? gh.json("api", `repos/{owner}/{repo}/issues/${n}`)?.state === "open";
+    } catch {
+      return true;
+    }
+  };
+  return new Set(deps.filter(isOpen));
+}
+
 // Everything admit() needs. config is the effective config, dir the state directory (run registry), store the
 // ConfigStore (runtime layer). opts: { gh, job, now, issue,
 // openIssues, providerStatus }. ctx.plan is the plan gate's input (plan.mjs planState, plus `split`) for a new
@@ -453,6 +530,18 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
   const orphanTurn = Boolean(mine?.orphanLive && !mine.freshSession && !mine.replaceApproved && orphanSlots(state, runs).includes(job.issue));
   active.implementer = (active.implementer ?? 0) + orphanSlots(state, runs, job.issue).length;
   let prObj = pr;
+  let iss = issue;
+  // The live fallback: one query for the issue, its native blockers and the PR (see liveAdmitRead).
+  let blockerOpen = new Map();
+  if (iss === undefined && gh && job.issue && typeof gh.graphql === "function") {
+    const withPr = prObj === undefined && Boolean(job.pr);
+    const got = liveAdmitRead(gh, job, { withPr, withItems: job.role === "implementer" && isNewWork(job) });
+    if (got) {
+      iss = got.issue;
+      if (withPr && got.pr) prObj = got.pr;
+      blockerOpen = got.states;
+    }
+  }
   if (prObj === undefined && gh && job.pr) {
     try {
       prObj = gh.json("api", `repos/{owner}/{repo}/pulls/${job.pr}`);
@@ -460,7 +549,6 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
       prObj = null;
     }
   }
-  let iss = issue;
   const linkedIssue = job.issue ?? (prObj?.head?.ref && config.branchPrefix ? issueFromBranch(config.branchPrefix, prObj.head.ref) : null);
   if (iss === undefined && gh && linkedIssue) {
     try {
@@ -480,14 +568,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
       }
     }
     const deps = dependenciesOf(iss, config.dependsPattern, job.issue);
-    open = new Set();
-    for (const n of deps) {
-      try {
-        if (gh.json("api", `repos/{owner}/{repo}/issues/${n}`)?.state === "open") open.add(n);
-      } catch {
-        open.add(n); // unknown counts as open: never start work on a dependency we could not check
-      }
-    }
+    open = openDependencies(gh, deps, blockerOpen);
   }
   // The parked-epic lookup: the caller's (the tick passes its snapshot's), else a live read of the open issues for new
   // work. A failed read leaves it unknown, which the gate reports.
@@ -531,7 +612,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
       }
     }
     const st = planState({ ...withItems, number: withItems.number ?? job.issue }, config);
-    plan = st.ok ? { ...st, split: isSplit(st.plan, config) } : st;
+    plan = st.ok ? { ...st, split: isSplit(st.plan, config), browser: needsBrowser(st.plan, config) } : st;
   }
   const openDecision = job.issue
     ? openDecisions(state).find((d) => ["ask", "stalled"].includes(d.kind) && !String(d.target).startsWith("pr-") && d.ref?.issue === job.issue) ?? null

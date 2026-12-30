@@ -228,6 +228,7 @@ Setup
   identity facts [--slug <app>]             the GitHub App's public facts as JSON (default: this repository's App)
   identity check [--json] [--offline]       who agents write to GitHub as: the identity checks of doctor alone;
                                             exit 1 on a failure
+  memory prune [--out <file>|--apply <file>]  preview changes, save a proposal or approve it once
   memory path|check                         the verifier memory file, and its size and sections
   memory add --section <${Object.keys(SECTIONS).join("|")}> [--] "<entry>"
   memory collect --pr <n>|--issue <n>       add the lessons a verifier proposed in its latest apm:report comment
@@ -461,7 +462,7 @@ Work
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   state export                              print every state record kind and the runtime entries as one JSON document
-  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--json]
+  stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--slow-rpc [--method <prefix>]] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
                                             transcripts on this machine; nothing is recorded. --json lists every run.
@@ -473,6 +474,9 @@ Work
                                             --tabs instead prints the board's tab open log (state directory, no GitHub):
                                             p50 and p90 of the total time per tab, and the cold, warm, kept and live
                                             counts (default --since 14d)
+                                            --slow-rpc instead reads ws_slow_request lines from Paseo's daemon log
+                                            in-process (default --since 7d) and prints only time, method and duration
+                                            ms. --method <prefix> keeps matching methods
 
 Maintenance
   lint                                      lint the kit's own skills and agents

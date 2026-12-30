@@ -19,6 +19,7 @@ import { grantPatternForShape } from "../denial-shape.mjs";
 import { patternMatchesShape, proposalShape } from "../proposal-shape.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { roleProviders } from "../providers.mjs";
+import { canRunBrowser } from "../providers/index.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { blockedStep } from "./blocked.mjs";
@@ -33,7 +34,7 @@ import { isVerifierLoopCard } from "./verifier-loop.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { readReview, retryReviewers, reviewerHeadOf, reviewerPrOf, reviewerSlotOf } from "./reviews.mjs";
 import { ACTIVE_STATES, listRuns, OPEN_STATES, readRun, updateRun } from "./runs.mjs";
-import { clearStall, readStalls } from "./stalls.mjs";
+import { clearStall, readStalls, recordStall } from "./stalls.mjs";
 import { clearHostFault, deferHostFault, hostFaultActive, TRANSPORT_FAULT } from "./host-health.mjs";
 import { isGapRule } from "./rule-gaps.mjs";
 import { FOLLOW_UP_ROLE, readOnlyProposal, stillUnresolved } from "./follow-up-missing.mjs";
@@ -215,6 +216,35 @@ function supersededStallReason(engine, snap, s, runs, queue, held) {
   return `superseded: reviewer stall for ${headInfo} replaced by ${what} recovery on current head ${currentShort}`;
 }
 
+// True when the newest of the stall's cards is applied as a hold and none is open or answered.
+function endsInHold(mine) {
+  if (!mine.length || mine.some((d) => d.status === "open" || d.status === "answered")) return false;
+  const last = mine[mine.length - 1];
+  const what = last.answer?.applied?.what;
+  return last.status === "applied" && typeof what === "string" && (what === "hold" || what.startsWith("hold:"));
+}
+
+// A stall of the bound implementer whose newest card the maintainer answered `hold`, and whose hold is gone (released
+// by hand), has no card and retries nothing: the issue stays wedged. Record it again with a new `at`, so the same pass
+// opens a fresh card (reviewer slots do the same in reviews.mjs, stallNeeded). Only a hold answer qualifies: a handoff
+// answered `wait` stays quiet, and an open or answered card, an active hold or a Manual label leaves the stall alone.
+function rerecordHeldImplementerStalls(engine, snap, held, now) {
+  const { state } = engine;
+  const cards = allDecisions(stateOf(engine.dir));
+  for (const s of readStalls(state)) {
+    if (s.kind !== "implementer" || !s.issue) continue;
+    if (!endsInHold(cards.filter((d) => d.key === stallDecisionKey(s)))) continue;
+    // The binding learns its PR after the stall was recorded: take the PR from it, as stallOptions does.
+    const prNum = s.pr ?? readBinding(state, s.issue)?.pr ?? null;
+    if (held.some((h) => h.issue === s.issue || (prNum && h.pr === prNum))) continue;
+    const issue = snap.issues.find((i) => i.number === s.issue);
+    const pr = prNum ? snap.prs.find((p) => p.number === prNum) : null;
+    if (!issue || hasManualLabel(issue) || (pr && hasManualLabel(pr))) continue;
+    const { at, ...rest } = s;
+    recordStall(state, rest, now);
+  }
+}
+
 // Opens the decision every stall lacks, dismisses decisions whose stall is gone, and clears stalls whose work closed
 // (snapshot) or whose obsolete verifier/reviewer stall is superseded by current-head recovery. Returns the ids opened.
 export function openStallDecisions(engine, snap = null, now = engine.now()) {
@@ -222,7 +252,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const { state } = engine;
   const runs = snap ? listRuns(state) : [];
   const queue = snap ? readQueue(state) : [];
-  const held = snap && engine.store ? runtimeGates(engine.store).held : [];
+  const gates = snap && engine.store ? runtimeGates(engine.store) : null;
+  const held = gates?.held ?? [];
   for (const s of readStalls(state)) {
     const closed = snap && (s.kind === "implementer"
       ? Boolean(s.issue) && !snap.issues.some((i) => i.number === s.issue) && (!s.pr || !snap.prs.some((p) => p.number === s.pr))
@@ -238,6 +269,8 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
       dismissDecisions(stateOf(dir), (d) => d.key === stallDecisionKey(s), superseded, now);
     }
   }
+  // Without readable runtime entries the engine cannot tell a released hold from an active one: record nothing.
+  if (gates && !String(gates.paused.all ?? "").startsWith("runtime entries unreadable:")) rerecordHeldImplementerStalls(engine, snap, held, now);
   const stalls = readStalls(state);
   const live = new Set(stalls.map(stallDecisionKey));
   dismissDecisions(stateOf(dir), (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);
@@ -340,7 +373,8 @@ function stalledDecision(engine, s, now, snap = null) {
 export function handoffDecision(engine, s, now = engine.now(), snap = null) {
   const b = readBinding(engine.state, s.issue);
   const pinned = b?.provider ?? s.provider;
-  const all = roleProviders(engine.config, "implementer").filter((t) => t !== pinned).slice(0, 8);
+  // Work that needs a browser moves only to a provider that can run one.
+  const all = roleProviders(engine.config, "implementer").filter((t) => t !== pinned && (b?.browser !== true || canRunBrowser(t))).slice(0, 8);
   if (!all.length) return stalledDecision(engine, s, now, snap);
   const original = modelOf(pinned, b?.model ?? s.model);
   const title = titleOf(snap, s);

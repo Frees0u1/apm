@@ -301,13 +301,14 @@ export const mergeEntrySchema = z.object({
   position: z.number().optional(), enqueuedAt: z.string().optional(),
 });
 export type MergeEntry = z.infer<typeof mergeEntrySchema>;
+const mergedFacts = { commits: z.number().optional(), additions: z.number().optional(), deletions: z.number().optional(), priority: z.string().optional(), epic: z.boolean().optional(), rework: z.number().optional() }; // optional: an older engine has none
 export const mergeQueueSchema = z.object({
   v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable().default(null), paused: z.string().nullable().optional(),
   prs: z.array(mergeEntrySchema),
   holds: z.array(mergeEntrySchema).default([]),
   // The PRs that left the queue in the last 15 minutes, with the reason.
   recent: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), reason: z.string(), at: z.union([z.string(), z.number()]) })).optional(),
-  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
+  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]), ...mergedFacts })).default([]),
 });
 export type MergeQueue = z.infer<typeof mergeQueueSchema>;
 
@@ -549,7 +550,7 @@ export const inFlightMergeSchema = z.object({
 });
 export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
 // One merged PR of the Recently merged section. A page of older merges (`apm.merged.page`) has the same rows.
-export const mergedRowSchema = z.object({ pr: z.number(), title: z.string().nullable(), sha: z.string().nullable(), at: z.string() });
+export const mergedRowSchema = z.object({ pr: z.number(), title: z.string().nullable(), sha: z.string().nullable(), at: z.string(), ...mergedFacts });
 export type MergedRow = z.infer<typeof mergedRowSchema>;
 export const mergedPageSchema = z.object({ rows: z.array(mergedRowSchema), more: z.boolean() });
 export type MergedPage = z.infer<typeof mergedPageSchema>;
@@ -567,6 +568,13 @@ export const inFlightRowSchema = z.object({
   updatedAt: z.string().nullable().default(null),
 });
 export type InFlightRow = z.infer<typeof inFlightRowSchema>;
+export const inFlightIssueRowSchema = z.object({
+  issue: z.number(),
+  stage: z.enum(["planning", "coding"]),
+  title: z.string().nullable().default(null),
+  agentId: z.string().nullable().default(null),
+});
+export type InFlightIssueRow = z.infer<typeof inFlightIssueRowSchema>;
 // A compact `apm.for-you` model leaves out empty `handled`, `followUps` and `recentlyMerged` lists (they default here).
 export const forYouSchema = z.object({
   needsYou: z.object({
@@ -582,6 +590,7 @@ export const forYouSchema = z.object({
     total: z.number(),
   }),
   inFlight: z.array(inFlightRowSchema).default([]),
+  inFlightIssues: z.array(inFlightIssueRowSchema).default([]),
   // The follow-up records of the repository for the list (apm.for-you); absent in a panel from an older engine.
   followUps: z.array(followUpRowSchema).optional(),
   // The 2 newest merges, newest first. `at` is an ISO time.

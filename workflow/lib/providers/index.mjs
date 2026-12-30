@@ -38,7 +38,8 @@
 //   keepsModelFrontmatter true: an installed agent .md keeps its `model:` key
 //   observableSkills true: Paseo timeline skill-load entries are understood by skillsIn() (false/omitted: skillsLoaded returns null)
 //   settingsBinary the command name that takes the kit's `--settings` rule file (agy)
-//   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it) or "none"
+//   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it),
+//                 "escalate" (only outside the provider sandbox, after the broker approves; codex browser) or "none"
 import agy from "./agy.mjs";
 import claude from "./claude.mjs";
 import codebuddy from "./codebuddy.mjs";
@@ -82,3 +83,8 @@ export const toolsFor = (id) => providerFor(String(id ?? "").split(":")[0])?.too
 
 // The capabilities of a provider that are not "supported": { rules: "broker-only", ... }, {} when none.
 export const capabilityGaps = (id) => Object.fromEntries(Object.entries(providerFor(id)?.capabilities ?? {}).filter(([, v]) => v !== "supported"));
+
+// Whether a provider (an id or a target such as "agy:pool") can run a browser: "supported", or "escalate" (only outside
+// its sandbox, after the broker approves the request; codex). Only "none" cannot. A provider with no adapter, or one that
+// does not declare the capability, is unknown and counts as able, so a custom provider keeps working.
+export const canRunBrowser = (id) => providerFor(String(id ?? "").split(":")[0])?.capabilities?.browser !== "none";

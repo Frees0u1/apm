@@ -78,9 +78,19 @@ test("AC-1: shared/for-you.mjs has zero Node imports and handles empty input", (
       total: 0,
     },
     inFlight: [],
+    inFlightIssues: [],
     recentlyMerged: [],
   });
   assert.deepEqual(forYouSchema.parse(empty), empty);
+});
+
+test("Live issue work follows coding priority and stops at an open PR", () => {
+  const run = (issue: number, role = "planner", state = "running") => ({
+    ref: { issue, pr: null }, role, state, title: "Work", agentId: "a",
+  });
+  const runs = [run(1), run(4), run(4, "implementer"), run(2, "implementer"), run(3), run(5, "reviewer"), run(6, "planner", "done")];
+  const result = classifyForYou({ runs, prs: [{ pr: 8, title: "Fix", issues: [3], headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" }] });
+  assert.deepEqual(result.inFlightIssues.map(r => [r.issue, r.stage]), [[2, "coding"], [4, "coding"], [1, "planning"]]);
 });
 
 test("AC-2 & AC-3: Needs you categories, order (question, approval, run, pr), newest-first sorting, keys, counts, total, and Zod validation", () => {
@@ -496,6 +506,18 @@ test("AC-6: placePrReview results include structured code, and queueCompare orde
   };
 
   assert.deepEqual([...queue.prs].sort(queueCompare).map((e) => e.pr), [10, 20, 40]);
+});
+
+test("AC-5 (#2484): classifyForYou passes the optional row facts of the record and leaves an absent fact out", () => {
+  const out = classifyForYou({
+    mergeQueue: { prs: [], holds: [], merged: [
+      { pr: 8, title: "All", sha: null, at: "2026-12-24T10:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
+      { pr: 7, title: "Legacy", sha: "a".repeat(40), at: "2026-12-24T09:00:00Z" },
+    ] },
+  } as unknown as Parameters<typeof classifyForYou>[0]);
+  assert.deepEqual(out.recentlyMerged[0], { pr: 8, title: "All", sha: null, at: "2026-12-24T10:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 });
+  assert.deepEqual(Object.keys(out.recentlyMerged[1]), ["pr", "title", "sha", "at"], "a legacy record keeps its exact shape");
+  assert.deepEqual(forYouSchema.parse(out).recentlyMerged, out.recentlyMerged);
 });
 
 test("AC-2 (#1882): classifyForYou returns the 2 newest merges, newest first, and no merged PR is an In flight row", () => {

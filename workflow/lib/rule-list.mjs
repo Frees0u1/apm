@@ -21,7 +21,7 @@ export function ruleLayers(store) {
   const repo = resolveConfig(store, { includeKit: false, profile: null, runtime: false });
   const repoFile = repo.layers.find((l) => l.layer === "repo");
   if (repoFile) layers.push({ source: "repo", file: repoFile.file ?? null, raw: repo.config });
-  const active = store.active();
+  const active = store.selection().name;
   if (active) {
     try {
       const p = store.readRef(active);

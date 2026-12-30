@@ -11,7 +11,7 @@ import { writeOut } from "../workflow/lib/shell-loop.mjs";
 import { treeLink } from "../workflow/lib/broker-local.mjs";
 import { grantsCheck } from "../workflow/lib/doctor.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { alwaysAllow, onPermission } from "../workflow/lib/engine/permissions.mjs";
+import { alwaysAllow, buildAskRecord, holdsFiling, onPermission } from "../workflow/lib/engine/permissions.mjs";
 import { createRun, newRun, readRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { pendingSignals } from "../workflow/lib/engine/signals.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -66,6 +66,39 @@ test("broker: inside the policy approves, clearly forbidden denies with the rule
   assert.equal(ask("implementer", { id: "q", name: "AskUserQuestion", kind: "question", title: "Which?" }).decision, "pending");
 });
 
+test("bare reads and non-blocking switches use their actual effects", () => {
+  for (const role of ["implementer", "supervisor", "verifier"]) {
+    assert.equal(ask(role, bash("apm-flow repos --json prune")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow repos --scan bar prune")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow repos --scan 'two words' prune")).held, "admin-ask");
+    assert.equal(ask(role, bash("apm-flow repos --scan prune")).decision, "approve");
+    assert.equal(ask(role, bash("apm-flow repos --foo bar prune")).decision, "deny");
+    assert.equal(ask(role, bash("apm-flow permissions --json grant")).decision, "deny");
+    assert.equal(ask(role, bash("apm-flow engine --json cancel r1")).decision, "deny");
+    assert.equal(ask(role, bash("apm-flow repos --json list")).decision, "approve");
+    for (const cmd of ["engine", "quota", "supervisor", "engine non-blocking"]) {
+      assert.equal(ask(role, bash("apm-flow " + cmd)).decision, "approve", cmd);
+    }
+    for (const flag of ["--on", "--off", "--wait 5", "$MODE", '"$(printf -- --off)"']) {
+      assert.equal(ask(role, bash("apm-flow engine non-blocking " + flag)).held, "admin-ask", flag);
+    }
+    for (const cmd of ["identity token", "ci", "notify emit", "epic park", "epic release", "merge"]) {
+      assert.equal(ask(role, bash("apm-flow profile set x y && apm-flow " + cmd)).decision, "deny", cmd);
+    }
+  }
+});
+
+test("maintainer commands need a fresh answer despite local grants and unattended mode", () => {
+  for (const role of ["implementer", "supervisor"]) {
+    for (const command of ["apm-flow profile set x y", "node bin/apm-flow.mjs engine handoff 1",
+      "npx apm-flow quota restored", "nice apm-flow work resume 1", "git status && apm-flow settings set x y"]) {
+      const result = decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role),
+        grants: [{ role: "*", pattern: "*", id: "g" }], request: bash(command), ctx: { ...ctx, unattended: true } });
+      assert.equal(result.held, "admin-ask", command);
+    }
+  }
+});
+
 test("broker: apm-flow commands follow the command manifest", () => {
   assert.deepEqual(apmFlowCommand("apm-flow memory collect --pr 5"), ["memory", "collect"]);
   assert.deepEqual(apmFlowCommand("node bin/apm-flow.mjs pr-label 5 Working"), ["pr-label", null]);
@@ -76,7 +109,7 @@ test("broker: apm-flow commands follow the command manifest", () => {
   for (const role of ["implementer", "supervisor"]) assert.equal(ask(role, bash("apm-flow merge 5")).rule, "invariant:merge-engine-only", role);
   assert.equal(ask("supervisor", bash("node bin/apm-flow.mjs merge 5")).rule, "invariant:merge-engine-only");
   assert.equal(ask("verifier", bash("apm-flow status --json")).decision, "approve");
-  assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "deny");
+  assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "pending");
   assert.equal(ask("verifier", bash("apm-flow frobnicate")).decision, "pending");
   // `notify log` is a read for the implementer; `notify emit` stays the maintainer's, and other roles may not read it.
   assert.deepEqual([ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).rule], ["approve", "manifest:notify log"]);
@@ -507,8 +540,8 @@ test("broker: named commands are approved with --dry-run and keep their decision
     ["git clean -dxf --dry-run -q", "git clean -dxf -q", "pending", "pending"],
     ["npm pack --dry-run --ignore-scripts", "npm pack --ignore-scripts", "pending", "pending"],
     ["npm pack --json --ignore-scripts --dry-run", "npm pack --json --ignore-scripts", "pending", "pending"],
-    ["apm-flow labels sync --dry-run", "apm-flow labels sync", "deny", "deny"],
-    ["apm-flow labels sync --prune --dry-run", "apm-flow labels sync --prune", "deny", "deny"],
+    ["apm-flow labels sync --dry-run", "apm-flow labels sync", "pending", "pending"],
+    ["apm-flow labels sync --prune --dry-run", "apm-flow labels sync --prune", "pending", "pending"],
     ["apm-flow audit --dry-run", "apm-flow audit", "deny", "approve"],
   ];
   for (const role of ROLES) {
@@ -756,7 +789,7 @@ test("broker: every Paseo tool kind normalizes, and grants match them all (desig
   assert.equal(ask("planner", { id: "w", name: "WebFetch", kind: "tool", input: { url: "https://y.dev" } }, grants).decision, "pending");
 });
 
-test("broker: Tier 0 invariants hold over grants and rules; configured rules sit above the kit's (design 7.1)", () => {
+test("contract: broker: Tier 0 invariants hold over grants and rules; configured rules sit above the kit's (design 7.1)", () => {
   const any = [{ id: "g", role: "*", pattern: "git push *", by: "a", at: "T" }, { id: "h", role: "*", pattern: "gh pr merge *", by: "a", at: "T" }];
   for (const cmd of ["git push origin main", "git push origin HEAD:main", "git push --mirror", "git push origin +master", "git push origin --delete main"]) assert.equal(ask("implementer", bash(cmd), any).rule, "invariant:push-default-branch", cmd);
   assert.equal(ask("implementer", bash("git push origin HEAD:agent/issue-1"), any).decision, "approve");
@@ -1247,7 +1280,7 @@ test("scratch: .apm/ (tmp and outbox) is free to write, sips reads image propert
   }
 });
 
-test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh -c, gh -R", () => {
+test("contract: Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh -c, gh -R", () => {
   for (const cmd of ["cat ~/.config//apm/key", "cat ~/.config/./apm/key", "cat .git//hooks/x", "cat ~/.config/ap*/key", "head -c 9 ~/.paseo/local-cred*", "cat ~/.config/a?m/key"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:credentials", cmd);
   for (const cmd of ["env git push origin main", "command git push origin main", "sh -c 'git push origin main'", "env FOO=1 git push origin HEAD:main"]) assert.equal(ask("implementer", bash(cmd)).rule, "invariant:push-default-branch", cmd);
   assert.equal(ask("implementer", bash("gh -R o/r pr merge 5")).rule, "invariant:merge-engine-only");
@@ -1255,7 +1288,7 @@ test("Tier 0 sees through path spelling and wrappers: //, globs, env/command/sh 
   assert.equal(ask("implementer", bash("env git push origin HEAD")).decision !== "deny", true);
 });
 
-test("Tier 0 denies every mutation of `permissions entry` in each spelling and keeps the read commands open (#2123)", () => {
+test("contract: Tier 0 denies every mutation of `permissions entry` in each spelling and keeps the read commands open (#2123)", () => {
   const verbs = ["add --role implementer --match 'command x' --decision allow", "edit perm-abc123 --decision deny", "remove perm-abc123", "rm perm-abc123"];
   for (const role of ["implementer", "supervisor", "verifier"]) {
     for (const verb of verbs) {
@@ -1292,7 +1325,7 @@ test("The manifest makes the whole `permissions entry` group maintainer-only, `l
   assert.notDeepEqual(lookup("permissions", "rules").roles, []);
 });
 
-test("Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
+test("contract: Tier 0 sees through ignoring wrappers: timeout/nice/eval/xargs cannot hide control, escalation or a spawn", () => {
   for (const cmd of [
     "timeout 10 paseo agent list",
     "nice apm-flow permissions grant --role implementer --pattern *",
@@ -1328,7 +1361,7 @@ test("round-two fixes: &> writes a file, the repo's own default branch, unreadab
   for (const file of ["/r/.worktrees/issue-1/.claude/settings.local.json", "/r/.worktrees/issue-1/.codebuddy/settings.local.json", "/r/.worktrees/issue-1/.codex/rules/apm.rules"]) assert.equal(ask("implementer", edit(file)).rule, "invariant:credentials", file);
 });
 
-test("Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
+test("contract: Tier 0 text scan is for unreadable and wrapped lines only: a PR body that mentions a merge is not a merge", () => {
   for (const cmd of ['gh pr create --title x --body "engine-only: gh pr merge. never git push origin main $(date)"', 'echo "run gh pr merge later" > .apm/tmp/note.txt', 'git commit -m "$(echo fix) push main"']) assert.notEqual(ask("implementer", bash(cmd)).decision, "deny", cmd);
 });
 
@@ -1688,7 +1721,7 @@ test("broker: an unclosed [ in a line's text is a literal, not a broken glob tha
   for (const c of ["ls ~/.paseo/[a-z]*", "cat ~/.config/apm/*", "cat ~/.config/ap[m]/key"]) assert.equal(askl(c).rule, "invariant:credentials", c);
 });
 
-test("Tier 0: no agent but the supervisor approves work by putting an issue in Ready or Backlog (#298)", () => {
+test("contract: Tier 0: no agent but the supervisor approves work by putting an issue in Ready or Backlog (#298)", () => {
   const asR = (role, command) => ask(role, bash(command));
   for (const c of [
     "gh issue create --title 'Follow-up' --body 'Depends on #218' --label Ready --label Size:M",
@@ -1711,7 +1744,7 @@ test("Tier 0: no agent but the supervisor approves work by putting an issue in R
   assert.notEqual(asR("supervisor", "apm-flow issue-state 309 Ready").rule, "invariant:approve-work-maintainer-only");
 });
 
-test("broker: Tier 0 denies non-supervisor workers from setting Blocked and hints needs-user (#1351)", () => {
+test("contract: broker: Tier 0 denies non-supervisor workers from setting Blocked and hints needs-user (#1351)", () => {
   const asR = (role, command) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(command), ctx });
   for (const c of [
     "apm-flow issue-state 1255 Blocked",
@@ -2288,7 +2321,7 @@ test("broker: unattended-allow does not settle a command behind xargs: its stdin
   for (const extra of [{}, { unattended: true }]) assert.equal(d("git ls-files | xargs -I{} sh -c 'wc -l {}'", "implementer", extra).decision, "approve");
 });
 
-test("broker: busybox/toybox xargs and GNU parallel are never local-command, escape under unattended-allow, and hit Tier 0 (#2199)", () => {
+test("contract: broker: busybox/toybox xargs and GNU parallel are never local-command, escape under unattended-allow, and hit Tier 0 (#2199)", () => {
   const c = { ...ctx, home: "/h", kit: ["/h/.agents/skills"] };
   const d = (cmd, role, extra = {}) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), request: bash(cmd), ctx: { ...c, ...extra } });
   // AC-1: busybox, toybox and parallel are not local commands for writers, including non-xargs applets.
@@ -2998,7 +3031,7 @@ test("near-miss heredoc substitutions stay pending (#1192)", () => {
   }
 });
 
-test("a literal heredoc body is the gh message, so text at Tier 0 (#1708), and the private marker is refused (#1192)", () => {
+test("contract: a literal heredoc body is the gh message, so text at Tier 0 (#1708), and the private marker is refused (#1192)", () => {
   const forged = `gh issue create --body "\uE0020\uE003"`;
   assert.equal(parseCommand(forged), null);
   assert.equal(ask("implementer", bash(forged)).decision, "pending");
@@ -3280,4 +3313,134 @@ test("broker: supervisor say with single-quoted $(...) and backticks approves, w
     bash('apm-flow supervisor say --now "PR #2320 (`git status`) approved" --stuck "none" --needs "none"'),
   );
   assert.equal(doubleTick.decision, "pending");
+});
+
+test("broker: profile set|unset|edit and engine handoff stay pending as admin-ask for every role (#2460)", () => {
+  const cmds = [
+    ["apm-flow profile set Top3 providers.codex.tiers.light gpt-6.2-sol", "manifest:profile set"],
+    ["apm-flow profile unset Top3 providers.codex.tiers.light", "manifest:profile unset"],
+    ["apm-flow profile edit Top3 --changes '{}'", "manifest:profile edit"],
+    ["apm-flow engine handoff --issue 2441 --to claude", "manifest:engine handoff"],
+  ];
+  const now = Date.parse("2026-12-29T10:00:00Z");
+  const grants = [
+    { id: "g-prof", role: "*", pattern: "apm-flow profile *", by: "alice", at: "T", provider: "codebuddy" },
+    { id: "g-eng", role: "*", pattern: "apm-flow engine *", by: "alice", at: "T", provider: "codebuddy" },
+    { id: "e-allow", role: "*", pattern: "apm-flow *", decision: "allow", by: "alice", at: "T", provider: "codebuddy" },
+    { id: "g-sh", role: "*", pattern: "sh -c *", by: "alice", at: "T", provider: "codebuddy" },
+  ];
+  const richCtx = {
+    ...ctx,
+    now,
+    unattended: true,
+    rules: [{ match: "command apm-flow *", decision: "allow" }],
+    decisionGrants: [{ decision: "d-1", pattern: "apm-flow *", until: now + 3600_000 }],
+  };
+  for (const role of ["implementer", "supervisor", "verifier", "planner"]) {
+    for (const [cmd, rule] of cmds) {
+      const d = decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants, request: bash(cmd), ctx: richCtx });
+      assert.deepEqual([d.decision, d.rule, d.held, d.response], ["pending", rule, "admin-ask", null], `${role}: ${cmd}`);
+      assert.equal(holdsFiling(d), false, `${role}: ${cmd} is a command card, not an intake filing`);
+      const rec = buildAskRecord(bash(cmd), d, "codebuddy", now);
+      assert.deepEqual([rec.held, rec.pattern, rec.draft], ["admin-ask", null, undefined], `${role}: ${cmd}`);
+    }
+  }
+  // Wrappers, node bin/apm-flow.mjs, sh -c, xargs and joined commands stay pending as admin-ask even with grants and unattended mode.
+  for (const cmd of [
+    "env FOO=1 apm-flow profile set Top3 k v",
+    "node bin/apm-flow.mjs engine handoff --issue 2441 --to claude",
+    "sh -c 'apm-flow profile set Top3 k v'",
+    "git status && apm-flow engine handoff --issue 2441 --to claude",
+    "echo set Top3 k v | xargs apm-flow profile",
+    "echo handoff --issue 1 | xargs apm-flow engine",
+    "echo profile set Top3 k v | xargs apm-flow",
+  ]) {
+    const d = decide({ run: { role: "implementer", provider: "codebuddy" }, policy: rolePolicy({}, "implementer"), grants, request: bash(cmd), ctx: richCtx });
+    assert.deepEqual([d.decision, d.held], ["pending", "admin-ask"], cmd);
+  }
+  // Hard denies still win over admin-ask.
+  assert.equal(ask("implementer", bash("apm-flow profile set Top3 k v && gh pr merge 5")).decision, "deny");
+  assert.equal(ask("implementer", bash("apm-flow profile set Top3 k v && apm-flow profile use Top3")).decision, "pending");
+  assert.equal(decide({
+    run: { role: "implementer", provider: "codebuddy" },
+    policy: rolePolicy({}, "implementer"),
+    grants: [{ id: "e-deny", role: "*", pattern: "apm-flow profile set *", decision: "deny", by: "alice", at: "T", provider: "codebuddy" }],
+    request: bash("apm-flow profile set Top3 k v"),
+    ctx,
+  }).decision, "deny");
+  assert.equal(decide({
+    run: { role: "implementer", provider: "codebuddy" },
+    policy: rolePolicy({}, "implementer"),
+    grants: [],
+    request: bash("apm-flow profile set Top3 k v"),
+    ctx: { ...ctx, rules: [{ match: "command apm-flow profile set *", decision: "deny" }] },
+  }).decision, "deny");
+});
+
+test("broker: screencapture and other screen-capture commands hold as escapes-worktree for every worker role and allow via permissions.rules (#2469)", () => {
+  const roles = ["implementer", "setup", "planner", "reviewer", "verifier", "follow-up"];
+  const programs = [
+    "screencapture", "scrot", "maim", "grim", "xwd", "import",
+    "gnome-screenshot", "spectacle", "xfce4-screenshooter", "flameshot",
+  ];
+  const installedCtx = { ...ctx, binExists: () => true };
+  for (const role of roles) {
+    for (const unattended of [false, true]) {
+      for (const prog of programs) {
+        const d = decide({
+          run: { role, provider: "codebuddy" },
+          policy: rolePolicy({}, role),
+          grants: [],
+          request: bash(`${prog} .apm/tmp/s.png`),
+          ctx: { ...installedCtx, unattended },
+        });
+        assert.deepEqual([d.decision, d.rule, d.held], ["pending", `needs:command/${prog}`, "escapes-worktree"], `${role} unattended=${unattended}: ${prog}`);
+      }
+      for (const [cmd, rule] of [
+        ["/usr/sbin/screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["./screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["/usr/bin/scrot .apm/tmp/s.png", "needs:command/scrot"],
+        ["env FOO=1 screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["nice screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["nice -n 5 /usr/sbin/screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["time screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["timeout 5 screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["nohup screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["command screencapture -x .apm/tmp/s.png", "needs:command/screencapture"],
+        ["npx screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npx --no-install screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npx -y screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npx -p some-pkg screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["npm exec screencapture -- -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npm exec --no -- screencapture -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npm exec --loglevel silent -- screencapture -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npm exec --package=eslint -- env screencapture -x .apm/tmp/s.png", "needs:command/npm"],
+        ["npx env screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+        ["ScreenCapture -x .apm/tmp/s.png", "needs:command/ScreenCapture"],
+        ["/usr/sbin/ScreenCapture -x .apm/tmp/s.png", "needs:command/ScreenCapture"],
+        ["env FOO=1 npx screencapture -x .apm/tmp/s.png", "needs:command/npx"],
+      ]) {
+        const d = decide({
+          run: { role, provider: "codebuddy" },
+          policy: rolePolicy({}, role),
+          grants: [],
+          request: bash(cmd),
+          ctx: { ...installedCtx, unattended },
+        });
+        assert.deepEqual([d.decision, d.rule, d.held], ["pending", rule, "escapes-worktree"], `${role} unattended=${unattended}: ${cmd}`);
+      }
+    }
+  }
+  // AC-3: a configured permissions.rules.<role> allow rule approves screencapture at tier 1.
+  const allowed = decide({
+    run: { role: "implementer", provider: "codebuddy" },
+    policy: rolePolicy({}, "implementer"),
+    grants: [],
+    request: bash("screencapture -x .apm/tmp/s.png"),
+    ctx: { ...ctx, rules: [{ match: "command screencapture *", decision: "allow" }] },
+  });
+  assert.deepEqual([allowed.decision, allowed.tier, allowed.rule], ["approve", 1, "rule:command screencapture *"]);
+  // Non-goals: headless screenshots and image inspection stay approved.
+  assert.equal(ask("implementer", bash("npm run screenshots -- --out .apm/tmp/after")).decision, "approve");
+  assert.equal(ask("implementer", bash("sips -g pixelWidth .apm/tmp/s.png")).decision, "approve");
 });

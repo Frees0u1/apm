@@ -519,6 +519,13 @@ test("apm-flow test: a full run appends one line to test-runs.jsonl in the prima
   assert.equal(lines[0].runner, "host");
   assert.equal(lines[0].head, git(tree, "rev-parse", "HEAD"));
   assert.ok(Number.isFinite(lines[0].startedAt) && lines[0].wallMs >= 0);
+  const lock = path.join(path.dirname(log), "test-runs.lock");
+  fs.mkdirSync(lock);
+  const blocked = await cliTest(tree);
+  assert.equal(blocked.code, 3);
+  assert.match(blocked.stderr, /test run log was not written/);
+  assert.equal(fs.readFileSync(log, "utf8").trim().split("\n").length, 1);
+  fs.rmdirSync(lock);
   fs.rmSync(log);
   fs.mkdirSync(log);
   const bad = await cliTest(tree);

@@ -10,7 +10,7 @@
 // Before an implementer starts, a maintainer comment or body edit newer than the plan makes it stale (the engine plans
 // again); once an implementer is bound to the issue the plan is frozen (later comments go to the implementer as turns).
 import path from "node:path";
-import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
+import { DEFAULT_CRITICAL_PATHS, DEFAULT_DOMAINS } from "../../shared/config-schema.mjs";
 import { hasMarker } from "../../shared/markers.mjs";
 import { isMaintainer, isSignalItem, isTrustedActor, marker } from "./protocol.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
@@ -19,8 +19,9 @@ import { providerNames } from "./providers.mjs";
 export const PLAN_FENCE = "apm-plan";
 export { DEFAULT_CRITICAL_PATHS };
 const DEFAULT_SIZES = ["Size:S", "Size:M", "Size:L"];
-const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check"];
+const KEYS = ["v", "size", "ac", "nonGoals", "paths", "review", "children", "check", "browser"];
 // `check`: the deterministic check that would have caught a bug, or why none would.
+// `browser`: optional, true when an acceptance criterion needs screenshots or a real browser.
 const CHECK_FORMAT = /^(lint|type|test|doctor|api|none):\s*\S/;
 const CHECK_HELP = "`<lint|type|test|doctor|api>: <what it checks>` or `none: <reason>`";
 const CHILD_KEYS = ["key", "title", "body", "size", "dependsOn", "type"];
@@ -59,6 +60,36 @@ export function criticalHits(plan, criticalPaths = DEFAULT_CRITICAL_PATHS) {
   return planned.filter((p) => criticalPaths.some((c) => pathsOverlap(p, c)));
 }
 
+// Whether the plan's work starts a browser: the planner marked it (`browser: true`), or a planned path overlaps the paths
+// of a `verification` entry with `browser: true` (a plan without the mark, or work that changes UI code).
+export function needsBrowser(plan, config) {
+  if (plan?.browser === true) return true;
+  const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((v) => v?.browser === true && Array.isArray(v.paths));
+  const planned = (plan?.paths || []).filter((p) => typeof p === "string");
+  return entries.some((v) => planned.some((p) => v.paths.some((g) => pathsOverlap(p, g))));
+}
+
+// Whether the issue's newest plan needs a browser: true or false, or null when the issue has no valid plan to read.
+export function issueNeedsBrowser(issue, config) {
+  const item = latestPlanItem(issue?.items || [], config);
+  const { plan } = item ? extractPlan(item.body, planOptions(config)) : {};
+  return plan ? needsBrowser(plan, config) : null;
+}
+
+// Whether the plan's work touches UI: it needs a browser, or a planned path overlaps the globs of the `frontend` review domain.
+function touchesUi(plan, config) {
+  if (needsBrowser(plan, config)) return true;
+  const globs = (config?.review?.domains ?? DEFAULT_DOMAINS).filter((d) => d?.name === "frontend").flatMap((d) => d.paths ?? []);
+  return (plan?.paths || []).filter((p) => typeof p === "string").some((p) => globs.some((g) => pathsOverlap(p, g)));
+}
+
+// Whether the issue's newest plan touches UI: true or false, or null when the issue has no valid plan to read.
+export function issueTouchesUi(issue, config) {
+  const item = latestPlanItem(issue?.items || [], config);
+  const { plan } = item ? extractPlan(item.body, planOptions(config)) : {};
+  return plan ? touchesUi(plan, config) : null;
+}
+
 // The problems of a plan block (empty when it is valid). opts: { sizes, maxReviewers, criticalPaths }.
 export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criticalPaths = DEFAULT_CRITICAL_PATHS, issueType = null } = {}) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return ["the plan block is not a JSON object"];
@@ -70,6 +101,7 @@ export function validatePlan(p, { sizes = DEFAULT_SIZES, maxReviewers = 2, criti
   if (!strings(p.ac, { min: 1 })) errors.push("ac lists the acceptance criteria: at least one non-empty string");
   if (!strings(p.nonGoals)) errors.push("nonGoals is a list of strings (empty when there are none)");
   if (!strings(p.paths, { min: 1 })) errors.push("paths lists the files, folders or globs the change will likely touch: at least one");
+  if (p.browser !== undefined && typeof p.browser !== "boolean") errors.push("browser is true or false (true when an acceptance criterion needs screenshots or a real browser)");
   // A split (the largest size) names its children; the engine files them (publisher.mjs), the planner never writes GitHub.
   const checkOk = typeof p.check === "string" && CHECK_FORMAT.test(p.check);
   if (p.check !== undefined && !checkOk) errors.push(CHECK_HELP);

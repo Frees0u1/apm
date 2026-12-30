@@ -12,14 +12,14 @@ import { mergedChecker } from "./merge.mjs";
 import { discardClosedSyncMainTurn } from "./post-merge.mjs";
 import { answeredAt, readyFromSnapshot, readySplit, waitingIssues } from "./planning.mjs";
 import { jobKey } from "./reviews.mjs";
-import { planState } from "../plan.mjs";
+import { issueNeedsBrowser, planState } from "../plan.mjs";
 import { parkedWork } from "../parked.mjs";
 import { handbackHold, isHandbackCard, postQueuedEvent } from "./asks.mjs";
 import { loopCardOpen } from "./verifier-loop.mjs";
 import { backlogBudget, readUsage, readUsageHistory } from "./quota.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, listRuns, readRun } from "./runs.mjs";
-import { activeBindings, clearRefusal, setRefusal, turnOver, dropStale, endTurn, eventFromJob, listBindings, overBudget, planTurn, postEvent, readBinding, sourceOf, stallBinding } from "./implementers.mjs";
+import { activeBindings, clearRefusal, setRefusal, turnOver, dropStale, endTurn, eventFromJob, listBindings, overBudget, planTurn, postEvent, readBinding, recordBrowser, sourceOf, stallBinding } from "./implementers.mjs";
 import { readQueue } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { launch } from "./launch.mjs";
@@ -309,10 +309,20 @@ function flushQuotaRefusal(blocked, probed, decision) {
 // The next turn of every bound implementer with events waiting (implementers.mjs): one turn at a time; events that
 // arrived meanwhile are merged into it; events about an older head are dropped; a turn past a budget stalls the binding.
 // The binding's pinned provider and model go with the job; admit() still applies capacity, pauses, holds and quota.
+// A binding made before `browser` existed does not say that its work needs a browser: read the issue's plan in the
+// snapshot, and save `browser: true` when it does, so a later stall or handoff of that issue knows. Work with no browser
+// leaves the binding as it is.
+function backfillBrowser(engine, snap, b, now) {
+  if (b.browser === true || !snap || engine.dryRun) return b;
+  const issue = snap.issues.find((i) => i.number === b.issue);
+  return Array.isArray(issue?.items) && issueNeedsBrowser(issue, engine.config) === true ? recordBrowser(engine.state, b.issue, now) ?? b : b;
+}
+
 async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { blocked, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
   const now = engine.now();
   const prefix = engine.config?.branchPrefix || "";
   for (let b of listBindings(engine.state)) {
+    b = backfillBrowser(engine, snap, b, now);
     if (b.turn) {
       const r = readRun(engineState(engine), b.turn.run);
       if (!turnOver(r)) continue;

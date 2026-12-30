@@ -10,7 +10,7 @@ import { askStep, openAsk } from "../workflow/lib/engine/asks.mjs";
 import { decide } from "../workflow/lib/engine/decisions.mjs";
 import { pendingReviewJobs } from "../workflow/lib/engine/delivery.mjs";
 import { planJobs } from "../workflow/lib/engine/planning.mjs";
-import { bindAgent } from "../workflow/lib/engine/implementers.mjs";
+import { bindAgent, setWait } from "../workflow/lib/engine/implementers.mjs";
 import { readReview, reviewGate, reviewStep } from "../workflow/lib/engine/reviews.mjs";
 import { createRun, listRuns, newRun, readRun, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
@@ -305,4 +305,57 @@ test("summarize: a split parent is not listed as waiting on a maintainer, but a 
   const sum = summarize({ prs: [], blocked, unanswered: [], ready: [], waiting: [] });
   assert.deepEqual(sum.blocked.map((b) => b.number), [14]);
   assert.deepEqual(sum.toAct.map((a) => a.number), [13]);
+});
+
+test("listWaits reads indexed runs without opening unindexed day folders or archives and accepts preloaded runs and bindings (#2448)", (t) => {
+  const { dir } = setup(t);
+  const OLD = Date.parse("2026-11-01T10:00:00Z");
+  const UNINDEXED = Date.parse("2026-10-20T10:00:00Z");
+
+  bindAgent(filesState(dir), 10, { agent: { kind: "memory", agentId: "impl-10" }, provider: "claude", model: "opus", pr: 20 }, "new", OLD);
+  setWait(filesState(dir), 10, { signal: "main-green", target: null, by: "implementer", why: "main red" }, OLD);
+
+  for (const [id, role, prNo] of [["p-old", "planner", null], ["r-old", "reviewer", 30], ["v-old", "verifier", 31]]) {
+    failedRun(dir, role, null, { id, issueNo: 12, prNo, now: OLD });
+    updateRun(dir, id, { state: "recorded", routed: true, wait: { signal: "main-green", target: null, since: new Date(OLD).toISOString(), by: role, why: "red" } }, OLD + 1);
+  }
+
+  // Unindexed routed terminal run and archive file.
+  const done = createRun(dir, newRun({ run: "old-done", issue: 99, role: "implementer" }, UNINDEXED), UNINDEXED);
+  updateRun(dir, done.run, { state: "recorded", routed: true }, UNINDEXED + 1);
+  const archiveDir = path.join(dir, "runs", "archive");
+  fs.mkdirSync(archiveDir, { recursive: true });
+  fs.writeFileSync(path.join(archiveDir, "2026-10-01.json"), JSON.stringify({
+    v: 1,
+    day: "2026-10-01",
+    runs: { "arch-1": { ...newRun({ run: "arch-1", issue: 100, role: "implementer" }, Date.parse("2026-10-01T10:00:00Z")), state: "recorded", routed: true } },
+  }));
+
+  const touched = [];
+  const origRead = fs.readFileSync;
+  const origReaddir = fs.readdirSync;
+  t.mock.method(fs, "readFileSync", (p, ...rest) => {
+    touched.push(String(p));
+    return origRead.call(fs, p, ...rest);
+  });
+  t.mock.method(fs, "readdirSync", (p, ...rest) => {
+    touched.push(String(p));
+    return origReaddir.call(fs, p, ...rest);
+  });
+
+  const expected = [["implementer", 10, 20], ["planner", 12, null], ["reviewer", 12, 30], ["verifier", 12, 31]];
+  assert.deepEqual(listWaits(dir).map((w) => [w.role, w.issue, w.pr]).sort(), expected);
+  assert.deepEqual(listWaits(dir, filesState(dir)).map((w) => [w.role, w.issue, w.pr]).sort(), expected);
+  assert.equal(touched.some((p) => p.includes("2026-10-20") || p.includes(`${path.sep}archive`)), false, `unexpected reads: ${touched.join(", ")}`);
+
+  // Preloaded { runs, bindings } bypasses disk reads on state.
+  const unusedState = {
+    runs: { indexed: () => { throw new Error("should not read runs"); } },
+    keyed: () => ({ all: () => { throw new Error("should not read bindings"); } }),
+  };
+  const preloaded = listWaits(dir, unusedState, {
+    bindings: [{ issue: 40, pr: 41, wait: { signal: "pr-merged", target: 50 } }],
+    runs: [{ role: "verifier", ref: { issue: 42, pr: 43 }, wait: { signal: "main-green", target: null } }],
+  });
+  assert.deepEqual(preloaded.map((w) => [w.role, w.issue, w.pr]), [["implementer", 40, 41], ["verifier", 42, 43]]);
 });

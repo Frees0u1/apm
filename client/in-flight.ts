@@ -7,7 +7,8 @@ import type { Translate } from "./i18n/index.ts";
 import { prKey, type NeedsYouModel } from "./needs-you.ts";
 
 export type InFlightStage = InFlightRow["stage"];
-export type InFlightItem = { repo: string; row: InFlightRow };
+type IssueRow = import("../shared/panel.ts").InFlightIssueRow;
+export type InFlightItem = { repo: string; row: InFlightRow | (IssueRow & { pr?: never }) };
 // A PR card that Needs you left out because the user just acted on it (client/RepoEngines.tsx), with the act's kind.
 export type InFlightActed = { pr: number; title: string | null; issues: number[]; updatedAt: string | null; act: PrActKind };
 
@@ -21,12 +22,12 @@ const rank = (s: InFlightStage) => (IN_FLIGHT_STAGES as readonly string[]).index
 // it shows here, at the place of its act's stage, so it never shows in neither group. The stand-in comes from the dropped
 // card itself, not from the PR list, so it holds also while the list read fails.
 export function inFlightShown(
-  sources: readonly { repo: string; inFlight: readonly InFlightRow[] | null; recentlyMerged?: readonly { pr: number }[]; acted?: readonly InFlightActed[] }[],
+  sources: readonly { repo: string; inFlight: readonly InFlightRow[] | null; inFlightIssues?: readonly IssueRow[]; recentlyMerged?: readonly { pr: number }[]; acted?: readonly InFlightActed[] }[],
   needs: ReadonlySet<string>,
 ): InFlightItem[] {
   // A merged PR shows in Recently merged only, also when it is a stand-in below.
   const merged = (s: { repo: string; recentlyMerged?: readonly { pr: number }[] }, pr: number) => (s.recentlyMerged ?? []).some((m) => m.pr === pr);
-  const out: InFlightItem[] = sources.flatMap((s) => (s.inFlight ?? []).filter((r) => !needs.has(prKey(s.repo, r.pr)) && !merged(s, r.pr)).map((row) => ({ repo: s.repo, row })));
+  const out = sources.flatMap((s) => (s.inFlight ?? []).filter((r) => !needs.has(prKey(s.repo, r.pr)) && !merged(s, r.pr)).map((row) => ({ repo: s.repo, row })));
   const shown = new Set(out.map((x) => prKey(x.repo, x.row.pr)));
   for (const s of sources) {
     for (const a of s.acted ?? []) {
@@ -39,7 +40,10 @@ export function inFlightShown(
       out.splice(at < 0 ? out.length : at, 0, { repo: s.repo, row });
     }
   }
-  return out;
+  const linked = new Set(out.flatMap(({ repo, row }) => row.issues.map(issue => prKey(repo, issue))));
+  const issues = sources.flatMap(({ repo, inFlightIssues }) => (inFlightIssues ?? [])
+    .filter(row => !linked.has(prKey(repo, row.issue))).map(row => ({ repo, row })));
+  return [...out, ...issues];
 }
 
 // The PR cards of a Needs you model that a live PR act leaves out, as In flight stand-ins: the same cards `dropNeeds`

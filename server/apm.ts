@@ -12,16 +12,18 @@ import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { permissionMatchSchema, replayPreviewSchema, type PermissionAnswerEntry, type PermissionEntryInput } from "../shared/permission-panel.ts";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
+import { githubReader, mergedPageOf, type MergedPr } from "./merged-page.ts";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
 import { deltaSequencer } from "../shared/feed-delta.ts";
 import type { createLineReader } from "./line.ts";
 import { parseCliJson, type ReadArgs, type WorkerOp } from "./apm-worker.ts";
-import { compactInbox, compactRuns, compactRuntime } from "./compact.ts";
+import { compactInbox, compactRun, compactRuns, compactRuntime } from "./compact.ts";
+import { createPageCache } from "./page-cache.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type AttentionPage, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock, type RunsPage } from "../shared/panel.ts";
 import { followUpActions } from "./follow-up-actions.ts";
 import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
 import { quotaWindowsOf } from "./quota-history.ts";
@@ -52,6 +54,11 @@ export type ApmDeps = {
   prs(repo: string): Promise<Pr[]>;
   // The engine's implementer bindings and review records of the repository on this host.
   records(repo: string): ForYouRecords;
+  // The priority, Epic and rework facts that the engine wrote into the `merged` events of these UTC days (older pages of
+  // Recently merged). Optional: a host without it shows the page with the GitHub facts only.
+  mergedLocal?(repo: string, days: string[]): { pr: number; priority?: string; epic?: boolean; rework?: number }[];
+  // The repository's priority labels, highest first: with them an older row gets its priority from GitHub. Optional.
+  mergedPriorities?(repo: string): Promise<string[]>;
   // The board language (a BCP 47 tag) for the errors this file throws; null gives English.
   language(): string | null;
 };
@@ -66,7 +73,7 @@ export const PR_LIST_MS = 60_000;
 
 // The GitHub read of one older page: this many merged PRs, cut at `before` and sorted by merge time here.
 const MERGED_BATCH = 30;
-const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], handled: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [], recentlyMerged: [] };
+const EMPTY_FOR_YOU: ForYou = { needsYou: { items: [], handled: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [], inFlightIssues: [], recentlyMerged: [] };
 
 // What one part read holds: the fields of the live panel that part carries (`panel`, for status, inbox, runs and runtime;
 // the status part adds `liveRuns`), or the sidebar's totals (`side`).
@@ -191,7 +198,7 @@ export function sidebarOf(items: SidebarItem[], dayStart: number): SidebarSummar
   const out: SidebarSummary = { repos: items.length, engine: { running: 0, stopped: 0, error: 0 }, supervisor: { idle: 0, copilot: 0, autopilot: 0, offline: 0 }, needsYou: 0, inFlight: 0, byRepo: [], running: 0, todayOpened: 0, todayMerged: 0, errors: [] };
   for (const { repo, read: r, host, forYou, error } of items) {
     const needsYou = forYou.needsYou.total;
-    const inFlight = forYou.inFlight.length;
+    const inFlight = forYou.inFlight.length + (forYou.inFlightIssues?.length ?? 0);
     out.byRepo.push({ repo, needsYou, inFlight });
     out.needsYou += needsYou;
     out.inFlight += inFlight;
@@ -347,6 +354,7 @@ export function createApm(deps: ApmDeps) {
   // One cache entry for each (repository, part): the key is `<repository>\n<part>`.
   const keyOf = (repo: string, part: ReadPart) => `${repo}\n${part}`;
   const reads = new Map<string, { at: number; value: Promise<Read>; done: boolean }>();
+  const pageReads = createPageCache({ ttlMs: READ_TTL_MS, now: deps.now, checkRepo: deps.checkRepo });
   const listeners = new Map<string, Set<() => void>>();
 
   // The last good read per (repository, part) (no error), with the time it ended. A new subscription gets it at once while
@@ -408,6 +416,7 @@ export function createApm(deps: ApmDeps) {
     const repoOf = (key: string) => textFirstLine(key);
     for (const k of reads.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
     for (const k of lastGood.keys()) if (repoOf(k).toLowerCase() === want) keys.add(repoOf(k));
+    pageReads.clearRepo(repo);
     for (const k of writes.keys()) if (k.toLowerCase() === want) keys.add(k);
     for (const k of listeners.keys()) if (k.toLowerCase() === want) keys.add(k);
     for (const k of keys) {
@@ -422,6 +431,7 @@ export function createApm(deps: ApmDeps) {
     const want = repo.toLowerCase();
     const mine = (key: string) => textFirstLine(key).toLowerCase() === want;
     for (const map of [reads, lastGood, lastOut]) for (const k of [...map.keys()]) if (mine(k)) map.delete(k);
+    pageReads.clearRepo(repo);
     for (const map of [writes, listeners, lineListeners, prLists, prsListeners]) for (const k of [...map.keys()]) if (k.toLowerCase() === want) map.delete(k);
     deps.line.forgetRepo(repo);
   };
@@ -738,8 +748,11 @@ export function createApm(deps: ApmDeps) {
       if (snap.error) throw new Error(snap.error);
       return { windows: quotaWindowsOf(snap.panel?.providers?.find((p) => p.name === provider)) };
     },
-    // The first history page reads with no `before`; a `before` that names no stored run restarts at the first page.
-    runsPage: async (repo: string, before?: string) => runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", ...(before ? { before } : {}), limit: RUNS_PAGE })),
+    // History page: compacted with `compactRun`, cached for `READ_TTL_MS` (cleared on `changed`/`forgetRepo`), `checkRepo` before hit.
+    runsPage: (repo: string, before?: string): Promise<RunsPage> => pageReads.get(repo, `runs\n${before ?? ""}`, async () => {
+      const parsed = runsPageSchema.parse(await pollRead(repo, "runs", { all: true, since: "24h", recentDays: true, ...(before ? { before } : {}), limit: RUNS_PAGE }));
+      return { ...parsed, runs: parsed.runs.map(compactRun) } as unknown as RunsPage;
+    }),
     // One older page of Recently merged (MERGED_PAGE rows): the merges before `before`, newest first. GitHub cannot sort by merge
     // time, so one batch is read, cut at `before` and sorted here. Runs only when the user turns the page.
     // `exclude` holds the PRs the client shows already (its times come from the engine's merge event, a little later than
@@ -749,17 +762,15 @@ export function createApm(deps: ApmDeps) {
       const t = Date.parse(before);
       if (!Number.isFinite(t)) throw fail("kit.server.before-not-time", undefined, "before is not a time.");
       const day = new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
-      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt", "--limit", String(MERGED_BATCH)]);
-      const list = JSON.parse(out) as { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null }[];
-      const skip = new Set(exclude);
-      const rows = list
-        .filter((p) => p.mergedAt && Date.parse(p.mergedAt) < t && !skip.has(p.number))
-        .map((p) => ({ pr: p.number, title: p.title ?? null, sha: p.mergeCommit?.oid ?? null, at: p.mergedAt as string }))
-        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-      return mergedPageSchema.parse({ rows: rows.slice(0, MERGED_PAGE), more: rows.length > MERGED_PAGE || list.length >= MERGED_BATCH });
+      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt,commits,additions,deletions,closingIssuesReferences", "--limit", String(MERGED_BATCH)]);
+      const list = JSON.parse(out) as MergedPr[];
+      const priorities = await deps.mergedPriorities?.(repo).catch((e) => { ignore("an unread label catalog leaves the rows with no priority from GitHub", e); return []; });
+      return mergedPageOf(list, { t, skip: new Set(exclude), size: MERGED_PAGE, batch: MERGED_BATCH, github: githubReader(deps.gh, repo, priorities ?? []), localOf: deps.mergedLocal ? (days) => deps.mergedLocal!(repo, days) : undefined });
     },
-    // The attention rows of the live run set, newest first (`engine runs --rows --attention`): no history read.
-    attentionPage: async (repo: string, before?: string, limit?: number) => attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
+    // Attention rows of the live run set (`engine runs --rows --attention`): no history read, cached for `READ_TTL_MS`.
+    attentionPage: (repo: string, before?: string, limit?: number): Promise<AttentionPage> => pageReads.get(repo, `attention\n${before ?? ""}\n${limit ?? RUNS_PAGE}`, async () =>
+      attentionPageSchema.parse(await pollRead(repo, "runs", { attention: true, ...(before ? { before } : {}), limit: limit ?? RUNS_PAGE })),
+    ),
     watchLine,
     lineTicked: (repo: string) => { for (const fn of lineListeners.get(repo) ?? []) fn(); },
     lineAt: async (repo: string) => { await deps.checkRepo(repo); return lineAtSchema.parse(await deps.line.lineAt(repo)); },

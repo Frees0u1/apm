@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-145 views, 408 sites.
+146 views, 411 sites.
 
 ## Board
 
@@ -154,7 +154,9 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 ## In flight row
 
-Component `InFlightRowView` in `client/InFlight.tsx`.
+Component `Row` in `client/InFlight.tsx`.
+
+An issue row opens the agent or the issue on GitHub.
 
 | Name | Kind |
 |---|---|
@@ -323,6 +325,17 @@ Component `EditFieldsForm` in `client/FollowUpForms.tsx`.
 | Edit follow-up › Question | control |
 | Edit follow-up › Hints | control |
 | Edit follow-up › End date | control |
+
+## Edit follow-up
+
+Component `RewriteBox` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Edit follow-up › Instruction | control |
+| Edit follow-up › Rewrite | control |
+| Edit follow-up › Accept | control |
+| Edit follow-up › Discard | control |
 
 ## Schedule
 
@@ -521,7 +534,6 @@ Component `DecisionCard` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › Answer | control |
 | Needs you › Workflow answer | control |
 | Needs you › Details | control |
 | Needs you › Copy run ID | control |

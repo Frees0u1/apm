@@ -17,17 +17,18 @@ export function FollowUpMissingCard({ p, decision }: { p: CardEnv; decision: Dec
   return <MissingRequest key={key} p={p} decision={decision} />;
 }
 
-type MissingItem = { grantable: boolean; count7d: number; reason?: string | null; sandboxNote?: string };
+type MissingItem = typeof followUpMissingGet.output._output.items[number];
 
 function ItemText({ item, label }: { item: MissingItem; label: string }) {
   const t = useT();
+  const why = item.whyMsg ? t.message(item.whyMsg, item.why ?? "") : item.sandboxNote;
   const { c } = useUi();
   return (
     <View style={{ flex: 1, gap: space[1] }}>
       <Text style={{ fontFamily: MONO, color: c.foreground }}>{label}</Text>
       {item.reason ? <Text style={{ color: c.foregroundMuted }}>{item.reason}</Text> : null}
       {item.grantable ? <Text style={{ color: c.foregroundMuted }}>{t("needsYou.missing.count", { count: item.count7d })}</Text> : null}
-      {item.sandboxNote ? <Text style={{ color: c.statusWarning }}>{item.sandboxNote}</Text> : null}
+      {why ? <Text style={{ color: c.statusWarning }}>{why}</Text> : null}
     </View>
   );
 }
@@ -112,7 +113,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
             </View>
           </View>
         )}
-      {editing && id ? <EditFollowUpSheet repo={repo} row={{ id, title }} onSaved={() => setEditing(false)} onClose={() => setEditing(false)} /> : null}
+      {editing && id ? <EditFollowUpSheet repo={repo} row={{ id, title }} fromMissing onSaved={() => setEditing(false)} onClose={() => setEditing(false)} /> : null}
     </Row>
   );
 }

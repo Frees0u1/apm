@@ -13,7 +13,7 @@ import { paseoBackend } from "../workflow/lib/engine/backends/test-support.mjs";
 import { COMPILED_PROVIDERS } from "../workflow/lib/policy.mjs";
 import { applyPermissionMode, PROVIDERS, settingsFiles } from "../workflow/lib/providers.mjs";
 import { pathEnvFile } from "../workflow/lib/identity.mjs";
-import { acceptsOutputSchema, BYPASS_MODES, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, canRunBrowser, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
 import { policiesCheck, providerCapabilitiesCheck } from "../workflow/lib/preflight.mjs";
 import { supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 
@@ -98,7 +98,11 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
   assert.deepEqual(capabilityGaps("opencode"), { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("agy"), { engineRules: "broker-only" });
   assert.deepEqual(capabilityGaps("muse"), { paths: "broker-only", engineRules: "broker-only" });
-  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only" });
+  assert.deepEqual(capabilityGaps("codex"), { paths: "broker-only", projectRules: "broker-only", browser: "escalate" });
+  for (const id of ["claude", "codebuddy", "agy", "muse", "opencode"]) assert.equal(providerFor(id).capabilities.browser, "supported", `${id} can run a browser`);
+  assert.equal(canRunBrowser("codex"), true, "codex runs a browser outside its sandbox after the broker approves (#2466)");
+  assert.equal(canRunBrowser("agy:pool"), true, "a target reads its base provider");
+  assert.equal(canRunBrowser("my-custom-agent"), true, "an unknown provider is allowed");
   assert.deepEqual(capabilityGaps("my-custom-agent"), {});
 
   const clean = providerCapabilitiesCheck(withProviders(["claude"]));

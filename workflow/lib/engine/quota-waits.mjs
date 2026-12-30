@@ -223,7 +223,7 @@ function openDueBindings(engine, snap, now, resetOf) {
     const since = Date.parse(wait.since ?? "");
     const reset = resetOf([b.provider]);
     if (!Number.isFinite(since) || !handoffDue(since, reset, now)) continue;
-    const targets = handoffTargets(engine, { role: "implementer", provider: b.provider }, now).filter((t) => t.available && !paused(t.target)).slice(0, 8);
+    const targets = handoffTargets(engine, { role: "implementer", provider: b.provider, ref: { issue: b.issue } }, now).filter((t) => t.available && !paused(t.target)).slice(0, 8);
     const fresh = freshOption(engine, paused, b.provider, { since, now });
     if ((!targets.length && !fresh) || !canOpen(known, issueKeyOf(b.issue, wait), fresh)) continue;
     const title = titleOf(snap, b.issue, b.pr);
