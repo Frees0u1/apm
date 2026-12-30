@@ -10,7 +10,10 @@ const RING_SIZE = 500;
 // How far before the client-estimated end of a part (the arrival of the record minus the client lag) a call may end, in ms.
 // It bounds the transport time of the answer and of the record. It does not bound how late the client sends the record:
 // the client lag is subtracted first, so a record that the client sends 30 s after an answer still matches.
-const MAX_LAG_MS = 10_000;
+// The window covers a slow For you open: a 13,469 ms open spends most of its round trip outside the
+// server, so the answer transport and the record transport can reach that size. 30 s keeps the guard (a call older than
+// the window still gives null, and two calls that both fit still give null) while it records the server time of a slow open.
+const MAX_LAG_MS = 30_000;
 
 // The part time is rounded to whole ms and the clocks of the client and the server differ in resolution, so a call can read
 // 1 or 2 ms longer than its round trip, and its end can fall 1 or 2 ms past the estimated end of the part.

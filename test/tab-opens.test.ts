@@ -129,7 +129,8 @@ test("server: no match, two matches, a cached or pending part, no lag or a call 
   ] }));
   assert.deepEqual(two.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null, null, null, null, null]);
   // A record that comes later than MAX_LAG_MS after the answer, a call that ended after the part, and a call longer than the round trip.
-  const late = timedWriter([{ name: "apm.late", start: T0 - 20_000, end: T0 - 19_900 }, { name: "apm.after", start: T0 - 50, end: T0 - 10 }, { name: "apm.long", start: T0 - 900, end: T0 - 300 }]);
+  // The window is 30 s: a 40 s old call stays null, while a 12 s old call of a slow open matches.
+  const late = timedWriter([{ name: "apm.late", start: T0 - 40_000, end: T0 - 39_900 }, { name: "apm.after", start: T0 - 50, end: T0 - 10 }, { name: "apm.long", start: T0 - 900, end: T0 - 300 }]);
   late.record(REPO, good({ rpcs: [part("apm.late"), part("apm.after"), part("apm.long")] }));
   assert.deepEqual(late.stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [null, null, null]);
 });
@@ -166,6 +167,60 @@ test("server: the window bounds the transport time, not a late send: a record se
   const { record, stored } = timedWriter([{ name: "apm.a", start: T0 - 30_200, end: T0 - 30_100 }]);
   record(REPO, good({ rpcs: [part("apm.a", { sinceEndMs: 30_000 })] }));
   assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [100]);
+});
+
+test("server: a slow For you open records the server time of each supported RPC past the old 10 s window (#2608 AC-1)", () => {
+  // Each For you read ends about 12 s before the client answer (a 13,469 ms style slow open). A second board asks for
+  // the same reads at the same time, but its calls run longer than the round trip, so only the own call of each name fits.
+  const calls = [
+    { name: "apm.prs", start: T0 - 12_900, end: T0 - 12_100 },
+    { name: "apm.prs", start: T0 - 26_000, end: T0 - 11_600 },
+    { name: "apm.prs.preview", start: T0 - 12_500, end: T0 - 12_300 },
+    { name: "apm.prs.preview", start: T0 - 26_000, end: T0 - 11_000 },
+    { name: "apm.supervisor.summary", start: T0 - 12_800, end: T0 - 12_400 },
+    { name: "apm.supervisor.summary", start: T0 - 25_000, end: T0 - 10_500 },
+  ];
+  const { record, stored } = timedWriter(calls);
+  const rpcs = [
+    part("apm.prs", { ms: 13_400, sinceEndMs: 100 }),
+    part("apm.prs.preview", { ms: 13_400, sinceEndMs: 200 }),
+    part("apm.supervisor.summary", { ms: 13_400, sinceEndMs: 150 }),
+  ];
+  record(REPO, good({ tab: "For you", rpcs }));
+  assert.deepEqual(stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs), [800, 200, 400]);
+});
+
+test("server: a cached, pending or error part, a part with no match and an older client keep null and never show 0 (#2608 AC-2)", () => {
+  const { record, stored } = timedWriter([{ name: "apm.prs", start: T0 - 400, end: T0 - 300 }]);
+  record(REPO, good({ tab: "For you", rpcs: [
+    part("apm.prs", { status: "cached", ms: 0 }),
+    part("apm.prs", { status: "pending", ms: null }),
+    part("apm.prs", { status: "error", ms: 500 }),
+    part("apm.none", { ms: 250 }),
+    part("apm.prs", { sinceEndMs: undefined }),
+  ] }));
+  const got = stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs);
+  assert.deepEqual(got, [null, null, null, null, null]);
+  for (const v of got) assert.ok(v === null && v !== 0);
+});
+
+test("server: a cold and a warm For you open each record the three supported RPCs (#2608 AC-3)", () => {
+  const open = (cold: boolean) => {
+    const { record, stored } = timedWriter([
+      { name: "apm.prs", start: T0 - 900, end: T0 - 300 },
+      { name: "apm.prs.preview", start: T0 - 800, end: T0 - 350 },
+      { name: "apm.supervisor.summary", start: T0 - 1_000, end: T0 - 500 },
+    ]);
+    const rpcs = [
+      part("apm.prs", { ms: 700 }),
+      part("apm.prs.preview", { ms: 600 }),
+      part("apm.supervisor.summary", { ms: 800 }),
+    ];
+    record(REPO, good({ tab: "For you", cold, first: "live", rpcs }));
+    return stored()[0].rpcs.map((p: { serverMs: number | null }) => p.serverMs);
+  };
+  assert.deepEqual(open(true), [600, 450, 500]);
+  assert.deepEqual(open(false), [600, 450, 500]);
 });
 
 test("sanitizer: sinceEndMs and a client serverMs never reach the record; tabOpenLags reads the lag in range only", () => {
