@@ -30,9 +30,11 @@ export function markerOf(body) {
   return /^<!-- apm:request ([A-Za-z0-9-]+) -->$/.exec(last)?.[1] ?? null;
 }
 
-// Normalize an issue title for duplicate comparison: strip markers, trim, remove leading single-token bracket
-// agent prefixes (such as [agy] or [codex]), collapse repeated whitespace, and lowercase.
-const LEADING_AGENT_PREFIX = /^(?:\[[^\s[\]]+\](?:\s+|$))+/;
+// Normalize an issue title for duplicate comparison: strip markers, trim, remove leading recognized bracket
+// agent prefixes (such as [agy], [codex], or [agy:gemini], with or without trailing space), collapse repeated
+// whitespace, and lowercase. Other bracketed text such as [iOS] or [Android] stays intact.
+const AGENT_PREFIX_NAMES = ["claude", "codex", "agy", "codebuddy", "opencode", "muse", "gemini", "apm", "agent"];
+const LEADING_AGENT_PREFIX = new RegExp(`^(?:\\[(?:${AGENT_PREFIX_NAMES.join("|")})(?::[\\w.-]+)?\\]\\s*)+`, "i");
 export function normalizeTitle(title) {
   if (typeof title !== "string") return "";
   const cleaned = stripMarkers(title).trim().replace(LEADING_AGENT_PREFIX, "");

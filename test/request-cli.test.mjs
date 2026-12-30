@@ -845,9 +845,15 @@ else if (args[1] === "-X" && args[2] === "POST") {
 });
 
 describe("title normalization and duplicate open-issue checks", () => {
-  it("normalizeTitle strips markers, leading agent prefixes, extra whitespace, and lowercases", () => {
+  it("normalizeTitle strips markers, recognized leading agent prefixes, extra whitespace, and lowercases while preserving other brackets", () => {
     assert.equal(normalizeTitle("  [agy]   Fix   login\tbug  "), "fix login bug");
     assert.equal(normalizeTitle("[codex] [agy:gemini] Fix login bug <!-- apm:request id-1 -->"), "fix login bug");
+    assert.equal(normalizeTitle("[codex]修复登录"), "修复登录");
+    assert.equal(normalizeTitle("[agy:claude-gpt]Fix login"), "fix login");
+    assert.equal(normalizeTitle("[iOS] Fix login"), "[ios] fix login");
+    assert.equal(normalizeTitle("[Android] Fix login"), "[android] fix login");
+    assert.notEqual(normalizeTitle("[iOS] Fix login"), normalizeTitle("[Android] Fix login"));
+    assert.equal(normalizeTitle("[agy] [iOS] Fix login"), "[ios] fix login");
     assert.equal(normalizeTitle("FIX LOGIN BUG"), "fix login bug");
     assert.notEqual(normalizeTitle("Fix login bug"), normalizeTitle("Fix logout bug"));
     assert.equal(normalizeTitle("Fix [agy] login"), "fix [agy] login");
@@ -982,5 +988,15 @@ describe("title normalization and duplicate open-issue checks", () => {
     const noSlug = run({ repoSlug: () => { throw new Error("no remote"); }, makeGh: () => ({ gh: () => { throw new Error("should not call"); } }) });
     assert.equal(noSlug.code, 0);
     assert.doesNotMatch(noSlug.out, /warning:/);
+
+    // Local fallback slug (no origin remote) skips lookup cleanly without calling gh.
+    let ghCalledForLocal = false;
+    const localSlug = run({
+      repoSlug: () => "local/my-folder",
+      makeGh: () => ({ gh: () => { ghCalledForLocal = true; return JSON.stringify([[{ number: 9, title: "Fix retry", state: "open" }]]); } }),
+    });
+    assert.equal(localSlug.code, 0);
+    assert.equal(ghCalledForLocal, false);
+    assert.doesNotMatch(localSlug.out, /warning:/);
   });
 });

@@ -444,5 +444,22 @@ describe("duplicate open-issue checks for epic drafts", () => {
     assert.equal(again.ok, true, formatFile(again));
     assert.equal(again.warnings, undefined);
     assert.equal(retryRepo.issues.length, 3);
+
+    // Retrying an epic whose two items share a title after a partial create excludes all own markers so error mode lets the retry finish.
+    const sameTitleDraft = {
+      ...DRAFT,
+      items: [
+        { key: "a", title: "Fix login", body: "Part 1.", size: "S" },
+        { key: "b", title: "Fix login", body: "Part 2.", size: "S" },
+      ],
+    };
+    const partialRepo = fakeRepo({ crash: (a) => a.includes("title=Fix login") });
+    const partial = fileRequest(sameTitleDraft, { gh: partialRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-same-title" });
+    assert.equal(partial.ok, false);
+    assert.equal(partialRepo.issues.length, 2, "epic and first item were created before crash");
+    const resumed = fileRequest(sameTitleDraft, { gh: partialRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-same-title" });
+    assert.equal(resumed.ok, true, formatFile(resumed));
+    assert.equal(resumed.warnings, undefined);
+    assert.equal(partialRepo.issues.length, 3);
   });
 });

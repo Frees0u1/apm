@@ -164,11 +164,14 @@ function listOpenIssues({ gh, repo }) {
 }
 
 function duplicateTitleMessages(normalized, openIssues, excludeId = null) {
-  const withoutMarker = (marker) => (marker ? openIssues.filter((i) => markerOf(i?.body) !== marker) : openIssues);
-  const messages = findDuplicateOpenIssues(normalized.title, withoutMarker(excludeId)).map((m) => formatDuplicateMatch(m));
+  let candidates = openIssues;
+  if (excludeId) {
+    const ownMarkers = new Set([excludeId, ...(normalized.items ?? []).map((item) => `${excludeId}-${item.key}`)]);
+    candidates = openIssues.filter((i) => !ownMarkers.has(markerOf(i?.body)));
+  }
+  const messages = findDuplicateOpenIssues(normalized.title, candidates).map((m) => formatDuplicateMatch(m));
   for (const item of normalized.items ?? []) {
-    const marker = excludeId ? `${excludeId}-${item.key}` : null;
-    for (const m of findDuplicateOpenIssues(item.title, withoutMarker(marker))) {
+    for (const m of findDuplicateOpenIssues(item.title, candidates)) {
       messages.push(formatDuplicateMatch(m, `item ${item.key}: `));
     }
   }
@@ -202,7 +205,7 @@ function optionalCheckTarget({ upstream, repo, config, root, makeGh, repoSlug })
       return {};
     }
   }
-  if (!slug) return {};
+  if (!slug || slug.startsWith("local/")) return {};
   let g;
   try {
     g = makeGh(root);
