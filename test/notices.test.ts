@@ -45,7 +45,7 @@ test("blocked only for an issue newly blocked; the notice carries Needed and ope
   const b = { number: 5, title: "T", needed: "Reply A or B", at: "t1" };
   const { notices } = diffNotices(R, snap(), snap([], [b]));
   assert.equal(notices.length, 1);
-  assert.equal(notices[0].title, "Blocked");
+  assert.equal(notices[0].title, "APM ⛔ Blocked");
   assert.equal(notices[0].body, "#5 Reply A or B");
   assert.equal(notices[0].key, "o/r#5:blocked:t1");
   assert.equal(notices[0].event, "issue.blocked");
@@ -54,7 +54,7 @@ test("blocked only for an issue newly blocked; the notice carries Needed and ope
   assert.deepEqual(diffNotices(R, snap([], [b]), snap([], [b])).notices, []);
 });
 
-type Over = Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean; record: (n: Notice) => Promise<string | null>; language: string }>;
+type Over = Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean; record: (n: Notice) => Promise<string | null>; language: string; recordTitle: (n: Notice) => string }>;
 
 function harness(over: Over = {}) {
   const sent: string[] = [];
@@ -72,7 +72,7 @@ function harness(over: Over = {}) {
     read: over.read ? async () => { reads.push(1); return over.read!(); } : async () => { reads.push(1); return state; },
     merged: async (_r, n) => (over.merged ? over.merged(n) : true),
     // The log holds the message "logged: <body>", so a test can tell it from the local body.
-    record: async (_r, n) => { recorded.push(n); return { channel: over.record ? await over.record(n) : "push", title: n.title, message: `logged: ${n.body}` }; },
+    record: async (_r, n) => { recorded.push(n); return { channel: over.record ? await over.record(n) : "push", title: over.recordTitle ? over.recordTitle(n) : n.title, message: `logged: ${n.body}` }; },
     notify: async (n) => { sent.push(n.title + " " + n.key); opened.push(n.open.params); bodies.push(n.body); },
     language: () => over.language ?? "en",
     log: (m) => { logs.push(m); },
@@ -105,6 +105,17 @@ test("channel push: each board event is recorded and sends one notice that opens
   assert.ok(h.bodies.every((b) => b.startsWith("logged: ")));
 });
 
+test("the push carries the recorded title, even when the kit records another language than the board", async () => {
+  const zh: Record<string, string> = { "pr.ready": "APM ✅ 待批准", "pr.merged": "APM 🎉 已合并", "issue.blocked": "APM ⛔ 已阻塞" };
+  const h = harness({ language: "en", recordTitle: (n) => zh[n.event] });
+  await eachEvent(h);
+  assert.deepEqual([...h.sent].sort(), [
+    "APM ⛔ 已阻塞 o/r#3:blocked:t",
+    "APM ✅ 待批准 o/r#1:ready:a",
+    "APM 🎉 已合并 o/r#2:merged:a",
+  ]);
+});
+
 test("the local text equals the catalog template, for the push sent when the record fails", async () => {
   const h = harness({ record: async () => { throw new Error("no checkout"); } });
   await eachEvent(h);
@@ -117,9 +128,9 @@ test("zh-CN fallback renders Chinese titles and keeps PR refs and titles unchang
   const h = harness({ language: "zh-CN", record: async () => { throw new Error("no checkout"); } });
   await eachEvent(h);
   assert.deepEqual([...h.sent].sort(), [
-    "已合并 o/r#2:merged:a",
-    "已阻塞 o/r#3:blocked:t",
-    "待批准 o/r#1:ready:a",
+    "APM ⛔ 已阻塞 o/r#3:blocked:t",
+    "APM ✅ 待批准 o/r#1:ready:a",
+    "APM 🎉 已合并 o/r#2:merged:a",
   ]);
   assert.deepEqual([...h.bodies].sort(), ["#3 Reply A", "PR #1 PR 1", "PR #2 PR 2"]);
 });
@@ -162,7 +173,7 @@ test("the first read sends nothing; a PR that left is Merged only when GitHub sa
   assert.deepEqual(h.sent, []);
   h.set(snap());
   await h.notices.onChange(R);
-  assert.deepEqual(h.sent, ["Merged o/r#1:merged:a"]);
+  assert.deepEqual(h.sent, ["APM 🎉 Merged o/r#1:merged:a"]);
 });
 
 test("off: no read and no notice; turning it on does not announce what already waits", async () => {
@@ -185,7 +196,7 @@ test("a failed read sends nothing and keeps the last state", async () => {
   fail = false;
   s = snap([pr(1, "a", true)]);
   await h.notices.onChange(R);
-  assert.deepEqual(h.sent, ["Ready for approval o/r#1:ready:a"]);
+  assert.deepEqual(h.sent, ["APM ✅ Ready for approval o/r#1:ready:a"]);
 });
 
 test("calls during one slow read cost at most one more read", async () => {
@@ -255,7 +266,7 @@ test("a burst inside the interval costs one read at its end, and that read sees 
   open();
   await Promise.all(calls);
   assert.equal(h.reads.length, 2);
-  assert.deepEqual(h.sent, ["Ready for approval o/r#1:ready:a"]);
+  assert.deepEqual(h.sent, ["APM ✅ Ready for approval o/r#1:ready:a"]);
 });
 
 test("a burst during a running read is one more read, which also waits for the interval (#2023 AC-5)", async () => {
