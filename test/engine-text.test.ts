@@ -1,7 +1,7 @@
 // The words and choices of the engine panel and the engine-control sheet (client/engine-text.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldedRows, menuChoices, pauseIntro, providerMeta, quietRow, rateLimitText, resumeArgs, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
+import { foldedRows, menuChoices, pauseIntro, providerMeta, quietRow, rateLimitText, resumeArgs, runningIndicatorLabel, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
 import { getLanguage, setLanguage, t } from "../client/i18n/index.ts";
 import type { ProviderBlock } from "../shared/contracts.ts";
 
@@ -71,6 +71,27 @@ test("the provider caption gives the reason and counts down to recovery", () => 
   assert.equal(providerMeta({ ...paused, pause: { ...paused.pause, by: "ann", reason: "Maintenance" } }, NOW, t).text, "Maintenance · 2h 0m left");
   const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
   assert.equal(providerMeta(gated, NOW, t).text, "Session limit · 2h 0m left");
+});
+
+test("the provider caption leaves out the running count and the indicator label names it (#2603)", () => {
+  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
+  assert.equal(providerMeta(base, NOW, t).text, "");
+  assert.equal(runningIndicatorLabel(0, t), null);
+  const oneRun = { ...base, running: [{ run: "r1", role: "implementer", ref: null, provider: "claude" }] };
+  assert.equal(providerMeta(oneRun, NOW, t).text, "", "a positive count shows in the corner indicator, not in the caption");
+  assert.equal(runningIndicatorLabel(1, t), "1 run on it");
+  const twoRuns = { ...base, running: [{ run: "r1", role: "implementer", ref: null, provider: "claude" }, { run: "r2", role: "reviewer", ref: null, provider: "claude" }] };
+  assert.equal(providerMeta(twoRuns, NOW, t).text, "");
+  assert.equal(runningIndicatorLabel(2, t), "2 runs on it");
+  const before = getLanguage();
+  setLanguage("zh-CN");
+  try {
+    assert.equal(runningIndicatorLabel(0, t), null);
+    assert.equal(runningIndicatorLabel(1, t), "1 个运行使用它");
+    assert.equal(runningIndicatorLabel(3, t), "3 个运行使用它");
+  } finally {
+    setLanguage(before);
+  }
 });
 
 test("the Quiet row names the provider, the reason once, and the clearing path (#2543)", () => {
