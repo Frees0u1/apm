@@ -413,19 +413,29 @@ export function markEventsDelivered(ledger, events, now = Date.now(), briefId = 
 // listed in `unknown`, not in `acked`: it may be a mistyped id. Returns { acked, already, unknown } (ids).
 // A live review entry of a verified PR (`verdict: "pass"`) whose head has no maintainer approval (`approvedOnHead: false`)
 // needs a skip reason to be acked. An entry without the field (an older engine) does not.
-const needsSkipApproval = (item) => Boolean(item) && !item.acked && item.kind === "review" && item.subject?.verdict === "pass" && item.subject?.approvedOnHead === false;
+export const needsSkipApproval = (item) => Boolean(item) && !item.acked && item.kind === "review" && item.subject?.verdict === "pass" && item.subject?.approvedOnHead === false;
+
+// True when a blocked review entry carries a usable PR and head for a live approval check.
+const confirmablePair = (subject) => {
+  const pr = Number(subject?.pr);
+  const head = subject?.head;
+  return Number.isSafeInteger(pr) && pr > 0 && typeof head === "string" && FULL_SHA.test(head) ? { pr, head } : null;
+};
 
 // With `skipApproval` (a reason text), each id that needs one records it in its ack; other ids keep their plain ack.
-export function ackLedger(ledger, ids, { by, reason = "", skipApproval = "", now = Date.now() }) {
+// `confirmed` holds the ids whose live GitHub reviews confirm a maintainer approval on the same PR and full head:
+// they keep a plain ack with no `skipApproval` field, also when a skip reason is present for other ids.
+export function ackLedger(ledger, ids, { by, reason = "", skipApproval = "", now = Date.now(), confirmed = null } = {}) {
   const acked = [];
   const already = [];
   const unknown = [];
+  const confirmedSet = confirmed instanceof Set ? confirmed : new Set(confirmed ?? []);
   for (const id of ids) {
     const known = Boolean(ledger[id]);
     const item = ledger[id] ??= { id, kind: null, subject: null, deliveries: [], acked: null, first: now };
     if (item.acked) already.push(id);
     else {
-      const skip = Boolean(skipApproval) && needsSkipApproval(item);
+      const skip = Boolean(skipApproval) && needsSkipApproval(item) && !confirmedSet.has(id);
       item.acked = { at: iso(now), by, reason, ...(skip ? { skipApproval } : {}) };
       (known ? acked : unknown).push(id);
     }
@@ -434,20 +444,38 @@ export function ackLedger(ledger, ids, { by, reason = "", skipApproval = "", now
 }
 
 // `apm-flow supervisor ack`: writes under the state lock of supervisor.json, so it cannot be lost to an engine write.
-// A new ack of a verified review with no approval on its head is refused unless `skipApproval` has a reason; the refusal
+// A new ack of a verified review with no approval on its head is refused unless `skipApproval` has a reason or the
+// injected `isApprovedOnHead(pr, head)` confirms a live maintainer approval on the same PR and full head; the refusal
 // is decided for the whole batch before any write, so no id of the batch is acked.
-// Only the CLI sets `enforceApproval`: the engine's own acks (quiet period) never refuse.
-export function ackSupervisorEvents(state, ids, { by, reason = "", skipApproval = "", enforceApproval = false, now = Date.now() }) {
+// Only the CLI sets `enforceApproval`: the engine's own acks (quiet period) never refuse. The CLI runs the live
+// GitHub read before this call (once for each distinct PR and head pair) and passes a sync lookup here, so no network
+// read runs inside the lock. A read error, unknown maintainers, a bad PR number or a bad SHA means no confirmation.
+export function ackSupervisorEvents(state, ids, { by, reason = "", skipApproval = "", enforceApproval = false, now = Date.now(), isApprovedOnHead = null } = {}) {
   let result = { acked: [], already: [] };
   let blocked = [];
+  let confirmed = new Set();
   const why = String(skipApproval ?? "").trim();
   state.doc("supervisor").update((cur) => {
     const next = { ...(cur ?? {}), ledger: structuredClone(ledgerOf(cur, now)) };
     blocked = enforceApproval ? [...new Set(ids)].filter((id) => needsSkipApproval(next.ledger[id])) : [];
+    if (blocked.length && typeof isApprovedOnHead === "function") {
+      for (const id of blocked) {
+        const pair = confirmablePair(next.ledger[id]?.subject);
+        if (!pair) continue;
+        let ok = false;
+        try {
+          ok = isApprovedOnHead(pair.pr, pair.head) === true;
+        } catch {
+          ok = false;
+        }
+        if (ok) confirmed.add(id);
+      }
+      blocked = blocked.filter((id) => !confirmed.has(id));
+    }
     if (blocked.length && !why) {
       throw Object.assign(new Error(`${blocked.join(", ")}: a verified review with no maintainer approval on its head; run \`apm-flow supervisor approve <pr> --head <sha>\`, or ack with --skip-approval <reason>. Nothing was acked.`), { code: "SKIP_APPROVAL_REQUIRED", ids: blocked });
     }
-    result = ackLedger(next.ledger, ids, { by, reason, skipApproval: why, now });
+    result = ackLedger(next.ledger, ids, { by, reason, skipApproval: why, now, confirmed });
     return next;
   });
   if (result.acked.length) {

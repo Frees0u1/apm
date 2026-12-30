@@ -17,7 +17,7 @@ import { space, type } from "./tokens";
 import { useLatest } from "./useLatest";
 import { compactHistoryStamp, isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed, type UsageSample } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
-import { gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
 const METER_SIZE = 52;
 const METER_WIDTH = 64; // room for the reset countdown below the ring
@@ -116,7 +116,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
             : face(speedLabel(row), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", null, null, { pressed: false, onPress: toggleChart });
           return (
             <View key={d.key} style={{ flexDirection: "row", gap: space[1], maxWidth: "100%" }}>
-              {face(dialLabel(provider.name, d, now), dialSvg(d, colors), low == null ? "–" : `${Math.round(low)}%`, worst, "left", reset ? `↻ ${reset}` : null, fable)}
+              {face(dialLabel(provider.name, d, now), dialSvg(d, colors, DIAL_SIZE, t("engine.provider.weekRing")), low == null ? "–" : `${Math.round(low)}%`, worst, "left", reset ? `↻ ${reset}` : null, fable)}
               {speedFace}
             </View>
           );
