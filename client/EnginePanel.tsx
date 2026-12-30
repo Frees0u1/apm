@@ -127,7 +127,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
     <Row key="provider" dense icon="Shuffle" title={t("engine.row.supervisorProvider")} meta={headroom ? panel?.supervisor?.provider ?? headroom.target : `${panel?.supervisor?.provider ?? ""} · ${reason}`}
       right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
-  const chips = engineChips(p.data, null, null, p.now, timeZone);
+  const chips = engineChips(p.data, null, null, p.now, { timeZone, tr: t });
   const names: Record<FoldKey, string> = { host: t("engine.row.host"), github: t("common.github"), profile: t("common.profile"), provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
