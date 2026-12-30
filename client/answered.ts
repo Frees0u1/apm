@@ -21,6 +21,8 @@ export const MACHINE_SCOPE = "machine";
 type Rec =
   | { id: number; at: number; repo: string; kind: "inbox"; key: string; settledAt?: number }
   | { id: number; at: number; repo: string; kind: "pause"; key: string; to: boolean; settledAt?: number }
+  // A machine decision card (docs/board.md, Machine page) belongs to no repository: `repo` is empty and `key` is its machine decision key.
+  | { id: number; at: number; repo: string; kind: "machine"; key: string; settledAt?: number }
   | { id: number; at: number; repo: string; kind: "release"; key: string; settledAt?: number }
   | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string; settledAt?: number };
 type NewRec = Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at" | "settledAt"> : never) : never;
@@ -29,6 +31,9 @@ type NewRec = Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at" | "sett
 const decisionKey = (id: string) => `d:${id}`;
 const askKey = (a: { run: string; request: string }) => `p:${a.run}:${a.request}`;
 const cardId = (repo: string, key: string) => `${repo.toLowerCase()}\0${key}`;
+// The machine page's decisions and its badge count: the part of the machine feed this store reads (shared/machine-rpc.ts).
+type MachineLike = { decisions: readonly { key: string }[]; badgeCount?: number };
+const MACHINE = "";
 
 // `timer` is injectable so a test can fire the expiry by hand; it may return a function that cancels the timer.
 type Timer = (f: () => void, ms: number) => (() => void) | void;
@@ -68,7 +73,7 @@ export function createAnswered(timer: Timer = defaultTimer, clock: () => number 
   const put = (r: NewRec, now: number) => {
     const id = nextId++;
     recs = [...recs, { ...r, id, at: now } as Rec];
-    if (r.kind === "inbox") failures.delete(cardId(r.repo, r.key));
+    if (r.kind === "inbox" || r.kind === "machine") failures.delete(cardId(r.repo, r.key));
     arm(now);
     changed();
     return id;
@@ -96,6 +101,27 @@ export function createAnswered(timer: Timer = defaultTimer, clock: () => number 
     answer: (repo: string, key: string, now = Date.now()) => put({ repo, kind: "inbox", key }, now),
     // A provider's pause was asked for (`to` true) or lifted (`to` false).
     pause: (repo: string, provider: string, to: boolean, now = Date.now()) => put({ repo, kind: "pause", key: provider, to }, now),
+    // A machine decision card was answered (its machine decision key); `drop` takes it back on a refusal, as for any record.
+    answerMachine: (key: string, now = Date.now()) => put({ repo: MACHINE, kind: "machine", key }, now),
+    // What a refused machine answer said, kept per machine decision key.
+    failMachine(key: string, message: string) { failures.set(cardId(MACHINE, key), message); changed(); },
+    failureMachine: (key: string): string | undefined => failures.get(cardId(MACHINE, key)),
+    // The machine feed without the cards that have a pending answer. The badge count goes down by the cards taken out.
+    overlayMachine<T extends MachineLike>(feed: T, now = Date.now()): T {
+      const keys = new Set(of("machine", MACHINE, now).map((r) => r.key));
+      if (!keys.size) return feed;
+      const decisions = feed.decisions.filter((d) => !keys.has(d.key));
+      const gone = feed.decisions.length - decisions.length;
+      return gone ? { ...feed, decisions, ...(feed.badgeCount !== undefined ? { badgeCount: Math.max(0, feed.badgeCount - gone) } : {}) } : feed;
+    },
+    // A successful read of the machine feed: an answered card is gone from it, so its record settles. A card the feed
+    // lists no more also drops the message of its refusal. Never call it with a failed read.
+    settleMachine(feed: MachineLike, now = Date.now()) {
+      const have = new Set(feed.decisions.map((d) => d.key));
+      const prefix = `${MACHINE}\0`;
+      for (const k of [...failures.keys()]) if (k.startsWith(prefix) && !have.has(k.slice(prefix.length))) failures.delete(k);
+      settle((r) => r.kind === "machine" && !have.has(r.key), now);
+    },
     release: (repo: string, entry: string, now = Date.now()) => put({ repo, kind: "release", key: entry }, now),
     extend: (repo: string, entry: string, until: string, now = Date.now()) => put({ repo, kind: "extend", key: entry, to: until }, now),
     // The write was refused: its record goes and the old state shows again.

@@ -39,7 +39,7 @@ type Confirmer = ReturnType<typeof useConfirm>;
 const KIND_TITLES: Record<string, MessageKey> = { "implementer-handoff": "needsYou.kind.implementerHandoff", stalled: "needsYou.kind.stalled", quota: "needsYou.kind.quota", "quota-handoff": "needsYou.kind.quotaHandoff", "rule-gap": "needsYou.kind.ruleGap", "host-fault": "needsYou.kind.hostFault" };
 
 // `seed`: the draft the edit form started from; the form is stale when the card's draft is no longer that one.
-type IntakeState = { form: "edit" | "decline" | null; full: boolean; title: string; labels: string; body: string; note: string; seed: string };
+export type IntakeState = { form: "edit" | "decline" | null; full: boolean; title: string; labels: string; body: string; note: string; seed: string };
 const NO_INTAKE: IntakeState = { form: null, full: false, title: "", labels: "", body: "", note: "", seed: "" };
 const draftSeed = (d: { title?: string | null; type?: string | null; labels?: string[]; body?: string | null }) => JSON.stringify([d.title ?? null, d.type ?? null, d.labels ?? [], d.body ?? null]);
 // The body shows shortened on the card; a toggle shows all of it.
@@ -461,7 +461,7 @@ function decisionTitle(d: Decision, refLabel: string, role: string | null, title
 
 // A decision of the engine or an ask of a worker: the choices, one row of quiet engine options with the agent buttons at
 // its right end, the note field, and Details at the bottom.
-function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
+export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
   const t = useT();
   const toast = useToast();

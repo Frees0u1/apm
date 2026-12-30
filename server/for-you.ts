@@ -54,6 +54,7 @@ export function forYouInput(prs: readonly Pr[], inbox: InboxPart, runs: RunsPart
     supervisorMode: inbox?.supervisorMode ?? null,
     supervisorInbox: inbox?.supervisorInbox ?? null,
     followUps: inbox?.followUps ?? [],
+    excludeMachineDecisions: true,
   };
 }
 

@@ -13,7 +13,7 @@ import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts"
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
 import { failedRow } from "./failed-row-fixture.ts";
-import { machineFixture } from "./machine-fixture.ts";
+import { machineDecision, machineFixture } from "./machine-fixture.ts";
 
 export const REPO = "acme/widgets";
 // The live Paseo snapshots (what `useAgents` returns, as the groups the cards read): one live agent on PR 73.
@@ -599,7 +599,7 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
       { id: "wait", label: "Wait for agy:gemini", labelMsg: msg("kit.decision.handoff.wait.label", { provider: "agy:gemini" }), effect: "keeps run r2 waiting on agy:gemini until its quota returns; this card is not asked again", effectMsg: msg("kit.decision.quotaHandoff.runWait.effect", { run: "r2", own: "agy:gemini" }) },
     ],
     recommendation: null,
-  }],
+  }, machineDecision(ago(5 * minute))],
   noVerdict: [{ pr: 66, issue: 660, title: "Change 66", since: ago(10 * minute) }],
   // The base client still reads this field when the screenshot runner uses --ref.
   toApprove: [{ pr: 51, title: "Board: keep the card moved after Approve", head: "abc5100" }, { pr: 67, title: "Docs: clarify reviewer access", head: "abc6700" }],
@@ -788,7 +788,7 @@ const forYouEvent = () => {
     prs, decisions: box.decisions, permissions: box.permissions, noVerdict: box.noVerdict, mergeQueue: box.mergeQueue,
     runs: runs.runs, queued: runs.queued ?? [], bindings: new Map(), reviews: new Map(),
     ...(scenario === "autopilot" ? { supervisorMode: "autopilot", supervisorInbox: autopilotInbox } : {}),
-    followUps: followUpRows,
+    followUps: followUpRows, excludeMachineDecisions: true, // as server/for-you.ts; a --ref build that predates the flag ignores it
   } as Parameters<typeof classifyForYou>[0]);
   return { repo: REPO, forYou: { ...forYou, followUps: followUpRows }, error: null };
 };
