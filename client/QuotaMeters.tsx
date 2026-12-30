@@ -90,7 +90,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
           if (dialRings(d).some((r) => r.tone === "danger")) worst = c.statusDanger;
           if (d.spent || low == null) worst = c.foregroundMuted;
           const resetAt = dialReset(d);
-          const reset = resetAt === caption.recoveryAt ? null : resetIn(resetAt, now);
+          const reset = resetIn(resetAt, now);
           const fableText = fableRow(d);
           // a Fable window the engine cannot use stops all of claude, so its row reads red even though the dial does not
           const fable = fableText ? { text: fableText, color: d.fable?.tone === "danger" ? c.statusDanger : c.foregroundMuted } : null;
