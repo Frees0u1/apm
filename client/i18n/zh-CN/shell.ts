@@ -155,7 +155,7 @@ const shell: Partial<Record<MessageKey, Message>> = {
   "kit.ghSignedOut": "尚未登录 gh。",
   "kit.checkAgain": "再次检查",
   "kit.copyCommand": "复制命令",
-  "kit.loadFailed": "无法加载{what}。",
+  "kit.loadFailed": "无法加载 {what}",
   "kit.closeA11y": "关闭{label}",
   "docs.group.root": "仓库根目录",
   "docs.readError": "无法读取此文件。{error}",
