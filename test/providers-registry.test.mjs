@@ -44,6 +44,9 @@ test("registry: usage ids, mode words and local profiles match the values the ca
     opencode: null,
     muse: null,
   });
+  assert.deepEqual(Object.fromEntries(PROVIDER_IDS.map((id) => [id, providerFor(id).supervisorMode ?? null])), {
+    claude: "default", codex: null, agy: null, codebuddy: "default", opencode: null, muse: null,
+  });
   assert.equal(paseoModeAlias("opencode", "accept-edits"), "build");
   assert.equal(paseoModeAlias("muse", "accept-edits"), "promptUnmatched");
   assert.equal(paseoModeAlias("muse", "plan"), "promptUnmatched", "muse has no delivered rules in Paseo, so a read-only deny would refuse the shell reads a verifier needs; the broker denies its write caps");

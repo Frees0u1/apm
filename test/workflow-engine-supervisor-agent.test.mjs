@@ -1310,16 +1310,17 @@ test("supervisorChoice: without supervisor.model the supervisor runs on the prov
   assert.deepEqual([explicit.model, explicit.effort], ["m1", "high"]);
 });
 
-test("supervisorChoice: the supervisor starts in accept-edits so its own commands reach the broker (#2569 AC-1, AC-2)", async (t) => {
+test("supervisorChoice: Claude and CodeBuddy supervisors start in the prompting default mode, other providers keep accept-edits (#2569 AC-1, AC-2)", async (t) => {
   const { dir, mem, engine } = setup(t);
   const choice = supervisorChoice(engine.config);
-  assert.equal(choice.mode, "accept-edits");
+  assert.equal(choice.mode, "default");
   assert.notEqual(choice.mode, "plan");
+  assert.notEqual(choice.mode, "accept-edits");
   const two = { ...engine.config, dispatch: { ...engine.config.dispatch, providers: ["claude", "codex"], roles: { planner: ["claude", "codex"] } } };
-  const pinned = pinnedChoice(two, "codex");
-  assert.equal(pinned.mode, "accept-edits");
-  const other = supervisorChoice(engine.config, { available: () => true });
-  assert.equal(other.mode, "accept-edits");
+  assert.equal(pinnedChoice(two, "codex").mode, "accept-edits");
+  assert.equal(pinnedChoice(two, "claude").mode, "default");
+  const codexOnly = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "codex", providers: ["codex"], roles: { planner: ["codex"] } } };
+  assert.equal(supervisorChoice(codexOnly, { available: () => true }).mode, "accept-edits");
   assert.deepEqual(rolePolicy(engine.config, "supervisor").caps, ["read", "gh-read", "gh-write", "state"]);
   assert.equal(modeFor(["read", "gh-read"]), "plan");
   assert.equal(modeFor(rolePolicy(engine.config, "reviewer").caps), "plan");
@@ -1327,7 +1328,7 @@ test("supervisorChoice: the supervisor starts in accept-edits so its own command
   const first = await briefSupervisor(engine);
   assert.equal(first.created, true);
   const spec = mem.agents.get(first.agentId).spec;
-  assert.equal(spec.mode, "accept-edits");
+  assert.equal(spec.mode, "default");
 });
 
 test("supervisor: after rotateAfterBriefs briefs the next due brief starts a fresh agent with no forked context (#1064 AC-3, AC-4)", async (t) => {

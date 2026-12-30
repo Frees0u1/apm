@@ -32,6 +32,7 @@ import { permissionBrief } from "./supervisor-brief.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
 import { rolePolicy } from "../policy.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
+import { providerFor } from "../providers/index.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
 import { describeDecision, openDecisions } from "./decisions.mjs";
@@ -150,6 +151,12 @@ function middleTier(config, provider) {
 // the profile's other providers only when none of those is available) when `balancer.enabled` is on and
 // `supervisor.provider` is not set; otherwise, and when it names no one, the first available candidate wins. `why` is the
 // reason of a balancer pick or a fallback, else null.
+//
+// The start mode of a new supervisor agent: the provider adapter's `supervisorMode`, else `accept-edits`.
+function supervisorMode(provider) {
+  return providerFor(parseTarget(provider).provider)?.supervisorMode ?? "accept-edits";
+}
+
 export function supervisorChoice(config, { available, balance } = {}) {
   const primary = config.supervisor?.provider || roleProviders(config, "planner")[0];
   let provider = null;
@@ -176,7 +183,7 @@ export function supervisorChoice(config, { available, balance } = {}) {
   const tier = middleTier(config, provider);
   const model = switched ? tier.model : (config.supervisor?.model || tier.model);
   const effort = switched ? tier.effort : (config.supervisor?.effort || tier.effort);
-  return { provider, model, effort, switched, why, paseo: toPaseo(provider, model, effort), mode: "accept-edits" };
+  return { provider, model, effort, switched, why, paseo: toPaseo(provider, model, effort), mode: supervisorMode(provider) };
 }
 
 // The choice for a replacement supervisor: the provider its predecessor ran on while the profile still lists it (the
@@ -185,7 +192,7 @@ export function pinnedChoice(config, provider) {
   const primary = supervisorChoice(config);
   if (!provider || provider === primary.provider || !supervisorCandidates(config).includes(provider)) return primary;
   const { model, effort } = middleTier(config, provider);
-  return { provider, model, effort, switched: true, why: null, paseo: toPaseo(provider, model, effort), mode: "accept-edits" };
+  return { provider, model, effort, switched: true, why: null, paseo: toPaseo(provider, model, effort), mode: supervisorMode(provider) };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
