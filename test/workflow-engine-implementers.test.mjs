@@ -1238,3 +1238,77 @@ test("decisions: repin is not offered when the pinned provider is dropped from t
   assert.equal(d2.facts.proposed, "codex/gpt-6.2-sol");
   assert.ok(d2.options.some((o) => o.id === "repin" && o.maintainerOnly));
 });
+
+test("requeueTurn: a requeued revise turn continues on a new PR head without dropping as stale (#2575)", async (t) => {
+  const { dir, mem, engine, snapshot, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const first = (await tick(engine)).started[0].run;
+  snapshot.prs.push(pr(30, 12, H0));
+  mem.finish(first, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", head: H0 }));
+  advance(30_000);
+  await tick(engine);
+  const turnsBefore = impl.readBinding(engine.state, 12).counts.turns;
+  impl.postEvent(engine.state, 12, { key: "revise:88c011bdb265", kind: "revise", head: H0, source: "verifier", text: "Fix the failing check.", pr: 30 }, engine.now());
+  advance(30_000);
+  const t1 = await tick(engine);
+  const startedRevise = t1.started.find((s) => s.job.role === "implementer");
+  assert.ok(startedRevise, "revise turn starts on head H0");
+  const reviseRun = runs.readRun(dir, startedRevise.run);
+  assert.equal(impl.readBinding(engine.state, 12).turn.head, H0);
+  assert.equal(impl.readBinding(engine.state, 12).counts.turns, turnsBefore + 1);
+  // The turn pushed a new commit (head moves from H0 to H1), then stopped before reporting.
+  snapshot.prs[0].headRefOid = H1;
+  runs.transition(dir, reviseRun.run, "lost", { note: "The original agent is no longer available.", routed: { at: new Date(engine.now()).toISOString(), next: "retry" } }, engine.now());
+  impl.requeueTurn(engine.state, reviseRun, "The original agent is no longer available.", engine.now());
+  const requeued = impl.readBinding(engine.state, 12);
+  assert.equal(requeued.inbox[0].head, null);
+  assert.equal(requeued.counts.turns, turnsBefore, "turn budget is returned on requeue");
+  assert.equal(requeued.counts.recoveries, 1, "recovery budget is kept on requeue");
+  // The next tick dispatches the requeued revise turn on head H1 with the same event key and no drop.
+  advance(30_000);
+  const t2 = await tick(engine);
+  const resumed = t2.started.find((s) => s.job.role === "implementer");
+  assert.ok(resumed, "requeued revise turn dispatches on the new head");
+  const after = impl.readBinding(engine.state, 12);
+  assert.equal(after.turn.kind, "revise");
+  assert.equal(after.turn.head, H1);
+  assert.deepEqual(after.turn.events.map((e) => e.key), ["revise:88c011bdb265"]);
+  assert.equal(after.counts.turns, turnsBefore + 1, "requeued turn counts one time across the head change");
+  assert.equal(after.counts.recoveries, 1, "recovery budget stays recorded until the turn settles");
+  assert.deepEqual(readEvents(dir, { kind: "implementer.drop" }), []);
+});
+
+test("requeueTurn: keeps recovery budget and returns turn budget across a head change (#2575)", (t) => {
+  const dir = tmp(t);
+  const state = filesState(dir);
+  impl.postEvent(state, 12, { key: "revise:budget", kind: "revise", head: H0, source: "verifier", text: "Fix it.", pr: 30 }, T0);
+  const planA = impl.planTurn(impl.readBinding(state, 12), H0);
+  impl.beginTurn(state, 12, { run: "r1", kind: planA.kind, head: H0, events: planA.events, pr: 30 }, T0);
+  assert.equal(impl.readBinding(state, 12).counts.turns, 1);
+  assert.equal(impl.readBinding(state, 12).counts.recoveries, 0);
+  impl.requeueTurn(state, { run: "r1", role: "implementer", phase: "revise", ref: { issue: 12, pr: 30 } }, "lost", T0 + 1000);
+  const afterRequeue = impl.readBinding(state, 12);
+  assert.equal(afterRequeue.counts.turns, 0, "turn budget is returned");
+  assert.equal(afterRequeue.counts.recoveries, 1, "recovery budget is incremented and kept");
+  assert.deepEqual(afterRequeue.inbox.map((e) => [e.key, e.head]), [["revise:budget", null]]);
+  const planB = impl.planTurn(afterRequeue, H1);
+  assert.deepEqual(planB.stale, []);
+  assert.deepEqual(planB.events.map((e) => e.key), ["revise:budget"]);
+  impl.beginTurn(state, 12, { run: "r2", kind: planB.kind, head: H1, events: planB.events, pr: 30 }, T0 + 2000);
+  const afterDispatch = impl.readBinding(state, 12);
+  assert.equal(afterDispatch.counts.turns, 1, "requeued turn counts one time across the head change");
+  assert.equal(afterDispatch.counts.recoveries, 1, "recovery budget stays at 1 until the turn settles");
+});
+
+test("requeueTurn: an unused inbox event on an old head still drops with implementer.drop (#2575)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(12, ["Working"])], prs: [pr(30, 12, H1)] });
+  impl.postEvent(engine.state, 12, { key: "revise:unused-old-head", kind: "revise", head: H0, source: "verifier", text: "Old fail.", pr: 30 }, engine.now());
+  const t1 = await tick(engine);
+  assert.equal(t1.started.length, 0);
+  const b = impl.readBinding(engine.state, 12);
+  assert.deepEqual(b.inbox, []);
+  assert.ok(b.seen.includes("revise:unused-old-head"));
+  const drops = readEvents(dir, { kind: "implementer.drop" });
+  assert.equal(drops.length, 1);
+  assert.equal(drops[0].issue, 12);
+  assert.deepEqual(drops[0].keys, ["revise:unused-old-head"]);
+});

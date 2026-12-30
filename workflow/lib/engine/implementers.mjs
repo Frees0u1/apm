@@ -332,8 +332,11 @@ export function requeueTurn(state, run, reason, now = Date.now(), { countRecover
   const b = editBinding(state, issue, (b) => {
     const own = b.turn?.run === run.run;
     // The turn's events are sent again: they give back the budgets they used, so a recovered turn counts once.
+    // Requeued events clear `head` to null so a commit pushed during the turn does not make them stale.
     if (own) b.counts = countTurn(b.counts, b.turn.events, b.turn.head, -1);
-    const events = own ? b.turn.events : [{ key: `retry:${run.run}`, kind: TURN_KINDS.includes(run.phase) ? run.phase : run.ref?.pr ? "revise" : "implement", head: null, source: "engine", text: `Continue the ${run.phase ?? "implement"} work of run ${run.run}.`, at: new Date(now).toISOString() }];
+    const events = own
+      ? b.turn.events.map((e) => ({ ...e, head: null }))
+      : [{ key: `retry:${run.run}`, kind: TURN_KINDS.includes(run.phase) ? run.phase : run.ref?.pr ? "revise" : "implement", head: null, source: "engine", text: `Continue the ${run.phase ?? "implement"} work of run ${run.run}.`, at: new Date(now).toISOString() }];
     const keys = events.map((e) => e.key);
     b.inbox = [...events, ...b.inbox.filter((e) => !keys.includes(e.key))];
     b.seen = (b.seen || []).filter((k) => !keys.includes(k));
