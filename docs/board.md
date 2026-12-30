@@ -78,7 +78,7 @@ The **Machine** button in the toolbar opens the Machine page. The page shows wha
 - **Deep links:** a screen link with `view` set to `machine`, `providers` or `host`, or with a `machine`, `provider` or `hostFault` parameter, opens the page. It works with no repository configured. Links for a repository (`issue` and `repo`, `notifications` and `repo`, `view` set to `needs`, `reviews`, `apm`, `running` or `stats`) work as before.
 - **Notification log:** a row of the notification log for a machine event (`engine.host-overloaded`) opens the Machine page. A row with an issue or PR reference still opens the card.
 
-The page has three empty sections: Decisions, Providers and Host. Later work fills them.
+The page has three sections: Decisions, Providers and Host. The Host section shows the host name, plugin version (running and on-disk when drifted), CLI version, machine engine tick summary with per-repository health, GitHub rate limit in the board time zone when present, and deduplicated host health warnings once per machine with copyable fix commands where available. A stale tick or version drift appears once for the machine, not once per repository. The section renders cleanly with zero configured repositories. The repository APM tab keeps repository rows, banners, and chips only.
 
 ### Supervisor outbox and APM panel
 

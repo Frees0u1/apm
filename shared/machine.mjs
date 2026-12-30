@@ -1,6 +1,17 @@
 // Pure machine-level decision classification, deduplication, and state aggregation helpers.
 // Zero Node imports and no import.meta: shared by the board server, client, and tests.
 
+// Preflight checks that belong to the machine, not to one repository.
+const MACHINE_PREFLIGHT_EXACT = new Set(["engine.version", "paseo.version", "hooks.paths"]);
+
+// True for machine-level preflight checks: engine.version, paseo.version, hooks.paths, and skills.*.
+// Repository-only failures (policies, engine, state.version, orphans, github.quota, preflight.identity) return false.
+export function isMachinePreflight(id) {
+  if (typeof id !== "string" || !id) return false;
+  if (MACHINE_PREFLIGHT_EXACT.has(id)) return true;
+  return id.startsWith("skills.") || id.startsWith("skills:");
+}
+
 const MACHINE_TARGET_PREFIXES = ["provider-", "provider:", "host-", "host:", "machine-", "machine:"];
 const MACHINE_TARGET_EXACT = new Set(["provider", "host", "machine"]);
 
@@ -284,34 +295,88 @@ function recordEngineSummary(summary, row, engineErrors, staleRepos) {
   if (row.checkout && !row.error && !row.stale) summary.healthy += 1;
 }
 
+function rateLimitScore(rl) {
+  if (!rl || typeof rl.remaining !== "number" || typeof rl.limit !== "number" || !rl.limit) return null;
+  return rl.remaining / rl.limit;
+}
+
+function pickRateLimit(current, candidate) {
+  if (!candidate) return current;
+  if (!current) return candidate;
+  const curScore = rateLimitScore(current);
+  const nextScore = rateLimitScore(candidate);
+  if (curScore != null && nextScore != null && nextScore < curScore) return candidate;
+  return current;
+}
+
+function pickBackoff(current, candidate) {
+  if (!candidate?.until) return current;
+  if (!current?.until) return candidate;
+  const curAt = Date.parse(current.until);
+  const nextAt = Date.parse(candidate.until);
+  if (Number.isFinite(nextAt) && (!Number.isFinite(curAt) || nextAt > curAt)) return candidate;
+  return current;
+}
+
+function trackHostSignals(acc, panel, repo) {
+  if (panel?.hostThrottle) {
+    acc.hostThrottle = newerByAt(acc.hostThrottle, panel.hostThrottle);
+    acc.throttleRepos.push(repo);
+  }
+  if (panel?.hostFseventsd) {
+    acc.hostFseventsd = newerByAt(acc.hostFseventsd, panel.hostFseventsd);
+    acc.fseventsdRepos.push(repo);
+  }
+}
+
+function trackRateLimit(acc, panel) {
+  if (panel?.health?.rateLimit) acc.rateLimit = pickRateLimit(acc.rateLimit, panel.health.rateLimit);
+  if (panel?.health?.rateLimitBackoff) acc.rateLimitBackoff = pickBackoff(acc.rateLimitBackoff, panel.health.rateLimitBackoff);
+}
+
+function trackSlowTick(acc, row, repo) {
+  const slowAlert = Array.isArray(row.alerts) ? row.alerts.find((a) => a?.kind === "slow-tick") : null;
+  if (!slowAlert) return;
+  if (!acc.slowTickRepos.includes(repo)) acc.slowTickRepos.push(repo);
+  acc.slowTickText ??= slowAlert.text ?? null;
+}
+
+function trackMachinePreflight(acc, panel, repo) {
+  for (const check of panel?.preflight?.failed ?? []) {
+    if (!check || !isMachinePreflight(check.id)) continue;
+    mergePreflightCheck(acc.preflightMap, check, repo);
+  }
+}
+
 function collectRepoFacts(repos) {
-  let hostThrottle = null;
-  const throttleRepos = [];
-  let hostFseventsd = null;
-  const fseventsdRepos = [];
-  const staleRepos = [];
-  const preflightMap = new Map();
-  const engineErrors = new Map();
-  const engineRepos = [];
-  const byRepoProfile = [];
-  const summary = { total: repos.length, running: 0, healthy: 0, stale: 0, error: 0, noCheckout: 0 };
+  const acc = {
+    hostThrottle: null,
+    throttleRepos: [],
+    hostFseventsd: null,
+    fseventsdRepos: [],
+    staleRepos: [],
+    preflightMap: new Map(),
+    engineErrors: new Map(),
+    engineRepos: [],
+    byRepoProfile: [],
+    rateLimit: null,
+    rateLimitBackoff: null,
+    slowTickRepos: [],
+    slowTickText: null,
+    summary: { total: repos.length, running: 0, healthy: 0, stale: 0, error: 0, noCheckout: 0 },
+  };
 
   for (const r of repos) {
     const row = summarizeRepo(r);
-    engineRepos.push(row);
-    recordEngineSummary(summary, row, engineErrors, staleRepos);
+    acc.engineRepos.push(row);
+    recordEngineSummary(acc.summary, row, acc.engineErrors, acc.staleRepos);
 
     const panel = r.panel ?? null;
-    if (panel?.hostThrottle) {
-      hostThrottle = newerByAt(hostThrottle, panel.hostThrottle);
-      throttleRepos.push(r.repo);
-    }
-    if (panel?.hostFseventsd) {
-      hostFseventsd = newerByAt(hostFseventsd, panel.hostFseventsd);
-      fseventsdRepos.push(r.repo);
-    }
-    for (const check of panel?.preflight?.failed ?? []) mergePreflightCheck(preflightMap, check, r.repo);
-    byRepoProfile.push({
+    trackHostSignals(acc, panel, r.repo);
+    trackRateLimit(acc, panel);
+    trackSlowTick(acc, row, r.repo);
+    trackMachinePreflight(acc, panel, r.repo);
+    acc.byRepoProfile.push({
       repo: r.repo,
       profile: panel?.profile?.name ?? null,
       overrides: panel?.profile?.overrides ?? 0,
@@ -319,16 +384,20 @@ function collectRepoFacts(repos) {
   }
 
   return {
-    hostThrottle,
-    throttleRepos,
-    hostFseventsd,
-    fseventsdRepos,
-    staleRepos,
-    preflight: [...preflightMap.values()],
-    engineErrors,
-    engineRepos,
-    byRepoProfile,
-    summary,
+    hostThrottle: acc.hostThrottle,
+    throttleRepos: acc.throttleRepos,
+    hostFseventsd: acc.hostFseventsd,
+    fseventsdRepos: acc.fseventsdRepos,
+    staleRepos: acc.staleRepos,
+    preflight: [...acc.preflightMap.values()],
+    engineErrors: acc.engineErrors,
+    engineRepos: acc.engineRepos,
+    byRepoProfile: acc.byRepoProfile,
+    summary: acc.summary,
+    rateLimit: acc.rateLimit,
+    rateLimitBackoff: acc.rateLimitBackoff,
+    slowTickRepos: acc.slowTickRepos,
+    slowTickText: acc.slowTickText,
   };
 }
 
@@ -343,6 +412,7 @@ function buildHealthItems({ pluginDrift, pluginRunning, pluginOnDisk, facts }) {
       title: "Plugin version drift",
       detail: `Running ${pluginRunning}, on disk ${pluginOnDisk}`,
       fix: "paseo plugin reload apm",
+      command: "paseo plugin reload apm",
       repos: [],
     });
   }
@@ -355,6 +425,7 @@ function buildHealthItems({ pluginDrift, pluginRunning, pluginOnDisk, facts }) {
       title: "fseventsd memory high",
       detail: `${facts.hostFseventsd.rssMB} MB (limit ${facts.hostFseventsd.limitMB} MB)`,
       fix: null,
+      command: "sudo killall fseventsd",
       repos: facts.fseventsdRepos,
     });
   }
@@ -367,6 +438,7 @@ function buildHealthItems({ pluginDrift, pluginRunning, pluginOnDisk, facts }) {
       title: "Host CPU throttled",
       detail: facts.hostThrottle.reason || `CPU ${facts.hostThrottle.cpuPercent}% (limit ${facts.hostThrottle.limit}%)`,
       fix: null,
+      command: null,
       repos: facts.throttleRepos,
     });
   }
@@ -382,7 +454,21 @@ function buildHealthItems({ pluginDrift, pluginRunning, pluginOnDisk, facts }) {
       title: "Stale engine ticks",
       detail,
       fix: null,
+      command: null,
       repos: facts.staleRepos,
+    });
+  }
+  if (facts.slowTickRepos.length > 0) {
+    items.push({
+      id: "slow-tick",
+      kind: "slow-tick",
+      severity: "warn",
+      actionable: false,
+      title: "Slow engine ticks",
+      detail: facts.slowTickText || "One or more repositories report slow ticks",
+      fix: null,
+      command: null,
+      repos: facts.slowTickRepos,
     });
   }
   for (const check of facts.preflight) {
@@ -395,6 +481,7 @@ function buildHealthItems({ pluginDrift, pluginRunning, pluginOnDisk, facts }) {
       title: check.id,
       detail: check.detail,
       fix: check.fix,
+      command: check.command ?? null,
       repos: check.repos,
     });
   }
@@ -407,6 +494,7 @@ function buildHealthItems({ pluginDrift, pluginRunning, pluginOnDisk, facts }) {
       title: "Engine error",
       detail: message,
       fix: null,
+      command: null,
       repos: errRepos,
     });
   }
@@ -456,6 +544,8 @@ export function aggregateMachineState(input) {
     staleRepos: facts.staleRepos,
     preflight: facts.preflight,
     items: healthItems,
+    rateLimit: facts.rateLimit,
+    rateLimitBackoff: facts.rateLimitBackoff,
   };
   const result = {
     at: input?.at ?? new Date().toISOString(),

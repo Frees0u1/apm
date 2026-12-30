@@ -4,6 +4,7 @@ import { FeedGate } from "./FeedGate";
 import { useT } from "./i18n";
 import { useMachine } from "./MachineContext";
 import { Btn, IconButton, Skeleton, useUi } from "./kit";
+import { MachineHostPanel } from "./MachineHostPanel";
 import { contentWidth, space, type } from "./tokens";
 
 // The toolbar button of the Machine page: the open item count at its corner and in its accessible name; pressed while the page is open.
@@ -38,6 +39,7 @@ export function MachinePage({ onBack }: { onBack(): void }) {
           {feed ? sections.map((s) => (
             <View key={s.id} testID={`machine-${s.id}`} style={{ gap: space[2] }}>
               <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{s.title}</Text>
+              {s.id === "host" ? <MachineHostPanel /> : null}
             </View>
           )) : null}
         </View>

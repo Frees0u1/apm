@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-150 views, 416 sites.
+151 views, 417 sites.
 
 ## Board
 
@@ -41,6 +41,14 @@ Component `MachinePage` in `client/MachinePage.tsx`.
 | Name | Kind |
 |---|---|
 | Machine page › Back | control |
+
+## Machine page
+
+Component `WarningList` in `client/MachineHostPanel.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Copy the fix | control |
 
 ## Repository title
 

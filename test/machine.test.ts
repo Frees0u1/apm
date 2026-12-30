@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { aggregateMachineState, isMachineDecision, machineBadgeCount, machineDecisionKey } from "../shared/machine.mjs";
+import { aggregateMachineState, isMachineDecision, isMachinePreflight, machineBadgeCount, machineDecisionKey } from "../shared/machine.mjs";
 import { decisionSchema, type Decision, type ProviderBlock } from "../shared/panel.ts";
 import { createMachine, type MachineDeps, type MachinePanelRead } from "../server/machine.ts";
 import { parseSettings } from "../server/settings.mjs";
@@ -383,4 +383,79 @@ test("createMachine.quotaHistory resolves provider history without repo", async 
   assert.equal(res.windows.length, 1);
   assert.equal(res.windows[0].name, "5h");
   assert.equal(res.windows[0].history.length, 2);
+});
+
+test("isMachinePreflight keeps machine checks and drops repository-only checks (#2634)", () => {
+  assert.equal(isMachinePreflight("engine.version"), true);
+  assert.equal(isMachinePreflight("paseo.version"), true);
+  assert.equal(isMachinePreflight("hooks.paths"), true);
+  assert.equal(isMachinePreflight("skills.claude"), true);
+  assert.equal(isMachinePreflight("skills:codex"), true);
+  assert.equal(isMachinePreflight("policies"), false);
+  assert.equal(isMachinePreflight("engine"), false);
+  assert.equal(isMachinePreflight("state.version"), false);
+  assert.equal(isMachinePreflight("orphans"), false);
+  assert.equal(isMachinePreflight("github.quota"), false);
+  assert.equal(isMachinePreflight("preflight.identity"), false);
+  assert.equal(isMachinePreflight(null), false);
+  assert.equal(isMachinePreflight(""), false);
+});
+
+test("aggregateMachineState aggregates rate limit, deduplicates slow ticks, and carries fix commands (#2634)", () => {
+  const state = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.4", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [
+      {
+        repo: "acme/one",
+        host: { checkout: "/src/one", running: true, lastTick: NOW, error: null },
+        panel: {
+          health: { rateLimit: { remaining: 10, limit: 50 }, rateLimitBackoff: { attempts: 1, until: AT_LATER } },
+          alerts: [{ kind: "slow-tick", text: "last tick took 41 s" }],
+          preflight: {
+            at: AT,
+            failed: [
+              { id: "engine.version", level: "error", detail: "engine drift", fix: "paseo plugin reload apm", command: "paseo plugin reload apm" },
+              { id: "policies", level: "fail", detail: "repo policy", fix: "fix me" },
+            ],
+          },
+          profile: { name: "default", overrides: 0 },
+          providers: [],
+          runtime: [],
+        },
+        decisions: [],
+        error: null,
+      },
+      {
+        repo: "acme/two",
+        host: { checkout: "/src/two", running: true, lastTick: NOW, error: null },
+        panel: {
+          health: { rateLimit: { remaining: 40, limit: 50 } },
+          alerts: [{ kind: "slow-tick", text: "last tick took 42 s" }],
+          preflight: { at: AT, failed: [{ id: "skills.claude", level: "warn", detail: "skills drift", fix: "apm-flow skills install" }] },
+          profile: { name: "default", overrides: 0 },
+          providers: [],
+          runtime: [],
+        },
+        decisions: [],
+        error: null,
+      },
+    ],
+  });
+  assert.deepEqual(state.health.rateLimit, { remaining: 10, limit: 50 });
+  assert.deepEqual(state.health.rateLimitBackoff, { attempts: 1, until: AT_LATER });
+  const slow = state.health.items.find((i) => i.kind === "slow-tick");
+  assert.ok(slow, "one deduplicated slow-tick item");
+  assert.equal(slow.actionable, false);
+  assert.deepEqual(slow.repos, ["acme/one", "acme/two"]);
+  const machineIds = state.health.preflight.map((p) => p.id).sort();
+  assert.deepEqual(machineIds, ["engine.version", "skills.claude"]);
+  const pluginDrift = state.health.items.find((i) => i.kind === "plugin-drift");
+  assert.equal(pluginDrift?.command, "paseo plugin reload apm");
+  const fseventsdNone = state.health.items.find((i) => i.kind === "host-fseventsd");
+  assert.equal(fseventsdNone, undefined);
+  const preflightEngine = state.health.items.find((i) => i.id === "preflight:engine.version");
+  assert.equal(preflightEngine?.command, "paseo plugin reload apm");
 });

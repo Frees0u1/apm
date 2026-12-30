@@ -1,6 +1,7 @@
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import { ago, engineHeader, type EngineStatus } from "../shared/contracts";
+import { isMachinePreflight } from "../shared/machine.mjs";
 import { useT } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { Banner, Btn, IconButton, MONO, useUi } from "./kit";
@@ -22,7 +23,9 @@ export function EngineBanners({ data, a, writes, repo, onCreateSupervisor, onBin
   const timeZone = useBoardTimeZone();
   if (!data) return null;
   const h = engineHeader(data, now, t, timeZone);
-  const failed = data.panel?.preflight?.failed ?? [];
+  // Machine-level preflight warnings live on the Machine page: keep repository-scoped
+  // preflight banners, supervisor banners, and engine error banners on the repository APM tab.
+  const failed = (data.panel?.preflight?.failed ?? []).filter((f) => !isMachinePreflight(f.id));
   const stale = data.panel?.supervisor?.stale ?? null;
   const healthError = data.panel?.health?.error ?? null;
   const briefError = healthError
