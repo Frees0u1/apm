@@ -44,6 +44,8 @@ type Messages = {
   readonly "kit.decision.stalled.fresh.label": string;
   readonly "kit.decision.stalled.fresh.effect": string;
   readonly "kit.decision.stalled.freshOn.effect": string;
+  readonly "kit.decision.stalled.repin.label": string;
+  readonly "kit.decision.stalled.repin.effect": string;
   readonly "kit.decision.stalled.dropIssuePr.effect": string;
   readonly "kit.decision.stalled.dropIssue.effect": string;
   readonly "kit.decision.stalled.dropPr.effect": string;

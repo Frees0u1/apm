@@ -9,12 +9,12 @@ import { classifyForYou } from "../shared/for-you.mjs";
 import type { InFlightRow } from "../shared/panel.ts";
 
 // The facts in English: the real `t` of the board.
-const inFlightFacts = (...args: [Parameters<typeof factsWith>[0], Parameters<typeof factsWith>[1], number]) => factsWith(...args, t);
+const inFlightFacts = (...args: [Parameters<typeof factsWith>[0], Parameters<typeof factsWith>[1], number, Parameters<typeof factsWith>[4]?]) => factsWith(args[0], args[1], args[2], t, args[3]);
 
 const NOW = Date.parse("2026-12-24T10:00:00Z");
 const REPO = "acme/widgets";
-const row = (pr: number, stage: InFlightRow["stage"], merge: InFlightRow["merge"] = null): InFlightRow =>
-  ({ pr, title: `Change ${pr}`, stage, reason: "", position: 0, merge, issues: [], updatedAt: null });
+const row = (pr: number, stage: InFlightRow["stage"], merge: InFlightRow["merge"] = null, wait: InFlightRow["wait"] = null): InFlightRow =>
+  ({ pr, title: `Change ${pr}`, stage, reason: "", position: 0, merge, wait, issues: [], updatedAt: null });
 const merge = (over: Partial<NonNullable<InFlightRow["merge"]>> = {}) => ({ why: null, until: null, step: null, attempts: null, position: null, paused: null, ...over });
 const prs = (rows: ReturnType<typeof inFlightShown>) => rows.map((x) => x.row.pr);
 
@@ -100,7 +100,9 @@ test("A stand-in PR replaces only its own repository's issue", () => {
 test("AC-5: a merge-queue row shows its step, retry, reason, attempts and the queue's pause once each", () => {
   assert.deepEqual(inFlightFacts("coding", null, NOW), []);
   assert.deepEqual(inFlightFacts("next", merge({ position: 2 }), NOW), [], "the chip and the position say it");
-  assert.deepEqual(inFlightFacts("syncing", merge({ step: { n: 1, of: 3, doing: "syncing with main" } }), NOW), ["1/3 syncing with main"]);
+  assert.deepEqual(inFlightFacts("syncing", merge({ step: { n: 1, of: 3, doing: "syncing with main" } }), NOW), ["1/3"]);
+  assert.deepEqual(inFlightFacts("syncing", merge({ step: { n: 2, of: 3, doing: "waiting for CI on abc123" } }), NOW), ["2/3 waiting for CI"]);
+  assert.deepEqual(inFlightFacts("merging", merge({ step: { n: 3, of: 3, doing: "merging" } }), NOW), ["3/3"]);
   const until = new Date(NOW + 4 * 60_000 - 1000).toISOString();
   assert.deepEqual(inFlightFacts("backing-off", merge({ until, why: "base branch moved", attempts: 2 }), NOW), ["retry in 4 m", "base branch moved", "attempt 2 of 5"]);
   assert.deepEqual(inFlightFacts("held", merge({ why: "a runtime hold" }), NOW), ["a runtime hold"]);
@@ -133,5 +135,40 @@ test("#2435: InFlightRowView renders two lines (title on line 1; chip, position 
   assert.match(rowBody, /<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}\s+style=\{\{ minHeight: 44,[^}]+\}\}>/);
   assert.doesNotMatch(rowBody, /<Press[^>]*flexDirection:\s*"row"/, "outer Press stacks two lines vertically");
   assert.doesNotMatch(rowBody, /<View style=\{\{ flex: 1 \}\} \/>/, "no flex spacer pushes the chip to the right");
-  assert.match(rowBody, /<Text numberOfLines=\{1\}[^>]*>\s*<Text[^>]*>#\{n\}<\/Text>\{title \? ` \$\{title\}` : ""\}\s*<\/Text>\s*<View style=\{\{ flexDirection: "row", alignItems: "center", gap: space\[2\], minWidth: 0 \}\}>\s*<StageChip stage=\{stage\} \/>\s*\{position \? <Position n=\{position\} \/> : null\}\s*\{facts\.length \? <Text numberOfLines=\{1\} style=\{\{ \.\.\.small, flexShrink: 1, minWidth: 0,[^}]+\}\}>\{facts\.join\(" · "\)\}<\/Text> : null\}\s*<\/View>/);
+  assert.match(rowBody, /<Text numberOfLines=\{1\}[^>]*>\s*<Text[^>]*>#\{n\}<\/Text>\{title \? ` \$\{title\}` : ""\}\s*<\/Text>\s*<View style=\{\{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space\[2\], minWidth: 0 \}\}>\s*<StageChip stage=\{stage\} \/>\s*\{position \? <Position n=\{position\} \/> : null\}\s*\{facts\.length \? <Text style=\{\{ \.\.\.small, flexShrink: 1, minWidth: 0,[^}]+\}\}>\{facts\.join\(" · "\)\}<\/Text> : null\}\s*<\/View>/);
+  assert.doesNotMatch(rowBody, /facts\.length \? <Text numberOfLines/, "line 2 facts wrap instead of clipping");
+});
+
+test("#2527 AC-2: the step never shows the engine doing text or the stage word", () => {
+  for (const [n, of_, want] of [[1, 3, "1/3"], [2, 3, "2/3 waiting for CI"], [3, 3, "3/3"]] as const) {
+    const facts = inFlightFacts("syncing", merge({ step: { n, of: of_, doing: "syncing with main" } }), NOW);
+    assert.deepEqual(facts, [want]);
+    assert.ok(!facts.join(" ").toLowerCase().includes("syncing with main"), "no engine doing text");
+  }
+  const doing = inFlightFacts("merging", merge({ step: { n: 3, of: 3, doing: "merging" } }), NOW).join(" ");
+  assert.ok(!doing.toLowerCase().includes("merging merging"), "no repeated stage word");
+});
+
+test("#2527 AC-4: a queued row shows its kind, queue place and refusal; a conflict row without clears shows its clearing", () => {
+  assert.deepEqual(
+    inFlightFacts("queued", null, NOW, { kind: "ci-fix", position: 2, why: "capacity: 2 of 2 implementer slots busy" }),
+    ["CI fix", "#2 in queue", "capacity: 2 of 2 implementer slots busy"],
+  );
+  assert.deepEqual(
+    inFlightFacts("queued", null, NOW, { kind: "sync", position: null, why: null }),
+    ["Sync with main", "waits for the agent's next turn"],
+  );
+  assert.deepEqual(
+    inFlightFacts("conflict", null, NOW),
+    ["clears when the branch merges main without conflicts"],
+  );
+  assert.deepEqual(
+    inFlightFacts("conflict", merge({ why: "Merge conflict" }), NOW),
+    ["Merge conflict", "clears when the branch merges main without conflicts"],
+  );
+  assert.deepEqual(
+    inFlightFacts("conflict", merge({ clears: "the branch merges main" }), NOW),
+    ["clears when the branch merges main"],
+    "an explicit clears fact wins",
+  );
 });

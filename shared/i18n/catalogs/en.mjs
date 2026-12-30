@@ -46,6 +46,8 @@ export default {
     "kit.decision.stalled.fresh.label": "Start fresh from GitHub",
     "kit.decision.stalled.fresh.effect": "archives the old session and starts a new one for #{issue} from the current GitHub state",
     "kit.decision.stalled.freshOn.effect": "archives the old session and starts a new one on {model} for #{issue} from the current GitHub state",
+    "kit.decision.stalled.repin.label": "Use {model}",
+    "kit.decision.stalled.repin.effect": "re-pins #{issue} to {model} and starts a fresh session from the current GitHub state on the same branch",
     "kit.decision.stalled.dropIssuePr.effect": "cancels active work on {target}, releases its session, and #{issue} returns to Triage and PR #{pr} is closed (branch kept)",
     "kit.decision.stalled.dropIssue.effect": "cancels active work on {target}, releases its session, and #{issue} returns to Triage",
     "kit.decision.stalled.dropPr.effect": "cancels active work on {target}, and PR #{pr} is closed (branch kept)",
