@@ -1,7 +1,7 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
 // (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
 // the board draws them.
-import { isFableWindow, isSessionWindow, perHour, poolName, SPEED_SERIES_MS, windowLengthMs, type SpeedSegment } from "./burn-rate.ts";
+import { formatDurationMs, isFableWindow, isSessionWindow, isWeeklyWindow, perHour, poolName, SPEED_SERIES_MS, type SpeedSegment } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
 export type RingKind = "session" | "weekly" | "fable";
@@ -9,8 +9,6 @@ export type RingTone = "success" | "warning" | "danger" | "unknown";
 export type Ring = { kind: RingKind; name: string; usedPercent: number | null; remainingPercent: number | null; resetsAt: string | null; tone: RingTone };
 // weekly and session are the two rings, fable the row; any other window is dropped. spent: the weekly window is used up.
 export type Dial = { key: string; label: string | null; weekly: Ring | null; session: Ring | null; fable: Ring | null; spent: boolean };
-
-const isWeeklyWindow = (w: { id?: string | null; name: string }): boolean => !isFableWindow(w) && (windowLengthMs(w) ?? 0) >= 7 * 24 * 3600_000;
 
 // A ring turns amber from this used percent.
 const WARNING_USED = 70;
@@ -85,14 +83,19 @@ export function fableRow(d: Dial): string | null {
 }
 
 // Time left to a reset in the shortest form: "2d 3h", "4h 20m", "35min". Rounded up to whole minutes, at least 1min.
-// null when there is no time or it cannot be read.
+// null when there is no time or it cannot be read. The figures come from `formatDurationMs` in shared/burn-rate.ts,
+// the same source the exhaustion estimate uses.
 export function resetIn(iso: string | null, now: number): string | null {
   const at = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(at)) return null;
-  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
-  if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  return `${minutes}min`;
+  return formatDurationMs(at - now);
+}
+
+// True when both times parse to the same instant, whatever their ISO form ("…:00Z" and "…:00.000Z"). A missing or unreadable time never matches.
+export function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = a ? Date.parse(a) : NaN;
+  const y = b ? Date.parse(b) : NaN;
+  return Number.isFinite(x) && Number.isFinite(y) && x === y;
 }
 
 // The tile title: the provider as the engine names it, with the pool when it has one ("agy:gemini", "claude").
@@ -128,7 +131,8 @@ const arcPath = (c: number, radius: number, from: number, to: number, stroke: st
 
 // The dial as an SVG string: weekly outside, session inside; each ring a full 270 degree track with the remaining percent
 // drawn on it from the left end. A used-up weekly quota draws everything in the grey `unknown` colour.
-export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
+// With an outer label and both rings, one text names the weekly window in the bottom gap of the outer ring.
+export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE, outerLabel: string | null = null): string {
   // no weekly or session window (only Fable or other windows): the grey unknown dial, not a blank one
   if (!d.weekly && !d.session) return unknownDialSvg(colors, size);
   const c = size / 2;
@@ -148,7 +152,17 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
     const [dx, dy] = polar(c, radius, end).split(" ");
     return `${arc}<circle cx="${dx}" cy="${dy}" r="${STROKE / 2}" fill="${fill}"/>`;
   });
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}</svg>`;
+  // The outer label names the weekly window. It shows only on a two-ring dial, in the bottom gap
+  // below the ring ends, at the outer radius. The style matches the speed gauge mark labels.
+  const label = outerLabel != null && d.weekly && d.session
+    ? (() => {
+      const radius = c - STROKE / 2;
+      // The gap runs from RING_START + RING_SWEEP to RING_START + 360; its centre is at the bottom.
+      const [lx, ly] = polar(c, radius, RING_START + RING_SWEEP + (360 - RING_SWEEP) / 2).split(" ");
+      return `<text x="${lx}" y="${ly}" font-size="7" text-anchor="middle" dominant-baseline="middle" fill="${colors.unknown}">${outerLabel}</text>`;
+    })()
+    : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}${label}</svg>`;
 }
 
 // The ring position of a speed (0 to 1 along the 270 degree ring), on a log scale of 5x per third of the ring: 4 %/h or less
@@ -185,25 +199,50 @@ export function speedGaugeSvg(position: number | null, color: string, track: str
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${arc(0, 1, track)}${fill}${marks}</svg>`;
 }
 
-// The 12 hour speed curve at the gauge size. The x-axis runs from 12 hours before `now` to `now`. The y-axis
-// uses percent per hour. Each segment draws as its own line. A one-point segment draws as a dot. Empty input
-// draws the axis only. `perHour` is the only conversion from percent per minute to percent per hour.
-export function speedChartSvg(segments: SpeedSegment[], now: number, color: string, track: string, size = DIAL_SIZE): string {
+// The one-hour speed curve at the gauge size. The x-axis runs from one hour before `now` to `now`.
+// The y-axis uses percent per hour. The left, centre and right of the plot are the start, midpoint and end
+// of that hour. Each segment draws as its own line. A one-point segment draws as a dot. Empty input draws
+// the axis only. `perHour` is the only conversion from percent per minute to percent per hour. The top
+// label and the y coordinates share one positive upper bound, also when every value is zero or missing.
+// The labels show the numbers only, so long values fit the label column. The face caption names the unit.
+export function speedChartSvg(segments: SpeedSegment[], now: number, color: string, track: string, sizeOrOptions: number | { size?: number; labelColor?: string } = DIAL_SIZE): string {
+  const size = typeof sizeOrOptions === "number" ? sizeOrOptions : (sizeOrOptions.size ?? DIAL_SIZE);
+  const labelColor = typeof sizeOrOptions === "number" ? track : (sizeOrOptions.labelColor ?? track);
   const pad = 3;
-  const inner = Math.max(1, size - pad * 2);
+  const labelW = 20;
+  const plotLeft = pad + labelW;
+  const plotRight = size - pad;
+  const plotTop = pad;
+  const plotBottom = size - pad;
+  const plotW = Math.max(1, plotRight - plotLeft);
+  const plotH = Math.max(1, plotBottom - plotTop);
   const values = segments.flat().map((p) => perHour(p.perMinute)).filter((v) => Number.isFinite(v) && v > 0);
-  const max = values.length ? Math.max(...values) : 1;
-  const x = (at: number) => pad + Math.min(1, Math.max(0, (at - (now - SPEED_SERIES_MS)) / SPEED_SERIES_MS)) * inner;
-  const y = (perMinute: number) => pad + (1 - Math.min(1, Math.max(0, perHour(perMinute) / max))) * inner;
+  const rawMax = values.length ? Math.max(...values) : 1;
+  const safeRaw = Number.isFinite(rawMax) && rawMax > 0 ? rawMax : 1;
+  const ceilScale = (v: number): number => {
+    if (v >= 100) return Math.ceil(v - 1e-9);
+    if (v >= 10) return Math.ceil(v * 10 - 1e-9) / 10;
+    return Math.ceil(v * 100 - 1e-9) / 100;
+  };
+  const top = ceilScale(safeRaw);
+  const x = (at: number) => plotLeft + Math.min(1, Math.max(0, (at - (now - SPEED_SERIES_MS)) / SPEED_SERIES_MS)) * plotW;
+  const y = (perMinute: number) => {
+    const v = perHour(perMinute);
+    const ratio = Number.isFinite(v) ? Math.min(1, Math.max(0, v / top)) : 0;
+    return plotBottom - ratio * plotH;
+  };
   const fmt = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : `${pad}`);
-  const axis = `<path d="M${fmt(pad)} ${fmt(pad + inner)} L${fmt(pad + inner)} ${fmt(pad + inner)}" fill="none" stroke="${track}" stroke-width="1"/>`;
+  const topText = String(top);
+  const axis = `<path d="M${fmt(plotLeft)} ${fmt(plotBottom)} L${fmt(plotRight)} ${fmt(plotBottom)}" fill="none" stroke="${track}" stroke-width="1"/>`;
+  const labels = `<text x="${fmt(plotLeft - 2)}" y="${fmt(plotTop + 3)}" font-size="6" text-anchor="end" dominant-baseline="middle" fill="${labelColor}">${topText}</text>` +
+    `<text x="${fmt(plotLeft - 2)}" y="${fmt(plotBottom)}" font-size="6" text-anchor="end" dominant-baseline="middle" fill="${labelColor}">0</text>`;
   const lines = segments.map((seg, i) => {
     const pts = seg.filter((p) => Number.isFinite(p.at) && Number.isFinite(p.perMinute));
     if (pts.length === 1) return `<circle cx="${fmt(x(pts[0].at))}" cy="${fmt(y(pts[0].perMinute))}" r="1.5" fill="${color}" data-segment="${i}"/>`;
     if (!pts.length) return "";
     return `<path d="M${pts.map((p) => `${fmt(x(p.at))} ${fmt(y(p.perMinute))}`).join(" L")}" fill="none" stroke="${color}" stroke-width="1.5" data-segment="${i}"/>`;
   }).join("");
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${axis}${lines}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${axis}${labels}${lines}</svg>`;
 }
 
 // A grey empty dial for a provider with no usage report.

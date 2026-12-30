@@ -23,6 +23,9 @@ import { contentWidth, optical, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { keptOptions, keptSince, readKept } from "./kept-read";
+import { reportDayStart } from "./report-day.ts";
+import { keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "./stats-day.ts";
+import { useReportDay } from "./useReportDay.ts";
 import { KeptMark } from "./KeptMark";
 
 export const STATS_KEY = ["apm", "stats"];
@@ -49,7 +52,7 @@ const spokenCost = (r: Pick<StatsRow, "costUsd" | "unpriced">, t: Translate) => 
 const rowLabel = (name: string, r: StatsRow, t: Translate) => t("stats.spoken.row", { name, runs: t("stats.runs", { count: r.runs }), time: spokenTime(r.activeMs, t), cost: spokenCost(r, t) });
 
 const WINDOW_OPTIONS: { value: StatsWindow; labelKey: MessageKey }[] = [
-  { value: "7d", labelKey: "stats.window.7d" }, { value: "30d", labelKey: "stats.window.30d" }, { value: "all", labelKey: "stats.window.all" },
+  { value: "yesterday", labelKey: "stats.window.yesterday" }, { value: "7d", labelKey: "stats.window.7d" }, { value: "30d", labelKey: "stats.window.30d" }, { value: "all", labelKey: "stats.window.all" },
 ];
 
 /* ---------- The Stats view ---------- */
@@ -66,19 +69,27 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const remember = useFocusReturn(choosing);
   const fetch = useRpc(agentStats);
   const repo = p.repo;
-  const key = [...STATS_KEY, repo, p.window] as const;
+  // Last day is a fixed day: its key holds the zone and the day start, so a new day or a changed zone is another query and the
+  // figures of the old day never stand in. Other windows keep their key.
+  const day = useReportDay();
+  const yesterday = p.window === "yesterday";
+  // The first instant of the previous report day: the day that holds the instant just before today's start.
+  const since = yesterday ? new Date(reportDayStart(day.start - 1, day.zone)).toISOString() : null;
+  const key = statsQueryKey(STATS_KEY, repo, p.window, day.zone, since);
   const q = useQuery({
     queryKey: key,
+    enabled: !(yesterday && day.waiting),
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
     // The kept entry holds one window per repository with its figures: another window is a miss. A saved read the server
     // sent while it reads fresh figures (`stale`) is no good answer to keep.
-    queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => r.status === "ok" && !r.stale, store: (r) => ({ window: p.window, data: r }) },
+    queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => keepsFresh(r, since), store: (r) => ({ window: p.window, data: r }) },
       () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined })),
-    ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => (s.window === p.window ? s.data : null) }),
+    ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => picksKept(s, p.window, since) }),
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
-    // While a new window loads the previous figures stay; another repository's never stand in.
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo ? prev : undefined),
+    // While a new window loads the previous figures stay; another repository's never stand in, nor those of an earlier Last day
+    // (the day or the zone changed).
+    placeholderData: (prev, prevQuery) => (keepsPlaceholder(prevQuery?.queryKey, key, repo) ? prev : undefined),
   });
   const data = q.data;
   const keptAt = keptSince(key, q);
@@ -91,7 +102,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   }, [isEmpty, t]);
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
   const [last, setLast] = useState<{ key: string; data: AgentStats } | null>(null);
-  const lastKey = `${repo} ${p.window}`;
+  const lastKey = `${repo} ${p.window} ${since ?? ""}`;
   if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
   const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;

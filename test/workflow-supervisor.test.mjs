@@ -740,3 +740,25 @@ test("reviewer finding #2 (#1910): a busy supervisor.json write after APPROVE PO
   assert.equal(readEvents(dir).filter((e) => e.kind === "supervisor.approve").length, 1);
   assert.equal(readEvents(dir).filter((e) => e.kind === "supervisor.approve-failed").length, 0);
 });
+
+test("dropClaimOf removes only the claim the agent owns (#2594 AC-3)", async () => {
+  const { dropClaimOf } = await import("../workflow/lib/supervisor-session.mjs");
+  const cur = { id: "c", host: "h", since: "s", seen: "n", paseoAgentId: "a1", agent: { agentId: "a1" }, briefQueue: [] };
+  assert.deepEqual(dropClaimOf(cur, "a1"), { agent: { agentId: "a1" }, briefQueue: [] });
+  assert.equal(dropClaimOf(cur, "chat"), cur, "another owner: unchanged");
+  assert.equal(dropClaimOf({ id: "c", seen: "n" }, "a1").id, "c", "no paseoAgentId: unchanged");
+  assert.equal(dropClaimOf(null, "a1"), null);
+  assert.equal(dropClaimOf(cur, null), cur);
+});
+
+test("claimSession hands an engine agent's fresh claim to the authorized agent only (#2594 AC-3, AC-4)", async (t) => {
+  const { claimSession, editSession } = await import("../workflow/lib/supervisor-session.mjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-claim-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = Date.now();
+  editSession(dir, () => ({ id: "c", host: "h", since: new Date(now).toISOString(), seen: new Date(now).toISOString(), paseoAgentId: "chat", agent: { agentId: "e1" } }), now);
+  assert.equal(claimSession(dir, { now, paseoAgentId: "e2", authorizedAgentId: "e2" }).ok, false, "a maintainer chat's claim is kept");
+  editSession(dir, (cur) => ({ ...cur, paseoAgentId: "e1" }), now);
+  assert.equal(claimSession(dir, { now, paseoAgentId: "e2", authorizedAgentId: "e3" }).ok, false, "not authorized, not the engine's agent");
+  assert.equal(claimSession(dir, { now, paseoAgentId: "e1", authorizedAgentId: "e3", id: "x" }).resumed, true, "the holder resumes");
+});

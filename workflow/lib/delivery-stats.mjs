@@ -57,19 +57,21 @@ function series(facts, since, until) {
 
 const delta = (a, b) => (a == null || b == null ? null : Number((a - b).toFixed(3)));
 
-// since, until: epoch ms. The window is [since, until); the previous one is [since - (until - since), since), so an event
-// on a boundary lands in exactly one window.
-// transcripts: the runs read from the agent transcripts (stats.collect), for the per-agent cost and tokens.
-export function deliveryStats(runs, mergedEvents, { since, until }, transcripts = []) {
+// since, until: epoch ms. The window is [since, until); the previous one defaults to
+// [since - (until - since), since), so an event on a boundary lands in exactly one window. A caller may pass an
+// explicit `previous: { since, until }` instead (the calendar day before yesterday, whose length can differ across
+// a clock change). transcripts: the runs read from the agent transcripts (stats.collect), for the cost and tokens.
+export function deliveryStats(runs, mergedEvents, { since, until, previous, prevSince, prevUntil }, transcripts = []) {
   if (!(until > since)) return null;
-  const len = until - since;
-  const prevSince = since - len;
+  const prev = previous ?? (prevSince != null ? { since: prevSince, until: prevUntil ?? since } : null);
+  const prevStart = prev ? prev.since : since - (until - since);
+  const prevEnd = prev ? (prev.until ?? since) : since;
   const all = mergedEvents.map((e) => ({ e, f: prFacts(runs, e) })).filter(({ f }) => Number.isFinite(f.at));
   const inWin = (lo, hi) => all.filter(({ f }) => f.at >= lo && f.at < hi).map(({ f }) => f);
   const cur = inWin(since, until);
-  const prev = inWin(prevSince, since);
+  const prevFacts = inWin(prevStart, prevEnd);
   const a = summarize(cur);
-  const b = summarize(prev);
+  const b = summarize(prevFacts);
   // A PR belongs to the profile of its first implementer run (by start); its merge and cycle time are credited there too.
   const owner = new Map();
   for (const r of runs.filter((x) => x.role === "implementer")) {
@@ -102,7 +104,7 @@ export function deliveryStats(runs, mergedEvents, { since, until }, transcripts 
   }
   return {
     window: { since: new Date(since).toISOString(), until: new Date(until).toISOString() },
-    previous: { since: new Date(prevSince).toISOString(), until: new Date(since).toISOString(), ...b },
+    previous: { since: new Date(prevStart).toISOString(), until: new Date(prevEnd).toISOString(), ...b },
     ...a,
     change: { merged: delta(a.merged, b.merged), cycleMedianMs: delta(a.cycleMedianMs, b.cycleMedianMs), firstPassRate: delta(a.firstPassRate, b.firstPassRate), findingsPerPr: delta(a.findingsPerPr, b.findingsPerPr) },
     series: series(cur, since, until),
@@ -129,7 +131,10 @@ export function formatDelivery(d) {
 }
 
 // The CLI gets runs and `readMerged(sinceIso)` from the read-only delivery source in engine/state/files.mjs.
-// The previous window is read too, so events start at `since - length`. Null without a bounded window (--since all).
-export function deliveryFrom(runs, readMerged, since, until = Date.now(), transcripts = []) {
-  return since ? deliveryStats(runs, readMerged(new Date(since - (until - since)).toISOString()), { since, until }, transcripts) : null;
+// The previous window is read too, so events start at its start. Null without a bounded window (--since all).
+// A caller may pass an explicit previous window whose length can differ (the calendar day before yesterday).
+export function deliveryFrom(runs, readMerged, since, until = Date.now(), { transcripts = [], previous = null } = {}) {
+  if (!since) return null;
+  const prev = previous ?? { since: since - (until - since), until: since };
+  return deliveryStats(runs, readMerged(new Date(prev.since).toISOString()), { since, until, previous: prev }, transcripts);
 }

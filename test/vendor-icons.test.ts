@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
-import { vendorIcon, vendorOf, VENDORS_WITH_ICON } from "../client/vendor-icons.ts";
+import { vendorIcon, vendorMark, vendorOf, VENDORS_WITH_ICON } from "../client/vendor-icons.ts";
 
 const COVERED = ["claude", "codex", "agy", "codebuddy", "opencode", "muse", "github"] as const;
 
@@ -31,6 +31,21 @@ test("the Muse mark fills its path with its own gradient", () => {
 
 test("a vendor without a mark returns null so the caller draws the fallback", () => {
   assert.equal(vendorIcon("other", false), null);
+});
+
+test("the one-color mark uses the same path and viewBox, drops the Muse gradient and returns null for other", () => {
+  for (const v of COVERED) {
+    if (v === "github") continue;
+    const one = vendorMark(v, "#ffffff");
+    assert.ok(one, `${v} has a one-color mark`);
+    assert.equal(findSvgIconProblem(one.svg), null, `${v} passes findSvgIconProblem`);
+    assert.doesNotMatch(one.svg, /linearGradient|url\(#/, `${v} drops the gradient on the bulb`);
+    assert.match(one.svg, /fill="#ffffff"/, `${v} fills the mark in one color`);
+  }
+  const muse = vendorMark("muse", "#ffffff")!.svg;
+  assert.doesNotMatch(muse, /apm-mark-muse/, "the bulb mark shares no gradient id with the rows");
+  assert.equal(vendorMark("other", "#ffffff"), null);
+  assert.match(vendorMark("agy", "#ffffff")!.svg, /viewBox="0 0 180 180"/, "the bulb mark keeps the vendor viewBox");
 });
 
 test("vendorOf reads provider spellings from run rows", () => {

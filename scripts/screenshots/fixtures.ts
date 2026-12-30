@@ -434,7 +434,7 @@ const mergeQueue = {
 // claude weekly window has one reading so no speed.
 const samples = (used: number[]) => used.map((usedPercent, i) => ({ at: Date.now() - (used.length - 1 - i) * 5 * minute, usedPercent }));
 const providers = [
-  { name: "claude", allowed: true, running: [], pause: null, quota: { error: null, plan: "Team 5x", windows: [
+  { name: "claude", allowed: true, running: [{ run: "r1", role: "implementer", ref: { issue: 98, pr: null }, provider: "claude" }, { run: "r2", role: "reviewer", ref: { issue: 101, pr: null }, provider: "claude" }], pause: null, quota: { error: null, plan: "Team 5x", windows: [
     { id: "five_hour", name: "Session", usedPercent: 41, resetsAt: ago(-2 * 60 * minute), pool: null, blocked: false, history: samples([36, 37.5, 39, 41]) },
     { id: "seven_day", name: "Weekly", usedPercent: 38, resetsAt: ago(-3 * 24 * 60 * minute), pool: null, blocked: false, history: samples([38]) },
     // Fable is its own row under the dial, never a ring

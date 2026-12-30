@@ -1,6 +1,7 @@
 // The fuel-gauge dials the board's Providers block draws (shared/quota-gauge.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
+import { isWeeklyWindow } from "../shared/burn-rate.ts";
 import { DIAL_SIZE, GAUGE_MARKS, gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, dialTitle, fableRow, quotaDials, resetIn, ringText, speedChartSvg, speedGaugeSvg, unknownDialSvg } from "../shared/quota-gauge.ts";
 import { panelSchema, type ProviderBlock } from "../shared/panel.ts";
 
@@ -185,6 +186,31 @@ test("a blocked ring keeps its red track", () => {
   assert.match(dialSvg(d, colors, 64), /stroke="#d" stroke-opacity="0.35"/);
 });
 
+test("the outer ring names the weekly window on a two-ring dial only", () => {
+  const [two] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 50)]));
+  const labeled = dialSvg(two, colors, 64, "week");
+  assert.equal((labeled.match(/<text /g) ?? []).length, 1, "exactly one label");
+  assert.match(labeled, />week<\/text>/);
+  assert.match(labeled, /<text [^>]*font-size="7" text-anchor="middle" dominant-baseline="middle" fill="#u">week<\/text>/, "the style of the speed gauge mark labels");
+  const text = labeled.match(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>week<\/text>/)!;
+  const [tx, ty] = [Number(text[1]), Number(text[2])];
+  assert.ok(tx >= 0 && tx <= 64 && ty >= 0 && ty <= 64, "inside the viewBox");
+  assert.ok(Math.abs(Math.hypot(tx - 32, ty - 32) - 29.5) < 0.01, "at the outer radius");
+  assert.ok(ty > 32, "below the centre, in the bottom gap");
+  const [spent] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 100)]));
+  assert.match(dialSvg(spent, colors, 64, "week"), />week<\/text>/, "a used-up dial keeps the label");
+  const [weeklyOnly] = quotaDials(block([win("7d", "Weekly", 50)]));
+  const [sessionOnly] = quotaDials(block([win("5h", "Session", 20)]));
+  assert.doesNotMatch(dialSvg(weeklyOnly, colors, 64, "week"), /<text /);
+  assert.doesNotMatch(dialSvg(sessionOnly, colors, 64, "week"), /<text /);
+  assert.doesNotMatch(unknownDialSvg(colors), /<text /, "the unknown dial draws no label");
+  assert.doesNotMatch(dialSvg(two, colors, 64), /<text /, "no label without the parameter");
+  const [fable] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 50), FABLE]));
+  assert.match(dialSvg(fable, colors, 64, "week"), />week<\/text>/);
+  assert.equal(fableRow(fable), "fable: 62% left", "the Fable row is unchanged");
+  assert.equal(dialCentre(fable), dialCentre(two), "the centre figure is unchanged");
+});
+
 test("a used-up weekly quota greys the whole dial, even when the weekly window is also blocked", () => {
   const [d] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 100, { blocked: true })]));
   const svg = dialSvg(d, colors, 64);
@@ -269,33 +295,68 @@ test("speed gauge: one fill colour on the track, two labelled marks in the mark 
 });
 
 test("speedChartSvg: segments stay separate, points stay in the viewBox, and the scale uses perHour", () => {
-  const H = 3600_000;
   const segments = [
-    [{ at: NOW - 2 * H, perMinute: 0.5 }, { at: NOW - H, perMinute: 1 }],
-    [{ at: NOW - 30 * MIN, perMinute: 0.25 }, { at: NOW, perMinute: 0.5 }],
+    [{ at: NOW - 55 * MIN, perMinute: 0.5 }, { at: NOW - 30 * MIN, perMinute: 1 }],
+    [{ at: NOW - 10 * MIN, perMinute: 0.25 }, { at: NOW, perMinute: 0.5 }],
   ];
-  const svg = speedChartSvg(segments, NOW, "#h", "#t");
+  const svg = speedChartSvg(segments, NOW, "#h", "#t", { size: 64, labelColor: "#l" });
   assert.match(svg, /viewBox="0 0 64 64"/);
   assert.equal(svg.match(/data-segment="/g)?.length, 2, "one line per segment");
   assert.doesNotMatch(svg, /NaN|Infinity/);
   const coords = [...svg.matchAll(/(?:M|L)([\d.]+) ([\d.]+)/g)];
   assert.ok(coords.length > 0);
   for (const [, x, y] of coords) {
-    assert.ok(Number(x) >= 0 && Number(x) <= 64, "x coordinate inside the viewBox");
+    assert.ok(Number(x) >= 23 && Number(x) <= 61, "x coordinate inside the plot");
     assert.ok(Number(y) >= 0 && Number(y) <= 64, "y coordinate inside the viewBox");
   }
-  // the highest point is 60 %/h (1 %/min through perHour): it sits at the top pad, not at 1 % of the height
+  // the highest point is 60 %/h (1 %/min through perHour): it sits at the top of the plot
   assert.match(svg, /data-segment="0"/);
   const topY = Math.min(...coords.map((m) => Number(m[2])));
   assert.equal(topY, 3);
+  // the top label shows the same bound the points scale to
+  assert.match(svg, />60<\/text>/);
+  assert.match(svg, />0<\/text>/);
+  assert.ok(svg.includes('fill="#l"'), "labels use the readable label colour");
 });
 
-test("speedChartSvg: empty input and a one-point segment give valid SVG with no NaN", () => {
+test("speedChartSvg: the hour maps start, midpoint and end to the left, centre and right of the plot", () => {
+  const H = 3600_000;
+  const cxOf = (at: number): number => {
+    const svg = speedChartSvg([[{ at, perMinute: 0.5 }]], NOW, "#h", "#t");
+    return Number(svg.match(/<circle cx="([\d.]+)"/)![1]);
+  };
+  assert.equal(cxOf(NOW - H), 23);
+  assert.equal(cxOf(NOW - H / 2), 42);
+  assert.equal(cxOf(NOW), 61);
+});
+
+test("speedChartSvg: a long top value gives a number-only label that fits the label column", () => {
+  // 0.0728 %/min is 4.368 %/h, so the top is 4.37. The label shows the number only: the face caption
+  // already names %/h, and a unit in the SVG would push long values past the left viewBox edge.
+  const svg = speedChartSvg([[{ at: NOW - 30 * MIN, perMinute: 0.05 }, { at: NOW, perMinute: 0.0728 }]], NOW, "#h", "#t");
+  const label = svg.match(/<text[^>]*>([^<]*)<\/text>/)![1];
+  assert.equal(label, "4.37");
+  assert.doesNotMatch(svg, /%\/h/);
+  assert.ok(label.length <= 5, "four characters at font-size 6 fit the 20-unit label column");
+});
+
+test("speedChartSvg: empty, zero-only and one-point inputs give valid SVG with no NaN", () => {
   for (const svg of [speedChartSvg([], NOW, "#h", "#t"), speedChartSvg([[{ at: NOW, perMinute: 0.5 }]], NOW, "#h", "#t"), speedChartSvg([[{ at: NOW, perMinute: 0 }]], NOW, "#h", "#t")]) {
     assert.match(svg, /^<svg /);
     assert.doesNotMatch(svg, /NaN|Infinity/);
+    assert.match(svg, />0<\/text>/, "zero label stays readable");
   }
   assert.match(speedChartSvg([[{ at: NOW, perMinute: 0.5 }]], NOW, "#h", "#t"), /<circle /);
+  // zero-only input falls back to a positive bound, so the point stays finite at the bottom
+  assert.match(speedChartSvg([[{ at: NOW, perMinute: 0 }]], NOW, "#h", "#t"), />1<\/text>/);
+  assert.match(speedChartSvg([], NOW, "#h", "#t"), />1<\/text>/);
+  assert.equal(speedChartSvg([], NOW, "#h", "#t").match(/data-segment="/g), null, "empty input draws the axis only");
+});
+
+test("the weekly predicate is shared with the exhaustion estimate: Fable never counts", () => {
+  assert.equal(isWeeklyWindow({ id: "seven_day", name: "Weekly" }), true);
+  assert.equal(isWeeklyWindow({ id: "weekly_model_fable", name: "Weekly · Fable" }), false);
+  assert.equal(isWeeklyWindow({ id: "five_hour", name: "Session" }), false);
 });
 
 test("a panel provider keeps the plan its quota reports", () => {
