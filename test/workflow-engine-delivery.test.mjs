@@ -40,6 +40,7 @@ function fakeGh({ login = "alice", bot = false, prs = {} } = {}) {
   let clock = Date.parse("2026-12-06T10:00:00Z");
   return {
     items, calls, prs,
+    openIssues: () => [],
     issueItems: (n) => [...(items.get(n) || [])],
     comment(n, body) {
       calls.push(["comment", n]);
@@ -995,6 +996,21 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   parent.body = "Adopt ESLint.";
   parent.labels = names(["Backlog", "Size:L"]);
   assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
+  parent.body = "Adopt ESLint.";
+  gh.openIssues = () => { throw new Error("lookup failed"); };
+  await assert.rejects(pub(run("p4")), /lookup failed/);
+  assert.equal(filed.length, 6);
+  const fresh = run("p5");
+  fresh.times = { reported: new Date(Date.now() - 1000).toISOString() };
+  const snapshot = { at: new Date().toISOString(), issues: filed.slice(0, 3).map((i) => ({ ...i, parent: 325, blockedBy: [401, 218] })) };
+  assert.deepEqual((await pub(fresh, { snap: snapshot })).children.map((c) => c.reused), [true, true, true]);
+  assert.equal(filed.length, 6);
+  parent.body = "Adopt ESLint.";
+  let reads = 0;
+  gh.openIssues = () => { reads++; return snapshot.issues; };
+  await pub(run("p6"), { snap: snapshot });
+  assert.equal(reads, 1);
+  assert.equal(filed.length, 6);
 });
 
 test("publisher: a split parent goes Blocked (task breakdown) once its children are filed, and stays put when filing fails (#837)", async () => {

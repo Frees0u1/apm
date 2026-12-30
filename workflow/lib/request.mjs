@@ -385,7 +385,11 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   }
   // The shape fileChildren reads: json(...args) and gh(...args) over the string runner, with the repository filled in.
   const fill = (args) => args.map((a) => (String(a).startsWith("repos/{owner}/{repo}") ? `repos/${repo}${String(a).slice("repos/{owner}/{repo}".length)}` : a));
-  const g = { gh: (...args) => gh(fill(args)), json: (...args) => JSON.parse(gh(fill(args)) || "null") };
+  const g = {
+    gh: (...args) => gh(fill(args)),
+    json: (...args) => JSON.parse(gh(fill(args)) || "null"),
+    openIssues: () => listOpenIssues({ gh, repo }),
+  };
   let filed;
   try {
     filed = fileChildren(g, config, { labels: epic.labels, body: epic.body }, epic.number, n.items, n.state, {
@@ -412,7 +416,7 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   const epicRead = readBackIssue(epic.number, { type: n.type, state: n.state, ...(priority ? { priority } : {}) }, { gh, config, repo, created, wantLabels: [EPIC_ITEM_LABEL] });
   const items = n.items.map((it) => {
     const now = filed.find((f) => f.key === it.key);
-    const deps = it.dependsOn.map((d) => (typeof d === "number" ? d : nums[d]));
+    const deps = it.dependsOn.map((d) => (typeof d === "number" ? d : nums[d])).filter((d) => d !== nums[it.key]);
     const requested = { type: it.type, state: n.state, ...(priority ? { priority } : {}), parent: epic.number, dependencies: deps };
     // An item an earlier run created (found by its marker) is not created now, and may be past intake.
     const madeNow = Boolean(now) && !now.reused;
