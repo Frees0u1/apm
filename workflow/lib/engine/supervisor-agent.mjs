@@ -30,7 +30,7 @@ import { literalCommand } from "../broker.mjs";
 import { pendingHint } from "../explain.mjs";
 import { permissionBrief } from "./supervisor-brief.mjs";
 import { activeSession, editSession, readSession } from "../supervisor-session.mjs";
-import { modeFor, rolePolicy } from "../policy.mjs";
+import { rolePolicy } from "../policy.mjs";
 import { parseTarget, resolveProvider, roleProviders } from "../providers.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { loadOf, pickProvider } from "./balancer.mjs";
@@ -176,8 +176,7 @@ export function supervisorChoice(config, { available, balance } = {}) {
   const tier = middleTier(config, provider);
   const model = switched ? tier.model : (config.supervisor?.model || tier.model);
   const effort = switched ? tier.effort : (config.supervisor?.effort || tier.effort);
-  const caps = rolePolicy(config, "supervisor").caps;
-  return { provider, model, effort, switched, why, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
+  return { provider, model, effort, switched, why, paseo: toPaseo(provider, model, effort), mode: "accept-edits" };
 }
 
 // The choice for a replacement supervisor: the provider its predecessor ran on while the profile still lists it (the
@@ -185,9 +184,8 @@ export function supervisorChoice(config, { available, balance } = {}) {
 export function pinnedChoice(config, provider) {
   const primary = supervisorChoice(config);
   if (!provider || provider === primary.provider || !supervisorCandidates(config).includes(provider)) return primary;
-  const caps = rolePolicy(config, "supervisor").caps;
   const { model, effort } = middleTier(config, provider);
-  return { provider, model, effort, switched: true, why: null, paseo: toPaseo(provider, model, effort), mode: modeFor(caps) };
+  return { provider, model, effort, switched: true, why: null, paseo: toPaseo(provider, model, effort), mode: "accept-edits" };
 }
 
 // The maintainer's standing rules (runtime `rule` entries). An unreadable runtime layer gives none here; admission
