@@ -247,6 +247,12 @@ The broker queues a `permission` signal for each request it leaves pending. A ma
 
 **Session.** `apm-flow supervisor start [--force]` claims the repository and changes only `supervisor-session.json`. It prints, from the engine files and within seconds: the profile, the engine health, where briefs go, preflight problems, quota, rules, other runtime entries, open decisions, live runs, runs that need attention, and a summary of the snapshot. A second session is refused with exit code 1 while a claim is fresh, unless `--force`. The same Paseo session (its `PASEO_AGENT_ID` matches the claim) resumes its claim after a context reset. `apm-flow supervisor checkpoint` exits with code 1 while any decision has no answer. A claim that was not refreshed for 60 minutes belongs to a supervisor that is gone.
 
+Run `apm-flow supervisor status` before takeover. Compare the caller, active holder and Autopilot binding. A missing agent ID is unknown. A pending binding awaits authorization. Rotation can bind the successor while the predecessor still holds the claim. At 25 minutes after the last refresh (`seen`), the 60-minute claim is still fresh. Check the exact refusal and any permission rule or held request. Report verified facts, unknowns and the specific maintainer action if needed. Get explicit consent for `--force` and check status again before takeover.
+
+After recovery, check the live head and approval for each PR. For example, if #2590 and #2589 have confirmed approvals on their current heads, do not approve again. An older pass event with `approvedOnHead: false` can cause a plain ack to reject the entire batch. Check each event again. Use `--skip-approval "already approved on <short sha>"` for a verified older event. Otherwise use a specific skip reason only when approval is impossible or unnecessary. On a repeat brief, check live state before you act.
+
+A claim conflict, permission refusal or ack guard alone does not prove a defect. For each distinct systemic or repeated failure, search for duplicates. Add evidence to a matching open issue or run `apm-flow request check` and `apm-flow request file` with an inline Triage draft. Respect holds and do not resubmit. Record each issue with `apm-flow supervisor defect <issue> --title "<title>"` and report each number once. Never ask which defect to file.
+
 **CLI.** The command group is `apm-flow supervisor` (`workflow/lib/supervisor-cli.mjs`):
 
 | Command | Does |

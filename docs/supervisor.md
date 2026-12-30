@@ -67,6 +67,16 @@ If a brief fails because the quota ran out, the engine acks its events with the 
 
 ## Commands
 
+### Recovery after rotation
+
+Run `apm-flow supervisor status` before takeover. Compare the caller, active holder and Autopilot binding. A missing agent ID is unknown. A pending binding awaits authorization. Rotation can bind the successor while the predecessor still holds the claim. At 25 minutes after the last refresh (`seen`), the 60-minute claim is still fresh. Check the exact refusal and any permission rule or held request. Report verified facts, unknowns and the specific maintainer action if needed. Get explicit consent for `--force` and check status again before takeover.
+
+After recovery, check the live head and approval for each PR. For example, if #2590 and #2589 have confirmed approvals on their current heads, do not approve again. An older pass event with `approvedOnHead: false` can cause a plain ack to reject the entire batch. Check each event again. Use `--skip-approval "already approved on <short sha>"` for a verified older event. Otherwise use a specific skip reason only when approval is impossible or unnecessary. On a repeat brief, check live state before you act.
+
+A claim conflict, permission refusal or ack guard alone does not prove a defect. For each distinct systemic or repeated failure, search for duplicates. Add evidence to a matching open issue or run `apm-flow request check` and `apm-flow request file` with an inline Triage draft. Respect holds and do not resubmit. Record each issue with `apm-flow supervisor defect <issue> --title "<title>"` and report each number once. Never ask which defect to file.
+
+### Supervisor commands
+
 Use `apm-flow supervisor <subcommand>` to inspect and operate the supervisor:
 
 - `apm-flow supervisor status` (default when no subcommand is given): show the current mode, active claim, and supervisor state.

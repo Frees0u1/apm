@@ -33,9 +33,15 @@ Work from `apm-flow` commands and the board snapshot. Do not run ad-hoc scripts 
 
 Run `apm-flow supervisor start`. It claims the repository (one supervisor session at a time; only `supervisor-session.json` changes), then prints the active profile, engine health, preflight, quota, rules in force, open decisions, live runs, and a one-screen summary.
 
-If another session holds the claim, tell the maintainer who owns it and since when. Use `--force` only when the maintainer says so. Refresh with `apm-flow supervisor claim --id <id>`; release with `apm-flow supervisor release <id>`.
+Run `apm-flow supervisor status` before takeover. Compare the caller, active holder and Autopilot binding. Rotation can bind you while the previous claim is still fresh. At 25 minutes since `seen`, the 60-minute claim is still fresh. Treat missing IDs as unknown and check pending authorization separately.
+
+Read the exact command result. A busy or online message from start indicates a claim conflict. For a permission refusal, check the rule or held request. For a rejected ack, check the ack guard in section 2. Report verified facts, unknowns and the specific maintainer action only if needed. Get explicit maintainer consent for `--force`. Check status again after consent and before takeover. If the conflict has cleared, use plain start.
+
+Refresh with `apm-flow supervisor claim --id <id>`. Release with `apm-flow supervisor release <id>`. After recovery, follow section 2 and check each failure under section 4.5.
 
 ## 2. Standing by and reporting status
+
+After takeover, check the live head and approval for each PR. For example, if #2590 and #2589 have confirmed approvals on their current heads, do not approve again. If an older pass event rejects a plain batch ack, check every event again. On a repeat brief, check live state before you act. Apply the skip rule below only to eligible events. Check for separate evidence of a systemic failure under section 4.5.
 
 The engine wakes you with a brief when there is a new open decision, a watch fact, or a fresh supervisor event (permissions, stalls, blocked issues, quota transitions, idle pool check, or PRs awaiting approval in autopilot).
 
@@ -84,6 +90,8 @@ The broker uses `autopilot-authorized` for plain `supervisor approve`, `allow` a
 - In Autopilot mode, notify the maintainer only for items that genuinely require human judgment: unresolved safety permissions, maintainer-only decisions, blocked/ineligible PR approvals, or systemic failures. Do not spam routine progress.
 
 ### 4.5 Find blockers, fix them fast, file a long-term issue
+After recovery, distinguish expected guards from defects. Search for duplicates for each distinct systemic or repeated failure. Never ask which defect to file. If a filing is held, leave it to the maintainer and continue with the other failures. Do not resubmit it. Report each issue number once.
+
 In Autopilot mode, look for a blocker on the production line each time an event arrives. A blocker is a stalled run or PR, an approved PR that is `BEHIND`, a `Paused work` entry that stays after `Blocked` is removed, or a failure that repeats.
 1. **Diagnose** from the live APM and GitHub state. Do not guess.
 2. **Fix fast, inside your limits.** Do only a deterministic and safe fix, for example update a `BEHIND` approved PR branch, answer a same-session `retry`, or resume `Paused work`. Use only the commands of sections 3 and 4. If the fix needs maintainer judgment, recommend an option and notify the maintainer.
