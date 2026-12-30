@@ -377,6 +377,12 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "inFlight.fact.wait.fix": "修复",
   "inFlight.fact.wait.position": "队列第 {n} 位",
   "inFlight.fact.wait.inbox": "等待 Agent 下一轮处理",
+  "inFlight.fact.tag.reviewers": "评审 {open}/{planned} · {statuses}",
+  "inFlight.fact.tag.inbox": "等待中 {count} 项：{kinds}",
+  "inFlight.fact.tag.capacity": "容量 {busy}/{cap} {role}",
+  "inFlight.fact.tag.quota": "{provider} {window} {percent}% · {time} 恢复",
+  "inFlight.fact.tag.paused": "已暂停 {provider}，操作者 {by}",
+  "inFlight.fact.tag.pausedQuota": "{provider} {window} {percent}% · {time} 恢复 · {by} 暂停",
 
   "merged.title": "最近合并",
   "merged.collapse": "收起“最近合并”",

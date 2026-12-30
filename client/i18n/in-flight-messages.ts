@@ -41,4 +41,10 @@ export const inFlightMessages = {
   "inFlight.fact.wait.fix": "Fix",
   "inFlight.fact.wait.position": "#{n} in queue",
   "inFlight.fact.wait.inbox": "waits for the agent's next turn",
+  "inFlight.fact.tag.reviewers": "Review {open}/{planned} · {statuses}",
+  "inFlight.fact.tag.inbox": "{count} waiting: {kinds}",
+  "inFlight.fact.tag.capacity": "capacity {busy}/{cap} {role}",
+  "inFlight.fact.tag.quota": "{provider} {window} {percent}% · resets {time}",
+  "inFlight.fact.tag.paused": "paused {provider} by {by}",
+  "inFlight.fact.tag.pausedQuota": "{provider} {window} {percent}% · resets {time} · paused by {by}",
 } as const;
