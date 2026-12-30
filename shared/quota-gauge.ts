@@ -1,7 +1,7 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
 // (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
 // the board draws them.
-import { isFableWindow, isSessionWindow, perHour, poolName, SPEED_SERIES_MS, windowLengthMs, type SpeedSegment } from "./burn-rate.ts";
+import { formatDurationMs, isFableWindow, isSessionWindow, isWeeklyWindow, perHour, poolName, SPEED_SERIES_MS, type SpeedSegment } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
 export type RingKind = "session" | "weekly" | "fable";
@@ -9,8 +9,6 @@ export type RingTone = "success" | "warning" | "danger" | "unknown";
 export type Ring = { kind: RingKind; name: string; usedPercent: number | null; remainingPercent: number | null; resetsAt: string | null; tone: RingTone };
 // weekly and session are the two rings, fable the row; any other window is dropped. spent: the weekly window is used up.
 export type Dial = { key: string; label: string | null; weekly: Ring | null; session: Ring | null; fable: Ring | null; spent: boolean };
-
-const isWeeklyWindow = (w: { id?: string | null; name: string }): boolean => !isFableWindow(w) && (windowLengthMs(w) ?? 0) >= 7 * 24 * 3600_000;
 
 // A ring turns amber from this used percent.
 const WARNING_USED = 70;
@@ -85,14 +83,12 @@ export function fableRow(d: Dial): string | null {
 }
 
 // Time left to a reset in the shortest form: "2d 3h", "4h 20m", "35min". Rounded up to whole minutes, at least 1min.
-// null when there is no time or it cannot be read.
+// null when there is no time or it cannot be read. The figures come from `formatDurationMs` in shared/burn-rate.ts,
+// the same source the exhaustion estimate uses.
 export function resetIn(iso: string | null, now: number): string | null {
   const at = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(at)) return null;
-  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
-  if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  return `${minutes}min`;
+  return formatDurationMs(at - now);
 }
 
 // True when both times parse to the same instant, whatever their ISO form ("…:00Z" and "…:00.000Z"). A missing or unreadable time never matches.
