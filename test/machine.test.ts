@@ -578,4 +578,8 @@ test("machineFeedSchema parses a base-shape feed without the new optional fields
   assert.equal(feed.health.rateLimitBackoff, null);
   assert.equal(feed.health.items[0].command, null);
   assert.equal(feed.health.items[0].msg, null);
+  assert.ok("rateLimit" in feed.health, "the key stays present as null for older readers");
+  assert.ok("rateLimitBackoff" in feed.health, "the key stays present as null for older readers");
+  assert.ok("command" in feed.health.items[0], "the key stays present as null for older readers");
+  assert.ok("msg" in feed.health.items[0], "the key stays present as null for older readers");
 });

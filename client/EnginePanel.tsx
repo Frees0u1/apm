@@ -1,4 +1,4 @@
-// The Engine panel: state pill, key-value rows (detail, host, GitHub, profile) and the state's actions, plus its sheets.
+// The Engine panel: state pill, key-value rows (detail, provider) and the state's actions, plus its sheets.
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { useContext, useState, type ReactNode } from "react";
