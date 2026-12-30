@@ -124,7 +124,7 @@ export function ciWord(conclusions) {
 
 // The CPU time that fseventsd used in one window: the sum of the positive steps between successive readings.
 // A reading that is lower than the one before it means that the daemon restarted: it counts as a restart and adds zero.
-export function cpuGrowth(cpu) {
+function cpuGrowth(cpu) {
   let growth = 0;
   let restarts = 0;
   for (let i = 1; i < cpu.length; i++) {
@@ -221,7 +221,7 @@ export function ghCi(head, runner = execFileSync) {
 
 // The CI conclusions of all heads from one `gh` call: a Map from the full head SHA to its word (the latest 20 runs of the head),
 // or null when the call fails or its output is not a list. A head that is not in the Map is not in the latest 1000 runs.
-export function ghCiBatch(runner = execFileSync) {
+function ghCiBatch(runner = execFileSync) {
   try {
     const rows = JSON.parse(runner("gh", ["run", "list", "--json", "headSha,status,conclusion", "--limit", "1000"], GH_OPTIONS));
     if (!Array.isArray(rows)) return null;

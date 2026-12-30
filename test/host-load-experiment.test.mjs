@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONFIG_NOTE, ciWord, ghCi, ghCiBatch, makeGhCi, parseCpuTime, parseFseventsdPs, probeDelay, report, sample, settingsOf } from "../scripts/host-load-experiment.mjs";
+import { CONFIG_NOTE, ciWord, ghCi, makeGhCi, parseCpuTime, parseFseventsdPs, probeDelay, report, sample, settingsOf } from "../scripts/host-load-experiment.mjs";
 
 const PS = [
   "  1024 0:01.50 /usr/libexec/logd",
@@ -250,7 +250,7 @@ test("ghCiBatch: groups the runs by full head; one run in progress gives unknown
   assert.equal(ci(SHA_A), null);
   assert.equal(ci(SHA_B), "failure");
   assert.equal(gh.calls.length, 1);
-  assert.equal(ghCiBatch(() => "{}"), null);
+  assert.equal(makeGhCi(() => "{}")(SHA_A), null, "a batch that is not a list falls back");
 });
 
 test("report: a window where capacity or testSlots changed is marked; from and to cut the windows", () => {
