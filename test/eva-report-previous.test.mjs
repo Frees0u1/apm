@@ -40,6 +40,21 @@ test("an output that is too large because of the previous window commits nothing
   assert.equal(fs.existsSync(path.join(store(), "history", "checkpoints")), false);
 });
 
+test("the default record limit covers both windows together", async () => {
+  const repo = makeRepo();
+  const stateDir = addPrevious(makeState());
+  for (const day of ["2026-12-09", "2026-12-11"]) {
+    const event = { at: `${day}T10:00:00Z`, kind: "merged", pr: 8, issue: 6, sha: "abcdef1234567", base: "main" };
+    const events = `${JSON.stringify(event)}\n`.repeat(51_000);
+    fs.appendFileSync(path.join(stateDir, "events", `${day}.jsonl`), events);
+  }
+  const result = await gen({ repo, stateDir });
+  assert.equal(result.complete, true, result.reason);
+  const report = JSON.parse(read("report.json"));
+  const records = report.snapshotCoverage.events.records + report.previous.snapshotCoverage.events.records;
+  assert.ok(records > 100_000 && records < 500_000);
+});
+
 test("default limits complete a two-window run whose snapshots read more than 64 MiB", async () => {
   const repo = makeRepo();
   const stateDir = addPrevious(makeState());
