@@ -5,6 +5,8 @@ import { pause, resume } from "../workflow/lib/config/commands.mjs";
 import { normalizeUsage, readUsage, refreshProviderUsage, syncEngineQuotaPause, syncQuotaPauses, writeUsage } from "../workflow/lib/engine/quota.mjs";
 import { supervisorQuiet } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
+import { bindClaimedAgent, setMode } from "../workflow/lib/supervisor-mode.mjs";
+import { claimSession, editSession } from "../workflow/lib/supervisor-session.mjs";
 import { attachStore, issue, setup } from "./engine-tick-helper.mjs";
 
 const usage = (engine, usedPct, resetsAt = null) => ({ fetchedAt: new Date(engine.now()).toISOString(), providers: [{ providerId: "claude", status: "available", windows: [{ id: "5h", label: "5h", usedPct, resetsAt }] }] });
@@ -308,19 +310,76 @@ test("a pause kept by resume --provider lifts by itself on a lower reading or af
   assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
 });
 
-test("supervisorQuiet names the provider for one checked target and none for many targets (#2543)", (t) => {
+test("supervisorQuiet names the provider for one checked target and none for many targets (#2543, #2628)", (t) => {
   const { engine, store } = guarded(t);
   pause(store, { provider: "claude", by: "test", reason: "quota" });
-  pause(store, { provider: "codex", by: "test", reason: "quota" });
   engine.config = {
     ...engine.config,
-    dispatch: { ...engine.config.dispatch, providers: ["claude", "codex"] },
+    dispatch: { ...engine.config.dispatch, providers: ["claude"] },
     quota: { ...engine.config.quota, enabled: false },
   };
   const single = supervisorQuiet(engine, { agent: { agentId: "a1", provider: "claude" } }, engine.now());
   assert.ok(single, "one checked target stays quiet");
   assert.equal(single.provider, "claude", "the row names the exhausted provider");
+
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, providers: ["claude", "codex"] },
+  };
+  assert.equal(supervisorQuiet(engine, { agent: { agentId: "a1", provider: "claude" } }, engine.now()), null, "not quiet while another candidate is available");
+
+  pause(store, { provider: "codex", by: "test", reason: "quota" });
+  const manyWithAgent = supervisorQuiet(engine, { agent: { agentId: "a1", provider: "claude" } }, engine.now());
+  assert.ok(manyWithAgent, "all candidates unavailable enters quiet");
+  assert.equal(manyWithAgent.provider, null, "multiple candidates name no single provider");
   const many = supervisorQuiet(engine, null, engine.now());
   assert.ok(many, "many checked targets stay quiet");
   assert.equal(many.provider, null, "the row names no provider without one target");
+});
+
+test("supervisorQuiet ignores engine-agent and unbound autopilot claims while exempting maintainer chats (#2628 AC-1, AC-3)", (t) => {
+  const { engine, store } = guarded(t);
+  const now = engine.now();
+  const until = inAnHour(engine);
+  pause(store, { provider: "claude", by: "test", reason: "quota", until });
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, providers: ["claude"] },
+    quota: { ...engine.config.quota, enabled: false },
+  };
+
+  // Engine's own supervisor agent holds a fresh claim after running `apm-flow supervisor start`.
+  editSession(engine.dir, (cur) => ({ ...(cur ?? {}), agent: { kind: "memory", agentId: "eng-1", provider: "claude" } }), now);
+  assert.equal(claimSession(engine.dir, { now, paseoAgentId: "eng-1" }).ok, true);
+  assert.deepEqual(
+    supervisorQuiet(engine, { agent: { agentId: "eng-1", provider: "claude" } }, now),
+    { until, reason: "paused", provider: "claude" },
+    "engine-agent claim must not hide candidate quiet period",
+  );
+
+  // Engine-wide quota dispatch pause with engine-agent claim must also return quiet.
+  store.addRuntime({ kind: "pause", noNew: true, by: "engine", reason: "quota: all providers exhausted", until });
+  assert.deepEqual(
+    supervisorQuiet(engine, { agent: { agentId: "eng-1", provider: "claude" } }, now),
+    { until, reason: "paused", provider: null },
+    "engine-agent claim must not bypass engine-wide quota dispatch pause",
+  );
+
+  // Unbound session holding a fresh claim in autopilot must not hide quiet period.
+  assert.equal(claimSession(engine.dir, { now, force: true, paseoAgentId: "stranger-chat" }).ok, true);
+  setMode(engine.dir, "autopilot", { by: "alice", now });
+  assert.deepEqual(
+    supervisorQuiet(engine, { agent: { agentId: "eng-1", provider: "claude" } }, now),
+    { until, reason: "paused", provider: null },
+    "unbound autopilot claim must not hide quiet period",
+  );
+
+  // Maintainer's own fresh claiming chat in copilot stays exempt.
+  setMode(engine.dir, "copilot", { by: "alice", now });
+  assert.equal(supervisorQuiet(engine, { agent: { agentId: "eng-1", provider: "claude" } }, now), null);
+
+  // Maintainer's --bind-claim chat in autopilot stays exempt.
+  const bound = bindClaimedAgent(engine.dir, { by: "alice", now });
+  assert.equal(bound.ok, true);
+  assert.equal(supervisorQuiet(engine, { agent: { agentId: "eng-1", provider: "claude" } }, now), null);
 });

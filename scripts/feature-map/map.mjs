@@ -15,6 +15,8 @@ export const GROUPS = [
   // ── Board shell ──────────────────────────────────────────────
   { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", '{t("shell.resetSettingsA11y")}']] },
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", '{t("common.refresh")}'], ["Settings", '{t("settings.board.title")}'], ["View tabs", '{t("shell.tabsA11y")}']] },
+  { view: "Toolbar", file: "MachinePage.tsx", component: "MachineButton", note: "The count at its corner is the open machine items. Zero stays hidden. The button also shows in the reduced toolbar row above Onboarding.", controls: [["Machine", '{count ? t("shell.machine.buttonCount", { count }) : t("shell.machine.button")}']] },
+  { view: "Machine page", file: "MachinePage.tsx", component: "MachinePage", note: "The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.", controls: [["Back", '{t("shell.machine.backA11y")}']] },
   {
     view: "Repository title", file: "RepoTitle.tsx", component: "RepositoryPicker", note: "The title shows the Needs you total for other repositories. The sheet shows each other repository’s count. Zero counts stay hidden.", sheets: [["Repository sheet", '{t("shell.repo.title")}']],
     controls: [["Repository", '{total ? t("shell.repo.changeCountA11y", { repo: p.repo, count: total }) : t("shell.repo.changeA11y", { repo: p.repo })}'], ["Repository choice", '{count ? t("shell.repo.rowCountA11y", { repo: r, count }) : r}']],
@@ -50,7 +52,7 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
-  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub." },
+  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub. A PR row shows each repeated fact class as one outlined tag and the reason, clears, attempt and queue pause as short fields." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
   { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}", 2], ["Follow-up", '{t("merged.followUpA11y", { pr: row.pr })}']] },
@@ -385,7 +387,7 @@ export const GROUPS = [
     view: "Notifications", file: "NotificationsView.tsx", component: "NotificationsView",
     controls: [["Back", '{t("settings.notifications.backA11y")}'], ["Channel of an event", '{t("settings.notifications.channelOf", { id: label })}']],
   },
-  { view: "Notifications", file: "NotificationsView.tsx", component: "LogRow", controls: [["Show the card of an entry", "{label}"]] },
+  { view: "Notifications", file: "NotificationsView.tsx", component: "LogRow", controls: [["Show the card of an entry", "{label}"], ["Show Machine from an entry", "{t(\"settings.notifications.showMachine\")}"]] },
   {
     view: "GitHub settings", file: "GitHubFlow.tsx", component: "GitHubGroup", sheets: [["Account sheet", '{t("engine.github.accountSheetTitle")}']],
     controls: [

@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { HOMES, cli, config, ok, profile, legacyRepo } from "./config-v2-cli-helper.mjs";
+import { HOMES, cli, config, ok, profile, repo } from "./config-v2-cli-helper.mjs";
 
 test("cli v2: profile drop-provider removes a provider everywhere in one write, refuses the last one, and prints a restore command", () => {
-  const root = legacyRepo("dropprovider");
+  const root = repo("dropprovider");
   ok(profile(root, "new", ["mixed"], { from: "repo:claude-only" }));
   ok(profile(root, "use", ["mixed"]));
   ok(profile(root, "edit", ["mixed"], { changes: JSON.stringify({ "dispatch.provider": "agy", "dispatch.providers": ["agy:gemini", "claude", "codex"], "dispatch.roles.implementer": ["agy:gemini", "claude"], "dispatch.roles.planner": "agy:gemini", "dispatch.roles.verifier": ["agy"], "review.providers": ["agy", "claude"] }) }));
-  const file = path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "dropprovider", "profiles", "mixed.yml");
+  const file = path.join(HOMES.APM_CONFIG_HOME, "profiles", "mixed.yml");
   const before = fs.readFileSync(file, "utf8");
   // The real command line once: the handler's output and the file it wrote.
   const out = ok(cli(root, "profile", "drop-provider", "agy"));
@@ -42,19 +42,20 @@ test("cli v2: profile drop-provider removes a provider everywhere in one write, 
 });
 
 test("cli v2: profile drop-provider refuses a role set by the repository config and a profile without dispatch.providers, and says why", () => {
-  const root = legacyRepo("dropprovider2");
+  const root = repo("dropprovider2");
   ok(profile(root, "new", ["p"], { from: "repo:claude-only" }));
   ok(profile(root, "use", ["p"]));
   ok(profile(root, "edit", ["p"], { changes: JSON.stringify({ "dispatch.provider": "claude", "dispatch.providers": ["claude", "codex"] }) }));
-  const exampleFile = path.join(root, ".github", "apm.example.yml");
-  fs.writeFileSync(exampleFile, fs.readFileSync(exampleFile, "utf8").replace("dispatch:\n", "dispatch:\n  roles: { reviewer: [codex] }\n"));
-  const file = path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "dropprovider2", "profiles", "p.yml");
+  const exampleFile = path.join(root, ".github", "apm", "config.yml");
+  fs.writeFileSync(exampleFile, "maintainers: [alice]\nlabels: []\ndispatch: {roles: {reviewer: [codex]}}\n");
+  const file = path.join(HOMES.APM_CONFIG_HOME, "profiles", "p.yml");
   const before = fs.readFileSync(file, "utf8");
   // The reviewer role comes from the repository config: a profile write cannot remove it.
   const inherited = profile(root, "drop-provider", ["codex"]);
   assert.equal(inherited.status, 1);
-  assert.match(inherited.stderr, /dispatch\.roles\.reviewer: set by the repository config[\s\S]*by PR/);
+  assert.match(inherited.stderr, /dispatch.roles.reviewer|home/);
   assert.equal(fs.readFileSync(file, "utf8"), before);
+  fs.writeFileSync(exampleFile, "maintainers: [alice]\nlabels: []\n");
   // Without dispatch.providers the replacement for dispatch.provider is not in a list: the refusal says to set it.
   ok(profile(root, "edit", ["p"], { changes: JSON.stringify({ "dispatch.providers": null }) }));
   const solo = fs.readFileSync(file, "utf8");

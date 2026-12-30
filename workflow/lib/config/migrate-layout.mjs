@@ -7,7 +7,7 @@ import path from "node:path";
 import { applyRenamedKeys, HOME_FILES, homeOf, joinKey, keysOfHome, kitDefaults, misplacedByHome, nodeAt, REPO_SETTINGS_KEYS, splitKey, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
-import { readPreferences } from "../../../server/preferences.mjs";
+import { readPreferencesFile } from "../../../server/preferences.mjs";
 import { legacyPersonalFile, repoLayer, resolveConfig, revisionOf, setIn } from "./resolve.mjs";
 import { machineProfilesDir, PROFILE_NAME, stateDirOf } from "./paths.mjs";
 import { readSettings, repoSettings, settingsValues } from "./settings.mjs";
@@ -88,9 +88,9 @@ function oldValues(store, name, repoRel) {
 
 // Step 1: the legacy repositories with their profiles and old values, and the sources of the whole plan.
 function collectLegacy(ctx) {
-  const prefs = readPreferences(ctx.store.env);
+  const prefs = readPreferencesFile(ctx.store.env);
   for (const s of ctx.legacyStores) {
-    const layer = repoLayer(s.root, stateDirOf(s.slug, s.env));
+    const layer = repoLayer(s.root, stateDirOf(s.slug, s.env), { migration: true });
     const active = s.active();
     const rec = { store: s, slug: s.slug, repoRel: layer.rel ?? null, repoRaw: layer.raw ? applyRenamedKeys(layer.raw).raw : null, active, profiles: new Map(), raws: new Map() };
     ctx.repos.set(s.slug, rec);

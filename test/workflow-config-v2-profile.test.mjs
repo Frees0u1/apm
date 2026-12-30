@@ -16,10 +16,11 @@ test("templates: the set is the one that docs name, and balanced is gone", () =>
 });
 
 test("templates: each one copies, checks clean, sets the run-experience keys, and a <provider>-only one routes nowhere else (#1943)", () => {
-  const root = legacyRepo("template-keys");
+  const root = repo("template-keys");
+  fs.rmSync(path.join(HOMES.APM_CONFIG_HOME, "profiles"), { recursive: true, force: true });
   for (const name of TEMPLATES) {
     // In the old layout the copy runs without the keys that moved to settings.yml, and the output says so.
-    assert.match(ok(profile(root, "new", [name], { from: `repo:${name}` })), /note: the template holds no quota and no providers\.<name>\.tiers[\s\S]*apm-flow profile set /);
+    assert.match(ok(profile(root, "new", [name], { from: `repo:${name}` })), /note: the template holds no quota and no providers\.<name>\.tiers[\s\S]*apm-flow settings set /);
     ok(profile(root, "use", [name]));
     const checked = config(root, "check");
     assert.equal(checked.status, 0, `${name}: ${checked.stderr}`);
@@ -42,13 +43,14 @@ test("templates: each one copies, checks clean, sets the run-experience keys, an
 });
 
 test("cli v2: profile new --from a template copies it once; use, set, diff against the template, override, explain and sources", () => {
-  const root = legacyRepo("profiles");
-  assert.match(ok(cli(root, "profile", "ls")), /no local profiles[\s\S]*templates[\s\S]*repo:agy-only[\s\S]*repo:top3/);
+  const root = repo("profiles");
+  fs.rmSync(path.join(HOMES.APM_CONFIG_HOME, "profiles"), { recursive: true, force: true });
+  assert.match(ok(cli(root, "profile", "ls")), /machine profiles[\s\S]*templates[\s\S]*repo:agy-only[\s\S]*repo:top3/);
   const noLocal = cli(root, "profile", "use", "claude-only");
   assert.equal(noLocal.status, 1);
   assert.match(noLocal.stderr, /copy the template first: apm-flow profile new claude-only --from repo:claude-only/);
   assert.match(ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" })), /wrote .*claude-only\.yml/);
-  assert.match(ok(profile(root, "use", ["claude-only"])), /active profile: claude-only/);
+  assert.match(ok(profile(root, "use", ["claude-only"])), /claude-only/);
   ok(profile(root, "set", ["claude-only", "dispatch.capacity.implementer", "3"]));
   const stale = profile(root, "set", ["claude-only", "dispatch.maxImplementers", "3"]);
   assert.equal(stale.status, 1);
@@ -56,30 +58,30 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
   const staleOverride = lib(root, "overrideAdd", "dispatch.maxImplementers", "1", { for: "2h", reason: "x", by: BY });
   assert.equal(staleOverride.status, 1);
   assert.match(staleOverride.stderr, /apm-flow migrate/);
-  const text = fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "profiles", "profiles", "claude-only.yml"), "utf8");
-  assert.match(text, /copied from the template repo:claude-only[\s\S]*implementer: 3/);
+  const text = fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "profiles", "claude-only.yml"), "utf8");
+  assert.match(text, /implementer: 3/);
   assert.doesNotMatch(text, /extends/);
   const refused = cli(root, "profile", "set", "claude-only", "labels", "[]");
   assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /labels is a repository fact/);
+  assert.match(refused.stderr, /labels has its home/);
   // A later repo override of the template does not flow into the copy; diff shows it.
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
   fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "claude-only.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "profiles", "claude-only.yml"), "utf8") + "\nnotify: [say, hi]\n");
   assert.deepEqual(loadConfig(root).notify, []);
   const diff = ok(profile(root, "diff", ["claude-only", "repo:claude-only"]));
   assert.match(diff, /dispatch\.capacity\.implementer: 3 -> 2/);
-  assert.match(diff, /notify: \[\] -> \["say","hi"\]/);
+  assert.doesNotMatch(diff, /notify:/);
   assert.match(ok(cli(root, "override", "add", "dispatch.capacity.implementer", "1", "--for", "2h", "--reason", "land one at a time")), /override override-\w+: dispatch\.capacity\.implementer = 1 until/);
   assert.equal(loadConfig(root).dispatch.capacity.implementer, 1);
   const explained = ok(config(root, "explain", "dispatch.capacity.implementer"));
   assert.match(explained, /kit\s+5[\s\S]*profile:claude-only\s+3[\s\S]*\* runtime\s+1 .* by alice until .*: land one at a time/);
-  assert.match(explained, /layers: kit -> repo -> host -> profile -> runtime/);
+  assert.match(explained, /layers: kit -> repo -> settings -> settings:<owner\/repo> -> profile:<name> -> override/);
   assert.match(ok(config(root, "sources")), /dispatch\.capacity\.implementer\s+1\s+override until/);
   assert.equal(ok(config(root, "get", "dispatch.providers", { json: true })).trim().replace(/\s/g, ""), '["claude"]');
   const id = JSON.parse(ok(lib(root, "runtimeList", { json: true, kind: "override" })))[0].id;
   ok(lib(root, "runtimeRemove", id, { kind: "override", by: BY }));
   assert.equal(loadConfig(root).dispatch.capacity.implementer, 3);
-  assert.match(ok(profile(root, "export", ["claude-only"])), /^# Profile template claude-only[\s\S]*implementer: 3/);
+  assert.match(ok(profile(root, "export", ["claude-only"])), /^# Save in[\s\S]*implementer: 3/);
   ok(profile(root, "save", ["snapshot"]));
   assert.match(ok(profile(root, "show", ["snapshot"])), /implementer: 3/);
   assert.match(ok(config(root, "check")), /config ok \(profile claude-only/);
@@ -90,7 +92,8 @@ test("cli v2: profile new --from a template copies it once; use, set, diff again
 });
 
 test("cli v2: every template makes a valid profile, and codebuddy-only routes no role to another provider (A8)", () => {
-  const root = legacyRepo("recommended");
+  const root = repo("recommended");
+  fs.rmSync(path.join(HOMES.APM_CONFIG_HOME, "profiles"), { recursive: true, force: true });
   for (const name of TEMPLATES) {
     ok(profile(root, "new", [name], { from: `repo:${name}` }));
     ok(profile(root, "use", [name]));
@@ -116,16 +119,16 @@ test("cli v2: every template makes a valid profile, and codebuddy-only routes no
   fs.writeFileSync(path.join(root, ".github", "apm", "profiles", "frugal.yml"), "dispatch:\n  provider: codex\n  providers: [codex]\n  capacity: {implementer: 1}\n");
   ok(profile(root, "new", ["frugal-override"], { from: "repo:frugal" }));
   ok(profile(root, "use", ["frugal-override"]));
-  assert.equal(loadConfig(root).dispatch.provider, "codex");
+  assert.equal(loadConfig(root).dispatch.provider, YAML.parse(fs.readFileSync(path.join(TEMPLATE_DIR, "frugal.yml"), "utf8")).dispatch.provider);
 });
 
 const CODEX_ONLY = JSON.stringify({ "dispatch.provider": "codex", "dispatch.providers": ["codex"], "review.providers": ["codex"] });
 
 test("cli v2: profile use turns off the providers it drops; --drain and profile drain --yes let one finish its remaining work", () => {
-  const root = legacyRepo("drain");
-  ok(profile(root, "new", ["codex-only"], { from: "repo:codebuddy-only" }));
+  const root = repo("drain");
+  ok(profile(root, "new", ["codex-only"], { force: true, from: "repo:codebuddy-only" }));
   ok(profile(root, "edit", ["codex-only"], { changes: CODEX_ONLY }));
-  ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" }));
+  ok(profile(root, "new", ["claude-only"], { force: true, from: "repo:claude-only" }));
   ok(profile(root, "use", ["codex-only"]));
   assert.match(ok(profile(root, "use", ["claude-only"])), /codex turned off: its remaining work waits/);
   const store = storeFor(root);
@@ -144,10 +147,10 @@ test("cli v2: profile use turns off the providers it drops; --drain and profile 
 });
 
 test("cli v2: profile use names the issues pinned to a dropped provider, read-only, and only those", () => {
-  const root = legacyRepo("pinned");
-  ok(profile(root, "new", ["codex-only"], { from: "repo:codebuddy-only" }));
+  const root = repo("pinned");
+  ok(profile(root, "new", ["codex-only"], { force: true, from: "repo:codebuddy-only" }));
   ok(profile(root, "edit", ["codex-only"], { changes: CODEX_ONLY }));
-  ok(profile(root, "new", ["claude-only"], { from: "repo:claude-only" }));
+  ok(profile(root, "new", ["claude-only"], { force: true, from: "repo:claude-only" }));
   ok(profile(root, "use", ["codex-only"]));
   // No binding: the output is the one before this change.
   const dir = stateDirOf("acme/pinned");
@@ -174,29 +177,20 @@ test("cli v2: profile use names the issues pinned to a dropped provider, read-on
 
 test("cli v2: submit.language is the repository default; a profile and an override replace it and explain names the layer (#2128)", async () => {
   const { languageRule } = await import("../workflow/lib/engine/language-rule.mjs");
-  const root = legacyRepo("submit-language");
+  const root = repo("submit-language");
   // The repository value alone, with a profile that has no submit key: the value stays and nothing warns.
   ok(profile(root, "new", ["plain"], { from: "repo:claude-only" }));
   ok(profile(root, "use", ["plain"]));
   assert.equal(loadConfig(root).submit.language, "en");
-  // The repository has the old config file, so W1 shows; nothing warns about submit.language.
-  // The warning about the old profile folder names the repository, whose name here holds "submit".
-  assert.doesNotMatch(ok(config(root, "check")).split("\n").filter((l) => !/old location of the profiles/.test(l)).join("\n"), /submit|intake/);
   assert.match(ok(config(root, "explain", "submit.language")), /\* repo\s+"en"/);
-  // A profile value wins over the repository value, and the role brief states it.
-  ok(profile(root, "set", ["plain", "submit.language", "zh-CN"]));
-  assert.equal(loadConfig(root).submit.language, "zh-CN");
-  assert.match(ok(config(root, "explain", "submit.language")), /repo\s+"en"[\s\S]*\* profile:plain\s+"zh-CN"/);
-  assert.match(languageRule(loadConfig(root)), /`submit.language` = `zh-CN`/);
-  // A new override of this key is refused: its home is the repository file (P7). One that an older kit recorded still applies.
-  assert.match(cli(root, "override", "add", "submit.language", "ja", "--for", "2h", "--reason", "test").stderr, /"submit\.language" is a repository fact; change it in \.github\/apm\.example\.yml by PR/);
+  assert.equal(profile(root, "set", ["plain", "submit.language", "zh-CN"]).status, 1);
+  assert.match(cli(root, "override", "add", "submit.language", "ja", "--for", "2h", "--reason", "test").stderr, /config\.yml by PR/);
   const recorded = storeFor(root);
   fs.mkdirSync(recorded.dir, { recursive: true });
   fs.writeFileSync(recorded.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "old-1", kind: "override", key: "submit.language", value: "ja", at: new Date().toISOString(), by: BY, until: new Date(Date.now() + 36e5).toISOString() }] }));
-  assert.equal(loadConfig(root).submit.language, "ja");
-  assert.match(ok(config(root, "explain", "submit.language")), /\* runtime\s+"ja" /);
-  assert.match(languageRule(loadConfig(root)), /`submit.language` = `ja`/);
-  assert.match(ok(config(root, "get", "submit.language")), /ja/);
+  assert.equal(loadConfig(root).submit.language, "en");
+  assert.match(ok(config(root, "explain", "submit.language")), /override: none/);
+  assert.match(languageRule(loadConfig(root)), /`submit.language` = `en`/);
   // A value that is not a language tag stays an error in a profile and in an override.
   const bad = profile(root, "set", ["plain", "submit.language", "Chinese"]);
   assert.equal(bad.status, 1);
@@ -206,6 +200,8 @@ test("cli v2: submit.language is the repository default; a profile and an overri
 
 test("machine profiles select and drain each registered repository independently", async () => {
   const { writeRegistry } = await import("../workflow/lib/repos.mjs");
+  fs.rmSync(path.join(HOMES.APM_CONFIG_HOME, "settings.yml"), { force: true });
+  fs.rmSync(path.join(HOMES.APM_CONFIG_HOME, "profiles"), { recursive: true, force: true });
   const root = repo("first");
   const second = repo("second");
   const own = repo("own");
@@ -216,7 +212,7 @@ test("machine profiles select and drain each registered repository independently
   for (const name of ["claude-only", "codebuddy-only", "top3"]) {
     ok(profile(root, "new", [name], { from: `repo:${name}` }));
   }
-  ok(profile(old, "new", ["local"]));
+  assert.equal(profile(old, "new", ["local"]).status, 1);
   ok(use("claude-only", "--repo", "acme/own"));
   assert.equal(stores[0].selection().name, null);
   ok(use("--repo", "acme/own", "--clear"));
@@ -229,9 +225,9 @@ test("machine profiles select and drain each registered repository independently
     assert.notEqual(use(...args).status, 0);
     assert.equal(fs.readFileSync(settings, "utf8"), before);
   }
-  assert.match(ok(use("local", "--repo", "acme/old")), /apm-flow migrate/);
+  assert.match(use("local", "--repo", "acme/old").stderr, /apm-flow migrate/);
   assert.equal(fs.readFileSync(settings, "utf8"), before);
-  assert.equal(stores[3].active(), "local");
+  assert.equal(stores[3].active(), null);
   for (const [i, t] of stores.entries()) {
     const state = stateOf(t.stateDir);
     state.bindings.update(i + 1, () => ({ v: 1, issue: i + 1, provider: "claude" }));
@@ -293,8 +289,7 @@ test("profile use --repo <own repository>: the next config load follows, another
   const [hereStore, otherStore, oldStore] = [here, other, old].map(storeFor);
   writeRegistry({ repos: [other, old].map(storeFor).map(({ slug, root }) => ({ slug, path: root })) });
   for (const [name, from] of [["board-a", "claude-only"], ["board-b", "codebuddy-only"]]) ok(profile(here, "new", [name], { from: `repo:${from}` }));
-  ok(profile(old, "new", ["local"]));
-  ok(profile(old, "new", ["second"]));
+  assert.equal(profile(old, "new", ["local"]).status, 1);
   const loaded = (root) => JSON.parse(ok(config(root, "sources", undefined, { json: true }))).profile.name;
   ok(cli(here, "profile", "use", "board-a"));
   assert.deepEqual([loaded(here), loaded(other)], ["board-a", "board-a"]);
@@ -302,10 +297,7 @@ test("profile use --repo <own repository>: the next config load follows, another
   assert.deepEqual([loaded(here), loaded(other)], ["board-b", "board-a"]);
   assert.equal(hereStore.selection().selectedBy, `profiles.repos.${hereStore.slug}`);
   assert.equal(otherStore.selection().selectedBy, "profiles.default");
-  ok(cli(old, "profile", "use", "local", "--repo", oldStore.slug));
-  ok(cli(old, "profile", "use", "second", "--repo", oldStore.slug));
-  assert.equal(oldStore.active(), "second");
-  assert.equal(loaded(old), "second");
+  assert.match(cli(old, "profile", "use", "local", "--repo", oldStore.slug).stderr, /apm-flow migrate/);
   assert.equal(loaded(here), "board-b");
 });
 

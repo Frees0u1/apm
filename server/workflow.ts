@@ -4,7 +4,7 @@ import { applyRenamedKeys } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
-import { LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W1, W2 } from "../shared/repo-config.mjs";
+import { E1, LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W2 } from "../shared/repo-config.mjs";
 import { gh } from "./gh.ts";
 import { ttlCache } from "./ttl-cache.ts";
 
@@ -222,12 +222,13 @@ async function fetchWorkflow(repo: string): Promise<RepoWorkflow> {
       if (!/^Not Found$|HTTP 404/.test((e as Error).message)) throw e;
       continue;
     }
+    if (file === LEGACY_REPO_CONFIG_PATH) {
+      return { repo, source: "file", file, url: `https://github.com/${repo}/blob/HEAD/${file}`, error: E1, warning: null, workflow: resolveWorkflow(null).workflow };
+    }
     const resolved = resolveWorkflow(text);
-    // W1 for the old shared file, W2 when both shared files exist (section P6 and P7 of workflow/spec/config.md).
     // The v1 file .github/apm.yml gets neither warning.
     const layout: string[] = [];
-    if (file === LEGACY_REPO_CONFIG_PATH) layout.push(W1);
-    else if (file === REPO_CONFIG_PATH && (await oldFileExists(repo))) layout.push(W2);
+    if (file === REPO_CONFIG_PATH && (await oldFileExists(repo))) layout.push(W2);
     const warning = [...layout, resolved.warning].filter(Boolean).join("; ") || null;
     return { repo, source: "file", file, url: `https://github.com/${repo}/blob/HEAD/${file}`, error: resolved.error, warning, workflow: resolved.workflow };
   }

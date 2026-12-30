@@ -21,8 +21,8 @@ const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROO
 const root = tmp("apm-explain-repo-");
 execFileSync("git", ["init", "-q"], { cwd: root });
 execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/explain.git"], { cwd: root });
-fs.mkdirSync(path.join(root, ".github"), { recursive: true });
-fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), example);
+fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
+fs.writeFileSync(path.join(root, ".github", "apm", "config.yml"), example);
 fs.writeFileSync(path.join(root, ".github", "apm.yml"), "identity: app\nappSlug: acme-bot\n");
 const migrated = cli(root, "migrate", "--apply");
 assert.equal(migrated.status, 0, `${migrated.stdout}\n${migrated.stderr}`);
@@ -140,8 +140,8 @@ test("permissions explain allows npm view without a root package.json when .npmr
     fs.mkdirSync(homes.XDG_STATE_HOME, { recursive: true });
     const seed = path.join(base, "seed");
     git(base, "init", "-b", "main", seed);
-    fs.mkdirSync(path.join(seed, ".github"), { recursive: true });
-    fs.writeFileSync(path.join(seed, ".github", "apm.example.yml"), example);
+    fs.mkdirSync(path.join(seed, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(seed, ".github", "apm", "config.yml"), example);
     for (const [f, text] of Object.entries(files)) {
       fs.mkdirSync(path.dirname(path.join(seed, f)), { recursive: true });
       fs.writeFileSync(path.join(seed, f), text);

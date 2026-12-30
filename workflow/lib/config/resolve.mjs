@@ -9,11 +9,12 @@ import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
 import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
-import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
+import { E1, oldLocation, LEGACY_REPO_CONFIG_PATH, pickMigrationConfig, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
+import { pruneEmpty } from "../../../server/settings.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
 import { resolveTimeZone, hostTimeZone } from "../../../shared/time-zone.mjs";
 import { overridesZone } from "../../../shared/config-schema.mjs";
-import { machineProfilesDir, preferencesPath, PROFILE_NAME, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
+import { machineProfilesDir, PROFILE_NAME, settingsPath, stateDirOf, TEMPLATES_DIR } from "./paths.mjs";
 import { isLanguageTag, readPreferencesFile } from "../../../server/preferences.mjs";
 import { checkSettings, readSettings, repoSettings, settingsValues } from "./settings.mjs";
 import { MemoMap } from "../memo-map.mjs";
@@ -95,10 +96,11 @@ export { isPrimaryCheckout };
 // checkout where nothing is recorded yet, and, with a warning, when the recorded commit cannot be read.
 // fromBase (doctor and `apm-flow test`) reads the recorded commit in a linked worktree too, so a PR's own config never judges the machine.
 // The file is chosen by the shared rule of section P6 (shared/repo-config.mjs): the new path, else the old path, at one
-// commit or in one working tree. The result names the path it read (`rel`) and carries W1 or W2 in `warnings`.
-export function repoLayer(root, stateDir, { fromBase = false } = {}) {
+// commit or in one working tree. The result names the path it read (`rel`) and carries W2 when both exist.
+export function repoLayer(root, stateDir, { fromBase = false, migration = false } = {}) {
+  const select = migration ? pickMigrationConfig : pickRepoConfig;
   const fromTree = () => {
-    const pick = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel)));
+    const pick = select((rel) => fs.existsSync(path.join(root, rel)));
     if (!pick.path) return { raw: null };
     const file = path.join(root, pick.path);
     return { raw: parseYamlFile(file, pick.path), file, rel: pick.path, legacy: pick.legacy, warnings: pick.warnings };
@@ -125,7 +127,8 @@ export function repoLayer(root, stateDir, { fromBase = false } = {}) {
   } catch (e) {
     return { ...fromTree(), transient: true, warning: `recorded commit ${shortSha(base.sha, 12)} of ${base.branch} cannot be read (${firstLine(e.stderr || e.message)}); the repository config comes from the working tree` };
   }
-  const pick = pickRepoConfig((rel) => texts[rel] !== null);
+  const pick = pickMigrationConfig((rel) => texts[rel] !== null);
+  if (pick.legacy && !migration) throw Object.assign(new Error(E1), { code: "REPO_BASE_INVALID", base });
   if (!pick.path) return { raw: null };
   const label = `origin/${base.branch}@${shortSha(base.sha, 12)}:${pick.path}`;
   const text = texts[pick.path];
@@ -182,14 +185,14 @@ function sourcesOf(store, active, layout, { runtime }) {
     }
   }
   const base = readRepoBase(stateDirOf(store.slug, store.env));
-  return [...REPO_CONFIG_PATHS.map((rel) => fileStamp(path.join(store.root, rel))), fileStamp(preferencesPath(store.env)), fileStamp(store.activeFile), fileStamp(store.permissionsFile), fileStamp(settingsPath(store.env)), fileStamp(path.join(store.root, TEMPLATES_DIR)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
+  return [...REPO_CONFIG_PATHS.map((rel) => fileStamp(path.join(store.root, rel))), fileStamp(store.activeFile), fileStamp(store.permissionsFile), fileStamp(settingsPath(store.env)), profileFile, runtime ? fileStamp(store.runtimeFile) : "-", base ? `${base.branch}@${base.sha}` : "-"].join("|");
 }
 
 export function resolveConfig(store, opts = {}) {
   const { includeKit = true, profile, runtime = true, fromBase = false, repoOnly = false } = opts;
   // An unsaved profile under validation (store.pending) is in no file, so it is never cached.
   // The same holds for settings.yml content that a writer checks before it writes (store.pendingSettings).
-  if (store.pending || store.pendingSettings || store.pendingLayout) return resolveFresh(store, opts);
+  if (opts.local || store.pending || store.pendingSettings || store.pendingLayout) return resolveFresh(store, opts);
   const selection = store.selection();
   const active = profile === undefined ? selection.name : profile;
   const key = JSON.stringify([store.root, store.dir, store.slug, includeKit, runtime, fromBase, repoOnly, active, selection.layout, selection.selectedBy, opts.local]);
@@ -332,18 +335,11 @@ function resolveFresh(store, { local, includeKit = true, profile, runtime = true
   const ctx = { store, add, warnings, errors, config, sources };
   if (includeKit) add(kitDefaults(), { layer: "kit" });
 
-  const repo = repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase });
+  const repo = store.pendingLayout?.repo ?? repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase, migration: local });
   note.transient = repo.transient === true;
   addRepoLayer(ctx, repo);
 
-  const selection = store.selection();
-  if (!repoOnly) (selection.layout === "legacy" ? addLegacyLayers : addSettingsLayers)(ctx);
-  // With no selection the layers hold no profile, as a repository with no active profile always did; loadConfig
-  // refuses that case with NO_PROFILE, which names apm-flow profile use.
-  const active = profile === undefined ? selection.name : profile;
-  if (active) addProfileLayer(ctx, active, local ? "legacy" : selection.layout, profile === undefined);
-  const profileInfo = active ? { name: active } : null;
-  if (!repoOnly && !local && profile === undefined && selection.layout === "machine") addLocalRulesLayer(ctx);
+  const profileInfo = addMachineLayers(ctx, { repoOnly, local, profile });
 
   if (runtime) applyOverrides(store, config, { sources, layers, warnings });
   followHandoverPreflight(config, sources);
@@ -352,6 +348,19 @@ function resolveFresh(store, { local, includeKit = true, profile, runtime = true
   warnings.push(...effective.warnings.filter((w) => !warnings.some((x) => x.endsWith(w))));
   errors.push(...effective.errors, ...coherence(config));
   return { config, sources, layers, profile: profileInfo, warnings: [...new Set(warnings)], errors: [...new Set(errors)], revision: revisionOf(config) };
+}
+
+function addMachineLayers(ctx, { repoOnly, local, profile }) {
+  if (repoOnly) return null;
+  const { store } = ctx;
+  const selection = store.selection();
+  if (!local && selection.layout === "legacy") throw new Error(oldLocation(store.activeFile));
+  if (local && selection.layout === "legacy") addLegacyLayers(ctx);
+  else addSettingsLayers(ctx);
+  const active = profile === undefined ? selection.name : profile;
+  if (active) addProfileLayer(ctx, active, local && profile !== undefined ? "legacy" : selection.layout, profile === undefined);
+  if (!local && profile === undefined) addLocalRulesLayer(ctx);
+  return active ? { name: active } : null;
 }
 
 function applyTimeZone({ store, config, sources, warnings, settings }, repoOnly) {
@@ -398,22 +407,32 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
     // key, applied later in the list, wins over it.
     const oldKey = joinKey(splitKey(e.key));
     const key = RENAMED_KEYS[oldKey] ?? e.key;
-    if (key !== e.key) warnings.push(`runtime ${e.id}: ${oldKey} is renamed to ${key}; its value is used as ${key}; run \`apm-flow migrate\` to drop the old override`);
+    if (key !== e.key && homeOf(key) !== "repo") warnings.push(`runtime ${e.id}: ${oldKey} is renamed to ${key}; its value is used as ${key}; run \`apm-flow migrate\` to drop the old override`);
     const n = nodeAt(key);
     if (overridesZone(key, e.value)) {
       warnings.push(`runtime ${e.id}: ignored override. Set report.timeZone in settings.yml. Run apm-flow override rm ${e.id} to remove the override.`);
       continue;
     }
-    if (!n || n.scope === "repo") {
+    if (!n) {
       warnings.push(`runtime ${e.id}: ${e.key} cannot be overridden; ignored`);
       continue;
     }
-    // W8: an override that an older kit accepted, for a key whose home is the repository file. It still applies.
-    for (const k of keysOfHome(e.value, "repo", key)) warnings.push(`runtime ${e.id}: ${k} has its home in .github/apm/config.yml. The override applies until the next formal release. Change the key there by PR, then run apm-flow override rm ${e.id}.`);
+    let wrapped = {};
+    setIn(wrapped, key, e.value);
+    const ignored = keysOfHome(e.value, "repo", key);
+    if (ignored.length) {
+      const doc = new YAML.Document(wrapped);
+      for (const k of ignored) {
+        warnings.push(`runtime ${e.id}: ${k} has its home in .github/apm/config.yml and cannot be overridden; ignored. Change the key there by PR, then run apm-flow override rm ${e.id}.`);
+        const at = splitKey(k);
+        doc.deleteIn(at);
+        pruneEmpty(doc, at);
+      }
+      wrapped = doc.toJS();
+      if (!Object.keys(wrapped).length) continue;
+    }
     const src = { layer: "runtime", id: e.id, until: e.until ?? null, by: e.by, reason: e.reason ?? "" };
     layers.push(src);
-    const wrapped = {};
-    setIn(wrapped, key, e.value);
     mergeInto(config, sources, wrapped, src);
   }
   return { config, warnings };
@@ -454,25 +473,23 @@ function explainLeaf(store, resolved, key) {
   const chain = (resolved.sources.get(key) ?? []).filter((s) => !s.replaced);
   const winner = chain.filter((s) => s.layer !== "kit" && s.layer !== "runtime").at(-1) ?? null;
   const runtime = chain.at(-1)?.layer === "runtime" ? chain.at(-1) : null;
-  // The old layout reads report.language from settings.yml when preferences.json is absent: that host record is the settings home.
-  const inHome = (s) => LAYER_HOME[s.layer] === home || (s.layer === "host" && home === "settings" && s.file === settingsPath(store.env));
+  const inHome = (s) => LAYER_HOME[s.layer] === home;
   const own = chain.filter(inHome).at(-1);
-  const out = { layer: home, set: Boolean(own), value: own ? own.value : null, ...homeFileOf(store, resolved, home, own, key) };
+  const out = { layer: home, set: Boolean(own), value: own ? own.value : null, ...homeFileOf(store, resolved, home, own) };
   const source = winner && !inHome(winner) ? { layer: badge(winner), file: fileName(store, winner.file) ?? null, ...(winner.profile ? { profile: winner.profile } : {}) } : null;
   const override = runtime ? { id: runtime.id, until: runtime.until ?? null, by: runtime.by ?? null, reason: runtime.reason ?? "", value: runtime.value } : null;
   return { home: out, source, override };
 }
 
 // The file of a home for this repository, and what names it: the section of settings.yml, the profile and its selection.
-function homeFileOf(store, resolved, home, own, key) {
+function homeFileOf(store, resolved, home, own) {
   const selection = store.selection();
   if (home === "repo") {
     const layer = resolved.layers.find((l) => l.layer === "repo");
     return { file: layer ? fileName(store, layer.file) : HOME_FILES.repo.file };
   }
   if (home === "settings") {
-    // The old layout reads the language and time zone.
-    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}), ...(selection.layout === "legacy" && key !== "report.language" && key !== "report.timeZone" ? { read: false } : {}) };
+    return { file: settingsPath(store.env), ...(own?.repo ? { section: `repos.${own.repo}` } : {}) };
   }
   // A selected name that is no profile name has no file (the load reports it as an error); explain still answers.
   let file = null;
@@ -498,15 +515,15 @@ export function explainHome(store, resolved, key) {
 export function checkAll(store) {
   const errors = [];
   const warnings = [];
-  const pick = pickRepoConfig((rel) => fs.existsSync(path.join(store.root, rel)));
+  const pick = pickMigrationConfig((rel) => fs.existsSync(path.join(store.root, rel)));
+  if (pick.legacy) return { errors: [E1], warnings };
+  if (store.layout() === "legacy") return { errors: [oldLocation(store.activeFile)], warnings };
   if (pick.path) {
     try {
       const raw = parseYamlFile(path.join(store.root, pick.path), pick.path);
-      const v = pick.legacy ? validateValue(raw) : validateHomeFile(raw, { home: "repo", label: pick.path });
-      // validateHomeFile names the file itself; validateValue does not.
-      const named = (e) => (pick.legacy ? `${pick.path}: ${e}` : e);
-      errors.push(...v.errors.map(named));
-      warnings.push(...v.warnings.map(named));
+      const v = validateHomeFile(raw, { home: "repo", label: pick.path });
+      errors.push(...v.errors);
+      warnings.push(...v.warnings);
     } catch (e) {
       errors.push(e.message);
     }
@@ -520,22 +537,7 @@ export function checkAll(store) {
       errors.push(e.message);
     }
   }
-  const selection = store.selection();
-  if (selection.layout === "machine") checkMachine(store, selection, { errors, warnings });
-  else {
-    for (const name of store.localProfiles()) {
-      try {
-        const r = resolveConfig(store, { profile: name, runtime: false });
-        errors.push(...r.errors.map((e) => (e.startsWith("profile") ? e : `profile ${name}: ${e}`)));
-        // The repository's own warnings are listed once above; keep the ones of the profile.
-        warnings.push(...r.warnings.filter((w) => w.startsWith("profile")));
-      } catch (e) {
-        errors.push(e.message);
-      }
-    }
-    const active = store.active();
-    if (active && !store.hasProfile(active)) errors.push(`active profile "${active}" does not exist (apm-flow profile use <name>)`);
-  }
+  checkMachine(store, store.selection(), { errors, warnings });
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
 }
 

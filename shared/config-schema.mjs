@@ -3,7 +3,7 @@
 // `node bin/apm-flow.mjs` loads it without a TypeScript loader. Normative text: workflow/spec/config.md.
 //
 // A node describes one value: its type, its kit default (layer 0), and its scope:
-//   repo    a repository fact: the same for everyone, set in .github/apm.example.yml; an error in a profile;
+//   repo    a repository fact: the same for everyone, set in .github/apm/config.yml; an error in a profile;
 //   policy  run policy: chosen per machine in a local profile; the repository config may recommend a value;
 //   any     either (e.g. designSkills, which a repository recommends and a maintainer may change).
 // A node also has a `home` (repo, settings or profile): the file of the planned one-home layout that holds the key
@@ -64,7 +64,7 @@ export const DEFAULT_DOMAINS = [
 ];
 
 // A plan whose likely paths touch one of these needs at least one reviewer (workflow/lib/plan.mjs). Empty: the kit
-// knows no repository's layout, so each repository names its own (APM's are in its .github/apm.example.yml).
+// knows no repository's layout, so each repository names its own (APM's are in its .github/apm/config.yml).
 export const DEFAULT_CRITICAL_PATHS = [];
 
 // Keys the schema no longer has, by the object that held them: validation refuses them with a pointer to the
@@ -906,7 +906,7 @@ export function validateRuntimeEntry(e, { repoFile } = {}) {
     if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
     else if (overridesZone(e.key, e.value)) errors.push("Set report.timeZone in settings.yml without --repo.");
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
-    else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm.example.yml"} by PR`);
+    else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm/config.yml"} by PR`);
     // A value that reaches a key of the home `repo` counts too, also when the key named is a parent (`dispatch.backlog`).
     else {
       const [hit] = repoFile ? keysOfHome(e.value, "repo", e.key) : [];

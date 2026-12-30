@@ -206,15 +206,10 @@ test("quota set: the new layout writes quota.* to settings.yml and the backlog s
   assert.match(read(SETTINGS), /codex:\n {6}pausePercent: 70/);
 });
 
-test("quota set: the old layout still writes the active profile, backlog share included, and leaves settings.yml alone", () => {
+test("quota set refuses an old selection before writing", () => {
   fresh();
   const root = legacyRepo("sw-quota-old");
-  ok(profile(root, "new", ["mine"]));
-  ok(profile(root, "use", ["mine"]));
-  assert.match(ok(cli(root, "quota", "set", "--pause", "80", "--backlog", "40")), /updated your local profile mine:/);
-  const file = storeFor(root).profileFile("mine");
-  assert.match(read(file), /pausePercent: 80/);
-  assert.match(read(file), /quotaPercent: 40/);
+  assert.match(cli(root, "quota", "set", "--pause", "80", "--backlog", "40").stderr, /old config location/);
   assert.equal(fs.existsSync(SETTINGS), false);
 });
 
@@ -240,27 +235,23 @@ test("identity and appSlug go below repos.<owner/repo> in the new layout and to 
   assert.equal(loadConfig(x).appSlug, "new-bot");
   assert.equal(loadConfig(y).appSlug, "y-bot");
   assert.deepEqual(repoSettings(readSettings(ENV).raw, "acme/sw-ident-x"), { appSlug: "new-bot", identity: "app" });
-  // The old layout: the loader does not read settings.yml for these keys, so the active profile keeps them.
   fresh();
   const old = legacyRepo("sw-ident-old");
-  ok(profile(old, "new", ["mine"]));
-  ok(profile(old, "use", ["mine"]));
-  const legacy = kitOf(old).setSettings(old, { identity: "app", appSlug: "my-bot" }, { perRepo: true });
-  assert.equal(legacy.layout, "legacy");
-  assert.deepEqual(parseYaml(read(storeFor(old).profileFile("mine"))), { identity: "app", appSlug: "my-bot" });
-  assert.equal(fs.existsSync(SETTINGS), false);
+  kitOf(old).setSettings(old, { identity: "app", appSlug: "my-bot" }, { perRepo: true });
+  assert.equal(parseYaml(read(SETTINGS)).repos["acme/sw-ident-old"].identity, "app");
+  assert.equal(fs.existsSync(storeFor(old).profilesDir), true);
   // A refused write in the new layout stops the command with the reason, and writes nothing.
   fs.writeFileSync(SETTINGS, "profiles:\n  default: top3\n");
   assert.throws(() => kitOf(x).setSettings(x, { identity: "robot" }, { perRepo: true }), /identity/);
   assert.equal(read(SETTINGS), "profiles:\n  default: top3\n");
 });
 
-test("settings set in the old layout writes the file and says this repository reads it only for report.language and report.timeZone", () => {
+test("settings set writes machine values", () => {
   fresh();
-  const root = legacyRepo("sw-note");
+  const root = repo("sw-note");
   ok(profile(root, "new", ["mine"]));
   ok(profile(root, "use", ["mine"]));
-  assert.match(ok(settings(root, "set", ["quota.pausePercent", "80"])), /note: this repository is in the old layout .*only for report\.language/);
+  ok(settings(root, "set", ["quota.pausePercent", "80"]));
   assert.match(read(SETTINGS), /pausePercent: 80/);
   assert.doesNotMatch(ok(settings(root, "set", ["report.language", "zh-CN"])), /note:/);
   assert.doesNotMatch(ok(settings(root, "set", ["report.timeZone", "Asia/Shanghai"])), /note:/);

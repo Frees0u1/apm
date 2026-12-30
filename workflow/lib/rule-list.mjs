@@ -4,7 +4,7 @@
 // Spec: workflow/spec/permissions.md section 4.
 import fs from "node:fs";
 import { ignore } from "../../shared/ignore.mjs";
-import { getIn,resolveConfig, setIn } from "./config/resolve.mjs";
+import { applyOverrides, getIn, resolveConfig } from "./config/resolve.mjs";
 import { parseYamlFile } from "./config/store.mjs";
 import { CAPABILITY_NAMES, FORBIDDEN_UNLESS_GRANTED, rolePolicy } from "./policy.mjs";
 import { KIT_RULES, TIER0_INVARIANTS } from "./rules.mjs";
@@ -40,8 +40,8 @@ export function ruleLayers(store) {
     }
   }
   for (const e of store.runtime({ kind: "override" })) {
-    const raw = {};
-    setIn(raw, e.key, e.value);
+    const { config: raw } = applyOverrides({ runtime: () => [e] }, {});
+    if (!Object.keys(raw).length) continue;
     layers.push({ source: "runtime", file: store.runtimeFile, raw, id: e.id, until: e.until ?? null, by: e.by });
   }
   return layers;

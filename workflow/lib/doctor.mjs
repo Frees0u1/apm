@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AGY_SETTINGS_PATH, commandValueWarnings, effectiveSpec, isAgy, renderProblems, settingsSource, wildcardRules } from "./agysettings.mjs";
-import { configFiles, configStore, EXAMPLE_PATH, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
+import { configStore, KIT_ROOT, loadConfig, memoryFile, repoRoot } from "./config.mjs";
 import { REPO_CONFIG_PATH } from "../../shared/repo-config.mjs";
 import { isPrimaryCheckout } from "./config/resolve.mjs";
 import { buildCommit, stampStatus } from "./devversion.mjs";
@@ -370,9 +370,7 @@ function toolChecks(p, { offline }) {
   return results;
 }
 
-// The warnings of an old location in use (section P7: W1 and W2 the old repository file, W3 the old profiles folder,
-// W4 preferences.json, W6 the retired templates folder). W5, W7 and W8 name a key and stay in config.warn.
-const OLD_LOCATION = new RegExp(`${EXAMPLE_PATH.replaceAll(".", "\\.")}: (old location|ignored, because)|: old location of (the profiles|report\\.language)|repository profile templates are retired`);
+const OLD_LOCATION = /^\.github\/apm\.example\.yml: ignored, because/;
 
 // { config, results }: config is null when it cannot be loaded, and results then holds the failing config check.
 export function configChecks(cwd) {
@@ -392,7 +390,7 @@ export function configChecks(cwd) {
     add(check("config", true, `${[src && `${srcPath} (${fromTree ? "working tree" : src})`, config.files.settings && `settings.yml (${config.files.settings})`, `profile ${config.v2.profile.name} (${config.files.profile}, selected by ${by})`].filter(Boolean).join(" + ")} valid`));
     // The base was recorded but could not be read: doctor judged the tree, say so.
     for (const w of config.v2.warnings.filter((x) => /recorded commit/.test(x))) add(check("config.base", false, w, "apm-flow fetches the default branch again on the next planner, reviewer or verifier start", "warn"));
-    // Each old location in use (W1 to W4, W6) shows once, in config.layout, and never fails doctor.
+    // W2 names the extra file when both paths exist.
     const layout = config.v2.warnings.filter((x) => OLD_LOCATION.test(x));
     if (layout.length) add(check("config.layout", false, layout.join("; "), "run apm-flow migrate (a dry run first, then --apply)", "warn"));
     // Any other config warning (a renamed key is the usual one) shows here and never fails doctor.
@@ -403,7 +401,7 @@ export function configChecks(cwd) {
       try {
         loadConfig(config.root);
       } catch (e) {
-        const treeFile = configFiles(config.root).example;
+        const treeFile = path.join(config.root, REPO_CONFIG_PATH);
         add(check("config.tree", false, `this checkout's ${treeFile ? path.relative(config.root, treeFile) : REPO_CONFIG_PATH} is invalid for the installed apm-flow; the PR changes the shared config, doctor checked the recorded default-branch copy instead: ${e.message.replace(/\s+/g, " ")}`, "CI tests the PR's config with the PR's code; no action here", "warn"));
       }
     }
@@ -771,7 +769,7 @@ export function identityChecks(config, p, { offline = false, root = config.root,
   if (!offline && config.identity === "human") {
     const who = p.run("gh", ["api", "user", "--jq", ".login"]);
     add(check("gh.auth", who.ok, who.ok ? `signed in as ${who.out}` : "gh is not signed in", "gh auth login", "error", "gh auth login"));
-    if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${EXAMPLE_PATH} by PR, or sign in as a maintainer`, "warn"));
+    if (who.ok && !isMaintainer(who.out, config.maintainers)) add(check("gh.maintainer", false, `${who.out} is not in maintainers`, `add it to maintainers in ${REPO_CONFIG_PATH} by PR, or sign in as a maintainer`, "warn"));
   }
   return results;
 }
@@ -818,7 +816,7 @@ export function depsCheck(config, opts) {
   const state = depsState(config, opts);
   if (!state) return [];
   const setup = typeof config?.commands?.setup === "string" && config.commands.setup.trim() ? config.commands.setup.trim() : null;
-  return [check("deps", !state.stale, state.stale ? `the repository's dependencies are stale: ${state.reason}` : state.reason, setup ? `run the repository's setup command: ${setup}` : "set commands.setup in .github/apm.example.yml (for example `npm ci --cache .apm/npm-cache`) and run it", "warn")];
+  return [check("deps", !state.stale, state.stale ? `the repository's dependencies are stale: ${state.reason}` : state.reason, setup ? `run the repository's setup command: ${setup}` : "set commands.setup in .github/apm/config.yml (for example `npm ci --cache .apm/npm-cache`) and run it", "warn")];
 }
 
 // The setup command's dependency step (`apm-flow setup`): when the install is stale and the repository names
@@ -837,7 +835,7 @@ export function setupDependencies(root, { dryRun = false, run } = {}) {
   const state = depsState(config, { root, exists: fs.existsSync, mtime: statMtime });
   if (!state?.stale) return {};
   const setup = typeof config.commands?.setup === "string" && config.commands.setup.trim() ? config.commands.setup.trim() : null;
-  if (!setup) return { left: `This machine's dependencies are stale (${state.reason}) and the repository names no setup command: set commands.setup in ${EXAMPLE_PATH} (for example \`npm ci --cache .apm/npm-cache\`), run it, then run apm-flow setup again.` };
+  if (!setup) return { left: `This machine's dependencies are stale (${state.reason}) and the repository names no setup command: set commands.setup in ${REPO_CONFIG_PATH} (for example \`npm ci --cache .apm/npm-cache\`), run it, then run apm-flow setup again.` };
   if (dryRun) return { print: `would run the repository's setup command: ${setup} (${state.reason})` };
   const r = run(setup);
   if (r.status !== 0) return { failed: { title: `the repository's setup command failed: ${setup}`, todo: `${(r.stderr || r.stdout || "").trim().split("\n").slice(-5).join("\n")}\nFix what it names, run it by hand, then run apm-flow setup again.` } };
@@ -871,7 +869,7 @@ export function readableCheck(config, home = process.env.HOME || os.homedir()) {
     const why = !path.isAbsolute(abs) ? "relative" : !fs.existsSync(abs) ? "missing" : readableProblem(abs, home);
     if (why) problems.push(`${entry} (${why})`);
   }
-  return check("permissions.readable", !problems.length, problems.length ? `permissions.readable entries the broker ignores: ${problems.join(", ")}` : `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, none risky`, "narrow or remove the entry under permissions.readable in .github/apm.example.yml or your profile", "warn");
+  return check("permissions.readable", !problems.length, problems.length ? `permissions.readable entries the broker ignores: ${problems.join(", ")}` : `${entries.length} entr${entries.length === 1 ? "y" : "ies"}, none risky`, "narrow or remove the entry under permissions.readable in .github/apm/config.yml or your profile", "warn");
 }
 
 // notify.args: a `notify` command that puts {title} or {message} inside a script string (osascript -e, sh -c, bash -c)
@@ -892,7 +890,7 @@ export function notifyCheck(config) {
     "notify.args",
     !unsafe.length,
     unsafe.length ? `notify puts {title} or {message} inside a script string (${unsafe.map((a) => JSON.stringify(a)).join(", ")}); the text of an issue could run as code` : command.length ? "notify passes the placeholders as separate arguments" : "no notify command",
-    "pass {title} and {message} as separate arguments, as .github/apm.example.yml shows (osascript: on run argv, item 1 of argv)",
+    "pass {title} and {message} as separate arguments, as .github/apm/config.yml shows (osascript: on run argv, item 1 of argv)",
     "warn",
   );
 }

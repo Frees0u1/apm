@@ -56,7 +56,7 @@ function workflowCommands(workflows) {
 // records that in the PR body.
 export function commandsTestCheck(config) {
   const test = typeof config?.commands?.test === "string" ? config.commands.test.trim() : "";
-  return check("commands.test", Boolean(test), test ? `full test command: ${test}` : "commands.test is empty: the implementer skips the full test before each handover", "set commands.test in the repository config (.github/apm.example.yml), for example `npm test` or `go test ./...`", "warn");
+  return check("commands.test", Boolean(test), test ? `full test command: ${test}` : "commands.test is empty: the implementer skips the full test before each handover", "set commands.test in the repository config (.github/apm/config.yml), for example `npm test` or `go test ./...`", "warn");
 }
 
 // verification.ui: the repository has a web UI (files only) and no `verification` entry covers it, so the implementer
@@ -75,7 +75,7 @@ export function verificationUiCheck(config, root) {
   const missing = entries.filter((e) => ui.some((g) => covers(e, g)) && /^\.\//.test(checkProgram(String(e.command ?? ""))) && !fs.existsSync(path.resolve(root, checkProgram(e.command))));
   if (!uncovered.length && missing.length) return check("verification.ui", false, `verification entry ${missing.map((e) => `${e.name}: \`${checkProgram(e.command)}\` does not exist`).join(", ")}: the implementer has no capture command to run`, "add the capture script that the verification command names", "warn");
   if (!uncovered.length) return check("verification.ui", true, ui.length ? `a verification entry covers the web UI (${ui.join(", ")})` : "no web UI found", "", "warn");
-  return check("verification.ui", false, `web UI at ${uncovered.join(", ")} has no verification entry: a change there has no allowed capture command for screenshots`, "run `apm-flow init --propose` and add the proposed verification entry to .github/apm.example.yml by PR", "warn");
+  return check("verification.ui", false, `web UI at ${uncovered.join(", ")} has no verification entry: a change there has no allowed capture command for screenshots`, "run `apm-flow init --propose` and add the proposed verification entry to .github/apm/config.yml by PR", "warn");
 }
 
 // tools.oxipng: `pr-assets push` compresses PNG files only when `oxipng` is on PATH, and otherwise pushes the original
@@ -108,7 +108,7 @@ export function checksCheck(checks, { root, which, exists, workflows = [] } = {}
   const names = (list) => list.map(([k]) => k).join(", ");
   const read = workflows.length ? `read ${workflows.map((w) => w.file).join(", ")}` : "no workflow file found in .github/workflows";
   return [
-    check("checks.resolve", !unresolved.length, unresolved.length ? `check program not found for ${names(unresolved)}: ${unresolved.map(([, c]) => `\`${checkProgram(c)}\``).join(", ")}` : `every configured check's program resolves (${names(entries)})`, "install the program, or fix the command under checks in .github/apm.example.yml", "warn"),
+    check("checks.resolve", !unresolved.length, unresolved.length ? `check program not found for ${names(unresolved)}: ${unresolved.map(([, c]) => `\`${checkProgram(c)}\``).join(", ")}` : `every configured check's program resolves (${names(entries)})`, "install the program, or fix the command under checks in .github/apm/config.yml", "warn"),
     check("checks.ci", !notRun.length, notRun.length ? `no CI step runs ${names(notRun)} (${read}${bad.length ? `; could not parse ${bad.join(", ")}` : ""})` : `CI runs every configured check (${names(entries)})`, "run the same command in a `run:` step of a workflow under .github/workflows, or rename the check to the command CI runs", "warn"),
   ];
 }
@@ -129,7 +129,7 @@ export function reviewPathsCheck(review, files) {
     "review.paths",
     !dead.length,
     dead.length ? `no tracked file matches ${dead.map(({ where, g }) => `review.${where} \`${g}\``).join(", ")}` : `every review path glob matches a tracked file (${all.length})`,
-    "fix or remove the glob under review in .github/apm.example.yml",
+    "fix or remove the glob under review in .github/apm/config.yml",
     "warn",
   );
 }

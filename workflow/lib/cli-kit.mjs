@@ -58,7 +58,7 @@ export function loadKit({ option, fail, env, cwd }) {
     const profile = activeProfile(root);
     if (!profile) fail(NO_PROFILE);
     const store = configStore(root);
-    for (const [k, v] of Object.entries(values)) store.editProfile(profile, k, v, { by: actor({ env }) });
+    store.editSelectedProfile(values, { by: actor({ env }) });
   };
   // Sets machine settings (identity, quota: the home `settings`). Where this repository reads the new layout they go to
   // settings.yml, under its lock. In the old layout (an `active` file) the loader does not read settings.yml for them, so
@@ -67,10 +67,6 @@ export function loadKit({ option, fail, env, cwd }) {
   // new layout writes them below repos.<owner/repo>, which loads after the top level.
   const setSettings = (root, values, { perRepo = false } = {}) => {
     const store = configStore(root);
-    if (store.layout() === "legacy") {
-      setPersonal(root, values);
-      return { file: store.profileFile(activeProfile(root)), layout: "legacy" };
-    }
     try {
       const repo = perRepo ? store.slug : undefined;
       return { file: store.editSettings(values, { repo, by: actor({ env }) }).file, layout: "machine", section: repo ? `repos.${repo}` : null };

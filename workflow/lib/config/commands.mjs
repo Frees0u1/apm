@@ -4,9 +4,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import { applyRenamedKeys, keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
+import { keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { resolveTimeZone } from "../../../shared/time-zone.mjs";
-import { firstLine, utcDay } from "../../../shared/helpers.mjs";
+import { firstLine } from "../../../shared/helpers.mjs";
+import { oldLocation } from "../../../shared/repo-config.mjs";
 import { applyMigration, formatMigration, planMigration } from "./migrate.mjs";
 import { makeGh } from "../github.mjs";
 import { readRegistry } from "../repos.mjs";
@@ -62,7 +63,7 @@ export function configSources(store, { json = false, primary } = {}) {
   const selection = store.selection();
   if (json) return { json: { profile: r.profile, selection, revision: r.revision, config: r.config, sources: Object.fromEntries(rows.map(([k, c]) => [k, { ...c.at(-1), value: undefined }])), warnings: r.warnings, errors: r.errors } };
   const width = Math.min(48, Math.max(...rows.map(([k]) => k.length)));
-  const none = selection.layout === "legacy" ? "none (apm-flow migrate, or apm-flow profile new <name> and profile use <name>)" : "none (set profiles.default or profiles.repos.<owner/repo> in settings.yml)";
+  const none = "none (set profiles.default or profiles.repos.<owner/repo> in settings.yml)";
   const lines = [`# profile: ${r.profile ? `${r.profile.name}, selected by ${selectedByText(selection)}` : none}; layout ${selection.layout}; revision ${r.revision}`];
   for (const [k, c] of rows) lines.push(`${k.padEnd(width)}  ${show(getIn(r.config, k)).slice(0, 80).padEnd(40)}  ${badge(c.at(-1))}`);
   // Grants sit above the kit's and the repository's rules in the broker (Tier 1): listed so they are reviewed like config.
@@ -99,7 +100,7 @@ export function configExplain(store, key, { json = false, primary } = {}) {
       chain.forEach((s, i) => lines.push(line(s, i === chain.length - 1)));
     }
   else lines.push("  (no layer sets it; schema default none)");
-  lines.push(selection.layout === "legacy" ? "(* wins; layers: kit -> repo -> host -> profile -> runtime)" : "(* wins; layers: kit -> repo -> settings -> settings:<owner/repo> -> profile:<name> -> override)");
+  lines.push("(* wins; layers: kit -> repo -> settings -> settings:<owner/repo> -> profile:<name> -> override)");
   return { out: lines.join("\n") };
 }
 
@@ -141,24 +142,24 @@ export const configSchema = () => ({ json: toJsonSchema() });
 
 // --- profiles
 export function profileList(store, { json = false } = {}) {
-  const { name: active, layout } = store.selection();
-  const machine = layout === "machine";
+  if (store.layout() === "legacy") throw new Error(oldLocation(store.activeFile));
+  const { name: active } = store.selection();
   const dir = machineProfilesDir(store.env);
-  const files = machine && fs.existsSync(dir) ? fs.readdirSync(dir) : [];
-  const names = machine ? files.filter((f) => f.endsWith(".yml")).map((f) => f.slice(0, -4)).sort() : store.localProfiles();
-  const settings = machine ? parseSettings(store.env).raw : {};
-  const users = machine ? [...store.repositories().values()].filter((t) => t.layout() === "machine") : [];
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  const names = files.filter((f) => f.endsWith(".yml")).map((f) => f.slice(0, -4)).sort();
+  const settings = parseSettings(store.env).raw;
+  const users = [...store.repositories().values()].filter((t) => t.layout() === "machine");
   const local = names.map((name) => ({
-    name, kind: "local", active: name === active, file: machine ? store.machineProfileFile(name) : store.profileFile(name),
-    ...(machine ? { default: settings.profiles?.default === name, repos: users.filter((t) => selectProfile(settings, t.slug)?.name === name).map((t) => t.slug).sort() } : {}),
+    name, kind: "local", active: name === active, file: store.machineProfileFile(name),
+    default: settings.profiles?.default === name, repos: users.filter((t) => selectProfile(settings, t.slug)?.name === name).map((t) => t.slug).sort(),
   }));
   const templates = store.templates().map((p) => ({ name: `repo:${p.name}`, kind: "template", active: false, file: p.file }));
   if (json) return { json: { active, profiles: [...local, ...templates] } };
   const lines = [];
-  if (!local.length) lines.push(`no ${machine ? "machine" : "local"} profiles (apm-flow migrate imports .github/apm.yml; or apm-flow profile new <name> [--from repo:<template>])`);
+  if (!local.length) lines.push(`no machine profiles (apm-flow migrate imports .github/apm.yml; or apm-flow profile new <name> [--from repo:<template>])`);
   for (const p of local) lines.push(`${p.active ? "*" : " "} ${p.name}${p.default ? " (default)" : ""}${p.repos?.length ? `: ${p.repos.join(", ")}` : ""}`);
   if (active && !local.some((p) => p.active)) lines.push(`! active profile "${active}" does not exist`);
-  if (templates.length) lines.push("templates (built into the kit, or from .github/apm/profiles/; profile new <name> --from <template> copies one):", ...templates.map((p) => `  ${p.name}`));
+  if (templates.length) lines.push("templates (built into the kit; profile new <name> --from <template> copies one):", ...templates.map((p) => `  ${p.name}`));
   return { out: lines.join("\n") };
 }
 
@@ -175,6 +176,7 @@ export function profileShow(store, name, { json = false, primary } = {}) {
 
 // `apm-flow profile <sub> [args]`: routes a subcommand to its function.
 export function profileCommand(store, sub, [a, b, c] = [], { json, force, from, changes, drain, yes, by, primary, pinned, repo, clear } = {}) {
+  if (store.layout() === "legacy" && !repo) throw new Error(oldLocation(store.activeFile));
   switch (sub) {
     case "ls":
     case "list":
@@ -217,24 +219,17 @@ export function profileUse(store, name, { by, drain = false, pinned = null, repo
   const targets = store.repositories();
   const target = repo === undefined ? store : targets.get(repo);
   if (!target || (repo !== undefined && !/^[^/\s]+\/[^/\s]+$/.test(repo))) throw new Error(`--repo: expected a registered owner/repo, got ${repo}`);
-  const legacy = target.layout() === "legacy";
-  if (clear && legacy) throw new Error("Run apm-flow migrate before --clear.");
-  if (name && (name.startsWith("repo:") || !(legacy ? target.hasProfile(name) : fs.existsSync(target.machineProfileFile(name))))) {
+  if (target.layout() === "legacy") throw new Error(oldLocation(target.activeFile));
+  if (name && (name.startsWith("repo:") || !fs.existsSync(target.machineProfileFile(name)))) {
     const bare = name.replace(/^repo:/, "");
     const hint = target.templateFile(bare) ? `; copy the template first: apm-flow profile new ${bare} --from repo:${bare}` : " (apm-flow profile ls)";
-    throw new Error(`no ${legacy ? "local" : "machine"} profile "${bare}"${hint}`);
+    throw new Error(`no machine profile "${bare}"${hint}`);
   }
   const switches = [];
   function prepare(t, from, to) {
     const r = resolveConfig(t, { profile: to, runtime: false });
     if (to && r.errors.length) throw new Error(`${t.slug}: profile ${to} is invalid, not switched:\n- ${r.errors.join("\n- ")}`);
     if (from !== to) switches.push({ store: t, from, to, before: from ? providersOf(t, from) : [], after: to ? allParticipatingProviders(r.config) : [] });
-  }
-  if (legacy) {
-    prepare(target, target.active(), name);
-    const warning = resolveConfig(target, { profile: name, runtime: false }).warnings.find((w) => w.includes("old location of the profiles"));
-    target.use(name, by);
-    return { out: [switches.length ? finishSwitch(switches[0], { by, drain, pinned }) : `profile ${name} is already active`, warning].join("\n") };
   }
   let ownSelection = null;
   selectMachineProfile(store.env, repo, clear ? null : name, (raw, old) => {
@@ -364,37 +359,25 @@ export function profileNew(store, name, { from, force = false, by } = {}) {
   if (!name) throw usage("profile new <name> [--from repo:<template>|<local>]");
   let text = `# Local profile ${name}: run policy for this repository on this machine (workflow/spec/config.md).\n{}\n`;
   // The old keys of the source: a copy adds none, so the write does not refuse them.
-  let keep = [];
+  const fromTemplate = from?.startsWith("repo:");
   if (from) {
     const src = store.readRef(from);
-    const body = fs.readFileSync(src.file, "utf8");
-    text = src.kind === "template" ? `# Local profile ${name}, copied from the template ${from} on ${utcDay(store.now())}.\n${body}` : body;
-    keep = applyRenamedKeys(src.raw).found;
+    text = fromTemplate ? YAML.stringify(profileValues(src.raw)) : fs.readFileSync(src.file, "utf8");
   }
   // The kit templates carry no quota and no providers.<name>.tiers. A provider with no built-in tiers (codex) then passes
   // the tier names (standard, deep, light) on as literal model ids until the tiers are set, so the output says where.
-  const fromTemplate = from?.startsWith("repo:");
-  if (store.layout() === "machine") {
-    if (fromTemplate) text = YAML.stringify(profileValues(store.readRef(from).raw));
-    const file = store.writeMachineProfile(name, text, { by, replace: force, event: "profile.new" });
-    const note = fromTemplate ? "\nnote: the template holds no quota and no providers.<name>.tiers: they are machine settings. Set them with apm-flow settings set <key> <value>, for example providers.codex.tiers. Until then a provider with no built-in tiers (codex) gets the tier names as model ids." : "";
-    return { out: `wrote ${file}${note}` };
-  }
-  const file = store.writeProfileText(name, text, { by, replace: force, event: "profile.new", keep });
-  // In the old layout settings.yml is not read for these keys: they stay in the profile.
-  const moved = fromTemplate ? `\nnote: the template holds no quota and no providers.<name>.tiers. In the old layout they stay in your profile: set them with apm-flow profile set ${name} <key> <value> (for example providers.codex.tiers), and quota with apm-flow quota set. Until then a provider with no built-in tiers (codex) gets the tier names as model ids.` : "";
-  return { out: `wrote ${file}${store.selection().name ? "" : `\nactivate it with apm-flow profile use ${name}`}${moved}` };
+  const file = store.writeMachineProfile(name, text, { by, replace: force, event: "profile.new" });
+  const note = fromTemplate ? "\nnote: the template holds no quota and no providers.<name>.tiers: they are machine settings. Set them with apm-flow settings set <key> <value>, for example providers.codex.tiers. Until then a provider with no built-in tiers (codex) gets the tier names as model ids." : "";
+  return { out: `wrote ${file}${note}` };
 }
 
 function editNamed(store, name, changes, by) {
-  if (store.layout() === "machine") return store.editMachineProfile(name, changes, { by });
-  return store.editProfileMany(name, changes, { by });
+  return store.editMachineProfile(name, changes, { by });
 }
 
 export function profileSet(store, name, key, value, { by } = {}) {
   if (!name || !key || value === undefined) throw usage("profile set <name> <key> <value>");
-  if (store.layout() === "machine") editNamed(store, name, { [key]: parseValue(value) }, by);
-  else store.editProfile(name, key, parseValue(value), { by });
+  editNamed(store, name, { [key]: parseValue(value) }, by);
   return { out: `profile ${name}: ${key} = ${show(parseValue(value))}` };
 }
 
@@ -414,8 +397,7 @@ export function profileEdit(store, name, changesText, { by } = {}) {
 
 export function profileUnset(store, name, key, { by } = {}) {
   if (!name || !key) throw usage("profile unset <name> <key>");
-  if (store.layout() === "machine") editNamed(store, name, { [key]: null }, by);
-  else store.editProfile(name, key, undefined, { by });
+  editNamed(store, name, { [key]: null }, by);
   return { out: `profile ${name}: ${key} removed` };
 }
 
@@ -466,11 +448,6 @@ function settingsWrite(store, changes, { repo, by }) {
   const zone = changes["report.timeZone"] ?? changes.report?.timeZone;
   const warning = resolveTimeZone(zone).warning;
   if (warning) lines.push(`warning: ${warning}`);
-  const own = !repo || repo === store.slug;
-  const readsIt = (k) => k === "report.timeZone" || k === "report.language" || k.startsWith("report.language.");
-  if (store.layout() === "legacy" && own && !Object.keys(changes).every(readsIt)) {
-    lines.push("note: this repository is in the old layout (an active file exists). It reads settings.yml only for report.language and report.timeZone until apm-flow migrate.");
-  }
   return { out: lines.join("\n") };
 }
 
@@ -510,12 +487,7 @@ export function profileSave(store, name, { force = false, by, primary } = {}) {
   if (!name) throw usage("profile save <name>");
   const r = resolveConfig(store, { primary });
   const values = personalValues(r);
-  if (store.layout() === "machine") {
-    const file = store.writeMachineProfile(name, YAML.stringify(profileValues(values)), { by, replace: force, event: "profile.save" });
-    return { out: `wrote ${file}` };
-  }
-  const header = `# Local profile ${name}, saved by apm-flow profile save from ${r.profile ? `profile ${r.profile.name}` : "the repository config"}${store.runtime({ kind: "override" }).length ? " with its runtime overrides" : ""}.\n`;
-  const file = store.writeProfileText(name, header + YAML.stringify(values), { by, replace: force, event: "profile.save" });
+  const file = store.writeMachineProfile(name, YAML.stringify(profileValues(values)), { by, replace: force, event: "profile.save" });
   return { out: `wrote ${file}` };
 }
 
@@ -525,8 +497,7 @@ export function profileExport(store, name, { primary } = {}) {
   const r = resolveConfig(store, { profile: name, runtime: false, primary });
   if (r.errors.length) throw new Error(`profile ${name} is invalid:\n- ${r.errors.join("\n- ")}`);
   const values = personalValues(r, ["profile"]);
-  if (store.layout() === "machine") return { out: `# Save in ${machineProfilesDir(store.env)}/<name>.yml\n${YAML.stringify(profileValues(values))}`.trimEnd() };
-  return { out: `# Profile template ${name.replace(/^repo:/, "")}: save as .github/apm/profiles/${name.replace(/^repo:/, "")}.yml and propose it by PR.\n${YAML.stringify(values)}`.trimEnd() };
+  return { out: `# Save in ${machineProfilesDir(store.env)}/<name>.yml\n${YAML.stringify(profileValues(values))}`.trimEnd() };
 }
 
 // --- runtime entries

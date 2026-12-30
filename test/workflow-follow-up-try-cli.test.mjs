@@ -11,8 +11,10 @@ import { scratch } from "./engine-cli-helper.mjs";
 const HOUR = 3600_000;
 const usage = (usedPct, resetsAt) => ({ v: 1, at: new Date().toISOString(), providers: { claude: { status: "available", fetchedAt: new Date().toISOString(), windows: [{ id: "five_hour", label: "5h", usedPct, resetsAt: new Date(resetsAt).toISOString() }], error: null } } });
 const jobs = (dir) => readQueue(filesState(dir)).filter((e) => e.job?.role === "follow-up");
-// The example file turns the quota guard off, so each test turns it on in its local profile.
-const guarded = (s) => { s.store.writeProfileText("default", "quota:\n  enabled: true\n  pausePercent: 90\n", { by: "test", replace: true }); return s; };
+const guarded = (s) => {
+  s.store.editSettings({ "quota.enabled": true, "quota.pausePercent": 90 }, { by: "test" });
+  return s;
+};
 const addArgs = ["follow-up", "add", "--title", "Does it land?", "--question", "Did the PR merge?", "--json"];
 
 test("cli: add --try with quota available adds the record and queues one job; try again queues nothing (#2314 AC-1, AC-2)", (t) => {

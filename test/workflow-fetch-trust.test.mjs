@@ -99,7 +99,7 @@ test("fetch trust: the kit default list holds official sites and no host where a
 
 const tmp = (p) => fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), p)));
 
-test("fetch trust config: the key adds up across the repository config and a profile, on top of the kit list", () => {
+test("migration: the key adds up across the repository config and a profile, on top of the kit list", () => {
   const root = tmp("apm-trust-repo-");
   const env = { APM_CONFIG_HOME: tmp("apm-trust-home-"), XDG_STATE_HOME: tmp("apm-trust-state-"), HOME: "/nonexistent" };
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
@@ -107,7 +107,7 @@ test("fetch trust config: the key adds up across the repository config and a pro
   const store = new ConfigStore({ root, slug: "acme/widgets", env });
   store.writeProfileText("mine", "permissions:\n  trustedDomains: [docs.example.org, example.com]\n", { by: "alice" });
   store.use("mine", "alice");
-  const r = resolveConfig(store, { runtime: false });
+  const r = resolveConfig(store, { runtime: false, local: true });
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.config.permissions.trustedDomains, [...DEFAULT_TRUSTED_DOMAINS, "example.com", "docs.example.org"]);
 });
@@ -123,18 +123,18 @@ test("fetch trust config: an entry with a scheme, a path, a port, a wildcard, ca
 // loadConfig reads the layers without the kit layer, so validateConfig must add the kit trust list itself.
 const withProfile = (name, repoExtra = "", profileYaml = "balancer:\n  enabled: false\n") => {
   const root = repo(name);
-  const file = path.join(root, ".github", "apm.example.yml");
+  const file = path.join(root, ".github", "apm", "config.yml");
   fs.writeFileSync(file, `${fs.readFileSync(file, "utf8")}\n${repoExtra}`);
   const store = storeFor(root);
-  store.writeProfileText("mine", profileYaml, { by: BY });
-  store.use("mine", BY);
+  store.writeMachineProfile("mine", profileYaml, { by: BY, replace: true });
+  fs.writeFileSync(path.join(store.env.APM_CONFIG_HOME, "settings.yml"), "profiles: {default: mine}\n");
   return root;
 };
 
 for (const [name, key, value] of [["suffix", "trustedDomains", "[com]"], ["string", "trustedDomains", "bad"], ["port", "loopbackPorts", "[bad]"]]) {
   test(`repository rejects permissions.${key} = ${value}`, () => {
     const root = withProfile(name);
-    fs.appendFileSync(path.join(root, ".github", "apm.example.yml"), `\npermissions:\n  ${key}: ${value}\n`);
+    fs.appendFileSync(path.join(root, ".github", "apm", "config.yml"), `\npermissions:\n  ${key}: ${value}\n`);
     const field = `permissions.${key}`;
     assert.ok(resolveConfig(storeFor(root)).errors.some((error) => error.includes(field)));
     assert.throws(() => loadConfig(root), (e) => e.message.includes(field));
@@ -143,7 +143,7 @@ for (const [name, key, value] of [["suffix", "trustedDomains", "[com]"], ["strin
 
 test("unknown and renamed repository keys still warn", () => {
   const root = withProfile("warnings", "unknownKey: true\n");
-  const file = path.join(root, ".github", "apm.example.yml");
+  const file = path.join(root, ".github", "apm", "config.yml");
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("dispatch:", "dispatch:\n  maxImplementers: 2"));
   const { warnings } = resolveConfig(storeFor(root));
   assert.ok(warnings.some((w) => w.includes("unknownKey")));
@@ -156,7 +156,7 @@ test("fetch trust loadConfig: with no key in any layer, the list is the kit list
 });
 
 test("fetch trust loadConfig: repository and profile entries come after the kit list, without duplicates (AC-2)", () => {
-  const root = withProfile("trust-both", "permissions:\n  trustedDomains: [example.com]\n", "permissions:\n  trustedDomains: [docs.example.org, example.com, nodejs.org]\n");
+  const root = withProfile("trust-both", "permissions:\n  trustedDomains: [example.com, docs.example.org, example.com, nodejs.org]\n");
   const list = loadConfig(root).permissions.trustedDomains;
   assert.deepEqual(list, [...new Set([...DEFAULT_TRUSTED_DOMAINS, "example.com", "docs.example.org"])]);
   assert.equal(new Set(list).size, list.length);
@@ -187,7 +187,8 @@ test("fetch trust loadConfig: the loaded list lets the broker allow a kit host a
 });
 
 test("fetch trust loadConfig: the other permissions keys stay as given (AC-5)", () => {
-  const root = withProfile("trust-keys", "permissions:\n  loopbackPorts: [3000]\n  askTimeout: 5m\n");
+  const root = withProfile("trust-keys");
+  storeFor(root).editSettings({ "permissions.loopbackPorts": [3000], "permissions.askTimeout": "5m" }, { by: BY });
   const p = loadConfig(root).permissions;
   assert.deepEqual(p.loopbackPorts, [3000]);
   assert.equal(p.askTimeout, "5m");

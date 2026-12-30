@@ -478,7 +478,7 @@ test("quota: weekly 99% is advisory, while an exhausted weekly window stops disp
   assert.equal(pause.by, "maint");
 });
 
-test("supervisor: waits out quota and transient status errors, then replaces only a closed agent", async (t) => {
+test("supervisor: waits out quota when all candidates are paused and transient status errors, then replaces only a closed agent", async (t) => {
   const { dir, mem, engine, store } = setup(t, { quota: { enabled: true, pausePercent: 90 } });
   engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
   const d1 = ask(dir, "run:r1:lost");
@@ -486,10 +486,11 @@ test("supervisor: waits out quota and transient status errors, then replaces onl
   const old = mem.agents.get(first.agentId);
   old.status = "idle";
   const d2 = ask(dir, "run:r2:lost");
-  const pause = store.addRuntime({ kind: "pause", provider: "claude", reason: "quota: 5h 95% >= 90%", by: "engine" });
+  const p1 = store.addRuntime({ kind: "pause", provider: "claude", reason: "quota: 5h 95% >= 90%", by: "engine" });
+  const p2 = store.addRuntime({ kind: "pause", provider: "codex", reason: "quota: 5h 95% >= 90%", by: "engine" });
   assert.deepEqual(await briefSupervisor(engine), { waiting: first.agentId });
   assert.equal(supervisors(mem).length, 1);
-  store.removeRuntime((entry) => entry.id === pause.id);
+  store.removeRuntime((entry) => entry.id === p1.id || entry.id === p2.id);
   const status = mem.status;
   const list = mem.list;
   mem.status = () => { throw new Error("temporary status timeout"); };
@@ -2220,4 +2221,144 @@ test("supervisor: when the session write is refused after the rights moved, the 
   // A later claim meets the winner's fresh claim and loses. One winner among concurrent claims rests on the existing editSession mutex.
   assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, authorizedAgentId }).ok, false, "the rotated-away agent cannot take it back");
   assert.equal(readSession(dir).paseoAgentId, second);
+});
+
+test("supervisor: findSupervisor marks engine agent holding a fresh claim as isClaim false in copilot (#2628 AC-1)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  ask(dir, "run:r1:lost");
+  const first = await briefSupervisor(engine);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, id: "eng-claim" }).ok, true);
+  const found = await findSupervisor(engine, mem, T0);
+  assert.equal(found?.handle.agentId, first.agentId);
+  assert.equal(found?.isClaim, false, "engine agent's own fresh claim is not a maintainer chat");
+
+  const maint = mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "maintainer" });
+  assert.equal(claimSession(dir, { now: T0, force: true, paseoAgentId: maint.agentId, id: "maint-claim" }).ok, true);
+  const maintFound = await findSupervisor(engine, mem, T0);
+  assert.equal(maintFound?.handle.agentId, maint.agentId);
+  assert.equal(maintFound?.isClaim, true, "maintainer's own fresh claim stays isClaim true");
+});
+
+test("supervisor: rotates idle engine-owned autopilot supervisor on provider pause, transfers rights, drops claim, and delivers review event (#2628 AC-2)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const first = await briefSupervisor(engine);
+  assert.equal(first.created, true);
+  assert.equal(readSession(dir).agent.provider, "claude");
+  assert.equal(readMode(dir).authorizedAgentId, first.agentId);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, id: "eng-claim" }).ok, true);
+  idle(mem, first.agentId);
+
+  // Pause claude while codex remains available; a verified PR awaits review.
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "quota: 5h 98% >= 90%", by: "engine" });
+  const head = "a".repeat(40);
+  const snap = {
+    issues: [],
+    prs: [{ number: 42, title: "Verified PR", isDraft: false, headRefOid: head, labels: [{ name: "PendingReview" }, { name: "Verdict:Pass" }], reviews: [], reviewsComplete: true, comments: [] }],
+  };
+  const panel = { toApprove: [{ pr: 42, head: head.slice(0, 7) }], runs: [], queued: [], decisions: [], permissions: [], stalls: [] };
+
+  const rotated = await briefSupervisor(engine, { snap, panel });
+  assert.equal(rotated.created, true, "failover creates replacement supervisor");
+  assert.notEqual(rotated.agentId, first.agentId);
+  assert.equal(readSession(dir).agent.provider, "codex");
+  assert.equal(readSession(dir).id, undefined, "old engine agent's claim was dropped");
+  assert.equal(readMode(dir).authorizedAgentId, rotated.agentId, "autopilot rights transferred to replacement");
+  assert.equal(engine.state.events.read({ kind: "supervisor.reauth-needed" }).length, 0, "no reauth-needed event");
+  assert.deepEqual(rotated.handoff, { from: first.agentId, fromProvider: "claude", toProvider: "codex", hasContext: false });
+  const reviewEntry = Object.values(engine.state.doc("supervisor").get()?.ledger ?? {}).find((e) => e.kind === "review" && e.subject?.pr === 42);
+  assert.ok(reviewEntry, "review event recorded in ledger");
+  assert.ok(Array.isArray(rotated.events) && rotated.events.includes(reviewEntry.id), "due review event delivered to replacement");
+  assert.equal(reviewEntry.deliveries.length, 1, "review event has 1 delivery");
+  assert.equal(mem.agents.get(first.agentId).archived, true, "old agent archived");
+  const handoffEv = engine.state.events.read({ kind: "supervisor.handoff" }).at(-1);
+  assert.deepEqual([handoffEv.fromProvider, handoffEv.toProvider, handoffEv.reason, handoffEv.hasContext], ["claude", "codex", "rotated", false]);
+  const releasedEv = engine.state.events.read({ kind: "supervisor.claim-released" }).at(-1);
+  assert.deepEqual([releasedEv.id, releasedEv.agentId, releasedEv.reason], ["eng-claim", first.agentId, "rotation"]);
+
+  // Non-permission queued brief on own must not block failover rotation.
+  idle(mem, rotated.agentId);
+  editSession(dir, (cur) => ({
+    ...cur,
+    briefQueue: [{ agentId: rotated.agentId, id: "q-1", text: "old brief", ids: [], events: ["ev-1"], createdAt: T0, attempts: 1, deliveries: [], nextAt: new Date(T0 + 60_000).toISOString() }],
+  }), T0);
+  store.removeRuntime((e) => e.provider === "claude");
+  store.addRuntime({ kind: "pause", provider: "codex", reason: "quota", by: "engine" });
+  const rotatedBack = await briefSupervisor(engine);
+  assert.equal(rotatedBack.created, true, "queued non-permission brief triggers failover rotation");
+  assert.equal(readSession(dir).agent.provider, "claude");
+});
+
+test("supervisor: never rotates busy agent, unbound autopilot agent, maintainer claim, or --bind-claim chat on provider pause (#2628 AC-2)", async (t) => {
+  // 1. Busy agent stays in place.
+  const busyCase = setup(t);
+  busyCase.engine.config.dispatch = { ...busyCase.engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
+  setMode(busyCase.dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const busyAgent = await briefSupervisor(busyCase.engine);
+  busyCase.mem.agents.get(busyAgent.agentId).status = "running";
+  busyCase.store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine" });
+  ask(busyCase.dir, "run:r2:lost");
+  assert.deepEqual(await briefSupervisor(busyCase.engine), { waiting: busyAgent.agentId });
+  assert.equal(readSession(busyCase.dir).agent.agentId, busyAgent.agentId);
+
+  // 2. Unbound autopilot agent is never rotated.
+  const unboundCase = setup(t);
+  unboundCase.engine.config.dispatch = { ...unboundCase.engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
+  ask(unboundCase.dir, "run:r1:lost");
+  const copilotAgent = await briefSupervisor(unboundCase.engine);
+  idle(unboundCase.mem, copilotAgent.agentId);
+  setMode(unboundCase.dir, "autopilot", { by: "alice", now: T0 }); // no --authorize
+  unboundCase.store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine" });
+  ask(unboundCase.dir, "run:r2:lost");
+  const unboundRes = await briefSupervisor(unboundCase.engine);
+  assert.equal(unboundRes.needsReauth, true);
+  assert.equal(readSession(unboundCase.dir).agent.agentId, copilotAgent.agentId);
+
+  // 3. --bind-claim chat is never rotated.
+  const boundCase = setup(t);
+  boundCase.engine.config.dispatch = { ...boundCase.engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
+  const chat = boundCase.mem.create({ labels: { "apm.repo": "acme/widgets" }, prompt: "maintainer chat" });
+  idle(boundCase.mem, chat.agentId);
+  assert.equal(claimSession(boundCase.dir, { now: T0, paseoAgentId: chat.agentId }).ok, true);
+  assert.equal(bindClaimedAgent(boundCase.dir, { by: "alice", now: T0 }).ok, true);
+  boundCase.store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine" });
+  ask(boundCase.dir, "run:r3:lost");
+  const boundRes = await briefSupervisor(boundCase.engine);
+  assert.equal(boundRes.created, false);
+  assert.equal(boundRes.agentId, chat.agentId);
+});
+
+test("supervisor: enters quiet period and pauses ledger clock without busy alert when all candidates are unavailable (#2628 AC-3)", async (t) => {
+  const { dir, mem, engine, store } = setup(t);
+  engine.config.dispatch = { ...engine.config.dispatch, provider: "claude", providers: ["claude", "codex"] };
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const first = await briefSupervisor(engine);
+  assert.equal(claimSession(dir, { now: T0, paseoAgentId: first.agentId, id: "eng-claim" }).ok, true);
+  idle(mem, first.agentId);
+
+  const until = new Date(T0 + 2 * 3600_000).toISOString();
+  store.addRuntime({ kind: "pause", provider: "claude", reason: "quota", by: "engine", until });
+  store.addRuntime({ kind: "pause", provider: "codex", reason: "quota", by: "engine", until });
+  const head = "b".repeat(40);
+  const snap = {
+    issues: [],
+    prs: [{ number: 55, title: "Waiting PR", isDraft: false, headRefOid: head, labels: [{ name: "PendingReview" }, { name: "Verdict:Pass" }], reviews: [], reviewsComplete: true, comments: [] }],
+  };
+  const panel = { toApprove: [{ pr: 55, head: head.slice(0, 7) }], runs: [], queued: [], decisions: [], permissions: [], stalls: [] };
+
+  assert.equal(await briefSupervisor(engine, { snap, panel }), null);
+  assert.equal(supervisors(mem).length, 1, "no replacement created");
+  const doc1 = engine.state.doc("supervisor").get();
+  assert.deepEqual(doc1.quiet, { since: T0, until, reason: "paused", provider: null });
+  const entry = Object.values(doc1.ledger ?? {}).find((e) => e.kind === "review" && e.subject?.pr === 55);
+  assert.ok(entry, "review event recorded in ledger");
+  assert.deepEqual(entry.deliveries, []);
+
+  // Advance past UNDELIVERED_ALERT_MS (10 min): still quiet, no busy escalation alert.
+  engine.now = () => T0 + 15 * 60_000;
+  assert.equal(await briefSupervisor(engine, { snap, panel }), null);
+  assert.equal(engine.state.events.read({ kind: "supervisor.escalate" }).length, 0, "no busy alert during quiet period");
+  assert.equal(engine.state.doc("supervisor").get().ledger[entry.id].undeliveredAlerted, undefined);
 });

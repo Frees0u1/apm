@@ -754,14 +754,12 @@ describe("kit facts moved into request.mjs", () => {
   it("the kit's config is read through gh from the kit repository, and a failure stops before any write", () => {
     const calls = [];
     const text = fs.readFileSync(path.join(ROOT, ".github/apm/config.yml"), "utf8");
-    // This simulates a repository that still has the old path: the new path answers 404 and the old path is read. The text is the current file.
     const config = loadUpstreamConfig((args) => {
       calls.push(args);
-      if (args[1].endsWith(".github/apm/config.yml")) throw new Error("gh: Not Found (HTTP 404)");
       return text;
     }, "acme/widgets", "/somewhere");
     assert.equal(calls[0][1], "repos/acme/widgets/contents/.github/apm/config.yml");
-    assert.equal(calls[1][1], "repos/acme/widgets/contents/.github/apm.example.yml");
+    assert.equal(calls.length, 1);
     assert.ok(config.labels.some((l) => l.name === "Triage"));
     assert.equal(config.root, "/somewhere");
     assert.throws(() => loadUpstreamConfig(() => { throw new Error("HTTP 404"); }, "acme/widgets", "/x"), /cannot read .*neither exists/);
@@ -783,7 +781,6 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + "\\n");
 const a = args.join(" ");
 if (a.startsWith("api user")) console.log("tester");
-else if (a.includes("contents/.github/apm/config.yml")) { console.error("gh: Not Found (HTTP 404)"); process.exit(1); }
 else if (a.includes("contents/")) process.stdout.write(fs.readFileSync(${JSON.stringify(path.join(ROOT, ".github/apm/config.yml"))}, "utf8"));
 else if (args[1] === "-X" && args[2] === "POST") {
   ${failPost ? `console.error(${JSON.stringify(failPost)}); process.exit(1);` : `const p = JSON.parse(fs.readFileSync(args[args.indexOf("--input") + 1], "utf8")); fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(p)); console.log(JSON.stringify({ number: 5, html_url: "https://github.com/acme/widgets/issues/5" }));`}
@@ -806,7 +803,7 @@ else if (args[1] === "-X" && args[2] === "POST") {
     assert.match(r.stdout, /^#5: created/);
     const paths = r.calls.map((c) => c.find((a) => a.startsWith("repos/")) ?? "").filter(Boolean);
     assert.ok(paths.includes("repos/acme/widgets/contents/.github/apm/config.yml"), "the new path is asked first");
-    assert.ok(paths.includes("repos/acme/widgets/contents/.github/apm.example.yml"), "the old path after a 404");
+    assert.ok(!paths.includes("repos/acme/widgets/contents/.github/apm.example.yml"));
     assert.ok(paths.includes("repos/acme/widgets/issues"));
     assert.ok(paths.every((p) => p.startsWith("repos/acme/widgets/")), paths.join(", "));
     assert.match(issueBody(), /^it hangs\n\n### Environment\n\n- apm-flow /);

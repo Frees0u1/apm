@@ -2,6 +2,7 @@
 //
 // Reads only local engine state (supervisor.json, supervisor-dead-letters.jsonl, supervisor-session.json, decisions,
 // live permissions and snapshot.json) — never event logs, run archives, ended-run day folders, or usage files.
+import { hhmm, localDateTime, resolveTimeZone, sameLocalDay } from "../../../shared/time-zone.mjs";
 import { stateOf } from "./state/index.mjs";
 
 export const SUPERVISOR_HANDLED_MS = 10 * 60_000;
@@ -39,6 +40,27 @@ export const SUPERVISOR_FAILED_NOTES = {
   "core-contract": "This PR changes a core contract. Review it yourself.",
   other: "The supervisor could not approve this PR. Review this PR.",
 };
+
+export const SUPERVISOR_QUIET_NOTES = {
+  paused: "Supervisor is paused.",
+  pausedUntil: "Supervisor is paused until {time}.",
+  exhausted: "Supervisor is out of quota.",
+  exhaustedUntil: "Supervisor is out of quota until {time}.",
+};
+
+export function quietPendingStatus(quiet, { now = Date.now(), timeZone } = {}) {
+  if (!quiet || typeof quiet !== "object") return null;
+  const base = quiet.reason === "paused" ? "paused" : "exhausted";
+  const untilMs = tsOf(quiet.until);
+  if (Number.isFinite(untilMs)) {
+    const zone = resolveTimeZone(timeZone).timeZone;
+    const time = sameLocalDay(untilMs, now, zone) ? hhmm(untilMs, zone) : localDateTime(quiet.until, zone);
+    const kind = `${base}Until`;
+    const note = SUPERVISOR_QUIET_NOTES[kind].replace("{time}", () => time);
+    return statusOf("pending", note, null, { noteMsg: { key: `kit.forYou.supervisor.quiet.${kind}`, vars: { time } } });
+  }
+  return statusOf("pending", SUPERVISOR_QUIET_NOTES[base], null, { noteMsg: { key: `kit.forYou.supervisor.quiet.${base}` } });
+}
 
 // The message ends the reason with its own full stop, so the reason loses its trailing sentence punctuation. The ack's
 // own `reason`, when it has one, stays as the details.
@@ -205,7 +227,7 @@ function deriveDecisionStatus(d, deadBriefs) {
   return statusOf("pending", null, d.briefed?.at ?? null);
 }
 
-function derivePrStatus(outcome, ledgerEntry, deadById) {
+function derivePrStatus(outcome, ledgerEntry, deadById, quietStatus = null) {
   if (outcome?.state === "handled") return statusOf("handled", outcome.note ?? null, outcome.at ?? null);
   const ledgerStatus = statusFromLedger(ledgerEntry, deadById);
   if (outcome?.state === "failed") {
@@ -215,6 +237,9 @@ function derivePrStatus(outcome, ledgerEntry, deadById) {
       return details ? { ...ledgerStatus, details } : ledgerStatus;
     }
     return failedPrStatus(outcome);
+  }
+  if (ledgerStatus.state === "pending" && quietStatus) {
+    return statusOf("pending", quietStatus.note, ledgerStatus.at, { noteMsg: quietStatus.noteMsg });
   }
   return ledgerStatus;
 }
@@ -322,7 +347,7 @@ function decisionToHandled(d, snap, now) {
   };
 }
 
-function collectByKey({ permissions, decisionsList, outcomes, permLedger, reviewLedger, deadById, deadBriefs }) {
+function collectByKey({ permissions, decisionsList, outcomes, permLedger, reviewLedger, deadById, deadBriefs, quietPrStatus = null }) {
   const byKey = {};
   for (const ask of permissions) {
     if (!ask?.run || !ask?.request) continue;
@@ -337,7 +362,7 @@ function collectByKey({ permissions, decisionsList, outcomes, permLedger, review
     if (key.startsWith("pr:")) prKeys.add(key);
   }
   for (const key of prKeys) {
-    byKey[key] = derivePrStatus(outcomes[key] ?? null, reviewLedger.get(key) ?? null, deadById);
+    byKey[key] = derivePrStatus(outcomes[key] ?? null, reviewLedger.get(key) ?? null, deadById, quietPrStatus);
   }
   return byKey;
 }
@@ -358,17 +383,18 @@ function collectHandled({ outcomes, decisionsList, snap, now }) {
 
 // A reader of one PR head's supervisor status, from the same ledger, outcomes and dead letters as the board's inbox
 // (buildSupervisorInbox), so that the merge queue and the board apply one rule. Read the doc once, ask for each PR.
-export function prStatusReader({ supervisorDoc = null, deadLetters = [] } = {}) {
+export function prStatusReader({ supervisorDoc = null, deadLetters = [], now = Date.now(), timeZone } = {}) {
   const outcomes = supervisorDoc?.outcomes ?? {};
   const { deadById } = indexDeadLetters(deadLetters);
   const { reviewLedger } = indexLedger(supervisorDoc?.ledger);
+  const quietStatus = quietPendingStatus(supervisorDoc?.quiet ?? null, { now, timeZone });
   return (pr, head) => {
     const key = `pr:${pr}:${head}`;
-    return derivePrStatus(outcomes[key] ?? null, reviewLedger.get(key) ?? null, deadById);
+    return derivePrStatus(outcomes[key] ?? null, reviewLedger.get(key) ?? null, deadById, quietStatus);
   };
 }
 
-// Builds `{ byKey, handled }` for autopilot mode, or `null` outside autopilot.
+// Builds `{ byKey, handled, quietPrStatus? }` for autopilot mode, or `null` outside autopilot.
 export function buildSupervisorInbox({
   mode,
   supervisorDoc = null,
@@ -377,6 +403,7 @@ export function buildSupervisorInbox({
   permissions = [],
   snap = null,
   now = Date.now(),
+  timeZone,
 }) {
   if (mode !== "autopilot") return null;
 
@@ -385,8 +412,9 @@ export function buildSupervisorInbox({
   const { permLedger, reviewLedger } = indexLedger(supervisorDoc?.ledger);
   const perms = Array.isArray(permissions) ? permissions : [];
   const decisionsList = Array.isArray(allDecisions) ? allDecisions : [];
+  const quietPrStatus = quietPendingStatus(supervisorDoc?.quiet ?? null, { now, timeZone });
 
-  const byKey = collectByKey({ permissions: perms, decisionsList, outcomes, permLedger, reviewLedger, deadById, deadBriefs });
+  const byKey = collectByKey({ permissions: perms, decisionsList, outcomes, permLedger, reviewLedger, deadById, deadBriefs, quietPrStatus });
   const handled = collectHandled({ outcomes, decisionsList, snap, now });
-  return { byKey, handled };
+  return { byKey, handled, ...(quietPrStatus ? { quietPrStatus } : {}) };
 }
