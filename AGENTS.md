@@ -5,6 +5,7 @@ These rules apply to every agent in this repository. Claude Code reads them thro
 - **Keep docs and specs in step.** For a user-visible change, update the relevant `docs/` page and `workflow/spec/` in the same PR. Update `CHANGELOG.md` only for a formal release that a maintainer requests. For that release, review both READMEs. Edit them only where the top-level capabilities, quick start or installation guidance need an update. Put technical details in the docs and specs.
 - **Load the skills that this repository requires.** Load each skill by name. This rule also applies to manual work outside the engine.
   - `asd-ste100`: load it before you write or revise English text. This text includes `docs/`, `workflow/spec/`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `AGENTS.md`, `skills/`, `agents/`, and the text of GitHub issues, PRs and comments.
+  - `stc`: load it before you write or revise Simplified Chinese text. This text includes `*.zh-CN.md`, decision cards, supervisor reports, follow-up reports, notifications, and Chinese replies to the user.
   - `ponytail-review`: run it as the self-review before each handover to the maintainer.
   - `oil-ui`: load it before design work on the board.
   - `docSkills`, `selfReview` and `designSkills` in `.github/apm/config.yml` set the same skills for the engine. The old path `.github/apm.example.yml` loads with a warning until the next formal release (#2248 ends the window). When you change this list, change those keys in the same PR.

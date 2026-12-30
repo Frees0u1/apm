@@ -219,8 +219,9 @@ test("READMEs: switcher both ways, and both link every docs page", () => {
   assert.ok(zh.includes('href="README.md"'), "README.zh-CN.md links the English version");
   const pages = fs.readdirSync(path.join(repoRoot, "docs")).filter((f) => f.endsWith(".md") && !["design.md", "skill-kit-maintenance.md", "workflow-kit-plan.md"].includes(f));
   for (const page of pages.filter((f) => !f.endsWith(".zh-CN.md"))) {
+    const zhTwin = page.replace(/\.md$/, ".zh-CN.md");
     assert.ok(en.includes(`docs/${page}`), `README.md links docs/${page}`);
-    assert.ok(zh.includes(`docs/${page}`), `README.zh-CN.md links docs/${page}`);
+    assert.ok(zh.includes(`docs/${page}`) || (pages.includes(zhTwin) && zh.includes(`docs/${zhTwin}`)), `README.zh-CN.md links docs/${page} or docs/${zhTwin}`);
   }
   // A Chinese page is reached from the switcher of its English page, and links back.
   for (const page of pages.filter((f) => f.endsWith(".zh-CN.md"))) {
