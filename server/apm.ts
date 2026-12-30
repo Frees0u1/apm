@@ -10,6 +10,7 @@
 // test/apm-panel.test.ts drives it with fakes.
 import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
+import { isMachineDecision } from "../shared/machine.mjs";
 import { permissionMatchSchema, replayPreviewSchema, type PermissionAnswerEntry, type PermissionEntryInput } from "../shared/permission-panel.ts";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
 import { githubReader, mergedPageOf, type MergedPr } from "./merged-page.ts";
@@ -151,8 +152,11 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
   const compact = typeof at === "number" ? false : Boolean(at.compact);
   const p = r.panel;
   const decisions = p?.decisions ?? [];
+  // A machine decision shows on the Machine page only (docs/board.md): the repository inbox and its wait count leave it out.
+  // `openDecisions` below still counts every decision, because the supervisor of the repository answers them.
+  const repoDecisions = decisions.filter((d) => !isMachineDecision(d));
   if (part === "inbox") {
-    const inbox = { repo, decisions: p?.decisions ?? [], permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
+    const inbox = { repo, decisions: repoDecisions, permissions: p?.permissions ?? [], noVerdict: p?.noVerdict ?? [], mergeQueue: p?.mergeQueue ?? null, supervisorMode: p?.supervisorMode, supervisorInbox: p?.supervisorInbox ?? null, error: r.error } satisfies Inbox;
     return compact ? compactInbox(inbox) : inbox;
   }
   if (part === "runs") {
@@ -184,7 +188,7 @@ export function partOf(repo: string, part: Part, r: Read, host: HostState | null
     pauses: (p?.runtime ?? []).filter((e) => e.kind === "pause"),
     overrides: (p?.runtime ?? []).filter((e) => e.kind === "override"),
     openDecisions: decisions.filter((d) => (d.notifySupervisor ?? d.notifyOverseer) !== false).length,
-    counts: { runs: p?.liveRuns ?? (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount({ decisions, permissions: p.permissions ?? [], mergeQueue: p.mergeQueue ?? null }) : 0 },
+    counts: { runs: p?.liveRuns ?? (p?.runs ?? []).filter((x) => (LIVE_RUN_STATES as readonly string[]).includes(x.state)).length, waits: p ? inboxCount({ decisions: repoDecisions, permissions: p.permissions ?? [], mergeQueue: p.mergeQueue ?? null }) : 0 },
   };
   return status;
 }

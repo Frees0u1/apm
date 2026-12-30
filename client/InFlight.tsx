@@ -7,13 +7,14 @@ import { useEffect, useState } from "react";
 import { Animated, Text, View } from "react-native";
 import type { Pr } from "../shared/contracts";
 import { useLiveAgentId } from "./Agents";
-import { inFlightFacts, type InFlightItem, type InFlightStage } from "./in-flight";
+import { inFlightFacts, inFlightFullText, type InFlightFact, type InFlightFactClass, type InFlightItem, type InFlightStage } from "./in-flight";
 import { open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
-import { useT, type MessageKey, type Translate } from "./i18n";
+import { getLanguage, useT, type MessageKey, type Translate } from "./i18n";
 import { Group, Title } from "./panel-kit";
 import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
+import { useBoardTimeZone } from "./language";
 import { useNow } from "./useNow";
 
 type Tone = "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted";
@@ -106,21 +107,28 @@ function InFlightRowView({ repo, row, first, now, pr, onOpenReview, openAgent }:
   repo: string; row: import("../shared/panel").InFlightRow; first: boolean; now: number; pr: Pr | undefined; onOpenReview(pr: Pr): void; openAgent?: (agentId: string) => void;
 }) {
   const t = useT();
+  const timeZone = useBoardTimeZone();
   const liveAgentId = useLiveAgentId({ repo, number: row.pr, issues: row.issues, agents: pr?.agents ?? [] });
-  const facts = inFlightFacts(row.stage, row.merge, now, t, row.wait);
+  const facts = inFlightFacts({ stage: row.stage, merge: row.merge, now, t, wait: row.wait, timeZone, locale: getLanguage() });
+  const full = inFlightFullText(row.stage, row.merge, now, t, row.wait);
   const position = row.stage === "next" ? row.merge?.position ?? null : null;
   const title = row.title ?? pr?.title ?? "";
   const target = pressTarget({ repo, n: row.pr, title, liveAgentId, openAgent, pr, onOpenReview }, t);
-  return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} />;
+  return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} full={full} />;
 }
 
-function Row({ first, n, title, stage, target, position, facts = [] }: {
+const TAG_FACTS: ReadonlySet<InFlightFactClass> = new Set(["step", "retry", "waitKind", "queuePosition", "reviewers", "inbox", "capacity", "quota", "paused"]);
+function Row({ first, n, title, stage, target, position, facts = [], full = [] }: {
   first: boolean; n: number; title: string | null; stage: InFlightStage | "planning";
-  target: { label: string; go: () => void }; position?: number | null; facts?: string[];
+  target: { label: string; go: () => void }; position?: number | null; facts?: InFlightFact[]; full?: string[];
 }) {
   const { c } = useUi();
   const t = useT();
-  const label = [target.label, t(IN_FLIGHT_STAGE[stage].word), position ? t("inFlight.row.position", { n: position }) : null, ...facts].filter(Boolean).join(", ");
+  const tags = facts.filter((f) => TAG_FACTS.has(f.class));
+  const fields = facts.filter((f) => f.class === "reason" || f.class === "clears" || f.class === "attempt" || f.class === "queuePause");
+  const legacy = facts.filter((f) => f.class === "legacy");
+  const fullText = full.length ? full : facts.map((f) => f.detail ?? f.label);
+  const label = [target.label, t(IN_FLIGHT_STAGE[stage].word), position ? t("inFlight.row.position", { n: position }) : null, ...fullText].filter(Boolean).join(", ");
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
   return (
     <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
@@ -131,9 +139,24 @@ function Row({ first, n, title, stage, target, position, facts = [] }: {
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], minWidth: 0 }}>
         <StageChip stage={stage} />
         {position ? <Position n={position} /> : null}
-        {facts.length ? <Text style={{ ...small, flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{facts.join(" · ")}</Text> : null}
+        {tags.map((f) => <FactTag key={`${f.class}:${f.label}`} text={f.label} />)}
+        {fields.length ? <Text style={{ ...small, flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{fields.map((f) => f.label).join(" · ")}</Text> : null}
+        {legacy.length ? <Text style={{ ...small, flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{legacy.map((f) => f.label).join(" · ")}</Text> : null}
       </View>
     </Press>
+  );
+}
+
+// One fact tag: the same quiet outline as the queue position, so tags read as facts and the stage chip keeps the tone.
+// A long tag never overflows the row: the tag keeps the row width and its text truncates with an ellipsis. The full
+// text stays in the accessible label of the row.
+function FactTag({ text }: { text: string }) {
+  const { c } = useUi();
+  const edge = edgeOn(c.border, c.foregroundMuted, [c.surface1]);
+  return (
+    <View style={{ flexShrink: 0, maxWidth: "100%", flexDirection: "row", alignItems: "center", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: edge }}>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: c.foregroundMuted, fontVariant: TABULAR }}>{text}</Text>
+    </View>
   );
 }
 

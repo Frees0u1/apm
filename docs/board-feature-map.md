@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-148 views, 413 sites.
+150 views, 416 sites.
 
 ## Board
 
@@ -23,6 +23,26 @@ Component `Toolbar` in `client/Screen.tsx`.
 | Toolbar › Refresh | control |
 | Toolbar › Settings | control |
 | Toolbar › View tabs | control |
+
+## Toolbar
+
+Component `MachineButton` in `client/MachinePage.tsx`.
+
+The count at its corner is the open machine items. Zero stays hidden. The button also shows in the reduced toolbar row above Onboarding.
+
+| Name | Kind |
+|---|---|
+| Toolbar › Machine | control |
+
+## Machine page
+
+Component `MachinePage` in `client/MachinePage.tsx`.
+
+The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.
+
+| Name | Kind |
+|---|---|
+| Machine page › Back | control |
 
 ## Repository title
 
@@ -164,7 +184,7 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub.
+An issue row opens the agent or the issue on GitHub. A PR row shows each repeated fact class as one outlined tag and the reason, clears, attempt and queue pause as short fields.
 
 | Name | Kind |
 |---|---|
@@ -1302,6 +1322,7 @@ Component `LogRow` in `client/NotificationsView.tsx`.
 | Name | Kind |
 |---|---|
 | Notifications › Show the card of an entry | control |
+| Notifications › Show Machine from an entry | control |
 
 ## GitHub settings
 
