@@ -24,6 +24,7 @@ import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { keptOptions, keptSince, readKept } from "./kept-read";
 import { reportDayStart } from "./report-day.ts";
+import { keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "./stats-day.ts";
 import { useReportDay } from "./useReportDay.ts";
 import { KeptMark } from "./KeptMark";
 
@@ -74,25 +75,21 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const yesterday = p.window === "yesterday";
   // The first instant of the previous report day: the day that holds the instant just before today's start.
   const since = yesterday ? new Date(reportDayStart(day.start - 1, day.zone)).toISOString() : null;
-  const key = (yesterday ? [...STATS_KEY, repo, p.window, day.zone ?? "", since] : [...STATS_KEY, repo, p.window]) as readonly unknown[];
+  const key = statsQueryKey(STATS_KEY, repo, p.window, day.zone, since);
   const q = useQuery({
     queryKey: key,
     enabled: !(yesterday && day.waiting),
     // The view shows no issue rows, so it asks for none and the server reads no issue titles.
     // The kept entry holds one window per repository with its figures: another window is a miss. A saved read the server
     // sent while it reads fresh figures (`stale`) is no good answer to keep.
-    queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => r.status === "ok" && !r.stale && (since === null || r.since === since), store: (r) => ({ window: p.window, data: r }) },
+    queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => keepsFresh(r, since), store: (r) => ({ window: p.window, data: r }) },
       () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined })),
-    ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => (s.window === p.window && (since === null || s.data.since === since) ? s.data : null) }),
+    ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => picksKept(s, p.window, since) }),
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
     // While a new window loads the previous figures stay; another repository's never stand in, nor those of an earlier Last day
     // (the day or the zone changed).
-    placeholderData: (prev, prevQuery) => {
-      if (prevQuery?.queryKey[2] !== repo) return undefined;
-      const oldDay = prevQuery.queryKey[3] === "yesterday" && yesterday && prevQuery.queryKey.slice(4).join() !== key.slice(4).join();
-      return oldDay ? undefined : prev;
-    },
+    placeholderData: (prev, prevQuery) => (keepsPlaceholder(prevQuery?.queryKey, key, repo) ? prev : undefined),
   });
   const data = q.data;
   const keptAt = keptSince(key, q);
