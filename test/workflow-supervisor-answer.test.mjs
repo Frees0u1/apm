@@ -1,10 +1,12 @@
 // `apm-flow supervisor answer`: the authorized Autopilot supervisor answers one pending worker request, once, with a reason.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { withBackend as factoryWithBackend } from "../workflow/lib/engine/backends/factory.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
@@ -71,9 +73,18 @@ for (const [provider, name, input] of [
 ]) {
   test(`#2468: ${provider} delivers one answer only for the same live capture (${input.command})`, async (t) => {
     const s = setup(t);
+    const git = (...args) => execFileSync("git", ["-C", s.root, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
     for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
       fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
+      fs.cpSync(file, path.join(s.root, file), { recursive: true });
     }
+    git("init", "-q", "-b", "main");
+    git("add", "-f", "client", "shared", "scripts", "package.json");
+    git("commit", "-q", "-m", "base");
+    const sha = git("rev-parse", "HEAD");
+    git("update-ref", "refs/remotes/origin/main", sha);
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+    writeRepoBase(s.dir, { branch: "main", sha });
     const subject = Array.isArray(input.command) ? input.command.join(" ") : input.command;
     const q = { id: HOOK.id, name, kind: "tool", input };
     s.seedRun([q], { provider, ask: { subject } });
