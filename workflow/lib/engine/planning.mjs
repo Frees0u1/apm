@@ -21,6 +21,7 @@ import { activeByRole, isActive, listRuns } from "./runs.mjs";
 import { allDecisions, openDecisions } from "./decisions.mjs";
 import { readWorks } from "./work.mjs";
 import { parkedReason, parkedWork } from "../parked.mjs";
+import { makeDuplicateChecker, openDuplicateAsk } from "./duplicate-work.mjs";
 
 
 // When a maintainer last answered a planner's question about the issue (the engine's own record: an `ask` decision of
@@ -132,7 +133,7 @@ export const readySkipped = (engine, snap, ready, queuedJobs = []) => {
 };
 
 // The planner jobs for this tick: [{ role: "planner", issue, phase: "plan", cause }].
-export function planJobs(engine, snap, runsList = listRuns(engineState(engine)), queued = []) {
+export function planJobs(engine, snap, runsList = listRuns(engineState(engine)), queued = [], { duplicateCheck = null } = {}) {
   if (!snap || engine.dryRun) return [];
   const config = engine.config;
   const gates = runtimeGates(engine.store ?? null);
@@ -164,12 +165,18 @@ export function planJobs(engine, snap, runsList = listRuns(engineState(engine)),
     issueTypes: config.issueTypes, exclude: config.dispatch?.backlog?.exclude ?? [], trust: config, labeler: () => null,
   }).map((c) => c.issue));
 
+  const checkDuplicate = duplicateCheck ?? makeDuplicateChecker({ state: engineState(engine), gh: engine.gh ?? null, defaultBranch: snap?.defaultBranch ?? null, now: engine.now() });
   const jobs = [];
   for (const i of order) {
     if (room <= 0) break;
     const st = planState(i, config);
     if (st.ok) continue;
     if (coveringPlanner(runsList, i.number, sinceOf(st, answeredAt(engine, i.number)))) continue;
+    const dup = checkDuplicate(i);
+    if (dup) {
+      openDuplicateAsk(engine, i, dup, engine.now());
+      continue;
+    }
     jobs.push({ role: "planner", issue: i.number, phase: "plan", issueType: typeOf(i), cause: `plan:${st.state}@${st.since ?? "-"}` });
     room--;
   }

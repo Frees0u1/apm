@@ -5,7 +5,7 @@ import { z } from "zod";
 import { poolName } from "./burn-rate.ts";
 import { followUpRefSchema, followUpReportSchema, type FollowUpRef } from "./follow-up-report.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
-import { FOR_YOU_CATEGORIES, IN_FLIGHT_STAGES } from "./for-you.mjs";
+import { FOR_YOU_CATEGORIES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
 import { supervisorCardStatusSchema } from "./panel-supervisor.ts";
 import { wireMessageSchema } from "./wire-message.ts";
@@ -17,7 +17,9 @@ export {
   CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, homeOfKey, isStepperKey, overrideUntil, parseValue, REPO_FILE, repoFileOf, resetLayerOf, saveTargetOf, showValue, splitSave, stepMin, stepText, stepValue, valueAt,
   type ConfigGroup, type ConfigRow, type KeyHome, type OverrideFor, type SaveSplit, type SaveTarget,
 } from "./panel-settings.ts";
+import { inFlightIssueRowSchema, inFlightRowSchema } from "./in-flight-wire.ts";
 import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
+export { inFlightIssueRowSchema, inFlightMergeSchema, inFlightRowSchema, inFlightStageSchema, inFlightWaitSchema, type InFlightIssueRow, type InFlightMerge, type InFlightRow, type InFlightWait } from "./in-flight-wire.ts";
 export {
   formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, NON_BLOCKING_MAX_MINUTES, NON_BLOCKING_MIN_MINUTES,
   nonBlockingSchema, parseNonBlockingWait, userWaitSuspendedSchema,
@@ -301,13 +303,14 @@ export const mergeEntrySchema = z.object({
   position: z.number().optional(), enqueuedAt: z.string().optional(),
 });
 export type MergeEntry = z.infer<typeof mergeEntrySchema>;
+const mergedFacts = { commits: z.number().optional(), additions: z.number().optional(), deletions: z.number().optional(), priority: z.string().optional(), epic: z.boolean().optional(), rework: z.number().optional() }; // optional: an older engine has none
 export const mergeQueueSchema = z.object({
   v: z.number().optional(), at: z.string().nullable().optional(), snapshotAt: z.string().nullable().default(null), paused: z.string().nullable().optional(),
   prs: z.array(mergeEntrySchema),
   holds: z.array(mergeEntrySchema).default([]),
   // The PRs that left the queue in the last 15 minutes, with the reason.
   recent: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), reason: z.string(), at: z.union([z.string(), z.number()]) })).optional(),
-  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]) })).default([]),
+  merged: z.array(z.object({ pr: z.number(), issue: z.number().nullable().optional(), title: z.string().nullable().optional(), sha: z.string().nullable().optional(), at: z.union([z.string(), z.number()]), ...mergedFacts })).default([]),
 });
 export type MergeQueue = z.infer<typeof mergeQueueSchema>;
 
@@ -332,7 +335,7 @@ const supervisorSchema = z.object({
   needsAuthorization: z.boolean().optional(),
   claim: z.object({ agentId: z.string(), bound: z.boolean() }).optional(), // the chat with the fresh claim; bound: autopilot rights are already its own
   waiting: z.string().nullable().optional(),
-  quiet: z.object({ until: z.string().nullable(), reason: z.string() }).optional(), // the provider is out of quota or paused: no brief until `until`
+  quiet: z.object({ until: z.string().nullable(), reason: z.string(), provider: z.string().nullable().optional() }).optional(), // the provider is out of quota or paused: no brief until `until`
   stale: z.object({
     pending: z.number(),
     oldestAt: z.string(),
@@ -482,7 +485,6 @@ export type LivePanel = z.infer<typeof livePanelSchema>;
 // of `livePanelState` that one subscription reads. `liveRuns` counts the live runs (the status part carries no run rows).
 export const liveStatusSchema = panelSchema.pick({ at: true, health: true, stale: true, alerts: true, supervisorMode: true, supervisorDeadLetters: true, supervisor: true, nonBlocking: true, hostThrottle: true, hostFseventsd: true, preflight: true, profile: true, runtime: true, narrative: true, outbox: true, watch: true, models: true, decisions: true, permissions: true, mergeQueue: true, attention: true, capacity: true, providers: true, queue: true }).extend({ liveRuns: z.number() });
 export const liveInboxSchema = panelSchema.pick({ at: true, followUps: true, decisions: true, permissions: true, noVerdict: true, mergeQueue: true, supervisorMode: true, supervisorInbox: true });
-export const inFlightStageSchema = z.enum(IN_FLIGHT_STAGES as [typeof IN_FLIGHT_STAGES[number], ...typeof IN_FLIGHT_STAGES[number][]]);
 export const forYouItemSchema = z.discriminatedUnion("kind", [
   z.object({
     key: z.string(),
@@ -536,37 +538,12 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type ForYouItem = z.infer<typeof forYouItemSchema>;
-// A compact row leaves out each null fact, so each one defaults to null.
-export const inFlightMergeSchema = z.object({
-  why: z.string().nullable().default(null),
-  // What clears the hold; optional so a feed of an older engine still parses.
-  clears: z.string().nullable().optional(),
-  until: z.string().nullable().default(null),
-  step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().default(null),
-  attempts: z.number().nullable().default(null),
-  position: z.number().nullable().default(null),
-  paused: z.string().nullable().default(null),
-});
-export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
 // One merged PR of the Recently merged section. A page of older merges (`apm.merged.page`) has the same rows.
-export const mergedRowSchema = z.object({ pr: z.number(), title: z.string().nullable(), sha: z.string().nullable(), at: z.string() });
+export const mergedRowSchema = z.object({ pr: z.number(), title: z.string().nullable(), sha: z.string().nullable(), at: z.string(), ...mergedFacts });
 export type MergedRow = z.infer<typeof mergedRowSchema>;
 export const mergedPageSchema = z.object({ rows: z.array(mergedRowSchema), more: z.boolean() });
 export type MergedPage = z.infer<typeof mergedPageSchema>;
 export const MERGED_PAGE = 2;
-export const inFlightRowSchema = z.object({
-  pr: z.number(),
-  title: z.string().nullable(),
-  stage: inFlightStageSchema,
-  // A compact row leaves out `reason`, `reasonMsg`, `position` and `updatedAt`, which the In flight list does not read.
-  reason: z.string().default(""),
-  reasonMsg: wireMessageSchema.optional(),
-  position: z.number().default(0),
-  merge: inFlightMergeSchema.nullable().default(null),
-  issues: z.array(z.number()),
-  updatedAt: z.string().nullable().default(null),
-});
-export type InFlightRow = z.infer<typeof inFlightRowSchema>;
 // A compact `apm.for-you` model leaves out empty `handled`, `followUps` and `recentlyMerged` lists (they default here).
 export const forYouSchema = z.object({
   needsYou: z.object({
@@ -582,6 +559,7 @@ export const forYouSchema = z.object({
     total: z.number(),
   }),
   inFlight: z.array(inFlightRowSchema).default([]),
+  inFlightIssues: z.array(inFlightIssueRowSchema).default([]),
   // The follow-up records of the repository for the list (apm.for-you); absent in a panel from an older engine.
   followUps: z.array(followUpRowSchema).optional(),
   // The 2 newest merges, newest first. `at` is an ISO time.
@@ -781,7 +759,7 @@ export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLI
     slow = slowAlert.msg ? msg(slowAlert.msg.key as KitMessageKey, slowAlert.text, slowAlert.msg.vars) : slowAlert.text;
   }
   const attention = p?.attention ?? 0;
-  return { state: "running", line: [tick, slow, supervisor, msg("kit.panel.status.header.attention", `${attention} need attention`, { count: attention })].filter(Boolean).join(" · ") };
+  return { state: "running", line: [tick, slow, supervisor, msg("kit.panel.status.header.attention", `${attention} ${plural(attention, "needs", "need")} attention`, { count: attention })].filter(Boolean).join(" · ") };
 }
 
 // The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,

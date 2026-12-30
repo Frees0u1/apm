@@ -10,6 +10,8 @@ export type MergeQueueEntryLike = {
 };
 
 export type RunLike = {
+  title?: string | null;
+  agentId?: string | null;
   role?: string | null;
   state: string;
   ref?: { issue?: number | null; pr?: number | null } | null;
@@ -20,11 +22,19 @@ export type QueuedJobLike = {
   phase?: string | null;
   issue?: number | null;
   pr?: number | null;
+  attempt?: number | null;
+  at?: string | null;
+  reasons?: readonly string[] | null;
+  selfClearing?: boolean | null;
   job?: {
     role?: string | null;
     phase?: string | null;
     issue?: number | null;
     pr?: number | null;
+    attempt?: number | null;
+    at?: string | null;
+    reasons?: readonly string[] | null;
+    selfClearing?: boolean | null;
   } | null;
 };
 

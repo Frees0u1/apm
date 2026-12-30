@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { EPIC_ITEM_LABEL, INTAKE_STATES, REQUEST_ID, appendRequestMarker, markerOf, requestMarker, validateEpicDraft, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
+import { DUPLICATE_TITLE_MODES, EPIC_ITEM_LABEL, INTAKE_STATES, REQUEST_ID, appendRequestMarker, findDuplicateOpenIssues, markerOf, requestMarker, validateEpicDraft, validateIntakeDraft, verifyIntakeIssue } from "../../shared/intake.mjs";
+import { ignore } from "../../shared/ignore.mjs";
 import { sameName } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { fileChildren, filedChildren } from "./children.mjs";
@@ -148,8 +149,81 @@ export function fetchObservedIssue(number, { gh, config, repo }) {
 // An epic draft has `items` (shared/intake.mjs validateEpicDraft).
 const isEpicDraft = (draft) => draft?.items !== undefined;
 
-export function checkRequest(draft, config) {
-  return isEpicDraft(draft) ? validateEpicDraft(draft, config) : validateIntakeDraft(draft, config);
+const duplicateTitleModeOf = (config) => {
+  const mode = config?.intake?.duplicateTitle;
+  return DUPLICATE_TITLE_MODES.includes(mode) ? mode : "warn";
+};
+
+const formatDuplicateMatch = (issue, prefix = "") =>
+  `${prefix}open issue with the same normalized title: #${issue.number} ${String(issue.title ?? "").trim()}`;
+
+function listOpenIssues({ gh, repo }) {
+  const raw = gh(["api", `repos/${repo}/issues?state=open&per_page=100`, "--paginate", "--slurp"]);
+  const pages = typeof raw === "string" ? JSON.parse(raw || "[]") : raw;
+  return (pages || []).flat().filter((i) => i && !i.pull_request && String(i.state || "").toLowerCase() !== "closed");
+}
+
+function duplicateTitleMessages(normalized, openIssues, excludeId = null) {
+  let candidates = openIssues;
+  if (excludeId) {
+    const ownMarkers = new Set([excludeId, ...(normalized.items ?? []).map((item) => `${excludeId}-${item.key}`)]);
+    candidates = openIssues.filter((i) => !ownMarkers.has(markerOf(i?.body)));
+  }
+  const messages = findDuplicateOpenIssues(normalized.title, candidates).map((m) => formatDuplicateMatch(m));
+  for (const item of normalized.items ?? []) {
+    for (const m of findDuplicateOpenIssues(item.title, candidates)) {
+      messages.push(formatDuplicateMatch(m, `item ${item.key}: `));
+    }
+  }
+  return messages;
+}
+
+function resolveDuplicateCheck(checked, config, { openIssues, gh, repo, excludeId = null, skipOnError = false } = {}) {
+  const mode = duplicateTitleModeOf(config);
+  if (!checked.ok || mode === "off") return { mode, messages: [] };
+  let issues = Array.isArray(openIssues) ? openIssues : null;
+  if (!issues) {
+    if (typeof gh !== "function" || !repo) return { mode, messages: [] };
+    try {
+      issues = listOpenIssues({ gh, repo });
+    } catch (e) {
+      if (!skipOnError) throw e;
+      ignore("duplicate title lookup skipped", e);
+      return { mode, messages: [] };
+    }
+  }
+  return { mode, messages: duplicateTitleMessages(checked.normalized, issues, excludeId) };
+}
+
+function optionalCheckTarget({ upstream, repo, config, root, makeGh, repoSlug }) {
+  let slug = repo;
+  if (!upstream && !slug) {
+    try {
+      slug = repoSlug(config.root);
+    } catch (e) {
+      ignore("no repository slug for request check duplicate lookup", e);
+      return {};
+    }
+  }
+  if (!slug || slug.startsWith("local/")) return {};
+  let g;
+  try {
+    g = makeGh(root);
+  } catch (e) {
+    ignore("gh runner unavailable for request check duplicate lookup", e);
+    return {};
+  }
+  if (typeof g?.gh !== "function") return {};
+  return { repo: slug, gh: (args, input) => (input === undefined ? g.gh(...args) : g.ghInput(args, input)) };
+}
+
+export function checkRequest(draft, config, opts = {}) {
+  const checked = isEpicDraft(draft) ? validateEpicDraft(draft, config) : validateIntakeDraft(draft, config);
+  if (!checked.ok) return checked;
+  const dup = resolveDuplicateCheck(checked, config, { ...opts, skipOnError: true });
+  if (!dup.messages.length) return checked;
+  if (dup.mode === "error") return { ...checked, ok: false, errors: [...checked.errors, ...dup.messages] };
+  return { ...checked, warnings: dup.messages };
 }
 
 export function verifyRequest(number, requested, { gh, config, repo }) {
@@ -292,6 +366,9 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   if (!checked.ok) return { ok: false, stage: "validate", errors: checked.errors };
   const id = requestId || randomUUID();
   if (!REQUEST_ID.test(id)) return { ok: false, stage: "validate", errors: [`invalid request id "${id}" (letters, digits and hyphens only)`] };
+  const dup = resolveDuplicateCheck(checked, config, { gh, repo, excludeId: id });
+  if (dup.messages.length && dup.mode === "error") return { ok: false, stage: "validate", errors: dup.messages };
+  const warnings = dup.mode === "warn" ? dup.messages : [];
   const n = checked.normalized;
   const issues = listFiledIssues({ gh, repo, since });
   const hit = issues.find((i) => markerOf(i.body) === id);
@@ -308,7 +385,11 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   }
   // The shape fileChildren reads: json(...args) and gh(...args) over the string runner, with the repository filled in.
   const fill = (args) => args.map((a) => (String(a).startsWith("repos/{owner}/{repo}") ? `repos/${repo}${String(a).slice("repos/{owner}/{repo}".length)}` : a));
-  const g = { gh: (...args) => gh(fill(args)), json: (...args) => JSON.parse(gh(fill(args)) || "null") };
+  const g = {
+    gh: (...args) => gh(fill(args)),
+    json: (...args) => JSON.parse(gh(fill(args)) || "null"),
+    openIssues: () => listOpenIssues({ gh, repo }),
+  };
   let filed;
   try {
     filed = fileChildren(g, config, { labels: epic.labels, body: epic.body }, epic.number, n.items, n.state, {
@@ -335,19 +416,18 @@ function fileEpic(draft, { gh, config, repo, requestId, since }) {
   const epicRead = readBackIssue(epic.number, { type: n.type, state: n.state, ...(priority ? { priority } : {}) }, { gh, config, repo, created, wantLabels: [EPIC_ITEM_LABEL] });
   const items = n.items.map((it) => {
     const now = filed.find((f) => f.key === it.key);
-    const deps = it.dependsOn.map((d) => (typeof d === "number" ? d : nums[d]));
+    const deps = it.dependsOn.map((d) => (typeof d === "number" ? d : nums[d])).filter((d) => d !== nums[it.key]);
     const requested = { type: it.type, state: n.state, ...(priority ? { priority } : {}), parent: epic.number, dependencies: deps };
     // An item an earlier run created (found by its marker) is not created now, and may be past intake.
     const madeNow = Boolean(now) && !now.reused;
     const r = readBackIssue(nums[it.key], requested, { gh, config, repo, created: madeNow, wantLabels: [it.size, it.mode], rerunId: it.mode ? id : null });
     // Native relations are best effort at create time: report a blocked-by relation that failed (the parent check covers the sub-issue).
-    // A reused item may have the relation already, and GitHub refuses a duplicate: the Depends on lines carry the check.
-    const relations = now?.reused ? [] : (now?.relationErrors ?? []).filter((m) => !m.startsWith("sub-issue"));
+    const relations = (now?.relationErrors ?? []).filter((m) => !m.startsWith("sub-issue"));
     const diffs = [...(r.differences ?? []), ...relations.map((m) => ({ field: "relation", requested: m, observed: null, message: `relation: ${m}` }))];
     return { key: it.key, ...r, created: madeNow, ...(r.differences ? { differences: diffs, ok: diffs.length === 0, recovery: recoveryActionsFor(diffs, { repo, number: nums[it.key], requested }) } : {}) };
   });
   const ok = [epicRead, ...items].every((r) => r.ok);
-  return { ok, stage: "readback", requestId: id, created, recovered: !created, number: epic.number, url: epic.url, epic: { created, ...epicRead }, items };
+  return { ok, stage: "readback", requestId: id, created, recovered: !created, number: epic.number, url: epic.url, epic: { created, ...epicRead }, items, ...(warnings.length ? { warnings } : {}) };
 }
 
 // With `upstream`, the issue goes to a repository the filer may not triage (the kit's): GitHub drops labels and the
@@ -362,6 +442,9 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
   if (!checked.ok) return { ok: false, stage: "validate", errors: checked.errors };
   const id = requestId || randomUUID();
   if (!REQUEST_ID.test(id)) return { ok: false, stage: "validate", errors: [`invalid request id "${id}" (letters, digits and hyphens only)`] };
+  const dup = resolveDuplicateCheck(checked, config, { gh, repo, excludeId: id });
+  if (dup.messages.length && dup.mode === "error") return { ok: false, stage: "validate", errors: dup.messages };
+  const warnings = dup.mode === "warn" ? dup.messages : [];
   const n = checked.normalized;
   const requested = { type: n.type, state: n.state, labels: n.labels };
   const body = appendRequestMarker(n.body, id);
@@ -376,7 +459,7 @@ export function fileRequest(draft, { gh, config, repo, requestId, since, upstrea
     found = { number: r.made.number, url: r.made.html_url ?? null };
     created = true;
   }
-  const base = { requestId: id, created, recovered: !created, number: found.number, url: found.url };
+  const base = { requestId: id, created, recovered: !created, number: found.number, url: found.url, ...(warnings.length ? { warnings } : {}) };
   const priorityNames = (config.labels ?? []).filter((l) => l.group === "priority").map((l) => l.name);
   const priority = n.labels.find((l) => priorityNames.includes(l));
   let verify;
@@ -417,11 +500,17 @@ function formatIssueBlock(label, r) {
 export function formatFile(result) {
   if (result.stage === "validate" || result.stage === "privacy") return result.errors.map((e) => `error: ${e}`).join("\n");
   if (result.epic) {
-    return [`request id ${result.requestId}: ${result.ok ? "ok" : "differences found"}`, ...formatIssueBlock("epic", result.epic), ...result.items.flatMap((i) => formatIssueBlock(`item ${i.key}`, i))].join("\n");
+    return [
+      `request id ${result.requestId}: ${result.ok ? "ok" : "differences found"}`,
+      ...(result.warnings ?? []).map((w) => `warning: ${w}`),
+      ...formatIssueBlock("epic", result.epic),
+      ...result.items.flatMap((i) => formatIssueBlock(`item ${i.key}`, i)),
+    ].join("\n");
   }
   const lines = [];
   if (result.number) lines.push(`#${result.number}: ${result.created ? "created" : "found by marker"} (request id ${result.requestId})${result.url ? ` ${result.url}` : ""}`);
   else lines.push(`request id ${result.requestId}`);
+  for (const w of result.warnings ?? []) lines.push(`warning: ${w}`);
   for (const e of result.errors ?? []) lines.push(`error: ${e}`);
   if (result.observed) lines.push(`observed: type=${result.observed.type ?? "none"} state=${result.observed.state ?? "none"} priority=${result.observed.priority ?? "none"}`);
   if (result.note) lines.push(`note: ${result.note}`);
@@ -439,7 +528,9 @@ export function formatCheck(result) {
     if (n.labels.length) parts.push(`labels: ${n.labels.join(", ")}`);
     if (n.mode) parts.push(`mode: ${n.mode}`);
     if (n.items) parts.push(`epic with ${n.items.length} item${n.items.length === 1 ? "" : "s"}: ${n.items.map((i) => i.key).join(", ")}`);
-    return `ok (${parts.join("; ")})`;
+    const head = `ok (${parts.join("; ")})`;
+    if (!result.warnings?.length) return head;
+    return [head, ...result.warnings.map((w) => `warning: ${w}`)].join("\n");
   }
   return result.errors.map((e) => `error: ${e}`).join("\n");
 }
@@ -452,8 +543,8 @@ export function formatVerify(result) {
   return [header, obsLine, ...result.differences.map((d) => `- ${d.message}`)].join("\n");
 }
 
-// Load repository config for request check/verify: uses the active profile when present,
-// otherwise reads .github/apm.example.yml so read-only checks work in CI or fresh checkouts.
+// Load repository config for request check/verify: uses the active profile when present.
+// Otherwise it tries .github/apm/config.yml first and .github/apm.example.yml second (with a warning) so read-only checks work in CI or fresh checkouts.
 // The draft of `request check` and `request file`: the --file JSON with the option values put over it.
 export function mergeDraft(base, { title, body, type, state, labels = [] }) {
   return {
@@ -646,7 +737,10 @@ export function runRequestCli({ sub, rootFor, kit, flag, option, options, positi
     const type = option("--type", undefined);
     const state = option("--state", undefined);
     const draft = mergeDraft(base, { title, body, type, state, labels: options("--label") });
-    const result = checkRequest(withEnv(draft), config);
+    const target = duplicateTitleModeOf(config) === "off"
+      ? {}
+      : optionalCheckTarget({ upstream, repo, config, root, makeGh, repoSlug });
+    const result = checkRequest(withEnv(draft), config, target);
     log(jsonOut ? JSON.stringify(result, null, 2) : formatCheck(result));
     return result.ok ? 0 : 1;
   }

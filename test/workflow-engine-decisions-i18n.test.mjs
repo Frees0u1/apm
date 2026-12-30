@@ -6,8 +6,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { renderMessage } from "../shared/i18n/render.mjs";
+
+test("missing item explanations name the action in both languages", () => {
+  for (const code of ["tier0", "sandbox", "write", "network", "program", "unmatched"]) {
+    const msg = { key: "kit.followUpMissing.why." + code, vars: { id: "fu-1" } };
+    assert.match(renderMessage("en", msg, ""), /edit fu-1.*ignore/);
+    assert.match(renderMessage("zh-CN", msg, ""), /edit fu-1.*忽略/);
+  }
+});
 import { askStep, openAsk } from "../workflow/lib/engine/asks.mjs";
 import { blockedStep } from "../workflow/lib/engine/blocked.mjs";
+import { openDuplicateAsk } from "../workflow/lib/engine/duplicate-work.mjs";
 import { DECISION_KINDS, decide, describeDecision, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { holdForHandback } from "../workflow/lib/engine/handback.mjs";
 import { evaluateHostHealth, noteTransportStartFailure } from "../workflow/lib/engine/host-health.mjs";
@@ -240,6 +249,42 @@ test("AC-2: stalled.mjs cards (every retryOption branch, stallOptions, handoffDe
     assert.equal(ids.length, 1, c.name);
     const d = readDecision(engine.state, ids[0]);
     assertCardMessagesMatch(d, c.name);
+  }
+
+  // implementer stalled card with repin option when active profile resolves a different model
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir, {
+      config: {
+        root: dir,
+        maintainers: ["alice"],
+        branchPrefix: "agent/issue-",
+        board: { unblockTo: "Ready" },
+        labels: [{ name: "Explore", group: "mode" }],
+        dispatch: { provider: "codex", providers: ["codex"], roles: { implementer: ["codex"] } },
+        providers: {
+          codex: {
+            command: ["codex", "exec"],
+            tiers: { light: "gpt-6-luna", standard: "gpt-6.2-sol" },
+            models: { Explore: "standard", default: "standard" },
+            efforts: { standard: "medium", default: "medium" },
+          },
+        },
+      },
+    });
+    bindAgent(engine.state, 77, {
+      agent: { kind: "paseo", agentId: "ag-77" }, provider: "codex", model: "gpt-6-luna", thinking: "low", worktree: dir,
+    }, "test", T0);
+    recordStall(engine.state, {
+      key: "implementer:77", kind: "implementer", issue: 77, provider: "codex", model: "gpt-6-luna",
+      reason: "light model failed", at: new Date(T0).toISOString(),
+    }, T0);
+    const snap = { issues: [{ number: 77, title: "Explore issue", labels: [{ name: "Explore" }] }], prs: [] };
+    const ids = openStallDecisions(engine, snap, T0);
+    assert.equal(ids.length, 1);
+    const d = readDecision(engine.state, ids[0]);
+    assert.ok(d.options.some((o) => o.id === "repin" && o.maintainerOnly));
+    assertCardMessagesMatch(d, "implementer-repin");
   }
 
   // handoffDecision
@@ -686,6 +731,15 @@ test("AC-2 (#1974): exhaustive guard covers every DECISION_KINDS entry, every fi
   fixedEngineCards.push({ source: "host-health.mjs", card: openHostFaultCard(t) });
   fixedEngineCards.push({ source: "follow-up-missing.mjs", card: openFollowUpMissingFixture(t) });
   fixedEngineCards.push({ source: "follow-up-missing.mjs (neutral title)", card: openFollowUpMissingFixture(t, "other") });
+  // ask: duplicate-work.mjs (completed issue and merged PR variants)
+  {
+    const dir = makeDir(t);
+    const engine = makeEngine(dir);
+    const issueCard = openDuplicateAsk(engine, { number: 201, title: "Fix cache" }, { kind: "issue", number: 10, id: "issue-10", title: "Fix cache", source: "github" }, T0).decision;
+    const prCard = openDuplicateAsk(engine, { number: 202, title: "Add widget" }, { kind: "pr", number: 20, id: "pr-20", title: "Add widget", source: "local" }, T0).decision;
+    fixedEngineCards.push({ source: "duplicate-work.mjs (issue)", card: issueCard });
+    fixedEngineCards.push({ source: "duplicate-work.mjs (pr)", card: prCard });
+  }
 
   // Every kind in DECISION_KINDS must be exercised.
   const seenKinds = new Set(fixedEngineCards.map((x) => x.card.kind));

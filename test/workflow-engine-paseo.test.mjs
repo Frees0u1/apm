@@ -399,6 +399,9 @@ test("paseo: a missing SDK says so instead of blaming the daemon", async () => {
 
 test("paseo: helpers for turns, modes and agent views", () => {
   assert.equal(finalTurn([]), null);
+  const error = "failed to construct executor: unknown model key retired: model not found";
+  assert.deepEqual(finalTurn([{ turnId: "t", timestamp: "T", item: { type: "error", message: error } }]),
+    { id: "t", text: "", at: "T", error });
   assert.equal(finalTurn([{ item: { type: "user_message", text: "x" } }]), null);
   // The delivered text starts at the last message holding the block; a block-only message keeps the details before it.
   const say = (...texts) => texts.map((text, i) => ({ turnId: "t", timestamp: String(i), item: { type: "assistant_message", text } }));

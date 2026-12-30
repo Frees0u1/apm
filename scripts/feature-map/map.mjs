@@ -22,6 +22,7 @@ export const GROUPS = [
   { view: "Onboarding", file: "SettingsView.tsx", component: "Onboarding", controls: [["Connect repository", '{t("settings.board.connectA11y")}']] },
 
   // ── Tasks ────────────────────────────────────────────────────
+  { view: "Tasks", file: "TaskBoard.tsx", component: "EmptyTasks", controls: [["New request", "{t(\"requests.compose.title\")}"]] },
   { view: "Tasks", file: "TaskBoard.tsx", component: "TaskBoard", note: "The Trackers section is the last column. It holds each epic and each standalone split parent, by repository and issue number. It is not a state: nothing drops in it and the Move sheet does not list it.", sheets: [["Move sheet", "{picking ? `#${picking.number}` : t(\"tasks.move.title\")}"]], controls: [["Move target", "{columnTitle(s, t)}"], ["Move sheet action", "{`${t.message({ key: SHEET_ACTION_KEYS[a.kind] }, a.label)} #${picking.number}`}"]] },
   { view: "Block dialog", file: "TaskBoard.tsx", component: "BlockBody", sheets: [["Block dialog", "{t(\"tasks.block.title\", { ref: refOf(target, multi) })}"]], controls: [["Cancel", "{t(\"common.cancel\")}"], ["Block", "{t(\"tasks.block.a11y\", { ref: refOf(target, multi) })}"]] },
   { view: "Multiline field", file: "TaskBoard.tsx", component: "Multiline", controls: [["Text field", "{label}"]] },
@@ -49,7 +50,7 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
-  { view: "In flight row", file: "InFlight.tsx", component: "InFlightRowView", controls: [["Open agent, review or GitHub", "{label}"]] },
+  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
   { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}"], ["Follow-up", '{t("merged.followUpA11y", { pr: row.pr })}']] },
@@ -69,7 +70,7 @@ export const GROUPS = [
   },
   { view: "Report", file: "FollowUps.tsx", component: "DetailsGroup", controls: [["Details", '{t(open ? "followUp.hideDetailsA11y" : "followUp.showDetailsA11y")}']] },
   { view: "Report", file: "FollowUps.tsx", component: "ReportButton", controls: [["Report now", '{t("followUp.reportNowA11y", { title: f.title })}'], ["Try now", '{t("followUp.tryNowA11y", { title: f.title })}']] },
-  { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at, timeZone), status: statusText(r.status, t) })}']] },
+  { view: "Report", file: "FollowUps.tsx", component: "HistoryList", controls: [["History", '{t("followUp.historyOpen", { time: whenText(r.at, timeZone, getLanguage()), status: statusText(r.status, t) })}']] },
   {
     view: "Report", file: "FollowUps.tsx", component: "ScheduleRow",
     controls: [["Schedule", '{t("followUp.scheduleSwitchA11y", { title: f.title })}'], ["Edit", '{t("followUp.editA11y", { title: f.title })}'], ["Edit schedule", '{t("followUp.editScheduleA11y", { title: f.title })}']],
@@ -101,6 +102,13 @@ export const GROUPS = [
     controls: [
       ["Title", '{t("followUp.form.title")}'], ["Issue or PR", '{t("followUp.form.subject")}'], ["Question", '{t("followUp.form.question")}'],
       ["Hints", '{t("followUp.form.hints")}'], ["End date", '{t("followUp.form.until")}'],
+    ],
+  },
+  {
+    view: "Edit follow-up", file: "FollowUpForms.tsx", component: "RewriteBox",
+    controls: [
+      ["Instruction", '{t("followUp.rewrite.instruction")}'], ["Rewrite", '{t("followUp.rewrite.runA11y")}'],
+      ["Accept", '{t("followUp.rewrite.acceptA11y")}'], ["Discard", '{t("followUp.rewrite.discardA11y")}'],
     ],
   },
   {
@@ -166,7 +174,7 @@ export const GROUPS = [
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "DecisionCard",
     controls: [
-      ["Answer", "{answerA11y(o)}"], ["Workflow answer", "{answerA11y(o, recommendedWorkflow?.id === o.id)}"],
+      ["Workflow answer", "{answerA11y(o, recommendedWorkflow?.id === o.id)}"],
       ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'], ["Copy run ID", '{t("needsYou.decision.copyRunA11y", { run: runId })}'],
       ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'],
       ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}'], ["Cancel confirm", "{cancelConfirmA11y(o)}"],
@@ -233,6 +241,7 @@ export const GROUPS = [
   { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", '{t("supervisor.outbox.title")}']] },
   { view: "APM row", file: "panel-kit.tsx", component: "Row", controls: [["Row", "{p.label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", '{t("engine.banner.copyFix")}'], ["Create new supervisor", '{t("engine.banner.createSupervisorA11y")}'], ["Bind this chat", '{t("engine.banner.bindChatA11y")}']] },
+  { view: "Engine control", file: "EngineChips.tsx", component: "EngineChips", controls: [["Attention chip", '{t(ACTION_A11Y[action], { label: x.label })}']] },
   {
     view: "Engine control", file: "EnginePanel.tsx", component: "EngineActions",
     controls: [["On/off menu", '{t("engine.control.menuA11y")}'], ["Tick now", '{t("engine.action.retryNowA11y")}'], ["Start supervisor", '{t("engine.action.startSupervisorA11y")}'], ["Set up APM", '{t("engine.action.setUpA11y")}'], ["Open supervisor", '{t("engine.action.openSupervisorA11y")}']],
@@ -374,7 +383,7 @@ export const GROUPS = [
   },
   {
     view: "Notifications", file: "NotificationsView.tsx", component: "NotificationsView",
-    controls: [["Back", '{t("settings.notifications.backA11y")}'], ["Channel of an event", '{t("settings.notifications.channelOf", { id: row.id })}']],
+    controls: [["Back", '{t("settings.notifications.backA11y")}'], ["Channel of an event", '{t("settings.notifications.channelOf", { id: label })}']],
   },
   { view: "Notifications", file: "NotificationsView.tsx", component: "LogRow", controls: [["Show the card of an entry", "{label}"]] },
   {
@@ -402,7 +411,7 @@ export const GROUPS = [
   },
   {
     view: "Settings", file: "SettingsView.tsx", component: "TimeZoneSettings",
-    controls: [["Time zone", "{t(\"settings.timeZone.row\")}"], ["Time zone save", "{t(\"settings.timeZone.saveA11y\")}"], ["Time zone reset", "{t(\"settings.timeZone.resetA11y\", { zone: host })}"]],
+    controls: [["Report time zone", "{t(\"settings.timeZone.row\")}"], ["Time zone reset", "{t(\"settings.timeZone.resetA11y\", { zone: host })}"]],
   },
   {
     view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", '{picking === "model" ? t("settings.board.model") : t("settings.board.draftingAgent")}']],

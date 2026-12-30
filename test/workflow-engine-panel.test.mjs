@@ -18,7 +18,7 @@ import { answerPermission, brokerRequests } from "../workflow/lib/engine/permiss
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { markOpened, writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
-import { attentionRunRows, readQueueView, runRows } from "../workflow/lib/engine/reads.mjs";
+import { attentionRunRows, readQueueView, readRunRows, runRows } from "../workflow/lib/engine/reads.mjs";
 import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mjs";
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
@@ -47,6 +47,22 @@ function setup(t) {
   };
   return { dir, store, config, backend, engine, start, tick: (ms) => (clock += ms) };
 }
+
+test("panel and live status show the profile selected for this repository (#2474)", (t) => {
+  const { dir, store, config } = setup(t);
+  const input = { dir, store, config, now: T0 };
+  const settings = path.join(store.env.APM_CONFIG_HOME, "settings.yml");
+  for (const [yaml, name] of [
+    ["profiles: { default: fast }", "fast"],
+    ["profiles: { default: fast, repos: { acme/widgets: slow } }", "slow"],
+    ["profiles: {}", null],
+    ["profiles: [", null],
+  ]) {
+    fs.writeFileSync(settings, yaml);
+    assert.equal(panelState(input).profile.name, name);
+    assert.equal(liveStatusPart(input).profile.name, name);
+  }
+});
 
 test("panel: supervisorDeadLetters counts the dead, unacked ledger entries of the log; retired or acked records stay history (#1155, #1294)", (t) => {
   const { dir, store, config, engine } = setup(t);
@@ -727,6 +743,55 @@ test("runs: a run that leaves attention between pages is missed by the next page
   assert.deepEqual(fresh.runs.map((r) => r.run).slice(0, 3), ["f0", "fail1", "f1"]);
 });
 
+test("readRunRows: full scan by default preserves recently routed runs from older admission days; recentDays narrows with --since, widens for an older --before cursor, and restarts on missing cursor (#2450)", (t) => {
+  const { dir } = setup(t);
+  const oldAt = T0 - 5 * 24 * 3600_000;
+  const recentAt = T0 - 3600_000;
+  // Admitted 5 days ago, cancelled and routed today: leaves active.json and stays in its admission-day folder.
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 1, run: "old1" }, oldAt), oldAt);
+  transition(dir, "old1", "cancelled", { routed: { next: "none" } }, recentAt);
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", issue: 2, run: "new1" }, recentAt), recentAt);
+  transition(dir, "new1", "cancelled", { routed: { next: "none" } }, recentAt);
+  // Spy on state.runs.list calls via a wrapper state.
+  const real = filesState(dir);
+  const listFilters = [];
+  const spied = {
+    ...real,
+    runs: {
+      ...real.runs,
+      list: (filter = {}) => {
+        listFilters.push(filter);
+        return real.runs.list(filter);
+      },
+    },
+  };
+  // Default CLI form (recentDays: false) scans the full registry and includes the recently routed run from 5 days ago.
+  const full = readRunRows(spied, { since: "24h", before: null, limit: "50", now: T0 });
+  assert.deepEqual(full.runs.map((r) => r.run), ["new1", "old1"]);
+  assert.equal(full.restarted, false);
+  assert.equal(listFilters.length, 1);
+  assert.equal(listFilters[0].since, undefined);
+  // Explicit recentDays: true narrows the disk scan with `{ since }` (omitting older admission-day folders).
+  listFilters.length = 0;
+  const narrowed = readRunRows(spied, { since: "24h", before: null, limit: "50", recentDays: true, now: T0 });
+  assert.deepEqual(narrowed.runs.map((r) => r.run), ["new1"]);
+  assert.equal(narrowed.restarted, false);
+  assert.equal(listFilters.length, 1);
+  assert.equal(listFilters[0].since, T0 - 24 * 3600_000);
+  // A --before cursor naming a run in an older day folder widens to the full registry and preserves anchor (`restarted: false`).
+  listFilters.length = 0;
+  const afterOld = readRunRows(spied, { since: "24h", before: "old1", limit: "50", recentDays: true, now: T0 });
+  assert.equal(afterOld.restarted, false);
+  assert.deepEqual(afterOld.runs.map((r) => r.run), []);
+  assert.equal(listFilters.length, 2, "narrowed first, then widened when cursor was outside the window");
+  // A --before cursor that does not exist anywhere restarts at the first page with `restarted: true`.
+  listFilters.length = 0;
+  const missing = readRunRows(spied, { since: "24h", before: "nope", limit: "50", recentDays: true, now: T0 });
+  assert.equal(missing.restarted, true);
+  assert.deepEqual(missing.runs.map((r) => r.run), ["new1", "old1"]);
+  assert.equal(listFilters.length, 2);
+});
+
 test("liveRunSet: merges the index with the card facts, newer updated wins, a tie keeps the indexed record (#1303)", (t) => {
   const { dir, engine } = setup(t);
   startedRun(dir, "live1", T0 - 2000, "running");
@@ -1236,4 +1301,27 @@ test("a stored record without lastSkip or seenAt reads both as null, and both pa
   assert.deepEqual([row.lastSkip, row.seenAt], [null, null]);
   assert.doesNotThrow(() => liveInboxSchema.parse(JSON.parse(JSON.stringify(liveInboxPart(input)))));
   assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState(input)))));
+});
+
+test("both panel builders pass the quiet provider and the schema accepts a record without it (#2543)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  const until = new Date(T0 + 3600_000).toISOString();
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "exhausted", provider: "claude" } }));
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisor?.quiet?.provider, "claude");
+  assert.equal(livePanelState({ config, dir, store, now: T0 }).supervisor?.quiet?.provider, "claude");
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "exhausted" } }));
+  const oldFull = panelState({ config, dir, store, now: T0 });
+  assert.equal(oldFull.supervisor?.quiet?.provider ?? null, null, "an old panel has no provider field");
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(oldFull))));
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState({ config, dir, store, now: T0 })))));
+});
+
+test("the Quiet row renders through quietRow and keeps no dead engine.quiet key (#2543)", () => {
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+  const row = fs.readFileSync(path.join(root, "client/EnginePanel.tsx"), "utf8");
+  assert.ok(row.includes("quietRow(quiet, t, timeZone)"), "the row renders through the quietRow helper; the JSX wiring itself has no unit test");
+  assert.ok(!row.includes("label: quiet.reason"), "the row never renders the raw reason word");
+  const en = fs.readFileSync(path.join(root, "client/i18n/catalogs/en.ts"), "utf8");
+  const zh = fs.readFileSync(path.join(root, "client/i18n/zh-CN/apm.ts"), "utf8");
+  assert.ok(!/"engine\.quiet":/.test(en) && !/"engine\.quiet":/.test(zh), "no dead engine.quiet key stays in either catalog");
 });

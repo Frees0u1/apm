@@ -15,18 +15,18 @@ import { getLanguage, useT, type MessageKey, type Translate, type Translator } f
 import { FeedRetry } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { mergeGates } from "./feed-gate";
-import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, sumCounts, supervisorNoteText, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
+import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, handledMeta, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, sumCounts, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
 import { Chip as ChoiceChip } from "./PermissionSettings";
 import { createRequestGuard } from "./requestGuard";
 import { useMarkSeen } from "./FollowUps";
 import { statusText } from "./follow-ups";
 import type { ForYouShown } from "./RepoEngines";
 import { Group, Meta, Row, Title } from "./panel-kit";
-import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, useUi } from "./kit";
+import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, touchBox, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
-import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionOptionParts, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft, type OptionPart } from "./recommendation";
+import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -165,7 +165,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   };
   return (
     <Row first={p.first} icon="CircleHelp" iconColor={c.accent} tag={p.tag} {...sup}
-      title={p.strong(t("needsYou.question.asks", { who }))}
+      title={p.strong(who)}
       meta={p.tagged(waitingMeta(q, p.now, t).filter(Boolean).join(" · "))}>
       <SupervisorNote p={p} />
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -455,7 +455,7 @@ function EntryEditorBody({ p, q, form }: { p: CardEnv; q: Ask; form: EntryForm }
 function decisionTitle(d: Decision, refLabel: string, role: string | null, title: string | null, t: Translate): string {
   const worker = role ?? t("needsYou.decision.worker");
   if (d.kind === "ask" && role === "handback") return [refLabel, t("needsYou.decision.handBack")].filter(Boolean).join(" · ");
-  if (d.kind === "ask") return refLabel ? `${refLabel} · ${t("needsYou.decision.asks", { who: worker })}` : t("needsYou.decision.asks", { who: actorText(undefined, worker) });
+  if (d.kind === "ask") return refLabel ? `${refLabel} · ${worker}` : actorText(undefined, worker);
   return [t(KIND_TITLES[d.kind] ?? "needsYou.kind.decision"), refText(d.ref), title].filter(Boolean).join(" · ");
 }
 
@@ -484,7 +484,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // the status shows it no more, not in its line and not in the accessible name of its tag.
   const noteShownByMark = hideNoteForMark(p.status?.note, marked);
   const sup = useSupervisorRow(p.status && noteShownByMark ? { ...p.status, note: null } : p.status);
-  // A worker ask with choices shows lettered bubbles and one row of letter buttons. Its Reply moves into that row as Reply other.
+  // Every decision card with choices shows lettered bubbles and one row of letter buttons. Its Reply moves into that row as Reply other.
   const bubbles = usesChoiceBubbles(d, choices);
   const letters = choiceLetters(choices);
   const replyOption = bubbles ? workflow.find((o) => o.id === "reply") ?? null : null;
@@ -494,7 +494,7 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // for the next letter that the maintainer taps.
   const noteOpen = noteFor?.key === key;
   const noting = noteOpen ? d.options.find((o) => o.id === noteFor.option) : undefined;
-  const noteOnly = bubbles && noteOpen && !noting;
+  const noteOnly = d.kind === "ask" && bubbles && noteOpen && !noting;
   type DecisionOption = (typeof d.options)[number];
   const renderedLabel = (o: DecisionOption) => t.message(o.labelMsg, o.label);
   const renderedEffect = (o: DecisionOption) => t.message(o.effectMsg, o.effect);
@@ -531,42 +531,6 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // `shown` is the visible text of the button when it differs from the option label (Reply other), so the name contains it.
   // An option that allows a command names it in full in its accessible label too, so a screen reader hears what the answer allows.
   const answerA11y = (o: DecisionOption, recommended = false, shown = optionLabel(o)) => withOwner(o, t(recommended ? "needsYou.decision.answerRecA11y" : "needsYou.decision.answerA11y", { id: d.id, label: shown, effect: [renderedEffect(o), allowsText(o.allows, t)].filter(Boolean).join(". ") }));
-  // On compact widths the control sits below the option body instead of squeezing beside it.
-  const optionRow = compact ? "column" as const : "row" as const;
-  // On compact widths the option shows its label as a heading of its own, so the body leaves out the bold label line.
-  const optionBody = (o: DecisionOption) => (
-    <View style={{ flex: 1, gap: optical }}>
-      {compact ? null : <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>}
-      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{renderedEffect(o)}</Text>
-      {o.allows ? <Meta text={allowsText(o.allows, t) ?? ""} /> : null}
-      {o.pros?.length ? o.pros.map((pro) => <Meta key={pro} text={t("needsYou.decision.pro", { text: pro })} />) : null}
-      {o.cons?.length ? o.cons.map((con) => <Meta key={con} text={t("needsYou.decision.con", { text: con })} />) : null}
-    </View>
-  );
-  // One option from its parts (decisionOptionParts): on compact widths a divider, the heading, the option's own mark, the body and the control.
-  const renderOptions = (list: DecisionOption[], control: (o: DecisionOption) => ReactNode) =>
-    decisionOptionParts(list, marked?.option ?? null, compact).map(({ id, parts }) => {
-      const o = list.find((x) => x.id === id)!;
-      const node = (part: OptionPart) => {
-        switch (part) {
-          case "divider": return <View key={part} style={{ height: 1, backgroundColor: c.border }} />;
-          case "heading": return <Text key={part} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: c.foreground }}>{optionLabel(o)}</Text>;
-          case "mark": return marked ? <RecommendedMark key={part} rec={marked} marked /> : null;
-          default: return null;
-        }
-      };
-      const bodyAndControl = (
-        <View key="row" style={{ flexDirection: optionRow, gap: space[2], alignItems: "flex-start" }}>
-          {optionBody(o)}
-          {control(o)}
-        </View>
-      );
-      return (
-        <View key={id} style={{ gap: compact ? space[2] : optical }}>
-          {parts.map((part) => (part === "body" ? bodyAndControl : node(part)))}
-        </View>
-      );
-    });
   const role = d.context?.role ?? null;
   const title = decisionTitleText(d, t.message);
   const refLabel = [d.ref?.pr || d.ref?.issue ? refText(d.ref, role ?? undefined) : null, title].filter(Boolean).join(" ");
@@ -674,28 +638,20 @@ function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
             {marked && replyOption && recommendedWorkflow === replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(replyOption)} /> : null}
             <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
               {choices.map((o) => (
-                <Btn key={o.id} kind={primary?.id === o.id ? "accent" : "quiet"} label={letters.get(o.id) ?? o.id} a11y={answerA11y(o, marked?.option === o.id)} title={renderedEffect(o)} disabled={p.locked || !!busy}
+                <Btn key={o.id} kind={primary?.id === o.id ? "accent" : "quiet"} label={letters.get(o.id) ?? o.id} a11y={answerA11y(o, marked?.option === o.id)} title={renderedEffect(o)} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
                   onPress={() => answer(o)} />
               ))}
               {replyOption ? (
                 <Btn kind="quiet" label={t("needsYou.decision.replyOther")} a11y={answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))} title={renderedEffect(replyOption)} disabled={p.locked || !!busy}
                   onPress={() => answer(replyOption)} />
               ) : null}
-              <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy || !!noting}
-                onPress={() => { if (noteOnly) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: "" }); }} />
+              {d.kind === "ask" ? (
+                <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy || !!noting}
+                  onPress={() => { if (noteOnly) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: "" }); }} />
+              ) : null}
             </View>
           </>
-        ) : renderOptions(choices, (o) => {
-          // Only the primary choice is filled. On compact widths it is full width under its effect.
-          const isPrimary = primary?.id === o.id;
-          const full = compact && isPrimary;
-          return (
-            <View style={{ flexDirection: full ? "column" : "row", flexWrap: full ? "nowrap" : "wrap", alignItems: full ? "stretch" : "center", gap: optical, maxWidth: "100%", alignSelf: compact ? "stretch" : undefined }}>
-              <Btn kind={isPrimary ? "accent" : "quiet"} full={full} label={optionLabel(o)} a11y={answerA11y(o)} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
-                onPress={() => answer(o)} />
-            </View>
-          );
-        })}
+        ) : null}
       </View>
       {p.failure(repo, key)}
       {discussErrors[key] ? <InlineError text={t("needsYou.decision.discussFailed", { error: discussErrors[key] })} /> : null}
@@ -799,7 +755,7 @@ function HandledCard({ h, first, tagged, now }: { h: SupervisorHandled; first: b
   return (
     <Row first={first} icon="CircleCheck" iconColor={c.statusSuccess} tag={t(CATEGORY_TAG[h.category])} {...sup}
       title={<Text numberOfLines={2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>}
-      meta={tagged([h.title && h.summary ? h.summary : null, supervisorNoteText(h.supervisorStatus, t), ago(h.at, now, t)].filter(Boolean).join(" · "))} />
+      meta={tagged([...handledMeta(h.summary, !!h.title, h.supervisorStatus, t), ago(h.at, now, t)].join(" · "))} />
   );
 }
 
@@ -817,12 +773,13 @@ function itemName(it: ForYouItem, t: Translate): string {
 
 // The filter row: All, then one chip per category that has items, each with its count (client/needs-you.ts).
 function FilterRow({ chips, active, onPick }: { chips: { key: NeedsFilter; labelKey: MessageKey; count: number }[]; active: NeedsFilter; onPick(key: NeedsFilter): void }) {
+  const { touch } = useUi();
   const t = useT();
   return (
     <View accessibilityRole="tablist" accessibilityLabel={t("needsYou.filter.label")} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {chips.map((chip) => (
         <Press key={chip.key} accessibilityRole="tab" accessibilityLabel={`${t(chip.labelKey)}, ${chip.count}`} accessibilityState={{ selected: active === chip.key }} aria-selected={active === chip.key}
-          hover={false} hitSlop={6} onPress={() => onPick(chip.key)}>
+          hover={false} hitSlop={touch ? undefined : space[1]} style={touch ? { ...touchBox, alignItems: "center", justifyContent: "center" } : undefined} onPress={() => onPick(chip.key)}>
           <Chip label={t(chip.labelKey)} count={chip.count} selected={active === chip.key} />
         </Press>
       ))}

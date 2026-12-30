@@ -10,7 +10,7 @@ import {
 import type { AgentProvider } from "../shared/agents.ts";
 import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
 import { providerOf as sharedProviderOf } from "../shared/provider-of.mjs";
-import { agentsOf, cardFactsOf, engineRecordsOf, supervisorAgent, repoAgents, stateDirOf } from "../server/agents.ts";
+import { agentsOf, cardFactsOf, engineRecordsOf, mergedLocalOf, supervisorAgent, repoAgents, stateDirOf } from "../server/agents.ts";
 
 test("names: 64 x 64 Docker-style words, stable for an id, _2 on a clash", () => {
   assert.equal(ADJECTIVES.length, 64);
@@ -304,6 +304,25 @@ test("profileAction: own conversation, the supervisor's, or nothing", () => {
   assert.equal(profileAction({ open: null }, false).kind, "none");
   assert.match(profileAction({ open: null }, false).note ?? "", /archived or gone/);
   assert.equal(profileAction({ open: "self" }, false).kind, "none");
+});
+
+test("mergedLocalOf reads the row facts of `merged` events of the named days only, and skips torn lines and bad days (#2484)", () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "apm-merged-"));
+  try {
+    assert.deepEqual(mergedLocalOf("acme/widgets", ["2026-12-24"], base), [], "no state directory");
+    const events = path.join(base, "acme-widgets", "events");
+    fs.mkdirSync(events, { recursive: true });
+    fs.writeFileSync(path.join(events, "2026-12-24.jsonl"), [
+      JSON.stringify({ kind: "merged", pr: 7, priority: "P1", epic: true, rework: 2 }),
+      JSON.stringify({ kind: "merged", pr: 6 }),
+      JSON.stringify({ kind: "run", pr: 5, priority: "P0" }),
+      "{ torn merged",
+    ].join("\n"));
+    fs.writeFileSync(path.join(events, "2026-12-23.jsonl"), JSON.stringify({ kind: "merged", pr: 4, priority: "P2" }));
+    assert.deepEqual(mergedLocalOf("Acme/Widgets", ["2026-12-24", "../escape", "2026-12-26"], base), [{ pr: 7, priority: "P1", epic: true, rework: 2 }, { pr: 6 }]);
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
 });
 
 test("engineRecordsOf reads the implementer bindings, reviewer records and stalls from the state directory", () => {

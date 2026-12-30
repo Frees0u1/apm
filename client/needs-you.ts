@@ -70,6 +70,16 @@ export const supervisorNoteText = (status: SupervisorCardStatus, t: Translate | 
   return "message" in t ? t.message(status.noteMsg, status.note) : status.note;
 };
 
+// The meta parts of a handled row before the age: the summary (when the row shows it), then the status note. The engine
+// builds the summary as "<option label>: <note>", or the bare label when there is no note, and sends the same note in
+// the status. The note is left out when the summary already holds it: equal to it, or ending with ": <note>".
+export const handledMeta = (summary: string | null, showSummary: boolean, status: SupervisorCardStatus | undefined, t: Translate | Translator): string[] => {
+  const raw = status?.note ?? null;
+  const held = !!raw && !!summary && (summary === raw || summary.endsWith(`: ${raw}`));
+  const note = status && !held ? supervisorNoteText(status, t) : null;
+  return [showSummary ? summary : null, note].filter((p): p is string => !!p);
+};
+
 // The accessible name of a tag: the label, then the note when there is one.
 export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate | Translator): string => {
   const state = t(SUPERVISOR_STATUS_TAG[status.state].labelKey);

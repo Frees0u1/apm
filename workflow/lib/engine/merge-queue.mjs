@@ -459,7 +459,7 @@ export function recentMerges(state, now = Date.now(), n = 2) {
     events = state.events.since(Number.isFinite(w) ? now - w : 0, ["merged"]);
     if (events.length >= n) break;
   }
-  return events.slice(-n).reverse().map((e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at }));
+  return events.slice(-n).reverse().map(mergedEntry);
 }
 
 // The record's `recentMerged`: every merge of the last RECENT_MERGES_MS and at least the 2 newest, newest first. The view
@@ -476,7 +476,9 @@ function recentMergedRecord(state, now, prevList) {
   const fill = prevList.filter((e) => !seen.has(key(e)));
   return [...inWindow, ...fill].slice(0, TAIL_MIN);
 }
-const mergedEntry = (e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at });
+// The optional facts of a Recently merged row stay out of an entry when the event has none (a legacy event).
+const ROW_FACTS = ["commits", "additions", "deletions", "priority", "epic", "rework"];
+const mergedEntry = (e) => ({ pr: e.pr, issue: e.issue ?? null, title: e.title ?? null, sha: e.sha ?? null, at: e.at, ...Object.fromEntries(ROW_FACTS.filter((k) => e[k] != null).map((k) => [k, e[k]])) });
 // The record's list with one new merge in front: the entries older than the window stay only inside the 2 newest.
 export function addRecentMerged(list, entry, now) {
   const kept = [entry, ...(Array.isArray(list) ? list : [])];

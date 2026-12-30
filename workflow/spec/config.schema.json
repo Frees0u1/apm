@@ -160,6 +160,15 @@
         "guidance": {
           "type": "string",
           "default": ""
+        },
+        "duplicateTitle": {
+          "enum": [
+            "warn",
+            "error",
+            "off"
+          ],
+          "description": "how apm-flow request check and request file handle an open issue with the same normalized title: warn (default), error, or off",
+          "default": "warn"
         }
       },
       "x-apm-scope": "repo",
@@ -1326,7 +1335,7 @@
         "keepDays": {
           "type": "integer",
           "minimum": 1,
-          "description": "how many UTC days of events, runs, closed decisions and logs the state directory keeps; the engine prunes older ones once a day",
+          "description": "UTC days to keep events, runs, closed decisions, logs, stale signals, closed PR reviews, dead letters and test runs",
           "default": 30
         }
       },

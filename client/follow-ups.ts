@@ -160,8 +160,9 @@ export function unseenCardKey(f: Pick<FollowUpRow, "id" | "reports" | "seenAt">)
 export const statusText = (status: string, t: Translate): string => (STATUS_LABEL[status] ? t(STATUS_LABEL[status]) : status);
 
 // Date and time of a report or a due time, in the board zone (design 12.2). Undefined zone: the browser zone.
-export const whenText = (iso: string, timeZone?: string): string => new Date(iso).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone });
-export const clockText = (iso: string, timeZone?: string): string => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone });
+// `locale` is the board language tag; omitted, the runtime default applies.
+export const whenText = (iso: string, timeZone?: string, locale?: string): string => new Date(iso).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZone });
+export const clockText = (iso: string, timeZone?: string, locale?: string): string => new Date(iso).toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit", timeZone });
 
 // Day-set and form helpers (design 12.2): expand engine schedule days, toggle individual days, apply Daily or Weekdays
 // shortcuts, serialize 7 days as "daily" and 1..6 days in week order, format stored day sets, and validate time and subject.
@@ -234,6 +235,43 @@ export const parseHintLines = (raw: string): string[] => raw.split("\n").map((l)
 // The hints to save. Untouched hints go back as stored: a stored hint can hold a line break (the kit only trims it), and
 // splitting the joined text would turn it into two hints.
 export const hintsToSend = (stored: readonly string[], typed: string | undefined): string[] => (typed === undefined ? [...stored] : parseHintLines(typed));
+
+// The AI rewrite of the Edit sheet: a proposal is text only, held apart from the fields until Accept.
+export type RewriteProposal = { question: string; hints: string[] };
+// What the sheet's own checks say about a proposal: the question is required, and no value may look like a CLI flag (the same
+// checks as a manual edit). `null` means the proposal can be accepted and saved.
+export function proposalProblem(p: RewriteProposal): "questionRequired" | "flagPrefix" | null {
+  if (!p.question.trim()) return "questionRequired";
+  return isCliFlagText(p.question) || p.hints.some(isCliFlagText) ? "flagPrefix" : null;
+}
+// Accept puts the proposal into the typed draft of the sheet; Discard after Accept puts the draft values from before back (an
+// untyped field has no draft value and shows the stored text again). Both leave the other fields of the draft as they are.
+type QuestionHintsDraft = { question?: string; hints?: string };
+export const acceptProposal = <D extends QuestionHintsDraft>(draft: D, p: RewriteProposal): D => ({ ...draft, question: p.question, hints: p.hints.join("\n") });
+export function restoreDraft<D extends QuestionHintsDraft>(draft: D, before: QuestionHintsDraft): D {
+  const { question: _question, hints: _hints, ...rest } = draft;
+  return { ...rest, ...(before.question !== undefined ? { question: before.question } : {}), ...(before.hints !== undefined ? { hints: before.hints } : {}) } as D;
+}
+type DiffLine = { kind: "same" | "add" | "del"; text: string };
+// A line diff of two texts (longest common subsequence). The proposal shows as the change against the current text.
+export function lineDiff(before: string, after: string): DiffLine[] {
+  const a = before === "" ? [] : before.split("\n");
+  const b = after === "" ? [] : after.split("\n");
+  const lcs: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) lcs[i][j] = a[i] === b[j] ? lcs[i + 1][j + 1] + 1 : Math.max(lcs[i + 1][j], lcs[i][j + 1]);
+  const out: DiffLine[] = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ kind: "same", text: a[i] }); i++; j++; }
+    else if (lcs[i + 1][j] >= lcs[i][j + 1]) out.push({ kind: "del", text: a[i++] });
+    else out.push({ kind: "add", text: b[j++] });
+  }
+  while (i < a.length) out.push({ kind: "del", text: a[i++] });
+  while (j < b.length) out.push({ kind: "add", text: b[j++] });
+  return out;
+}
+export const diffChanged = (d: readonly DiffLine[]): boolean => d.some((l) => l.kind !== "same");
+
 export function parseUntilDate(raw: string): { ok: true; value: string | null } | { ok: false } {
   const trimmed = raw.trim();
   if (!trimmed) return { ok: true, value: null };

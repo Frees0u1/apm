@@ -90,15 +90,15 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 2
+      "count": 1
     }
   },
   "client/Requests.tsx": {
     "complexity": {
-      "count": 3
+      "count": 2
     },
     "no-nested-ternary": {
-      "count": 15
+      "count": 7
     }
   },
   "client/ReviewBoard.tsx": {
@@ -1070,7 +1070,7 @@
       "count": 2
     },
     "max-depth": {
-      "count": 5
+      "count": 3
     },
     "no-nested-ternary": {
       "count": 1
@@ -1105,7 +1105,7 @@
       "count": 1
     },
     "no-nested-ternary": {
-      "count": 3
+      "count": 2
     }
   },
   "workflow/lib/engine/recovery.mjs": {
@@ -1457,9 +1457,6 @@
   "workflow/lib/stats.mjs": {
     "complexity": {
       "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 4
     }
   },
   "workflow/lib/status.mjs": {

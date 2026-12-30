@@ -90,7 +90,7 @@ export type StationState = z.infer<typeof stationStateSchema>;
 // `facts`: the booth's text (the accessible label, and the engine's string facts); `chips`: the live engine's facts as labels
 // (shared/panel.ts `engineChips`). A line with chips draws them; a line with none (the engine's own output, before the status
 // feed speaks) draws its facts as muted chips.
-const engineChipSchema = z.object({ key: z.string(), label: z.string(), icon: z.string().optional(), tone: toneSchema });
+const engineChipSchema = z.object({ key: z.string(), label: z.string(), icon: z.string().optional(), tone: toneSchema, action: z.enum(["attention"]).optional() });
 export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), chips: z.array(engineChipSchema).optional(), running: z.boolean() });
 export type EngineHead = z.infer<typeof engineHeadSchema>;
 

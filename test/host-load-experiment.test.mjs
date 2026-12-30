@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CONFIG_NOTE, ciWord, ghCi, parseCpuTime, parseFseventsdPs, probeDelay, report, sample, settingsOf } from "../scripts/host-load-experiment.mjs";
+import { CONFIG_NOTE, ciWord, ghCi, makeGhCi, parseCpuTime, parseFseventsdPs, probeDelay, report, sample, settingsOf } from "../scripts/host-load-experiment.mjs";
 
 const PS = [
   "  1024 0:01.50 /usr/libexec/logd",
@@ -159,7 +159,9 @@ test("report: figures for the window before and after the switch, the crossing i
   const r = report(fixture(), { switchAt: T(4) });
   const { before, after } = r.windows;
   assert.deepEqual(before.fseventsd.rssMB, { first: 100, last: 900, max: 900, growth: 800 });
-  assert.deepEqual(before.fseventsd.cpuSeconds, { first: 10, last: 50, growth: 40 });
+  assert.deepEqual(before.fseventsd.cpuSeconds, { first: 10, last: 50, growth: 40, restarts: 0 });
+  assert.deepEqual(after.fseventsd.cpuSeconds, { first: 5, last: 15, growth: 10, restarts: 0 });
+  assert.doesNotMatch(r.text, /restarted/, "a drop across the switch is no restart");
   assert.deepEqual([before.probe.p50, before.probe.p95, before.probe.max, before.probe.timeouts], [20, 80, 80, 0]);
   assert.deepEqual([after.probe.p50, after.probe.max, after.probe.timeouts, after.probe.n], [10, 10, 1, 2]);
   assert.deepEqual([before.fullRuns.n, before.fullRuns.wallMs.p50, before.fullRuns.wallMs.p95], [2, 1000, 3000]);
@@ -172,6 +174,83 @@ test("report: figures for the window before and after the switch, the crossing i
   assert.equal(before.changed, false);
   assert.equal(after.changed, false);
   assert.match(r.text, /local result against CI of the same head: 2 of 2 agree/);
+});
+
+test("report: CPU growth adds the positive steps and counts each decrease as a restart, for each window", () => {
+  const f = fixture();
+  f.samples = [10, 50, 5, 15].map((cpuSeconds, i) => ({ at: iso(i + 1), rssMB: 1, cpuSeconds, probeMs: 1, load5: 1, cores: 1 }));
+  const r = report(f, { switchAt: T(10) });
+  assert.deepEqual(r.windows.before.fseventsd.cpuSeconds, { first: 10, last: 15, growth: 50, restarts: 1 });
+  assert.match(r.text, /growth 50 \(fseventsd restarted 1 time in this window/);
+  f.samples = [7, 7, 7].map((cpuSeconds, i) => ({ at: iso(i + 1), rssMB: 1, cpuSeconds, probeMs: 1, load5: 1, cores: 1 }));
+  assert.deepEqual(report(f, { switchAt: T(10) }).windows.before.fseventsd.cpuSeconds, { first: 7, last: 7, growth: 0, restarts: 0 });
+  f.samples = [{ at: iso(1), cpuSeconds: 9, rssMB: 1 }, { at: iso(2), cpuSeconds: null, rssMB: 2 }, { at: iso(3), cpuSeconds: 4, rssMB: 3 }];
+  const gap = report(f, { switchAt: T(10) }).windows.before.fseventsd;
+  assert.deepEqual(gap.cpuSeconds, { first: 9, last: 4, growth: 0, restarts: 1 });
+  assert.deepEqual(gap.rssMB, { first: 1, last: 3, max: 3, growth: 2 });
+  f.samples = [{ at: iso(1), cpuSeconds: 3, rssMB: 1 }];
+  assert.deepEqual(report(f, { switchAt: T(10) }).windows.before.fseventsd.cpuSeconds, { first: 3, last: 3, growth: 0, restarts: 0 });
+  f.samples = [];
+  assert.deepEqual(report(f, { switchAt: T(10) }).windows.before.fseventsd.cpuSeconds, { first: null, last: null, growth: null, restarts: 0 });
+});
+
+// A fake gh: records each call and answers the batch call, or a call for one commit, from the given rows.
+function fakeGh({ batch, single = {}, failBatch = false }) {
+  const calls = [];
+  const runner = (_cmd, args) => {
+    calls.push(args);
+    if (args.includes("--commit")) {
+      const rows = single[args[args.indexOf("--commit") + 1]];
+      if (!rows) throw new Error("no such commit");
+      return JSON.stringify(rows);
+    }
+    if (failBatch) throw new Error("no network");
+    return JSON.stringify(batch);
+  };
+  return { calls, runner };
+}
+
+test("makeGhCi: one batch call for 200 heads, none without heads; a repeated head is asked once", () => {
+  const heads = Array.from({ length: 200 }, (_, i) => String(i).padStart(40, "0"));
+  const batch = heads.map((headSha) => ({ headSha, status: "completed", conclusion: "success" }));
+  const gh = fakeGh({ batch });
+  const ci = makeGhCi(gh.runner);
+  const out = report({ samples: [], runs: [], ci, testRuns: heads.flatMap((head, i) => [{ startedAt: T(1) + i, head, code: 0, signal: null }, { startedAt: T(6) + i, head, code: 0, signal: null }]) }, { switchAt: T(4) });
+  assert.equal(gh.calls.length, 1);
+  assert.deepEqual(gh.calls[0], ["run", "list", "--json", "headSha,status,conclusion", "--limit", "1000"]);
+  assert.equal(out.windows.before.checked.length, 200);
+  assert.ok(out.windows.after.checked.every((c) => c.ci === "success"));
+  const none = fakeGh({ batch: [] });
+  report({ samples: [], runs: [], testRuns: [{ startedAt: T(1), code: 0, signal: null, head: null }], ci: makeGhCi(none.runner) }, { switchAt: T(4) });
+  assert.equal(none.calls.length, 0);
+});
+
+test("makeGhCi: a head that is not in the batch gets one call for its commit; a failed batch does it for every head", () => {
+  const gh = fakeGh({ batch: [{ headSha: SHA_A, status: "completed", conclusion: "success" }], single: { [SHA_B]: [{ status: "completed", conclusion: "failure" }] } });
+  const ci = makeGhCi(gh.runner);
+  assert.equal(ci(SHA_A), "success");
+  assert.equal(ci(SHA_B), "failure");
+  assert.equal(ci("c".repeat(40)), null, "a failed call for one commit gives unknown");
+  assert.deepEqual(gh.calls.map((c) => c.includes("--commit")), [false, true, true]);
+  const down = fakeGh({ failBatch: true, single: { [SHA_A]: [{ status: "completed", conclusion: "success" }] } });
+  const fallback = makeGhCi(down.runner);
+  assert.equal(fallback(SHA_A), "success");
+  assert.equal(fallback(SHA_B), null);
+  assert.deepEqual(down.calls.map((c) => c.includes("--commit")), [false, true, true]);
+  const bad = makeGhCi(() => "not json");
+  assert.equal(bad(SHA_A), null);
+});
+
+test("ghCiBatch: groups the runs by full head; one run in progress gives unknown with no call for the commit; a failure is a failure", () => {
+  const gh = fakeGh({ batch: [
+    { headSha: SHA_A, status: "completed", conclusion: "success" }, { headSha: SHA_A, status: "in_progress", conclusion: "" },
+    { headSha: SHA_B, status: "completed", conclusion: "success" }, { headSha: SHA_B, status: "completed", conclusion: "failure" },
+  ] });
+  const ci = makeGhCi(gh.runner);
+  assert.equal(ci(SHA_A), null);
+  assert.equal(ci(SHA_B), "failure");
+  assert.equal(gh.calls.length, 1);
+  assert.equal(makeGhCi(() => "{}")(SHA_A), null, "a batch that is not a list falls back");
 });
 
 test("report: a window where capacity or testSlots changed is marked; from and to cut the windows", () => {

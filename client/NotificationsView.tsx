@@ -7,7 +7,7 @@ import { configGet, notifyLog, profileSave, type NotifyLogEntry } from "../share
 import { age } from "./format";
 import { useT } from "./i18n";
 import { Banner, Btn, InlineError, msg, Press, Segmented, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { CHANNELS, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, rowStep, shownChannel, writeRequest, type NotifyChannel, type RowEvent, type RowState } from "./notifications";
+import { CHANNELS, channelOf, eventLabel, formatModeRules, historyPane, modeRulesOf, NOTIFY_ROWS, rowStep, shownChannel, writeRequest, type NotifyChannel, type RowEvent, type RowState } from "./notifications";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 
 const CONFIG_KEY = (repo: string) => ["apm", "config", repo];
@@ -68,17 +68,19 @@ export function NotificationsView({ repo, onBack, onShowIssue }: { repo: string;
                 !view.profile ? <View key="no-profile" style={{ padding: space[3] }}><Text style={muted}>{t("settings.notifications.noProfile")}</Text></View> : null,
                 ...NOTIFY_ROWS.map((row) => {
                 const s = rows[row.id];
+                const label = eventLabel(row.id, t);
+                const rules = modeRulesOf(view.config, row.id);
                 const note = (
                   <>
-                    {hasModeRule(view.config, row.id) ? <Text style={muted}>{t("settings.notifications.modeRule")}</Text> : null}
-                    {s?.error && s.retry ? <InlineError text={t("settings.notifications.saveFailed", { id: row.id, error: s.error })} onRetry={() => void write(row.id, s.retry!)} retryLabel={t("settings.notifications.retry", { id: row.id })} /> : null}
-                    {s?.saved ? <InlineError text={t("settings.notifications.savedUnread", { id: row.id })} onRetry={() => void reread(row.id)} retryLabel={t("settings.notifications.rereadA11y", { id: row.id })} /> : null}
+                    {rules.length ? <Text style={muted}>{t("settings.notifications.modeRule", { rules: formatModeRules(rules, t) })}</Text> : null}
+                    {s?.error && s.retry ? <InlineError text={t("settings.notifications.saveFailed", { id: label, error: s.error })} onRetry={() => void write(row.id, s.retry!)} retryLabel={t("settings.notifications.retry", { id: label })} /> : null}
+                    {s?.saved ? <InlineError text={t("settings.notifications.savedUnread", { id: label })} onRetry={() => void reread(row.id)} retryLabel={t("settings.notifications.rereadA11y", { id: label })} /> : null}
                   </>
                 );
                 return (
-                  <SettingRow key={row.id} label={row.id} inline mono wrapLabel note={note}>
+                  <SettingRow key={row.id} label={label} inline wrapLabel note={note}>
                     <View style={{ width: compact ? 168 : 216, opacity: s?.pending ? 0.6 : 1 }}>
-                      <Segmented options={channelOptions} a11y={t("settings.notifications.channelOf", { id: row.id })} disabled={!view.profile || !!s?.pending}
+                      <Segmented options={channelOptions} a11y={t("settings.notifications.channelOf", { id: label })} disabled={!view.profile || !!s?.pending}
                         value={shownChannel(channelOf(view.config, row.id), s)} onChange={(ch) => void write(row.id, ch)} />
                     </View>
                   </SettingRow>

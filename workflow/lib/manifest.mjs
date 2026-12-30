@@ -50,7 +50,7 @@ export const MANIFEST = {
   // No role runs `identity token`: it prints an installation token. The gh and git wrappers run it as their own
   // subprocess, which the broker never sees, so no role needs the entry.
   identity: e(["admin"], NONE, { check: e(["read", "gh-read"], ALL), path: read, facts: read, prompt: read, guide: admin, keys: admin, session: admin, run: admin, token: admin }),
-  memory: e(["read"], ALL, { add: e(["state"], SUPERVISOR), collect: e(["state", "gh-read"], SUPERVISOR) }),
+  memory: e(["read"], ALL, { prune: e(["state"], SUPERVISOR), add: e(["state"], SUPERVISOR), collect: e(["state", "gh-read"], SUPERVISOR) }),
   status: e(["read", "gh-read"], ALL),
   pool: e(["read", "gh-read"], ALL),
   promote: e(["gh-write"], SUPERVISOR),

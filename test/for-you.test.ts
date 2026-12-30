@@ -78,9 +78,19 @@ test("AC-1: shared/for-you.mjs has zero Node imports and handles empty input", (
       total: 0,
     },
     inFlight: [],
+    inFlightIssues: [],
     recentlyMerged: [],
   });
   assert.deepEqual(forYouSchema.parse(empty), empty);
+});
+
+test("Live issue work follows coding priority and stops at an open PR", () => {
+  const run = (issue: number, role = "planner", state = "running") => ({
+    ref: { issue, pr: null }, role, state, title: "Work", agentId: "a",
+  });
+  const runs = [run(1), run(4), run(4, "implementer"), run(2, "implementer"), run(3), run(5, "reviewer"), run(6, "planner", "done")];
+  const result = classifyForYou({ runs, prs: [{ pr: 8, title: "Fix", issues: [3], headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" }] });
+  assert.deepEqual(result.inFlightIssues.map(r => [r.issue, r.stage]), [[2, "coding"], [4, "coding"], [1, "planning"]]);
 });
 
 test("AC-2 & AC-3: Needs you categories, order (question, approval, run, pr), newest-first sorting, keys, counts, total, and Zod validation", () => {
@@ -498,6 +508,18 @@ test("AC-6: placePrReview results include structured code, and queueCompare orde
   assert.deepEqual([...queue.prs].sort(queueCompare).map((e) => e.pr), [10, 20, 40]);
 });
 
+test("AC-5 (#2484): classifyForYou passes the optional row facts of the record and leaves an absent fact out", () => {
+  const out = classifyForYou({
+    mergeQueue: { prs: [], holds: [], merged: [
+      { pr: 8, title: "All", sha: null, at: "2026-12-24T10:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
+      { pr: 7, title: "Legacy", sha: "a".repeat(40), at: "2026-12-24T09:00:00Z" },
+    ] },
+  } as unknown as Parameters<typeof classifyForYou>[0]);
+  assert.deepEqual(out.recentlyMerged[0], { pr: 8, title: "All", sha: null, at: "2026-12-24T10:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 });
+  assert.deepEqual(Object.keys(out.recentlyMerged[1]), ["pr", "title", "sha", "at"], "a legacy record keeps its exact shape");
+  assert.deepEqual(forYouSchema.parse(out).recentlyMerged, out.recentlyMerged);
+});
+
 test("AC-2 (#1882): classifyForYou returns the 2 newest merges, newest first, and no merged PR is an In flight row", () => {
   const H = "a".repeat(40);
   const merged = (pr: number, at: string) => ({ pr, issue: null, title: `Change ${pr}`, sha: `${pr}`.repeat(7).slice(0, 40), at });
@@ -668,4 +690,55 @@ test("#2146 AC-4: a follow-up card for an unseen needs-attention or done report,
   // Newest report first.
   const two = model([{ ...base, seenAt: null, reports: [rep("done", "2026-12-26T08:00:00Z")] }, { id: "fu-2", title: "t", seenAt: null, reports: [rep("done", "2026-12-26T09:00:00Z")] }]);
   assert.deepEqual(cards(two).map((i) => i.key), ["f:fu-2:2026-12-26T09:00:00Z", "f:fu-1:2026-12-26T08:00:00Z"]);
+});
+
+test("#2527 AC-3: a queued row carries wait with kind, queue position and refusal; a feed without wait still parses", () => {
+  const out = classifyForYou({
+    prs: [
+      { pr: 53, title: "Queued fix", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" },
+      { pr: 54, title: "Queued ci-fix", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" },
+    ],
+    queued: [
+      { role: "implementer", phase: "revise", pr: 53, issue: 530, attempt: 1, at: "2026-12-24T10:00:00.000Z", reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false },
+      { role: "implementer", phase: "ci-fix", pr: 54, issue: 540, attempt: 1, at: "2026-12-24T10:01:00.000Z", reasons: [], selfClearing: false },
+    ],
+  });
+  assert.doesNotThrow(() => forYouSchema.parse(out));
+  const byPr = new Map(out.inFlight.map((r) => [r.pr, r]));
+  assert.deepEqual(byPr.get(53)?.wait, { kind: "fix", position: 1, why: "capacity: 2 of 2 implementer slots busy" });
+  assert.deepEqual(byPr.get(54)?.wait, { kind: "ci-fix", position: 2, why: null });
+  // A raw queue.json entry keeps its refusal beside `job`, not on it (workflow/lib/engine/cli.mjs `normalizeQueued`).
+  const wrapped = classifyForYou({
+    prs: [{ pr: 60, title: "Wrapped", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" }],
+    queued: [{ job: { role: "implementer", phase: "sync-main", pr: 60, issue: 600 }, at: "2026-12-24T10:00:00.000Z", reasons: ["quota: codex paused"], selfClearing: true }],
+  });
+  assert.deepEqual(wrapped.inFlight[0].wait, { kind: "sync", position: 1, why: "quota: codex paused" });
+  // A refused review-fix turn shows Review fix, not Fix.
+  const reviewFix = classifyForYou({
+    prs: [{ pr: 61, title: "Review fix refused", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" }],
+    queued: [{ role: "implementer", phase: "review-fix", pr: 61, issue: 610, attempt: 1, at: "2026-12-24T10:00:00.000Z", reasons: [], selfClearing: false }],
+  });
+  assert.deepEqual(reviewFix.inFlight[0].wait, { kind: "review-fix", position: 1, why: null });
+  // The position follows queue.json order and never sorts.
+  const rev = classifyForYou({
+    prs: [
+      { pr: 53, title: "Queued fix", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" },
+      { pr: 54, title: "Queued ci-fix", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" },
+    ],
+    queued: [
+      { role: "implementer", phase: "ci-fix", pr: 54, issue: 540, attempt: 1, at: "2026-12-24T10:01:00.000Z", reasons: [], selfClearing: false },
+      { role: "implementer", phase: "revise", pr: 53, issue: 530, attempt: 1, at: "2026-12-24T10:00:00.000Z", reasons: ["capacity: busy"], selfClearing: false },
+    ],
+  });
+  const revByPr = new Map(rev.inFlight.map((r) => [r.pr, r]));
+  assert.equal(revByPr.get(54)?.wait?.position, 1);
+  assert.equal(revByPr.get(53)?.wait?.position, 2);
+  // A binding inbox item has no queue place.
+  const inbox = classifyForYou({
+    prs: [{ pr: 55, title: "Queued inbox", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none", issues: [550] }],
+    bindings: [{ issue: 550, turn: null, inbox: [{ kind: "sync-main" }] }],
+  });
+  assert.deepEqual(inbox.inFlight[0].wait, { kind: "sync", position: null, why: null });
+  // A feed without wait still parses with the default.
+  assert.deepEqual(forYouSchema.parse({ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [{ pr: 1, title: "T", stage: "queued", reason: "", position: 0, merge: null, issues: [] }] }).inFlight[0].wait, null);
 });

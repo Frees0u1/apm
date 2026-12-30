@@ -11,7 +11,8 @@ import {
   sidebarSummary, configExplain, configGet, decideRpc, discussDecision, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet,
 } from "./shared/contracts";
-import { followUpEdit, followUpGet } from "./shared/follow-up-edit-rpc";
+import { followUpEdit, followUpGet, followUpRewrite } from "./shared/follow-up-edit-rpc";
+import { createFollowUpRewrite } from "./server/follow-up-rewrite";
 import { followUpMissingGet, followUpMissingAnswer } from "./shared/follow-up-missing-rpc";
 import { readPreferences, readTimeZone, writePreferences } from "./server/preferences.mjs";
 import * as board from "./server/board";
@@ -26,12 +27,12 @@ import { forgetRemoved } from "./server/forget-repo";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { createDiscussion } from "./server/discussion";
-import { boardStateFingerprint, engineRecordsOf, forgetRepo as forgetAgents, repoAgents, repoSnapshot } from "./server/agents";
+import { boardStateFingerprint, engineRecordsOf, forgetRepo as forgetAgents, mergedLocalOf, repoAgents, repoSnapshot } from "./server/agents";
 import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
 import { createDocs } from "./server/docs";
-import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled, runSupervisorSummary } from "./server/stats";
+import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegistry, runBundled } from "./server/stats";
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, feedHandler, sidebarHandler, type Part } from "./server/apm";
@@ -100,6 +101,17 @@ export default function contribute(server: PluginServerContext) {
     registry.set(def.name, { def, fn });
     (server.handle as (d: WebHandlerDef, f: WebHandler["fn"]) => void)(def, fn);
   }) as PluginServerContext["handle"];
+  // Warm `engine serve --stdio` worker per checkout for poll reads (live panel, merge queue, run pages, config view,
+  // supervisor summary); a failed worker or unknown op falls back to one `runCli` run. Writes stay on `cli`.
+  const worker = createApmWorker({
+    spawn: (bin, args, opts) => spawn(bin, args, { ...opts, stdio: ["pipe", "pipe", "pipe"] }),
+    locate: () => locateEngineCli(),
+    versionAt: installedVersionOf,
+    fallback: async (checkout, args) => (await runCli(checkout, args)).stdout,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    log: (m) => console.warn(m),
+  });
   // Agent statistics (docs/design.md section 8).
   const stats = createStats({
     settings: readSettings,
@@ -107,7 +119,7 @@ export default function contribute(server: PluginServerContext) {
     primaryOf,
     registry: () => readRepoRegistry(),
     run: (cwd, window) => runBundled(cwd, window),
-    supervisor: (cwd, sinceIso) => runSupervisorSummary(cwd, sinceIso),
+    supervisor: (cwd, sinceIso) => worker.read(cwd, "supervisor-summary", { since: sinceIso }),
     titles: issueTitles,
     closingIssues: async (repo, pr) => {
       const out = await gh(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--jq", "[.closingIssuesReferences[].number]"]);
@@ -252,17 +264,6 @@ export default function contribute(server: PluginServerContext) {
     for (const fn of watchers) fn({ version, live: webhook.status().listening, repo: null, events: [] });
   }));
   // The APM status panel (docs/architecture-v2/06): reads and writes through the engine's apm-flow in the checkout.
-  // The poll reads (live panel, merge queue, run pages, config view) go through one warm `engine serve --stdio` worker
-  // per checkout; a failed worker falls back to one `runCli` run. Writes stay on `cli`.
-  const worker = createApmWorker({
-    spawn: (bin, args, opts) => spawn(bin, args, { ...opts, stdio: ["pipe", "pipe", "pipe"] }),
-    locate: () => locateEngineCli(),
-    versionAt: installedVersionOf,
-    fallback: async (checkout, args) => (await runCli(checkout, args)).stdout,
-    setTimer: (fn, ms) => setTimeout(fn, ms),
-    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
-    log: (m) => console.warn(m),
-  });
   // One worker per configured repository with a checkout on this host, from board server start until it stops: a board
   // that opens after a pause reads warm. A settings change adds the worker of a new repository and ends a removed one's.
   const warmWorkers = async () => {
@@ -301,6 +302,8 @@ export default function contribute(server: PluginServerContext) {
     // The For you model's PR list: the board's own list read for that repository, and the engine records on this host.
     prs: async (repo) => (await board.listPrs(false, repo)).items,
     records: (repo) => engineRecordsOf(repo),
+    mergedLocal: (repo, days) => mergedLocalOf(repo, days),
+    mergedPriorities: async (repo) => (await repoWorkflow(repo)).workflow.labels.filter((l) => l.group === "priority").map((l) => l.name),
   });
   // A board change (a webhook burst, a new board state after a tick) reads the For you PR list again.
   watchers.add((e) => { if (e.repo) apm.prsChanged(e.repo); });
@@ -371,6 +374,16 @@ export default function contribute(server: PluginServerContext) {
     snapshot: repoSnapshot,
     titles: issueTitles,
   });
+  const followUpRewriter = createFollowUpRewrite({
+    checkRepo,
+    checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
+    settings: readSettings,
+    lightModels,
+    reports: (repo, id) => apm.followUpReports(repo, id),
+    missing: (repo, id) => apm.followUpMissingGet(repo, id),
+    log: (m) => console.warn(m),
+  });
+  handle(followUpRewrite, ({ repo, id, instruction, question, hints, fromMissing }, { paseo }) => followUpRewriter.rewrite(paseo, { repo, id, instruction, question, hints, fromMissing }));
   handle(decideRpc, ({ repo, id, option, note, pattern }) => apm.decide(repo, id, option, note, pattern));
   handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
   handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown, pattern, decision, role, scope }) => apm.permission(repo, run, request, answer, answers, note, draft, shown, { pattern, decision, role, scope }));

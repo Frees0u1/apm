@@ -11,7 +11,7 @@ import { createAnswered } from "../client/answered.ts";
 import { dropNeeds } from "../client/needs-you.ts";
 import {
   applyDayPreset, editScheduleTurnsOn, expandDays, followUpCardKey, formatScheduleDays, isCliFlagText, isV2Report, latestReport, REF_LABEL, refUrl, nextShown, hintsToSend, normalizeLocalTime, parseHintLines, parseSubjectNumber, parseUntilDate,
-  clockText, whenText, historyState, mergeHistory, linkRefs, splitTables, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
+  acceptProposal, diffChanged, lineDiff, proposalProblem, restoreDraft, clockText, whenText, historyState, mergeHistory, linkRefs, splitTables, needsHistoryLoad, reportRunState, reportsNewestFirst, scheduleState, selectedRow, serializeDays, skipKind, toggleDay, unseenCardKey, HISTORY_MAX,
 } from "../client/follow-ups.ts";
 import { followUpEdit, followUpGet } from "../shared/follow-up-edit-rpc.ts";
 import { followUpActions, followUpEditArgs, followUpMissingArgs } from "../server/follow-up-actions.ts";
@@ -34,6 +34,8 @@ test("A dash in an ignored key does not block the other proposals", () => {
     { key: "git status", shape: "git status", grantable: true, pattern: "git status", count7d: 1 },
   ];
   assert.deepEqual(followUpMissingGet.output.parse({ followUp: target.id, items }).items, items);
+  const explained = { ...items[0], why: "Tier 0", whyMsg: { key: "kit.followUpMissing.why.tier0", vars: { id: target.id } } };
+  assert.deepEqual(followUpMissingGet.output.parse({ followUp: target.id, items: [explained] }).items, [explained]);
   assert.deepEqual(followUpMissingArgs({ ...target, ignore: key }), ["follow-up", "missing", target.id, "--ignore", key, "--json"]);
   assert.deepEqual(followUpMissingArgs({ ...target, ignore: "--" }), ["follow-up", "missing", target.id, "--ignore", "--", "--json"]);
   assert.throws(() => followUpMissingArgs({ ...target, allow: [key] }));
@@ -628,6 +630,41 @@ test("report and due times show in the board zone (#2384)", () => {
   assert.match(clockText(at, "Asia/Tokyo"), /01:30/);
   assert.equal(clockText(at, "UTC"), new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }));
   // No zone from the server: the zone of the runtime, as before.
-  assert.equal(whenText(at), new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
-  assert.equal(clockText(at), new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  assert.equal(whenText(at), new Date(at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }));
+  assert.equal(clockText(at), new Date(at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }));
+});
+
+test("report times follow the board language, not the host locale (#2526)", () => {
+  const at = "2026-12-19T16:30:00Z";
+  assert.match(whenText(at, "UTC", "en-US"), /Dec/);
+  assert.doesNotMatch(whenText(at, "UTC", "en-US"), /[\u4e00-\u9fff]/);
+  assert.match(whenText(at, "UTC", "zh-CN"), /月/);
+  assert.match(clockText(at, "UTC", "en-US"), /PM|AM/);
+  assert.doesNotMatch(clockText(at, "UTC", "zh-CN"), /AM|PM/);
+});
+
+test("The rewrite proposal shows as a line diff and runs the checks of a manual edit", () => {
+  assert.deepEqual(lineDiff("a\nb\nc", "a\nx\nc"), [{ kind: "same", text: "a" }, { kind: "del", text: "b" }, { kind: "add", text: "x" }, { kind: "same", text: "c" }]);
+  assert.deepEqual(lineDiff("", "a"), [{ kind: "add", text: "a" }]);
+  assert.deepEqual(lineDiff("a", ""), [{ kind: "del", text: "a" }]);
+  assert.equal(diffChanged(lineDiff("a\nb", "a\nb")), false);
+  assert.equal(diffChanged(lineDiff("a", "b")), true);
+  assert.equal(proposalProblem({ question: "Check CI", hints: ["a"] }), null);
+  assert.equal(proposalProblem({ question: "  ", hints: [] }), "questionRequired");
+  assert.equal(proposalProblem({ question: "--json", hints: [] }), "flagPrefix");
+  assert.equal(proposalProblem({ question: "ok", hints: ["fine", "-x"] }), "flagPrefix");
+});
+
+test("Accept fills the typed draft; Discard after Accept restores the draft from before and keeps the other fields", () => {
+  const proposal = { question: "New question", hints: ["a", "b"] };
+  // Nothing typed before: Accept sets both fields; Discard removes them, so the stored text shows again.
+  type Draft = { title?: string; question?: string; hints?: string };
+  const accepted = acceptProposal<Draft>({ title: "T" }, proposal);
+  assert.deepEqual(accepted, { title: "T", question: "New question", hints: "a\nb" });
+  assert.deepEqual(restoreDraft(accepted, {}), { title: "T" });
+  // The user had typed a question before: Discard puts that text back, and a title edited after Accept stays.
+  const typed = acceptProposal<Draft>({ question: "My edit" }, proposal);
+  assert.deepEqual(restoreDraft({ ...typed, title: "Later" }, { question: "My edit" }), { title: "Later", question: "My edit" });
+  // An empty hints list is a typed empty text, not an untyped field.
+  assert.equal(acceptProposal<Draft>({}, { question: "q", hints: [] }).hints, "");
 });

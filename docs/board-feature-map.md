@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-145 views, 408 sites.
+148 views, 412 sites.
 
 ## Board
 
@@ -43,6 +43,14 @@ Component `Onboarding` in `client/SettingsView.tsx`.
 | Name | Kind |
 |---|---|
 | Onboarding › Connect repository | control |
+
+## Tasks
+
+Component `EmptyTasks` in `client/TaskBoard.tsx`.
+
+| Name | Kind |
+|---|---|
+| Tasks › New request | control |
 
 ## Tasks
 
@@ -154,7 +162,9 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 ## In flight row
 
-Component `InFlightRowView` in `client/InFlight.tsx`.
+Component `Row` in `client/InFlight.tsx`.
+
+An issue row opens the agent or the issue on GitHub.
 
 | Name | Kind |
 |---|---|
@@ -323,6 +333,17 @@ Component `EditFieldsForm` in `client/FollowUpForms.tsx`.
 | Edit follow-up › Question | control |
 | Edit follow-up › Hints | control |
 | Edit follow-up › End date | control |
+
+## Edit follow-up
+
+Component `RewriteBox` in `client/FollowUpForms.tsx`.
+
+| Name | Kind |
+|---|---|
+| Edit follow-up › Instruction | control |
+| Edit follow-up › Rewrite | control |
+| Edit follow-up › Accept | control |
+| Edit follow-up › Discard | control |
 
 ## Schedule
 
@@ -521,7 +542,6 @@ Component `DecisionCard` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › Answer | control |
 | Needs you › Workflow answer | control |
 | Needs you › Details | control |
 | Needs you › Copy run ID | control |
@@ -709,6 +729,14 @@ Component `EngineBanners` in `client/EngineBanners.tsx`.
 | Engine banners › Copy the fix | control |
 | Engine banners › Create new supervisor | control |
 | Engine banners › Bind this chat | control |
+
+## Engine control
+
+Component `EngineChips` in `client/EngineChips.tsx`.
+
+| Name | Kind |
+|---|---|
+| Engine control › Attention chip | control |
 
 ## Engine control
 
@@ -1338,8 +1366,7 @@ Component `TimeZoneSettings` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
-| Settings › Time zone | control |
-| Settings › Time zone save | control |
+| Settings › Report time zone | control |
 | Settings › Time zone reset | control |
 
 ## Request settings

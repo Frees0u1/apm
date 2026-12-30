@@ -2,9 +2,10 @@
 // the bundled apm-flow (server/apm.ts, with fakes), and the pure view steps the client draws from (shared/panel.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, READ_TTL_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
+import { carriesDiagnostics } from "../client/task-brief.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
-import { ENGLISH, renderMessage } from "../shared/i18n/render.mjs";
+import { ENGLISH, renderMessage, type Translate } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
@@ -15,10 +16,11 @@ import { createRunsTracker, type FetchRunsSections, type PageResult, type Sectio
 import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
-  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
+  untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, runsPageSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
 import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
+import { engineHeadSchema } from "../shared/agents-line.ts";
 import { HEARTBEAT_MS } from "../shared/heartbeat.ts";
 import { createFeedReceiver, isDelta } from "../shared/feed-delta.ts";
 import { forYouFeedSchema } from "../shared/panel.ts";
@@ -333,6 +335,68 @@ test("apm server: runsPage reads the first page with no before and omits --befor
   f.outputs["engine runs --rows --json --attention --before w1 --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
   assert.deepEqual((await createApm(f.deps).attentionPage("acme/widgets", "w1")).cursor, null);
   await assert.rejects(createApm(f.deps).attentionPage("evil/repo"), /not one of/);
+});
+
+test("apm server: runsPage compacts rows (passing runsPageSchema, carriesDiagnostics false) and caches for READ_TTL_MS with changed/forgetRepo invalidation (#2450)", async () => {
+  let now = NOW;
+  const f = fakes({ now: () => now });
+  const raw = run({
+    run: "f1",
+    note: null,
+    agentId: null,
+    delivery: { source: "comment", checked: { ok: true }, lastError: null, publishError: null, evidence: [{ at: iso(1000), seconds: 2, text: "hi", error: null }] },
+    denials: [{ shape: "git push", rule: "deny" }],
+  });
+  f.outputs["engine runs --rows --json --all --since 24h --limit 50"] = { runs: [raw], more: 0, cursor: "f1", restarted: false };
+  f.outputs["engine runs --rows --json --attention --limit 50"] = { runs: [], more: 0, cursor: null, restarted: false };
+  const apm = createApm(f.deps);
+  const page = await apm.runsPage("acme/widgets");
+  const wire = page.runs[0] as unknown as Record<string, unknown>;
+  assert.equal("note" in wire, false, "null fields stripped");
+  assert.equal("denials" in wire, false, "denials stripped");
+  assert.equal("evidence" in (wire.delivery as Record<string, unknown>), false, "delivery.evidence stripped");
+  assert.equal("checked" in (wire.delivery as Record<string, unknown>), false, "delivery.checked stripped");
+  const reparsed = runsPageSchema.parse(page);
+  assert.equal(carriesDiagnostics(reparsed.runs[0]), false, "TaskBrief fetches full diagnostics on demand via apm.run.get");
+  // Cache hit inside READ_TTL_MS for both runsPage and attentionPage.
+  await apm.runsPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  assert.equal(f.calls.length, 2, "one worker call each inside READ_TTL_MS");
+  // changed(repo) clears both caches.
+  apm.changed("acme/widgets");
+  await apm.runsPage("acme/widgets");
+  await apm.attentionPage("acme/widgets");
+  assert.equal(f.calls.length, 4, "changed invalidates cached pages");
+  // forgetRepo(repo) clears both caches.
+  apm.forgetRepo("acme/widgets");
+  await apm.runsPage("acme/widgets");
+  assert.equal(f.calls.length, 5, "forgetRepo invalidates cached pages");
+  // Expiry after READ_TTL_MS reads again.
+  now += READ_TTL_MS;
+  await apm.runsPage("acme/widgets");
+  assert.equal(f.calls.length, 6, "expired page reads again");
+});
+
+test("apm server: cached runsPage and attentionPage still run checkRepo on cache hits (#2450)", async () => {
+  let allowed = "Acme/Widgets";
+  const f = fakes({
+    checkoutOf: async () => "/work/acme",
+    checkRepo: async (repo) => {
+      if (repo !== allowed) throw new Error(`${repo} is not one of the configured repositories.`);
+    },
+  });
+  f.outputs["engine runs --rows --json --all --since 24h --limit 50"] = { runs: [run({ run: "f1" })], more: 0, cursor: "f1", restarted: false };
+  f.outputs["engine runs --rows --json --attention --limit 50"] = { runs: [run({ run: "w1" })], more: 0, cursor: "w1", restarted: false };
+  const apm = createApm(f.deps);
+  await apm.runsPage("Acme/Widgets");
+  await apm.attentionPage("Acme/Widgets");
+  assert.equal(f.calls.length, 2);
+  // Settings renames Acme/Widgets to acme/widgets without calling forgetRepo (case-equal).
+  allowed = "acme/widgets";
+  await assert.rejects(apm.runsPage("Acme/Widgets"), /not one of/);
+  await assert.rejects(apm.attentionPage("Acme/Widgets"), /not one of/);
+  assert.equal(f.calls.length, 2, "rejected before worker read");
 });
 
 const LINE_RANGE = { from: "2026-12-10", to: "2026-12-18" };
@@ -987,7 +1051,7 @@ const decision = (id: string) => ({ id, kind: "stalled", question: "Retry?", fac
 // The sidebar's read of a repository (`panel-sidebar`), cut from a whole panel fixture.
 const counts = (needs: number, flight = 0) => ({
   needsYou: { items: [], handled: [], counts: { question: needs, approval: 0, run: 0, pr: 0 }, total: needs },
-  inFlight: Array<never>(flight), recentlyMerged: [],
+  inFlight: Array<never>(flight), inFlightIssues: [], recentlyMerged: [],
 });
 const side = (checkout: string, p: Panel) => ({ checkout, panel: null, side: partJson("panel-sidebar", p) as LiveSidebar, error: null });
 
@@ -995,7 +1059,7 @@ test("sidebarOf: totals the repositories and counts today from dayStart", () => 
   const a = panel({ decisions: [decision("d-1"), decision("d-2")], toApprove: [{ pr: 1, title: null, head: null }], runs: [run(), run({ run: "r2", state: "done" })], day: { opened: [DAY - 1, DAY, NOW - 1000], merged: [DAY - 5, NOW - 2000] } });
   const b = panel({ supervisorMode: "autopilot", decisions: [decision("d-3")], toApprove: [{ pr: 2, title: null, head: null }, { pr: 3, title: null, head: null }], runs: [run({ run: "r3" })], day: { opened: [NOW - 5], merged: [] }, runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", drain: false, hard: true }] });
   const s = sidebarOf([
-    { repo: "acme/widgets", forYou: counts(2, 1), read: side("/x", a), host: hostOf(false) },
+    { repo: "acme/widgets", forYou: { ...counts(2), inFlightIssues: [{ issue: 7, stage: "coding", title: null, agentId: null }] }, read: side("/x", a), host: hostOf(false) },
     { repo: "acme/gadgets", forYou: counts(1, 2), read: side("/y", b), host: hostOf(false) },
   ], DAY);
   assert.deepEqual(s, { repos: 2, engine: { running: 1, stopped: 1, error: 0 }, supervisor: { idle: 0, copilot: 1, autopilot: 1, offline: 0 }, needsYou: 3, inFlight: 3, byRepo: [{ repo: "acme/widgets", needsYou: 2, inFlight: 1 }, { repo: "acme/gadgets", needsYou: 1, inFlight: 2 }], running: 2, todayOpened: 3, todayMerged: 1, errors: [] });
@@ -2317,6 +2381,55 @@ test("apm server: mergedPage reads one batch from GitHub, cuts it at `before`, s
   assert.deepEqual([last.rows.length, last.more], [1, false]);
 });
 
+test("apm server: mergedPage rows carry the GitHub diff facts and the local priority, Epic and rework facts (#2484)", async () => {
+  const days: string[][] = [];
+  const pr = (number: number, mergedAt: string) => ({ number, title: `Change ${number}`, mergeCommit: null, mergedAt, commits: [{}, {}, {}], additions: 120, deletions: 45 });
+  const f = fakes({
+    gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z"), { ...pr(6, "2026-12-24T08:00:00Z"), commits: undefined, additions: undefined, deletions: undefined }]),
+    mergedLocal: (_repo: string, d: string[]) => { days.push(d); return [{ pr: 7, priority: "P1", epic: true, rework: 2 }]; },
+  });
+  const page = await createApm(f.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual(page.rows[0], { pr: 7, title: "Change 7", sha: null, at: "2026-12-24T09:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 });
+  assert.deepEqual(page.rows[1], { pr: 6, title: "Change 6", sha: null, at: "2026-12-24T08:00:00Z" }, "a row with no data keeps the old shape");
+  assert.ok(days[0].includes("2026-12-24") && days[0].includes("2026-12-25"), "the day of the merge and the next day are read");
+  const broken = fakes({ gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z")]), mergedLocal: () => { throw new Error("boom"); } });
+  assert.equal((await createApm(broken.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z")).rows[0].additions, 120, "a failed local read still gives the page");
+});
+
+test("apm server: mergedPage reads the true commit count of a 100-commit row, and the priority and Epic of the closing issue from GitHub (#2484)", async () => {
+  const calls: string[][] = [];
+  const full = (n: number) => Array.from({ length: n }, () => ({}));
+  const row = (number: number, mergedAt: string, extra: object) => ({ number, title: `Change ${number}`, mergeCommit: null, mergedAt, commits: full(3), additions: 1, deletions: 1, ...extra });
+  const list = [
+    row(9, "2026-12-24T09:00:00Z", { commits: full(100), closingIssuesReferences: [{ number: 40 }] }),
+    row(8, "2026-12-24T08:00:00Z", { closingIssuesReferences: [{ number: 41 }] }),
+  ];
+  const issues: Record<string, object> = {
+    "40": { body: "", labels: [{ name: "Priority:P2" }, { name: "Priority:P1" }] },
+    "41": { body: "Part of #50.", labels: [] },
+    "50": { body: "", labels: [{ name: "Epic" }] },
+  };
+  const f = fakes({
+    gh: async (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "pr") return JSON.stringify(list);
+      if (args[1].endsWith("/pulls/9")) return "125\n";
+      const n = args[1].split("/").pop() as string;
+      if (!issues[n]) throw new Error("not found");
+      return JSON.stringify(issues[n]);
+    },
+    mergedPriorities: async () => ["Priority:P1", "Priority:P2"],
+  });
+  const page = await createApm(f.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual([page.rows[0].commits, page.rows[0].priority], [125, "P1"], "GitHub's total, and the highest priority label");
+  assert.deepEqual([page.rows[1].priority, page.rows[1].epic], [undefined, true], "an item of an Epic");
+  assert.equal(calls.filter((c) => c[1]?.endsWith("/pulls/8")).length, 0, "a list under 100 commits needs no count read");
+  const down = fakes({ gh: async (args: string[]) => { if (args[0] === "pr") return JSON.stringify(list); throw new Error("down"); }, mergedPriorities: async () => { throw new Error("no labels"); } });
+  const kept = await createApm(down.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual([kept.rows.length, kept.rows[0].commits], [2, 100], "failed reads keep the page, the listed count and no tags");
+  assert.deepEqual([kept.rows[0].priority, kept.rows[1].epic], [undefined, undefined]);
+});
+
 test("apm server: result messages carry a kit key beside the English text, and errors follow the board language", async () => {
   const f = fakes();
   const en = await createApm(f.deps).tickNow("acme/widgets");
@@ -2544,7 +2657,7 @@ test("clock, untilText and the engine header show the report zone's hour, day te
   const s = status({ runs: [], runtime: [pause] });
   assert.equal(engineHeader(s, NOW, ENGLISH, TOKYO).line, "off since 19:00 by alice until Mon 01:30");
   assert.equal(engineHeader(s, NOW, ENGLISH, "UTC").line, "off since 10:00 by alice until 16:30");
-  const chips = (zone?: string) => engineChips(s, null, null, NOW, zone).map((x) => x.label);
+  const chips = (zone?: string) => engineChips(s, null, null, NOW, { timeZone: zone }).map((x) => x.label);
   assert.deepEqual(chips(TOKYO).filter((x) => /^(Since|Until)/.test(x)), ["Since 19:00", "Until Mon 01:30"]);
   assert.deepEqual(chips("UTC").filter((x) => /^(Since|Until)/.test(x)), ["Since 10:00", "Until 16:30"]);
   const hold = runtimeEntrySchema.parse({ id: "h", kind: "hold", at: iso(0), by: "supervisor", issue: 4, until: nextDay });
@@ -2576,4 +2689,71 @@ test("overrideUntil tomorrow is 09:00 on the next calendar day in the zone, acro
   assert.equal(at("2026-10-31T20:00:00Z", "America/New_York"), "2026-11-01T14:00:00.000Z"); // fall-back day, EST
   assert.equal(overrideUntil("1h", "", NOW, "Asia/Tokyo"), "1h");
   assert.equal(overrideUntil("custom", " 2026-12-07T09:00:00Z ", NOW, "Asia/Tokyo"), "2026-12-07T09:00:00Z");
+});
+
+const zhTr: Translate = { message: (msg, fallback) => renderMessage("zh-CN", msg, fallback) };
+const enTr: Translate = { message: (msg, fallback) => renderMessage("en", msg, fallback) };
+
+test("engine chips: the attention chip agrees with its verb at one, zero and two (#2536) and is the only chip with an action (#2542)", () => {
+  const chip = (n: number, tr?: Translate) => engineChips(status({ attention: n }), null, null, NOW, { tr }).find((x) => x.key === "attention");
+  const label = (n: number, tr?: Translate) => chip(n, tr)?.label;
+  assert.equal(label(1), "1 needs attention");
+  assert.equal(label(2), "2 need attention");
+  assert.equal(label(0), undefined, "no run needs attention: no chip");
+  assert.equal(chip(1)?.action, "attention");
+  assert.equal(chip(2)?.action, "attention");
+  const parsed = engineHeadSchema.parse({ word: "Running", tone: "ok", facts: ["1 needs attention"], chips: engineChips(status({ attention: 1 }), null, null, NOW), running: true });
+  assert.equal(parsed.chips?.find((x) => x.key === "attention")?.action, "attention");
+  assert.equal(parsed.chips?.find((x) => x.key === "tick")?.action, undefined);
+  assert.equal(label(1, enTr), "1 needs attention");
+  assert.equal(label(2, enTr), "2 need attention");
+  assert.equal(label(1, zhTr), "1 项需要处理");
+  assert.equal(label(2, zhTr), "2 项需要处理");
+});
+
+test("engine chips: every state reads from the board language, and no translator or English gives today's text (#2536)", () => {
+  const hold = { id: "h", kind: "hold" as const, at: iso(0), by: "m" };
+  const pause = (over: object) => ({ id: "p", kind: "pause" as const, at: iso(0), by: "alice", ...over });
+  const over = (name: string, used: number) => ({
+    name, allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: used, resetsAt: iso(-3600_000) }] },
+    status: { available: false, kind: "threshold", detail: `5h ${used}% >= 90%`, pausePercent: 90, resetsAt: iso(-3600_000) },
+  });
+  const slowMsg = { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 60 } };
+  const cases: [string, EngineStatus, never[] | null, boolean | null][] = [
+    ["running", status({ attention: 1, hostThrottle: { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "r" }, hostFseventsd: { at: iso(0), rssMB: 9420, limitMB: 1024 } }), [hold, { ...hold, id: "h2" }] as never, false],
+    ["slow", status({ alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)", msg: slowMsg }] }), null, null],
+    ["slowLegacy", status({ alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] }), null, null],
+    ["noNew", status({ runtime: [pause({ noNew: true })] }), null, null],
+    ["draining", status({ runtime: [pause({ drain: true })] }), null, null],
+    ["stopped", status({ runs: [], runtime: [pause({ by: "maintainer", hard: true, until: new Date(NOW + 3600_000).toISOString(), reason: "freeze" })] }), null, null],
+    ["quota", status({ providers: [over("claude", 92)] }), null, null],
+    ["missing", status({ supervisor: null, supervisorMode: "autopilot" }), null, null],
+    ["missingQuota", status({ supervisor: { online: false, waiting: "quota", authorizePending: true } as never, supervisorMode: "autopilot" }), null, null],
+    ["error", { ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, null, null],
+    ["stale", status({ stale: true }), null, null],
+  ];
+  const labels = (c: (typeof cases)[number], tr?: Translate) => engineChips(c[1], c[2], c[3], NOW, { tr }).map((x) => [x.key, x.label, x.tone, x.icon]);
+  for (const c of cases) {
+    assert.deepEqual(labels(c, enTr), labels(c), `${c[0]}: the English catalog gives the fallback text, with the same keys, tones and icons`);
+    assert.deepEqual(labels(c, ENGLISH), labels(c), c[0]);
+    for (const ch of engineChips(c[1], c[2], c[3], NOW)) {
+      assert.equal(ch.action, ch.key === "attention" ? "attention" : undefined, `${c[0]}:${ch.key} action`);
+    }
+  }
+  const zh = (name: string) => labels(cases.find((x) => x[0] === name)!, zhTr).map((x) => x[1] as string);
+  assert.deepEqual(zh("running"), ["CPU 78%：放慢启动", "1 项需要处理", "fseventsd 9.2 GB：运行 sudo killall fseventsd", "2 个挂起", "实时更新未开启", "心跳 12 秒前"]);
+  assert.equal(zh("slow")[0], "上次心跳用时 41 秒（上限 60 秒）");
+  assert.equal(zh("slowLegacy")[0], "last tick took 41 s (limit 60 s)", "an older alert keeps its English text");
+  assert.deepEqual(zh("noNew").slice(0, 3), ["只收尾进行中的任务", "1 个运行进行中", "由 alice"]);
+  assert.deepEqual(zh("draining").slice(0, 2), ["还剩 1 个运行", "由 alice"]);
+  const stopped = zh("stopped");
+  assert.equal(stopped[0], "维护者");
+  assert.equal(stopped[1], "强制停用");
+  assert.match(stopped[2], /^自 .+ 起$/);
+  assert.match(stopped[3], /^至 .+$/);
+  assert.match(zh("quota").join("|"), /^claude 5h 92%\|.+ 恢复/);
+  assert.equal(zh("missing")[0], "重新授权后启动");
+  assert.equal(zh("missingQuota")[0], "已授权，等待额度");
+  assert.equal(zh("error")[0], "心跳失败：snapshot: GitHub 502");
+  assert.ok(zh("stale").some((x) => /自 .+ 起停滞|已连续三个周期没有心跳/.test(x)));
 });

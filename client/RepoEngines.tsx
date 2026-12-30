@@ -5,7 +5,7 @@
 // It shares the same cached `engine panel --live --json` read as EngineChip on the server (server/apm.ts).
 // The shell also keeps the For you model (`apm.for-you`) of the selected repository: Needs you, In flight and the For you badge read it.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { inboxItems, type EngineStatus, type FeedGateState, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
+import { inboxItems, type EngineStatus, type FeedGateState, type InFlightRow, type RepoEngineSnapshot, type RunFilter } from "../shared/contracts";
 import type { FollowUpRow, MergedRow } from "../shared/panel.ts";
 import { useForYouFeed, useShellEngine, useTabEngine, type ShellEngine } from "./Apm";
 import { answered } from "./answered";
@@ -15,8 +15,8 @@ import { dropNeeds, type NeedsYouModel } from "./needs-you";
 
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
 export const OpenApmContext = createContext<(repo: string) => void>(() => {});
-// Opens Agents › Lite, with the task brief of the run when one is named.
-export const OpenRunsContext = createContext<(repo: string, runId?: string) => void>(() => {});
+// Opens Agents › Lite, with the task brief of the run when one is named, or a Runs filter when one is asked for.
+export const OpenRunsContext = createContext<(repo: string, runId?: string, filter?: RunFilter) => void>(() => {});
 
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
 
@@ -26,6 +26,7 @@ export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>
 // (a source the server could not read; the model holds what the other sources gave). `feedError` is why the subscription
 // failed or stalled before its first push; `retry` opens it again.
 export type ForYouShown = {
+  inFlightIssues?: import("../shared/panel.ts").InFlightIssueRow[];
   stale?: boolean;
   inboxStale?: boolean;
   gate?: FeedGateState;
@@ -93,6 +94,7 @@ export function RepoEnginesProvider({ repo, children }: { repo: string; children
       gate: forYou.gate, inboxGate: snap.gates.inbox,
       needsYou: needs ? dropNeeds(needs, (it) => it.kind === "pr" && acted.has(it.pr)) : null,
       inFlight: feed?.forYou.inFlight ?? null,
+      inFlightIssues: feed?.forYou.inFlightIssues ?? [],
       recentlyMerged: feed?.forYou.recentlyMerged ?? [],
       followUps: feed?.forYou.followUps ?? [],
       acted: actedCards(needs, acted),

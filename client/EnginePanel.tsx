@@ -1,7 +1,7 @@
 // The Engine panel: state pill, key-value rows (detail, host, GitHub, profile) and the state's actions, plus its sheets.
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {
   canCancel, ENGINE, engineChips, engineHeader, engineTickNow, engineWord, nonBlockingSet, panelSupervisorMode, parseProviderReason, providerPause, supervisorMode, supervisorStart,
@@ -12,12 +12,13 @@ import { surfaceLocked } from "./kept-locks";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
-import { foldedRows, rateLimitText, timeText, type FoldKey, type StoppedRun } from "./engine-text";
+import { foldedRows, quietRow, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
 import { useBoardTimeZone } from "./language";
 import { EngineChips } from "./EngineChips";
 import { useT, type MessageKey } from "./i18n";
 import { Btn, IconButton, MONO, Sheet, Skeleton, useUi } from "./kit";
 import { NonBlockingControl } from "./NonBlockingControl";
+import { OpenRunsContext } from "./RepoEngines";
 import { Group, Row, Title } from "./panel-kit";
 import { SupervisorModeSwitch } from "./SupervisorMode";
 import { radius, space, type } from "./tokens";
@@ -107,6 +108,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
   const { c, compact } = useUi();
   const t = useT();
   const timeZone = useBoardTimeZone();
+  const openRuns = useContext(OpenRunsContext);
   const setMode = useRpc(supervisorMode);
   const setNonBlocking = useRpc(nonBlockingSet);
   const panel = p.data.panel;
@@ -127,11 +129,11 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
     <Row key="provider" dense icon="Shuffle" title={t("engine.row.supervisorProvider")} meta={headroom ? panel?.supervisor?.provider ?? headroom.target : `${panel?.supervisor?.provider ?? ""} · ${reason}`}
       right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
-  const chips = engineChips(p.data, null, null, p.now, timeZone);
+  const chips = engineChips(p.data, null, null, p.now, { timeZone, tr: t });
   const names: Record<FoldKey, string> = { host: t("engine.row.host"), github: t("common.github"), profile: t("common.profile"), provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
-      {chips.length ? <Row first><EngineChips chips={chips} label={p.h.line} /></Row> : <Row first icon="Info" title={p.h.line} />}
+      {chips.length ? <Row first><EngineChips chips={chips} label={p.h.line} onAction={(action) => { if (action === "attention") openRuns(p.repo, undefined, "attention"); }} /></Row> : <Row first icon="Info" title={p.h.line} />}
       {p.actions}
       {p.h.state !== "unset" ? (
         <Row icon="Bot" title={t("common.supervisor")} right={
@@ -149,8 +151,11 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
         } />
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={t("engine.deadLetters", { count: panel!.supervisorDeadLetters! })} /> : null}
-      {quiet ? <Row icon="Clock" title={quiet.until ? t("engine.quietUntil", { time: timeText(quiet.until, timeZone) }) : t("engine.quiet")}
-        right={<EngineChips label={t("engine.quietReasonA11y", { reason: quiet.reason })} chips={[{ key: "quiet", label: quiet.reason, tone: "muted" }]} />} /> : null}
+      {quiet ? (() => {
+        const row = quietRow(quiet, t, timeZone);
+        return <Row icon="Clock" title={row.title} meta={row.meta}
+          right={<EngineChips label={row.a11y} chips={[{ key: "quiet", label: row.chip, tone: "muted" }]} />} />;
+      })() : null}
       {at("host", hostRow)}
       {at("github", githubRow)}
       {at("profile", profileRow)}

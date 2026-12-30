@@ -49,6 +49,8 @@ export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsChec
 
 const SETUP = "run the apm-setup skill";
 
+export const MIN_NODE = [22, 6, 0];
+export const MIN_NODE_LABEL = MIN_NODE[2] ? MIN_NODE.join(".") : `${MIN_NODE[0]}.${MIN_NODE[1]}`;
 // "gh version 2.69.0 (…)" -> [2, 69, 0]
 export const parseVersion = (text) => (/(\d+)\.(\d+)(?:\.(\d+))?/.exec(text || "") || []).slice(1, 4).map((n) => Number(n || 0));
 export const atLeast = (have, want) => {
@@ -57,6 +59,7 @@ export const atLeast = (have, want) => {
 };
 
 export const check = (id, ok, detail, fix, level = "error", command = null) => ({ id, ok, level, detail, fix: ok ? null : fix, ...(!ok && command ? { command } : {}) });
+export const nodeCheck = (version = process.versions.node) => check("node", atLeast(parseVersion(version), MIN_NODE), `node ${version}`, `install Node.js ${MIN_NODE_LABEL} or newer`);
 
 // The verifier memory: present, every section, within the size limit. text is null when the file is missing.
 export function memoryCheck(rel, text) {
@@ -64,7 +67,7 @@ export function memoryCheck(rel, text) {
   const problems = checkMemory(text);
   // Over the size limit is a warning: memory collect can push it over, and that must not stop every agent run.
   const oversize = problems.length && problems.every((p) => p.includes("prune to"));
-  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
+  return check("memory", !problems.length, problems.length ? `${rel}: ${problems.join("; ")}` : `${rel} within limits`, oversize ? `run apm-flow memory prune` : `prune or fix ${rel} (rules: the kit's workflow/spec/memory.md)`, oversize ? "warn" : "error");
 }
 
 // agy's permission rules for headless runs. text: the file's content; source: "repository" (additions to
@@ -351,7 +354,7 @@ export function runDoctor({ cwd = process.cwd(), offline = false, probe, dir = n
 function toolChecks(p, { offline }) {
   const results = [];
   const add = (r) => r && results.push(r);
-  add(check("node", atLeast(parseVersion(process.versions.node), [22, 0, 0]), `node ${process.versions.node}`, "install Node.js 22 or newer"));
+  add(nodeCheck(p.nodeVersion ?? process.versions.node));
   // Stdout only: a which that also reports misses on stderr must not add a bogus path. A test probe without whichAll skips it.
   add(cliCopiesCheck(p.whichAll ? p.whichAll("apm-flow") : []));
   if (!offline) {

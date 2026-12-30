@@ -208,6 +208,36 @@ export type EngineRecords = {
   queued: QueuedJobLike[];
   runs: RunLike[];
 };
+// The optional facts of the Recently merged row that the engine wrote into `merged` events (events/<UTC day>.jsonl).
+type MergedLocal = { pr: number; priority?: string; epic?: boolean; rework?: number };
+// Reads only the day files named in `days` (UTC `YYYY-MM-DD`), never the whole history. A missing file or a torn line is skipped.
+export function mergedLocalOf(repo: string, days: readonly string[], base = stateBase()): MergedLocal[] {
+  const dir = stateDirOf(repo, base);
+  if (!dir) return [];
+  const out: MergedLocal[] = [];
+  for (const day of new Set(days)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue;
+    let text = "";
+    try {
+      text = fs.readFileSync(path.join(dir, "events", `${day}.jsonl`), "utf8");
+    } catch (e) {
+      ignore("a day with no event file holds no merges", e);
+      continue;
+    }
+    for (const line of text.split("\n")) {
+      if (!line.includes('"merged"')) continue;
+      try {
+        const e = JSON.parse(line) as { kind?: string; pr?: unknown; priority?: unknown; epic?: unknown; rework?: unknown };
+        if (e.kind !== "merged" || typeof e.pr !== "number") continue;
+        out.push({ pr: e.pr, ...(typeof e.priority === "string" ? { priority: e.priority } : {}), ...(e.epic === true ? { epic: true } : {}), ...(typeof e.rework === "number" ? { rework: e.rework } : {}) });
+      } catch (e) {
+        ignore("a torn event line is skipped", e);
+      }
+    }
+  }
+  return out;
+}
+
 export function engineRecordsOf(repo: string, base = stateBase()): EngineRecords {
   const out: EngineRecords = { bindings: new Map(), reviews: new Map(), stalls: [], runWaits: new Map(), mergeQueue: null, queued: [], runs: [] };
   const dir = stateDirOf(repo, base);

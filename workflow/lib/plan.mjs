@@ -10,7 +10,7 @@
 // Before an implementer starts, a maintainer comment or body edit newer than the plan makes it stale (the engine plans
 // again); once an implementer is bound to the issue the plan is frozen (later comments go to the implementer as turns).
 import path from "node:path";
-import { DEFAULT_CRITICAL_PATHS } from "../../shared/config-schema.mjs";
+import { DEFAULT_CRITICAL_PATHS, DEFAULT_DOMAINS } from "../../shared/config-schema.mjs";
 import { hasMarker } from "../../shared/markers.mjs";
 import { isMaintainer, isSignalItem, isTrustedActor, marker } from "./protocol.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
@@ -60,13 +60,23 @@ export function criticalHits(plan, criticalPaths = DEFAULT_CRITICAL_PATHS) {
   return planned.filter((p) => criticalPaths.some((c) => pathsOverlap(p, c)));
 }
 
-// Whether the plan's work starts a browser: the planner marked it (`browser: true`), or a planned path overlaps the paths
-// of a `verification` entry with `browser: true` (a plan without the mark, or work that changes UI code).
+// Whether `text` holds `command` as whole tokens: `npm run screenshots` matches in "run npm run screenshots." but not in
+// "npm run screenshots-x" or "xnpm run screenshots".
+function namesCommand(text, command) {
+  const escaped = command.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`).test(text);
+}
+
+// Whether the plan's work starts a browser: the planner marked it (`browser: true`), a planned path overlaps the paths
+// of a `verification` entry with `browser: true` (work that changes UI code), or an acceptance criterion names the
+// `command` of such an entry (a plan made before the mark existed). Only `ac` counts, not `nonGoals`.
 export function needsBrowser(plan, config) {
   if (plan?.browser === true) return true;
-  const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((v) => v?.browser === true && Array.isArray(v.paths));
+  const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((v) => v?.browser === true);
   const planned = (plan?.paths || []).filter((p) => typeof p === "string");
-  return entries.some((v) => planned.some((p) => v.paths.some((g) => pathsOverlap(p, g))));
+  if (entries.some((v) => Array.isArray(v.paths) && planned.some((p) => v.paths.some((g) => pathsOverlap(p, g))))) return true;
+  const acs = (Array.isArray(plan?.ac) ? plan.ac : []).filter((a) => typeof a === "string");
+  return entries.some((v) => typeof v.command === "string" && v.command.trim() && acs.some((a) => namesCommand(a, v.command)));
 }
 
 // Whether the issue's newest plan needs a browser: true or false, or null when the issue has no valid plan to read.
@@ -74,6 +84,20 @@ export function issueNeedsBrowser(issue, config) {
   const item = latestPlanItem(issue?.items || [], config);
   const { plan } = item ? extractPlan(item.body, planOptions(config)) : {};
   return plan ? needsBrowser(plan, config) : null;
+}
+
+// Whether the plan's work touches UI: it needs a browser, or a planned path overlaps the globs of the `frontend` review domain.
+function touchesUi(plan, config) {
+  if (needsBrowser(plan, config)) return true;
+  const globs = (config?.review?.domains ?? DEFAULT_DOMAINS).filter((d) => d?.name === "frontend").flatMap((d) => d.paths ?? []);
+  return (plan?.paths || []).filter((p) => typeof p === "string").some((p) => globs.some((g) => pathsOverlap(p, g)));
+}
+
+// Whether the issue's newest plan touches UI: true or false, or null when the issue has no valid plan to read.
+export function issueTouchesUi(issue, config) {
+  const item = latestPlanItem(issue?.items || [], config);
+  const { plan } = item ? extractPlan(item.body, planOptions(config)) : {};
+  return plan ? touchesUi(plan, config) : null;
 }
 
 // The problems of a plan block (empty when it is valid). opts: { sizes, maxReviewers, criticalPaths }.

@@ -133,6 +133,12 @@ export type InFlightMergeFacts = {
   paused: string | null;
 };
 
+export type InFlightWait = {
+  kind: "ci-fix" | "sync" | "review" | "review-fix" | "fix";
+  position: number | null;
+  why: string | null;
+};
+
 export type InFlightRow = {
   pr: number;
   title: string | null;
@@ -142,6 +148,7 @@ export type InFlightRow = {
   /** 0-based sort index by distance to merge. */
   position: number;
   merge: InFlightMergeFacts | null;
+  wait: InFlightWait | null;
   issues: number[];
   updatedAt: string | null;
 };
@@ -163,8 +170,9 @@ export type ForYouModel = {
     total: number;
   };
   inFlight: InFlightRow[];
+  inFlightIssues: import("./panel.ts").InFlightIssueRow[];
   /** The 2 newest merges of `mergeQueue.merged`, newest first; `at` is an ISO time. A PR in this list is not in `inFlight`. */
-  recentlyMerged: { pr: number; title: string | null; sha: string | null; at: string }[];
+  recentlyMerged: { pr: number; title: string | null; sha: string | null; at: string; commits?: number; additions?: number; deletions?: number; priority?: string; epic?: boolean; rework?: number }[];
 };
 
 export declare const FOR_YOU_CATEGORIES: readonly ForYouCategory[];

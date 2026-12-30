@@ -53,10 +53,11 @@ import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
 import { closedSyncMainRuns, reconcileClosedSyncMainStalls } from "./post-merge.mjs";
 import { planJobs, readyFromSnapshot, readySkipped, sizeFromPlans } from "./planning.mjs";
+import { makeDuplicateChecker } from "./duplicate-work.mjs";
 export { readyFromSnapshot };
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
-import { recordStall } from "./stalls.mjs";
+import { UNKNOWN_MODEL_KEY, recordStall } from "./stalls.mjs";
 import { evaluateHostHealth, stallCauseOf } from "./host-health.mjs";
 import { syncHostLoadPause } from "./host-load.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
@@ -509,6 +510,11 @@ function endedImplementerNext(ctx, r, what) {
   }
   // The same session was re-asked (collect); a missing report never replaces the agent.
   endTurn(engine.state, r.ref.issue, r.run, r.state, now);
+  if (r.delivery?.stallCause === UNKNOWN_MODEL_KEY) {
+    if (closedRuns?.has(r.run)) return "none";
+    stallBinding(engine.state, r.ref.issue, r.delivery.lastError, now, { run: r.run, cause: UNKNOWN_MODEL_KEY });
+    return "stall";
+  }
   if (resumeUnpushed(engine, r, closedRuns, now)) return "retry";
   return closedRuns?.has(r.run) ? "none" : (stallBinding(engine.state, r.ref.issue, `no report from the implementer session after ${engine.reasks ?? 2} re-asks (run ${r.run})${r.delivery?.refusal ? `; its report was refused: ${r.delivery.refusal}` : ""}${evidenceText(r)}`, now, { run: r.run }), "stall");
 }
@@ -714,7 +720,7 @@ async function tickOnce(engine, meter) {
   result.redStopped = await step("verifier-red", () => stopRedVerifiers(engine, snap, listRuns(engineState(engine))), []);
   result.collected = await step("collect", () => collect(engine, listRuns(engineState(engine))), []);
   for (const c of result.collected.filter((x) => x.error)) errors.push({ step: "collect", error: `run ${c.run}: ${c.error}` });
-  result.published = await step("publish", () => publish(engine, listRuns(engineState(engine))), []);
+  result.published = await step("publish", () => publish(engine, listRuns(engineState(engine)), snap), []);
   for (const p of result.published.filter((x) => x.error)) errors.push({ step: "publish", error: `run ${p.run}: ${p.error}` });
   // Quota from the backend's usage report: cached for admission, provider pauses written and cleared (quota.mjs).
   result.quota = await step("quota", () => refreshQuota(engine), null);
@@ -791,7 +797,8 @@ async function tickOnce(engine, meter) {
   result.reviewJobs = review.map((j) => j.pr);
   // Planning: Ready and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
   // its issue the Size label it lacks.
-  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
+  const duplicateCheck = makeDuplicateChecker({ state: engineState(engine), gh: engine.gh ?? null, defaultBranch: snap?.defaultBranch ?? null, now: engine.now(), rateLimited });
+  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled], { duplicateCheck }), []);
   Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, snap, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine))), planned) });
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // Scheduled follow-up reports: a due record queues one job (when a provider can start), so fill admits it in this tick.
@@ -804,13 +811,13 @@ async function tickOnce(engine, meter) {
   const blocked = new Set();
   const filled = rateLimited || quotaPaused
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engineState(engine), incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
-    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, blocked, skillsDrift: tickSkillsDrift }), { started: [], admitted: [], refused: [] });
+    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, blocked, skillsDrift: tickSkillsDrift, duplicateCheck }), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when Ready leaves free implementer capacity and quota.
-  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled, blocked), []);
+  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled, blocked, { duplicateCheck }), []);
   await step("quota-refresh", () => refreshBlockedUsage(engine, blocked), null);
   // The order the engine takes new Ready and Backlog work, for the board (queue.mjs dispatchOrder); a dry run writes none.
   if (!engine.dryRun && snap) await step("dispatch-order", () => recordDispatchOrder(engine, snap), null);

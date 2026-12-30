@@ -2,7 +2,7 @@
 // Turns one repository's open PR facts and engine inbox, runs, queued jobs and noVerdict into
 // `{ needsYou: { items, counts, total }, inFlight }`.
 // Used by the board server, CLI status (`workflow/lib/status.mjs`) and shared panel helpers.
-import { placePrReview } from "./review-placement.mjs";
+import { LIVE_RUN_STATES, placePrReview } from "./review-placement.mjs";
 
 export const FOR_YOU_CATEGORIES = ["question", "approval", "run", "pr", "followUp"];
 
@@ -124,6 +124,51 @@ function newestFirst(items, getAt) {
 
 function stageForCode(code) {
   return Object.hasOwn(CODE_TO_STAGE, code) ? CODE_TO_STAGE[code] : "coding";
+}
+
+function waitKindForQueuedJob(job) {
+  if (job?.phase === "ci-fix") return "ci-fix";
+  if (job?.phase === "sync-main") return "sync";
+  if (job?.phase === "review-fix") return "review-fix";
+  if (job?.role === "reviewer") return "review";
+  return "fix";
+}
+
+function waitKindForInboxItem(item) {
+  if (item?.kind === "ci-fix") return "ci-fix";
+  if (item?.kind === "sync-main") return "sync";
+  if (item?.kind === "review-fix") return "review-fix";
+  return "fix";
+}
+
+// The wait of a queued row: its kind, its 1-based place in the engine queued list
+// (null for a binding inbox item) and the first admission refusal (or null).
+// The position follows queue.json order and never sorts.
+function matchesQueuedJob(job, pr, issues) {
+  if (!job) return false;
+  if (job.pr != null && job.pr === pr) return true;
+  if (job.issue != null && issues.includes(job.issue)) return true;
+  return false;
+}
+function waitForQueued(engine, pr, issues) {
+  const raw = Array.isArray(engine?.queued) ? engine.queued : [];
+  const flat = raw.map((j) => j?.job ?? j);
+  const idx = flat.findIndex((j) => j && j.role !== "verifier" && matchesQueuedJob(j, pr, issues));
+  if (idx >= 0) {
+    // A raw queue.json entry keeps its admission refusal at the top level (`reasons` beside `job`,
+    // as `normalizeQueued` in workflow/lib/engine/cli.mjs reads it); a flat entry keeps it on the job.
+    const job = flat[idx];
+    const kind = waitKindForQueuedJob(job);
+    const rawReasons = raw[idx]?.reasons;
+    const jobReasons = job?.reasons;
+    let reasons = [];
+    if (Array.isArray(rawReasons)) reasons = rawReasons;
+    else if (Array.isArray(jobReasons)) reasons = jobReasons;
+    return { kind, position: idx + 1, why: reasons.length ? reasons[0] : null };
+  }
+  const inboxItem = engine?.binding?.inbox?.length ? engine.binding.inbox[0] : null;
+  if (inboxItem) return { kind: waitKindForInboxItem(inboxItem), position: null, why: null };
+  return null;
 }
 
 function prIssuesOf(p) {
@@ -329,6 +374,7 @@ function classifyPr(p, index, ctx) {
     };
   }
 
+  const stage = stageForCode(placed.code);
   return {
     inFlightEntry: {
       index,
@@ -336,11 +382,12 @@ function classifyPr(p, index, ctx) {
       row: {
         pr: prNum,
         title,
-        stage: stageForCode(placed.code),
+        stage,
         reason: placed.reason,
         reasonMsg: placed.reasonMsg,
         position: 0,
         merge: mergeFactsFor(queueEntry, holdEntry, prNum, ctx.queuePositions, ctx.mergeQueue?.paused),
+        wait: stage === "queued" ? waitForQueued(engine, prNum, issues) : null,
         issues,
         updatedAt,
       },
@@ -406,6 +453,25 @@ export function countNeedsYou(items) {
   return { counts, total };
 }
 
+// The optional facts of a Recently merged row that the record carries: the diff facts, the priority, the Epic tag and the
+// rework count. A fact the record lacks stays out, so a record of an older engine keeps its shape.
+const MERGED_FACTS = ["commits", "additions", "deletions", "priority", "epic", "rework"];
+const mergedFacts = (m) => Object.fromEntries(MERGED_FACTS.filter((k) => m[k] != null).map((k) => [k, m[k]]));
+
+function liveIssues(prs, runs) {
+  const linked = new Set(prs.flatMap(prIssuesOf));
+  const rows = new Map();
+  for (const { ref, role, state, title, agentId } of runs) {
+    const issue = ref?.issue;
+    if (!issue || ref.pr != null || linked.has(issue) || !LIVE_RUN_STATES.has(state)) continue;
+    if (role !== "planner" && role !== "implementer") continue;
+    if (rows.get(issue)?.stage === "coding") continue;
+    const stage = role === "implementer" ? "coding" : "planning";
+    rows.set(issue, { issue, stage, title: title ?? null, agentId: agentId ?? null });
+  }
+  return [...rows.values()].sort((a, b) => a.stage.localeCompare(b.stage) || a.issue - b.issue);
+}
+
 export function classifyForYou(input = {}) {
   const {
     prs = [],
@@ -456,7 +522,7 @@ export function classifyForYou(input = {}) {
   // The 2 newest merges of the record's tail. A PR in this list never shows in In flight.
   const recentlyMerged = (Array.isArray(mergeQueue?.merged) ? mergeQueue.merged : [])
     .filter((m) => Number.isFinite(m?.pr))
-    .map((m) => ({ pr: m.pr, title: m.title ?? null, sha: m.sha ?? null, at: typeof m.at === "number" ? new Date(m.at).toISOString() : String(m.at) }))
+    .map((m) => ({ pr: m.pr, title: m.title ?? null, sha: m.sha ?? null, at: typeof m.at === "number" ? new Date(m.at).toISOString() : String(m.at), ...mergedFacts(m) }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .slice(0, 2);
   const mergedPrs = new Set(recentlyMerged.map((m) => m.pr));
@@ -464,6 +530,7 @@ export function classifyForYou(input = {}) {
   return {
     needsYou: { items, handled, counts, total },
     inFlight: sortInFlight(inFlightEntries.filter((e) => !mergedPrs.has(e.row.pr))),
+    inFlightIssues: liveIssues(prs, runs),
     recentlyMerged,
   };
 }

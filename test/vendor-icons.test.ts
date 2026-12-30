@@ -3,7 +3,7 @@ import test from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { vendorIcon, vendorOf, VENDORS_WITH_ICON } from "../client/vendor-icons.ts";
 
-const COVERED = ["claude", "codex", "agy", "codebuddy", "opencode", "github"] as const;
+const COVERED = ["claude", "codex", "agy", "codebuddy", "opencode", "muse", "github"] as const;
 
 test("every covered vendor has a self-contained SVG in both themes", () => {
   assert.deepEqual([...VENDORS_WITH_ICON].sort(), [...COVERED].sort());
@@ -23,8 +23,14 @@ test("dark-on-dark marks get a light variant", () => {
   }
 });
 
-test("vendors without an official SVG return null so the caller draws the fallback", () => {
-  for (const v of ["other", "muse"] as const) assert.equal(vendorIcon(v, false), null);
+test("the Muse mark fills its path with its own gradient", () => {
+  const svg = vendorIcon("muse", false)!.svg;
+  assert.match(svg, /<linearGradient id="apm-mark-muse"/);
+  assert.match(svg, /fill="url\(#apm-mark-muse\)"/);
+});
+
+test("a vendor without a mark returns null so the caller draws the fallback", () => {
+  assert.equal(vendorIcon("other", false), null);
 });
 
 test("vendorOf reads provider spellings from run rows", () => {
@@ -35,7 +41,7 @@ test("vendorOf reads provider spellings from run rows", () => {
   assert.equal(vendorOf("agy:claude-gpt"), "agy");
   assert.equal(vendorOf("codebuddy-code"), "codebuddy");
   assert.equal(vendorOf("github"), "github");
-  assert.equal(vendorOf("muse"), null);
+  assert.equal(vendorOf("muse"), "muse");
   assert.equal(vendorOf("cursor"), null);
   assert.equal(vendorOf(null), null);
   assert.equal(vendorOf("toString"), null);

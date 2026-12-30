@@ -39,6 +39,19 @@ function setup(t, mode) {
   return { dir, mem, engine, config };
 }
 
+test("autopilot can recommend fresh on a model key stall without answering", async (t) => {
+  const { dir, engine } = setup(t, "autopilot");
+  const { bindAgent, stallBinding } = await import("../workflow/lib/engine/implementers.mjs");
+  const { filesState } = await import("../workflow/lib/engine/state/index.mjs");
+  engine.state = filesState(dir);
+  bindAgent(engine.state, 12, { agent: { agentId: "a1" } }, "create", T0);
+  stallBinding(engine.state, 12, "unknown key", T0, { cause: "executor-unknown-model-key" });
+  const [id] = openStallDecisions(engine, null, T0);
+  const card = decisions.readDecision(dir, id);
+  assert.equal(card.options.find((o) => o.id === "fresh").maintainerOnly, true);
+  assert.equal(decisions.recommend(dir, id, "fresh", { why: "New session", supervisorMode: "autopilot" }).status, "open");
+});
+
 test("config: supervisor accepts provider/model/effort and rejects mode in profile config", () => {
   assert.deepEqual(validateValue({ supervisor: { provider: "claude", model: "sonnet", effort: "medium" } }).errors, []);
   assert.equal(validateValue({ supervisor: { mode: "idle" } }).warnings.length, 1);

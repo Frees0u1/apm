@@ -40,6 +40,7 @@ function fakeGh({ login = "alice", bot = false, prs = {} } = {}) {
   let clock = Date.parse("2026-12-06T10:00:00Z");
   return {
     items, calls, prs,
+    openIssues: () => [],
     issueItems: (n) => [...(items.get(n) || [])],
     comment(n, body) {
       calls.push(["comment", n]);
@@ -963,6 +964,9 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
       return { number: next, id: 9000 + next };
     }
     if (a[0] === "api" && /issues\/218$/.test(a[1])) return { number: 218, id: 9218 };
+    if (a[1]?.includes("blocked_by")) return [relations.filter((r) => r.startsWith(a[1].split("/").at(-3) + "/dependencies/"))
+      .map((r) => ({ number: Number(r.split("=").at(-1)) - 9000 }))];
+    if (/issues\/40[1-6]$/.test(a[1])) return { parent: 325, id: 9000 + Number(a[1].slice(-3)) };
     return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
   };
   const relations = [];
@@ -990,11 +994,31 @@ test("publisher: a planner's split is filed by the engine in the parent's approv
   assert.match(parent.body, /^Adopt ESLint\.\n\n## Children\n\n- \[ \] #401 Lint foundation <!-- apm:child A -->\n- \[ \] #402 .*\n- \[ \] #403 .*<!-- apm:child C -->$/);
   // Published again (a retry, or the same plan): nothing is filed twice.
   assert.deepEqual((await pub(run("p2"))).children, []);
+  assert.equal(relations.length, 6);
+  const missing = relations.pop();
+  await pub(run("repair"));
+  assert.equal(relations.length, 6);
+  assert.equal(relations.at(-1), missing);
   assert.equal(filed.length, 3);
   // A parent in Backlog passes Backlog on.
   parent.body = "Adopt ESLint.";
   parent.labels = names(["Backlog", "Size:L"]);
   assert.deepEqual((await pub(run("p3"))).children.map((c) => c.state), ["Backlog", "Backlog", "Backlog"]);
+  parent.body = "Adopt ESLint.";
+  gh.openIssues = () => { throw new Error("lookup failed"); };
+  await assert.rejects(pub(run("p4")), /lookup failed/);
+  assert.equal(filed.length, 6);
+  const fresh = run("p5");
+  fresh.times = { reported: new Date(Date.now() - 1000).toISOString() };
+  const snapshot = { at: new Date().toISOString(), issues: filed.slice(0, 3).map((i) => ({ ...i, parent: 325, blockedBy: [401, 218] })) };
+  assert.deepEqual((await pub(fresh, { snap: snapshot })).children.map((c) => c.reused), [true, true, true]);
+  assert.equal(filed.length, 6);
+  parent.body = "Adopt ESLint.";
+  let reads = 0;
+  gh.openIssues = () => { reads++; return snapshot.issues; };
+  await pub(run("p6"), { snap: snapshot });
+  assert.equal(reads, 1);
+  assert.equal(filed.length, 6);
 });
 
 test("publisher: a split parent goes Blocked (task breakdown) once its children are filed, and stays put when filing fails (#837)", async () => {
@@ -1017,6 +1041,8 @@ test("publisher: a split parent goes Blocked (task breakdown) once its children 
         if (++next - 400 === fail) throw new Error("boom");
         return { number: next, id: 9000 + next };
       }
+      if (a[1]?.includes("blocked_by")) return [[{ number: 401 }]];
+      if (/issues\/40[12]$/.test(a[1])) return { parent: 325, id: 9000 + Number(a[1].slice(-3)) };
       return a[0] === "api" && /issues\/325$/.test(a[1]) ? parent : null;
     };
     gh.gh = (...a) => {
@@ -1394,6 +1420,56 @@ test("collect: a no_report run also records its skills (#1026)", async (t) => {
   const got = runs.readRun(s.dir, r.run);
   assert.equal(got.state, "no_report");
   assert.deepEqual(got.skills.skills.map((x) => x.name), ["oil-ui"]);
+});
+
+test("collect: only a current structured model key error skips both re-asks", async (t) => {
+  const { collect } = await import("../workflow/lib/engine/delivery.mjs");
+  const error = "failed to construct executor: unknown model key retired: model not found";
+  const { finalTurn } = await import("../workflow/lib/engine/backends/test-support.mjs");
+  for (const kind of ["fatal", "prose", "stale", "previous", "other", "mixed", "untimed", "unidentified"]) {
+    const s = setup(t);
+    const r = await implementerRun(s);
+    if (kind === "previous") {
+      runs.updateRun(s.dir, r.run, { delivery: { dispatchedAt: new Date(s.engine.now()).toISOString(), previousTurn: "old" } });
+    }
+    const lastTurn = s.mem.lastTurn;
+    s.mem.lastTurn = (handle) => {
+      const turn = lastTurn(handle);
+      if (!turn || kind === "prose") return turn;
+      const failure = { item: { type: "error", message: error } };
+      if (kind === "mixed") return finalTurn([
+        { ...failure, timestamp: "2020-01-01T00:00:00Z" },
+        { item: { type: "assistant_message", text: "progress" }, timestamp: turn.at },
+      ]);
+      if (kind === "untimed") return finalTurn([{ ...failure, turnId: "new" }]);
+      if (kind === "unidentified") return finalTurn([failure]);
+      return { ...turn, id: kind === "previous" ? "old" : turn.id, error: kind === "other" ? "model not found" : error,
+        at: kind === "stale" ? "2020-01-01T00:00:00Z" : turn.at };
+    };
+    const immediate = kind === "fatal" || kind === "untimed";
+    for (let i = 0; i < (immediate ? 1 : 3); i++) {
+      s.mem.finish(r.run, kind === "prose" ? error : "", new Date(s.engine.now()).toISOString());
+      s.advance(130_000);
+      const ended = runs.transition(s.dir, r.run, "ended", {}, s.engine.now());
+      await collect(s.engine, [ended]);
+    }
+    assert.equal(runs.readRun(s.dir, r.run).state, "no_report", kind);
+    assert.equal(s.mem.sent.length, immediate ? 0 : 2, kind);
+    if (kind === "fatal") {
+      const { bindAgent } = await import("../workflow/lib/engine/implementers.mjs");
+      const { route } = await import("../workflow/lib/engine/tick.mjs");
+      const { readStalls } = await import("../workflow/lib/engine/stalls.mjs");
+      bindAgent(s.engine.state, 12, { agent: r.backend }, "create", s.engine.now());
+      s.engine.readLeftovers = () => ({ commits: ["abc123"] });
+      const ended = runs.readRun(s.dir, r.run);
+      route(s.engine, [ended]);
+      route(s.engine, [ended]);
+      const stalls = readStalls(s.engine.state);
+      assert.equal(stalls.length, 1);
+      assert.equal(stalls[0].cause, "executor-unknown-model-key");
+      assert.match(stalls[0].reason, /model key is unknown/);
+    }
+  }
 });
 
 // An accepted design (the PR is no longer a draft) never goes back to PendingDesign.

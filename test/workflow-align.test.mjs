@@ -43,6 +43,11 @@ test("config: the CLI and the board accept and reject the same intake, issueType
   const cases = [
     ["intake: {state: Triage}", false],
     ["intake: {state: Backlog, guidance: \"Name the screen.\"}", false],
+    ["intake: {duplicateTitle: warn}", false],
+    ["intake: {duplicateTitle: error}", false],
+    ["intake: {duplicateTitle: off}", false],
+    ["intake: {duplicateTitle: strict}", true],
+    ["intake: {duplicateTitle: 42}", true],
     ["intake: {state: Ready}", true],
     ["intake: {state: Working}", true],
     ["intake: {language: zh-CN}\nsubmit: null", false],
@@ -109,8 +114,15 @@ test("config: the CLI and the board accept and reject the same intake, issueType
   assert.ok(parseConfig(t2).errors.some((e) => e.startsWith("intake.state")));
   assert.match(resolveWorkflow(t2).error, /intake\.state/);
   // The template's own values resolve on the board.
-  assert.deepEqual(resolveWorkflow(template).workflow.intake, { state: "Triage", guidance: "" });
+  assert.deepEqual(resolveWorkflow(template).workflow.intake, { state: "Triage", guidance: "", duplicateTitle: "warn" });
   assert.deepEqual(resolveWorkflow(template).workflow.submit, { language: "en" });
+  // An invalid intake.duplicateTitle reports the same error on both sides and falls back to "warn" on the board.
+  const badDup = withKeys("intake: {duplicateTitle: strict}");
+  const cliBadDup = parseConfig(badDup).errors.find((e) => e.startsWith("intake.duplicateTitle:"));
+  const boardBadDup = resolveWorkflow(badDup);
+  assert.equal(cliBadDup, "intake.duplicateTitle: one of warn, error, off");
+  assert.ok(boardBadDup.error.includes(cliBadDup));
+  assert.equal(boardBadDup.workflow.intake.duplicateTitle, "warn");
 });
 
 test("config: the CLI and the board accept and reject the same maintainers", () => {

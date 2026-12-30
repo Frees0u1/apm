@@ -2,11 +2,12 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ReturnKeyTypeOptions, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
-import { errorText } from "./format";
+import { bannerRoles, MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-actions";
+import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
@@ -34,13 +35,15 @@ export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : St
 export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 export const open = (url: string) => void openExternalUrl(url).catch((e) => ignore("the host could not open the link; there is nothing to recover", e));
 
+export const touchBox = { minWidth: 44, minHeight: 44 } as const;
+
 // A truncated list's "+n more" link to the full list on GitHub.
 // `label` replaces the "+n more" text, for a clipped text that links to its full version.
 export function MoreLink({ n, url, label }: { n?: number; url: string; label?: string }) {
-  const { c } = useUi();
+  const { c, touch } = useUi();
   const t = useT();
   return (
-    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
+    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start", ...(touch ? touchBox : null), justifyContent: "center" }}>
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{label ?? t("kit.more", { n: n ?? 0 })}</Text>
     </Pressable>
   );
@@ -182,7 +185,8 @@ export function Btn(p: {
     <Press accessibilityRole="button" accessibilityLabel={p.a11y} title={p.title} aria-expanded={p.expanded} accessibilityState={p.selected === undefined ? undefined : { selected: p.selected }} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
-        minHeight: touch || p.full ? 44 : 32, ...(p.label === null ? { minWidth: touch ? 44 : 32 } : null), paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
+        minHeight: touch || p.full ? 44 : 32, ...(p.label === null ? { minWidth: 32 } : null), ...(touch && !p.shrink ? { minWidth: 44 } : null),
+        paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: space[1] + optical, alignSelf: p.full ? "stretch" : undefined, ...(p.shrink ? { flexShrink: 1, minWidth: 0 } : null),
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
@@ -232,12 +236,18 @@ export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", chi
   const retry = retryLabel ?? t("common.retry");
   const enter = useEnter(true, { appear: true, reduceMotion });
   const accent = tone === "warning" ? c.statusWarning : c.statusDanger;
+  // A warning banner with children (a copy row) leaves the container role unset: a text role on the
+  // container would hide the controls inside it from assistive tech. The message text keeps the role.
+  // The role table lives in `bannerRoles` (client/apm-config-actions.ts), which unit tests pin.
+  const roles = bannerRoles(tone, Boolean(children));
+  const containerRole = roles.container;
+  const messageRole = roles.messageText;
   return (
-    <Animated.View accessibilityRole={tone === "warning" ? "text" : "alert"} style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: accent, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
+    <Animated.View accessibilityRole={containerRole} style={[enter.style, { backgroundColor: c.surface1, borderWidth: 1, borderColor: accent, borderRadius: radius.card, paddingVertical: space[2] + optical, paddingHorizontal: space[3], gap: space[2] }]}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={accent} />
-        <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
-          {text}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
+        <Text accessibilityRole={messageRole} style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
+          {bannerLead(text, detail)}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
         </Text>
         {onRetry ? <Btn kind="secondary" label={retry} a11y={retry} onPress={onRetry} /> : null}
       </View>
@@ -248,17 +258,25 @@ export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", chi
 
 // The toast comes from the caller: this banner also renders inside Sheet, where host hooks are not safe on native.
 export function GhBanner({ toast, onRetry }: { toast: ToastApi; onRetry?(): void }) {
-  const { c } = useUi();
   const t = useT();
   const cmd = "gh auth login";
   // GH_SIGNED_OUT is what signedOut() looks for in an error; the banner shows the catalog text.
   return (
     <Banner text={t("kit.ghSignedOut")} onRetry={onRetry} retryLabel={t("kit.checkAgain")}>
-      <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
-        <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{cmd}</Text>
-        <IconButton icon="Copy" label={t("kit.copyCommand")} onPress={() => void copyText(cmd).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")))} />
-      </View>
+      <CommandRow command={cmd} toast={toast} />
     </Banner>
+  );
+}
+
+// A monospace command row with a copy button, as the gh banner shows it. The caller holds the toast.
+export function CommandRow({ command, toast }: { command: string; toast: ToastApi }) {
+  const { c } = useUi();
+  const t = useT();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", backgroundColor: c.surface2, borderRadius: radius.control, paddingLeft: space[2] }}>
+      <Text selectable style={{ flex: 1, fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{command}</Text>
+      <IconButton icon="Copy" label={t("kit.copyCommand")} onPress={() => void copyText(command).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")))} />
+    </View>
   );
 }
 
@@ -500,11 +518,25 @@ export function SettingGroup({ title, aside, children }: { title: string; aside?
   );
 }
 
-// label, control, optional source badge and trailing button. Wide: a 200 px label column, the control beside it. Compact: the label
-// above the control; `inline` (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
+// label, control, optional source badge and trailing button. Wide: a 200 px label column (280 px for monospace
+// dotted keys, docs/design.md 1.7), the control beside it. Compact: the label above the control; `inline`
+// (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
+// A monospace dotted label wraps only after a dot: on web a `wbr` break, on native nested text pieces.
+// Both add no copied character, so copying gives the exact key on every host.
 export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean }) {
   const { c, compact } = useUi();
-  const label = (
+  const dotted = p.mono && p.wrapLabel && p.label.includes(".");
+  const label = dotted ? (
+    <Text selectable numberOfLines={undefined} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: MONO }}>
+      {Platform.OS === "web"
+        ? splitDottedKey(p.label).map((seg, i, arr) => (
+          <Text key={i}>{seg}{i < arr.length - 1 ? createElement("wbr" as never) : null}</Text>
+        ))
+        : splitDottedKey(p.label).map((seg, i) => (
+          <Text key={i}>{seg}</Text>
+        ))}
+    </Text>
+  ) : (
     <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>
   );
   const side = p.badge || p.trailing ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>{p.badge}{p.trailing}</View> : null;
@@ -524,7 +556,7 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
   }
   return (
     <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[2] + optical, flexDirection: "row", alignItems: "center", gap: space[4] }}>
-      <View style={{ width: 200, flexShrink: 0 }}>{label}</View>
+      <View style={{ width: p.mono ? MONO_LABEL_WIDTH : 200, flexShrink: 0 }}>{label}</View>
       <View style={{ flex: 1, minWidth: 0, gap: space[1], alignItems: "flex-start" }}>{p.children}{below}</View>
       {side}
     </View>
@@ -534,7 +566,7 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
 // An on/off control. The thumb moves by transform on `snap` from wherever it is, so a second tap mid-way reverses it; under
 // reduce motion it lands at once. The on/off state, the track and the callback update before the thumb moves.
 export function Switch({ value, onValueChange, label, disabled }: { value: boolean; onValueChange(v: boolean): void; label: string; disabled?: boolean }) {
-  const { c, reduceMotion } = useUi();
+  const { c, touch, reduceMotion } = useUi();
   const x = useAnimatedValue(value ? 16 : 0);
   const mounted = useRef(false);
   useEffect(() => {
@@ -544,10 +576,12 @@ export function Switch({ value, onValueChange, label, disabled }: { value: boole
     mounted.current = true;
   }, [value, reduceMotion, x]);
   return (
-    <Press accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} disabled={disabled} hover={false} hitSlop={8}
+    <Press accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} disabled={disabled} hover={false} hitSlop={touch ? undefined : 8}
       onPress={() => onValueChange(!value)}
-      style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE, justifyContent: "center", borderWidth: HAIRLINE, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
-      <Animated.View style={{ width: 16, height: 16, borderRadius: radius.card, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      style={{ ...(touch ? touchBox : null), alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE, justifyContent: "center", borderWidth: HAIRLINE, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
+        <Animated.View style={{ width: 16, height: 16, borderRadius: radius.card, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      </View>
     </Press>
   );
 }

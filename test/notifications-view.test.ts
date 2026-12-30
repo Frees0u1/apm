@@ -1,23 +1,72 @@
 // The notifications page: the channel each catalog event shows.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { NOTIFY_EVENT_IDS } from "../shared/notify-events.mjs";
 import { changeErrors } from "../shared/panel.ts";
 import { splitKey } from "../shared/config-schema.mjs";
-import { channelChange, channelKey, channelOf, hasModeRule, historyPane, NOTIFY_ROWS, rowStep, shownChannel, writeRequest } from "../client/notifications.ts";
+import en from "../client/i18n/catalogs/en.ts";
+import zhCN from "../client/i18n/catalogs/zh-CN.ts";
+import type { MessageKey } from "../client/i18n/index.ts";
+import { channelChange, channelKey, channelOf, eventLabel, formatModeRules, hasModeRule, historyPane, modeRulesOf, NOTIFY_ROWS, rowStep, shownChannel, writeRequest } from "../client/notifications.ts";
 
-test("NOTIFY_ROWS: one row for every catalog event", () => {
+test("NOTIFY_ROWS: one row for every catalog event with localized human-readable titles in en and zh-CN", () => {
   assert.deepEqual(NOTIFY_ROWS.map((r) => r.id), NOTIFY_EVENT_IDS);
+  const tEn = (k: MessageKey) => String(en.messages[k]);
+  const tZh = (k: MessageKey) => String(zhCN.messages[k]);
+  for (const row of NOTIFY_ROWS) {
+    assert.ok(row.labelKey, `missing labelKey for ${row.id}`);
+    const enLabel = eventLabel(row.id, tEn);
+    const zhLabel = eventLabel(row.id, tZh);
+    assert.notEqual(enLabel, row.id, `en label must not be raw id ${row.id}`);
+    assert.notEqual(zhLabel, row.id, `zh-CN label must not be raw id ${row.id}`);
+    assert.equal(enLabel.includes("."), false, `en label for ${row.id} must not be dotted: ${enLabel}`);
+    assert.equal(zhLabel.includes("."), false, `zh-CN label for ${row.id} must not be dotted: ${zhLabel}`);
+    assert.notEqual(zhLabel, enLabel, `zh-CN label for ${row.id} must be localized`);
+  }
 });
 
-test("channelOf and hasModeRule: no entry is push, inbox and off show as set, a mode rule is noted", () => {
-  const config = { notifications: { events: { "pr.merged": { channel: "inbox" }, "report.status": { channel: "off" }, "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } } } } };
+test("NotificationsView renders localized event titles without raw id or mono", () => {
+  const src = readFileSync(new URL("../client/NotificationsView.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /label=\{row\.id\}/);
+  assert.doesNotMatch(src, /<SettingRow[^>]*\bmono\b/);
+  assert.match(src, /eventLabel\(row\.id,\s*t\)/);
+});
+
+test("channelOf, modeRulesOf, and hasModeRule: handle both string shorthand and { channel } objects", () => {
+  const config = {
+    notifications: {
+      events: {
+        "pr.merged": { channel: "inbox" },
+        "report.status": { channel: "off" },
+        "engine.stalled": { channel: "push", modes: { autopilot: "inbox" } },
+        "report.needs-you": { channel: "push", modes: { autopilot: { channel: "off" }, copilot: { channel: "inbox" } } },
+      },
+    },
+  };
   assert.equal(channelOf({}, "pr.ready"), "push");
   assert.equal(channelOf(config, "pr.merged"), "inbox");
   assert.equal(channelOf(config, "report.status"), "off");
   assert.equal(hasModeRule(config, "engine.stalled"), true);
+  assert.equal(hasModeRule(config, "report.needs-you"), true);
   assert.equal(hasModeRule(config, "pr.merged"), false);
   assert.equal(hasModeRule({}, "pr.merged"), false);
+
+  assert.deepEqual(modeRulesOf(config, "engine.stalled"), [{ mode: "autopilot", channel: "inbox" }]);
+  assert.deepEqual(modeRulesOf(config, "report.needs-you"), [
+    { mode: "autopilot", channel: "off" },
+    { mode: "copilot", channel: "inbox" },
+  ]);
+  assert.deepEqual(modeRulesOf(config, "pr.merged"), []);
+
+  const tEn = (k: MessageKey) => String(en.messages[k]);
+  const tZh = (k: MessageKey) => String(zhCN.messages[k]);
+  assert.equal(formatModeRules(modeRulesOf(config, "engine.stalled"), tEn), "Autopilot: inbox");
+  assert.equal(formatModeRules(modeRulesOf(config, "engine.stalled"), tZh), "Autopilot: 收件箱");
+  assert.match(String(en.messages["settings.notifications.modeRule"]), /\{rules\}/);
+  assert.match(String(en.messages["settings.notifications.modeRule"]), /APM configuration › Engine and notify/);
+  assert.match(String(zhCN.messages["settings.notifications.modeRule"]), /\{rules\}/);
+  assert.match(String(zhCN.messages["settings.notifications.modeRule"]), /APM 配置 › 引擎与通知/);
 });
 
 test("channelChange: one bracket key for a dotted id, the channel only, no modes key", () => {

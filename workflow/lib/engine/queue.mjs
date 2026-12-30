@@ -24,6 +24,7 @@ import { readQueue } from "./store.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { launch } from "./launch.mjs";
 import { getFollowUp } from "./follow-ups.mjs";
+import { makeDuplicateChecker, openDuplicateAsk } from "./duplicate-work.mjs";
 
 
 // The durable job queue: jobs routing made (a verifier to start, a retry) survive a refusal (capacity, quota, a hold)
@@ -151,9 +152,10 @@ export function recordDispatchOrder(engine, snap) {
 // 4. Fill capacity: route's jobs first, then ready work. Each job passes admit(); admitted ones are launched, or, with no
 // launcher, announced once as a `ready` signal. Work refused for capacity is never announced. Without a
 // launcher a queued job stays queued (and keeps its slot) until a run for it exists, so an ignored signal loses nothing.
-export async function fill(engine, jobs, snap, { rateLimited = false, blocked, skillsDrift = engine.skillsDrift?.() ?? [] } = {}) {
+export async function fill(engine, jobs, snap, { rateLimited = false, blocked, skillsDrift = engine.skillsDrift?.() ?? [], duplicateCheck = null } = {}) {
   const out = { started: [], admitted: [], refused: [], dropped: [] };
   const now = engine.now();
+  const checkDuplicate = duplicateCheck ?? makeDuplicateChecker({ state: engineState(engine), gh: engine.gh ?? null, defaultBranch: snap?.defaultBranch ?? null, now, rateLimited });
   // An implementer follow-up (a revise, a turn of an issue that already has a bound implementer) is an event in the
   // issue's inbox, never a queued job of its own: the bound session takes it in its next turn (implementers.mjs).
   const toInbox = (job) => !engine.dryRun && job.role === "implementer" && job.issue && (job.pr || (job.phase && job.phase !== "implement") || readBinding(engine.state, job.issue));
@@ -252,7 +254,7 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     }
     const issueNum = job.issue ?? (pr && engine.config?.branchPrefix ? issueFromBranch(engine.config.branchPrefix, pr.headRefName) : null);
     const issue = snap && issueNum ? snap.issues.find((i) => i.number === issueNum) ?? null : undefined;
-    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, parked, gh: snap ? null : engine.gh ?? null, requireParked: !snap, providerStatus, skillsDrift });
+    const ctx = gatherAdmitContext(engine.config, engine.dir, { state: engine.state, store: engine.store ?? null, job, now: engine.now(), issue, pr, openIssues: open, parked, gh: snap ? null : engine.gh ?? null, requireParked: !snap, providerStatus, skillsDrift, duplicateChecker: checkDuplicate });
     for (const [role, n] of Object.entries(extra)) ctx.active[role] = (ctx.active[role] || 0) + n;
     if (hostStarts) ctx.hostStarts = { ...hostStarts, left: hostStarts.left - newStarts };
     const d = admit(job, ctx);
@@ -260,9 +262,12 @@ export async function fill(engine, jobs, snap, { rateLimited = false, blocked, s
     // work names the provider and the command that moves it.
     if (key) why.set(key, { reasons: [...d.reasons, ...handoffHint(key, job, d.reasons)], selfClearing: d.selfClearing });
     if (!d.ok) {
+      if (ctx.completedDuplicate && !ctx.completedDuplicate.waived && !engine.dryRun && (issue || job.issue)) {
+        openDuplicateAsk(engine, issue ?? { number: job.issue, title: ctx.issue?.title ?? "" }, ctx.completedDuplicate, engine.now());
+      }
       flushQuotaRefusal(blocked, probed, d);
       out.refused.push({ job, reasons: d.reasons });
-      if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:"))) done.add(key);
+      if (key && d.reasons.some((r) => r.startsWith("already running") || r.startsWith("manual:") || r.startsWith("duplicate:"))) done.add(key);
       continue;
     }
     // A hand-off moved this job after the tick read it: its admission judged the old provider. The next tick decides.
@@ -376,7 +381,7 @@ async function dispatchTurns(engine, snap, out, extra, extraRuns, open, { blocke
 // 4b. Backlog promotion: after fill has started Ready work, promote eligible Backlog issues to Ready
 // (with the existing one-line apm:promoted comment) when free implementer capacity and Backlog quota remain. The next
 // tick starts them through the normal admission gates.
-export async function promoteBacklog(engine, snap, filled = null, blocked) {
+export async function promoteBacklog(engine, snap, filled = null, blocked, { duplicateCheck = null } = {}) {
   if (!snap || engine.dryRun || (!engine.launcher && !engine.promoteGh)) return [];
   if (!engine.config?.dispatch?.backlog?.enabled) return [];
   if (!engine.promoteGh && !engine.gh) return [];
@@ -434,13 +439,22 @@ export async function promoteBacklog(engine, snap, filled = null, blocked) {
   }
 
   const { eligible, candidates: ordered } = backlogList(engine, snap, skip, { labeler });
-  const candidates = ordered.slice(0, room);
-  if (!candidates.length) return [];
-  const writer = typeof engine.promoteGh === "function" ? await engine.promoteGh() : (engine.promoteGh ?? engine.gh);
-  if (!writer) return [];
+  if (!ordered.length) return [];
+  const checkDuplicate = duplicateCheck ?? makeDuplicateChecker({ state: engineState(engine), gh: engine.gh ?? null, defaultBranch: snap?.defaultBranch ?? null, now });
+  let writer = null;
   const prefix = engine.config.agentPrefix ? "[apm] " : "";
   const out = [];
-  for (const c of candidates) {
+  for (const c of ordered) {
+    if (out.length >= room) break;
+    const dup = checkDuplicate(c.issue);
+    if (dup) {
+      openDuplicateAsk(engine, c.issue, dup, now);
+      continue;
+    }
+    if (!writer) {
+      writer = typeof engine.promoteGh === "function" ? await engine.promoteGh() : (engine.promoteGh ?? engine.gh);
+      if (!writer) return [];
+    }
     if (out.length > 0) {
       budget = checkBudget(plannedRuns);
       if (!budget.ok) {
