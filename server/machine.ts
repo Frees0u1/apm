@@ -18,7 +18,7 @@ import { parseSettings, selectMachineProfile } from "./settings.mjs";
 
 export type MachinePanelRead = {
   checkout: string | null;
-  panel: Partial<Pick<Panel, "health" | "stale" | "alerts" | "hostThrottle" | "hostFseventsd" | "preflight" | "profile" | "providers" | "runtime" | "decisions">> | null;
+  panel: Partial<Pick<Panel, "health" | "stale" | "alerts" | "hostThrottle" | "hostFseventsd" | "preflight" | "profile" | "providers" | "runtime" | "runtimeError" | "decisions">> | null;
   error: string | null;
 };
 
@@ -28,6 +28,7 @@ export type MachineDeps = {
   host(repo: string): HostState | null;
   readStatus(repo: string, fresh?: boolean): Promise<MachinePanelRead>;
   readInbox(repo: string, fresh?: boolean): Promise<MachinePanelRead>;
+  readRuntime?: (repo: string, fresh?: boolean) => Promise<MachinePanelRead>;
   decide(repo: string, id: string, option: string, note?: string, pattern?: string): Promise<{ ok: true; message: string }>;
   pause(repo: string, opts: { provider?: string; pause: boolean; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }): Promise<{ ok: true; message: string }>;
   cli(checkout: string, args: string[]): Promise<string>;
@@ -113,9 +114,10 @@ export function createMachine(deps: MachineDeps) {
     const pluginOnDisk = deps.onDiskPluginVersion();
     const profile = readProfileState(env);
     const repoInputs = await Promise.all(repoList.map(async (repo) => {
-      const [statusRead, inboxRead] = await Promise.all([
+      const [statusRead, inboxRead, runtimeRead] = await Promise.all([
         deps.readStatus(repo, fresh),
         deps.readInbox(repo, fresh),
+        deps.readRuntime ? deps.readRuntime(repo, fresh) : Promise.resolve(null),
       ]);
       const host = deps.host(repo) ?? (statusRead.checkout ? { checkout: statusRead.checkout, running: false, lastTick: null, error: null } : null);
       const panel = statusRead.panel
@@ -124,9 +126,12 @@ export function createMachine(deps: MachineDeps) {
             ...(statusRead.panel.providers ? { providers: statusRead.panel.providers.map(compactProvider) } : {}),
           }
         : null;
+      const runtime = runtimeRead && !runtimeRead.error && !runtimeRead.panel?.runtimeError && Array.isArray(runtimeRead.panel?.runtime)
+        ? runtimeRead.panel.runtime
+        : undefined;
       const decisions = inboxRead.panel?.decisions ?? statusRead.panel?.decisions ?? [];
       const error = statusRead.error ?? inboxRead.error ?? null;
-      return { repo, host, panel, decisions, error };
+      return { repo, host, panel, ...(runtime !== undefined ? { runtime } : {}), decisions, error };
     }));
     const hostname = deps.hostname ? deps.hostname() : os.hostname();
     const state = aggregateMachineState({

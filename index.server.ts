@@ -312,6 +312,7 @@ export default function contribute(server: PluginServerContext) {
     host: (repo) => engines.status().find((r) => r.repo === repo) ?? null,
     readStatus: (repo, fresh) => apm.read(repo, "status", fresh),
     readInbox: (repo, fresh) => apm.read(repo, "inbox", fresh),
+    readRuntime: (repo, fresh) => apm.read(repo, "runtime", fresh),
     decide: (repo, id, option, note, pattern) => apm.decide(repo, id, option, note, pattern),
     pause: (repo, opts) => apm.pause(repo, opts),
     cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
