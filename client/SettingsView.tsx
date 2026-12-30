@@ -338,6 +338,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
 // switches with no reload. The same file sets report.language for every repository on the host.
 function LanguageSettings() {
   const t = useT();
+  const needsMigration = usePreferences().data?.needsMigration;
   const toast = useToast();
   const qc = useQueryClient();
   const set = useRpc(preferencesSet);
@@ -365,7 +366,7 @@ function LanguageSettings() {
   return (
     <>
       <SettingGroup title={t("settings.language.title")}>
-        <SettingRow label={t("settings.language.row")} error={error}>
+        <SettingRow label={t("settings.language.row")} error={error ?? (needsMigration ? t("settings.language.migrate") : null)}>
           <Btn kind="secondary" label={current} iconRight="ChevronDown" a11y={t("settings.language.choose")} disabled={mut.isPending} onPress={() => setOpen(true)} />
         </SettingRow>
       </SettingGroup>

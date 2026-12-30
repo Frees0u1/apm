@@ -13,6 +13,7 @@ const client = () => new QueryClient({ defaultOptions: { queries: { retry: false
 
 test("the get output keeps the three zone fields optional, so an older server still parses", () => {
   assert.deepEqual(preferencesGet.output.parse({ language: "de" }), { language: "de" });
+  assert.deepEqual(preferencesGet.output.parse({ language: null, needsMigration: true }), { language: null, needsMigration: true });
   assert.deepEqual(preferencesGet.output.parse(hostDefault), hostDefault);
   assert.throws(() => preferencesGet.output.parse({ language: null, timeZoneSource: "elsewhere" }));
 });

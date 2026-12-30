@@ -4,7 +4,7 @@
 
 Each role brief gives the resolved zone for the dates and times that the maintainer reads. See [Output language](report.md#output-language).
 
-Set `report.timeZone` at the top level of `settings.yml` for all repositories that share the config home. Both layouts read this key even when `preferences.json` supplies the language. A repository file, profile, repository section or runtime override cannot set the zone.
+Set `report.timeZone` at the top level of `settings.yml` for all repositories that share the config home. A repository file, profile, repository section or runtime override cannot set the zone.
 
 Run `apm-flow settings set report.timeZone Asia/Shanghai` to select an IANA zone or use `UTC`. Run `apm-flow settings unset report.timeZone` to use the host zone. Invalid values, including numeric offsets, give a warning and use the host zone. The CLI warns when you save an invalid zone.
 
@@ -54,7 +54,7 @@ An invalid active override alone gives a plain error. If APM cannot read `runtim
 | 4 | `profile` | `<config home>/profiles/<name>.yml` | no | run policy |
 | 5 | `runtime` | `…/repos/<owner>/<repo>/runtime.json` | no | runtime overrides |
 
-**Board language.** `apm.preferences.get` reads `report.language` from `settings.yml`. `apm.preferences.set` writes it under the settings lock. Only migration reads `preferences.json`.
+**Board language.** `apm.preferences.get` reads `report.language` from `settings.yml`. `apm.preferences.set` writes it under the settings lock. If `report.language` is absent and `preferences.json` has a valid tag, the RPC returns `needsMigration: true` and `language: null`. Settings names the file and `apm-flow migrate`.
 
 **Board host settings outside the config layers.** The web board settings (`web.enabled`, `web.host`, `web.port`, and `web.allowPublic`) are Paseo host settings of the board plugin. They do not belong to the APM config layers and `apm-flow config` does not read them. See [the web board section of the board documentation](../../docs/board.md#web-board).
 

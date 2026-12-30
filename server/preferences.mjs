@@ -36,11 +36,12 @@ export function readPreferencesFile(env = process.env) {
   return { language, file, error };
 }
 
-// Only migration reads preferences.json.
+// Check the old tag only to warn. The board always uses settings.yml.
 export function readPreferences(env = process.env) {
   const { raw, error } = parseSettings(env);
   const language = raw?.report?.language;
-  return { language: isLanguageTag(language) ? language : null, file: settingsPath(env), error: error ?? null };
+  const needsMigration = !error && language === undefined && readPreferencesFile(env).language !== null;
+  return { language: isLanguageTag(language) ? language : null, file: settingsPath(env), error: error ?? null, ...(needsMigration && { needsMigration }) };
 }
 
 // The time zone of the host: { timeZone, hostTimeZone, timeZoneSource }. report.timeZone of settings.yml decides when it

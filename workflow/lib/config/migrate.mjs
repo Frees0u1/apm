@@ -18,7 +18,8 @@ import { misplacedKeys } from "../../../shared/config-schema.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
 import { parseYamlFile } from "./store.mjs";
 import { moveCapacityKey } from "./migrate-capacity.mjs";
-import { CONFIG_PATH, EXAMPLE_PATH, legacyPersonalFile, resolveConfig } from "./resolve.mjs";
+import { REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
+import { CONFIG_PATH, legacyPersonalFile, resolveConfig } from "./resolve.mjs";
 import { validateConfig } from "../config.mjs";
 import { createRun, newRun, readRun, RUN_ROLES } from "../engine/runs.mjs";
 import { unitName } from "../schedule.mjs";
@@ -199,9 +200,9 @@ export function planMigration(store, { name = "default", primary = null, stateDi
     }
     const unit = unitName(store.slug || "owner/repo", "dispatch");
     if (dropped.length) notes.push(`${dropped.join(", ")} dropped: the APM engine starts every worker, so there is no scheduled dispatcher, timeout or cooldown. If you installed the v1 dispatch unit with apm-flow schedule, it keeps calling the removed command; remove it by hand (macOS: launchctl bootout gui/$(id -u)/${unit}; rm ~/Library/LaunchAgents/${unit}.plist. Linux: systemctl --user disable --now ${unit}.timer; rm ~/.config/systemd/user/${unit}.{service,timer})`);
-    doc.commentBefore = ` Local profile "${name}", migrated by apm-flow migrate from ${CONFIG_PATH} on ${iso(now).slice(0, 10)}.\n Run policy only; repository facts belong in .github/apm.example.yml.${doc.commentBefore ? `\n${doc.commentBefore}` : ""}`;
+    doc.commentBefore = ` Local profile "${name}", migrated by apm-flow migrate from ${CONFIG_PATH} on ${iso(now).slice(0, 10)}.\n Run policy only; repository facts belong in ${REPO_CONFIG_PATH}.${doc.commentBefore ? `\n${doc.commentBefore}` : ""}`;
     text = String(doc);
-    if (facts.length) notes.push(`repository facts in ${CONFIG_PATH} (${facts.join(", ")}): move them into .github/apm.example.yml by PR if they should hold for everyone; the profile leaves them out`);
+    if (facts.length) notes.push(`repository facts in ${CONFIG_PATH} (${facts.join(", ")}): move them into ${REPO_CONFIG_PATH} by PR if they should hold for everyone; the profile leaves them out`);
   } else {
     text = `# Local profile ${name}: run policy for this repository on this machine (workflow/spec/config.md).\n{}\n`;
     notes.push(`no ${CONFIG_PATH}: the profile starts empty (the repository config's values apply)`);
@@ -213,9 +214,9 @@ export function planMigration(store, { name = "default", primary = null, stateDi
   const profile = { name, text, keys: Object.keys(parsed), exists, same };
   const errors = same ? [] : effectiveErrors(store, name, parsed);
   if (errors.length) {
-    const hasExample = fs.existsSync(path.join(store.root, EXAMPLE_PATH));
+    const hasExample = fs.existsSync(path.join(store.root, REPO_CONFIG_PATH));
     blockers.push(
-      `with profile ${name} active the config would be invalid:\n  - ${errors.join("\n  - ")}\n  ${hasExample ? (facts.length ? `move the repository facts it needs (${facts.join(", ")}) into ${EXAMPLE_PATH} by PR first, or fix the values above in ${CONFIG_PATH}` : `fix the values above in ${legacy ? CONFIG_PATH : "the profile"}`) : `there is no ${EXAMPLE_PATH}: move the repository facts (${facts.join(", ") || "see above"})${legacy ? ` from ${CONFIG_PATH}` : ""} into a committed ${EXAMPLE_PATH} by PR first (apm-flow init writes one)`}, then run apm-flow migrate again`,
+      `with profile ${name} active the config would be invalid:\n  - ${errors.join("\n  - ")}\n  ${hasExample ? (facts.length ? `move the repository facts it needs (${facts.join(", ")}) into ${REPO_CONFIG_PATH} by PR first, or fix the values above in ${CONFIG_PATH}` : `fix the values above in ${legacy ? CONFIG_PATH : "the profile"}`) : `there is no ${REPO_CONFIG_PATH}: move the repository facts (${facts.join(", ") || "see above"})${legacy ? ` from ${CONFIG_PATH}` : ""} into a committed ${REPO_CONFIG_PATH} by PR first (apm-flow init writes one)`}, then run apm-flow migrate again`,
     );
   }
 

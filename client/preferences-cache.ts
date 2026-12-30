@@ -14,7 +14,10 @@ export async function applyPreferenceWrite(qc: Cache, patch: { language?: string
   await qc.cancelQueries({ queryKey: PREFERENCES_KEY, exact: true });
   qc.setQueryData(PREFERENCES_KEY, (old) => {
     const next: Preferences = { language: null, ...old };
-    if (patch.language !== undefined) next.language = patch.language;
+    if (patch.language !== undefined) {
+      next.language = patch.language;
+      delete next.needsMigration;
+    }
     if (patch.timeZone === null) {
       if (next.hostTimeZone !== undefined) next.timeZone = next.hostTimeZone;
       next.timeZoneSource = "host-zone";

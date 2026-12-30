@@ -58,8 +58,11 @@ test("readPreferences uses settings.yml even when preferences.json exists", () =
   const env = envOf();
   fs.mkdirSync(path.dirname(settingsPath(env)), { recursive: true });
   assert.equal(readPreferences(env).language, null, "no file at all");
+  fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "fr" }));
+  assert.deepEqual(readPreferences(env), { language: null, file: settingsPath(env), error: null, needsMigration: true });
   fs.writeFileSync(settingsPath(env), "report:\n  language: de\n");
   assert.equal(readPreferences(env).language, "de", "no preferences.json: settings.yml");
+  assert.equal(readPreferences(env).needsMigration, undefined);
   fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "fr" }));
   assert.equal(readPreferences(env).language, "de");
   fs.writeFileSync(preferencesPath(env), "{}");

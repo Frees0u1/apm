@@ -52,6 +52,8 @@ test("migrate: a dry run proposes the profile, lists repository facts and runtim
   const { root, state, store } = setup();
   const plan = planMigration(store, { stateDir: state });
   assert.deepEqual(plan.facts, ["branchPrefix"]);
+  assert.match(plan.profile.text, /repository facts belong in \.github\/apm\/config\.yml/);
+  assert.match(plan.notes.join("\n"), /move them into \.github\/apm\/config\.yml by PR/);
   assert.deepEqual(plan.profile.keys, ["dispatch", "report"]);
   assert.match(plan.profile.text, /# two/, "comments are kept");
   assert.doesNotMatch(plan.profile.text, /branchPrefix/);
@@ -160,7 +162,7 @@ test("migrate: a repository from before the split (facts only in apm.yml, no exa
   const plan = planMigration(store, { stateDir: state });
   assert.ok(plan.blockers.length, "the dry run says why --apply would refuse");
   assert.match(plan.blockers[0], /maintainers/);
-  assert.match(plan.blockers[0], /no \.github\/apm\.example\.yml/);
+  assert.match(plan.blockers[0], /no \.github\/apm\/config\.yml/);
   assert.match(formatMigration(plan), /blocked: /);
   assert.throws(() => applyMigration(store, plan, { by: "alice" }), /not migrated, nothing written/);
   assert.equal(store.active(), null);

@@ -404,6 +404,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.language.row": "看板语言",
   "settings.language.choose": "选择看板语言",
   "settings.language.saved": "语言已保存",
+  "settings.language.migrate": "运行 apm-flow migrate，导入 preferences.json 中的语言设置。",
   "settings.language.failed": "无法保存语言：{error}",
   "settings.timeZone.title": "时区",
   "settings.timeZone.row": "报告时区",
