@@ -98,4 +98,3 @@ I checked the scopes of #1473, #1627, #1636 and #1642. #1129 covers the broker s
 2. **Test atomic write collisions before rename** (#2522, P2, S). Edit `test/workflow-atomic-write.test.mjs`. Check both files and the original error.
 
 Both requests returned Triage.
-
