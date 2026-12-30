@@ -675,7 +675,7 @@ const apmEvents = {
     panel: {
       health: { host: "mira", lastTick: ago(12_000), durationMs: 900, error: null, intervalSeconds: 30 }, stale: false,
       nonBlocking: { enabled: true, waitMinutes: 15, updatedAt: ago(10 * minute), updatedBy: "maintainer", source: "runtime" },
-      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}), ...(scenario === "bind-claim" ? { claim: { agentId: "agent-c", bound: false } } : {}) },
+      supervisor: { id: "o1", host: "mira", since: ago(3600_000), seen: ago(minute), agentId: "agent-o", online: true, provider: "claude", providerReason: "balancer: claude: 62% headroom, load 1", quiet: { until: new Date(Date.now() + 2 * 3600_000).toISOString(), reason: "exhausted", provider: "claude" }, ...(scenario === "norights" ? { needsAuthorization: true } : {}), ...(scenario === "bind-claim" ? { claim: { agentId: "agent-c", bound: false } } : {}) },
       ...(scenario === "bind-claim" ? { supervisorMode: "autopilot" } : {}),
       preflight: { at: ago(minute), failed: [] }, profile: { name: noProfile ? null : activeProfile, overrides: 0 },
       providers: shownProviders,
@@ -736,6 +736,9 @@ const apmEvents = {
   },
   "apm.work.handback": { ok: true, message: "recorded; the engine does this at its next tick" },
 } as Record<string, unknown>;
+// Scenario "quiet-noend": the quiet period has no known end, so the Quiet row names the provider, the reason, and the unknown end.
+const quietPanel = (apmEvents["apm.engine.status"] as { panel?: { supervisor?: Record<string, unknown> } }).panel;
+if (scenario === "quiet-noend" && quietPanel?.supervisor) quietPanel.supervisor = { ...quietPanel.supervisor, quiet: { until: null, reason: "exhausted", provider: "claude" } };
 // The stale-supervisor banner: two briefs wait with the oldest 45 minutes old, and health.error names the brief error.
 if (scenario === "supervisor-stale") {
   const status = apmEvents["apm.engine.status"] as { panel: { supervisor: Record<string, unknown>; health: Record<string, unknown> } | null };

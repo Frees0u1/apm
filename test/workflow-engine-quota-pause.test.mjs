@@ -144,7 +144,7 @@ test("while the pause stands nothing starts and the supervisor is quiet until it
   assert.deepEqual(result.started, []);
   assert.deepEqual(result.promoted, []);
   assert.equal(built.length, 0);
-  assert.deepEqual(supervisorQuiet(engine, null, engine.now()), { until: reset, reason: "paused" });
+  assert.deepEqual(supervisorQuiet(engine, null, engine.now()), { until: reset, reason: "paused", provider: null });
   mem.setUsage(usage(engine, 10));
   advance(30_000);
   await tick(engine);
@@ -306,4 +306,21 @@ test("a pause kept by resume --provider lifts by itself on a lower reading or af
   assert.equal(clearedByReset.length, 1);
   assert.equal(clearedByReset[0].action, "clear");
   assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude").length, 0);
+});
+
+test("supervisorQuiet names the provider for one checked target and none for many targets (#2543)", (t) => {
+  const { engine, store } = guarded(t);
+  pause(store, { provider: "claude", by: "test", reason: "quota" });
+  pause(store, { provider: "codex", by: "test", reason: "quota" });
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, providers: ["claude", "codex"] },
+    quota: { ...engine.config.quota, enabled: false },
+  };
+  const single = supervisorQuiet(engine, { agent: { agentId: "a1", provider: "claude" } }, engine.now());
+  assert.ok(single, "one checked target stays quiet");
+  assert.equal(single.provider, "claude", "the row names the exhausted provider");
+  const many = supervisorQuiet(engine, null, engine.now());
+  assert.ok(many, "many checked targets stay quiet");
+  assert.equal(many.provider, null, "the row names no provider without one target");
 });

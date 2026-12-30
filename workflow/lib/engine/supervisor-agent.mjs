@@ -91,16 +91,17 @@ export function supervisorAvailability(engine, now = engine.now()) {
 
 const toMs = (t) => (typeof t === "number" ? t : typeof t === "string" ? Date.parse(t) : NaN);
 
-// The quiet period: `{ until, reason }` while the provider the supervisor runs on is out of quota or paused, else null.
+// The quiet period: `{ until, reason, provider }` while the provider the supervisor runs on is out of quota or paused, else null.
 // The supervisor runs on its agent's provider; with no agent of the engine's, on the first available candidate, so
 // the period holds only while every candidate is unavailable. A claiming session is the maintainer's chat and is never
 // quiet. `until` (ISO or null) is the end of the latest known pause or quota reset of the provider (the earliest such end
 // across candidates); null when an end is unknown. `reason` is "paused" when a pause is in force, else "exhausted".
+// `provider` is the base provider name of the one checked target, else null.
 export function supervisorQuiet(engine, lock, now = engine.now(), { agentGone = false } = {}) {
   if (activeSession(engine.dir, now)?.paseoAgentId) return null;
   // The engine's own quota pause (every provider of the profile is out of quota) holds the supervisor too.
   const enginePause = activeDispatchPause(engine.store);
-  if (isEngineQuotaDispatchPause(enginePause)) return { until: typeof enginePause.until === "string" ? enginePause.until : null, reason: "paused" };
+  if (isEngineQuotaDispatchPause(enginePause)) return { until: typeof enginePause.until === "string" ? enginePause.until : null, reason: "paused", provider: null };
   // A chat bound with --bind-claim runs on its own provider: the old engine agent's provider says nothing about it.
   const mode = readMode(engine.dir);
   if (mode?.mode === "autopilot" && mode.boundClaim && mode.authorizedAgentId !== lock?.agent?.agentId) return null;
@@ -124,7 +125,8 @@ export function supervisorQuiet(engine, lock, now = engine.now(), { agentGone = 
   const ends = targets.map(endOf);
   const until = ends.every((t) => t !== null) ? new Date(Math.min(...ends)).toISOString() : null;
   const paused = targets.some((t) => pauses.some((e) => e.provider === t || e.provider === parseTarget(t).provider));
-  return { until, reason: paused ? "paused" : "exhausted" };
+  const provider = targets.length === 1 ? parseTarget(targets[0]).provider || null : null;
+  return { until, reason: paused ? "paused" : "exhausted", provider };
 }
 
 // The model and effort the supervisor runs on when `supervisor.model` / `supervisor.effort` are not set: the provider's
