@@ -129,6 +129,7 @@ function stageForCode(code) {
 function waitKindForQueuedJob(job) {
   if (job?.phase === "ci-fix") return "ci-fix";
   if (job?.phase === "sync-main") return "sync";
+  if (job?.phase === "review-fix") return "review-fix";
   if (job?.role === "reviewer") return "review";
   return "fix";
 }
@@ -154,9 +155,15 @@ function waitForQueued(engine, pr, issues) {
   const flat = raw.map((j) => j?.job ?? j);
   const idx = flat.findIndex((j) => j && j.role !== "verifier" && matchesQueuedJob(j, pr, issues));
   if (idx >= 0) {
+    // A raw queue.json entry keeps its admission refusal at the top level (`reasons` beside `job`,
+    // as `normalizeQueued` in workflow/lib/engine/cli.mjs reads it); a flat entry keeps it on the job.
     const job = flat[idx];
     const kind = waitKindForQueuedJob(job);
-    const reasons = Array.isArray(job?.reasons) ? job.reasons : [];
+    const rawReasons = raw[idx]?.reasons;
+    const jobReasons = job?.reasons;
+    let reasons = [];
+    if (Array.isArray(rawReasons)) reasons = rawReasons;
+    else if (Array.isArray(jobReasons)) reasons = jobReasons;
     return { kind, position: idx + 1, why: reasons.length ? reasons[0] : null };
   }
   const inboxItem = engine?.binding?.inbox?.length ? engine.binding.inbox[0] : null;

@@ -707,6 +707,18 @@ test("#2527 AC-3: a queued row carries wait with kind, queue position and refusa
   const byPr = new Map(out.inFlight.map((r) => [r.pr, r]));
   assert.deepEqual(byPr.get(53)?.wait, { kind: "fix", position: 1, why: "capacity: 2 of 2 implementer slots busy" });
   assert.deepEqual(byPr.get(54)?.wait, { kind: "ci-fix", position: 2, why: null });
+  // A raw queue.json entry keeps its refusal beside `job`, not on it (workflow/lib/engine/cli.mjs `normalizeQueued`).
+  const wrapped = classifyForYou({
+    prs: [{ pr: 60, title: "Wrapped", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" }],
+    queued: [{ job: { role: "implementer", phase: "sync-main", pr: 60, issue: 600 }, at: "2026-12-24T10:00:00.000Z", reasons: ["quota: codex paused"], selfClearing: true }],
+  });
+  assert.deepEqual(wrapped.inFlight[0].wait, { kind: "sync", position: 1, why: "quota: codex paused" });
+  // A refused review-fix turn shows Review fix, not Fix.
+  const reviewFix = classifyForYou({
+    prs: [{ pr: 61, title: "Review fix refused", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none" }],
+    queued: [{ role: "implementer", phase: "review-fix", pr: 61, issue: 610, attempt: 1, at: "2026-12-24T10:00:00.000Z", reasons: [], selfClearing: false }],
+  });
+  assert.deepEqual(reviewFix.inFlight[0].wait, { kind: "review-fix", position: 1, why: null });
   // The position follows queue.json order and never sorts.
   const rev = classifyForYou({
     prs: [
