@@ -53,8 +53,8 @@ The snapshot is one versioned JSON document (`eva.snapshot` v1). It reads the en
 | `merged` | pr, issue, sha, base, at, files (SAFE_PATH only, capped at 200 per PR), origin, domain, size | `at` in [`since`, `until`) | Input (none) | No |
 | `events` | kind, at, id, key, run, issue, pr, target, decisionKind, option, resolutionClass, reasonClass | `at` in [`since`, `until`) | Input (none) | No |
 | `decisions` | id, kind, key, target, ref, status, at, closedAt, answer (option, at, actor) | Open, or touched at or after `since` (with one window of lookback) | Input (none) | No |
-| `ciEvents` | at, issue, pr, head, failures (sha256 hash, 16 hex chars) | `at` in [`since`, `until`) | Input (none) | No |
-| `implementerEvents` | at, issue, pr, event | `at` in [`since`, `until`) | Input (none) | No |
+| `ciEvents` | at, issue, pr, head, failures (sha256 hash, 16 hex chars) | `at` in [`since` − length, `until`) (one window of lookback for linking) | Input (none) | No |
+| `implementerEvents` | at, issue, pr, event | `at` in [`since` − length, `until`) (one window of lookback for linking) | Input (none) | No |
 | `permissionEvents` | at, kind, run, role, provider, issue, request, decision, answer, ruleKey, ruleClass, tier, waitMs, resolutionClass, grant, shape (safe pattern only) | `at` in [`since`, `until`) | Input (none) | No |
 
 Window rule for all: the caller passes explicit `since` and `until` ISO instants. Nothing defaults to the clock. Raw commands, rule texts with hosts or paths, and failure classes never enter the snapshot: CI failures are hashed, permission shapes pass only a safe grammar, and unknown fields count as nulled.
