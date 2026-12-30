@@ -88,7 +88,11 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
     // While a new window loads the previous figures stay; another repository's never stand in, nor those of an earlier Last day
     // (the day or the zone changed).
-    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[2] === repo && !(prevQuery.queryKey[3] === "yesterday" && yesterday && (prevQuery.queryKey[4] !== key[4] || prevQuery.queryKey[5] !== key[5])) ? prev : undefined),
+    placeholderData: (prev, prevQuery) => {
+      if (prevQuery?.queryKey[2] !== repo) return undefined;
+      const oldDay = prevQuery.queryKey[3] === "yesterday" && yesterday && prevQuery.queryKey.slice(4).join() !== key.slice(4).join();
+      return oldDay ? undefined : prev;
+    },
   });
   const data = q.data;
   const keptAt = keptSince(key, q);
