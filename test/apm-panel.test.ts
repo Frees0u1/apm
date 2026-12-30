@@ -5,7 +5,7 @@ import test from "node:test";
 import { createApm, FALLBACK_MS, feedHandler, inboxCount, LAST_READ_MAX_MS, partOf, PUSH_MS, READ_TTL_MS, refusalOf, sidebarHandler, sidebarOf, subscribeLoop, type ApmDeps } from "../server/apm.ts";
 import { carriesDiagnostics } from "../client/task-brief.ts";
 import { fallbackArgs } from "../server/apm-worker.ts";
-import { ENGLISH, renderMessage } from "../shared/i18n/render.mjs";
+import { ENGLISH, renderMessage, type Translate } from "../shared/i18n/render.mjs";
 import { panelSupervisorMode, type LiveSidebar } from "../shared/panel.ts";
 import { createLineReader } from "../server/line.ts";
 import { t } from "../client/i18n/index.ts";
@@ -2656,7 +2656,7 @@ test("clock, untilText and the engine header show the report zone's hour, day te
   const s = status({ runs: [], runtime: [pause] });
   assert.equal(engineHeader(s, NOW, ENGLISH, TOKYO).line, "off since 19:00 by alice until Mon 01:30");
   assert.equal(engineHeader(s, NOW, ENGLISH, "UTC").line, "off since 10:00 by alice until 16:30");
-  const chips = (zone?: string) => engineChips(s, null, null, NOW, zone).map((x) => x.label);
+  const chips = (zone?: string) => engineChips(s, null, null, NOW, { timeZone: zone }).map((x) => x.label);
   assert.deepEqual(chips(TOKYO).filter((x) => /^(Since|Until)/.test(x)), ["Since 19:00", "Until Mon 01:30"]);
   assert.deepEqual(chips("UTC").filter((x) => /^(Since|Until)/.test(x)), ["Since 10:00", "Until 16:30"]);
   const hold = runtimeEntrySchema.parse({ id: "h", kind: "hold", at: iso(0), by: "supervisor", issue: 4, until: nextDay });
@@ -2688,4 +2688,62 @@ test("overrideUntil tomorrow is 09:00 on the next calendar day in the zone, acro
   assert.equal(at("2026-10-31T20:00:00Z", "America/New_York"), "2026-11-01T14:00:00.000Z"); // fall-back day, EST
   assert.equal(overrideUntil("1h", "", NOW, "Asia/Tokyo"), "1h");
   assert.equal(overrideUntil("custom", " 2026-12-07T09:00:00Z ", NOW, "Asia/Tokyo"), "2026-12-07T09:00:00Z");
+});
+
+const zhTr: Translate = { message: (msg, fallback) => renderMessage("zh-CN", msg, fallback) };
+const enTr: Translate = { message: (msg, fallback) => renderMessage("en", msg, fallback) };
+
+test("engine chips: the attention chip agrees with its verb at one, zero and two (#2536)", () => {
+  const label = (n: number, tr?: Translate) => engineChips(status({ attention: n }), null, null, NOW, { tr }).find((x) => x.key === "attention")?.label;
+  assert.equal(label(1), "1 needs attention");
+  assert.equal(label(2), "2 need attention");
+  assert.equal(label(0), undefined, "no run needs attention: no chip");
+  assert.equal(label(1, enTr), "1 needs attention");
+  assert.equal(label(2, enTr), "2 need attention");
+  assert.equal(label(1, zhTr), "1 项需要处理");
+  assert.equal(label(2, zhTr), "2 项需要处理");
+});
+
+test("engine chips: every state reads from the board language, and no translator or English gives today's text (#2536)", () => {
+  const hold = { id: "h", kind: "hold" as const, at: iso(0), by: "m" };
+  const pause = (over: object) => ({ id: "p", kind: "pause" as const, at: iso(0), by: "alice", ...over });
+  const over = (name: string, used: number) => ({
+    name, allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: used, resetsAt: iso(-3600_000) }] },
+    status: { available: false, kind: "threshold", detail: `5h ${used}% >= 90%`, pausePercent: 90, resetsAt: iso(-3600_000) },
+  });
+  const slowMsg = { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 60 } };
+  const cases: [string, EngineStatus, never[] | null, boolean | null][] = [
+    ["running", status({ attention: 1, hostThrottle: { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "r" }, hostFseventsd: { at: iso(0), rssMB: 9420, limitMB: 1024 } }), [hold, { ...hold, id: "h2" }] as never, false],
+    ["slow", status({ alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)", msg: slowMsg }] }), null, null],
+    ["slowLegacy", status({ alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] }), null, null],
+    ["noNew", status({ runtime: [pause({ noNew: true })] }), null, null],
+    ["draining", status({ runtime: [pause({ drain: true })] }), null, null],
+    ["stopped", status({ runs: [], runtime: [pause({ by: "maintainer", hard: true, until: new Date(NOW + 3600_000).toISOString(), reason: "freeze" })] }), null, null],
+    ["quota", status({ providers: [over("claude", 92)] }), null, null],
+    ["missing", status({ supervisor: null, supervisorMode: "autopilot" }), null, null],
+    ["missingQuota", status({ supervisor: { online: false, waiting: "quota", authorizePending: true } as never, supervisorMode: "autopilot" }), null, null],
+    ["error", { ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, null, null],
+    ["stale", status({ stale: true }), null, null],
+  ];
+  const labels = (c: (typeof cases)[number], tr?: Translate) => engineChips(c[1], c[2], c[3], NOW, { tr }).map((x) => [x.key, x.label, x.tone, x.icon]);
+  for (const c of cases) {
+    assert.deepEqual(labels(c, enTr), labels(c), `${c[0]}: the English catalog gives the fallback text, with the same keys, tones and icons`);
+    assert.deepEqual(labels(c, ENGLISH), labels(c), c[0]);
+  }
+  const zh = (name: string) => labels(cases.find((x) => x[0] === name)!, zhTr).map((x) => x[1] as string);
+  assert.deepEqual(zh("running"), ["CPU 78%：放慢启动", "1 项需要处理", "fseventsd 9.2 GB：运行 sudo killall fseventsd", "2 个挂起", "实时更新未开启", "心跳 12 秒前"]);
+  assert.equal(zh("slow")[0], "上次心跳用时 41 秒（上限 60 秒）");
+  assert.equal(zh("slowLegacy")[0], "last tick took 41 s (limit 60 s)", "an older alert keeps its English text");
+  assert.deepEqual(zh("noNew").slice(0, 3), ["只收尾进行中的任务", "1 个运行进行中", "由 alice"]);
+  assert.deepEqual(zh("draining").slice(0, 2), ["还剩 1 个运行", "由 alice"]);
+  const stopped = zh("stopped");
+  assert.equal(stopped[0], "维护者");
+  assert.equal(stopped[1], "强制停用");
+  assert.match(stopped[2], /^自 .+ 起$/);
+  assert.match(stopped[3], /^至 .+$/);
+  assert.match(zh("quota").join("|"), /^claude 5h 92%\|.+ 恢复/);
+  assert.equal(zh("missing")[0], "重新授权后启动");
+  assert.equal(zh("missingQuota")[0], "已授权，等待额度");
+  assert.equal(zh("error")[0], "心跳失败：snapshot: GitHub 502");
+  assert.ok(zh("stale").some((x) => /自 .+ 起停滞|已连续三个周期没有心跳/.test(x)));
 });

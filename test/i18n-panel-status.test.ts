@@ -192,3 +192,14 @@ test("the zh-CN weekday of a clock follows the report zone, not the zone of the 
   assert.equal(clock(instant, Date.parse("2026-12-05T10:00:00Z"), zh, "UTC"), "周日 16:30");
   assert.equal(untilText(instant, Date.parse("2026-12-05T10:00:00Z"), zh, "Asia/Tokyo"), "直到 周一 01:30");
 });
+
+test("the attention count agrees with its verb: one needs, zero and two need (#2536)", () => {
+  const line = (n: number, tr?: Translate) => engineHeader(status({}, { attention: n }), NOW, tr).line;
+  assert.equal(line(1), "tick 12 s ago · supervisor copilot · 1 needs attention");
+  assert.equal(line(0), "tick 12 s ago · supervisor copilot · 0 need attention");
+  assert.equal(line(2), "tick 12 s ago · supervisor copilot · 2 need attention");
+  for (const n of [0, 1, 2]) assert.equal(line(n, en), line(n, ENGLISH), `the English catalog reads like the fallback at ${n}`);
+  assert.equal(line(1, zh), "心跳 12 秒前 · 监督者 copilot · 1 项需要处理");
+  assert.equal(line(0, zh), "心跳 12 秒前 · 监督者 copilot · 0 项需要处理");
+  assert.equal(line(2, zh), "心跳 12 秒前 · 监督者 copilot · 2 项需要处理");
+});
