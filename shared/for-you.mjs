@@ -126,16 +126,6 @@ function stageForCode(code) {
   return Object.hasOwn(CODE_TO_STAGE, code) ? CODE_TO_STAGE[code] : "coding";
 }
 
-// The wait kind of a queued row, from its rework code: the `-queued` suffix goes.
-function waitKindForCode(code) {
-  if (code === "ci-fix-queued") return "ci-fix";
-  if (code === "sync-queued") return "sync";
-  if (code === "review-queued") return "review";
-  if (code === "review-fix-queued") return "review-fix";
-  if (code === "fix-queued") return "fix";
-  return null;
-}
-
 function waitKindForQueuedJob(job) {
   if (job?.phase === "ci-fix") return "ci-fix";
   if (job?.phase === "sync-main") return "sync";
@@ -171,8 +161,6 @@ function waitForQueued(engine, pr, issues) {
   }
   const inboxItem = engine?.binding?.inbox?.length ? engine.binding.inbox[0] : null;
   if (inboxItem) return { kind: waitKindForInboxItem(inboxItem), position: null, why: null };
-  const fallback = waitKindForCode(null);
-  void fallback;
   return null;
 }
 
