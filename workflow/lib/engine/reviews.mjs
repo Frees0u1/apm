@@ -195,6 +195,15 @@ export function reviewSummary(rec) {
   return { planned: rec.planned, returned: n("returned"), skipped: n("skipped"), missing: n("missing"), waiting: rec.slots.filter((x) => !DONE_SLOT.includes(x.status) && x.status !== "missing").length, released: rec.released ?? null, head: rec.h0 };
 }
 
+// Structured reviewer wait facts for the In flight wire: { open, planned, statuses }.
+// open counts slots that are not returned or skipped. statuses lists the open slot statuses in slot order.
+export function reviewersFacts(rec) {
+  if (!rec || !rec.planned) return null;
+  const open = (rec.slots ?? []).filter((s) => !DONE_SLOT.includes(s.status));
+  if (!open.length) return null;
+  return { open: open.length, planned: rec.planned, statuses: open.map((s) => s.status) };
+}
+
 const SKIP_HINT = "a maintainer approval of the current head skips them";
 
 // What holds the verifier on PR `pr` at the reviewer gate: { why, selfClearing } or null. Work in progress (reviewers

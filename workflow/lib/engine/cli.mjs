@@ -110,8 +110,12 @@ export function formatPromotion(p, now = Date.now()) {
 // The follow-up id of a follow-up report job; the board shows Queued on that item from it.
 const followUpOf = (e) => e.job?.followUp ?? e.followUp ?? null;
 
+const withQueuedFacts = (entry, e) => {
+  if (!Array.isArray(e.reasonFacts)) return entry;
+  return { ...entry, reasonFacts: e.reasonFacts };
+};
 export function normalizeQueued(entries) {
-  return (entries || []).map((e) => ({
+  return (entries || []).map((e) => withQueuedFacts({
     role: e.job?.role ?? e.role ?? null,
     phase: e.job?.phase ?? e.phase ?? null,
     issue: e.job?.issue ?? e.issue ?? null,
@@ -121,7 +125,7 @@ export function normalizeQueued(entries) {
     at: e.at ?? null,
     reasons: Array.isArray(e.reasons) ? e.reasons : [],
     selfClearing: Array.isArray(e.reasons) && e.reasons.length > 0 && Boolean(e.selfClearing),
-  }));
+  }, e));
 }
 
 // What waits to start: the queue.json jobs, then each bound implementer whose waiting events admission refused (its

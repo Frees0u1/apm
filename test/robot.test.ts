@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { BOOTH_ROBOT_H, FACTORY, lineGeometry } from "../client/agents-line.ts";
-import { BADGE, bobPhase, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "../client/robot-geometry.ts";
+import { BADGE, bobPhase, BULB, BULB_MIN_H, ROBOT, ROBOT_INK, robotBadge, robotBox, VISOR } from "../client/robot-geometry.ts";
 import { PAUSED_EYE, PAUSED_OPACITY, ROBOT_LOOPS, ROBOT_MOTION, robotLoops, robotMode } from "../client/motion-tokens.ts";
 import { contrast, parse } from "../client/tint.ts";
 import { avatar } from "../client/tokens.ts";
@@ -45,6 +45,42 @@ test("at every board size the robot, its ring and its bob range fit inside its b
   }
   // On the line the robot stays readable: at least 20 px tall in the riders rows and the booth.
   for (const [name, h] of SIZES.slice(0, 3)) assert.ok(ROBOT.h * robotBox(h).u >= 20, `${name}: the robot is at least 20 px tall`);
+});
+
+test("the bulb holds the stem, the bulb and the 8-unit mark square, and the box fits the bulb at both bob ends", () => {
+  assert.deepEqual(BULB.stem, { x: 19, y: 5, w: 2, h: 4 });
+  assert.equal(BULB.cx, 20);
+  assert.equal(BULB.cy, 0.2);
+  assert.equal(BULB.r, 6.2);
+  assert.equal(BULB.mark, 8);
+  assert.equal(BULB_MIN_H, 32);
+  const bulbTop = BULB.cy - BULB.r;
+  assert.ok(Math.abs(bulbTop + 6) < 1e-9, `the bulb top sits at -6.0 drawing units, not ${bulbTop}`);
+  for (const [name, h] of SIZES) {
+    const b = robotBox(h);
+    for (const dy of [-b.bob, 0, b.bob]) {
+      const top = b.top + dy;
+      assert.ok(top + bulbTop * b.u >= -1e-9, `${name}: the bulb leaves the box at the top (bob ${dy})`);
+    }
+  }
+  assert.equal(ROBOT_INK.markOff, "#c9ced6");
+});
+
+test("below 32 px the robot keeps the round lamp and shows the provider badge, at 32 px and more it shows the bulb", () => {
+  const source = readFileSync(new URL("../client/Robot.tsx", import.meta.url), "utf8");
+  assert.match(source, /BULB_MIN_H/);
+  assert.match(source, /h >= BULB_MIN_H/);
+  assert.match(source, /provider !== "other"/);
+  assert.match(source, /vendorMark\(provider as Vendor/);
+  assert.match(source, /vendorIcon\(provider as Vendor, false\)/);
+  assert.match(source, /showProv \? ROBOT_INK\.icon : fill/);
+  // Small robots draw the provider badge and no role badge; `other` keeps the role badge rule.
+  assert.match(source, /showRole = badge && !showProv/);
+  // The asking pulse moves the bulb and the mark as one unit.
+  assert.match(source, /motion\.pulse/);
+  // The mark sits in an 8-unit square centred on the bulb.
+  assert.match(source, /BULB\.mark/);
+  assert.match(source, /BULB\.cx - BULB\.mark \/ 2/);
 });
 
 test("the role badge is one rule: its centre is the drawing's bottom-right corner, it never shrinks, holds its icon and keeps off the visor", () => {
@@ -128,7 +164,8 @@ test("the four still looks differ from each other, and reduce motion runs no loo
 
 test("the shared robot runs no loop of its own: its motion comes from the shared clocks", () => {
   const source = readFileSync(new URL("../client/Robot.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(source, /Animated\.(loop|timing|spring)/, "client/Robot.tsx starts an animation of its own");
+  assert.doesNotMatch(source, /Animated\.(loop|spring)/, "client/Robot.tsx starts a loop of its own");
+  assert.match(source, /Animated\.timing\(fade, \{ toValue: 1, duration: 200/, "the bulb color crosses in about 200 ms");
   assert.match(source, /useRobotClock\(/);
   const motion = readFileSync(new URL("../client/motion.ts", import.meta.url), "utf8");
   assert.doesNotMatch(motion, /\buseBob\b/, "the per-robot bob loop is back");

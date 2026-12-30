@@ -19,7 +19,7 @@ export {
 } from "./panel-settings.ts";
 import { inFlightIssueRowSchema, inFlightRowSchema } from "./in-flight-wire.ts";
 import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
-export { inFlightIssueRowSchema, inFlightMergeSchema, inFlightRowSchema, inFlightStageSchema, inFlightWaitSchema, type InFlightIssueRow, type InFlightMerge, type InFlightRow, type InFlightWait } from "./in-flight-wire.ts";
+export { inFlightAdmissionFactSchema, inFlightInboxSchema, inFlightIssueRowSchema, inFlightMergeSchema, inFlightReviewersSchema, inFlightRowSchema, inFlightStageSchema, inFlightWaitSchema, type InFlightAdmissionFact, type InFlightInbox, type InFlightIssueRow, type InFlightMerge, type InFlightReviewers, type InFlightRow, type InFlightWait } from "./in-flight-wire.ts";
 export {
   formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, NON_BLOCKING_MAX_MINUTES, NON_BLOCKING_MIN_MINUTES,
   nonBlockingSchema, parseNonBlockingWait, userWaitSuspendedSchema,
@@ -100,10 +100,11 @@ export type RunRow = z.infer<typeof runRowSchema>;
 // option's effect are shown on the card; the recommendation, when someone made one, is the primary button. An option
 // with needsNote is answered only with a note.
 
-// A compact `apm.inbox` card (`compactInbox` in server/compact.ts) keeps only `id`, `ref`, `at` and `notifySupervisor`, so the
-// other fields default here: the shell reads the inbox for counts and placement, and the Needs you card reads `apm.for-you`.
+// A compact `apm.inbox` card (`compactInbox` in server/compact.ts) keeps `id`, `ref`, `at`, plus optional `key`,
+// `target`, and `notifySupervisor` when set, so the other fields default here: the shell reads the inbox for counts
+// and placement, and the Needs you card reads `apm.for-you`.
 export const decisionSchema = z.object({
-  id: z.string(), kind: z.string().default(""), title: z.string().nullable().optional(), titleMsg: wireMessageSchema.nullable().optional(),
+  id: z.string(), kind: z.string().default(""), key: z.string().optional(), target: z.string().optional(), title: z.string().nullable().optional(), titleMsg: wireMessageSchema.nullable().optional(),
   question: z.string().default(""), questionMsg: wireMessageSchema.nullable().optional(),
   // Why the engine refused the last answer (it reopened the card); `question` still ends with the same line.
   refused: z.string().nullable().optional(),
@@ -292,7 +293,7 @@ export const mergeEntrySchema = z.object({
   head: z.string().nullable(), approvedHead: z.string().nullable().default(null), approvedBy: z.string().nullable().optional(),
   approvedVia: z.enum(["supervisor", "maintainer"]).nullable().optional(),
   // A compact `apm.inbox` entry sends `why` only where the placement reads it (a hold, or a queue entry in stage `held`).
-  stage: z.enum(HOLD_STAGES), why: z.string().default(""), clears: z.string().nullable().optional(), needsYou: z.boolean(),
+  stage: z.enum(HOLD_STAGES), code: z.string().nullable().optional(), why: z.string().default(""), clears: z.string().nullable().optional(), needsYou: z.boolean(),
   step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().optional(),
   attempts: z.number().nullable().optional(), until: z.string().nullable().optional(), partial: z.boolean().optional(),
   // A PR whose branch maps to no issue (no implementer), the issue its closing reference links it to (a verifier runs
@@ -319,7 +320,7 @@ export const queuedJobSchema = z.object({
   role: z.string().nullable().default(null), phase: z.string().nullable().default(null), issue: z.number().nullable().default(null), pr: z.number().nullable().default(null),
   // The follow-up a `follow-up` job reports on; null for other jobs and in a panel from an older engine.
   followUp: z.string().nullable().optional(),
-  attempt: z.number().default(1), at: z.string().nullable().default(null), reasons: z.array(z.string()).default([]), selfClearing: z.boolean().default(false),
+  attempt: z.number().default(1), at: z.string().nullable().default(null), reasons: z.array(z.string()).default([]), reasonFacts: z.array(z.unknown().nullable()).optional(), selfClearing: z.boolean().default(false),
 });
 export type QueuedJob = z.infer<typeof queuedJobSchema>;
 

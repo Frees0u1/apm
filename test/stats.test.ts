@@ -4,8 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
-import { createStats, STATS_TTL, SUPERVISOR_TTL, type StatsDeps } from "../server/stats.ts";
+import { agentStats, keptStatsSchema, longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { createStats, STATS_TTL, SUPERVISOR_TTL, yesterdayStart, type StatsDeps } from "../server/stats.ts";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 
 const tok = (n: number) => ({ input: n, output: n, cacheRead: n * 10, cacheWrite: n, cacheWrite1h: 0 });
@@ -53,7 +53,13 @@ test("stats formats: the CLI's tokens, time and cost, with <$0.01 and the partly
   assert.equal(money(0.001), "<$0.01");
   assert.equal(money(0), "$0.00");
   assert.equal(money(4.96, true), "$4.96*");
-  assert.deepEqual((["24h", "7d", "30d", "all"] as StatsWindow[]).map(longerWindow), ["7d", "30d", "all", null]);
+  // The hidden 24h and Last day both lead to 7 days; the order is the offered one, not the enum's.
+  assert.deepEqual((["yesterday", "24h", "7d", "30d", "all"] as StatsWindow[]).map(longerWindow), ["7d", "7d", "30d", "all", null]);
+  // Old values still parse, as an apm.stats input and as a kept entry.
+  for (const w of ["24h", "7d", "30d", "all", "yesterday"]) {
+    assert.equal(agentStats.input.safeParse({ repo: "a/b", window: w }).success, true, w);
+    assert.equal(keptStatsSchema.shape.window.safeParse(w).success, true, w);
+  }
 });
 
 const day = { since: "2026-12-22T00:00:00.000Z", swaps: 2, permissions: { approved: 5, escalated: 1 }, code: { approved: 3, escalated: 0 }, defects: [{ issue: 7, title: "Engine drops a run", at: "2026-12-22T03:00:00.000Z" }] };
@@ -693,6 +699,71 @@ test("supervisor summary: the New York day of 2026-11-01 lasts 25 hours", async 
   tick(2 * 60_000);
   await stats.supervisorSummary(api, { repo: "acme/widgets" });
   assert.deepEqual(calls.supervisor.map((c) => c.split(" ")[1]), ["2026-11-01T04:00:00.000Z", "2026-11-01T04:00:00.000Z", "2026-11-02T05:00:00.000Z"]);
+});
+
+// Last day: the CLI runs with `--since yesterday`; the day start of the report zone is part of both keys.
+const yRun = (calls: { run: string[] }, since: () => string): StatsDeps["run"] => async (cwd, window) => {
+  calls.run.push(`${cwd} ${window} ${since()}`);
+  return JSON.stringify({ since: since(), runs: [run({ issue: 1 })] });
+};
+
+test("stats server: Last day asks the CLI for yesterday and starts a new read after midnight and after a zone change", async () => {
+  let zone = "Asia/Tokyo";
+  let at = "2026-12-28T04:00:00Z";
+  const startOf = () => yesterdayStart(Date.parse(at), zone);
+  const calls = { run: [] as string[] };
+  const { stats, api, tick } = fake({ timeZone: () => zone, run: yRun(calls, () => startOf()) });
+  tick(Date.parse(at) - 1_000_000);
+  const first = await stats.agentStats(api, { repo: "acme/widgets", window: "yesterday" });
+  assert.deepEqual(calls.run, ["/work/acme yesterday 2026-12-26T15:00:00.000Z"], "the 27th in Tokyo");
+  assert.equal(first.status === "ok" && first.since, "2026-12-26T15:00:00.000Z");
+  await stats.agentStats(api, { repo: "acme/widgets", window: "yesterday" });
+  assert.equal(calls.run.length, 1, "the same day and zone: from the cache");
+  // Tokyo midnight passes (2026-12-28T15:00Z) inside the cache time: the new day is a new read, not the cached day.
+  const before = Date.parse(at);
+  at = "2026-12-28T15:01:00Z";
+  tick(Date.parse(at) - before);
+  const next = await stats.agentStats(api, { repo: "acme/widgets", window: "yesterday" });
+  assert.equal(calls.run.length, 2);
+  assert.equal(next.status === "ok" && next.since, "2026-12-27T15:00:00.000Z", "the 28th in Tokyo is yesterday now");
+  zone = "America/Los_Angeles";
+  const la = await stats.agentStats(api, { repo: "acme/widgets", window: "yesterday" });
+  assert.equal(calls.run.length, 3, "a zone change is a new read");
+  assert.equal(la.status === "ok" && la.since, startOf());
+});
+
+test("stats server: a saved Last day read is served only for the same day start", async () => {
+  const file = (since: string | null) => ({ checkout: "/work/acme", window: "yesterday", read: { checkout: "/work/acme", computedAt: "2026-12-20T00:00:00.000Z", since, runs: [run({ issue: 9 })], permissions: null, delivery: null } });
+  const now = Date.parse("2026-12-28T04:00:00Z");
+  const start = "2026-12-26T15:00:00.000Z";
+  const key = (s: string) => `/work/acme\u0000yesterday\u0000${s}`;
+  // Saved under the right key with the right since: served stale.
+  const ok = fake({ timeZone: () => "Asia/Tokyo", saved: memorySaved(new Map([[key(start), file(start)]])).saved });
+  ok.tick(now - 1_000_000);
+  const served = await ok.stats.agentStats(ok.api, { repo: "acme/widgets", window: "yesterday" });
+  assert.equal(served.status === "ok" && served.stale, true);
+  // The earlier day's file, whatever its key says, is not served; neither is a file whose since is another or missing.
+  for (const bad of [file("2026-12-25T15:00:00.000Z"), file(null)]) {
+    const f = fake({ timeZone: () => "Asia/Tokyo", saved: memorySaved(new Map([[key(start), bad]])).saved });
+    f.tick(now - 1_000_000);
+    const r = await f.stats.agentStats(f.api, { repo: "acme/widgets", window: "yesterday" });
+    assert.equal(r.status === "ok" && r.stale, undefined, JSON.stringify(bad.read.since));
+    assert.equal(f.calls.run.length, 1, "it waited for the fresh read");
+  }
+  // After midnight the old day's saved file sits under another key: never found.
+  const old = fake({ timeZone: () => "Asia/Tokyo", saved: memorySaved(new Map([[key(start), file(start)]])).saved });
+  old.tick(Date.parse("2026-12-28T15:30:00Z") - 1_000_000);
+  const fresh = await old.stats.agentStats(old.api, { repo: "acme/widgets", window: "yesterday" });
+  assert.equal(fresh.status === "ok" && fresh.stale, undefined);
+  assert.equal(old.calls.run.length, 1);
+});
+
+test("stats server: yesterdayStart is the previous calendar day, also across a 25-hour day, and the host zone without one", () => {
+  assert.equal(yesterdayStart(Date.parse("2026-11-02T10:00:00Z"), "America/New_York"), "2026-11-01T04:00:00.000Z");
+  assert.equal(yesterdayStart(Date.parse("2026-11-01T10:00:00Z"), "America/New_York"), "2026-10-31T04:00:00.000Z");
+  const local = new Date(Date.parse("2026-12-28T12:00:00Z"));
+  const expected = new Date(local.getFullYear(), local.getMonth(), local.getDate() - 1).toISOString();
+  assert.equal(yesterdayStart(local.getTime(), undefined), expected);
 });
 
 test("supervisor summary: no checkout, a failed run and a shape the schema refuses", async () => {

@@ -38,7 +38,12 @@ function compactQueue(q: MergeQueue | null): Obj | null {
 export function compactInbox(i: Inbox): Obj {
   return dropEmpty({
     repo: i.repo,
-    decisions: i.decisions.map((d) => ({ id: d.id, ref: d.ref, at: d.at, ...(d.notifySupervisor === undefined ? {} : { notifySupervisor: d.notifySupervisor }) })),
+    decisions: i.decisions.map((d) => ({
+      id: d.id, ref: d.ref, at: d.at,
+      ...(d.key === undefined ? {} : { key: d.key }),
+      ...(d.target === undefined ? {} : { target: d.target }),
+      ...(d.notifySupervisor === undefined ? {} : { notifySupervisor: d.notifySupervisor }),
+    })),
     permissions: i.permissions.map((a) => ({ run: a.run, request: a.request, role: a.role, ref: a.ref, at: a.at })),
     noVerdict: i.noVerdict.map((n) => ({ pr: n.pr })),
     mergeQueue: compactQueue(i.mergeQueue),

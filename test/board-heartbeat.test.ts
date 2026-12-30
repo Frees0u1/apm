@@ -8,6 +8,7 @@ import type { PluginSubscriptionContract } from "@getpaseo/plugin";
 import * as contracts from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, isHeartbeat } from "../shared/heartbeat.ts";
 import { createApm, FALLBACK_MS, heartbeat, PUSH_MS, sidebarHandler, type ApmDeps } from "../server/apm.ts";
+import { createMachine, machineHandler } from "../server/machine.ts";
 import { boardChangesHandler, requestsFeedHandler, type BoardChange } from "../server/feeds.ts";
 
 const NOW = Date.parse("2026-12-24T10:00:00Z");
@@ -223,6 +224,37 @@ test("apm.sidebar: sidebarHandler sends a heartbeat every HEARTBEAT_MS with no s
   await ended;
 });
 
+test("apm.machine: machineHandler sends a heartbeat every HEARTBEAT_MS with no state change and stops at the abort", async () => {
+  const timers = fakeTimers();
+  const machine = createMachine({
+    repos: async () => [],
+    checkoutOf: async () => null,
+    host: () => null,
+    readStatus: async () => ({ checkout: null, panel: null, error: null }),
+    readInbox: async () => ({ checkout: null, panel: null, error: null }),
+    decide: async () => ({ ok: true, message: "ok" }),
+    pause: async () => ({ ok: true, message: "ok" }),
+    cli: async () => "",
+    login: async () => "alice",
+    changed: () => {},
+    nudge: () => {},
+    hostname: () => "beat-host.local",
+    pluginVersion: "0.7.5",
+    onDiskPluginVersion: () => "0.7.5",
+    cliVersion: async () => "0.7.5",
+    now: () => NOW,
+    setTimer: timers.setTimer,
+    clearTimer: timers.clearTimer,
+  });
+  const rec = recorder(contracts.machineFeed);
+  const ctl = new AbortController();
+  const ended = machineHandler(machine.watch)({}, { push: rec.push, signal: ctl.signal });
+  await turn();
+  assert.equal(rec.data(), 1, "the first machine state is pushed");
+  await checkBeats(contracts.machineFeed.name, rec, timers, ctl, PUSH_MS);
+  await ended;
+});
+
 test("apm.requests: requestsFeedHandler sends a heartbeat every HEARTBEAT_MS with no list change and stops at the abort", async () => {
   const timers = fakeTimers();
   const subscribers = new Set<(rows: never[]) => void>();
@@ -285,6 +317,7 @@ const SUBSCRIPTIONS: Record<string, PluginSubscriptionContract> = {
   runtimeFeed: contracts.runtimeFeed,
   forYouFeed: contracts.forYouFeed,
   sidebarSummary: contracts.sidebarSummary,
+  machineFeed: contracts.machineFeed,
   lineChanged: contracts.lineChanged,
   requestsFeed: contracts.requestsFeed,
   boardChanges: contracts.boardChanges,

@@ -35,7 +35,7 @@ import { verdictInfoFor } from "../verdict.mjs";
 import { verifierOverrideOf } from "./verifier-loop.mjs";
 import { runtimeGates } from "./admit.mjs";
 import { deliveryFacts, priorityOf } from "./delivery-facts.mjs";
-import { postEvent, readBinding, refusalText, syncMainText, unbind } from "./implementers.mjs";
+import { inboxFactsOf, postEvent, readBinding, refusalText, syncMainText, unbind } from "./implementers.mjs";
 import { closesOpenIssue, refersTo } from "./link.mjs";
 
 // What the gate reports when no verdict was needed or given. Never carried over a sync as a real verdict.
@@ -793,6 +793,7 @@ const openImplementerAsk = (engine, issue) =>
   issue ? openDecisions(engineState(engine)).find((d) => d.kind === "ask" && d.target === `issue-${issue}`) ?? null : null;
 
 // Why the issue's bound implementer holds the merge, or null.
+// The inbox hold also carries structured inbox facts { count, kinds, refusal }.
 export function implementerHoldOf(engine, pr) {
   const issue = issueNumberOf(pr, engine.config);
   const b = readBinding(engine.state, issue);
@@ -801,7 +802,7 @@ export function implementerHoldOf(engine, pr) {
   if (ask) return { code: "implementer-needs-user", why: `waiting on maintainer decision ${ask.id} for issue #${issue}`, decision: ask.id };
   if (b?.paused) return { code: "implementer-paused", why: b.paused.why || "the implementer is paused" };
   if (b?.wait) return { code: "implementer-waiting", why: b.wait.why || `the implementer is parked (${b.wait.on || "waiting"})` };
-  if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})${refusalText(b) ? `; ${refusalText(b)}` : ""}` };
+  if (b?.inbox?.length) return { code: "implementer-inbox", why: `the implementer has ${b.inbox.length} event(s) waiting (${[...new Set(b.inbox.map((e) => e.kind))].join(", ")})${refusalText(b) ? `; ${refusalText(b)}` : ""}`, inbox: inboxFactsOf(b) };
   return null;
 }
 const implementerHold = (engine, pr) => implementerHoldOf(engine, pr)?.why ?? null;
