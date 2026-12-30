@@ -261,6 +261,8 @@ function mergePreflightCheck(preflightMap, check, repo) {
   if (incomingError && !prevError) {
     prev.level = check.level;
     prev.detail = check.detail;
+    prev.fix = check.fix ?? null;
+    prev.command = check.command ?? null;
   }
 }
 
@@ -329,9 +331,30 @@ function trackHostSignals(acc, panel, repo) {
   }
 }
 
-function trackRateLimit(acc, panel) {
-  if (panel?.health?.rateLimit) acc.rateLimit = pickRateLimit(acc.rateLimit, panel.health.rateLimit);
-  if (panel?.health?.rateLimitBackoff) acc.rateLimitBackoff = pickBackoff(acc.rateLimitBackoff, panel.health.rateLimitBackoff);
+// A stopped repository keeps its last GitHub reading in engine.json, and a reset window
+// ends on its own. Neither says anything about the machine now, so both drop out.
+function usableRateLimit(rateLimit, stale, now) {
+  if (!rateLimit || stale) return null;
+  if (typeof rateLimit.resetAt === "string" && rateLimit.resetAt) {
+    const resetAt = Date.parse(rateLimit.resetAt);
+    if (Number.isFinite(resetAt) && resetAt <= now) return null;
+  }
+  return rateLimit;
+}
+
+function usableBackoff(backoff, stale, now) {
+  if (!backoff?.until || stale) return null;
+  const until = Date.parse(backoff.until);
+  if (Number.isFinite(until) && until <= now) return null;
+  return backoff;
+}
+
+function trackRateLimit(acc, panel, row) {
+  const now = Date.now();
+  const rateLimit = usableRateLimit(panel?.health?.rateLimit, row.stale, now);
+  if (rateLimit) acc.rateLimit = pickRateLimit(acc.rateLimit, rateLimit);
+  const backoff = usableBackoff(panel?.health?.rateLimitBackoff, row.stale, now);
+  if (backoff) acc.rateLimitBackoff = pickBackoff(acc.rateLimitBackoff, backoff);
 }
 
 function trackSlowTick(acc, row, repo) {
@@ -339,6 +362,7 @@ function trackSlowTick(acc, row, repo) {
   if (!slowAlert) return;
   if (!acc.slowTickRepos.includes(repo)) acc.slowTickRepos.push(repo);
   acc.slowTickText ??= slowAlert.text ?? null;
+  acc.slowTickMsg ??= slowAlert.msg ?? null;
 }
 
 function trackMachinePreflight(acc, panel, repo) {
@@ -363,6 +387,7 @@ function collectRepoFacts(repos) {
     rateLimitBackoff: null,
     slowTickRepos: [],
     slowTickText: null,
+    slowTickMsg: null,
     summary: { total: repos.length, running: 0, healthy: 0, stale: 0, error: 0, noCheckout: 0 },
   };
 
@@ -373,7 +398,7 @@ function collectRepoFacts(repos) {
 
     const panel = r.panel ?? null;
     trackHostSignals(acc, panel, r.repo);
-    trackRateLimit(acc, panel);
+    trackRateLimit(acc, panel, row);
     trackSlowTick(acc, row, r.repo);
     trackMachinePreflight(acc, panel, r.repo);
     acc.byRepoProfile.push({
@@ -398,6 +423,7 @@ function collectRepoFacts(repos) {
     rateLimitBackoff: acc.rateLimitBackoff,
     slowTickRepos: acc.slowTickRepos,
     slowTickText: acc.slowTickText,
+    slowTickMsg: acc.slowTickMsg,
   };
 }
 
@@ -468,6 +494,7 @@ function buildHealthItems({ pluginDrift, pluginRunning, pluginOnDisk, facts }) {
       detail: facts.slowTickText || "One or more repositories report slow ticks",
       fix: null,
       command: null,
+      msg: facts.slowTickMsg ?? null,
       repos: facts.slowTickRepos,
     });
   }

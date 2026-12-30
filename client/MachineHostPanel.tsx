@@ -1,16 +1,16 @@
 // The Host section of the Machine page (docs/board.md, Machine page): host info, machine engine
 // tick state, GitHub rate limit when present, and deduplicated host health warnings once per machine.
-import { copyText } from "@getpaseo/plugin/client/ui";
+import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";
 import type { MachineFeed } from "../shared/contracts.ts";
 import { rateLimitText } from "./engine-text";
 import { useT } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { useMachine } from "./MachineContext";
-import { cliText, engineSummaryText, hostWarnings, pluginText, repoTickRows } from "./machine-host";
+import { cliText, engineSummaryText, hostWarnings, pluginText, repoTickRows, warningStyle, warningText } from "./machine-host";
 import { IconButton, MONO, useUi } from "./kit";
 import { Group, Row } from "./panel-kit";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 export function MachineHostPanel() {
@@ -32,7 +32,7 @@ export function MachineHostPanel() {
         {rate ? <Row dense icon="Github" vendor="github" title={t("common.github")} meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null}
       </Group>
       <EngineTickList feed={feed} />
-      <WarningList warnings={warnings} />
+      <WarningList feed={feed} warnings={warnings} />
     </View>
   );
 }
@@ -74,7 +74,7 @@ function EngineTickList({ feed }: { feed: MachineFeed }) {
   );
 }
 
-function WarningList({ warnings }: { warnings: ReturnType<typeof hostWarnings> }) {
+function WarningList({ feed, warnings }: { feed: MachineFeed; warnings: ReturnType<typeof hostWarnings> }) {
   const { c, compact } = useUi();
   const t = useT();
   if (!warnings.length) {
@@ -89,12 +89,18 @@ function WarningList({ warnings }: { warnings: ReturnType<typeof hostWarnings> }
       {warnings.map((w) => {
         const command = w.command ?? null;
         const prose = w.fix && w.fix !== command ? w.fix : null;
+        const text = warningText(w, feed, t);
+        const style = warningStyle(w.severity);
+        const frame = c[style.color];
         return (
-          <View key={w.id} accessibilityRole="alert" style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.statusWarning, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2], flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
+          <View key={w.id} accessibilityRole="alert" style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: frame, borderRadius: radius.card, paddingHorizontal: space[3], paddingVertical: space[2], gap: space[2], flexDirection: compact ? "column" : "row", alignItems: compact ? "stretch" : "center" }}>
             <View style={{ flexDirection: "row", gap: space[2], alignItems: "flex-start", flex: compact ? undefined : 1 }}>
+              <View style={{ paddingTop: optical }}>
+                <Icon name={style.icon} size={16} color={frame} />
+              </View>
               <View style={{ flex: 1, gap: space[1] }}>
-                <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{w.title}</Text>
-                <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{w.detail}</Text>
+                <Text style={{ fontSize: type.body.fontSize, color: c.foreground }}>{text.title}</Text>
+                <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{text.detail}</Text>
                 {prose ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{prose}</Text> : null}
                 {w.repos.length ? <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{w.repos.join(", ")}</Text> : null}
               </View>

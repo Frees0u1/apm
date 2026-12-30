@@ -13,6 +13,7 @@ const machineHealthItemSchema = z.object({
   detail: z.string(),
   fix: z.string().nullable(),
   command: z.string().nullable().optional().default(null),
+  msg: wireMessageSchema.nullable().optional().default(null),
   repos: z.array(z.string()),
 });
 

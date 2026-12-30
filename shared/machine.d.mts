@@ -23,6 +23,7 @@ export type MachineHealthItem = {
   detail: string;
   fix: string | null;
   command: string | null;
+  msg: WireMessage | null;
   repos: string[];
 };
 
