@@ -113,12 +113,12 @@ export function agentView(agent, lastFailure = undefined) {
 // A report message with less text than this around its block is a lead-in ("Done, verdict below."), not the details.
 const LEAD_IN_MAX = 200;
 
-// The final turn of a timeline page ({ entries: [{ item, timestamp, turnId? }] }): its assistant text, or null.
 function turnFailure(turn) {
   const failure = turn.findLast((e) => e.item?.type === "error" && e.item.message);
   return failure ? { at: failure.timestamp ?? null, error: failure.item.message } : null;
 }
 
+// Keep the error time separate when the timeline also contains assistant text.
 export function finalTurn(entries = []) {
   const id = [...entries].reverse().find((e) => e.turnId)?.turnId ?? null;
   const turn = id ? entries.filter((e) => e.turnId === id) : entries;
@@ -144,7 +144,10 @@ export function finalTurn(entries = []) {
   // A bare envelope joined to an earlier plan message is no longer the whole text, which the lenient parse needs to
   // read bare JSON. The fence makes it a block (a planner's plan, then its report).
   if (bare && from < last) texts[texts.length - 1] = "```apm-report\n" + texts.at(-1).trim() + "\n```";
-  return { id, text: texts.join("\n\n"), ...failure, at: said.at(-1).timestamp ?? null };
+  return {
+    id, text: texts.join("\n\n"), at: said.at(-1).timestamp ?? null,
+    ...(failure ? { error: failure.error, errorAt: failure.at } : {}),
+  };
 }
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

@@ -512,7 +512,8 @@ The engine never waits: no timer, no `Atomics.wait`, no promise-based sleep in `
      A call with status `failed` or `canceled` does not count. Each skill name is recorded once. When the run's provider has an unsupported or unobservable skill-load format (for example `opencode` or a custom provider), `skillsLoaded` returns `null` and the engine stores `skills: null` (unknown). A backend without the method also stores `skills: null`. A failed timeline read stores `skills: null` and appends a `run.skills-unreadable` event. Collection is unchanged. `apm-flow skills check <pr>` compares the runs' record with the PR ([report.md](report.md)).
    - After report and quota checks, collect checks the current implementer turn's structured error.
      An unknown executor model key causes immediate `no_report` with zero re-asks.
-     The engine checks the turn identity and dispatch time. Assistant text cannot trigger this rule.
+     The engine compares the error time with the dispatch time. Assistant text cannot trigger this rule.
+     If an error-only turn has no timestamp, the engine requires a turn ID that differs from the previous and failed IDs.
      The stall cause `executor-unknown-model-key` prevents automatic resume, live-session recovery and retry.
      The engine refuses a plain agent hold. A signal releases a subscribed hold and opens a new card.
    - A re-asked agent whose last turn is still the one that failed is left alone until a newer turn arrives (at most the 2-minute start grace), so a backend that still lists it idle does not burn both re-asks in one go.

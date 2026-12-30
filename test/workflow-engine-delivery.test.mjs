@@ -1425,7 +1425,8 @@ test("collect: a no_report run also records its skills (#1026)", async (t) => {
 test("collect: only a current structured model key error skips both re-asks", async (t) => {
   const { collect } = await import("../workflow/lib/engine/delivery.mjs");
   const error = "failed to construct executor: unknown model key retired: model not found";
-  for (const kind of ["fatal", "prose", "stale", "previous", "other"]) {
+  const { finalTurn } = await import("../workflow/lib/engine/backends/paseo.mjs");
+  for (const kind of ["fatal", "prose", "stale", "previous", "other", "mixed", "untimed", "unidentified"]) {
     const s = setup(t);
     const r = await implementerRun(s);
     if (kind === "previous") {
@@ -1435,17 +1436,25 @@ test("collect: only a current structured model key error skips both re-asks", as
     s.mem.lastTurn = (handle) => {
       const turn = lastTurn(handle);
       if (!turn || kind === "prose") return turn;
+      const failure = { item: { type: "error", message: error } };
+      if (kind === "mixed") return finalTurn([
+        { ...failure, timestamp: "2020-01-01T00:00:00Z" },
+        { item: { type: "assistant_message", text: "progress" }, timestamp: turn.at },
+      ]);
+      if (kind === "untimed") return finalTurn([{ ...failure, turnId: "new" }]);
+      if (kind === "unidentified") return finalTurn([failure]);
       return { ...turn, id: kind === "previous" ? "old" : turn.id, error: kind === "other" ? "model not found" : error,
         at: kind === "stale" ? "2020-01-01T00:00:00Z" : turn.at };
     };
-    for (let i = 0; i < (kind === "fatal" ? 1 : 3); i++) {
+    const immediate = kind === "fatal" || kind === "untimed";
+    for (let i = 0; i < (immediate ? 1 : 3); i++) {
       s.mem.finish(r.run, kind === "prose" ? error : "", new Date(s.engine.now()).toISOString());
       s.advance(130_000);
       const ended = runs.transition(s.dir, r.run, "ended", {}, s.engine.now());
       await collect(s.engine, [ended]);
     }
     assert.equal(runs.readRun(s.dir, r.run).state, "no_report", kind);
-    assert.equal(s.mem.sent.length, kind === "fatal" ? 0 : 2, kind);
+    assert.equal(s.mem.sent.length, immediate ? 0 : 2, kind);
     if (kind === "fatal") {
       const { bindAgent } = await import("../workflow/lib/engine/implementers.mjs");
       const { route } = await import("../workflow/lib/engine/tick.mjs");

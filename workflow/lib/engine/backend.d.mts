@@ -107,6 +107,8 @@ export interface LastTurn {
   id?: string | null;
   text: string;
   error?: string;
+  /** Error timestamp when the turn also has assistant text. */
+  errorAt?: string | null;
   /** Timestamp of the last assistant entry or, for an error-only turn, the error. */
   at: string | null;
 }

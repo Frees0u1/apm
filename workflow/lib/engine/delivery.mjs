@@ -318,9 +318,12 @@ export async function collect(engine, runs) {
       clearQuotaRejection(engine.dir, r.quotaProbe, now);
       updateRun(engineState(engine), r.run, { quotaProbe: null }, now);
     }
-    const dispatchTime = Date.parse(asked ?? dispatched ?? r.times?.started);
+    const errorTime = turn?.errorAt === undefined ? turn?.at : turn.errorAt;
+    const currentError = errorTime === null
+      ? Boolean(turn.id && !turn.text)
+      : Date.parse(errorTime) >= Date.parse(asked ?? dispatched ?? r.times?.started);
     if (r.role === "implementer" && !stale && turn && turnKey(turn) !== r.delivery?.failedTurn &&
-        Date.parse(turn.at) >= dispatchTime && /^failed to construct executor: unknown model key\b/i.test(turn.error)) {
+        currentError && /^failed to construct executor: unknown model key\b/i.test(turn.error)) {
       const lastError = "The executor could not start because the session model key is unknown.";
       transition(engineState(engine), r.run, "no_report", {
         note: lastError, skills: await readSkills(engine, backend, r),
