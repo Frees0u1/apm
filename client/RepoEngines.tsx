@@ -5,8 +5,7 @@
 // It shares the same cached `engine panel --live --json` read as EngineChip on the server (server/apm.ts).
 // The shell also keeps the For you model (`apm.for-you`) of the selected repository: Needs you, In flight and the For you badge read it.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
-import { inboxItems, type EngineStatus, type FeedGateState, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
-import type { RunFilter } from "./screen-nav";
+import { inboxItems, type EngineStatus, type FeedGateState, type InFlightRow, type RepoEngineSnapshot, type RunFilter } from "../shared/contracts";
 import type { FollowUpRow, MergedRow } from "../shared/panel.ts";
 import { useForYouFeed, useShellEngine, useTabEngine, type ShellEngine } from "./Apm";
 import { answered } from "./answered";

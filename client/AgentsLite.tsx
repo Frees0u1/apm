@@ -4,8 +4,7 @@
 import { ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { RefreshControl, View } from "react-native";
-import type { RunRow } from "../shared/contracts";
-import type { RunFilter } from "./screen-nav";
+import type { RunFilter, RunRow } from "../shared/contracts";
 import { useAct } from "./act";
 import { useMe, useRunsFeed, useRuntimeFeed } from "./Apm";
 import { setLiteRetry } from "./agents-line";

@@ -6,7 +6,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { lineAt, lineChanged } from "../shared/contracts";
+import { lineAt, lineChanged, type RunFilter } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
@@ -27,7 +27,6 @@ import { useNow } from "./useNow";
 import { TAB, tabTimings } from "./tab-timings.ts";
 import { useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
 import { keptOptions, keptSince, readKept } from "./kept-read";
-import type { RunFilter } from "./screen-nav";
 import { useWebhookStatus } from "./useWebhookStatus";
 
 export const LINE_KEY = ["apm", "line"] as const;

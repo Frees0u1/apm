@@ -2,10 +2,10 @@
 // consume (a Review focus, a run to open, a Lite request, a Needs you request, a card to outline). These change
 // together, so one reducer holds them. Each action is one thing the user asked for. Pure: no React here, so node tests it.
 
+import type { RunFilter } from "../shared/contracts";
+
 export type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
 type Panel ="settings" | "apm-config" | "notifications";
-
-export type RunFilter = "active" | "attention" | "all";
 export type NavState = {
   view: BoardView;
   // Settings, the notifications page and the APM configuration page replace the view while open; null when closed.
