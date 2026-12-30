@@ -7,7 +7,7 @@ import path from "node:path";
 import { reservedLoopbackPorts } from "../../../shared/config-schema.mjs";
 import { shortSha } from "../../../shared/helpers.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
-import { KIT_ROOT } from "../config.mjs";
+import { KIT_ROOT, docSkillFor } from "../config.mjs";
 import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
@@ -186,7 +186,7 @@ function taskLines(job, config) {
     case "follow-up": {
       // The last report in one line. A v2 report adds what waited on the maintainer; an old entry (no `v`) has the v1 fields.
       const lastReportLine = (r) => `Last report (${r.at}): status ${r.status}; ${r.summary}${r.needsYou?.length ? `; needs you: ${r.needsYou.map((n) => n.reason).join(" / ")}` : ""}${r.action ? `; action: ${r.action}` : ""}`;
-      // The role brief: a follow-up run needs no skill. job.followUpRecord is the record the launcher read.
+      // The role brief: the only skill it names is the writing skill for report.language. job.followUpRecord is the record the launcher read.
       const now = job.now ?? new Date();
       const zone = reportTimeZone(config);
       const clock = new Intl.DateTimeFormat("en-GB", {
@@ -198,6 +198,9 @@ function taskLines(job, config) {
       const f = job.followUpRecord ?? {};
       const last = f.reports?.at(-1);
       const missingProvider = parseTarget(job.provider ?? "").provider ? `"${parseTarget(job.provider).provider}"` : "the name of your provider";
+      // The report is maintainer text: report.language, and the writing skill docSkills gives for it (base-tag fallback).
+      const reportLanguage = config?.report?.language ?? "en";
+      const writingSkill = docSkillFor(config?.docSkills, reportLanguage);
       return [
         `You are a read-only follow-up run. Answer the question of follow-up ${job.followUp}${f.title ? ` "${f.title}"` : ""} once, and report.`,
         `Question: ${f.question ?? "(the record has no question)"}`,
@@ -207,12 +210,15 @@ function taskLines(job, config) {
         "You are in your own checkout of the default branch. Read only: write nothing to GitHub (no comment, label, review or issue), edit no file, run no `apm-flow request file`. Use `gh` and `git` to read. A refused write or edit is expected: do not list it in `missing`. If you run in plan mode, write no plan file: put the report in your final message.",
         timeRule,
         "If you find a new problem, put it in `action`. Do not file it yourself.",
-        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v4. The maintainer reads it on a phone, so keep every line short and put the numbers in the parts, not in prose.`,
-        `Parts: \`summary\` is one headline of one line (no line break) and at most ${L.summary} characters. \`needsYou\` lists at most ${L.needsYou} things that wait on the maintainer, each with a \`reason\` and an \`action\` (at most ${L.reason} and ${L.action} characters) and a \`ref\` (\`{ kind: "issue" or "pr", number }\`, or null).`,
-        `\`items\` lists at most ${L.items} issues or PRs, each with \`ref\`, \`title\` (at most ${L.title}), \`stage\` (${L.stage}), \`blocker\` (${L.blocker}, or null) and \`next\` (${L.next}, or null when the item has no next step). Never use filler text for \`next\`. Never repeat a full issue title: shorten it. \`metrics\` lists at most ${L.metrics} figures, each \`label\` (${L.label}) and \`value\` (${L.value}, with its unit or trend).`,
+        `Write every text field of the report in \`${reportLanguage}\` (\`report.language\`): it is maintainer text, not GitHub text. This includes \`summary\`, \`details\`, item titles and metric labels.${writingSkill ? ` Load the \`${writingSkill}\` skill by name before you write the report, and follow it (\`docSkills\` gives it for this language).` : ""}`,
+        "The maintainer does not remember the work. Each report answers three things in plain words. Context: what this follow-up tracks and why it matters. Gap: the target or baseline, the current value, and what is wrong or still open. Fix: the next step, who takes it, and what it changes.",
+        "Give each issue or PR with a few words that say what it is, never a bare number. Explain each internal code (a decision id, a rule name, a step label) or leave it out. Use no shorthand: write full phrases, not compressed strings of numbers.",
+        `End your final message with one \`\`\`${FOLLOW_UP_FENCE} JSON block (see below), format v4. The maintainer reads it on a phone: keep each part short, but each part must read as a full statement.`,
+        `Parts: \`summary\` is one headline of one line (no line break) and at most ${L.summary} characters: the conclusion. \`needsYou\` lists at most ${L.needsYou} things that wait on the maintainer, each with a \`reason\` and an \`action\` (at most ${L.reason} and ${L.action} characters) and a \`ref\` (\`{ kind: "issue" or "pr", number }\`, or null). The \`reason\` gives the gap and why it matters. The \`action\` gives the concrete step and what it changes.`,
+        `\`items\` lists at most ${L.items} issues or PRs, each with \`ref\`, \`title\` (at most ${L.title}), \`stage\` (${L.stage}), \`blocker\` (${L.blocker}, or null) and \`next\` (${L.next}, or null when the item has no next step). Never use filler text for \`next\`. Write the \`title\` in the report language: say what the work does, shorter than the issue title. List only open work and work that changed since the last report. Give an issue and its PR as one item. \`metrics\` lists at most ${L.metrics} figures, each \`label\` (${L.label}) and \`value\` (${L.value}, with its unit or trend). The \`label\` says what the figure counts. The \`value\` gives the figure with its target or baseline.`,
         `\`missing\` lists at most ${L.missing} things you could not read. Put in it only a command or read that your answer needed and that was refused, also a refusal by the sandbox of your provider, not only in your text. Never put a write, an edit or a plan file in it. Each item has \`what\` (at most ${L.what} characters), \`reason\` (${L.reason}), \`provider\` (${L.provider}; give ${missingProvider}) and \`source\`: \`sandbox\` for a refusal by the sandbox of your provider, \`broker\` for a denial by an APM permission, \`other\` for any other refusal. Give an empty list when nothing was refused.`,
         `\`changes\` lists at most ${L.changes} lines of ${L.change} characters: what changed since the last report, or empty. Each array can be empty. A limit counts characters. A report over a limit is refused.`,
-        `\`details\` is Markdown of 1 to ${L.details} characters, or null. Write it when the question asks for a full list, a change log or a check of an effect. For a check, name each data source or command and its result. Write each line break in it as \\n in the JSON string. Otherwise give null.`,
+        `\`details\` is Markdown of 1 to ${L.details} characters, or null. Write it when the question asks for a full list, a change log or a check of an effect. Start it with three short sections in the report language: context, gap and fix. For a check, name each data source or command and its result. Write each line break in it as \\n in the JSON string. Otherwise give null.`,
       ];
     }
     default:

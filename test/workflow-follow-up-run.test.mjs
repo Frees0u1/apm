@@ -372,6 +372,29 @@ test("brief: the prompt holds the question, subject, hints and last report; the 
   assert.match(first, /Last report: none/);
 });
 
+test("brief: the report is in report.language with its docSkills writing skill, and answers context, gap and fix (#2584 AC-1, AC-4)", () => {
+  const record = { id: "fu-1", question: "q", reports: [] };
+  const brief = (c) => rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord: record, provider: "claude" }, "r1", c);
+  // zh-CN has no own entry: the base tag zh gives the skill.
+  const zh = brief({ ...config, report: { ...config.report, language: "zh-CN" }, docSkills: { en: "asd-ste100", zh: "stc" } });
+  assert.ok(zh.includes("Write every text field of the report in `zh-CN` (`report.language`)"), "report language");
+  assert.ok(zh.includes("Load the `stc` skill by name before you write the report"), "the zh writing skill");
+  assert.ok(!zh.includes("Load the `asd-ste100` skill by name before you write the report"), "not the skill of another language");
+  // An exact tag wins over the base tag.
+  assert.ok(brief({ ...config, report: { ...config.report, language: "zh-CN" }, docSkills: { zh: "stc", "zh-CN": "stc-cn" } }).includes("Load the `stc-cn` skill"));
+  // No skill for the language: the brief names none.
+  const none = brief({ ...config, report: { ...config.report, language: "ja" }, docSkills: { en: "asd-ste100" } });
+  assert.ok(none.includes("in `ja` (`report.language`)"));
+  assert.ok(!none.includes("skill by name before you write the report"));
+  for (const part of [
+    "The maintainer does not remember the work", "Context: what this follow-up tracks and why it matters", "Gap: the target or baseline, the current value", "Fix: the next step, who takes it, and what it changes",
+    "never a bare number", "Explain each internal code", "The `reason` gives the gap and why it matters", "The `action` gives the concrete step and what it changes",
+    "List only open work and work that changed since the last report", "Give an issue and its PR as one item", "The `label` says what the figure counts", "with its target or baseline",
+    "Start it with three short sections in the report language: context, gap and fix", "`label` (48)", "`value` (40,",
+  ]) assert.ok(zh.includes(part), part);
+  assert.ok(!zh.includes("put the numbers in the parts, not in prose"), "the old compression rule is gone");
+});
+
 test("brief: missing lists only the reads the answer needed; a refused write is expected and a plan-mode run writes no plan file (#2424 AC-1, AC-2)", () => {
   const prompt = rolePrompt({ role: "follow-up", followUp: "fu-1", followUpRecord: { id: "fu-1", question: "q", reports: [] }, provider: "claude" }, "r1", config);
   for (const part of ["Put in it only a command or read that your answer needed", "Never put a write, an edit or a plan file in it", "A refused write or edit is expected: do not list it in `missing`", "If you run in plan mode, write no plan file: put the report in your final message"]) assert.ok(prompt.includes(part), part);
