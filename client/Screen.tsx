@@ -57,7 +57,8 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   useBoardLanguage();
   const fetchUser = useRpc(whoami);
   const who = useQuery({ queryKey: ["apm", "whoami"], queryFn: () => fetchUser({}), gcTime: LIST_GC_MS });
-  const settings = store.status === "ready" ? store.values : null;  const repos = settings?.repos ?? [];
+  const settings = store.status === "ready" ? store.values : null;
+  const repos = settings?.repos ?? [];
   const configured = repos.length > 0;
   const ready = store.status === "ready";
   const login = loginState(who), gate = boardGate(store.status, login, configured);
