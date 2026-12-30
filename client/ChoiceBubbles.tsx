@@ -1,4 +1,4 @@
-// The worker choices of a decision card as lettered bubbles (docs/design.md 9.3.1), and the recommendation mark that the
+// The choices of a decision card as lettered bubbles (docs/design.md 9.3.1), and the recommendation mark that the
 // card shows one time: on the recommended bubble, or above the letter row when the recommendation names Reply other.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { Text, View } from "react-native";

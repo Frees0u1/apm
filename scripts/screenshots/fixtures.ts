@@ -587,11 +587,12 @@ const inboxAll = inboxSchema.parse(scenario === "quiet" || scenario.startsWith("
     ],
     recommendation: null,
   }, {
-    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota since 2 hours ago; claude has quota now.",
-    questionMsg: msg("kit.decision.quotaHandoff.run.question", { role: "implementer", run: "r2", since: "2 hours ago", own: "agy:gemini", proposed: "claude" }),
-    facts: { original: "agy:gemini", proposed: "claude", quota: "agy:gemini unavailable (quota exhausted); claude available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
+    id: "d-10", kind: "quota-handoff", title: "Fix flaky startup test", question: "The implementer run r2 has waited for agy:gemini quota since 2 hours ago; claude or codex has quota now.",
+    questionMsg: msg("kit.decision.quotaHandoff.run.question", { role: "implementer", run: "r2", since: "2 hours ago", own: "agy:gemini", proposed: "claude or codex" }),
+    facts: { original: "agy:gemini", proposed: "claude or codex", quota: "agy:gemini unavailable (quota exhausted); claude, codex available", failure: null }, ref: { issue: 71, pr: null }, run: "r2", agentId: null, at: ago(3 * minute), maintainerOnly: true,
     options: [
       { id: "model-1", label: "Move to claude", labelMsg: msg("kit.decision.handoff.move.label", { target: "claude" }), effect: "cancels the waiting implementer run r2 and continues the work on claude", effectMsg: msg("kit.decision.quotaHandoff.runMove.effect", { role: "implementer", run: "r2", target: "claude" }) },
+      { id: "model-2", label: "Move to codex", labelMsg: msg("kit.decision.handoff.move.label", { target: "codex" }), effect: "cancels the waiting implementer run r2 and continues the work on codex", effectMsg: msg("kit.decision.quotaHandoff.runMove.effect", { role: "implementer", run: "r2", target: "codex" }) },
       { id: "wait", label: "Wait for agy:gemini", labelMsg: msg("kit.decision.handoff.wait.label", { provider: "agy:gemini" }), effect: "keeps run r2 waiting on agy:gemini until its quota returns; this card is not asked again", effectMsg: msg("kit.decision.quotaHandoff.runWait.effect", { run: "r2", own: "agy:gemini" }) },
     ],
     recommendation: null,

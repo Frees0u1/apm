@@ -13,6 +13,10 @@ export const CORE_CONTRACT_FILES = Object.freeze([
   "workflow/lib/core-contracts.mjs",
 ]);
 
+// Host-side runner scripts of the fixture capture: the Autopilot capture gate trusts the default branch, so a change here
+// needs a maintainer. The `.ts` and `.tsx` files in the folder run in the browser page and are not listed.
+const CAPTURE_RUNNER_RE = /^scripts\/screenshots\/[^/]+\.mjs$/;
+
 const CORE_CONTRACT_FILE_SET = new Set(CORE_CONTRACT_FILES);
 const TEST_FILE_RE = /^test\/.*\.(?:[cm]?[jt]sx?)$/;
 const SIMPLE_ESCAPES = Object.freeze({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", "0": "\0" });
@@ -39,7 +43,8 @@ export function normalizeRepoPath(filePath) {
 }
 
 function isCoreContractFile(filePath) {
-  return CORE_CONTRACT_FILE_SET.has(normalizeRepoPath(filePath));
+  const file = normalizeRepoPath(filePath);
+  return CORE_CONTRACT_FILE_SET.has(file) || CAPTURE_RUNNER_RE.test(file);
 }
 
 export function isContractTestFile(filePath) {
