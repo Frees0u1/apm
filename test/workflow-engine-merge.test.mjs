@@ -884,7 +884,7 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   assert.equal(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main waiting; not sent: quota: claude 95%; resumes by itself");
   impl.clearRefusal(filesState(c.dir), 12, c.engine.now());
   assert.equal(judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
-  // A requeued sync-main event (own turn keeping head, or a retry: event with head null) still shows waiting + refusal.
+  // A requeued sync-main event (own turn keeping head, or a retry: event with head null) still shows waiting + refusal and sent status.
   const rq = engineFor(t, fakeGh());
   impl.bindAgent(filesState(rq.dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", rq.engine.now());
   impl.postEvent(filesState(rq.dir), 12, { key: "sync-main:conflict:" + H + ":rq", kind: "sync-main", head: H, source: "engine", pr: 30, text: "t" }, rq.engine.now());
@@ -892,11 +892,15 @@ test("merge queue: an implementer turn, a running verifier, a back-off and a ref
   impl.requeueTurn(filesState(rq.dir), { run: "r-sync", role: "implementer", phase: "sync-main", ref: { issue: 12, pr: 30 } }, "lost", rq.engine.now());
   impl.setRefusal(filesState(rq.dir), 12, { kind: "sync-main", reasons: ["quota: claude 95%"], selfClearing: true }, rq.engine.now());
   assert.equal(judge(rq.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main waiting; not sent: quota: claude 95%; resumes by itself");
+  impl.clearRefusal(filesState(rq.dir), 12, rq.engine.now());
+  assert.equal(judge(rq.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
   const rqNull = engineFor(t, fakeGh());
   impl.bindAgent(filesState(rqNull.dir), 12, { agent: { kind: "memory", agentId: "impl-12" }, provider: "claude", pr: 30 }, "test", rqNull.engine.now());
   impl.requeueTurn(filesState(rqNull.dir), { run: "r-adopted", role: "implementer", phase: "sync-main", ref: { issue: 12, pr: 30 } }, "lost", rqNull.engine.now());
   impl.setRefusal(filesState(rqNull.dir), 12, { kind: "sync-main", reasons: ["quota: claude 95%"], selfClearing: true }, rqNull.engine.now());
   assert.equal(judge(rqNull.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main waiting; not sent: quota: claude 95%; resumes by itself");
+  impl.clearRefusal(filesState(rqNull.dir), 12, rqNull.engine.now());
+  assert.equal(judge(rqNull.engine, snapOf([prOf({ mergeable: "CONFLICTING" })])).prs[0].why, "conflicting: sync-main sent");
   // A hold only the maintainer clears keeps its own entry, and so does a stalled implementer.
   const blockedConflict = judge(c.engine, snapOf([prOf({ mergeable: "CONFLICTING", labels: [{ name: "Blocked" }, { name: "PendingReview" }] })])).prs[0];
   assert.deepEqual([blockedConflict.needsYou, blockedConflict.why], [true, "Blocked"]);
