@@ -54,7 +54,7 @@ test("blocked only for an issue newly blocked; the notice carries Needed and ope
   assert.deepEqual(diffNotices(R, snap([], [b]), snap([], [b])).notices, []);
 });
 
-type Over = Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean; record: (n: Notice) => Promise<string | null>; language: string }>;
+type Over = Partial<{ merged: (n: number) => Promise<boolean>; read: () => Promise<Snapshot>; enabled: boolean; record: (n: Notice) => Promise<string | null>; language: string; recordTitle: (n: Notice) => string }>;
 
 function harness(over: Over = {}) {
   const sent: string[] = [];
@@ -72,7 +72,7 @@ function harness(over: Over = {}) {
     read: over.read ? async () => { reads.push(1); return over.read!(); } : async () => { reads.push(1); return state; },
     merged: async (_r, n) => (over.merged ? over.merged(n) : true),
     // The log holds the message "logged: <body>", so a test can tell it from the local body.
-    record: async (_r, n) => { recorded.push(n); return { channel: over.record ? await over.record(n) : "push", title: n.title, message: `logged: ${n.body}` }; },
+    record: async (_r, n) => { recorded.push(n); return { channel: over.record ? await over.record(n) : "push", title: over.recordTitle ? over.recordTitle(n) : n.title, message: `logged: ${n.body}` }; },
     notify: async (n) => { sent.push(n.title + " " + n.key); opened.push(n.open.params); bodies.push(n.body); },
     language: () => over.language ?? "en",
     log: (m) => { logs.push(m); },
@@ -103,6 +103,17 @@ test("channel push: each board event is recorded and sends one notice that opens
   assert.equal(new Set(h.opened.map((p) => p.notifications)).size, 3);
   // The push carries the text of the log entry, so the push and the history read the same.
   assert.ok(h.bodies.every((b) => b.startsWith("logged: ")));
+});
+
+test("the push carries the recorded title, even when the kit records another language than the board", async () => {
+  const zh: Record<string, string> = { "pr.ready": "APM ✅ 待批准", "pr.merged": "APM 🎉 已合并", "issue.blocked": "APM ⛔ 已阻塞" };
+  const h = harness({ language: "en", recordTitle: (n) => zh[n.event] });
+  await eachEvent(h);
+  assert.deepEqual([...h.sent].sort(), [
+    "APM ⛔ 已阻塞 o/r#3:blocked:t",
+    "APM ✅ 待批准 o/r#1:ready:a",
+    "APM 🎉 已合并 o/r#2:merged:a",
+  ]);
 });
 
 test("the local text equals the catalog template, for the push sent when the record fails", async () => {

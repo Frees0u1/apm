@@ -8,7 +8,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { endQuiesce, startQuiesce } from "../workflow/lib/engine/quiesce.mjs";
 import { NOTIFY_WINDOW_MS, emitNotify, readNotifyLog, report, routeNotify } from "../workflow/lib/notify.mjs";
-import { notifyEmit } from "../workflow/lib/notify-command.mjs";
+import { notifyCommand, notifyEmit } from "../workflow/lib/notify-command.mjs";
 import { SCHEMA, validateValue } from "../shared/config-schema.mjs";
 import { NOTIFY_EVENTS } from "../shared/notify-events.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
@@ -225,6 +225,31 @@ test("emitNotify: the log records repo and ref, and readNotifyLog reads old and 
   send("report.status", "b", { now: T0 + 1 });
   const entries = readNotifyLog(dir);
   assert.deepEqual(entries.map((e) => [e.title, e.repo, e.ref]), [["APM 📊 status", null, null], ["APM 🔑 o/r: PR #7 implementer is waiting", "o/r", { kind: "pr", number: 7 }], ["old", null, null]]);
+});
+
+test("emitNotify: an inbox entry stores the branded title in en and zh-CN and runs no command", (t) => {
+  for (const [language, want] of [["en", "APM ⏳ status"], ["zh-CN", "APM ⏳ 状态"]]) {
+    const dir = tmp(t, "apm-notify-inbox-");
+    const config = { ...base, notify: ["notify-test", "{title}", "{message}"], report: { ...base.report, language }, notifications: { ...base.notifications, events: { "engine.stalled": { channel: "inbox" } } } };
+    const calls = [];
+    assert.equal(emitNotify(config, "engine.stalled", { summary: "S", needs: false }, { dir, run: (...a) => calls.push(a) }), true);
+    assert.deepEqual(calls, [], language);
+    assert.deepEqual(readNotifyLog(dir).map((e) => [e.channel, e.title]), [["inbox", want]], language);
+  }
+});
+
+test("notify log: the text and JSON output show a new title and an old title as stored", (t) => {
+  const dir = tmp(t, "apm-notify-cli-");
+  const T0 = Date.parse("2026-12-22T10:00:00Z");
+  stateOf(dir).doc("notify").update(() => ({ v: 1, sent: {}, log: [{ at: T0 - 1, event: "report.status", channel: "push", title: "APM status", message: "old" }] }));
+  routeNotify({ ...base, notify: [] }, "pr.ready", { subject: "Fix it" }, { dir, now: T0, repo: "o/r", ref: { kind: "pr", number: 4 }, key: "k" });
+  const ctx = { ctx: () => ({ config: base }), stateDir: (x) => x, primaryRoot: () => dir, repoSlug: () => "o/r" };
+  const io = (json) => ({ option: () => null, flag: (f) => json && f === "--json", fail: (m) => { throw new Error(m); }, positional: () => ["log"] });
+  const lines = notifyCommand("log", ctx, io(false));
+  assert.equal(lines.length, 2);
+  assert.ok(lines[0].endsWith("  APM ✅ Ready for approval: PR #4 Fix it"), lines[0]);
+  assert.ok(lines[1].endsWith("  APM status: old"), lines[1]);
+  assert.deepEqual(JSON.parse(notifyCommand("log", ctx, io(true))[0]).map((e) => e.title), ["APM ✅ Ready for approval", "APM status"]);
 });
 
 test("emitNotify: the command gets only the expanded title and message", (t) => {
