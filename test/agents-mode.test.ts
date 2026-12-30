@@ -40,7 +40,7 @@ test("agents mode: an open-run request also keeps Lite, so consuming it does not
 });
 
 test("agents mode: picking Full flow drops a pending open-run request, so the switch is never dead", () => {
-  assert.match(src("AgentsTab.tsx"), /if \(m === "full"\) onConsumeOpenRun\?\.\(\); setKept\(m\)/);
+  assert.match(src("AgentsTab.tsx"), /if \(m === "full"\) \{ onConsumeOpenRun\?\.\(\); onConsumeRunsFilter\?\.\(\); \}/);
 });
 
 test("agents mode: a Lite request reaches a mounted tab and is applied once", () => {

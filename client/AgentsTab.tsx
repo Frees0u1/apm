@@ -55,7 +55,7 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
     keptWrite("agents.liteSeen", 0, n);
     setKept("lite");
   }, [liteRequest, setKept]);
-  const modeSwitch = <Segmented options={AGENTS_MODES.map((m) => ({ value: m.value, label: t(m.labelKey) }))} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo, "agents"); if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y={t("agents.mode.a11y")} />;
+  const modeSwitch = <Segmented options={AGENTS_MODES.map((m) => ({ value: m.value, label: t(m.labelKey) }))} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo, "agents"); if (m === "full") { onConsumeOpenRun?.(); onConsumeRunsFilter?.(); } setKept(m); if (m === "lite") onFull(false); }} a11y={t("agents.mode.a11y")} />;
   return mode === "lite"
     ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} runsFilter={runsFilter} onConsumeRunsFilter={onConsumeRunsFilter} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
     : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;

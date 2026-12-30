@@ -17,7 +17,7 @@ export function EngineChips({ chips, label, onAction }: { chips: readonly Engine
   const actions = shown.filter((x) => pressable(x));
   // A pressable chip renders outside the grouped static row, so assistive tech can reach its button role.
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1], flexShrink: 1, maxWidth: "100%" }}>
+    <View accessible={statics.length === 0} accessibilityLabel={statics.length === 0 ? label : undefined} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1], flexShrink: 1, maxWidth: "100%" }}>
       {statics.length ? (
         <View accessible accessibilityLabel={label} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1], flexShrink: 1, maxWidth: "100%" }}>
           {statics.map((x) => <Chip key={x.key} label={x.label} icon={x.icon} tone={color[x.tone]} oneLine />)}
