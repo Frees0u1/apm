@@ -359,6 +359,10 @@ type Messages = {
   readonly "kit.forYou.supervisor.approveFailed.self-authored": string;
   readonly "kit.forYou.supervisor.approveFailed.core-contract": string;
   readonly "kit.forYou.supervisor.approveFailed.other": string;
+  readonly "kit.forYou.supervisor.quiet.paused": string;
+  readonly "kit.forYou.supervisor.quiet.pausedUntil": string;
+  readonly "kit.forYou.supervisor.quiet.exhausted": string;
+  readonly "kit.forYou.supervisor.quiet.exhaustedUntil": string;
   readonly "kit.cards.engineError": string;
   readonly "kit.cards.noCheckout": string;
   readonly "kit.cards.refusal.paused": string;

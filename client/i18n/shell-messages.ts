@@ -210,6 +210,8 @@ export const shellMessages = {
   "shell.machine.backA11y": "Back from Machine",
   "shell.machine.what": "the machine feed",
   "shell.machine.decisions": "Decisions",
+  "shell.machine.decisionsEmpty": "No decision waits on this machine.",
+  "shell.machine.decisionRefused": "The machine answer reached no repository.",
   "shell.machine.providers": "Providers",
   "shell.machine.host": "Host",
   "shell.machine.host.hostname": "Host name",

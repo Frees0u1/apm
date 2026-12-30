@@ -16,7 +16,7 @@ export const GROUPS = [
   { view: "Board", file: "Screen.tsx", component: "ApmScreen", controls: [["Reset APM settings", '{t("shell.resetSettingsA11y")}']] },
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", '{t("common.refresh")}'], ["Settings", '{t("settings.board.title")}'], ["View tabs", '{t("shell.tabsA11y")}']] },
   { view: "Toolbar", file: "MachinePage.tsx", component: "MachineButton", note: "The count at its corner is the open machine items. Zero stays hidden. The button also shows in the reduced toolbar row above Onboarding.", controls: [["Machine", '{count ? t("shell.machine.buttonCount", { count }) : t("shell.machine.button")}']] },
-  { view: "Machine page", file: "MachinePage.tsx", component: "MachinePage", controls: [["Back", '{t("shell.machine.backA11y")}']] },
+  { view: "Machine page", file: "MachinePage.tsx", component: "MachinePage", note: "The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.", controls: [["Back", '{t("shell.machine.backA11y")}']] },
   { view: "Machine page", file: "MachineHostPanel.tsx", component: "WarningList", controls: [["Copy the fix", '{t("shell.machine.host.copyFix")}']] },
   {
     view: "Repository title", file: "RepoTitle.tsx", component: "RepositoryPicker", note: "The title shows the Needs you total for other repositories. The sheet shows each other repository’s count. Zero counts stay hidden.", sheets: [["Repository sheet", '{t("shell.repo.title")}']],
