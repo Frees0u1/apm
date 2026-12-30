@@ -112,7 +112,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
           const hasPoints = segments.some((seg) => seg.length > 0);
           const toggleChart = () => setChartKeys((prev) => { const next = new Set(prev); if (next.has(chartKey)) next.delete(chartKey); else next.add(chartKey); return next; });
           const speedFace = !row ? null : showChart
-            ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track), "", hotText, hasPoints ? "%/h" : "no speed", null, null, { pressed: true, onPress: toggleChart })
+            ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track, { labelColor: c.foregroundMuted }), "", hotText, hasPoints ? "%/h" : "no speed", null, null, { pressed: true, onPress: toggleChart })
             : face(speedLabel(row), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", null, null, { pressed: false, onPress: toggleChart });
           return (
             <View key={d.key} style={{ flexDirection: "row", gap: space[1], maxWidth: "100%" }}>
