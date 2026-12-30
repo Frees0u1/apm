@@ -9,7 +9,7 @@ import { VendorMark } from "./Agents";
 import { answered, MACHINE_SCOPE } from "./answered";
 import { useT } from "./i18n";
 import { PickRow, Press, Sheet, useUi } from "./kit";
-import { runningIndicatorLabel } from "./engine-text";
+import { machinePauseError, machineProfileError, machineProfileKind, runningIndicatorLabel } from "./engine-text";
 import { useAnimatedValue } from "./motion";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
@@ -59,12 +59,13 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
     answered.overlayProvider(MACHINE_SCOPE, { name, pause: live.get(name) ?? null }).pause);
   return (
     <View style={{ marginTop: space[3], gap: space[2] }}>
-      <Title text={t("engine.providers.title")} count={String(tiles.length)} beside={profile === null ? (
+      <Title text={t("engine.providers.title")} count={String(tiles.length)} beside={machineProfileKind(profiles) === "text" ? (
         <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("engine.providers.noActiveProfile")}</Text>
       ) : (
-        <Press accessibilityRole="button" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile })}
+        <Press accessibilityRole="button" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}
+          accessibilityState={{ disabled: !!a.busy }} disabled={!!a.busy}
           onPress={() => setPicking(true)} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center", paddingHorizontal: space[1] }}>
-          <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile}</Text>
+          <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile ?? t("engine.providers.noActiveProfile")}</Text>
         </Press>
       )} />
       {tiles.length ? (
@@ -96,7 +97,8 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
                       const id = answered.pause(MACHINE_SCOPE, target, checked);
                       void a.act(`p:${target}`, async () => {
                         const r = await pause({ provider: target, pause: checked });
-                        if (r.errors.length) throw new Error(r.errors.map((e) => `${e.repo}: ${e.error}`).join("; "));
+                        const err = machinePauseError(r, t);
+                        if (err) throw err;
                         return {};
                       }, undefined, () => answered.drop(id));
                     }}
@@ -121,13 +123,14 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
       <Sheet title={t("engine.providers.title")} open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
         {profiles.map((name) => (
           <PickRow key={name} label={name} current={name === profile}
-            a11y={t("engine.providers.profilePickA11y", { name })}
+            a11y={t("engine.providers.profilePickA11y", { name })} disabled={!!a.busy}
             onPress={() => {
               setPicking(false);
               if (name === profile) return;
               void a.act(`profile:${name}`, async () => {
                 const r = await profileUse({ name });
-                if (r.errors.length) throw new Error(r.errors.map((e) => `${e.repo}: ${e.error}`).join("; "));
+                const err = machineProfileError(feed.profile.legacy, r);
+                if (err) throw err;
                 return { message: r.message };
               });
             }} />
