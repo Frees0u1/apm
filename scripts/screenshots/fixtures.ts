@@ -230,7 +230,8 @@ const out = {
   "apm.permissions.entry.add": { ok: true, message: "added" },
   // The review sheet of the first PR to review: a long summary, so the pinned footer is visible, and the actions it can take.
   [prSummary.name]: {
-    headSha: "abc5100", stats: "+412 −96 in 14 files", checks: ["build · pass", "lint · pass", "typecheck · pass", "test · pass"],
+    headSha: "abc5100", stats: { additions: 412, deletions: 96, changedFiles: 14 },
+    checks: [{ name: "build", state: "success" }, { name: "lint", state: "success" }, { name: "typecheck", state: "success" }, { name: "test", state: "success" }],
     files: Array.from({ length: 14 }, (_, i) => `client/components/Section${i + 1}.tsx`), verdict: "pass",
     body: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}. The card now stays in its new column after Approve, until the server's view has caught up with the action; a refusal puts it back. This is long on purpose so that the sheet has to scroll.`).join("\n\n"),
   },

@@ -58,18 +58,25 @@ test("openApm shows the APM view with no run to open", () => {
   assert.equal(s.apmRun, null);
 });
 
-test("openRuns shows Agents, bumps the Lite request, and bumps the run nonce only with a run", () => {
+test("openRuns shows Agents, bumps the Lite request, and handles optional run and filter requests", () => {
   const withRun = run(initialNav, { type: "openRuns", run: "r1" });
   assert.equal(withRun.view, "agents");
   assert.equal(withRun.panel, null);
   assert.equal(withRun.liteRequest, 1);
   assert.deepEqual(withRun.apmRun, { run: "r1", nonce: 1 });
+  assert.equal(withRun.runsFilter, null);
   const again = run(withRun, { type: "openRuns", run: "r1" });
   assert.deepEqual(again.apmRun, { run: "r1", nonce: 2 }, "the same run asked for again fires again");
   assert.equal(again.liteRequest, 2);
-  const list = run(again, { type: "openRuns" });
+  const withFilter = run(again, { type: "openRuns", filter: "attention" });
+  assert.equal(withFilter.apmRun, null);
+  assert.deepEqual(withFilter.runsFilter, { filter: "attention", nonce: 1 });
+  const filterAgain = run(withFilter, { type: "openRuns", filter: "attention" });
+  assert.deepEqual(filterAgain.runsFilter, { filter: "attention", nonce: 2 }, "the same filter asked for again fires again");
+  const list = run(filterAgain, { type: "openRuns" });
   assert.equal(list.apmRun, null, "without a run the Runs list opens");
-  assert.equal(list.liteRequest, 3);
+  assert.equal(list.runsFilter, null, "without a filter a pending filter request is cleared");
+  assert.equal(list.liteRequest, 5);
 });
 
 test("showIssue shows Tasks with the card outlined; openNeeds shows For you and bumps its nonce", () => {
@@ -82,11 +89,12 @@ test("showIssue shows Tasks with the card outlined; openNeeds shows For you and 
   assert.equal(needs.needsNonce, 2);
 });
 
-test("switchRepo drops the Review focus and the run to open, and keeps the rest", () => {
-  const s = run(initialNav, { type: "openReview", key: "acme/a#5" }, { type: "openRuns", run: "r1" });
+test("switchRepo drops the Review focus, the run to open and the pending Runs filter, and keeps the rest", () => {
+  const s = run(initialNav, { type: "openReview", key: "acme/a#5" }, { type: "openRuns", run: "r1", filter: "attention" });
   const switched = navReducer(s, { type: "switchRepo" });
   assert.equal(switched.focusPr, null);
   assert.equal(switched.apmRun, null);
+  assert.equal(switched.runsFilter, null);
   assert.equal(switched.view, "agents");
   assert.equal(switched.liteRequest, 1);
   assert.equal(switched.highlight, "acme/a#5");
@@ -96,9 +104,11 @@ test("the clears return the same state when nothing is left to clear", () => {
   assert.equal(navReducer(initialNav, { type: "switchRepo" }), initialNav);
   assert.equal(navReducer(initialNav, { type: "consumeFocus" }), initialNav);
   assert.equal(navReducer(initialNav, { type: "consumeRun" }), initialNav);
+  assert.equal(navReducer(initialNav, { type: "consumeRunsFilter" }), initialNav);
   assert.equal(navReducer(initialNav, { type: "clearHighlight" }), initialNav);
-  const s = run(initialNav, { type: "openReview", key: "acme/a#5" }, { type: "openRuns", run: "r1" });
+  const s = run(initialNav, { type: "openReview", key: "acme/a#5" }, { type: "openRuns", run: "r1", filter: "attention" });
   assert.equal(run(s, { type: "consumeFocus" }).focusPr, null);
   assert.equal(run(s, { type: "consumeRun" }).apmRun, null);
+  assert.equal(run(s, { type: "consumeRunsFilter" }).runsFilter, null);
   assert.equal(run(s, { type: "clearHighlight" }).highlight, null);
 });

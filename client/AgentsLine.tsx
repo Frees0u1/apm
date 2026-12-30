@@ -6,11 +6,12 @@
 // (the task brief). One theme of its own (the factory floor), not the host's.
 // Display only: it takes the line as props; agents-line.ts computes every place, so this file only draws and animates.
 import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, Text, View } from "react-native";
 import { agentWho, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
-import { boothChips, type RunRow, type RuntimeEntry } from "../shared/contracts";
+import { boothChips, type EngineChipAction, type RunRow, type RuntimeEntry } from "../shared/contracts";
 import { EngineChips } from "./EngineChips";
+import { OpenRunsContext } from "./RepoEngines";
 import { FeedRetry } from "./FeedGate";
 import { KeptMark } from "./KeptMark";
 import type { Act } from "./act";
@@ -121,6 +122,7 @@ function PushBanner({ push, inboxError }: { push?: { error: string | null; retry
 function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onCrate(c: Crate): void; onShip(item: ShipItem): void; onIssue(issue: number): void; profile: boolean; onProfile(open: boolean): void }) {
   const { compact, reduceMotion } = useUi();
   const t = useT();
+  const openRuns = useContext(OpenRunsContext);
   const [width, setWidth] = useState(0);
   const { onRobot, onCrate, onShip } = p;
   const running = !!p.data?.engine.running && !p.loading;
@@ -140,7 +142,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
         <LiveTag />
         {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={t(p.full ? "agents.line.exitFullScreen" : "agents.line.fullScreen")} onPress={() => p.onFull?.(!p.full)} /> : null}
       </AgentsTitleRow>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} loading={p.loading} error={!!p.error && !p.data} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} onAction={(action) => { if (action === "attention") openRuns(p.brief.repo, undefined, "attention"); }} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text={t("agents.line.readError")} detail={p.error} onRetry={p.onRetry} /></View> : null}
       <KeptMark at={p.keptAt ?? null} />
       <PushBanner push={p.push} inboxError={p.inboxError} />
@@ -218,7 +220,7 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
 }
 
 // The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
-function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; loading: boolean; error: boolean }) {
+function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, onAction, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; onAction?(action: EngineChipAction): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const t = useT();
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
@@ -236,7 +238,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
           <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>{t("agents.booth.engine")}</Text>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneText(tone) }}>{word}</Text>
         </View>
-        {chips.length ? <EngineChips chips={chips} label={facts} /> : null}
+        {chips.length ? <EngineChips chips={chips} label={facts} onAction={onAction} /> : null}
       </View>
       {repo.length || supervisor ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>

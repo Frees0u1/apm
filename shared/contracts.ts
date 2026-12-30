@@ -700,13 +700,14 @@ export const prSummary = defineRpc({
   input: z.object(ref),
   output: z.object({
     headSha: z.string(),
-    stats: z.string(),
-    checks: z.array(z.string()),
+    stats: z.object({ additions: z.number().int().nonnegative(), deletions: z.number().int().nonnegative(), changedFiles: z.number().int().nonnegative() }),
+    checks: z.array(z.object({ name: z.string(), state: z.string() })),
     files: z.array(z.string()),
     verdict: z.string().nullable(),
     body: z.string(),
   }),
 });
+export type PrSummary = z.infer<typeof prSummary.output>;
 
 /* ---------- New request (docs/design.md section 6) ---------- */
 

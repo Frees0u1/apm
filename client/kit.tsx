@@ -6,7 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ReturnKeyTypeOptions, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
-import { errorText } from "./format";
+import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { hoverStep } from "./tint";
@@ -34,13 +34,15 @@ export const msg = (e: unknown) => errorText(e instanceof Error ? e.message : St
 export const signedOut = (e: unknown) => msg(e).includes(GH_SIGNED_OUT);
 export const open = (url: string) => void openExternalUrl(url).catch((e) => ignore("the host could not open the link; there is nothing to recover", e));
 
+export const touchBox = { minWidth: 44, minHeight: 44 } as const;
+
 // A truncated list's "+n more" link to the full list on GitHub.
 // `label` replaces the "+n more" text, for a clipped text that links to its full version.
 export function MoreLink({ n, url, label }: { n?: number; url: string; label?: string }) {
-  const { c } = useUi();
+  const { c, touch } = useUi();
   const t = useT();
   return (
-    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start" }}>
+    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start", ...(touch ? touchBox : null), justifyContent: "center" }}>
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{label ?? t("kit.more", { n: n ?? 0 })}</Text>
     </Pressable>
   );
@@ -182,7 +184,8 @@ export function Btn(p: {
     <Press accessibilityRole="button" accessibilityLabel={p.a11y} title={p.title} aria-expanded={p.expanded} accessibilityState={p.selected === undefined ? undefined : { selected: p.selected }} aria-busy={p.state === "busy"} accessibilityLiveRegion={p.state ? "polite" : undefined} disabled={p.disabled} onPress={p.onPress}
       hitSlop={touch ? undefined : 2}
       style={{
-        minHeight: touch || p.full ? 44 : 32, ...(p.label === null ? { minWidth: touch ? 44 : 32 } : null), paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
+        minHeight: touch || p.full ? 44 : 32, ...(p.label === null ? { minWidth: 32 } : null), ...(touch && !p.shrink ? { minWidth: 44 } : null),
+        paddingHorizontal: p.kind === "quiet" ? space[2] : space[3], borderRadius: radius.control, flexDirection: "row", alignItems: "center",
         justifyContent: "center", gap: space[1] + optical, alignSelf: p.full ? "stretch" : undefined, ...(p.shrink ? { flexShrink: 1, minWidth: 0 } : null),
         borderWidth: p.kind === "warning" || p.kind === "danger" ? 1 : 0, borderColor: p.kind === "warning" ? c.statusWarning : p.kind === "danger" ? c.statusDanger : "transparent",
         backgroundColor: p.kind === "accent" ? c.accent : p.kind === "primary" ? c.foreground : p.kind === "secondary" || p.kind === "warning" || p.kind === "danger" ? c.surface2 : "transparent",
@@ -237,7 +240,7 @@ export function Banner({ text, detail, onRetry, retryLabel, tone = "danger", chi
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
         <Icon name="AlertCircle" size={16} color={accent} />
         <Text style={{ flex: 1, fontSize: type.body.fontSize, color: c.foreground }}>
-          {text}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
+          {bannerLead(text, detail)}{detail ? <Text style={{ color: c.foregroundMuted }}>{` · ${detail}`}</Text> : null}
         </Text>
         {onRetry ? <Btn kind="secondary" label={retry} a11y={retry} onPress={onRetry} /> : null}
       </View>
@@ -534,7 +537,7 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
 // An on/off control. The thumb moves by transform on `snap` from wherever it is, so a second tap mid-way reverses it; under
 // reduce motion it lands at once. The on/off state, the track and the callback update before the thumb moves.
 export function Switch({ value, onValueChange, label, disabled }: { value: boolean; onValueChange(v: boolean): void; label: string; disabled?: boolean }) {
-  const { c, reduceMotion } = useUi();
+  const { c, touch, reduceMotion } = useUi();
   const x = useAnimatedValue(value ? 16 : 0);
   const mounted = useRef(false);
   useEffect(() => {
@@ -544,10 +547,12 @@ export function Switch({ value, onValueChange, label, disabled }: { value: boole
     mounted.current = true;
   }, [value, reduceMotion, x]);
   return (
-    <Press accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} disabled={disabled} hover={false} hitSlop={8}
+    <Press accessibilityRole="switch" accessibilityLabel={label} aria-checked={value} accessibilityState={{ checked: value }} disabled={disabled} hover={false} hitSlop={touch ? undefined : 8}
       onPress={() => onValueChange(!value)}
-      style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE, justifyContent: "center", borderWidth: HAIRLINE, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
-      <Animated.View style={{ width: 16, height: 16, borderRadius: radius.card, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      style={{ ...(touch ? touchBox : null), alignItems: "center", justifyContent: "center" }}>
+      <View style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE, justifyContent: "center", borderWidth: HAIRLINE, borderColor: value ? c.statusSuccess : c.border, backgroundColor: value ? c.statusSuccess : c.surface2 }}>
+        <Animated.View style={{ width: 16, height: 16, borderRadius: radius.card, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
+      </View>
     </Press>
   );
 }

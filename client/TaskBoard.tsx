@@ -13,7 +13,7 @@ import { mergeGates } from "./feed-gate";
 import { OldDataMark } from "./OldDataMark";
 import { FeedGate } from "./FeedGate";
 import { moveDirection, recordTravel } from "./motion";
-import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, useUi, Press, Card, Empty } from "./kit";
+import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, touchBox, useUi, Press, Card, Empty } from "./kit";
 import { useLatest } from "./useLatest";
 import { Meta, StateMark } from "./Marks";
 import { epicPark as epicParkRpc, epicSwitchMode } from "../shared/epic-park";
@@ -285,7 +285,7 @@ function PreviewNote({ at }: { at: string | null }) {
   if (!at) return null;
   return (
     <Text accessibilityLabel={t("tasks.snapshot.label")} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, paddingHorizontal: compact ? space[3] : space[4], paddingTop: space[2] }}>
-      {t("tasks.snapshot.note", { age: age(at) })}
+      {t("tasks.snapshot.note", { age: age(at, undefined, t) })}
     </Text>
   );
 }
@@ -377,7 +377,7 @@ function IssueCard(p: {
   onMove(): void; onReady(): void; onStart(): void; onOpenBlocked(): void; onOpenReview(pr: Pr | null): void; onDragStart(): void; onDragEnd(): void;
 }) {
   const t = useT();
-  const { c, compact, multi } = useUi();
+  const { c, touch, compact, multi } = useUi();
   const { issue, stage } = p;
   const highlight = useContext(HighlightContext);
   const openApm = useContext(OpenApmContext);
@@ -433,8 +433,8 @@ function IssueCard(p: {
         return;
     }
   };
-  // 32 high on compact. The gap between footer controls is at least 8, so Move and the primary action use hitSlop 4 (2 on compact) and their hit areas never overlap.
-  const quiet = { height: compact ? 32 : 24, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
+  const footerTarget = touch ? touchBox : { height: 24 };
+  const quiet = { ...footerTarget, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
   return (
     <Draggable id={keyOf(issue)} disabled={p.readOnly} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card board outlined={highlight === keyOf(issue)}>
@@ -452,7 +452,7 @@ function IssueCard(p: {
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
             {p.readOnly ? null : (
               <Press accessibilityRole="button" accessibilityLabel={t("tasks.card.moveA11y", { number: issue.number })} disabled={p.moving} onPress={p.onMove}
-                hitSlop={compact ? 2 : 4}
+                hitSlop={touch ? undefined : 4}
                 style={{ ...quiet, gap: optical }}>
                 <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{p.moving ? t("tasks.card.moving") : t("tasks.card.move")}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
@@ -460,14 +460,16 @@ function IssueCard(p: {
             )}
             {action && primaryLabel ? (
               <Press accessibilityRole="button" accessibilityLabel={primaryA11y} accessibilityState={{ disabled: primaryDisabled }}
-                disabled={primaryDisabled} onPress={onPrimary} hitSlop={compact ? 2 : 4}
+                disabled={primaryDisabled} onPress={onPrimary} hitSlop={touch ? undefined : 4}
                 title={disabledText ?? undefined}
-                style={{
+                style={{ ...footerTarget, alignItems: "center", justifyContent: "center" }}>
+                <View style={{
                   height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2] + optical, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
                   backgroundColor: emphasis === "filled" ? c.foreground : "transparent",
                   borderWidth: emphasis === "outline" ? 1 : 0, borderColor: c.foregroundMuted,
                 }}>
-                <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: emphasis === "quiet" ? "500" : "600", color: emphasis === "filled" ? c.surface0 : c.foreground }}>{primaryLabel}</Text>
+                  <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: emphasis === "quiet" ? "500" : "600", color: emphasis === "filled" ? c.surface0 : c.foreground }}>{primaryLabel}</Text>
+                </View>
               </Press>
             ) : null}
           </View>

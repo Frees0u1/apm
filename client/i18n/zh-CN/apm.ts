@@ -7,6 +7,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.title": "引擎",
   "engine.statusWhat": "APM 状态",
   "engine.stateA11y": "引擎状态：{state}",
+  "engine.chips.attentionA11y": "{label}，打开需要关注的运行",
   "engine.rateLimit.until": "限流至 {time}",
   "engine.rateLimit.resets": "{time}重置",
   "engine.pause.intro.noNew": "不再从 Ready 或 Backlog 领取新 issue。进行中的 issue 和未关闭的 PR 会继续完成修订、验证和合并。",
