@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { BY, HOMES, cli, lib, ok, profile, legacyRepo, runtimeGates, storeFor } from "./config-v2-cli-helper.mjs";
+import { BY, HOMES, cli, lib, ok, profile, repo, runtimeGates, storeFor } from "./config-v2-cli-helper.mjs";
 
 // The in-process pause and resume: the handler's arguments without its quota check and base refresh (the unloadable
 // test in workflow-config-v2-cli.test.mjs starts the real command for those).
@@ -10,7 +10,7 @@ const pause = (root, opts) => lib(root, "pause", { by: BY, ...opts });
 const resume = (root, opts) => lib(root, "resume", { by: BY, ...opts });
 
 test("cli v2: pause stops admission, resume lifts it; hold, defer, rules, runtime ls and permission grants", () => {
-  const root = legacyRepo("runtime");
+  const root = repo("runtime");
   ok(profile(root, "new", ["default"]));
   ok(profile(root, "use", ["default"]));
   assert.match(ok(pause(root, { reason: "away", for: "1h" })), /dispatch paused \(pause-\w+\) until/);

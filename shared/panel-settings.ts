@@ -76,8 +76,7 @@ export function configRows(view: Pick<ConfigView, "config" | "sources" | "select
 }
 
 // The file the repository layer read: its path inside the checkout (a recorded commit `origin/<branch>@<sha>:<path>` keeps the
-// path only). It is the old `.github/apm.example.yml` while the repository still has it, else the new file. With no repository
-// layer in the view, the new path.
+// path only). Use .github/apm/config.yml when the view has no repository layer.
 export const REPO_FILE = ".github/apm/config.yml";
 export function repoFileOf(view: Pick<ConfigView, "sources">): string {
   const file = Object.values(view.sources).find((s) => s.layer === "repo" && s.file)?.file;

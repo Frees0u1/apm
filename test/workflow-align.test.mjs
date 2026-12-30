@@ -285,7 +285,7 @@ test("empty commands.test: the skill and the verifier use one skip line and judg
   assert.ok(read("docs/development.md").includes(SKIP_LINE), "docs/development.md names the line `apm-flow test` prints");
   // A PR's own config must not switch off its own full test: the verifier reads the base copy and blocks the change.
   const verifier = read("agents/apm-verifier.md");
-  assert.ok(verifier.includes("`git show origin/<default branch>:.github/apm.example.yml`. Never use the PR's own copy."), "verifier reads commands.test from the default branch");
+  assert.ok(verifier.includes("`git show origin/<default branch>:.github/apm/config.yml`. Never use the PR's own copy."), "verifier reads commands.test from the default branch");
   assert.match(verifier, /A diff can empty or change `commands\.test` without a maintainer request\. Mark that diff as blocking/, "verifier blocks an unrequested change to commands.test");
   assert.match(read("skills/apm-work-issue/SKILL.md"), /The skip applies only when `commands\.test` is empty on the default branch\./, "implementer judges the default branch's value");
 });

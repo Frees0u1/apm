@@ -223,13 +223,13 @@ function testCommandHint(baseline, example, YAML) {
 // at the new path when it has none: never a second file (that is warning W2). Returns whether the repository still
 // commits a pre-split .github/apm.yml, and the repository-relative path of the config.
 function writeRepoConfig(cli, k, { root, force, atomicWrite, repoConfig }) {
-  const { EXAMPLE_PATH, CONFIG_PATH, KIT_ROOT, isTracked } = k;
+  const { CONFIG_PATH, KIT_ROOT, isTracked } = k;
   const have = repoConfig.pickRepoConfig((rel) => fs.existsSync(path.join(root, rel))).path;
   const rel = have ?? repoConfig.REPO_CONFIG_PATH;
   const example = path.join(root, rel);
   // Before the split a repository committed .github/apm.yml itself; it keeps working until it is moved.
   const legacy = !have && isTracked(root, CONFIG_PATH);
-  if (legacy) cli.print(`${CONFIG_PATH} is committed. Share it as the example with \`git mv ${CONFIG_PATH} ${EXAMPLE_PATH}\` in a PR, then run init again for your own file.`);
+  if (legacy) cli.print(`${CONFIG_PATH} is committed. Share it as the example with \`git mv ${CONFIG_PATH} ${rel}\` in a PR, then run init again for your own file.`);
   else if (have && !force) cli.print(`${rel} exists, kept (use --force to replace)`);
   else {
     let maintainer = cli.option("--maintainer");
@@ -251,19 +251,19 @@ function writeRepoConfig(cli, k, { root, force, atomicWrite, repoConfig }) {
 // the selection of it. Each file is written only when it is missing, and the selection only when the repository has none.
 // Nothing is replaced, not even with --force. Returns false in the old layout (an `active` file, or local profiles of
 // the repository): a writer never moves a repository to the other layout.
-function writeMachineFiles(cli, k, { root, atomicWrite, settings, paths, prefs }) {
+function writeMachineFiles(cli, k, { root, atomicWrite, settings, paths }) {
   const { KIT_ROOT, actor } = k;
   const store = k.configStore(root);
   // A v1 .github/apm.yml is imported by apm-flow migrate first: the old path names it.
-  if (store.layout() === "legacy" || store.localProfiles().length || fs.existsSync(path.join(root, k.CONFIG_PATH))) return false;
+  if (store.layout() === "legacy" || fs.existsSync(path.join(root, k.CONFIG_PATH))) {
+    cli.print("Run apm-flow migrate before setup.");
+    return false;
+  }
   const env = k.env;
   const file = paths.settingsPath(env);
-  // The board language stays: a first new-layout repository must not lose the language that preferences.json holds.
   const created = settings.withSettingsLock(env, () => {
     if (fs.existsSync(file)) return false;
     atomicWrite(file, fs.readFileSync(path.join(KIT_ROOT, "templates", "settings.yml"), "utf8"));
-    const { language } = prefs.readPreferencesFile(env);
-    if (language) settings.editSettings({ "report.language": language }, { env, locked: true });
     return true;
   });
   cli.print(created ? `wrote ${file} (machine settings: every key is commented; yours, outside the checkout)` : `${file} exists, kept`);
@@ -285,16 +285,6 @@ function writeMachineFiles(cli, k, { root, atomicWrite, settings, paths, prefs }
     cli.print(`profile ${store.selection().name} is selected for ${store.slug}, kept`);
   }
   return true;
-}
-
-// Your own run policy in the old layout: a local profile outside the checkout, never replaced, not even with --force. A v1
-// .github/apm.yml is imported by apm-flow migrate instead.
-function writeProfile(cli, { CONFIG_PATH, KIT_ROOT, configStore, actor }, root) {
-  if (fs.existsSync(path.join(root, CONFIG_PATH))) return cli.print(`${CONFIG_PATH} found: import it into your local profile with apm-flow migrate (dry run first, then --apply)`);
-  const store = configStore(root);
-  if (!store.hasProfile("default")) store.writeProfileText("default", fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.personal.yml"), "utf8"), { by: actor(), event: "profile.new" });
-  store.use("default", actor());
-  cli.print(`wrote local profile default (${store.profileFile("default")}) and made it active (yours: outside the checkout)`);
 }
 
 // The issue forms and the PR template; a file that exists is kept unless --force.
@@ -331,16 +321,16 @@ function writeMemory(cli, { loadConfig, isTracked, ensureIgnored }, { root, memo
 }
 
 export async function init(cli) {
-  const [k, { TEMPLATE: memoryTemplate }, { formatProposal, proposeBaseline }, { atomicWrite }, { default: YAML }, repoConfig, settings, paths, prefs] = await Promise.all([
+  const [k, { TEMPLATE: memoryTemplate }, { formatProposal, proposeBaseline }, { atomicWrite }, { default: YAML }, repoConfig, settings, paths] = await Promise.all([
     cli.kit(), lib("memory"), lib("stack"), lib("atomic-write"), need("yaml"),
-    need("../../../shared/repo-config.mjs"), lib("config/settings"), lib("config/paths"), need("../../../server/preferences.mjs"),
+    need("../../../shared/repo-config.mjs"), lib("config/settings"), lib("config/paths"),
   ]);
   const root = k.repoRoot();
   const force = cli.flag("--force");
   if (cli.flag("--propose") || cli.flag("--checks") || cli.flag("--ci")) return initProposals(cli, { root, force }, { formatProposal, proposeBaseline, atomicWrite, YAML });
   const { legacy, rel } = writeRepoConfig(cli, k, { root, force, atomicWrite, repoConfig });
   const example = path.join(root, rel);
-  if (!legacy && !writeMachineFiles(cli, k, { root, atomicWrite, settings, paths, prefs }) && !k.activeProfile(root)) writeProfile(cli, k, root);
+  if (!legacy) writeMachineFiles(cli, k, { root, atomicWrite, settings, paths });
   writeTemplates(cli, k.KIT_ROOT, { root, force });
   const baseline = proposeBaseline(root);
   const detected = baseline.stacks;

@@ -833,8 +833,8 @@ test("stats CLI: --json carries until, and --since yesterday rejects the incompa
   fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
   useLocalProfile(repo);
   const stats = (...args) =>
     spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "stats", ...args], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });

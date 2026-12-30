@@ -92,9 +92,7 @@ test("artifacts: PR mode asks the old path only on a 404 of the new path; anothe
     return { gh, calls };
   };
   const old = make("gh: Not Found (HTTP 404)");
-  const got = readPrInputs({ root: "/nonexistent", gh: old.gh, sub: "7", bodyFile: "", base: "", usage: "u", withEntries: true });
-  assert.equal(got.verification[0].name, "engine-trace");
-  assert.ok(old.calls.some((c) => c.includes("contents/.github/apm.example.yml?ref=main")));
+  assert.throws(() => readPrInputs({ root: "/nonexistent", gh: old.gh, sub: "7", bodyFile: "", base: "", usage: "u", withEntries: true }), /old config location/);
   const broken = make("gh: HTTP 500");
   assert.throws(() => readPrInputs({ root: "/nonexistent", gh: broken.gh, sub: "7", bodyFile: "", base: "", usage: "u", withEntries: true }), /gh failed/);
   assert.ok(!broken.calls.some((c) => c.includes("apm.example.yml")), "no fallback after a real error");
@@ -118,7 +116,7 @@ test("artifacts: --body-file reads the base ref in the same order with git show"
     assert.equal(got.verification[0].name, "new-one");
     git("mv", ".github/apm/config.yml", ".github/apm.example.yml");
     git("commit", "-q", "-m", "old");
-    assert.equal(readPrInputs({ root, gh: null, sub: "", bodyFile: path.join(root, "body.md"), base: "HEAD", usage: "u", withEntries: true }).verification[0].name, "new-one");
+    assert.throws(() => readPrInputs({ root, gh: null, sub: "", bodyFile: path.join(root, "body.md"), base: "HEAD", usage: "u", withEntries: true }), /old config location/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

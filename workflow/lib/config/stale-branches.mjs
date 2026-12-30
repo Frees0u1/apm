@@ -1,5 +1,5 @@
 import { ignore } from "../../../shared/ignore.mjs";
-import { readRepoConfigText } from "../../../shared/repo-config.mjs";
+import { readMigrationConfigText } from "../../../shared/repo-config.mjs";
 
 // The open PRs whose branch still has the old example file: after the deployment each such worktree fails the config check.
 // `isStale(text)` tells from the example file's text whether it is old. A branch without a readable example file has
@@ -10,7 +10,7 @@ export function staleBranches(gh, isStale) {
     if (p.isCrossRepository) continue;
     try {
       // The new path first, then the old path (section P6): a missing path falls through, any other error stops.
-      const found = readRepoConfigText((rel) => {
+      const found = readMigrationConfigText((rel) => {
         try {
           const file = gh.json("api", `repos/{owner}/{repo}/contents/${rel}?ref=${encodeURIComponent(p.headRefName)}`);
           return Buffer.from(file?.content ?? "", "base64").toString("utf8");

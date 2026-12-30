@@ -62,10 +62,7 @@ function copyInto(from, dir, name = path.basename(from)) {
 }
 
 // Removes the keys of the old repository file whose home is another file and renames it. The comments stay.
-function renameCheckout(store, checkout) {
-  const from = path.join(store.root, LEGACY_REPO_CONFIG_PATH);
-  const to = path.join(store.root, REPO_CONFIG_PATH);
-  if (!checkout.rename || !fs.existsSync(from) || fs.existsSync(to)) return null;
+function renamedDocument(from, checkout) {
   const doc = YAML.parseDocument(fs.readFileSync(from, "utf8"));
   if (doc.errors.length) throw new Error(`${LEGACY_REPO_CONFIG_PATH}: not valid YAML: ${firstLine(doc.errors[0])}`);
   for (const { key } of checkout.removed) {
@@ -80,7 +77,14 @@ function renameCheckout(store, checkout) {
   }
   const left = misplacedByHome(applyRenamedKeys(doc.toJS() ?? {}).raw, "repo");
   if (left.length) throw new Error(`${LEGACY_REPO_CONFIG_PATH} was not renamed: it still holds ${left.join(", ")}, whose home is not ${REPO_CONFIG_PATH}`);
-  const text = String(doc);
+  return doc;
+}
+
+function renameCheckout(store, checkout) {
+  const from = path.join(store.root, LEGACY_REPO_CONFIG_PATH);
+  const to = path.join(store.root, REPO_CONFIG_PATH);
+  if (!checkout.rename || !fs.existsSync(from) || fs.existsSync(to)) return null;
+  const text = String(renamedDocument(from, checkout));
   atomicWrite(to, text.trim() ? `${text.trimEnd()}\n` : "{}\n");
   fs.rmSync(from);
   return { from: LEGACY_REPO_CONFIG_PATH, to: REPO_CONFIG_PATH, removed: checkout.removed.map((r) => r.key) };
@@ -128,6 +132,11 @@ function applyLocked(store, { answers, stale, now, by, stage }) {
     for (const s of stores) {
       s.pendingLayout = pending(s);
       try {
+        if (s.slug === store.slug && plan.checkout.rename) {
+          const file = path.join(s.root, REPO_CONFIG_PATH);
+          const raw = renamedDocument(path.join(s.root, LEGACY_REPO_CONFIG_PATH), plan.checkout).toJS() ?? {};
+          s.pendingLayout.repo = { raw, file, rel: REPO_CONFIG_PATH };
+        }
         for (const e of safeErrors(() => resolveConfig(s, { runtime: false }))) if (!baseline.get(s.slug).includes(e)) errors.push(`${s.slug}: ${e}`);
       } finally {
         s.pendingLayout = null;

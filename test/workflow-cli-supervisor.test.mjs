@@ -16,8 +16,8 @@ test("cli: supervisor start claims and prints the session's facts in one call; c
   try {
     spawnSync("git", ["init", "-q"], { cwd: repo });
     spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
-    fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
-    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+    fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
     useLocalProfile(repo);
     const env = { ...process.env, PASEO_AGENT_ID: "paseo-ov", PATH: `${bin}${path.delimiter}${process.env.PATH}` };
     const run = (...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env });
@@ -130,8 +130,8 @@ test("cli: decide answers a maintainer-only decision as the gh login when it is 
   try {
     spawnSync("git", ["init", "-q"], { cwd: repo });
     spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/gadgets.git"], { cwd: repo });
-    fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
-    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+    fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
     useLocalProfile(repo);
     const env = { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
     for (const k of ["PASEO_AGENT_ID", "APM_ROLE", "ANTIGRAVITY_AGENT", "CLAUDECODE", "CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_CI", "APM_IDENTITY"]) delete env[k];

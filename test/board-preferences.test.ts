@@ -13,6 +13,7 @@ const client = () => new QueryClient({ defaultOptions: { queries: { retry: false
 
 test("the get output keeps the three zone fields optional, so an older server still parses", () => {
   assert.deepEqual(preferencesGet.output.parse({ language: "de" }), { language: "de" });
+  assert.deepEqual(preferencesGet.output.parse({ language: null, needsMigration: true }), { language: null, needsMigration: true });
   assert.deepEqual(preferencesGet.output.parse(hostDefault), hostDefault);
   assert.throws(() => preferencesGet.output.parse({ language: null, timeZoneSource: "elsewhere" }));
 });
@@ -33,6 +34,16 @@ test("a language save keeps the zone, and a zone save keeps the language, in eit
   assert.deepEqual(qc.getQueryData(PREFERENCES_KEY), { ...stored("UTC"), language: "de" });
   await applyPreferenceWrite(qc, { language: "fr" });
   assert.deepEqual(qc.getQueryData(PREFERENCES_KEY), { ...stored("UTC"), language: "fr" });
+});
+
+test("a language save clears needsMigration, while a time zone save keeps it", async () => {
+  const qc = client();
+  qc.setQueryData(PREFERENCES_KEY, { language: null, needsMigration: true, timeZone: HOST, hostTimeZone: HOST, timeZoneSource: "host-zone" });
+  await applyPreferenceWrite(qc, { timeZone: "UTC" });
+  assert.equal(qc.getQueryData<Preferences>(PREFERENCES_KEY)?.needsMigration, true);
+  await applyPreferenceWrite(qc, { language: "de" });
+  assert.equal(qc.getQueryData<Preferences>(PREFERENCES_KEY)?.language, "de");
+  assert.equal("needsMigration" in (qc.getQueryData<Preferences>(PREFERENCES_KEY) ?? {}), false);
 });
 
 test("a reset shows the host zone at once, with the host source", async () => {

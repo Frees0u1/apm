@@ -144,7 +144,7 @@ test("runDoctor includes the checks results, using the injected probe", () => {
   spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   const base = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), `${base}\nchecks:\n  lint: npm run lint\n`);
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), `${base}\nchecks:\n  lint: npm run lint\n`);
   useLocalProfile(repo, { text: "dispatch:\n  provider: claude\n" });
   const probe = {
     run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
@@ -167,7 +167,7 @@ function orderRepo(prefix, yml = "", profile = "") {
   spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   const base = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), base + yml);
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), base + yml);
   useLocalProfile(repo, { text: `dispatch:\n  provider: claude\n${profile}` });
   return repo;
 }
@@ -186,9 +186,7 @@ test("runDoctor returns its checks in a fixed order (#1476)", () => {
   try {
     const r = runDoctor({ cwd: repo, offline: true, probe: orderProbe });
     const ids = r.map((x) => x.id);
-    // The repository has the old config file, so W1 shows as config.layout right after config. The keys of the fixture
-    // that have another home (W7) stay in config.warn.
-    assert.deepEqual(ids.slice(0, 8), ["node", "cli.copies", "git", "gh", "config", "config.layout", "config.warn", "memory"]);
+    assert.deepEqual(ids.slice(0, 6), ["node", "cli.copies", "git", "gh", "config", "memory"]);
     const at = (id) => ids.indexOf(id);
     for (const [a, b] of [["memory", "skills.claude"], ["skills.claude", "provider.claude"], ["provider.claude", "schedule.report"], ["schedule.report", "quota"], ["quota", "rules.gaps"], ["rules.gaps", "provider.capabilities"]]) {
       assert.ok(at(a) >= 0 && at(b) >= 0 && at(a) < at(b), `${a} comes before ${b}`);
@@ -219,7 +217,7 @@ test("runDoctor threads active and expired quiesce markers into skills drift che
     spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
     fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
     const base = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
-    fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), base);
+    fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), base);
     useLocalProfile(repo, {
       text: `dispatch:\n  provider: claude\nproviders:\n  claude:\n    skillsDir:\n      user: ${skillsDir}\n      project: .claude/skills\n`,
     });

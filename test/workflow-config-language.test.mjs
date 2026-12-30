@@ -159,16 +159,16 @@ test("language: a submit that is not a mapping is an error to fix by hand, never
   assert.match(read(path.join(root, ".github", "apm.example.yml")), /language: zh-CN/);
 });
 
-test("host layer: preferences.json gives report.language between the repository and the profile", () => {
+test("migration host layer: preferences.json gives report.language between the repository and the profile", () => {
   const { store, env } = setup({ example: `${TEMPLATE}report:\n  language: fr\n` });
   // The host layer belongs to the old layout, which an `active` file selects.
   fs.writeFileSync(store.activeFile, "");
   const layerOf = (r) => r.layers.map((l) => l.layer);
-  const without = resolveConfig(store);
+  const without = resolveConfig(store, { local: true });
   assert.deepEqual(layerOf(without), ["kit", "repo"], "no file, no host layer");
   assert.equal(getIn(without.config, ["report", "language"]), "fr");
   fs.writeFileSync(preferencesPath(env), JSON.stringify({ language: "zh-CN" }));
-  const withHost = resolveConfig(store);
+  const withHost = resolveConfig(store, { local: true });
   assert.deepEqual(layerOf(withHost), ["kit", "repo", "host"]);
   assert.equal(getIn(withHost.config, ["report", "language"]), "zh-CN", "the host layer outranks the repository");
   const chain = explain(withHost, "report.language").chain.map((s) => [s.layer, s.value]);
@@ -176,31 +176,31 @@ test("host layer: preferences.json gives report.language between the repository 
   // A profile outranks the host layer.
   fs.writeFileSync(store.profileFile("p"), "report:\n  language: de\n");
   store.use("p", "alice");
-  const withProfile = resolveConfig(store);
+  const withProfile = resolveConfig(store, { local: true });
   assert.deepEqual(layerOf(withProfile), ["kit", "repo", "host", "profile"]);
   assert.equal(getIn(withProfile.config, ["report", "language"]), "de");
 });
 
-test("host layer: a change of preferences.json shows at once (the cache is stamped), and a bad file is ignored", () => {
+test("migration host layer: a change of preferences.json shows at once (the cache is stamped), and a bad file is ignored", () => {
   const { store, env } = setup();
   fs.writeFileSync(store.activeFile, "");
   const file = preferencesPath(env);
-  assert.equal(getIn(resolveConfig(store).config, ["report", "language"]), "en");
+  assert.equal(getIn(resolveConfig(store, { local: true }).config, ["report", "language"]), "en");
   fs.writeFileSync(file, JSON.stringify({ language: "ja" }));
-  assert.equal(getIn(resolveConfig(store).config, ["report", "language"]), "ja");
+  assert.equal(getIn(resolveConfig(store, { local: true }).config, ["report", "language"]), "ja");
   fs.writeFileSync(file, JSON.stringify({ language: "zh-CN", other: 1 }));
-  assert.equal(getIn(resolveConfig(store).config, ["report", "language"]), "zh-CN");
+  assert.equal(getIn(resolveConfig(store, { local: true }).config, ["report", "language"]), "zh-CN");
   // An invalid tag, a wrong type and corrupt JSON add no layer; only the corrupt file warns.
   for (const bad of [JSON.stringify({ language: "English" }), JSON.stringify({ language: 7 }), JSON.stringify([]), "{ not json"]) {
     fs.writeFileSync(file, bad);
-    const r = resolveConfig(store);
+    const r = resolveConfig(store, { local: true });
     assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo"], bad);
     assert.equal(getIn(r.config, ["report", "language"]), "en");
     assert.equal(r.warnings.some((w) => /preferences\.json/.test(w)), bad === "{ not json", bad);
     assert.deepEqual(r.errors, [], bad);
   }
   fs.rmSync(file);
-  assert.deepEqual(resolveConfig(store).layers.map((l) => l.layer), ["kit", "repo"]);
+  assert.deepEqual(resolveConfig(store, { local: true }).layers.map((l) => l.layer), ["kit", "repo"]);
 });
 
 test("host layer: preferencesPath is preferences.json in the config home", () => {

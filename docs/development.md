@@ -10,7 +10,7 @@ apm-flow request file --upstream --type Bug --title "doctor hangs on labels" --b
 apm-flow request file --upstream --type Feature --title "Size:XL" --file notes.json
 ```
 
-The command opens a **public** issue on the kit's repository, never on the repository you run it in, with your `gh` login. It reads the labels and the issue types from the kit's own `.github/apm/config.yml`. If that file is absent, it reads the old path `.github/apm.example.yml` with a warning. The local catalog does not decide them. The issue starts in `Triage` and has the type you pass.
+The command opens a **public** issue on the kit's repository, never on the repository you run it in, with your `gh` login. It reads the labels and the issue types from the kit's own `.github/apm/config.yml`. If only `.github/apm.example.yml` exists, the command fails with a migration error. The local catalog does not decide them. The issue starts in `Triage` and has the type you pass.
 
 - The command adds the `apm-flow`, Node and OS versions in an `### Environment` section. Pass `--no-env` to leave the section out. The command adds no other fact about your machine or repository.
 - `request check --upstream` runs the same check and writes nothing. Use it to validate a draft before you file.

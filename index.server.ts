@@ -511,7 +511,10 @@ export default function contribute(server: PluginServerContext) {
   handle(boardChanges, boardChangesHandler(watchers, () => ({ version, live: webhook.status().listening, repo: null, events: [] }), feedTimers));
   handle(webhookStatus, () => webhook.status());
   handle(webhookNewSecret, () => ({ secret: newWebhookSecret() }));
-  handle(preferencesGet, () => ({ language: readPreferences(process.env).language, ...readTimeZone(process.env) }));
+  handle(preferencesGet, () => {
+    const { language, needsMigration } = readPreferences(process.env);
+    return { language, needsMigration, ...readTimeZone(process.env) };
+  });
   handle(preferencesSet, ({ language, timeZone }) => {
     writePreferences(process.env, { language, timeZone });
     return { ok: true as const };

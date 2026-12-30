@@ -23,6 +23,7 @@ const clientMessages = {
   "settings.language.row": "Board language",
   "settings.language.choose": "Choose the board language",
   "settings.language.saved": "Language saved",
+  "settings.language.migrate": "Run apm-flow migrate to import the language from preferences.json.",
   "settings.language.failed": "Couldn't save the language: {error}",
 
   "common.supervisor": "Supervisor",
