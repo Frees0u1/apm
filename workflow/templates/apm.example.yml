@@ -52,6 +52,7 @@ issueTypes: [Bug, Feature, Task]
 intake:
   state: Triage   # where new issues start: Triage (a maintainer looks first) or Backlog (agents may pick them up)
   guidance: ""    # extra instructions for the drafting agent, e.g. "Name the screen or command affected."
+  # duplicateTitle: warn  # open-issue title match in request check/file: warn (default), error, or off
 # The language of GitHub text (issues, PRs, comments) and repository documents that agents and the board write for this
 # repository (a BCP 47 tag such as en or zh-CN). It also picks the docSkills entry for a document with no language tag
 # in its file name.

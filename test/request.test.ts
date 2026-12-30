@@ -133,7 +133,7 @@ test("formats: issue forms become sections; config.yml is skipped; the kit's cop
 test("settings and workflow: requests and intake default sensibly", () => {
   assert.deepEqual(settingsSchema.parse({}).requests, { provider: "", model: "" });
   const w = workflowSchema.parse({});
-  assert.deepEqual(w.intake, { state: "Triage", guidance: "" });
+  assert.deepEqual(w.intake, { state: "Triage", guidance: "", duplicateTitle: "warn" });
   assert.deepEqual(w.submit, { language: "en" });
   assert.deepEqual(w.issueTypes, []);
   assert.equal(remoteRepo("git@github.com:acme/widgets.git\n"), "acme/widgets");

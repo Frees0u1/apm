@@ -9,6 +9,7 @@ import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
 import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
+import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
@@ -56,8 +57,8 @@ const DEFAULTS = {
   worktreeSeeds: [],
   dependsPattern: "Depends on #(\\d+)",
   issueTypes: [],
-  // New requests filed from the board (docs/design.md section 6): start state and drafting guidance.
-  intake: { state: "Triage", guidance: "" },
+  // New requests filed from the board (docs/design.md section 6): start state, drafting guidance, and duplicate title handling.
+  intake: { state: "Triage", guidance: "", duplicateTitle: "warn" },
   // The language of GitHub text and repository documents that agents and the board write (docs/configuration.md).
   submit: { language: "en" },
   nativeStatus: false,
@@ -382,6 +383,7 @@ function checkIntake(c, raw, errors, states) {
   const known = states.length ? states : STATES;
   if (!["Triage", "Backlog"].includes(c.intake.state) || !known.includes(c.intake.state)) errors.push("intake.state: Triage or Backlog, and one of the state labels");
   if (typeof c.intake.guidance !== "string") errors.push("intake.guidance: a string");
+  if (!DUPLICATE_TITLE_MODES.includes(c.intake.duplicateTitle)) errors.push(`intake.duplicateTitle: one of ${DUPLICATE_TITLE_MODES.join(", ")}`);
 }
 
 // Checked on its own, so a bad `intake` never hides a bad `submit` (the board reports both in one pass).
