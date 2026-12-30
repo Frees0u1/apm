@@ -17,7 +17,7 @@ import { space, type } from "./tokens";
 import { useLatest } from "./useLatest";
 import { compactHistoryStamp, isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed, type UsageSample } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
-import { gaugePosition, dialCentre, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
+import { gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
 const METER_SIZE = 52;
 const METER_WIDTH = 64; // room for the reset countdown below the ring
@@ -83,7 +83,12 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", columnGap: space[3], rowGap: space[2] }}>
         {!dials.length ? face(`${provider.name}: usage unknown`, unknownDialSvg(colors), "–", c.foregroundMuted, "usage", "unknown") : dials.map((d) => {
           const low = dialCentre(d);
-          const worst = d.spent || low == null ? c.foregroundMuted : dialRings(d).some((r) => r.tone === "danger") ? c.statusDanger : c.foreground;
+          const centreRing = dialCentreRing(d);
+          // the weekly window runs out first and is amber: the figure is moved towards the foreground until it reads at 4.5:1
+          let worst = c.foreground;
+          if (centreRing?.kind === "weekly" && centreRing.tone === "warning") worst = mutedOn(c.statusWarning, c.foreground, [c.surface1]);
+          if (dialRings(d).some((r) => r.tone === "danger")) worst = c.statusDanger;
+          if (d.spent || low == null) worst = c.foregroundMuted;
           const resetAt = dialReset(d);
           const reset = resetAt === caption.recoveryAt ? null : resetIn(resetAt, now);
           const fableText = fableRow(d);
