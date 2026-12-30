@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { booth as boothRaw, liveLine as liveLineRaw, plates as platesRaw } from "../client/agents-plates.ts";
-import { t } from "../client/i18n/index.ts";
+import { getLanguage, setLanguage, t } from "../client/i18n/index.ts";
 import type { LineData } from "../shared/agents-line.ts";
 import { laneGroups, type LaneIssue } from "../client/agents-line.ts";
 
@@ -174,6 +174,20 @@ test("booth: the chips carry the facts as labels, with the tone for need of acti
 test("booth: a running engine's accessible facts include the slow tick and the attention count", () => {
   const b = booth(status({ panel: { attention: 2, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] } }), [], null, NOW);
   assert.deepEqual(b.facts.slice(0, 2), ["last tick took 41 s (limit 60 s)", "2 need attention"]);
+});
+
+test("booth: one run that needs attention reads 'needs', and zh-CN facts and chips use the catalog (#2536)", () => {
+  assert.deepEqual(booth(status({ panel: { attention: 1 } }), [], null, NOW).facts.slice(0, 1), ["1 needs attention"]);
+  const before = getLanguage();
+  setLanguage("zh-CN");
+  try {
+    const b = booth(status({ panel: { attention: 1, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)", msg: { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 60 } } }] } }), [], null, NOW);
+    assert.deepEqual(b.facts.slice(0, 2), ["上次心跳用时 41 秒（上限 60 秒）", "1 项需要处理"]);
+    assert.deepEqual((b.chips ?? []).map((c) => c.label).slice(0, 2), ["上次心跳用时 41 秒（上限 60 秒）", "1 项需要处理"]);
+    assert.ok((b.chips ?? []).some((c) => c.key === "tick" && c.label.startsWith("心跳")), "the tick chip reads from the catalog");
+  } finally {
+    setLanguage(before);
+  }
 });
 
 test("booth: facts are tick age, holds and live updates", () => {

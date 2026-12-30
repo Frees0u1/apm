@@ -1,9 +1,11 @@
 // The two decisions (docs/architecture-v3 section 10), opened from the stall facts (stalls.mjs) and applied by route():
 //   stalled              every recorded stall: `retry` (the same implementer session, the merge, or a fresh run of the
 //                        role), `fresh` (an implementer's new session on the same model, without the old conversation),
-//                        `hold` (a runtime hold on the target) or `drop` (give the work up, drop.mjs). The supervisor
-//                        answers `retry` of a session that exists (an implementer, a merge) and `hold`; every option that
-//                        starts a new agent or gives the work up is the maintainer's only (the supervisor may recommend).
+//                        `repin` (re-pin a stalled implementer to the model the active profile resolves now and start
+//                        a fresh session on it), `hold` (a runtime hold on the target) or `drop` (give the work up,
+//                        drop.mjs). The supervisor answers `retry` of a session that exists (an implementer, a merge)
+//                        and `hold`; every option that starts a new agent, changes the model or gives the work up is
+//                        the maintainer's only (the supervisor may recommend).
 //   implementer-handoff  a stall that only a model change can end (the pinned provider is gone): move the issue to
 //                        another model, or wait. Maintainer-only; the supervisor may recommend an option.
 //   host-fault           repeated worker starts that failed on a Paseo connection error (host-health.mjs): one card for
@@ -17,16 +19,16 @@ import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 import { grantPatternForShape } from "../denial-shape.mjs";
 import { patternMatchesShape, proposalShape } from "../proposal-shape.mjs";
-import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
-import { roleProviders } from "../providers.mjs";
+import { hasManualLabel, issueFromBranch, modelChoice } from "../protocol.mjs";
+import { resolveProvider, roleProviders } from "../providers.mjs";
 import { canRunBrowser } from "../providers/index.mjs";
 import { COMPLETED, verifiedFor } from "../verdict.mjs";
-import { runtimeGates } from "./admit.mjs";
+import { providerEnabled, runtimeGates } from "./admit.mjs";
 import { blockedStep } from "./blocked.mjs";
 import { allDecisions, dismissDecisions, markApplied, reopenDecision, requestDecision } from "./decisions.mjs";
 import { supervisorModeOf } from "../supervisor-mode.mjs";
 import { requestDrop } from "./drop.mjs";
-import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, unstallBinding } from "./implementers.mjs";
+import { approveReplacement, freshSession, moveImplementer, postEvent, readBinding, repinBinding, unstallBinding } from "./implementers.mjs";
 import { prLink } from "./link.mjs";
 import { outsideBlockedStep } from "./outside-blocked.mjs";
 import { retryMerge } from "./merge.mjs";
@@ -275,14 +277,26 @@ export function openStallDecisions(engine, snap = null, now = engine.now()) {
   const live = new Set(stalls.map(stallDecisionKey));
   dismissDecisions(stateOf(dir), (d) => d.key?.startsWith("stall:") && !live.has(d.key), "the stall was lifted", now);
   const isRejectedUnauthorized = (d) => d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized";
-  const known = new Set(allDecisions(stateOf(dir)).filter((d) => !isRejectedUnauthorized(d)).map((d) => d.key));
+  const decisions = allDecisions(stateOf(dir));
+  const known = new Set(decisions.filter((d) => !isRejectedUnauthorized(d)).map((d) => d.key));
+  const openByKey = new Map(decisions.filter((d) => d.status === "open").map((d) => [d.key, d]));
   const opened = [];
   const faultActive = hostFaultActive(state);
   for (const s of stalls) {
     const key = stallDecisionKey(s);
-    if (known.has(key)) continue;
     if (s.cause === TRANSPORT_FAULT && faultActive) continue; // the fault's one card holds it (host-health.mjs)
-    const d = s.ask === "implementer-handoff" ? handoffDecision(engine, s, now, snap) : stalledDecision(engine, s, now, snap);
+    if (known.has(key)) {
+      const openCard = openByKey.get(key) ?? null;
+      if (!openCard || openCard.kind !== "stalled" || s.ask === "implementer-handoff" || s.kind !== "implementer" || !snap?.issues?.some((i) => i.number === s.issue)) continue;
+      const repin = resolvedRepinTarget(engine, s, snap, gates);
+      if (sameRepinTarget(openCard.context?.repin ?? null, repin)) continue;
+      const d = stalledDecision(engine, s, now, snap, { repin, replaceOpenId: openCard.id, gates });
+      if (!d) continue;
+      opened.push(d.id);
+      if (s.run && readRun(stateOf(dir), s.run)) updateRun(stateOf(dir), s.run, { note: `stalled: decision ${d.id}` }, now);
+      continue;
+    }
+    const d = s.ask === "implementer-handoff" ? handoffDecision(engine, s, now, snap) : stalledDecision(engine, s, now, snap, { gates });
     if (!d) continue;
     opened.push(d.id);
     if (s.run && readRun(stateOf(dir), s.run)) updateRun(stateOf(dir), s.run, { note: `stalled: decision ${d.id}` }, now);
@@ -311,19 +325,62 @@ function freshOptionOf(s, original, b) {
   }];
 }
 
+function resolveProviderSafe(config, provider) {
+  try {
+    return resolveProvider(config, provider);
+  } catch {
+    return null;
+  }
+}
+
+// Resolves the active profile's current model for a stalled bound implementer when it differs from the pinned model.
+// Requires the issue to be present in the snapshot (so label-based tier mappings are never guessed from models.default)
+// and the pinned provider to be enabled in the active profile or draining.
+function resolvedRepinTarget(engine, s, snap, gates = null) {
+  if (s.kind !== "implementer" || !s.issue || !snap?.issues || !engine.config) return null;
+  const b = readBinding(engine.state, s.issue);
+  if (!b?.provider || !b?.model) return null;
+  const draining = (gates ?? runtimeGates(engine.store ?? null)).draining;
+  if (!providerEnabled(engine.config, { draining }, b.provider)) return null;
+  const issue = snap.issues.find((i) => i.number === s.issue);
+  const p = issue ? resolveProviderSafe(engine.config, b.provider) : null;
+  if (!p) return null;
+  const choice = modelChoice(issue, p, engine.config.labels || []);
+  if (!choice.model || choice.model === b.model) return null;
+  return { provider: b.provider, model: choice.model, thinking: choice.effort || null };
+}
+
+function sameRepinTarget(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return a.provider === b.provider && a.model === b.model && (a.thinking ?? null) === (b.thinking ?? null);
+}
+
+function repinOptionOf(s, repin) {
+  if (s.kind !== "implementer" || !repin) return [];
+  const model = modelOf(repin.provider, repin.model);
+  return [{
+    id: "repin", label: `Use ${model}`, labelMsg: { key: "kit.decision.stalled.repin.label", vars: { model } }, maintainerOnly: true,
+    effect: `re-pins #${s.issue} to ${model} and starts a fresh session from the current GitHub state on the same branch`,
+    effectMsg: { key: "kit.decision.stalled.repin.effect", vars: { issue: s.issue, model } },
+  }];
+}
+
 // The options a stall offers. A retry that starts a new agent (reviewers, a fresh run of a role, an orphan's
-// implementer) is the maintainer's, like a fresh session and giving up.
-function stallOptions(engine, s, original) {
+// implementer) is the maintainer's, like a fresh session, re-pinning and giving up.
+function stallOptions(engine, s, original, repin = null) {
   const ownSession = s.kind === "merge" || (s.kind === "implementer" && !s.sessionGone);
   const retry = { id: "retry", ...retryOption(s, original), ...(ownSession ? {} : { maintainerOnly: true }) };
   const b = s.issue ? readBinding(engine.state, s.issue) : null;
   const pr = s.pr ?? b?.pr ?? null;
   const fresh = freshOptionOf(s, original, b);
+  const repinOpt = repinOptionOf(s, repin);
   const target = where(s);
   const gone = [s.issue ? `#${s.issue} returns to Triage` : null, pr ? `PR #${pr} is closed (branch kept)` : null].filter(Boolean).join(" and ");
   return [
     retry,
     ...fresh,
+    ...repinOpt,
     {
       id: "hold", label: "Park it", labelMsg: { key: "kit.decision.option.hold.label" }, subscribable: true,
       effect: `pauses ${target} so nothing runs on it until you release it (or until a chosen signal fires)`,
@@ -352,21 +409,24 @@ function failureOf(engine, s) {
   return { summary: r.result?.summary ?? null, error: error ? firstLine(error).slice(0, 300) : null, run: r.run, report: d.published?.commentUrl ?? null, ...(r.denials?.length ? { denials: r.denials } : {}) };
 }
 
-function stalledDecision(engine, s, now, snap = null) {
+function stalledDecision(engine, s, now, snap = null, { gates = null, repin = resolvedRepinTarget(engine, s, snap, gates), replaceOpenId = null } = {}) {
   const original = modelOf(s.provider, s.model);
-  const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? original : "the profile's choice when the run starts";
+  const repinModel = repin ? modelOf(repin.provider, repin.model) : null;
+  const proposed = s.kind === "merge" ? null : s.kind === "implementer" ? (repinModel ?? original) : "the profile's choice when the run starts";
   const title = titleOf(snap, s);
   const who = doingOf(s);
   const reason = plainReason(s.reason);
-  return requestDecision(engineState(engine), {
+  const res = requestDecision(engineState(engine), {
     kind: "stalled", key: stallDecisionKey(s), target: targetOf(s), ref: refOf(s), run: s.run ?? null,
     title,
     question: `${who} stopped: ${reason}.`,
     questionMsg: { key: "kit.decision.stalled.question", vars: { who, reason } },
     facts: { original, proposed, quota: s.provider ? quotaNow(engine, [s.provider], now) : "not involved", failure: failureOf(engine, s) },
-    options: stallOptions(engine, s, original),
-    context: { stall: s.key, at: s.at, kind: s.kind },
-  }, now).decision;
+    options: stallOptions(engine, s, original, repin),
+    ...(replaceOpenId ? { replaceOpen: true, replaceOpenId } : {}),
+    context: { stall: s.key, at: s.at, kind: s.kind, ...(repin ? { repin } : {}) },
+  }, now);
+  return replaceOpenId && !res.created ? null : res.decision;
 }
 
 // A model change for the issue's implementer: one option per other implementer provider the profile allows, and wait.
@@ -512,6 +572,20 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     if (!onIssue(stall)) return done("ignored");
     requestWork(dir, { action: "close", issue: stall.issue, by, reason: d.answer.note || stall.reason }, now);
     return done("close");
+  }
+  if (opt === "repin") {
+    const repin = d.context?.repin;
+    if (!stall.issue || !repin?.provider || !repin?.model) return done("ignored");
+    const b = repinBinding(state, stall.issue, { provider: repin.provider, model: repin.model, thinking: repin.thinking ?? null }, by, now);
+    if (!b) return done("ignored-unbound");
+    freshSession(state, stall.issue, by, now);
+    const pr = stall.pr ?? b.pr ?? null;
+    const model = modelOf(repin.provider, repin.model);
+    postEvent(state, stall.issue, {
+      key: `decision:${d.id}`, kind: pr ? "revise" : "implement", source: "maintainer", pr,
+      text: `The maintainer re-pinned #${stall.issue} to ${model} and started a fresh session after the stall (${stall.reason}): read the issue and its PR on GitHub, and continue the work from their current state.`,
+    }, now);
+    return done(`repin:${model}`);
   }
   if (opt === "fresh") {
     if (!freshSession(state, stall.issue, by, now)) return done("ignored-unbound");

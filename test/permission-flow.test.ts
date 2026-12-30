@@ -1,10 +1,11 @@
 // The Stats view's permission flow chart layout (client/permission-flow.ts): ribbon widths, small flows, overlap.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { t } from "../client/i18n/index.ts";
 import { permissionFlowSchema, type PermissionFlow } from "../shared/stats.ts";
-import { flowCrossings, flowEdges, flowSummary, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
+import { flowCrossings, flowEdges, flowLabelLines, flowSummary, flowSvg, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
 
 const flow = (o: Partial<PermissionFlow> = {}): PermissionFlow => ({
   requests: 100, whitelist: 60, blacklist: 10, escalated: 30, autopilot: 8,
@@ -84,6 +85,58 @@ test("ribbonPath draws valid SVG inside the chart", () => {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE.width} ${Math.ceil(l.height)}"><path d="${d}" fill="#000"/></svg>`;
     assert.equal(findSvgIconProblem(svg), null);
   }
+});
+
+// The `meet` rule of SVG: scale to fit the square box, then place by the align value. Returns where x = 0 and x = 1 land.
+function meetX(viewBox: string, align: string, box: number): { scale: number; offsetX: number; offsetY: number } {
+  const [, , vw, vh] = viewBox.split(" ").map(Number);
+  const scale = Math.min(box / vw, box / vh);
+  const free = (box - vw * scale);
+  const freeY = (box - vh * scale);
+  return { scale, offsetX: align.startsWith("xMin") ? 0 : free / 2, offsetY: align.includes("YMin") ? 0 : freeY / 2 };
+}
+
+test("meetX: the old w x h viewBox in a w box shrinks a tall phone chart (the fault)", () => {
+  assert.ok(meetX("0 0 190 260", "xMidYMid", 190).scale < 1);
+});
+
+const FILL = { allow: "#0a0", deny: "#a00", ask: "#fa0", neutral: "#888" };
+
+// The chart as the Stats view draws it: the SVG and the Icon size from flowSvg. Each bar is drawn where the label of its node sits (node.x).
+test("flowSvg: each bar is drawn at its node x, on a phone chart (tall) and on a wide chart", () => {
+  const cases = [
+    { width: 190, plot: 150, nodeW: 8, gap: 12, minH: 4, cols: [0, 0.06, 0.5, 1] as [number, number, number, number] },
+    { width: 520, plot: 120, nodeW: 8, gap: 12, minH: 4 },
+  ];
+  for (const size of cases) {
+    const l = layoutFlow(flow(), size);
+    const { svg, iconSize } = flowSvg(l, size.width, size.nodeW, FILL);
+    const box = svg.match(/viewBox="([^"]+)" preserveAspectRatio="(\w+) meet"/)!;
+    const m = meetX(box[1], box[2], iconSize);
+    assert.ok(Math.ceil(l.height) !== size.width, "the chart is not square");
+    const rects = [...svg.matchAll(/<rect x="([\d.]+)" y="([\d.]+)"/g)];
+    assert.equal(rects.length, l.nodes.length);
+    l.nodes.forEach((n, i) => {
+      assert.ok(Math.abs(m.scale * Number(rects[i][1]) + m.offsetX - n.x) < 1e-6, `${n.id} x, width ${size.width}`);
+      assert.ok(Math.abs(m.scale * Number(rects[i][2]) + m.offsetY - n.y) < 1e-6, `${n.id} y, width ${size.width}`);
+    });
+  }
+});
+
+// The wiring flowSvg -> Icon is JSX that this test cannot render, so it reads the source: the chart draws the Icon at the size flowSvg returns.
+test("PermissionFlowChart draws the Icon at the iconSize that flowSvg returns, never at the chart width", () => {
+  const src = readFileSync(new URL("../client/Stats.tsx", import.meta.url), "utf8");
+  assert.match(src, /flowSvg\(layout, w, FLOW_NODE_W, tone\)/);
+  assert.match(src, /<Icon icon=\{\{ svg: chart!\.svg \}\} size=\{chart!\.iconSize\} \/>/);
+  assert.doesNotMatch(src, /<Icon icon=\{\{ svg \}\} size=\{w\} \/>/);
+});
+
+test("flowLabelLines: a count moves to a second line when the name and the count do not fit", () => {
+  assert.equal(flowLabelLines("Escalated", 18, 76, 11), 1);
+  assert.equal(flowLabelLines("Escalated", 180, 76, 11), 2);
+  assert.equal(flowLabelLines("已上报", 18, 76, 11), 1);
+  assert.equal(flowLabelLines("Allowed in advance", 1, 120, 11), 1);
+  assert.equal(flowLabelLines("Allowed in advance", 1, 90, 11), 2);
 });
 
 test("flowSummary reads each count, and skips the empty ones", () => {

@@ -33,6 +33,7 @@ import { useTabFirstContent } from "./useTabTiming";
 import { Board, refOf, TitleLink, ManualBadge } from "./Board";
 import { KeptMark } from "./KeptMark";
 import { useT } from "./i18n";
+import { useRequests } from "./Requests";
 
 /* ---------- Tasks: columns are state labels; drag (web) or Move swaps the label ---------- */
 
@@ -215,7 +216,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       })}
       <Board
         noun="issues" width={272} query={q} picked={picked} onPick={onPick} reveal={reveal}
-        empty={<Empty title={t("tasks.empty")} />}
+        empty={<EmptyTasks />}
         cols={columns.map(([state, items]) => state === TRACKERS ? {
           // Not a state: every repository has it, nothing drops in it, and its header and pill carry no state mark.
           key: state, title: t("tasks.trackers"), items, family: null, plain: true,
@@ -453,7 +454,7 @@ function IssueCard(p: {
               <Press accessibilityRole="button" accessibilityLabel={t("tasks.card.moveA11y", { number: issue.number })} disabled={p.moving} onPress={p.onMove}
                 hitSlop={compact ? 2 : 4}
                 style={{ ...quiet, gap: optical }}>
-                <StableLabel idle={t("tasks.card.move")} busy={t("tasks.card.moving")} isBusy={p.moving} />
+                <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{p.moving ? t("tasks.card.moving") : t("tasks.card.move")}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
             )}
@@ -476,16 +477,14 @@ function IssueCard(p: {
   );
 }
 
-// A control label whose busy text never changes the control's width: an invisible copy of the longer label sets the
-// width, the shown label sits on top of it.
-function StableLabel({ idle, busy, isBusy }: { idle: string; busy: string; isBusy: boolean }) {
-  const { c } = useUi();
-  const font = { fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted } as const;
+// The empty Tasks state: one action that opens the New request sheet. Nothing renders without a Requests provider.
+function EmptyTasks() {
+  const t = useT();
+  const requests = useRequests();
   return (
-    <View>
-      <Text aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ ...font, opacity: 0 }}>{busy.length > idle.length ? busy : idle}</Text>
-      <Text numberOfLines={1} style={{ ...font, position: "absolute", left: 0, top: 0 }}>{isBusy ? busy : idle}</Text>
-    </View>
+    <Empty title={t("tasks.empty")}>
+      {requests ? <Btn kind="accent" icon="Plus" label={t("requests.compose.title")} a11y={t("requests.compose.title")} onPress={() => requests.compose()} /> : null}
+    </Empty>
   );
 }
 
