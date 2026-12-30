@@ -13,7 +13,7 @@ import { KIT_TEMPLATES_DIR, PROFILE_NAME, TEMPLATES_DIR, machineProfilesDir, rep
 // A cycle with settings.mjs (it uses parseYamlFile), used only at call time.
 import { editSettings as editSettingsFile, parseSettings, parseYamlFile, pruneEmpty, selectProfile, withSettingsLock } from "./settings.mjs";
 // A cycle with resolve.mjs, used only at call time: a profile write is checked against the effective config.
-import { EXAMPLE_PATH, repoLayer, resolveConfig } from "./resolve.mjs";
+import { repoLayer, resolveConfig } from "./resolve.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 
 // Removes one key from a YAML document and the mappings that the removal leaves empty.
@@ -22,7 +22,7 @@ function remove(doc, key) {
   doc.deleteIn(at);
   pruneEmpty(doc, at);
 }
-import { pickRepoConfig } from "../../../shared/repo-config.mjs";
+import { oldLocation, pickRepoConfig, REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
 import { firstLine, sameName } from "../../../shared/helpers.mjs";
 import { readRegistry } from "../repos.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
@@ -70,7 +70,7 @@ export function validateProfile(raw, label) {
   const out = { errors: errors.map((e) => `${label}: ${e}`), warnings: warnings.map((w) => `${label}: ${w}`) };
   // A profile is complete on its own: a base it once named would silently stop applying, so say so.
   if (ext !== undefined) out.errors.push(`${label}: extends is not supported; a profile is complete on its own (copy a template with apm-flow profile new <name> --from repo:<template>)`);
-  for (const k of misplacedKeys(values, ["policy"])) out.errors.push(`${label}: ${k} is a repository fact, not run policy; set it in .github/apm.example.yml by PR`);
+  for (const k of misplacedKeys(values, ["policy"])) out.errors.push(`${label}: ${k} is a repository fact, not run policy; set it in .github/apm/config.yml by PR`);
   return out;
 }
 
@@ -118,11 +118,11 @@ export class ConfigStore {
     return line;
   }
 
-  // --- profile templates (kit built-ins, optionally extended/overridden by .github/apm/profiles/; never a layer)
+  // Only migration scans old checkout templates.
   templatesDir() {
     return path.join(this.root, TEMPLATES_DIR);
   }
-  templates() {
+  templates({ migration = false } = {}) {
     const byName = new Map();
     const scan = (dir, source) => {
       if (!dir || !fs.existsSync(dir)) return;
@@ -133,7 +133,7 @@ export class ConfigStore {
       }
     };
     scan(KIT_TEMPLATES_DIR, "kit");
-    scan(this.templatesDir(), "repo");
+    if (migration) scan(this.templatesDir(), "repo");
     return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
   }
   templateFile(name) {
@@ -165,7 +165,7 @@ export class ConfigStore {
       return { kind: "profile", name, file, raw: parseYamlFile(file, `profile ${name}`) };
     }
     const file = repo ? this.templateFile(name) : this.hasProfile(name) ? this.profileFile(name) : null;
-    if (!file) throw new Error(repo ? `no template "${name}" in ${TEMPLATES_DIR}` : `no local profile "${name}" (apm-flow profile ls)`);
+    if (!file) throw new Error(repo ? `no kit template "${name}". Use a kit template (apm-flow profile ls).` : `no local profile "${name}" (apm-flow profile ls)`);
     return { kind: repo ? "template" : "profile", name, file, raw: parseYamlFile(file, repo ? `${TEMPLATES_DIR}/${path.basename(file)}` : `profile ${name}`) };
   }
   // A profile that is not in a file yet, as readRef returns it, or null: the one under validation (pending) or a machine
@@ -185,7 +185,7 @@ export class ConfigStore {
     }
   }
 
-  // --- layout (P7): a repository with an `active` file is not migrated and loads the old layers; one without it loads the
+  // --- layout (P7): a repository with an `active` file is not migrated and requires migration; one without it loads the
   // layers of section P5, with settings.yml and the machine profiles. A writer never moves a repository to the other layout.
   // pendingLayout ({ settings?, profiles?, rules? }) is set by `apm-flow migrate` while it checks the new files of a repository
   // that is still in the old layout, before and after they are written: the repository then loads as the new layout,
@@ -326,7 +326,7 @@ export class ConfigStore {
   editSelectedProfile(changes, { by } = {}) {
     const { name, layout } = this.selection();
     if (!name) throw new Error(layout === "legacy" ? NO_PROFILE_TEXT : `no profile is selected for ${this.slug}: set profiles.repos.${this.slug} or profiles.default in settings.yml`);
-    if (layout === "legacy") return this.editProfileMany(name, changes, { by });
+    if (layout === "legacy") throw new Error(oldLocation(this.activeFile));
     return this.editMachineProfile(name, changes, { by });
   }
 
@@ -451,7 +451,7 @@ export class ConfigStore {
     const entry = { id: fields.id || `${fields.kind}-${crypto.randomBytes(3).toString("hex")}`, at: new Date(this.now()).toISOString(), ...fields };
     for (const k of Object.keys(entry)) if (entry[k] === undefined) delete entry[k];
     if (!RUNTIME_KINDS.includes(entry.kind)) throw new Error(`runtime kind: one of ${RUNTIME_KINDS.join(", ")}`);
-    const errors = validateRuntimeEntry(entry, { repoFile: this.#repoRulesTarget().label });
+    const errors = validateRuntimeEntry(entry, { repoFile: REPO_CONFIG_PATH });
     if (errors.length) throw new Error(`not recorded:\n- ${errors.join("\n- ")}`);
     return this.#updateRuntime((all) => {
       const removed = replace ? all.filter(replace) : [];
@@ -595,6 +595,7 @@ export class ConfigStore {
   }
   #permissionList({ repoRaw, includeExpired }) {
     const { name, layout } = this.selection();
+    if (layout === "legacy") throw new Error(oldLocation(this.activeFile));
     let profile = null;
     if (name) {
       try {
@@ -605,7 +606,7 @@ export class ConfigStore {
     }
     const perm = fs.existsSync(this.permissionsFile) ? parseYamlFile(this.permissionsFile, "permissions.yml") : {};
     // permissions.yml `rules` count only in the machine layout (P10): the old layout keeps its rules in the active profile.
-    const localRules = layout === "machine" ? perm.rules : undefined;
+    const localRules = perm.rules;
     const list = normalizeEntries({ repoRules: repoRaw?.permissions?.rules, profileRules: profile?.raw.permissions?.rules, profile: profile?.name, localRules, grants: perm.grants, entries: perm.entries, slug: this.slug });
     return activeEntries(list, { now: this.now(), includeExpired });
   }
@@ -618,7 +619,7 @@ export class ConfigStore {
   // file, the old path stays the one that a write creates, as before.
   #repoRulesTarget() {
     const { path: rel } = pickRepoConfig((p) => fs.existsSync(path.join(this.root, p)));
-    const label = rel ?? EXAMPLE_PATH;
+    const label = rel ?? REPO_CONFIG_PATH;
     return { file: path.join(this.root, label), label };
   }
   // The file, its label and its validator for the source of an entry.

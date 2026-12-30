@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
-import { configFiles, configStore, loadConfig } from "../workflow/lib/config.mjs";
+import { configFiles, configStore, identitySettings, loadConfig } from "../workflow/lib/config.mjs";
 import { repoLayer, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { loadWithBaseRefresh, writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
@@ -15,8 +15,8 @@ import { staleBranches } from "../workflow/lib/config/stale-branches.mjs";
 import { configChecks } from "../workflow/lib/doctor.mjs";
 import { hasApmConfig } from "../workflow/lib/repos.mjs";
 import { loadRequestConfig, loadUpstreamConfig } from "../workflow/lib/request.mjs";
-import { LEGACY_REPO_CONFIG_PATH, pickRepoConfig, readRepoConfigText, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W1, W2 } from "../shared/repo-config.mjs";
-import { useLocalProfile } from "./profile-helper.mjs";
+import { E1, LEGACY_REPO_CONFIG_PATH, pickRepoConfig, readRepoConfigText, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W2 } from "../shared/repo-config.mjs";
+import { editSettings, selectMachineProfile } from "../server/settings.mjs";
 
 const NEW = REPO_CONFIG_PATH;
 const OLD = LEGACY_REPO_CONFIG_PATH;
@@ -35,7 +35,10 @@ function repo(files, { record = true } = {}) {
   git(root, "init", "-q", "-b", "main");
   git(root, "remote", "add", "origin", `https://github.com/acme/${path.basename(root)}.git`);
   // The profile is written first: a write is checked against the effective config, which a file under test may break.
-  useLocalProfile(root, { text: "report: {language: en}\n" });
+  const store = configStore(root);
+  store.writeMachineProfile("default", "{}\n", { by: "test", replace: true });
+  selectMachineProfile(process.env, undefined, "default");
+  editSettings({ "report.language": "en" });
   write(root, "README.md", "x");
   for (const [rel, text] of Object.entries(files)) write(root, rel, text);
   git(root, "add", "-A");
@@ -51,11 +54,11 @@ test("pickRepoConfig: new only, old only, both (new used, W2) and neither", () =
   assert.deepEqual(REPO_CONFIG_PATHS, [NEW, OLD]);
   const has = (...present) => (rel) => present.includes(rel);
   assert.deepEqual(pickRepoConfig(has(NEW)), { path: NEW, legacy: false, warnings: [] });
-  assert.deepEqual(pickRepoConfig(has(OLD)), { path: OLD, legacy: true, warnings: [W1] });
+  assert.throws(() => pickRepoConfig(has(OLD)), { message: E1 });
   assert.deepEqual(pickRepoConfig(has(NEW, OLD)), { path: NEW, legacy: false, warnings: [W2] });
   assert.deepEqual(pickRepoConfig(has()), { path: null, legacy: false, warnings: [] });
   assert.deepEqual(pickRepoConfig(has(V1)), { path: null, legacy: false, warnings: [] }, "the v1 file is never a candidate");
-  assert.equal(W1, ".github/apm.example.yml: old location of the repository config. Rename it to .github/apm/config.yml with apm-flow migrate, then merge the change by PR. The old location loads until the next formal release.");
+  assert.equal(E1, ".github/apm.example.yml: old config location, no longer read. Run apm-flow migrate.");
   assert.equal(W2, ".github/apm.example.yml: ignored, because .github/apm/config.yml exists. Remove the old file by PR.");
 });
 
@@ -67,14 +70,14 @@ test("readRepoConfigText: the first path that exists wins; an error is not a mis
     return map[rel] ?? null;
   };
   assert.deepEqual(readRepoConfigText(read({ [NEW]: "a", [OLD]: "b" })), { path: NEW, legacy: false, text: "a" });
-  assert.deepEqual(readRepoConfigText(read({ [OLD]: "b" })), { path: OLD, legacy: true, text: "b" });
+  assert.throws(() => readRepoConfigText(read({ [OLD]: "b" })), { message: E1 });
   assert.equal(readRepoConfigText(read({})), null);
   seen.length = 0;
   assert.throws(() => readRepoConfigText(read({ [NEW]: new Error("boom"), [OLD]: "b" })), /boom/);
   assert.deepEqual(seen, [NEW], "no fallback after an error");
 });
 
-test("repoLayer at the recorded commit: new only, old only (W1), both (W2) and neither", () => {
+test("repoLayer at the recorded commit: new only, old only (E1), both (W2) and neither", () => {
   const sha12 = (r) => r.sha.slice(0, 12);
   const only = repo({ [NEW]: cfg("new-test") });
   let l = layer(only.root);
@@ -83,10 +86,9 @@ test("repoLayer at the recorded commit: new only, old only (W1), both (W2) and n
   assert.equal(resolve(only.root).config.commands.test, "new-test");
 
   const old = repo({ [OLD]: cfg("old-test") });
-  l = layer(old.root);
-  assert.equal(l.file, `origin/main@${sha12(old)}:${OLD}`);
-  assert.deepEqual(l.warnings, [W1]);
-  assert.ok(resolve(old.root).warnings.includes(W1));
+  assert.throws(() => layer(old.root), { code: "REPO_BASE_INVALID", message: E1 });
+  assert.throws(() => resolve(old.root), { message: E1 });
+  assert.equal(layer(old.root, { migration: true }).raw.commands.test, "old-test");
 
   const both = repo({ [NEW]: cfg("new-test"), [OLD]: cfg("old-test") });
   l = layer(both.root);
@@ -102,8 +104,9 @@ test("repoLayer at the recorded commit: new only, old only (W1), both (W2) and n
 test("repoLayer: the working tree differs from the commit, and the commit decides", () => {
   const r = repo({ [OLD]: cfg("old-test") });
   write(r.root, NEW, cfg("tree-test"));
-  assert.equal(resolve(r.root).config.commands.test, "old-test");
-  assert.deepEqual(layer(r.root).warnings, [W1]);
+  assert.throws(() => resolve(r.root), { message: E1 });
+  assert.throws(() => loadRequestConfig(r.root), { message: E1 });
+  assert.throws(() => identitySettings(r.root), { message: E1 });
 });
 
 test("repoLayer in a linked worktree: its own file in the same order; fromBase reads the recorded commit", () => {
@@ -115,12 +118,12 @@ test("repoLayer in a linked worktree: its own file in the same order; fromBase r
   assert.equal(own.config.commands.test, "branch-test");
   assert.ok(own.warnings.includes(W2));
   assert.equal(own.layers.find((x) => x.layer === "repo").file, path.join(tree, NEW));
-  assert.equal(resolve(tree, { fromBase: true }).config.commands.test, "old-test");
+  assert.throws(() => resolve(tree, { fromBase: true }), { message: E1 });
 });
 
 test("repoLayer in a primary checkout with no record reads the working tree in the same order", () => {
   const r = repo({ [OLD]: cfg("old-test") }, { record: false });
-  assert.equal(layer(r.root).rel, OLD);
+  assert.throws(() => layer(r.root), { message: E1 });
   write(r.root, NEW, cfg("tree-test"));
   const res = resolve(r.root);
   assert.equal(res.config.commands.test, "tree-test");
@@ -129,7 +132,7 @@ test("repoLayer in a primary checkout with no record reads the working tree in t
 
 test("the resolve cache reads a new file that appears between two loads, and an old file that goes away", () => {
   const r = repo({ [OLD]: cfg("old-test") }, { record: false });
-  assert.equal(resolve(r.root).config.commands.test, "old-test");
+  assert.throws(() => resolve(r.root), { message: E1 });
   write(r.root, NEW, cfg("new-test"));
   assert.equal(resolve(r.root).config.commands.test, "new-test");
   fs.rmSync(path.join(r.root, NEW));
@@ -197,12 +200,11 @@ test("loadConfig and doctor name the path that was read, and apm-flow test's loa
   assert.equal(results.some((x) => x.id === "config.warn" && /apm\.example\.yml/.test(x.detail)), false);
   const old = repo({ [OLD]: cfg("old-test") });
   const oldChecks = configChecks(old.root).results;
-  assert.match(oldChecks.find((x) => x.id === "config").detail, /^\.github\/apm\.example\.yml \(origin\/main@/);
-  assert.match(oldChecks.find((x) => x.id === "config.layout").detail, /old location of the repository config/);
+  assert.equal(oldChecks.find((x) => x.id === "config").detail, E1);
 });
 
 test("doctor config.tree names the working-tree path when the PR's own new file is invalid", () => {
-  const r = repo({ [OLD]: cfg("old-test") });
+  const r = repo({ [NEW]: cfg("new-test") });
   const tree = path.join(r.root, ".worktrees", "issue-1");
   git(r.root, "worktree", "add", "-q", "-b", "agent/issue-1", tree);
   write(tree, NEW, "notify: [x]\n");
@@ -221,7 +223,7 @@ test("loadRequestConfig falls back to the working tree in the same order", () =>
   write(dir, OLD, cfg("old-test"));
   assert.deepEqual(loadRequestConfig(dir, { HOME: dir, APM_CONFIG_HOME: path.join(dir, "cfg") }).v2.warnings, [W2]);
   fs.rmSync(path.join(dir, NEW));
-  assert.deepEqual(loadRequestConfig(dir, { HOME: dir, APM_CONFIG_HOME: path.join(dir, "cfg") }).v2.warnings, [W1]);
+  assert.throws(() => loadRequestConfig(dir, { HOME: dir, APM_CONFIG_HOME: path.join(dir, "cfg") }), { message: E1 });
   fs.rmSync(path.join(dir, OLD));
   assert.throws(() => loadRequestConfig(dir, { HOME: dir, APM_CONFIG_HOME: path.join(dir, "cfg") }), /missing \.github\/apm\/config\.yml/);
 });
@@ -234,14 +236,14 @@ test("a key outside its home in a new file is an error for loadUpstreamConfig an
     return files[rel];
   };
   assert.throws(() => loadUpstreamConfig(gh({ [NEW]: outside }), "acme/kit", "/x"), /invalid \.github\/apm\/config\.yml of acme\/kit: .*notify has its home in settings\.yml/);
-  assert.equal(loadUpstreamConfig(gh({ [OLD]: outside }), "acme/kit", "/x").commands.test, "x", "the old file is not home-checked");
+  assert.throws(() => loadUpstreamConfig(gh({ [OLD]: outside }), "acme/kit", "/x"), /old config location/);
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-request-home-")));
   const env = { HOME: dir, APM_CONFIG_HOME: path.join(dir, "cfg") };
   write(dir, NEW, outside);
   assert.throws(() => loadRequestConfig(dir, env), /notify has its home in settings\.yml/);
   fs.rmSync(path.join(dir, NEW));
   write(dir, OLD, outside);
-  assert.equal(loadRequestConfig(dir, env).commands.test, "x");
+  assert.throws(() => loadRequestConfig(dir, env), { message: E1 });
 });
 
 test("loadUpstreamConfig asks the API for the new path first and the old path only on a 404", () => {
@@ -258,10 +260,8 @@ test("loadUpstreamConfig asks the API for the new path first and the old path on
   assert.equal(loadUpstreamConfig(gh({ [NEW]: cfg("new-test") }), "acme/kit", "/x").commands.test, "new-test");
   assert.deepEqual(asked, [NEW]);
   asked.length = 0;
-  const old = loadUpstreamConfig(gh({ [OLD]: cfg("old-test") }), "acme/kit", "/x");
-  assert.equal(old.commands.test, "old-test");
+  assert.throws(() => loadUpstreamConfig(gh({ [OLD]: cfg("old-test") }), "acme/kit", "/x"), /old config location/);
   assert.deepEqual(asked, [NEW, OLD]);
-  assert.ok(old.v2.warnings.some((w) => w.includes("old location of the repository config")));
   asked.length = 0;
   assert.throws(() => loadUpstreamConfig(gh({ [NEW]: Object.assign(new Error("HTTP 500"), { stderr: "HTTP 500" }), [OLD]: cfg("old-test") }), "acme/kit", "/x"), /cannot read \.github\/apm\/config\.yml of acme\/kit: HTTP 500/);
   assert.deepEqual(asked, [NEW], "no fallback after a real error");

@@ -52,6 +52,8 @@ test("migrate: a dry run proposes the profile, lists repository facts and runtim
   const { root, state, store } = setup();
   const plan = planMigration(store, { stateDir: state });
   assert.deepEqual(plan.facts, ["branchPrefix"]);
+  assert.match(plan.profile.text, /repository facts belong in \.github\/apm\/config\.yml/);
+  assert.match(plan.notes.join("\n"), /move them into \.github\/apm\/config\.yml by PR/);
   assert.deepEqual(plan.profile.keys, ["dispatch", "report"]);
   assert.match(plan.profile.text, /# two/, "comments are kept");
   assert.doesNotMatch(plan.profile.text, /branchPrefix/);
@@ -73,7 +75,7 @@ test("migrate: apply writes a backup, the profile, activates it and records runt
   assert.match(fs.readFileSync(store.profileFile("default"), "utf8"), /language: zh-CN/);
   assert.equal(store.active(), "default");
   assert.equal(store.runtime().length, 3);
-  const r = resolveConfig(store);
+  const r = resolveConfig(store, { local: true });
   assert.equal(r.config.dispatch.capacity.implementer, 2, "a v1 dispatch.maxImplementers moves to dispatch.capacity.implementer");
   assert.equal(r.config.dispatch.maxImplementers, undefined);
   assert.equal(r.config.branchPrefix, "agent/issue-", "the repository fact was left out of the profile");
@@ -160,7 +162,7 @@ test("migrate: a repository from before the split (facts only in apm.yml, no exa
   const plan = planMigration(store, { stateDir: state });
   assert.ok(plan.blockers.length, "the dry run says why --apply would refuse");
   assert.match(plan.blockers[0], /maintainers/);
-  assert.match(plan.blockers[0], /no \.github\/apm\.example\.yml/);
+  assert.match(plan.blockers[0], /no \.github\/apm\/config\.yml/);
   assert.match(formatMigration(plan), /blocked: /);
   assert.throws(() => applyMigration(store, plan, { by: "alice" }), /not migrated, nothing written/);
   assert.equal(store.active(), null);
@@ -190,7 +192,7 @@ test("migrate: a v1 scheduled dispatcher (dispatch in schedule.jobs, its timeout
   assert.match(note, /^dispatch\.timeoutMinutes, dispatch\.cooldownMinutes, dispatch in schedule\.jobs dropped: the APM engine starts every worker/);
   assert.match(note, /apm-flow\.acme-widgets\.dispatch/, "names the v1 unit to remove by hand");
   applyMigration(store, plan, { by: "alice" });
-  const { errors, warnings = [] } = resolveConfig(store, { includeKit: false, runtime: false });
+  const { errors, warnings = [] } = resolveConfig(store, { local: true, includeKit: false, runtime: false });
   assert.deepEqual(errors, []);
   assert.deepEqual(warnings.filter((w) => /timeoutMinutes|cooldownMinutes/.test(String(w))), []);
   assert.equal(fs.readFileSync(path.join(root, ".github", "apm.yml"), "utf8"), v1, "the old file is never edited");

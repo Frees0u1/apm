@@ -75,7 +75,7 @@ export function planCapacity(store, { gh = null, edits } = {}) {
   };
   for (const n of store.localProfiles()) add(store.profileFile(n), "profile");
   add(path.join(store.root, ".github", "apm.example.yml"), "example");
-  for (const t of store.templates().filter((x) => x.source === "repo")) add(t.file, "template");
+  for (const t of store.templates({ migration: true }).filter((x) => x.source === "repo")) add(t.file, "template");
   let runtime = [];
   try {
     runtime = store.runtime({ includeExpired: true }).filter(staleOverride).map((e) => ({ id: e.id, key: e.key, value: e.value }));

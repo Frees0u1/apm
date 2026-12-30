@@ -6,7 +6,7 @@ import test from "node:test";
 import { CLI_COMMANDS } from "../workflow/lib/lint.mjs";
 import { pauseResume } from "../workflow/lib/cli/config.mjs";
 import { CliExit } from "../workflow/lib/cli-exit.mjs";
-import { BY, HOMES, cli, config, identitySettings, lib, loadConfig, ok, profile, legacyRepo, repo, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
+import { BY, HOMES, cli, config, identitySettings, lib, loadConfig, ok, profile, repo, stateDirOf, stateOf, storeFor } from "./config-v2-cli-helper.mjs";
 
 test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; .github/apm.yml is never read again", () => {
   const root = repo("migrate");
@@ -42,7 +42,8 @@ test("cli v2: migrate (dry run, then apply), then loadConfig reads the profile; 
 });
 
 test("cli v2: pause works when the config cannot load; resume warns when the base cannot be fetched and still resumes", () => {
-  const root = legacyRepo("unloadable");
+  const root = repo("unloadable");
+  fs.rmSync(path.join(HOMES.APM_CONFIG_HOME, "settings.yml"));
   assert.throws(() => loadConfig(root), /no active local profile/);
   // A rejection still in force would arm the pause for it; with an unloadable config the pause is unarmed, as warned.
   stateOf(stateDirOf("acme/unloadable")).doc("quota-rejections").set({ agy: { retryAt: Date.now() + 3600_000 } });
@@ -74,7 +75,7 @@ test("cli v2: the new commands are known to the linter and documented in help", 
 });
 
 test("cli v2: quota set writes the active local profile, not .github/apm.yml", () => {
-  const root = legacyRepo("quotaset");
+  const root = repo("quotaset");
   ok(profile(root, "new", ["mine"]));
   ok(profile(root, "use", ["mine"]));
   ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "80"));
@@ -85,12 +86,12 @@ test("cli v2: quota set writes the active local profile, not .github/apm.yml", (
   const c = loadConfig(root);
   assert.equal(c.quota.pausePercent, 80);
   assert.equal(c.quota.enabled, true);
-  assert.match(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "quotaset", "profiles", "mine.yml"), "utf8"), /pausePercent: 80/);
+  assert.match(fs.readFileSync(path.join(HOMES.APM_CONFIG_HOME, "settings.yml"), "utf8"), /pausePercent: 80/);
 });
 
 test("cli v2: a broken runtime.json leaves the config readable without its overrides, and every write refuses", () => {
-  const root = legacyRepo("brokenruntime");
-  ok(profile(root, "new", ["default"]));
+  const root = repo("brokenruntime");
+  ok(profile(root, "new", ["default"], { force: true }));
   ok(profile(root, "use", ["default"]));
   ok(lib(root, "overrideAdd", "dispatch.capacity.implementer", "1", { for: "2h", reason: "land one", by: BY }));
   assert.equal(ok(config(root, "get", "dispatch.capacity.implementer")).trim(), "1");
@@ -106,8 +107,8 @@ test("cli v2: a broken runtime.json leaves the config readable without its overr
 });
 
 test("cli v2: resume --provider refreshes usage, keeps pause when still over, warns when Paseo is unreachable, and leaves dispatch-wide resume unchanged (#2073)", async () => {
-  const root = legacyRepo("resume-refresh");
-  ok(profile(root, "new", ["default"]));
+  const root = repo("resume-refresh");
+  ok(profile(root, "new", ["default"], { force: true }));
   ok(profile(root, "use", ["default"]));
   ok(cli(root, "quota", "set", "--enabled", "true", "--pause", "90"));
   const store = storeFor(root);

@@ -14,9 +14,9 @@ test("follow-up edit validates before writing and applies hints in order", (t) =
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   spawnSync("git", ["init", "-q"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"));
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), template.replace("[octocat]", "[alice]"));
   useLocalProfile(repo);
   const run = (...args) => cliIn(repo, "follow-up", ...args, { XDG_STATE_HOME: repo });
   const added = run("add", "--title", "Old", "--question", "Q", "--hint", "old");
@@ -84,11 +84,11 @@ test("cli: an unknown flag is a usage error (exit 2) before anything runs", () =
 test("cli: after `--` everything is positional, so an entry may start with a dash", () => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
   spawnSync("git", ["init", "-q"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"));
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), template.replace("[octocat]", "[alice]"));
   useLocalProfile(repo);
-  fs.mkdirSync(path.join(repo, ".github", "apm"));
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   fs.writeFileSync(path.join(repo, ".github", "apm", "verifier-memory.md"), MEMORY_TEMPLATE);
   const r = cliIn(repo, "memory", "add", "--section", "pitfalls", "--", "- a rule --json");
   assert.equal(r.status, 0, r.stderr);

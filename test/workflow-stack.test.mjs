@@ -160,8 +160,8 @@ const repoWith = (files) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stack-repo-"));
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/gadgets.git"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "# keep this comment\n" + fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), "# keep this comment\n" + fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
   for (const [name, text] of Object.entries(files)) fs.writeFileSync(path.join(repo, name), text);
   useLocalProfile(repo);
   return repo;
@@ -186,9 +186,9 @@ test("stack: uv markers change permissions only", () => {
 test("init: plain init and --propose write no checks, workflow or preset", () => {
   const repo = repoWith({ "go.mod": "module x\n" });
   try {
-    const before = fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8");
+    const before = fs.readFileSync(path.join(repo, ".github", "apm", "config.yml"), "utf8");
     const store = new ConfigStore({ root: repo, slug: repoSlug(repo) });
-    const profile = store.profileFile("default");
+    const profile = store.machineProfileFile("default");
     const local = fs.readFileSync(profile, "utf8");
     const plain = cliIn(repo, "init", "--maintainer", "alice");
     assert.equal(plain.status, 0, plain.stderr);
@@ -206,13 +206,13 @@ test("init: plain init and --propose write no checks, workflow or preset", () =>
       assert.ok(r.stdout.includes([e.stack, e.role, e.decision, e.match, e.reason].join(" | ")));
     }
     assert.match(r.stdout, /permissions entry add --scope repo/);
-    assert.equal(fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8"), before);
+    assert.equal(fs.readFileSync(path.join(repo, ".github", "apm", "config.yml"), "utf8"), before);
     assert.ok(!fs.existsSync(path.join(repo, ".github", "workflows")));
     assert.ok(!fs.existsSync(path.join(repo, ".golangci.yml")));
     for (const flag of ["--checks", "--ci"]) {
       const result = cliIn(repo, "init", flag);
       assert.equal(result.status, 0, result.stderr);
-      const config = fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8");
+      const config = fs.readFileSync(path.join(repo, ".github", "apm", "config.yml"), "utf8");
       assert.ok(!config.includes("command go test *"));
     }
     assert.equal(fs.readFileSync(profile, "utf8"), local);
@@ -227,7 +227,7 @@ test("init --propose (text and --json) proposes the verification entry for a UI 
   try {
     fs.mkdirSync(path.join(repo, "web"));
     fs.writeFileSync(path.join(repo, "web", "index.html"), "");
-    const before = fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8");
+    const before = fs.readFileSync(path.join(repo, ".github", "apm", "config.yml"), "utf8");
     const r = cliIn(repo, "init", "--propose");
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /Proposed verification entry/);
@@ -239,7 +239,7 @@ test("init --propose (text and --json) proposes the verification entry for a UI 
       assert.equal(w.status, 0, w.stderr);
       assert.match(w.stdout, /nothing to propose/);
     }
-    assert.equal(fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8"), before);
+    assert.equal(fs.readFileSync(path.join(repo, ".github", "apm", "config.yml"), "utf8"), before);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -248,7 +248,7 @@ test("init --propose (text and --json) proposes the verification entry for a UI 
 test("init --checks writes checks only when none exist and keeps comments", () => {
   const repo = repoWith({ "go.mod": "module x\n" });
   try {
-    const file = path.join(repo, ".github", "apm.example.yml");
+    const file = path.join(repo, ".github", "apm", "config.yml");
     const r = cliIn(repo, "init", "--checks");
     assert.equal(r.status, 0, r.stderr);
     const text = fs.readFileSync(file, "utf8");
@@ -271,7 +271,7 @@ test("init --ci writes the workflow only when missing unless --force", () => {
   const repo = repoWith({ "Cargo.toml": "" });
   try {
     const ci = path.join(repo, ".github", "workflows", "apm-checks.yml");
-    const example = fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8");
+    const example = fs.readFileSync(path.join(repo, ".github", "apm", "config.yml"), "utf8");
     assert.equal(cliIn(repo, "init", "--ci").status, 0);
     assert.match(fs.readFileSync(ci, "utf8"), /run: cargo test/);
     fs.writeFileSync(ci, "mine\n");
@@ -279,7 +279,7 @@ test("init --ci writes the workflow only when missing unless --force", () => {
     assert.equal(fs.readFileSync(ci, "utf8"), "mine\n");
     assert.equal(cliIn(repo, "init", "--ci", "--force").status, 0);
     assert.match(fs.readFileSync(ci, "utf8"), /run: cargo test/);
-    assert.equal(fs.readFileSync(path.join(repo, ".github", "apm.example.yml"), "utf8"), example);
+    assert.equal(fs.readFileSync(path.join(repo, ".github", "apm", "config.yml"), "utf8"), example);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
@@ -294,7 +294,6 @@ test("init --checks, --propose and --ci use the repository file the checkout has
   const fresh = repoWith({ "go.mod": "module x\n" });
   try {
     fs.mkdirSync(path.join(fresh, ".github", "apm"), { recursive: true });
-    fs.renameSync(path.join(fresh, OLD), path.join(fresh, NEW));
     assert.match(cliIn(fresh, "init", "--propose").stdout, /writes them to \.github\/apm\/config\.yml\)/);
     assert.equal(cliIn(fresh, "init", "--checks").status, 0);
     assert.match(fs.readFileSync(path.join(fresh, NEW), "utf8"), /^# keep this comment[\s\S]*checks:\n\s+vet: go vet/);
@@ -305,15 +304,16 @@ test("init --checks, --propose and --ci use the repository file the checkout has
   } finally {
     fs.rmSync(fresh, { recursive: true, force: true });
   }
-  // Old path only: the old file is written and named.
+  // Old path only: each command gives E1.
   const old = repoWith({ "go.mod": "module x\n" });
   try {
-    assert.match(cliIn(old, "init", "--propose").stdout, /writes them to \.github\/apm\.example\.yml\)/);
-    assert.equal(cliIn(old, "init", "--checks").status, 0);
-    assert.match(fs.readFileSync(path.join(old, OLD), "utf8"), /checks:\n\s+vet: go vet/);
+    fs.renameSync(path.join(old, NEW), path.join(old, OLD));
+    for (const flag of ["--propose", "--checks", "--ci"]) {
+      const result = cliIn(old, "init", flag);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /old config location/);
+    }
     assert.ok(!fs.existsSync(path.join(old, NEW)));
-    assert.equal(cliIn(old, "init", "--ci").status, 0);
-    assert.match(header(old), /in \.github\/apm\.example\.yml\./);
     // Both files: the new one wins, and the old one stays as it is.
     fs.mkdirSync(path.join(old, ".github", "apm"), { recursive: true });
     fs.writeFileSync(path.join(old, NEW), "maintainers: [alice]\n");
@@ -327,7 +327,7 @@ test("init --checks, --propose and --ci use the repository file the checkout has
   // Neither file: the proposals name the new path, and --checks asks for init first.
   const none = repoWith({ "go.mod": "module x\n" });
   try {
-    fs.rmSync(path.join(none, OLD));
+    fs.rmSync(path.join(none, NEW));
     assert.match(cliIn(none, "init", "--propose").stdout, /writes them to \.github\/apm\/config\.yml\)/);
     const r = cliIn(none, "init", "--checks");
     assert.notEqual(r.status, 0);

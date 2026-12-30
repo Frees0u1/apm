@@ -201,33 +201,34 @@ test("store: a holder outliving staleMs does not delete the new holder's lock on
   assert.deepEqual(fs.readdirSync(dir), []);
 });
 
-test("resolve: permissions.readable is additive across the repository config and a local profile",() => {
-  const { store } = setup({ example: "maintainers: [alice]\npermissions:\n  readable: [/opt/a, /opt/b]\nlabels: []\n" });
-  store.writeProfileText("mine", "permissions:\n  readable: [/opt/b, ~/c]\n", { by: "alice" });
-  store.use("mine", "alice");
+test("resolve: permissions.readable is additive across settings layers", () => {
+  const { store } = setup({ example: null });
+  store.editSettings({ "permissions.readable": ["/opt/a", "/opt/b"] }, { by: "alice" });
+  store.editSettings({ "permissions.readable": ["/opt/b", "~/c"] }, { repo: store.slug, by: "alice" });
   const r = resolveConfig(store, { runtime: false });
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.config.permissions.readable, ["/opt/a", "/opt/b", "~/c"]);
 });
 
 test("resolve: kit -> repo -> local profile -> runtime, with a source per value; a template is never a layer", () => {
-  const { root, store } = setup();
-  recommend(root, "claude-only", "dispatch:\n  provider: claude\n  providers: [claude]\nreview:\n  providers: [claude]\n");
-  store.writeProfileText("mine", "report:\n  language: zh-CN\n", { by: "alice" });
-  store.use("mine", "alice");
+  const { root, store } = setup({ example: null });
+  recommend(root, "claude-only", "dispatch: {provider: codex}\n");
+  store.editSettings({ "report.language": "zh-CN" }, { by: "alice" });
+  store.writeMachineProfile("mine", "dispatch: {capacity: {implementer: 4}}\n", { by: "alice" });
+  fs.writeFileSync(path.join(store.env.APM_CONFIG_HOME, "settings.yml"), "report: {language: zh-CN}\nprofiles: {default: mine}\n");
   store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 1, until: "2026-12-06T18:00:00Z", reason: "land one", by: "alice" });
   const r = resolveConfig(store);
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.profile, { name: "mine" });
-  assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "profile", "runtime"]);
+  assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "settings", "profile", "runtime"]);
   assert.equal(r.config.dispatch.capacity.implementer, 1);
   assert.equal(r.config.verifier.timeoutMinutes, 20);
   assert.equal(r.config.report.language, "zh-CN");
   assert.deepEqual(r.config.review.providers, [], "the template's values do not apply");
   const e = explain(r, "dispatch.capacity.implementer");
-  assert.deepEqual(e.chain.map((s) => [s.layer, s.value]), [["kit", 5], ["repo", 4], ["runtime", 1]]);
+  assert.deepEqual(e.chain.map((s) => [s.layer, s.value]), [["kit", 5], ["profile", 4], ["runtime", 1]]);
   assert.equal(badge(e.chain.at(-1)), "override until 2026-12-06T18:00:00Z");
-  assert.equal(badge(r.sources.get("report.language").at(-1)), "profile:mine");
+  assert.equal(badge(r.sources.get("report.language").at(-1)), "settings");
   assert.equal(badge(r.sources.get("verifier.timeoutMinutes").at(-1)), "kit");
   assert.ok(explain(r, "dispatch").leaves["dispatch.provider"]);
   // A template resolves on its own (profile diff <name> repo:<template>).
@@ -239,18 +240,18 @@ test("resolve: kit -> repo -> local profile -> runtime, with a source per value;
 });
 
 test("resolve: .github/apm.yml is never read; without an active profile only the kit and repository layers apply", () => {
-  const { store } = setup({ personal: "dispatch:\n  capacity:\n    implementer: 2\n" });
+  const { store } = setup({ example: null, personal: "dispatch:\n  capacity:\n    implementer: 2\n" });
   const r = resolveConfig(store);
-  assert.equal(r.config.dispatch.capacity.implementer, 4);
+  assert.equal(r.config.dispatch.capacity.implementer, 5);
   assert.equal(r.profile, null);
   assert.ok(!r.layers.some((l) => l.layer === "legacy"));
-  store.writeProfileText("p", "dispatch:\n  capacity:\n    implementer: 3\n", { by: "alice" });
-  store.use("p", "alice");
+  store.writeMachineProfile("p", "dispatch:\n  capacity:\n    implementer: 3\n", { by: "alice" });
+  fs.writeFileSync(path.join(store.env.APM_CONFIG_HOME, "settings.yml"), "profiles: {default: p}\n");
   assert.equal(resolveConfig(store).config.dispatch.capacity.implementer, 3);
 });
 
 test("resolve: the kit default of skillPreflight follows handoverPreflight, as validateConfig does", () => {
-  const resolve = (keys) => resolveConfig(setup({ example: `maintainers: [alice]\nlabels: []\n${keys}` }).store);
+  const resolve = (keys) => { const store = setup({ example: null, personal: `maintainers: [alice]\nlabels: []\n${keys}` }).store; fs.writeFileSync(path.join(store.root, ".github", "apm", "config.yml"), `maintainers: [alice]\nlabels: []\n${keys}`); return resolveConfig(store); };
   assert.equal(resolve("").config.skillPreflight, true, "the kit default");
   const off = resolve("handoverPreflight: false\n");
   assert.deepEqual(off.errors, []);
@@ -313,7 +314,7 @@ test("store: a corrupt runtime.json is never overwritten; writes refuse and reco
   const events = readEvents(store.stateDir);
   assert.ok(events.filter((e) => e.type === "runtime.corrupt").length >= 2);
   // The effective config still resolves, without the overrides, and says why.
-  const r = resolveConfig(store);
+  const r = resolveConfig(store, { local: true });
   assert.equal(r.config.dispatch.capacity.implementer, 4);
   assert.ok(r.warnings.some((w) => /runtime overrides not applied/.test(w)));
   // A missing file is simply empty.
@@ -355,7 +356,7 @@ test("store: concurrent profile edits from several processes all land", async ()
 
 test("schema: postMerge is retired: an unknown key in the repository config, a warning, not a hook", () => {
   const { store } = setup({ example: "maintainers: [alice]\nlabels: []\npostMerge: docs/post-merge.md\n" });
-  assert.match(resolveConfig(store).warnings.join(), /postMerge: unknown key/);
+  assert.match(resolveConfig(store, { local: true }).warnings.join(), /postMerge: unknown key/);
 });
 
 test("actor: --by, APM_ACTOR, the first maintainer, then the OS user", () => {
@@ -396,7 +397,7 @@ test("store: one notification event is set, changed and removed by its bracket k
   assert.match(text, /pr\.ready:/);
   assert.match(text, /quota:/);
   store.use("fast", "alice");
-  const r = resolveConfig(store);
+  const r = resolveConfig(store, { local: true });
   assert.equal(r.config.notifications.events["pr.ready"].mergeWindow, "10m");
   assert.ok(r.sources.has(`${ev}.mergeWindow`));
   assert.equal(explain(r, `${ev}.mergeWindow`).value, "10m");

@@ -6,8 +6,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import YAML from "yaml";
 import { panelSchema } from "../shared/panel.ts";
-import { applyRenamedKeys, kitDefaults, RENAMED_KEYS, validateValue } from "../shared/config-schema.mjs";
+import { applyRenamedKeys, homeOf, kitDefaults, RENAMED_KEYS, validateValue } from "../shared/config-schema.mjs";
 import { changeErrors } from "../shared/panel-settings.ts";
 import { loadConfig, parseConfig } from "../workflow/lib/config.mjs";
 import { configCheck, profileNew } from "../workflow/lib/config/commands.mjs";
@@ -30,7 +31,9 @@ function repo(t, example = FIXTURE, profile = "dispatch:\n  provider: claude\n")
   spawnSync("git", ["init", "-q"], { cwd: dir });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: dir });
   fs.mkdirSync(path.join(dir, ".github", "apm"), { recursive: true });
-  fs.writeFileSync(path.join(dir, ".github", "apm.example.yml"), example);
+  const raw = YAML.parse(example);
+  const shared = Object.fromEntries(Object.entries(raw).filter(([key]) => homeOf(key) === "repo"));
+  fs.writeFileSync(path.join(dir, ".github", "apm", "config.yml"), YAML.stringify(shared));
   if (profile !== null) useLocalProfile(dir, { text: profile });
   return dir;
 }
@@ -98,11 +101,10 @@ test("renamed keys: profile new copies a template or profile that holds an old k
   fs.mkdirSync(path.join(dir, ".github", "apm", "profiles"), { recursive: true });
   fs.writeFileSync(path.join(dir, ".github", "apm", "profiles", "x.yml"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
   const store = new ConfigStore({ root: dir, slug: "octo/repo", env: process.env });
-  profileNew(store, "mine", { from: "repo:x", by: "alice" });
-  assert.match(fs.readFileSync(store.profileFile("mine"), "utf8"), /maxImplementers: 2/);
-  fs.writeFileSync(store.profileFile("local"), "dispatch:\n  provider: claude\n  maxImplementers: 3\n");
+  assert.throws(() => profileNew(store, "mine", { from: "repo:x", by: "alice" }), /kit template/);
+  fs.writeFileSync(store.machineProfileFile("local"), "dispatch:\n  provider: claude\n  maxImplementers: 3\n");
   profileNew(store, "again", { from: "local", by: "alice" });
-  assert.match(fs.readFileSync(store.profileFile("again"), "utf8"), /maxImplementers: 3/);
+  assert.match(fs.readFileSync(store.machineProfileFile("again"), "utf8"), /maxImplementers: 3/);
   assert.throws(() => store.writeProfileText("fresh", "dispatch:\n  maxImplementers: 2\n", { by: "alice" }), /apm-flow migrate/, "a new text still cannot add the key");
 });
 
@@ -110,11 +112,11 @@ test("renamed keys: loadConfig loads the fixture and a profile's old key, with t
   const dir = repo(t, FIXTURE.replace("[octocat]", "[alice]"), "dispatch:\n  provider: claude\n  capacity:\n    verifier: 2\n");
   const c = loadConfig(dir);
   assert.equal(c.submit.language, "en");
-  assert.ok(c.v2.warnings.some((w) => /^\.github\/apm\.example\.yml: intake\.language: renamed to submit\.language/.test(w)), "the file is named relative to the repository");
+  assert.ok(c.v2.warnings.some((w) => /^\.github\/apm\/config\.yml: intake\.language: renamed to submit\.language/.test(w)), "the file is named relative to the repository");
   assert.ok(c.v2.warnings.every((w) => !w.includes(dir)), "no local path in a warning");
   const store = new ConfigStore({ root: dir, slug: "octo/repo", env: process.env });
   // A profile written before the rename keeps its value over the repository's.
-  fs.writeFileSync(store.profileFile("default"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
+  fs.writeFileSync(store.machineProfileFile("default"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
   const old = loadConfig(dir);
   assert.equal(old.dispatch.capacity.implementer, 2);
   assert.ok(old.v2.warnings.some((w) => /^profile default: dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer/.test(w)));
@@ -130,18 +132,18 @@ test("renamed keys: a profile write refuses a new old key and names the new one;
   assert.match(changeErrors("dispatch.maxImplementers", 2)[0], /apm-flow migrate.*dispatch\.capacity\.implementer/);
   assert.match(changeErrors("intake.language", "en")[0], /apm-flow migrate.*submit\.language/);
   // A profile that has the old key already can still change another key: the old key stays until apm-flow migrate.
-  fs.writeFileSync(store.profileFile("old"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
-  store.editProfile("old", "dispatch.provider", "codex", { by: "alice" });
-  assert.match(fs.readFileSync(store.profileFile("old"), "utf8"), /maxImplementers: 2/);
+  fs.writeFileSync(store.machineProfileFile("old"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
+  store.editMachineProfile("old", { "dispatch.provider": "codex" }, { by: "alice" });
+  assert.match(fs.readFileSync(store.machineProfileFile("old"), "utf8"), /maxImplementers: 2/);
 });
 
 test("renamed keys: config check lists the warnings of the repository file and of every local profile, and exits 0 (AC-4)", (t) => {
   const dir = repo(t, FIXTURE.replace("[octocat]", "[alice]"));
   const store = new ConfigStore({ root: dir, slug: "octo/repo", env: process.env });
-  fs.writeFileSync(store.profileFile("default"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
+  fs.writeFileSync(store.machineProfileFile("default"), "dispatch:\n  provider: claude\n  maxImplementers: 2\n");
   const r = configCheck(store, { json: true, load: () => loadConfig(dir) });
   assert.equal(r.exit, 0, JSON.stringify(r.json.errors));
-  assert.ok(r.json.warnings.some((w) => /^\.github\/apm\.example\.yml: intake\.language: renamed to submit\.language/.test(w)), r.json.warnings.join("\n"));
+  assert.ok(r.json.warnings.some((w) => /^\.github\/apm\/config\.yml: intake\.language: renamed to submit\.language/.test(w)), r.json.warnings.join("\n"));
   assert.ok(r.json.warnings.some((w) => /^profile default: dispatch\.maxImplementers: renamed to dispatch\.capacity\.implementer/.test(w)), r.json.warnings.join("\n"));
   assert.match(configCheck(store, { load: () => loadConfig(dir) }).out, /^warning: .*intake\.language: renamed/m);
 });

@@ -46,8 +46,8 @@ export function repo(name) {
   const root = tmp(`apm-cli-${name}-`);
   execFileSync("git", ["init", "-q"], { cwd: root });
   execFileSync("git", ["remote", "add", "origin", `https://github.com/acme/${name}.git`], { cwd: root });
-  fs.mkdirSync(path.join(root, ".github"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), example);
+  fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github", "apm", "config.yml"), example);
   return root;
 }
 export const ok = (r) => {

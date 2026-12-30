@@ -157,8 +157,8 @@ test("#2173 match counts each request once and checks the pending subject", (t) 
 
 test("#2173 repo rules require one role and a command", async (t) => {
   const { root, dir, engine, backend, startRun } = setup(t);
-  fs.mkdirSync(path.join(root, ".github"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".github/apm.example.yml"), "permissions: {}\n");
+  fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(root, ".github/apm/config.yml"), "permissions: {}\n");
   const { run } = startRun();
   updateRun(dir, run, pendingSet(), T0);
   backend.fail = false;
@@ -173,7 +173,7 @@ test("#2173 repo rules require one role and a command", async (t) => {
   await assert.rejects(answerPermission(engine, run, "req-once", "always", { backend, by: "alice", entry: { scope: "repo", pattern: "Read *" } }), { code: "INVALID_ANSWER" });
   assert.equal(backend.sent.length, 0);
   await send({});
-  assert.match(fs.readFileSync(path.join(root, ".github/apm.example.yml"), "utf8"), /command curl \*/);
+  assert.match(fs.readFileSync(path.join(root, ".github/apm/config.yml"), "utf8"), /command curl \*/);
 });
 
 test("#2173 edited entries settle live and bound requests by decision", async (t) => {

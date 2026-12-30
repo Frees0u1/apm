@@ -93,13 +93,11 @@ test("init keeps the old repository file and writes no second one (#2245 AC-3)",
     const mine = `# mine\n${read(TEMPLATES, "apm.example.yml").replace("[octocat]", "[bob]")}`;
     fs.writeFileSync(path.join(root, OLD_FILE), mine);
     const r = init(m, root);
-    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /old config location/);
     assert.equal(read(root, OLD_FILE), mine);
-    assert.ok(!fs.existsSync(path.join(root, REPO_FILE)));
-    assert.match(r.stdout, /\.github\/apm\.example\.yml exists, kept/);
-    // --force replaces only the file that exists.
-    assert.equal(init(m, root, "--force").status, 0);
-    assert.match(read(root, OLD_FILE), /maintainers: \[alice\]/);
+    assert.equal(init(m, root, "--force").status, 1);
+    assert.equal(read(root, OLD_FILE), mine);
     assert.ok(!fs.existsSync(path.join(root, REPO_FILE)));
   } finally {
     cleanup(m.base, root);
@@ -191,19 +189,15 @@ test("profile new --from a template names where quota and tiers are set, in both
   } finally {
     cleanup(m.base, root);
   }
-  // Old layout: the note names profile set, and that command puts the tiers where the old layout reads them.
+  // An old selection requires migration.
   const m2 = machine();
   const root2 = repo("acme/old");
   try {
     oldLayout(m2, root2);
     const made = run(m2, root2, "profile", "new", "c", "--from", "repo:codex-only");
-    assert.equal(made.status, 0, made.stderr);
-    assert.match(made.stdout, /apm-flow profile set c <key> <value> \(for example providers\.codex\.tiers\), and quota with apm-flow quota set/);
-    assert.equal(run(m2, root2, "profile", "use", "c").status, 0);
-    const set = run(m2, root2, "profile", "set", "c", "providers.codex.tiers", tiers);
-    assert.equal(set.status, 0, set.stderr);
-    assert.equal(loadConfig(root2, { env: m2.env }).providers.codex.tiers.deep, "m-big");
-    assert.ok(!fs.existsSync(m2.settings), "nothing went to settings.yml");
+    assert.equal(made.status, 1);
+    assert.match(made.stderr, /old config location/);
+    assert.equal(run(m2, root2, "profile", "use", "c").status, 1);
   } finally {
     cleanup(m2.base, root2);
   }
@@ -216,7 +210,7 @@ test("init in the old layout writes no machine file (#2245 AC-3)", () => {
     const s = oldLayout(m, root);
     const before = read(s.profileFile("default"));
     const r = init(m, root);
-    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.status, 1);
     assert.ok(!fs.existsSync(m.settings));
     assert.ok(!fs.existsSync(path.dirname(m.profile("default"))));
     assert.equal(read(s.profileFile("default")), before);
@@ -226,8 +220,7 @@ test("init in the old layout writes no machine file (#2245 AC-3)", () => {
     cleanup(m.base, root);
   }
 });
-
-test("init copies a valid report.language of preferences.json into the settings.yml it creates (#2245 AC-4)", () => {
+test("init leaves preferences.json for migration", () => {
   const m = machine();
   const root = repo();
   try {
@@ -235,7 +228,7 @@ test("init copies a valid report.language of preferences.json into the settings.
     fs.writeFileSync(path.join(m.home, "preferences.json"), JSON.stringify({ language: "zh-CN" }));
     assert.equal(init(m, root).status, 0);
     const text = read(m.settings);
-    assert.equal(YAML.parse(text).report.language, "zh-CN");
+    assert.equal(YAML.parse(text).report, undefined);
     assert.match(text, /^# APM machine settings/, "the template comments stay");
     // An invalid tag is not copied.
     const m2 = machine();
@@ -260,14 +253,10 @@ test("init of a second repository leaves the effective config of an old-layout r
   try {
     oldLayout(m, old);
     fs.writeFileSync(path.join(m.home, "preferences.json"), JSON.stringify({ language: "zh-CN" }));
-    const before = loadConfig(old, { env: m.env });
+    assert.throws(() => loadConfig(old, { env: m.env }), /old config location/);
     assert.equal(init(m, fresh).status, 0);
     assert.ok(fs.existsSync(m.settings), "the second repository uses the new layout");
-    assert.deepEqual(loadConfig(old, { env: m.env }), before);
-    assert.equal(store(m, old).layout(), "legacy");
-    // Without preferences.json the language of the new file decides, and init copied the same value into it.
-    fs.rmSync(path.join(m.home, "preferences.json"));
-    assert.equal(loadConfig(old, { env: m.env }).report.language, "zh-CN");
+    assert.throws(() => loadConfig(old, { env: m.env }), /old config location/);
   } finally {
     cleanup(m.base, old, fresh);
   }
@@ -308,8 +297,9 @@ test("the setup provider correction writes the selected machine profile, or the 
   const root2 = repo("acme/old");
   try {
     const s = oldLayout(m2, root2);
-    correction(m2, root2);
-    assert.equal(YAML.parse(read(s.profileFile("default"))).dispatch.provider, "claude");
+    const before = read(s.profileFile("default"));
+    assert.throws(() => correction(m2, root2), /old config location/);
+    assert.equal(read(s.profileFile("default")), before);
     assert.ok(!fs.existsSync(m2.settings));
   } finally {
     cleanup(m2.base, root2);

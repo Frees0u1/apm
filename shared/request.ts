@@ -32,14 +32,14 @@ export const FILING_TIMEOUT_MS = 5 * 60_000;
 // Filed rows stay in the Requests list, and the agent stays open for changes, this long after its last turn.
 export const REQUEST_TTL_MS = 24 * 60 * 60_000;
 
-// The `intake` keys of .github/apm.example.yml (6.8). The same rules are checked by workflow/lib/config.mjs.
+// The `intake` keys of .github/apm/config.yml (6.8). The same rules are checked by workflow/lib/config.mjs.
 export const intakeSchema = z.object({
   state: z.enum(INTAKE_STATES).default("Triage"),
   guidance: z.string().default(""),
   duplicateTitle: z.enum(DUPLICATE_TITLE_MODES).default("warn"),
 });
 export type Intake = z.infer<typeof intakeSchema>;
-// The `submit` keys of .github/apm.example.yml: the language of GitHub text. The same rules are checked by workflow/lib/config.mjs.
+// The `submit` keys of .github/apm/config.yml: the language of GitHub text. The same rules are checked by workflow/lib/config.mjs.
 export const submitSchema = z.object({
   language: z.string().refine((s) => LANGUAGE_TAG.test(s), "a language tag such as en or zh-CN").default("en"),
 });

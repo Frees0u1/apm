@@ -33,7 +33,7 @@ export function removedPaths(raw) {
 export function upgradeProfiles(store, now = Date.now(), { stateDir = null } = {}) {
   const out = [];
   const stamp = new Date(now).toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
-  const activeName = typeof store.active === "function" ? store.active() : null;
+  const activeName = store.selection().name;
   const rewrite = (file, fn) => {
     const text = fs.readFileSync(file, "utf8");
     const doc = YAML.parseDocument(text);
@@ -50,8 +50,8 @@ export function upgradeProfiles(store, now = Date.now(), { stateDir = null } = {
     atomicWrite(file, next);
     out.push({ file, removed });
   };
-  for (const name of store.localProfiles()) {
-    rewrite(store.profileFile(name), (doc) => {
+  for (const name of activeName && fs.existsSync(store.machineProfileFile(activeName)) ? [activeName] : []) {
+    rewrite(store.machineProfileFile(name), (doc) => {
       const changes = [];
       const ov = doc.get("overseer", true);
       if (YAML.isMap(ov)) {

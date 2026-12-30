@@ -9,7 +9,7 @@ import { afterEach, test } from "node:test";
 import { settingsSchema, type Settings } from "../shared/contracts.ts";
 import { useStore } from "../server/config.ts";
 import { clearWorkflowCache, repoWorkflow, WORKFLOW_FILES } from "../server/workflow.ts";
-import { W1, W2 } from "../shared/repo-config.mjs";
+import { E1, W2 } from "../shared/repo-config.mjs";
 
 const SCRIPT = `#!/bin/sh
 D="$FAKE_GH_DIR"
@@ -62,12 +62,12 @@ test("new file only: it is read, with no warning (the old path is probed once fo
   assert.ok(t.calls().some((c) => c.includes(`contents/${OLD}`)), "the old path is probed once for W2");
 });
 
-test("old shared file only: it is read with W1", async () => {
+test("old shared file only: E1 before parsing", async () => {
   const t = rig({ [OLD]: config("old-boss") });
   const w = await repoWorkflow(t.repo);
   assert.equal(w.file, OLD);
-  assert.deepEqual(w.workflow.maintainers, ["old-boss"]);
-  assert.equal(w.warning, W1);
+  assert.notDeepEqual(w.workflow.maintainers, ["old-boss"]);
+  assert.equal(w.error, E1);
 });
 
 test("both shared files: the new file is used, with W2, and the files are never merged", async () => {
@@ -87,7 +87,7 @@ test("the v1 file is read last and gets neither warning", async () => {
   const both = rig({ [OLD]: config("old-boss"), [V1]: config("v1-boss") });
   const o = await repoWorkflow(both.repo);
   assert.equal(o.file, OLD, "the v1 file is not read when a shared file exists");
-  assert.equal(o.warning, W1);
+  assert.equal(o.error, E1);
 });
 
 test("no file: the defaults, with no warning", async () => {
