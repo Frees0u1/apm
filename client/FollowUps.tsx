@@ -268,7 +268,7 @@ function HistoryList({ reports, shown, history, onPick, head }: {
     <View style={{ gap: space[1] }}>
       <Text accessibilityRole="header" style={head}>{t("followUp.history")}</Text>
       {history.error ? <FeedRetry text={t("common.loadFailed", { what: t("followUp.history"), error: history.error })} what={t("followUp.history")} onRetry={history.retry} /> : null}
-      {history.loading && reports.length <= 1 ? <Skeleton h={36} r={radius.control} /> : null}
+      {history.loading && reports.length <= 1 ? <Skeleton h={touch ? touchBox.minHeight : 36} r={radius.control} /> : null}
       {reports.slice(1).map((r) => (
         <Press key={r.at} accessibilityRole="button" accessibilityLabel={t("followUp.historyOpen", { time: whenText(r.at, timeZone), status: statusText(r.status, t) })} accessibilityState={{ selected: shown === r }}
           onPress={() => onPick(r.at)} style={{ ...(touch ? touchBox : { minHeight: 36 }), justifyContent: "center", paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: shown === r ? c.surface2 : "transparent" }}>

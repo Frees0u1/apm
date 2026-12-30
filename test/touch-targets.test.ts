@@ -15,6 +15,13 @@ test("Phone controls use a real 44 by 44 layout box", () => {
     const body = file.split(`function ${control}(`)[1].split("\n}\n")[0];
     const targets = body.match(/touch \? (?:\{ \.\.\.)?touchBox/g);
     assert.equal(targets?.length, control === "ItemRow" ? 2 : 1, control);
+    if (control === "FilterRow") {
+      assert.match(body, /gap: space\[2\]/);
+      assert.match(body, /hitSlop=\{touch \? undefined : space\[1\]\}/);
+    }
+    if (control === "HistoryList") {
+      assert.match(body, /<Skeleton h=\{touch \? touchBox.minHeight : 36\}/);
+    }
   }
   assert.match(source("NeedsYou"), /<Btn .*label=\{letters.get/);
   assert.match(kit, /minHeight: touch \|\| p.full \? 44/);

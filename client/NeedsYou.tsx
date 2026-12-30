@@ -779,7 +779,7 @@ function FilterRow({ chips, active, onPick }: { chips: { key: NeedsFilter; label
     <View accessibilityRole="tablist" accessibilityLabel={t("needsYou.filter.label")} style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
       {chips.map((chip) => (
         <Press key={chip.key} accessibilityRole="tab" accessibilityLabel={`${t(chip.labelKey)}, ${chip.count}`} accessibilityState={{ selected: active === chip.key }} aria-selected={active === chip.key}
-          hover={false} hitSlop={touch ? undefined : 6} style={touch ? { ...touchBox, alignItems: "center", justifyContent: "center" } : undefined} onPress={() => onPick(chip.key)}>
+          hover={false} hitSlop={touch ? undefined : space[1]} style={touch ? { ...touchBox, alignItems: "center", justifyContent: "center" } : undefined} onPress={() => onPick(chip.key)}>
           <Chip label={t(chip.labelKey)} count={chip.count} selected={active === chip.key} />
         </Press>
       ))}
