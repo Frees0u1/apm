@@ -106,6 +106,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.providers.resumeInheritedA11y": "为 {key} 恢复 {target}",
   "engine.providers.toggleA11y": "{verb} {key}",
   "engine.providers.empty": "没有可显示的提供方",
+  "engine.providers.exhaustion": "约剩 {time}",
   "engine.supervisorMode.idle": "空闲",
   "engine.supervisorMode.idleText": "什么都不做：没有事件会送达 Agent，也不产生任何费用。适合你自己操作 APM 时使用。",
   "engine.supervisorMode.copilot": "Copilot",

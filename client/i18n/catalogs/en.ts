@@ -149,6 +149,7 @@ const clientMessages = {
   "engine.providers.resumeInheritedA11y": "Resume {target} for {key}",
   "engine.providers.toggleA11y": "{verb} {key}",
   "engine.providers.empty": "No providers to show",
+  "engine.providers.exhaustion": "~{time} left",
   "engine.supervisorMode.idle": "Idle",
   "engine.supervisorMode.idleText": "Does nothing: no event reaches an agent and it costs nothing. For when you work with APM yourself.",
   "engine.supervisorMode.copilot": "Copilot",
