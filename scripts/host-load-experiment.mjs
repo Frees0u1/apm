@@ -122,6 +122,18 @@ export function ciWord(conclusions) {
   return conclusions.every((c) => c === "success") ? "success" : "failure";
 }
 
+// The CPU time that fseventsd used in one window: the sum of the positive steps between successive readings.
+// A reading that is lower than the one before it means that the daemon restarted: it counts as a restart and adds zero.
+export function cpuGrowth(cpu) {
+  let growth = 0;
+  let restarts = 0;
+  for (let i = 1; i < cpu.length; i++) {
+    if (cpu[i] > cpu[i - 1]) growth += cpu[i] - cpu[i - 1];
+    else if (cpu[i] < cpu[i - 1]) restarts++;
+  }
+  return { growth: cpu.length ? round(growth, 2) : null, restarts };
+}
+
 function windowFigures({ samples, testRuns, runs, ci }) {
   const rss = samples.map((s) => s.rssMB).filter(Number.isFinite);
   const cpu = samples.map((s) => s.cpuSeconds).filter(Number.isFinite);
@@ -136,7 +148,7 @@ function windowFigures({ samples, testRuns, runs, ci }) {
     changed: settings.size > 1,
     fseventsd: {
       rssMB: { first: rss[0] ?? null, last: rss.at(-1) ?? null, max: rss.length ? Math.max(...rss) : null, growth: rss.length ? rss.at(-1) - rss[0] : null },
-      cpuSeconds: { first: cpu[0] ?? null, last: cpu.at(-1) ?? null, growth: cpu.length ? cpu.at(-1) - cpu[0] : null },
+      cpuSeconds: { first: cpu[0] ?? null, last: cpu.at(-1) ?? null, ...cpuGrowth(cpu) },
     },
     probe: { n: probes.length, timeouts: probes.length - probeOk.length, p50: percentile(probeOk, 50), p95: percentile(probeOk, 95), max: probeOk.length ? Math.max(...probeOk) : null },
     load5: { avg: load.length ? round(load.reduce((a, b) => a + b, 0) / load.length, 2) : null, max: load.length ? Math.max(...load) : null },
@@ -171,7 +183,7 @@ function format(r) {
     const f = w.fseventsd;
     lines.push("", `Window ${name}: ${w.samples} samples${w.changed ? " (CHANGED: dispatch.capacity or testSlots differ inside this window)" : ""}`);
     lines.push(`  fseventsd memory MB: first ${show(f.rssMB.first)}, last ${show(f.rssMB.last)}, max ${show(f.rssMB.max)}, growth ${show(f.rssMB.growth)}`);
-    lines.push(`  fseventsd CPU seconds: first ${show(f.cpuSeconds.first)}, last ${show(f.cpuSeconds.last)}, growth ${show(f.cpuSeconds.growth)}`);
+    lines.push(`  fseventsd CPU seconds: first ${show(f.cpuSeconds.first)}, last ${show(f.cpuSeconds.last)}, growth ${show(f.cpuSeconds.growth)}${f.cpuSeconds.restarts ? ` (fseventsd restarted ${f.cpuSeconds.restarts} time${f.cpuSeconds.restarts === 1 ? "" : "s"} in this window; the growth adds the steps between restarts)` : ""}`);
     lines.push(`  probe delay ms: p50 ${show(w.probe.p50)}, p95 ${show(w.probe.p95)}, max ${show(w.probe.max)}, timeouts ${w.probe.timeouts} of ${w.probe.n}`);
     lines.push(`  load average (5 min): avg ${show(w.load5.avg)}, max ${show(w.load5.max)}`);
     lines.push(`  full runs: ${w.fullRuns.n} (container ${w.fullRuns.container}, host after fallback ${w.fullRuns.fallbacks}), wall ms p50 ${show(w.fullRuns.wallMs.p50)}, p95 ${show(w.fullRuns.wallMs.p95)}`);
@@ -193,14 +205,47 @@ function readLines(file) {
   }
 }
 
+const RUNS_PER_HEAD = 20;
+const GH_OPTIONS = { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 };
+const runConclusion = (r) => (r.status === "completed" ? r.conclusion : null);
+
 // The CI conclusion of a head with `gh`: the conclusions of its workflow runs, or null on any failure.
 export function ghCi(head, runner = execFileSync) {
   try {
-    const out = runner("gh", ["run", "list", "--commit", head, "--json", "status,conclusion", "--limit", "20"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
-    return ciWord(JSON.parse(out).map((r) => (r.status === "completed" ? r.conclusion : null)));
+    const out = runner("gh", ["run", "list", "--commit", head, "--json", "status,conclusion", "--limit", String(RUNS_PER_HEAD)], GH_OPTIONS);
+    return ciWord(JSON.parse(out).map(runConclusion));
   } catch {
     return null;
   }
+}
+
+// The CI conclusions of all heads from one `gh` call: a Map from the full head SHA to its word (the latest 20 runs of the head),
+// or null when the call fails or its output is not a list. A head that is not in the Map is not in the latest 1000 runs.
+export function ghCiBatch(runner = execFileSync) {
+  try {
+    const rows = JSON.parse(runner("gh", ["run", "list", "--json", "headSha,status,conclusion", "--limit", "1000"], GH_OPTIONS));
+    if (!Array.isArray(rows)) return null;
+    const groups = new Map();
+    for (const r of rows) {
+      if (typeof r?.headSha !== "string") continue;
+      const list = groups.get(r.headSha) ?? [];
+      if (list.length < RUNS_PER_HEAD) list.push(runConclusion(r));
+      groups.set(r.headSha, list);
+    }
+    return new Map([...groups].map(([head, list]) => [head, ciWord(list)]));
+  } catch {
+    return null;
+  }
+}
+
+// The `ci(head)` of a report: one lazy batch call on the first head, then a call for each head that the batch does not hold.
+// A failed batch sends every head to the call for one commit. A head in the batch with a run in progress stays unknown.
+export function makeGhCi(runner = execFileSync) {
+  let batch;
+  return (head) => {
+    if (batch === undefined) batch = ghCiBatch(runner);
+    return batch?.has(head) ? batch.get(head) : ghCi(head, runner);
+  };
 }
 
 const time = (value, name) => {
@@ -248,7 +293,7 @@ function runReport(values, { dir }, io) {
     io.err(e.message);
     return 2;
   }
-  io.out(report({ samples: readLines(path.join(dir, SAMPLES_FILE)), testRuns: readLines(path.join(dir, RUNS_FILE)), runs: listRuns(dir), ci: (head) => ghCi(head) }, range).text);
+  io.out(report({ samples: readLines(path.join(dir, SAMPLES_FILE)), testRuns: readLines(path.join(dir, RUNS_FILE)), runs: listRuns(dir), ci: makeGhCi() }, range).text);
   return 0;
 }
 
