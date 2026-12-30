@@ -173,7 +173,7 @@ export const GROUPS = [
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "DecisionCard",
     controls: [
-      ["Answer", "{answerA11y(o)}"], ["Workflow answer", "{answerA11y(o, recommendedWorkflow?.id === o.id)}"],
+      ["Workflow answer", "{answerA11y(o, recommendedWorkflow?.id === o.id)}"],
       ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'], ["Copy run ID", '{t("needsYou.decision.copyRunA11y", { run: runId })}'],
       ["Start discussion", '{t("needsYou.decision.startDiscussionFor", { id: d.id })}'], ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'],
       ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}'], ["Cancel confirm", "{cancelConfirmA11y(o)}"],

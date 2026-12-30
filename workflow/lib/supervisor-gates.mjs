@@ -413,7 +413,7 @@ function reviewedCapture({ worktree, repo, state, defaultBranch }) {
   }
 }
 
-const capture =/^(npm run screenshots(?: --)?|node scripts\/screenshots\/run\.mjs)(?: --out (\.apm\/tmp\/[a-zA-Z0-9_-]+))?$/;
+const capture = /^(npm run screenshots(?: --)?|node scripts\/screenshots\/run\.mjs)(?: --out (\.apm\/tmp\/[a-zA-Z0-9_-]+))?$/;
 function safeCapture(root, command, host) {
   const match = capture.exec(command);
   if (!match || (match[2] && match[1] === "npm run screenshots") || !path.isAbsolute(root) || fs.realpathSync(root) !== path.resolve(root)) return false;
