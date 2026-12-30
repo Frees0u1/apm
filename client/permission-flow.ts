@@ -132,6 +132,15 @@ export function flowCrossings(l: FlowLayout): number {
   return n;
 }
 
+// How the chart SVG is drawn. The host Icon draws an SVG in a square box, and `meet` scales the viewBox to fit it. A viewBox
+// of the same size as the chart (w × h) is shrunk when h > w, and the bars then sit away from their labels. A square viewBox
+// that holds the chart at its top left corner is drawn at scale 1 with no offset, so a node at `x` is drawn at `x`.
+// The caller clips the square to the w × h chart box.
+export function flowViewport(w: number, h: number): { side: number; viewBox: string; align: "xMinYMin" } {
+  const side = Math.max(w, h);
+  return { side, viewBox: `0 0 ${side} ${side}`, align: "xMinYMin" };
+}
+
 // The outline of one ribbon, from the right edge of its source node to the left edge of its target node.
 export function ribbonPath(l: FlowLink, from: FlowNode, to: FlowNode, nodeW: number): string {
   const x0 = from.x + nodeW;

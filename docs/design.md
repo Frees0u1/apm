@@ -1217,7 +1217,7 @@ The charts are the tile trend lines, one muted line each, and the permission flo
 Frames: `stats-compact-light.png`, `stats-compact-dark.png`.
 
 - The window `Segmented` fills the first line and `Updated …` follows. The repository is the one the title selects (2.1), so Stats has no picker. The tiles form a 2×2 grid above the secondary `surface1` totals container, which wraps its items when narrow.
-- The permission flow panel keeps the heading (`Permission requests · 120`, the total) and drops the label of the first column, so the other labels fit 390 wide without a horizontal scroll: the columns are placed at 0, 12, 55 and 100% of the chart width, the last column's labels sit right of it, and labels use 11/500.
+- The permission flow panel keeps the heading (`Permission requests · 120`, the total) and drops the label of the first column, so the other labels fit 390 wide without a horizontal scroll: the chart leaves 132 for the last column's labels, which sit right of it, and the columns are placed at 0, 6, 50 and 100% of the chart width. A label shows its name and count, with no share, and the name is never cut. The chart SVG has a square viewBox that holds the chart at its top left corner, so each bar is drawn at the x of its label. Labels use 11/500.
 - By agent becomes a list in the same `surface1` group: a two-line row, at least 56 high. Line 1: the profile, with the median time (14/600) on the right. Line 2, 12 muted: `5 PRs · 4 merged · 2 revise · $12.40 · 48.1M`; a row with no cost or tokens leaves them out, so there is no `–`. Pull to refresh, as on the boards.
 
 ### 8.4 The PR summary's Agents section

@@ -17,7 +17,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
-import { flowPercent, flowSummary, layoutFlow, ribbonPath } from "./permission-flow";
+import { flowPercent, flowSummary, flowViewport, layoutFlow, ribbonPath } from "./permission-flow";
 import { checkoutSourceText, kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
@@ -279,16 +279,18 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
   const t = useT();
   const [width, setWidth] = useState(0);
   const tone = { allow: c.statusSuccess, deny: c.statusDanger, ask: c.statusWarning, neutral: c.foregroundMuted };
-  const labelW = compact ? 136 : 210;
-  // On a phone the first column is close to the second and has no label (the heading gives the total).
-  const cols: [number, number, number, number] = compact ? [0, 0.12, 0.55, 1] : [0, 1 / 3, 2 / 3, 1];
+  const labelW = compact ? 132 : 210;
+  // On a phone the first column is close to the second and has no label (the heading gives the total). The other three
+  // columns share the width so that each label has room for its name and count, and the last column shows no share.
+  const cols: [number, number, number, number] = compact ? [0, 0.06, 0.5, 1] : [0, 1 / 3, 2 / 3, 1];
   const w = Math.max(0, width - labelW);
   const layout = w > 0 ? layoutFlow(flow, { width: w, plot: compact ? 150 : 200, nodeW: FLOW_NODE_W, gap: FLOW_GAP, minH: FLOW_MIN_H, cols }) : null;
   const H = layout ? Math.ceil(layout.height) : 0;
   const at = new Map((layout?.nodes ?? []).map((n) => [n.id, n]));
   const ribbons = (layout?.links ?? []).map((l) => `<path d="${ribbonPath(l, at.get(l.from)!, at.get(l.to)!, FLOW_NODE_W)}" fill="${tone[l.tone]}" fill-opacity="0.28"/>`).join("");
   const bars = (layout?.nodes ?? []).map((n) => `<rect x="${n.x}" y="${n.y}" width="${FLOW_NODE_W}" height="${n.h}" rx="2" fill="${tone[n.tone]}"/>`).join("");
-  const svg = layout ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${H}" preserveAspectRatio="xMidYMid meet">${ribbons}${bars}</svg>` : "";
+  const view = flowViewport(w, H);
+  const svg = layout ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${view.viewBox}" preserveAspectRatio="${view.align} meet">${ribbons}${bars}</svg>` : "";
   return (
     <View style={{ gap: space[2] }}>
       <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{compact ? t("stats.permissionFlow.headingCount", { n: flow.requests }) : t("stats.permissionFlow.heading")}</Text>
@@ -299,8 +301,8 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
           <View accessible accessibilityLabel={flowSummary(flow, t)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
             {layout ? (
               <>
-                <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "center", justifyContent: "center" }}>
-                  <Icon icon={{ svg }} size={w} />
+                <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "flex-start", justifyContent: "flex-start" }}>
+                  <Icon icon={{ svg }} size={view.side} />
                 </View>
                 {layout.nodes.filter((n) => !(compact && n.col === 0)).map((n) => {
                   const last = n.col === 3;
@@ -310,7 +312,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
                     <View key={n.id} style={{ position: "absolute", left: n.x + FLOW_NODE_W + space[1], top: n.y + n.h / 2 - FLOW_LINE / 2, width: last ? labelW - FLOW_NODE_W - space[1] : (next - cols[n.col]) * (w - FLOW_NODE_W) - FLOW_NODE_W - space[2], overflow: "hidden", flexDirection: "row", gap: space[1], alignItems: "center" }}>
                       <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted }}>{t(n.labelKey)}</Text>
                       <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{n.value}</Text>
-                      {!compact || last ? <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text> : null}
+                      {!compact ? <Text style={{ fontSize: compact ? type.caption.fontSize : type.meta.fontSize, lineHeight: FLOW_LINE, color: c.foregroundMuted, fontVariant: TABULAR }}>{flowPercent(n.value, flow.requests)}</Text> : null}
                     </View>
                   );
                 })}

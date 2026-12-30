@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { t } from "../client/i18n/index.ts";
 import { permissionFlowSchema, type PermissionFlow } from "../shared/stats.ts";
-import { flowCrossings, flowEdges, flowSummary, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
+import { flowCrossings, flowEdges, flowSummary, flowViewport, layoutFlow, ribbonPath } from "../client/permission-flow.ts";
 
 const flow = (o: Partial<PermissionFlow> = {}): PermissionFlow => ({
   requests: 100, whitelist: 60, blacklist: 10, escalated: 30, autopilot: 8,
@@ -83,6 +83,30 @@ test("ribbonPath draws valid SVG inside the chart", () => {
     const d = ribbonPath(k, at.get(k.from)!, at.get(k.to)!, SIZE.nodeW);
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE.width} ${Math.ceil(l.height)}"><path d="${d}" fill="#000"/></svg>`;
     assert.equal(findSvgIconProblem(svg), null);
+  }
+});
+
+// The `meet` rule of SVG: scale to fit the square box, then place by the align value. Returns where x = 0 and x = 1 land.
+function meetX(viewBox: string, align: string, box: number): { scale: number; offsetX: number; offsetY: number } {
+  const [, , vw, vh] = viewBox.split(" ").map(Number);
+  const scale = Math.min(box / vw, box / vh);
+  const free = (box - vw * scale);
+  const freeY = (box - vh * scale);
+  return { scale, offsetX: align.startsWith("xMin") ? 0 : free / 2, offsetY: align.includes("YMin") ? 0 : freeY / 2 };
+}
+
+test("meetX: the old w x h viewBox in a w box shrinks a tall phone chart (the fault)", () => {
+  assert.ok(meetX("0 0 190 260", "xMidYMid", 190).scale < 1);
+});
+
+test("flowViewport: a node is drawn at its own x when the chart is narrower or wider than it is tall", () => {
+  for (const [w, h] of [[190, 260], [520, 200], [200, 200]]) {
+    const v = flowViewport(w, h);
+    const m = meetX(v.viewBox, v.align, v.side);
+    assert.equal(m.scale, 1, `${w}x${h} scale`);
+    assert.equal(m.offsetX, 0, `${w}x${h} x offset`);
+    assert.equal(m.offsetY, 0, `${w}x${h} y offset`);
+    assert.ok(v.side >= w && v.side >= h);
   }
 });
 
