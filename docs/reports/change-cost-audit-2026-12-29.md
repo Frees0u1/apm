@@ -49,7 +49,7 @@ The writer and mutex pairs already share implementations. The workflow files re-
 `npm run unused-exports` reported 318 candidates. #1473 covers the scan. I checked names with `rg -n -w -e 'name1|name2|…'` using all 318 names. A missing importer alone cannot prove that a function is dead.
 
 - `useEngineWaits` has one hit at `client/RepoEngines.tsx:38`. No caller uses its fallback count. A change there cannot correct a stale chip. Check the live feed from #2156 instead.
-- `PrPreview` has one hit at `shared/contracts.ts:669`. This is a type. Removing it can break a type import even though the board still runs.
+- `rg -n -w PrPreview` found no importer in the repository. The only code hit is the type at `shared/contracts.ts:669`. Removing this alias leaves the schema export at line 668 intact.
 - `REASONS` has one hit at `scripts/eva/eslint-suppressions.mjs:23`. Check the collector contract from #1216 before removing it. I found no direct caller for these names. I make no claim about external callers or computed property access.
 
 The private lexer defaults `lits` to an empty array at `workflow/lib/parse-cmd.mjs:78`. Its only call at line 363 always supplies `cut.lits` from line 355. A change to the default cannot change heredoc parsing. Keep the explicit argument.
