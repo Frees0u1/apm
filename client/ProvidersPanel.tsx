@@ -1,20 +1,42 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import { Animated, Easing, Platform, Text, View } from "react-native";
 import { machineProfileUse, machineProviderPause, type MachineFeed } from "../shared/contracts";
 import { providerPauses, providerTiles } from "../shared/panel";
 import { useAct } from "./act";
 import { VendorMark } from "./Agents";
 import { answered, MACHINE_SCOPE } from "./answered";
 import { useT } from "./i18n";
-import { PickRow, Press, Sheet, Spinner, useUi } from "./kit";
+import { PickRow, Press, Sheet, useUi } from "./kit";
 import { runningIndicatorLabel } from "./engine-text";
+import { useAnimatedValue } from "./motion";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
 import { TABULAR, optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 import { vendorOf } from "./vendor-icons";
+
+const useNativeDriver = Platform.OS !== "web";
+
+// The running mark: an accent arc turns around a still accent dot. Reduced motion stops the arc.
+function RunningMark({ color }: { color: string }) {
+  const { reduceMotion } = useUi();
+  const turn = useAnimatedValue(0);
+  useEffect(() => {
+    if (reduceMotion) { turn.stopAnimation(); turn.setValue(0); return; }
+    turn.setValue(0);
+    const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 1200, easing: Easing.linear, useNativeDriver, isInteraction: false }));
+    loop.start();
+    return () => loop.stop();
+  }, [reduceMotion, turn]);
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
+      <Animated.View style={{ position: "absolute", width: 16, height: 16, borderRadius: radius.pill, borderWidth: 2, borderColor: "transparent", borderTopColor: color, borderRightColor: color, borderBottomColor: color, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }} />
+      <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: color }} />
+    </View>
+  );
+}
 
 export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
   const { c, compact } = useUi();
@@ -87,9 +109,8 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
                 <QuotaMeters provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
                 {runningLabel ? (
                   <View accessible accessibilityLabel={runningLabel} style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[1] }}>
-                    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: c.statusSuccess }} />
-                    <Spinner color={c.foregroundMuted} />
-                    <Text style={{ ...type.caption, color: c.foreground, fontVariant: TABULAR }}>{runningCount}</Text>
+                    <RunningMark color={c.accent} />
+                    <Text style={{ ...type.caption, color: c.foregroundMuted, fontVariant: TABULAR }}>{runningCount}</Text>
                   </View>
                 ) : null}
               </View>
