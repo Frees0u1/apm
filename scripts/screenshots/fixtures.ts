@@ -221,6 +221,7 @@ const out = {
     { key: "Daemon log", pattern: null, shape: "Daemon log", grantable: false, count7d: 0, reason: "The run could not read ~/.paseo/daemon.log.", whyMsg: { key: "kit.followUpMissing.why.tier0", vars: { id: "fu-1" } } },
     { key: "gh issue view <n> --repo <owner>/<repo>", pattern: null, shape: "gh issue view <n> --repo <owner>/<repo>", grantable: false, count7d: 0, reason: "GraphQL could not resolve the repository", whyMsg: { key: "kit.followUpMissing.why.unmatched", vars: { id: "fu-1" } } },
   ] },
+  "apm.follow-up.rewrite": { question: "Does every PR in the merge queue show on the board within one tick? Read the tab open records, not the daemon log.", hints: ["Compare apm-flow merge-queue with the board", "Use the tab open records"] },
   "apm.follow-up.get": { title: "Do all queued PRs appear on the board?", question: "Does every PR in the merge queue show on the board within one tick?", subject: 12, hints: ["Compare apm-flow merge-queue with the board", "Check the queue after a restart"], until: "2027-02-28" },
   // The match count of the Add permission entry sheet. The names are strings so a --ref run still builds against a base without the RPC.
   "apm.permissions.replay": { matched: 3, total: 41, unjudged: 0, skipped: 0 },
