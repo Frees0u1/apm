@@ -53,6 +53,7 @@ import { recordMergeQueue } from "./merge-queue.mjs";
 import { cleanClosedIssues } from "./cleanup.mjs";
 import { closedSyncMainRuns, reconcileClosedSyncMainStalls } from "./post-merge.mjs";
 import { planJobs, readyFromSnapshot, readySkipped, sizeFromPlans } from "./planning.mjs";
+import { makeDuplicateChecker } from "./duplicate-work.mjs";
 export { readyFromSnapshot };
 import { reviewStep } from "./reviews.mjs";
 import { applyDecision, openStallDecisions } from "./stalled.mjs";
@@ -791,7 +792,8 @@ async function tickOnce(engine, meter) {
   result.reviewJobs = review.map((j) => j.pr);
   // Planning: Ready and Backlog issues without a current plan get a planner (planning.mjs); a valid plan gives
   // its issue the Size label it lacks.
-  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled]), []);
+  const duplicateCheck = makeDuplicateChecker({ state: engineState(engine), gh: engine.gh ?? null, defaultBranch: snap?.defaultBranch ?? null, now: engine.now(), rateLimited });
+  const planned = await step("planning", () => planJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs, ...signalled], { duplicateCheck }), []);
   Object.assign(result, { planJobs: planned.map((j) => j.issue), readySkipped: readySkipped(engine, snap, readyFromSnapshot(snap, engine.config, listRuns(engineState(engine))), planned) });
   result.sized = rateLimited ? [] : await step("plan-sizes", () => sizeFromPlans(engine, snap), []);
   // Scheduled follow-up reports: a due record queues one job (when a provider can start), so fill admits it in this tick.
@@ -804,13 +806,13 @@ async function tickOnce(engine, meter) {
   const blocked = new Set();
   const filled = rateLimited || quotaPaused
     ? (await step("fill", () => { if (incomingJobs.length) enqueueJobs(engineState(engine), incomingJobs, engine.now()); }, null), { started: [], admitted: [], refused: [] })
-    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, blocked, skillsDrift: tickSkillsDrift }), { started: [], admitted: [], refused: [] });
+    : await step("fill", () => fill(engine, incomingJobs, snap, { rateLimited, blocked, skillsDrift: tickSkillsDrift, duplicateCheck }), { started: [], admitted: [], refused: [] });
   result.started = filled.started;
   result.admitted = filled.admitted.map((a) => ({ job: a.job, provider: a.decision.provider }));
   result.refused = filled.refused;
   result.dropped = filled.dropped ?? [];
   // 4b. Backlog promotion: promote eligible Backlog issues when Ready leaves free implementer capacity and quota.
-  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled, blocked), []);
+  result.promoted = rateLimited ? [] : await step("backlog", () => promoteBacklog(engine, snap, filled, blocked, { duplicateCheck }), []);
   await step("quota-refresh", () => refreshBlockedUsage(engine, blocked), null);
   // The order the engine takes new Ready and Backlog work, for the board (queue.mjs dispatchOrder); a dry run writes none.
   if (!engine.dryRun && snap) await step("dispatch-order", () => recordDispatchOrder(engine, snap), null);

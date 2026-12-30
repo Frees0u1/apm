@@ -19,6 +19,8 @@ export default {
     "kit.decision.option.reply.label": "Reply",
     "kit.decision.option.replyVerifier.effect": "your answer (the note) is posted on the PR and the verifier runs again",
     "kit.decision.option.replyWorker.effect": "your answer (the note) is posted on the issue and the worker goes on with it",
+    "kit.decision.duplicate.issue.question": "{target} has the same title as completed issue #{matchNumber}{matchTitle}. Work did not start. How should APM handle it?",
+    "kit.decision.duplicate.pr.question": "{target} has the same title as merged PR #{matchNumber}{matchTitle}. Work did not start. How should APM handle it?",
     "kit.decision.option.giveUp.label": "Give up",
     "kit.decision.option.giveUpVerifier.effect": "the PR is given up: its runs stop and it closes",
     "kit.decision.option.giveUpWorker.effect": "the work is given up: its runs stop, its PR closes and the issue goes back to Triage",

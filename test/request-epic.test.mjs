@@ -66,7 +66,12 @@ function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate 
       const i = byNum(args.find((x) => x.startsWith("number=")).slice(7));
       return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: parents.has(i.number) ? { number: parents.get(i.number) } : null, projectItems: { nodes: [] } } } } });
     }
-    if (args[0] === "api" && String(args[1]).includes("/issues?")) return JSON.stringify([issues.map((i) => ({ ...i, labels: i.labels.map((name) => ({ name })) }))]);
+    if (args[0] === "api" && String(args[1]).includes("/issues?")) return JSON.stringify([issues.map((i) => ({ ...i, parent: parents.get(i.number), labels: i.labels.map((name) => ({ name })) }))]);
+    if (args[1]?.endsWith("/dependencies/blocked_by?per_page=100")) {
+      const prefix = args[1].split("?")[0];
+      const targets = [...issues, { number: 7, id: 9007 }];
+      return JSON.stringify([targets.filter((i) => relations.has(`api -X POST ${prefix} -F issue_id=${i.id}`))]);
+    }
     if (args[0] === "api" && args[1] === "-X" && args[2] === "POST" && args[3] === "repos/acme/app/issues") {
       const f = (k) => args.flatMap((x, j) => (x === "-f" && args[j + 1].startsWith(`${k}=`) ? [args[j + 1].slice(k.length + 1)] : []));
       const i = input !== undefined ? store(JSON.parse(input)) : store({ title: f("title")[0], body: f("body")[0], labels: f("labels[]") });
@@ -91,7 +96,7 @@ function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate 
       return "{}";
     }
     const get = /^api repos\/acme\/app\/issues\/(\d+)$/.exec(a);
-    if (get) return JSON.stringify({ id: byNum(get[1])?.id ?? 9000 + Number(get[1]) });
+    if (get) return JSON.stringify({ id: byNum(get[1])?.id ?? 9000 + Number(get[1]), parent: parents.get(Number(get[1])) });
     throw new Error(`unexpected gh call: ${a}`);
   };
   return { gh, issues, calls, creates: () => calls.filter((c) => c.a.startsWith("api -X POST repos/acme/app/issues ") || c.a === "api -X POST repos/acme/app/issues --input -").length };
@@ -196,6 +201,28 @@ describe("request file: epic drafts", () => {
     assert.equal(repo.calls.slice(before).some((c) => /-X (POST|PATCH)/.test(c.a)), false);
   });
 
+  it("repairs missing links on a recorded child once, even when two keys share it", () => {
+    const parent = { body: "- [ ] #20 K <!-- apm:child a -->" };
+    const child = { number: 20, id: 9020, title: "K", body: "Part of #9." };
+    const writes = [];
+    const blocked = [];
+    const gh = {
+      json: (_, path) => path.includes("blocked_by") ? [blocked] : path.endsWith("/20") ? child : { id: 9007 },
+      gh: (...args) => {
+        writes.push(args);
+        if (args[3].endsWith("sub_issues")) child.parent = 9;
+        if (args[3].endsWith("blocked_by")) blocked.push({ number: 7 });
+        if (args.includes("PATCH")) parent.body = args.at(-1).slice(5);
+      },
+    };
+    const children = ["a", "b"].map((key) => ({ key, title: "K", dependsOn: [7] }));
+    const file = () => fileChildren(gh, CONFIG, parent, 9, children, "Ready", { openIssues: [child] });
+    assert.deepEqual(file(), [{ key: "b", issue: 20, state: "Ready", reused: true }]);
+    assert.deepEqual(file(), []);
+    assert.equal(writes.length, 3);
+    assert.deepEqual(filedChildren(parent.body), { a: 20, b: 20 });
+  });
+
   it("a stop before an item is created: the rerun files the missing items only", () => {
     // The epic create reaches GitHub, then the first item create throws before it is stored.
     const repo = fakeRepo({ crash: (a) => a.includes("title=First") });
@@ -233,6 +260,7 @@ describe("request file: epic drafts", () => {
     const again = run(repo);
     assert.equal(again.ok, true, formatFile(again));
     assert.equal(repo.issues.length, 3, "no second copy of item b");
+    assert.equal(repo.calls.filter((c) => c.a.includes("POST") && c.a.includes("blocked_by")).length, 2);
     const b = again.items.find((i) => i.key === "b");
     assert.equal(b.created, false);
     assert.match(b.note, /already in state Ready/);
@@ -366,9 +394,29 @@ describe("children: the trailer and existing options", () => {
     assert.equal(patches[0], "body=Intro\n\n## Children\n\n- [ ] #77 K <!-- apm:child k -->\n\n<!-- apm:request x -->");
   });
 
+  it("prefers direct children and preserves a sibling's native parent within the epic", () => {
+    const parent = { number: 9, body: "Part of #1." };
+    const epic = { number: 1, labels: ["Epic"], body: "- [ ] #8 Other <!-- apm:child A -->" };
+    const item = { number: 8, body: "- [ ] #12 Shared <!-- apm:child B -->" };
+    const issues = [epic, item, { number: 12, title: "Shared", parent: 8, blockedBy: [20] },
+      { number: 20, title: "K", parent: 8 }, { number: 23, title: "[codex] k", body: "Part of #9." },
+      { number: 22, id: 9022, title: "K", parent_issue_url: "issues/9" }, { number: 3, title: "K", parent: 9, state: "closed" },
+      { number: 4, title: "K", parent: 9, pull_request: {} }, { number: 5, title: "K", body: "See Part of #9." },
+      { number: 6, title: "K", parent: 2 }, { number: 2, labels: ["Epic"] }];
+    const writes = [];
+    const gh = {
+      gh: (...args) => writes.push(args),
+      json: (_, path) => path.includes("blocked_by") ? [[{ number: 20 }]] : issues.find((i) => path.endsWith(`/${i.number}`)),
+    };
+    const children = [{ key: "a", title: "K", dependsOn: [] }, { key: "b", title: "Shared", dependsOn: ["a", 20, 12] }];
+    const result = fileChildren(gh, CONFIG, parent, 9, children, "Ready", { openIssues: issues });
+    assert.deepEqual(result.map((c) => [c.issue, c.reused]), [[22, true], [12, true]]);
+    assert.equal(writes.filter((a) => a.includes("POST")).length, 1);
+  });
+
   it("without the options a child body and the parent body are as before", () => {
     const made = [];
-    const gg = { json: (...a) => { made.push(a); return { number: 5, id: 1 }; }, gh: () => "" };
+    const gg = { openIssues: () => [], json: (...a) => { made.push(a); return { number: 5, id: 1 }; }, gh: () => "" };
     fileChildren(gg, CONFIG, { labels: ["Priority:P1"], body: "Parent" }, 9, [{ key: "k", title: "K", body: "b", dependsOn: [] }], "Ready");
     assert.ok(made[0].includes("body=b\n\nPart of #9."));
   });
@@ -427,14 +475,15 @@ describe("duplicate open-issue checks for epic drafts", () => {
     assert.equal(errFile.stage, "validate");
     assert.equal(errRepo.creates(), 0);
 
-    // fileRequest under off: skips state=open lookup.
+    // With intake checks off, only the shared filer reads open issues.
     const offCfg = { ...CONFIG, intake: { ...CONFIG.intake, duplicateTitle: "off" } };
     const offRepo = fakeRepo();
     offRepo.issues.push({ number: 21, id: 9021, html_url: "https://github.com/acme/app/issues/21", title: "Second", body: "Other", labels: ["Triage"], type: "Task" });
     const offFile = fileRequest(DRAFT, { gh: offRepo.gh, config: offCfg, repo: "acme/app", requestId: "ep-dup-o" });
     assert.equal(offFile.ok, true, formatFile(offFile));
     assert.equal(offFile.warnings, undefined);
-    assert.equal(offRepo.calls.some((c) => c.a.includes("state=open")), false);
+    assert.equal(offRepo.calls.filter((c) => c.a.includes("state=open")).length, 1);
+    assert.equal(offRepo.issues.length, 4);
 
     // Retrying an already-filed epic with the same --request-id under error mode does not fail against its own epic or items.
     const retryRepo = fakeRepo();
@@ -460,6 +509,7 @@ describe("duplicate open-issue checks for epic drafts", () => {
     const resumed = fileRequest(sameTitleDraft, { gh: partialRepo.gh, config: strictCfg, repo: "acme/app", requestId: "ep-same-title" });
     assert.equal(resumed.ok, true, formatFile(resumed));
     assert.equal(resumed.warnings, undefined);
-    assert.equal(partialRepo.issues.length, 3);
+    assert.equal(partialRepo.issues.length, 2);
+    assert.deepEqual(filedChildren(partialRepo.issues[0].body), { a: 101, b: 101 });
   });
 });
