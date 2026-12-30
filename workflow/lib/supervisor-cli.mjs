@@ -131,7 +131,7 @@ function grant({ dir, rest, paseoAgentId, option, fail, print }) {
 function start(c) {
   const { root, dir, paseoAgentId, flag, ctx, configStore, runPreflight, defaultProbe, print } = c;
   const { config, gh } = ctx();
-  const r = sessionLock.claimSession(dir, { force: flag("--force"), paseoAgentId });
+  const r = sessionLock.claimSession(dir, { force: flag("--force"), paseoAgentId, authorizedAgentId: supervisorMode.readMode(dir)?.authorizedAgentId ?? null });
   if (!r.ok) return refused(c, r);
   let pre = null;
   try {
@@ -150,7 +150,7 @@ function checkpointSub({ dir, print }) {
 
 function claim(c) {
   const { dir, paseoAgentId, flag, option, print } = c;
-  const r = sessionLock.claimSession(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
+  const r = sessionLock.claimSession(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId, authorizedAgentId: supervisorMode.readMode(dir)?.authorizedAgentId ?? null });
   if (!r.ok) return refused(c, r);
   if (r.resumed) return print(`supervisor ${r.lock.id} online (claim refreshed)`);
   if (r.other) print(`took over from ${sessionLock.describe(r.other)}`);
