@@ -447,6 +447,37 @@ An In flight PR row (`InFlightRowView`) has two lines at every width, at least 4
 
 Pressing a row opens the live agent of the PR. Without a live agent, it opens the review sheet (2.3.2). When the PR list does not have the PR, it opens the PR on GitHub. The accessible label names the action, the PR, the stage word, the position and the facts. Line 2 wraps so the full stall reason and clearing condition stay readable on a phone. Rows are not draggable. Each fact shows once: the copy follows the rule in Design direction (no repeated stage word).
 
+#### 2.3.0 In flight fact inventory
+
+The wire row carries structured facts beside the current text. The board reads each fact without parsing English text. Issue #2624 builds tags from these facts. The text stays unchanged in this issue.
+
+Card 1 is `#2610 [claude] Transfer the supervisor claim`. Card 2 is `#2609 [codex] Have the Autopilot supervisor diagnose`. The table lists each long text part, its fact class, its source line and the fact that the card keeps.
+
+| Long text part | Fact class | Source | Card keeps |
+| --- | --- | --- | --- |
+| waiting for 1 of 1 reviewer (running) | reviewer wait | `workflow/lib/engine/reviews.mjs:220` `recordedHold`, `workflow/lib/engine/reviews.mjs:192` `reviewSummary` | `merge.reviewers` as `{open: 1, planned: 1, statuses: ["running"]}` |
+| a maintainer approval of the current head skips them | approval hint | `workflow/lib/engine/reviews.mjs:198` `SKIP_HINT` | No fact. The hint is copy only. |
+| the reviewers report and the implementer addresses their findings | clears condition | `workflow/lib/engine/merge-queue.mjs:28` `HOLDS` reviewers | `merge.clears` |
+| 同步主分支 | wait kind sync | `shared/for-you.mjs:153` `waitForQueued`, `shared/for-you.mjs:137` `waitKindForInboxItem` | `wait.kind` as `sync` |
+| 队列第 4 位 | queue place | `shared/for-you.mjs:153` `waitForQueued` position, `workflow/lib/engine/queue.mjs:260` admit refusal | `wait.position` as 4 |
+| capacity: 5 of 5 implementer slots busy | capacity admission | `workflow/lib/engine/admit.mjs:147` `capacityGates`, `workflow/lib/engine/quota.mjs:256` is not the source | `wait.fact` as `{kind: capacity, role, busy: 5, cap: 5}`. Other fields are null. |
+| the implementer has 2 event(s) waiting (review-fix, sync-main) | inbox count and kinds | `workflow/lib/engine/merge.mjs:796` `implementerHoldOf`, `workflow/lib/engine/implementers.mjs:93` `setRefusal` | `merge.inbox` as `{count: 2, kinds: ["review-fix", "sync-main"]}` |
+| not sent: capacity: 5 of 5 implementer slots busy | binding refusal repeat of capacity | `workflow/lib/engine/implementers.mjs:111` `refusalText`, `workflow/lib/engine/implementers.mjs:116` `refusedEntries` | No new fact. The card keeps the capacity fact from the admission reason. This repeat adds no tag. |
+| paused: codex (quota: 5-hour 91% >= 90%, resets 2026-12-30T16:50:44Z until 2026-12-30T16:50:44.000Z, by engine) | paused admission with nested quota detail | `workflow/lib/engine/admit.mjs:180` `namedProvider`, `workflow/lib/engine/admit.mjs:412` `runtimeGates` | `merge.inbox.refusal` or `wait.fact` as `{kind: paused, provider: codex, by: engine}`. Window, percent and threshold are null here. |
+| quota: codex unavailable (5-hour 100% >= 90%, resets 2026-12-30T16:50:44Z) | quota admission | `workflow/lib/engine/admit.mjs:180` `namedProvider`, `workflow/lib/engine/quota.mjs:256` `quotaCheck` | `{kind: quota, provider: codex, window: 5-hour, percent, threshold, resetsAt}`. Role is set. By is null. |
+| resets 2026-12-30T16:50:44Z and until 2026-12-30T16:50:44.000Z | reset time in two formats for one reset | `workflow/lib/engine/quota.mjs:256` `quotaCheck`, `workflow/lib/engine/admit.mjs:412` `runtimeGates` why | The card keeps the short `resetsAt` fact from `quotaCheck`. The long `until` text adds no second tag. |
+| the implementer handles its waiting events | clears condition | `workflow/lib/engine/merge-queue.mjs:28` `HOLDS` implementer-inbox | `merge.clears` |
+| 1/3, 2/3 waiting for CI, 3/3 | merge step | `workflow/lib/engine/merge-queue.mjs:290` `entryOf` step | `merge.step` and `merge.position`. The step never repeats the stage word. |
+| paused: <reason> when the queue is paused | queue pause | `workflow/lib/engine/merge-queue.mjs` merge queue paused | `merge.paused` |
+
+Repeats in card 2:
+
+- Capacity shows two times. The admission reason shows it first. The `not sent` text repeats it. The card keeps one capacity tag from the first fact.
+- Quota shows as a pause and as an unavailable reason. The pause fact keeps provider and by. The quota fact keeps provider, window, percent, threshold and resetsAt. The nested quota detail inside the pause text adds no second quota tag.
+- One reset time shows in two formats. The short `resets ...Z` form is the fact. The long `until ...000Z` form adds no second time tag.
+
+The wire keeps `why`, `clears`, `paused` and each `reasons` string unchanged. Each new field is optional. A compact row leaves out each null fact. A row from an older engine still parses.
+
 Above In flight sits **Needs you**: its heading with the total, the filter row and the cards. When the model loaded with no error and nothing needs you, Needs you is one line: a check and `Nothing needs you`.
 
 **PR preview.** The full PR list waits for the `gh` login and the repository config. Until it answers, and while a read of it has failed, For you shows the engine's local snapshot in the list area (`PrPreviewList` in `client/ReviewBoard.tsx`, `apm.prs.preview`). A muted caption names the snapshot age (`Local snapshot from 3m ago. Links open GitHub.`). Each PR is one link row (44 tall, `#n  title`, a `link` role) that opens GitHub. The rows have no agent, checks, verifier or action columns, and they never open the review sheet. An empty snapshot says "No open pull requests in the snapshot". `prsView` in `client/repo-scope.ts` decides what shows: the full list when it read without error, else the preview of the selected repository, else a skeleton while loading. A failed list read, a failed login read or an error entry of the repository puts the preview in place of the PR rows, and the error banner with **Retry** stays above them. A successful read of the selected repository replaces the preview, also when it is empty. **Retry** reads the login, the list (with a fresh config read), and the preview again. A configured board opens when the login read fails (`boardGate`), so For you is reachable. **Kept PR list.** Before the preview, For you shows the last good PR list of an earlier session (docs/board.md "Kept reads"). `prsView` then returns the kind `kept`: the rows show, and a muted line says `Old data from 3m ago` (`client/KeptMark.tsx`). The review sheet opens on a kept row to read, with no **Approve**, **Accept**, **Request changes** or approve comment. A failed read keeps the rows and shows the error banner with **Retry**. The first fresh answer for the repository removes the line and brings the actions back. Tasks, Agents, Stats, Docs and Supervisor today use the same line over their own kept data.

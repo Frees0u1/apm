@@ -86,16 +86,19 @@ export function editBinding(state, issue, fn, now = Date.now()) {
   });
 }
 
-// Why admission did not send the binding's waiting events: `refusal` { kind, reasons, selfClearing, at }, written by
+// Why admission did not send the binding's waiting events: `refusal` { kind, reasons, reasonFacts, selfClearing, at }, written by
 // dispatchTurns only when the reasons change, removed when a turn begins or the inbox empties (editBinding).
 // `pinWait`: the pinned provider whose own pause or quota refused the turn. Its `since` survives a change of the reasons'
 // words (a pause's `until`), so the wait the quota-handoff card times is not restarted; it ends with the refusal.
-export function setRefusal(state, issue, { kind, reasons, selfClearing, pinWait = null }, now = Date.now()) {
+export function setRefusal(state, issue, { kind, reasons, reasonFacts, selfClearing, pinWait = null }, now = Date.now()) {
   return editBinding(state, issue, (b, cur) => {
-    const next = { kind, reasons, selfClearing: Boolean(selfClearing) };
+    const hasFacts = Array.isArray(reasonFacts);
+    const facts = hasFacts ? reasonFacts : undefined;
+    const next = { kind, reasons, ...(hasFacts ? { reasonFacts: facts } : {}), selfClearing: Boolean(selfClearing) };
     const old = cur?.refusal;
     const same = (old?.pinWait?.provider ?? null) === pinWait;
-    if (!cur || (old && same && old.kind === kind && old.selfClearing === next.selfClearing && JSON.stringify(old.reasons) === JSON.stringify(reasons))) return null;
+    const oldFacts = Array.isArray(old?.reasonFacts) ? old.reasonFacts : undefined;
+    if (!cur || (old && same && old.kind === kind && old.selfClearing === next.selfClearing && JSON.stringify(old.reasons) === JSON.stringify(reasons) && JSON.stringify(oldFacts) === JSON.stringify(facts))) return null;
     const at = new Date(now).toISOString();
     b.refusal = { ...next, at, ...(pinWait ? { pinWait: { provider: pinWait, since: same ? old.pinWait.since : at } } : {}) };
     return b;
@@ -112,9 +115,20 @@ export function refusalText(b) {
   const r = refusalOf(b);
   return r ? `not sent: ${r.reasons.join("; ")}${r.selfClearing ? "; resumes by itself" : ""}` : null;
 }
+// Structured inbox facts for the In flight wire: { count, kinds, refusal }.
+// kinds lists each inbox event kind once, in inbox order. refusal is the first structured
+// admission fact of the binding refusal, or null.
+export function inboxFactsOf(b) {
+  if (!b?.inbox?.length) return null;
+  const kinds = [...new Set(b.inbox.map((e) => e.kind).filter(Boolean))];
+  const r = refusalOf(b);
+  const facts = r?.reasonFacts ?? r?.reasons?.map(() => null) ?? [];
+  const refusal = facts.length ? (facts[0] ?? null) : null;
+  return { count: b.inbox.length, kinds, refusal };
+}
 // One queued-list entry for each binding whose events wait refused (shape of normalizeQueued in cli.mjs).
 export const refusedEntries = (bindings) => bindings.filter((b) => refusalOf(b)).map((b) => ({
-  role: "implementer", phase: b.refusal.kind ?? null, issue: b.issue, pr: b.pr ?? null, attempt: 1, at: b.refusal.at ?? null, reasons: b.refusal.reasons, selfClearing: b.refusal.selfClearing,
+  role: "implementer", phase: b.refusal.kind ?? null, issue: b.issue, pr: b.pr ?? null, attempt: 1, at: b.refusal.at ?? null, reasons: b.refusal.reasons, ...(Array.isArray(b.refusal.reasonFacts) ? { reasonFacts: b.refusal.reasonFacts } : {}), selfClearing: b.refusal.selfClearing,
 }));
 
 // The text of a sync-main event (a conflict, or a refused merge): `cause` says why, then the one instruction both share.

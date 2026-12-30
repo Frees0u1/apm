@@ -5,6 +5,7 @@ export type MergeQueueEntryLike = {
   pr: number;
   head?: string | null;
   stage: string;
+  code?: string | null;
   why?: string | null;
   needsYou?: boolean;
 };
@@ -25,6 +26,7 @@ export type QueuedJobLike = {
   attempt?: number | null;
   at?: string | null;
   reasons?: readonly string[] | null;
+  reasonFacts?: readonly unknown[] | null;
   selfClearing?: boolean | null;
   job?: {
     role?: string | null;
@@ -34,6 +36,7 @@ export type QueuedJobLike = {
     attempt?: number | null;
     at?: string | null;
     reasons?: readonly string[] | null;
+    reasonFacts?: readonly unknown[] | null;
     selfClearing?: boolean | null;
   } | null;
 };
@@ -48,6 +51,7 @@ export type PrPlacementEngine = {
   binding?: {
     turn?: { kind?: string | null } | null;
     inbox?: readonly { kind?: string | null }[];
+    refusal?: { reasons?: readonly string[] | null; reasonFacts?: readonly unknown[] | null } | null;
   } | null;
   review?: {
     planned?: number | null;

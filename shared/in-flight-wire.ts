@@ -6,11 +6,40 @@ import { IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { wireMessageSchema } from "./wire-message.ts";
 
 export const inFlightStageSchema = z.enum(IN_FLIGHT_STAGES as [typeof IN_FLIGHT_STAGES[number], ...typeof IN_FLIGHT_STAGES[number][]]);
+// One structured admission fact beside an admission reason string.
+export const inFlightAdmissionFactSchema = z.object({
+  kind: z.enum(["capacity", "quota", "paused"]),
+  role: z.string().nullable().default(null),
+  busy: z.number().nullable().default(null),
+  cap: z.number().nullable().default(null),
+  provider: z.string().nullable().default(null),
+  window: z.string().nullable().default(null),
+  percent: z.number().nullable().default(null),
+  threshold: z.number().nullable().default(null),
+  resetsAt: z.string().nullable().default(null),
+  by: z.string().nullable().default(null),
+});
+export type InFlightAdmissionFact = z.infer<typeof inFlightAdmissionFactSchema>;
+// Structured reviewer wait facts: open slots, planned slots, open statuses in slot order.
+export const inFlightReviewersSchema = z.object({
+  open: z.number(),
+  planned: z.number(),
+  statuses: z.array(z.string()),
+});
+export type InFlightReviewers = z.infer<typeof inFlightReviewersSchema>;
+// Structured inbox facts: event count, kinds in inbox order, first admission fact or null.
+export const inFlightInboxSchema = z.object({
+  count: z.number(),
+  kinds: z.array(z.string()),
+  refusal: inFlightAdmissionFactSchema.nullable().default(null),
+});
+export type InFlightInbox = z.infer<typeof inFlightInboxSchema>;
 // One queued row's wait: what the PR waits on in the engine queue.
 export const inFlightWaitSchema = z.object({
   kind: z.enum(["ci-fix", "sync", "review", "review-fix", "fix"]),
   position: z.number().nullable().default(null),
   why: z.string().nullable().default(null),
+  fact: inFlightAdmissionFactSchema.nullable().optional(),
 });
 export type InFlightWait = z.infer<typeof inFlightWaitSchema>;
 // A compact row leaves out each null fact, so each one defaults to null.
@@ -18,11 +47,14 @@ export const inFlightMergeSchema = z.object({
   why: z.string().nullable().default(null),
   // What clears the hold; optional so a feed of an older engine still parses.
   clears: z.string().nullable().optional(),
+  code: z.string().nullable().optional(),
   until: z.string().nullable().default(null),
   step: z.object({ n: z.number(), of: z.number(), doing: z.string() }).nullable().default(null),
   attempts: z.number().nullable().default(null),
   position: z.number().nullable().default(null),
   paused: z.string().nullable().default(null),
+  reviewers: inFlightReviewersSchema.nullable().optional(),
+  inbox: inFlightInboxSchema.nullable().optional(),
 });
 export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
 export const inFlightRowSchema = z.object({

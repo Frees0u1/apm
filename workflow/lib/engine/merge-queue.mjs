@@ -297,7 +297,7 @@ function entryOf(engine, pr, { stage, code, why, step, attempts, until }, { n, o
     ...verdictFields(verdictInfoFor(items, pr.headRefOid, engine.config)),
     ...linkFields({ outside, linkedBy, manual, link }), duplicateOf: dups.get(pr.number) ?? [],
     decision: decisionOf(engine, pr, n, code, stuck),
-    stage, why: stuck ? stuck.why(pr) : why, clears: stuck?.clears ?? info?.clears ?? null, needsYou: Boolean(stuck || info?.needsYou || escalatedApproval || (code === "refused" && !n)), step, attempts, until, ...partialField(stage),
+    stage, ...(code != null ? { code } : {}), why: stuck ? stuck.why(pr) : why, clears: stuck?.clears ?? info?.clears ?? null, needsYou: Boolean(stuck || info?.needsYou || escalatedApproval || (code === "refused" && !n)), step, attempts, until, ...partialField(stage),
   };
 }
 const verdictFields = (info) => ({ verdictAt: info?.at ?? null, verdictRun: info?.run ?? null });

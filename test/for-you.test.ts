@@ -742,3 +742,43 @@ test("#2527 AC-3: a queued row carries wait with kind, queue position and refusa
   // A feed without wait still parses with the default.
   assert.deepEqual(forYouSchema.parse({ needsYou: { items: [], counts: { question: 0, approval: 0, run: 0, pr: 0 }, total: 0 }, inFlight: [{ pr: 1, title: "T", stage: "queued", reason: "", position: 0, merge: null, issues: [] }] }).inFlight[0].wait, null);
 });
+
+test("AC-6 (#2623): the two example cards of #2614 carry a structured fact for each text part", () => {
+  const capacityFact = { kind: "capacity" as const, role: "implementer", busy: 5, cap: 5, provider: null, window: null, percent: null, threshold: null, resetsAt: null, by: null };
+  const pausedFact = { kind: "paused" as const, role: "implementer", busy: null, cap: null, provider: "codex", window: null, percent: null, threshold: null, resetsAt: null, by: "engine" };
+  const quotaFact = { kind: "quota" as const, role: "implementer", busy: null, cap: null, provider: "codex", window: "5-hour", percent: 100, threshold: 90, resetsAt: "2026-12-30T16:50:44.000Z", by: null };
+  const result = classifyForYou({
+    prs: [
+      { pr: 2610, title: "Transfer the supervisor claim", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "none", issues: [2610] },
+      { pr: 2609, title: "Have the Autopilot supervisor diagnose", headSha: H1, states: ["PendingReview"], checks: "fail", verdict: "none", issues: [2609] },
+    ],
+    mergeQueue: {
+      paused: null,
+      prs: [],
+      holds: [
+        makeMergeEntry({ pr: 2610, head: H1, stage: "waiting", code: "reviewers", why: "waiting for 1 of 1 reviewer (running); a maintainer approval of the current head skips them", clears: "the reviewers report and the implementer addresses their findings", needsYou: false }),
+        makeMergeEntry({ pr: 2609, head: H1, stage: "waiting", code: "implementer-inbox", why: "the implementer has 2 event(s) waiting (review-fix, sync-main); not sent: capacity: 5 of 5 implementer slots busy; paused: codex (quota: 5-hour 91% >= 90%); quota: codex unavailable (5-hour 100% >= 90%)", clears: "the implementer handles its waiting events", needsYou: false }),
+      ],
+    },
+    reviews: [{ pr: 2610, planned: 1, sent: false, slots: [{ status: "running" }] }],
+    bindings: [{ issue: 2609, pr: 2609, turn: null, inbox: [{ kind: "review-fix" }, { kind: "sync-main" }], refusal: { reasons: ["capacity: 5 of 5 implementer slots busy", "paused: codex (quota: 5-hour 91% >= 90%)", "quota: codex unavailable (5-hour 100% >= 90%)"], reasonFacts: [capacityFact, pausedFact, quotaFact] } }],
+    queued: [{ role: "implementer", phase: "sync-main", pr: 2609, issue: 2609, attempt: 1, at: "2026-12-24T10:00:00.000Z", reasons: ["capacity: 5 of 5 implementer slots busy"], reasonFacts: [capacityFact], selfClearing: false }],
+  });
+  assert.doesNotThrow(() => forYouSchema.parse(result));
+  const byPr = new Map(result.inFlight.map((r) => [r.pr, r]));
+  const card1 = byPr.get(2610)!;
+  assert.equal(card1.stage, "reviewing");
+  assert.equal(card1.merge?.code, "reviewers");
+  assert.deepEqual(card1.merge?.reviewers, { open: 1, planned: 1, statuses: ["running"] });
+  assert.equal(card1.merge?.clears, "the reviewers report and the implementer addresses their findings");
+  const card2 = byPr.get(2609)!;
+  assert.equal(card2.stage, "queued");
+  assert.equal(card2.merge?.code, "implementer-inbox");
+  assert.equal(card2.wait?.position, 1);
+  assert.equal(card2.wait?.kind, "sync");
+  assert.deepEqual(card2.wait?.fact, capacityFact);
+  assert.deepEqual(card2.merge?.inbox?.count, 2);
+  assert.deepEqual(card2.merge?.inbox?.kinds, ["review-fix", "sync-main"]);
+  assert.deepEqual(card2.merge?.inbox?.refusal, capacityFact);
+  assert.equal(card2.merge?.clears, "the implementer handles its waiting events");
+});
