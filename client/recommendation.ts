@@ -45,34 +45,12 @@ export function displayOptionLabel(id: string, label: string): string {
   return /^[A-F]$/.test(id) || /^\d+$/.test(id) ? `${id}. ${label}` : label;
 }
 
-export type OptionPart = "divider" | "heading" | "mark" | "body" | "control";
-
-// The parts of each decision option, in render order. On compact widths an option starts with a divider (all but the
-// first), then its heading, then its own recommendation mark, then the effect with pros and cons, then its control.
-// On wide widths the order stays as it was: body, control, mark, with no divider and no heading (the body has the label).
-export function decisionOptionParts(
-  options: readonly { id: string }[],
-  markedOption: string | null,
-  compact: boolean,
-): { id: string; parts: OptionPart[] }[] {
-  return options.map((o, i) => {
-    const marked = o.id === markedOption;
-    if (!compact) return { id: o.id, parts: marked ? ["body", "control", "mark"] : ["body", "control"] };
-    const parts: OptionPart[] = [];
-    if (i > 0) parts.push("divider");
-    parts.push("heading");
-    if (marked) parts.push("mark");
-    parts.push("body", "control");
-    return { id: o.id, parts };
-  });
-}
-
 const WORKFLOW_OPTION_IDS = new Set(["reply", "block", "park", "hold", "wait", "drop", "mine"]);
 
-// Whether a card shows its worker choices as lettered bubbles with one row of letter buttons: an ask of a worker that
-// has at least one comparable choice. A card of the engine keeps its own layout.
-export function usesChoiceBubbles(d: { kind: string }, choices: readonly unknown[]): boolean {
-  return d.kind === "ask" && choices.length > 0;
+// Whether a card shows its comparable choices as lettered bubbles with one row of letter buttons: every decision card
+// that has at least one comparable choice. A reply-only ask or an engine card with only workflow options has no bubbles.
+export function usesChoiceBubbles(_d: { kind: string }, choices: readonly unknown[]): boolean {
+  return choices.length > 0;
 }
 
 // The letter each choice shows on its bubble and its button. A record whose ids are all unique A to F ids keeps them, so the
