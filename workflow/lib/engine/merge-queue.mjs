@@ -90,9 +90,10 @@ function conflictHold(engine, pr, gateCode) {
   if (pr.mergeable !== "CONFLICTING" || CONFLICT_KEEPS.includes(gateCode)) return null;
   const b = n ? readBinding(engine.state, n) : null;
   if (b?.stall) return null;
-  const unsent = refusalText(b) && (b.inbox || []).some((e) => e.kind === "sync-main" && e.head === pr.headRefOid);
+  const sameSyncHead = (e) => e.kind === "sync-main" && (e.head == null || e.head === pr.headRefOid);
+  const unsent = refusalText(b) && (b.inbox || []).some(sameSyncHead);
   if (unsent) return { code: "conflicting", why: `conflicting: sync-main waiting; ${refusalText(b)}` };
-  const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some((e) => e.kind === "sync-main" && e.head === pr.headRefOid)
+  const sent = [...(b?.inbox || []), ...(b?.turn?.events || [])].some(sameSyncHead)
     || (b?.seen || []).some((k) => k.startsWith(`sync-main:conflict:${pr.headRefOid}:`) || k === `sync-main:${pr.headRefOid}`);
   return { code: "conflicting", why: sent ? "conflicting: sync-main sent" : "conflicting" };
 }
