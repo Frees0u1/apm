@@ -103,3 +103,30 @@ export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheri
     recoveryAt,
   };
 }
+
+export type MachineWriteResult = { applied: string[]; errors: { repo: string; error: string }[] };
+
+// Whether the machine profile row opens the picker. The picker lists every profile,
+// so the button shows whenever a profile exists, even with no active default.
+export function machineProfileKind(profiles: string[]): "button" | "text" {
+  return profiles.length > 0 ? "button" : "text";
+}
+
+// The error to throw when a machine-wide provider pause did not apply, else null.
+// Errors always fail. With no errors, an empty applied list still fails: every
+// repository skipped the pause for no checkout, so the optimistic overlay must drop.
+export function machinePauseError(r: MachineWriteResult, t: Translate): Error | null {
+  if (r.errors.length) return new Error(r.errors.map((e) => `${e.repo}: ${e.error}`).join("; "));
+  if (r.applied.length === 0) return new Error(t("engine.providers.pauseFailed"));
+  return null;
+}
+
+// The error to throw when a machine profile switch did not apply, else null.
+// The non-legacy layout updates the machine default through the first working
+// checkout, so earlier checkout errors do not fail a switch that a repository applied.
+export function machineProfileError(legacy: boolean, r: MachineWriteResult): Error | null {
+  if (r.errors.length > 0 && (legacy || r.applied.length === 0)) {
+    return new Error(r.errors.map((e) => `${e.repo}: ${e.error}`).join("; "));
+  }
+  return null;
+}

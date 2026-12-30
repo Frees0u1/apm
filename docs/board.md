@@ -82,6 +82,8 @@ The **Machine** button in the toolbar opens the Machine page. The page shows wha
 
 The page has three sections: Decisions, Providers and Host. The Host section shows the host name, plugin version (running and on-disk when drifted), CLI version, machine engine tick summary with per-repository health, GitHub rate limit in the board time zone when present, and deduplicated host health warnings once per machine with copyable fix commands where available. A stale tick or version drift appears once for the machine, not once per repository. The section renders cleanly with zero configured repositories. The repository APM tab keeps repository rows, banners, and chips only.
 
+- **Providers:** the provider tiles of this machine from `apm.machine`. Each tile shows the same quota dials, speed chart, running indicator and exhaustion estimate as the former For you tiles. A pause or resume switch calls `apm.machine.pause` across every repository with a checkout. The active machine profile shows above the tiles. Press it to pick another profile. The pick calls `apm.machine.profile.use` and applies to the machine with zero or with multiple repositories.
+
 ### Supervisor outbox and APM panel
 
 Each clock, date and weekday on the board uses the time zone of Settings (`report.timeZone`, as `apm.preferences.get` returns it). When the server gives no zone (an older server, or before the first read), the board uses the browser zone. A change of the zone reaches each open view on the next poll, with no reload. Elapsed times (for example `12 s ago`) do not depend on the zone.
@@ -112,7 +114,7 @@ The views and their feeds:
 |---|---|
 | Needs you | `apm.for-you` |
 | Follow-up list | `apm.for-you` (rows) and `apm.runs` (Running, Queued) |
-| Providers | `apm.engine.status` and `apm.runtime` |
+| Providers | `apm.machine` |
 | APM Engine panel | `apm.engine.status` |
 | Runtime | `apm.runtime` |
 | Runs (Agents › Lite) | `apm.runs` and `apm.engine.status` |

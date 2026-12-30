@@ -31,20 +31,20 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
   const t = useT();
   const fetchHistory = useLatest(useRpc(quotaHistory));
   const [chartKeys, setChartKeys] = useState<ReadonlySet<string>>(new Set());
-  const [historyState, setHistoryState] = useState<{ repo: string; provider: string; windows: QuotaHistoryWindow[] } | null>(null);
+  const [historyState, setHistoryState] = useState<{ provider: string; windows: QuotaHistoryWindow[] } | null>(null);
   const [historyError, setHistoryError] = useState<{ key: string; text: string } | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const historyStamp = compactHistoryStamp(provider, chartKeys);
-  const needsHistory = Boolean(repo && historyStamp !== null);
-  const requestKey = `${repo ?? ""}\0${provider.name}\0${historyStamp ?? ""}\0${historyAttempt}`;
+  const needsHistory = historyStamp !== null;
+  const requestKey = `${provider.name}\0${historyStamp ?? ""}\0${historyAttempt}`;
   useEffect(() => {
-    if (!needsHistory || !repo) return;
+    if (!needsHistory) return;
     let live = true;
-    fetchHistory.current({ repo, provider: provider.name }).then(
+    fetchHistory.current(repo ? { repo, provider: provider.name } : { provider: provider.name }).then(
       (res) => {
         if (!live) return;
         setHistoryError(null);
-        setHistoryState({ repo, provider: provider.name, windows: res.windows });
+        setHistoryState({ provider: provider.name, windows: res.windows });
       },
       (err: unknown) => {
         if (!live) return;
@@ -54,7 +54,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
     return () => { live = false; };
   }, [needsHistory, repo, provider.name, requestKey, fetchHistory]);
 
-  const loadedWindows = historyState && historyState.repo === repo && historyState.provider === provider.name ? historyState.windows : null;
+  const loadedWindows = historyState && historyState.provider === provider.name ? historyState.windows : null;
   const shownError = needsHistory && historyError?.key === requestKey ? historyError.text : null;
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
