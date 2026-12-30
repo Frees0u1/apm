@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-147 views, 412 sites.
+148 views, 413 sites.
 
 ## Board
 
@@ -750,6 +750,14 @@ Component `EngineBody` in `client/EnginePanel.tsx`.
 |---|---|
 | Set up APM sheet | view |
 | Engine control › Copy command | control |
+
+## Engine chips
+
+Component `EngineChips` in `client/EngineChips.tsx`.
+
+| Name | Kind |
+|---|---|
+| Engine chips › Attention chip | control |
 
 ## Engine control
 

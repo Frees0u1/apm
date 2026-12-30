@@ -5,6 +5,7 @@
 export type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
 type Panel ="settings" | "apm-config" | "notifications";
 
+export type RunFilter = "active" | "attention" | "all";
 export type NavState = {
   view: BoardView;
   // Settings, the notifications page and the APM configuration page replace the view while open; null when closed.
@@ -14,6 +15,8 @@ export type NavState = {
   configFocus: "profile" | "permissions" | undefined;
   // The run the Runs panel opens. The nonce makes a second request for the same run fire again.
   apmRun: { run: string; nonce: number } | null;
+  // A one-shot request for the Runs filter. A new nonce fires again.
+  runsFilter: { filter: RunFilter; nonce: number } | null;
   // A request to show Agents in Lite (a nonce).
   liteRequest: number;
   // The pull request For you scrolls to (a nonce, so the same PR can be asked for again).
@@ -30,7 +33,8 @@ export type NavAction =
   | { type: "closePanel" }
   | { type: "openReview"; key?: string }
   | { type: "openApm" }
-  | { type: "openRuns"; run?: string }
+  | { type: "openRuns"; run?: string; filter?: RunFilter }
+  | { type: "consumeRunsFilter" }
   | { type: "showIssue"; key: string }
   | { type: "openNeeds" }
   | { type: "switchRepo" }
@@ -39,7 +43,7 @@ export type NavAction =
   | { type: "clearHighlight" };
 
 export const initialNav: NavState = {
-  view: "reviews", panel: null, configFocus: undefined, apmRun: null, liteRequest: 0, focusPr: null, needsNonce: 0, highlight: null,
+  view: "reviews", panel: null, configFocus: undefined, apmRun: null, runsFilter: null, liteRequest: 0, focusPr: null, needsNonce: 0, highlight: null,
 };
 
 // One transition per action type.
@@ -59,12 +63,14 @@ const transitions: { [K in NavAction["type"]]: (s: NavState, a: Extract<NavActio
   openRuns: (s, a) => ({
     ...s, view: "agents", panel: null, liteRequest: s.liteRequest + 1,
     apmRun: a.run ? { run: a.run, nonce: (s.apmRun?.nonce ?? 0) + 1 } : null,
+    runsFilter: a.filter ? { filter: a.filter, nonce: (s.runsFilter?.nonce ?? 0) + 1 } : null,
   }),
+  consumeRunsFilter: (s) => (s.runsFilter === null ? s : { ...s, runsFilter: null }),
   showIssue: (s, a) => ({ ...s, view: "tasks", panel: null, highlight: a.key }),
   openNeeds: (s) => ({ ...s, view: "reviews", panel: null, needsNonce: s.needsNonce + 1 }),
   // A repository switch drops the requests aimed at the old repository, so they cannot fire when it is chosen again.
   // These clears return the same state when there is nothing to clear, so React renders nothing again.
-  switchRepo: (s) => (s.focusPr === null && s.apmRun === null && !s.configRepo ? s : { ...s, focusPr: null, apmRun: null, configRepo: undefined }),
+  switchRepo: (s) => (s.focusPr === null && s.apmRun === null && s.runsFilter === null && !s.configRepo ? s : { ...s, focusPr: null, apmRun: null, runsFilter: null, configRepo: undefined }),
   consumeFocus: (s) => (s.focusPr === null ? s : { ...s, focusPr: null }),
   consumeRun: (s) => (s.apmRun === null ? s : { ...s, apmRun: null }),
   clearHighlight: (s) => (s.highlight === null ? s : { ...s, highlight: null }),

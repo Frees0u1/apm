@@ -50,7 +50,7 @@ test("agents mode: a Lite request reaches a mounted tab and is applied once", ()
   const screen = src("Screen.tsx");
   assert.match(screen, /running: \(\) => openRuns\(params\?\.repo\)/);
   // The openRuns action bumps the Lite request (test/screen-nav.test.ts).
-  assert.match(screen, /dispatch\(\{ type: "openRuns", run: runId \}\)/);
+  assert.match(screen, /dispatch\(\{ type: "openRuns", run: runId, filter \}\)/);
 });
 
 test("agents mode: the toolbar Refresh reads the Runs sections in Lite, and the dialog and tasks open Lite without a run too", () => {

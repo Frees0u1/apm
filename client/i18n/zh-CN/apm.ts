@@ -67,6 +67,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.action.setUpA11y": "如何在此设置 APM",
   "engine.action.openSupervisor": "打开监督者",
   "engine.action.openSupervisorA11y": "打开监督者的对话",
+  "engine.chips.attentionA11y": "显示{label}",
   "engine.setup.title": "在此设置 APM",
   "engine.setup.notTicked": "引擎在 {repo} 中还没有运行过。请在其检出目录中运行设置：",
   "engine.setup.noCheckout": "此主机没有 {repo} 的检出目录。请先将其作为 Paseo 工作区打开，再在其中运行设置：",

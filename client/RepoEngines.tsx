@@ -6,6 +6,7 @@
 // The shell also keeps the For you model (`apm.for-you`) of the selected repository: Needs you, In flight and the For you badge read it.
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { inboxItems, type EngineStatus, type FeedGateState, type InFlightRow, type RepoEngineSnapshot } from "../shared/contracts";
+import type { RunFilter } from "./screen-nav";
 import type { FollowUpRow, MergedRow } from "../shared/panel.ts";
 import { useForYouFeed, useShellEngine, useTabEngine, type ShellEngine } from "./Apm";
 import { answered } from "./answered";
@@ -16,7 +17,7 @@ import { dropNeeds, type NeedsYouModel } from "./needs-you";
 // Opens the APM panel on a repository, optionally opening a specific run's sheet (docs/design.md 9.2).
 export const OpenApmContext = createContext<(repo: string) => void>(() => {});
 // Opens Agents › Lite, with the task brief of the run when one is named.
-export const OpenRunsContext = createContext<(repo: string, runId?: string) => void>(() => {});
+export const OpenRunsContext = createContext<(repo: string, runId?: string, filter?: RunFilter) => void>(() => {});
 
 export const RepoEnginesContext = createContext<Map<string, RepoEngineSnapshot>>(new Map());
 

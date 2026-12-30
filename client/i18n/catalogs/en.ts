@@ -110,6 +110,7 @@ const clientMessages = {
   "engine.action.setUpA11y": "How to set up APM here",
   "engine.action.openSupervisor": "Open supervisor",
   "engine.action.openSupervisorA11y": "Open the supervisor's conversation",
+  "engine.chips.attentionA11y": "Show {label}",
   "engine.setup.title": "Set up APM here",
   "engine.setup.notTicked": "The engine has not ticked in {repo} yet. Run setup in its checkout:",
   "engine.setup.noCheckout": "This host has no checkout of {repo}. Open one as a Paseo workspace, then run setup in it:",

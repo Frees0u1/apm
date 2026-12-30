@@ -92,10 +92,30 @@ test("switchRepo drops the Review focus and the run to open, and keeps the rest"
   assert.equal(switched.highlight, "acme/a#5");
 });
 
+test("openRuns with a filter sets a one-shot runs filter; without one it clears it", () => {
+  const withFilter = run(initialNav, { type: "openRuns", filter: "attention" });
+  assert.equal(withFilter.view, "agents");
+  assert.deepEqual(withFilter.runsFilter, { filter: "attention", nonce: 1 });
+  assert.equal(withFilter.apmRun, null);
+  const again = run(withFilter, { type: "openRuns", filter: "attention" });
+  assert.deepEqual(again.runsFilter, { filter: "attention", nonce: 2 }, "the same filter asked for again fires again");
+  const cleared = run(again, { type: "openRuns" });
+  assert.equal(cleared.runsFilter, null, "a later open with no request reuses no stale filter");
+  assert.equal(run(cleared, { type: "consumeRunsFilter" }), cleared);
+  const consumed = run(again, { type: "consumeRunsFilter" });
+  assert.equal(consumed.runsFilter, null);
+});
+
+test("switchRepo drops the runs filter", () => {
+  const s = run(initialNav, { type: "openRuns", filter: "attention" });
+  assert.deepEqual(navReducer(s, { type: "switchRepo" }).runsFilter, null);
+});
+
 test("the clears return the same state when nothing is left to clear", () => {
   assert.equal(navReducer(initialNav, { type: "switchRepo" }), initialNav);
   assert.equal(navReducer(initialNav, { type: "consumeFocus" }), initialNav);
   assert.equal(navReducer(initialNav, { type: "consumeRun" }), initialNav);
+  assert.equal(navReducer(initialNav, { type: "consumeRunsFilter" }), initialNav);
   assert.equal(navReducer(initialNav, { type: "clearHighlight" }), initialNav);
   const s = run(initialNav, { type: "openReview", key: "acme/a#5" }, { type: "openRuns", run: "r1" });
   assert.equal(run(s, { type: "consumeFocus" }).focusPr, null);

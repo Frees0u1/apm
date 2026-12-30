@@ -27,6 +27,7 @@ import { useNow } from "./useNow";
 import { TAB, tabTimings } from "./tab-timings.ts";
 import { useSharedSubTiming, useTabFirstContent } from "./useTabTiming";
 import { keptOptions, keptSince, readKept } from "./kept-read";
+import type { RunFilter } from "./screen-nav";
 import { useWebhookStatus } from "./useWebhookStatus";
 
 export const LINE_KEY = ["apm", "line"] as const;
@@ -38,7 +39,7 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // `full` and `onFull` belong to the Board screen, which hides its toolbar in full screen; this view stays in the same place in the tree, so nothing here remounts.
 // The tab is a shell: it keeps the mode and mounts one body. Full flow holds every line hook (the query and the push);
 // Lite reads the runs feeds only. The other body is not mounted, so it reads nothing (`modeReads`).
-export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest, onConsumeOpenRun, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; liteRequest?: number; onConsumeOpenRun?(): void; onSettings?(): void }) {
+export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest, runsFilter, onConsumeRunsFilter, onConsumeOpenRun, onSettings }: { repo: string; openAgent?: (agentId: string) => void; full: boolean; onFull(next: boolean): void; openRun?: { run: string; nonce: number } | null; liteRequest?: number; runsFilter?: { filter: RunFilter; nonce: number } | null; onConsumeRunsFilter?(): void; onConsumeOpenRun?(): void; onSettings?(): void }) {
   const t = useT();
   const [kept, setKept] = useKept<AgentsMode>(AGENTS_MODE_KEY, DEFAULT_AGENTS_MODE);
   const mode = effectiveMode(kept, openRun);
@@ -56,7 +57,7 @@ export function AgentsTab({ repo, openAgent, full, onFull, openRun, liteRequest,
   }, [liteRequest, setKept]);
   const modeSwitch = <Segmented options={AGENTS_MODES.map((m) => ({ value: m.value, label: t(m.labelKey) }))} value={mode} onChange={(m) => { if (m !== mode) tabTimings.begin(m === "lite" ? TAB.lite : TAB.full, repo, "agents"); if (m === "full") onConsumeOpenRun?.(); setKept(m); if (m === "lite") onFull(false); }} a11y={t("agents.mode.a11y")} />;
   return mode === "lite"
-    ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
+    ? <AgentsLite repo={repo} openAgent={openAgent} openRun={openRun} runsFilter={runsFilter} onConsumeRunsFilter={onConsumeRunsFilter} onConsumeOpenRun={onConsumeOpenRun} onSettings={onSettings} modeSwitch={modeSwitch} />
     : <FullFlow repo={repo} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch} />;
 }
 

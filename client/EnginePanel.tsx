@@ -1,7 +1,7 @@
 // The Engine panel: state pill, key-value rows (detail, host, GitHub, profile) and the state's actions, plus its sheets.
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import {
   canCancel, ENGINE, engineChips, engineHeader, engineTickNow, engineWord, nonBlockingSet, panelSupervisorMode, parseProviderReason, providerPause, supervisorMode, supervisorStart,
@@ -12,6 +12,7 @@ import { surfaceLocked } from "./kept-locks";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
+import { OpenRunsContext } from "./RepoEngines";
 import { foldedRows, rateLimitText, timeText, type FoldKey, type StoppedRun } from "./engine-text";
 import { useBoardTimeZone } from "./language";
 import { EngineChips } from "./EngineChips";
@@ -128,10 +129,11 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
       right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
   const chips = engineChips(p.data, null, null, p.now, { timeZone, tr: t });
+  const openRuns = useContext(OpenRunsContext);
   const names: Record<FoldKey, string> = { host: t("engine.row.host"), github: t("common.github"), profile: t("common.profile"), provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
-      {chips.length ? <Row first><EngineChips chips={chips} label={p.h.line} /></Row> : <Row first icon="Info" title={p.h.line} />}
+      {chips.length ? <Row first><EngineChips chips={chips} label={p.h.line} onAction={(action) => { if (action === "attention") openRuns(p.repo, undefined, "attention"); }} /></Row> : <Row first icon="Info" title={p.h.line} />}
       {p.actions}
       {p.h.state !== "unset" ? (
         <Row icon="Bot" title={t("common.supervisor")} right={

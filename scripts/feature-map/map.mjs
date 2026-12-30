@@ -246,6 +246,7 @@ export const GROUPS = [
     controls: [["On/off menu", '{t("engine.control.menuA11y")}'], ["Tick now", '{t("engine.action.retryNowA11y")}'], ["Start supervisor", '{t("engine.action.startSupervisorA11y")}'], ["Set up APM", '{t("engine.action.setUpA11y")}'], ["Open supervisor", '{t("engine.action.openSupervisorA11y")}']],
   },
   { view: "Engine control", file: "EnginePanel.tsx", component: "EngineBody", sheets: [["Set up APM sheet", '{t("engine.setup.title")}']], controls: [["Copy command", '{t("engine.setup.copyCommand")}']] },
+  { view: "Engine chips", file: "EngineChips.tsx", component: "EngineChips", controls: [["Attention chip", '{t("engine.chips.attentionA11y", { label: x.label })}']] },
   { view: "Engine control", file: "EngineControl.tsx", component: "EngineControlSheet", sheets: [["Engine control sheet", "{t(SHEET_TITLES[step])}"]] },
   {
     view: "Engine control", file: "EngineControl.tsx", component: "MenuStep",

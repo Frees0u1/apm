@@ -2704,6 +2704,13 @@ test("engine chips: the attention chip agrees with its verb at one, zero and two
   assert.equal(label(2, zhTr), "2 项需要处理");
 });
 
+test("engine chips: the attention chip carries the attention action and others carry none (#2538)", () => {
+  const chips = engineChips(status({ attention: 2 }), null, null, NOW, {});
+  assert.equal(chips.find((x) => x.key === "attention")?.action, "attention");
+  for (const x of chips.filter((x) => x.key !== "attention")) assert.equal(x.action, undefined);
+  assert.equal(engineChips(status({ attention: 0 }), null, null, NOW, {}).find((x) => x.key === "attention"), undefined);
+});
+
 test("engine chips: every state reads from the board language, and no translator or English gives today's text (#2536)", () => {
   const hold = { id: "h", kind: "hold" as const, at: iso(0), by: "m" };
   const pause = (over: object) => ({ id: "p", kind: "pause" as const, at: iso(0), by: "alice", ...over });
