@@ -14,15 +14,14 @@ import { applyOverrides, clearResolvedConfig, resolveConfig } from "../workflow/
 import { readSettings, selectProfile } from "../workflow/lib/config/settings.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 
-test("both layouts share the zone and follow host changes after unset", () => {
+test("machine profiles share the zone and follow host changes after unset", () => {
   const m = machine();
   const a = m.repo("acme/a").store;
   const b = m.repo("acme/b").store;
-  legacy(a, "mine");
-  fs.writeFileSync(path.join(a.profilesDir, "mine.yml"), "report: {timeZone: UTC}\n");
+  m.settings("profiles: {default: mine}\n");
+  m.profile("mine", "{}\n");
   settingsCommand(b, "set", ["report.timeZone", "Asia/Shanghai"]);
   for (const store of [a, b]) assert.equal(resolveConfig(store).config.report.timeZone, "Asia/Shanghai");
-  assert.match(resolveConfig(a).warnings.join(" "), /report.timeZone.*settings.yml/);
   settingsCommand(b, "unset", ["report.timeZone"]);
   for (const store of [a, b]) assert.equal(resolveConfig(store).config.report.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
   const previous = process.env.TZ;
@@ -53,7 +52,7 @@ const REPO_FILE = "maintainers: [alice]\nlabels: []\n";
 // One config home shared by every repository of a test, as on a machine.
 function machine() {
   const env = { APM_CONFIG_HOME: tmp("apm-ml-home-"), XDG_STATE_HOME: tmp("apm-ml-state-"), HOME: "/nonexistent" };
-  const repo = (slug, { example = REPO_FILE, config } = {}) => {
+  const repo = (slug, { example = null, config = example === null ? REPO_FILE : null } = {}) => {
     const root = tmp("apm-ml-repo-");
     fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
     if (example !== null) fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), example);
@@ -89,7 +88,7 @@ test("settings: an invalid file is a load error in the new layout and a warning 
   // The old layout reads report.language only, and only a warning comes of a problem in the file.
   legacy(store);
   clearResolvedConfig();
-  const old = resolveConfig(store, { runtime: false });
+  const old = resolveConfig(store, { runtime: false, local: true });
   assert.deepEqual(old.errors, []);
   assert.match(old.warnings.join("\n"), /settings\.yml: .*identity/);
   // A file that is not YAML.
@@ -174,7 +173,7 @@ test("two repositories on one machine profile each get the caps of the profile (
   for (const slug of ["acme/one", "acme/two"]) assert.equal(resolveConfig(m.repo(slug).store, { runtime: false }).config.dispatch.capacity.implementer, 2, slug);
 });
 
-test("old layout: an active file keeps the old layers and gives W3, W4, W5 and W6", () => {
+test("only migration reads the old layers when an active file exists", () => {
   const m = machine();
   const { root, store } = m.repo("acme/widgets");
   legacy(store, "mine\n");
@@ -182,7 +181,8 @@ test("old layout: an active file keeps the old layers and gives W3, W4, W5 and W
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
   fs.writeFileSync(preferencesPath(m.env), JSON.stringify({ language: "ja" }));
   m.settings("report:\n  language: fr\n  timeZone: Asia/Shanghai\n");
-  const r = resolveConfig(store, { runtime: false });
+  assert.throws(() => resolveConfig(store), { message: `${store.activeFile}: old config location, no longer read. Run apm-flow migrate.` });
+  const r = resolveConfig(store, { runtime: false, local: true });
   assert.deepEqual(r.errors, []);
   assert.deepEqual(r.layers.map((l) => l.layer), ["kit", "repo", "host", "profile"]);
   assert.equal(r.config.report.timeZone, "Asia/Shanghai");
@@ -195,7 +195,7 @@ test("old layout: an active file keeps the old layers and gives W3, W4, W5 and W
     ".github/apm/profiles: repository profile templates are retired. Use a kit template (apm-flow profile ls). The folder loads until the next formal release.",
   ].sort());
   m.settings("report: [");
-  const broken = resolveConfig(store);
+  const broken = resolveConfig(store, { local: true });
   assert.deepEqual(broken.errors, []);
   assert.equal(broken.config.report.language, "ja");
   assert.equal(broken.config.report.timeZone, Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -203,17 +203,17 @@ test("old layout: an active file keeps the old layers and gives W3, W4, W5 and W
   m.settings("report: {language: fr}\n");
   // Without preferences.json, report.language of settings.yml is the fallback.
   fs.rmSync(preferencesPath(m.env));
-  const fallback = resolveConfig(store, { runtime: false });
+  const fallback = resolveConfig(store, { runtime: false, local: true });
   assert.equal(fallback.config.report.language, "fr");
   assert.equal(fallback.layers.find((l) => l.layer === "host").file, settingsPath(m.env));
   assert.ok(!fallback.warnings.some((w) => /report\.language/.test(w)));
   // The old layout never reads the profile selection or the machine profiles.
   m.settings("report:\n  language: fr\nprofiles:\n  default: other\n");
   m.profile("other", "dispatch:\n  capacity:\n    implementer: 5\n");
-  assert.equal(resolveConfig(store, { runtime: false }).config.dispatch.capacity.implementer, 3);
+  assert.equal(resolveConfig(store, { runtime: false, local: true }).config.dispatch.capacity.implementer, 3);
 });
 
-test("W7: a key of the old repository file outside its home applies, and a settings value wins in the new layout", () => {
+test("migration can read misplaced keys but normal loads reject the old file", () => {
   const m = machine();
   const example = `${REPO_FILE}identity: app\nnotify: [say]\n`;
   const text = (key) => `.github/apm.example.yml: ${key} has its home in settings.yml. The value applies until the next formal release. Run apm-flow migrate to move it, then remove it from the repository file by PR.`;
@@ -221,7 +221,7 @@ test("W7: a key of the old repository file outside its home applies, and a setti
   const old = m.repo("acme/old", { example }).store;
   legacy(old, "p\n");
   fs.writeFileSync(old.profileFile("p"), "{}\n");
-  const oldResult = resolveConfig(old, { runtime: false });
+  const oldResult = resolveConfig(old, { runtime: false, local: true });
   assert.equal(oldResult.config.identity, "app");
   assert.ok(oldResult.warnings.includes(text("identity")));
   assert.ok(oldResult.warnings.includes(text("notify")));
@@ -229,10 +229,7 @@ test("W7: a key of the old repository file outside its home applies, and a setti
   m.settings("identity: human\nprofiles:\n  default: top3\n");
   m.profile("top3", "{}\n");
   const fresh = m.repo("acme/new", { example }).store;
-  const r = resolveConfig(fresh, { runtime: false });
-  assert.equal(r.config.identity, "human", "settings.yml wins over the old repository file");
-  assert.deepEqual(r.config.notify, ["say"], "a key that no other layer sets keeps its value");
-  assert.ok(r.warnings.includes(text("identity")));
+  assert.throws(() => resolveConfig(fresh), /old config location/);
   // The new repository file reports the same key as an error and no W7.
   const strict = m.repo("acme/strict", { example: null, config: `${REPO_FILE}identity: app\n` }).store;
   const s = resolveConfig(strict, { runtime: false });
@@ -240,11 +237,11 @@ test("W7: a key of the old repository file outside its home applies, and a setti
   assert.ok(!s.warnings.some((w) => /apm\.example\.yml: identity/.test(w)));
 });
 
-test("W8: an old override of a key whose home is the repository file applies; a new one is refused", () => {
+test("W9: an old override of a repository key is ignored and a new one is refused", () => {
   const m = machine();
   m.settings("profiles:\n  default: top3\n");
   m.profile("top3", "{}\n");
-  const { root, store } = m.repo("acme/widgets");
+  const { store } = m.repo("acme/widgets", { example: null, config: REPO_FILE });
   const keys = { "submit.language": "fr", docSkills: { en: "x" }, selfReview: { enabled: false }, "dispatch.backlog.exclude": ["a"], "permissions.trustedDomains": ["example.org"] };
   // An entry from before this kit: written to runtime.json directly, as an older kit accepted it.
   const entries = Object.entries(keys).map(([key, value], i) => ({ id: `rt-${i}`, kind: "override", key, value, at: "2026-12-06T10:00:00Z", by: "alice" }));
@@ -252,32 +249,32 @@ test("W8: an old override of a key whose home is the repository file applies; a 
   fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries }));
   const r = resolveConfig(store);
   assert.deepEqual(r.errors, []);
-  assert.equal(r.config.submit.language, "fr");
-  assert.deepEqual(r.config.dispatch.backlog.exclude, ["a"]);
-  for (const [i, key] of Object.keys(keys).entries()) assert.ok(r.warnings.includes(`runtime rt-${i}: ${key} has its home in .github/apm/config.yml. The override applies until the next formal release. Change the key there by PR, then run apm-flow override rm rt-${i}.`), key);
-  // A new override is refused, with the repository file of the checkout (P6: the old path here).
-  assert.throws(() => store.addRuntime({ kind: "override", key: "submit.language", value: "de", by: "alice" }), /"submit\.language" is a repository fact; change it in \.github\/apm\.example\.yml by PR/);
-  fs.renameSync(path.join(root, ".github", "apm.example.yml"), path.join(root, ".github", "apm", "config.yml"));
+  assert.notEqual(r.config.submit.language, "fr");
+  assert.notDeepEqual(r.config.dispatch.backlog.exclude, ["a"]);
+  for (const [i, key] of Object.keys(keys).entries()) assert.ok(r.warnings.includes(`runtime rt-${i}: ${key} has its home in .github/apm/config.yml and cannot be overridden; ignored. Change the key there by PR, then run apm-flow override rm rt-${i}.`), key);
+  assert.throws(() => store.addRuntime({ kind: "override", key: "submit.language", value: "de", by: "alice" }), /"submit\.language" is a repository fact; change it in \.github\/apm\/config\.yml by PR/);
   assert.throws(() => store.addRuntime({ kind: "override", key: "docSkills", value: { en: "y" }, by: "alice" }), /change it in \.github\/apm\/config\.yml by PR/);
   // A key of another home is still accepted, and an entry that is already there can be extended.
   assert.ok(store.addRuntime({ kind: "override", key: "dispatch.capacity.implementer", value: 1, by: "alice" }));
   assert.ok(store.extendRuntime("rt-0", "2999-01-01T00:00:00Z", { by: "alice" }));
 });
 
-test("W8 and the refusal also cover a value that reaches a repo-home key through a parent key", () => {
+test("W9 preserves a valid sibling in a parent override", () => {
   const m = machine();
   m.settings("profiles:\n  default: top3\n");
   m.profile("top3", "{}\n");
-  const { store } = m.repo("acme/widgets");
+  const { store } = m.repo("acme/widgets", { example: null, config: REPO_FILE });
   assert.throws(() => store.addRuntime({ kind: "override", key: "dispatch.backlog", value: { exclude: ["foo"] }, by: "alice" }), /"dispatch\.backlog\.exclude" is a repository fact/);
   assert.throws(() => store.addRuntime({ kind: "override", key: "permissions", value: { trustedDomains: ["example.org"] }, by: "alice" }), /"permissions\.trustedDomains" is a repository fact/);
   // A parent value that reaches only keys of another home is still accepted.
   assert.ok(store.addRuntime({ kind: "override", key: "dispatch.backlog", value: { enabled: false }, by: "alice" }));
-  // An entry recorded by an older kit applies and warns for the key it reaches.
-  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "rt-p", kind: "override", key: "dispatch.backlog", value: { exclude: ["foo"] }, at: "2026-12-06T10:00:00Z", by: "alice" }] }));
+  fs.writeFileSync(store.runtimeFile, JSON.stringify({ version: 1, entries: [{ id: "rt-p", kind: "override", key: "dispatch.backlog", value: { exclude: ["foo"], enabled: false }, at: "2026-12-06T10:00:00Z", by: "alice" }] }));
   const r = resolveConfig(store);
-  assert.deepEqual(r.config.dispatch.backlog.exclude, ["foo"]);
-  assert.ok(r.warnings.some((w) => w.startsWith("runtime rt-p: dispatch.backlog.exclude has its home in .github/apm/config.yml.")));
+  assert.notDeepEqual(r.config.dispatch.backlog.exclude, ["foo"]);
+  assert.equal(r.config.dispatch.backlog.enabled, false);
+  assert.equal(r.sources.get("dispatch.backlog.exclude")?.some((s) => s.layer === "runtime") ?? false, false);
+  assert.deepEqual(store.runtime({ kind: "override" })[0].value.exclude, ["foo"]);
+  assert.ok(r.warnings.includes("runtime rt-p: dispatch.backlog.exclude has its home in .github/apm/config.yml and cannot be overridden; ignored. Change the key there by PR, then run apm-flow override rm rt-p."));
 });
 
 test("repoOnly leaves out the machine layers, so an invalid settings.yml is no fault of the repository file", () => {
@@ -309,7 +306,7 @@ test("cache: the layout, settings.yml and the selected profile file each make th
   fs.mkdirSync(store.profilesDir, { recursive: true });
   fs.writeFileSync(store.profileFile("old"), "dispatch:\n  capacity:\n    implementer: 5\n");
   fs.writeFileSync(store.activeFile, "old\n");
-  assert.equal(cap(), 5);
+  assert.throws(cap, /old config location/);
   // It goes away: the new layout again.
   fs.rmSync(store.activeFile);
   assert.equal(cap(), 4);

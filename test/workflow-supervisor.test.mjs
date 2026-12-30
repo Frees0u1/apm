@@ -66,8 +66,9 @@ test("supervisor migration: upgradeProfiles migrates overseer config/mode/rules/
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
 
   const store = new ConfigStore({ root: home, slug: "acme/widgets", env: { APM_CONFIG_HOME: home, XDG_STATE_HOME: stateDir } });
-  fs.mkdirSync(path.dirname(store.profileFile("default")), { recursive: true });
-  fs.writeFileSync(store.profileFile("default"), [
+  fs.mkdirSync(path.dirname(store.machineProfileFile("default")), { recursive: true });
+  fs.mkdirSync(store.dir, { recursive: true });
+  fs.writeFileSync(store.machineProfileFile("default"), [
     "overseer:",
     "  provider: claude",
     "  model: sonnet",
@@ -79,12 +80,12 @@ test("supervisor migration: upgradeProfiles migrates overseer config/mode/rules/
     "        decision: allow",
   ].join("\n") + "\n");
   fs.writeFileSync(store.permissionsFile, "grants:\n  - id: g-1\n    role: overseer\n    pattern: 'Bash(echo:*)'\n    by: alice\n    at: '2026-12-15T00:00:00Z'\n");
-  store.use("default", { by: "alice" });
+  fs.writeFileSync(path.join(home, "settings.yml"), "profiles: {default: default}\n");
 
   const upgraded = upgradeProfiles(store, T0, { stateDir });
   assert.equal(upgraded.length, 2);
   assert.equal(readMode(stateDir)?.mode, "autopilot", "legacy overseer.mode=on migrated to runtime supervisor-mode.json");
-  const profileText = fs.readFileSync(store.profileFile("default"), "utf8");
+  const profileText = fs.readFileSync(store.machineProfileFile("default"), "utf8");
   assert.ok(!profileText.includes("overseer:"), "overseer block removed");
   assert.ok(profileText.includes("supervisor:"), "migrated to supervisor block");
   assert.ok(!profileText.includes("mode: on"), "mode removed from profile");

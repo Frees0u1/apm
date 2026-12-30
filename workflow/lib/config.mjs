@@ -13,9 +13,9 @@ import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
-import { pickRepoConfig } from "../../shared/repo-config.mjs";
+import { oldLocation, pickRepoConfig } from "../../shared/repo-config.mjs";
 import { resolveTimeZone } from "../../shared/time-zone.mjs";
-import { baseInvalid, resolveConfig } from "./config/resolve.mjs";
+import { baseInvalid, repoLayer, resolveConfig } from "./config/resolve.mjs";
 import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
 import { ConfigStore } from "./config/store.mjs";
@@ -542,9 +542,11 @@ export function identitySettings(root = repoRoot(), env = process.env) {
 // (profile, revision, warnings) are on the non-enumerable `v2` property.
 // fromBase: read the repository layer from the recorded default-branch commit even in a linked worktree (doctor and `apm-flow test`).
 export function loadConfig(root = repoRoot(), { fromBase = false, env = process.env } = {}) {
-  const files = configFiles(root);
-  const profile = activeProfile(root, env);
   const store = configStore(root, env);
+  const layer = repoLayer(root, statePath(root, env), { fromBase });
+  const files = { example: layer.file ?? null };
+  if (store.layout() === "legacy") throw new Error(oldLocation(store.activeFile));
+  const profile = activeProfile(root, env);
   if (!profile) throw Object.assign(new Error(fs.existsSync(settingsPath(env)) && store.layout() === "machine" ? noProfileInSettings(store.slug, env) : NO_PROFILE), { code: "NO_PROFILE" });
   // Upgrade on restart: migrate supervisor -> supervisor and drop retired keys from local profiles.
   upgradeProfiles(store, Date.now(), { stateDir: statePath(root, env) });
@@ -553,8 +555,7 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   if (repoSrc && !path.isAbsolute(repoSrc)) files.example = repoSrc;
   // Read from the recorded commit, which has no such file: the tree's file was never parsed, so it is not the source.
   else if (fromBase && !repoSrc) files.example = null;
-  const machine = store.layout() === "machine";
-  const names = [repoSrc && (path.isAbsolute(repoSrc) ? path.relative(root, repoSrc) : repoSrc), machine && "settings.yml", `profile ${profile}`].filter(Boolean).join(" + ");
+  const names = [repoSrc && (path.isAbsolute(repoSrc) ? path.relative(root, repoSrc) : repoSrc), "settings.yml", `profile ${profile}`].filter(Boolean).join(" + ");
   // An invalid repository layer read from the recorded base commit gets a code and a hint: a fix that merges later
   // takes effect only when the record moves (config/repo-base.mjs, loadWithBaseRefresh). A valid layer with an invalid
   // profile gets neither: a newer commit cannot fix a profile.
@@ -569,7 +570,7 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   };
   if (r.errors.length) throw invalid(r.errors);
   files.profile = store.selectedProfileFile();
-  if (machine) files.settings = settingsPath(env);
+  files.settings = settingsPath(env);
   const { config, errors, warnings: own } = validateConfig(r.config);
   if (errors.length) throw invalid(errors);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };

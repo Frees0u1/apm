@@ -1,6 +1,6 @@
 // The text of `apm-flow help`: one line group per command, kept apart from the command handlers (COMMAND_TABLE in
 // bin/cli.mjs, and the handler modules in workflow/lib/cli/).
-import { CONFIG_PATH, EXAMPLE_PATH, SCHEDULE_JOBS } from "./config.mjs";
+import { CONFIG_PATH, SCHEDULE_JOBS } from "./config.mjs";
 import { SECTIONS } from "./memory.mjs";
 import * as skills from "./skills.mjs";
 
@@ -12,14 +12,14 @@ Setup
                                             GitHub sign-in, then init, labels sync (--prune with --prune-labels),
                                             skills install (for the given or installed agent CLIs) and doctor; stops
                                             with the exact command at anything that needs you, and ends with what is left
-  init [--maintainer <login>] [--force]     write .github/apm/config.yml (shared; the old path ${EXAMPLE_PATH} is kept
-                                            where it exists), issue forms and PR template, and, where missing,
+  init [--maintainer <login>] [--force]     write .github/apm/config.yml (shared), issue forms and PR template,
+                                            and, where missing,
                                             settings.yml and the machine profile "default" (selected when none is)
   init --propose [--json]                   detect the stack and print proposed checks, a CI workflow, lint
                                             presets and permission entries (print only)
   init --checks                             add the proposed checks to the repository config when it has none
   init --ci [--force]                       write the proposed CI workflow when it is missing (--force replaces it)
-  config [--json] [--sources|--view]       the effective config: .github/apm/config.yml (old path ${EXAMPLE_PATH}), settings.yml,
+  config [--json] [--sources|--view]       the effective config: .github/apm/config.yml, settings.yml,
                                             the selected profile, then runtime overrides; --sources names the layer
                                             and the profile selection behind every value;
                                             --view --json: the sources, profiles and permission grants as one object

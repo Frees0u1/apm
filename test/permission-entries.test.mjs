@@ -31,10 +31,10 @@ const setup = ({ example = EXAMPLE } = {}) => {
   const root = tmp("apm-entries-repo-");
   const env = { APM_CONFIG_HOME: tmp("apm-entries-home-"), XDG_STATE_HOME: tmp("apm-entries-state-"), HOME: "/nonexistent" };
   fs.mkdirSync(path.join(root, ".github", "apm", "profiles"), { recursive: true });
-  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), example);
+  fs.writeFileSync(path.join(root, ".github", "apm", "config.yml"), example);
   let t = Date.parse("2026-12-26T10:00:00Z");
   const store = new ConfigStore({ root, slug: "acme/widgets", env, now: () => t });
-  return { root, env, store, advance: (ms) => (t += ms), exampleFile: path.join(root, ".github", "apm.example.yml") };
+  return { root, env, store, advance: (ms) => (t += ms), exampleFile: path.join(root, ".github", "apm", "config.yml") };
 };
 const events = (store, type) => readEvents(store.stateDir, { days: 2 }).filter((e) => e.type === type);
 
@@ -267,20 +267,13 @@ test("machine profile rules appear in both lists and reject entry writes (#2474)
   assert.equal(fs.existsSync(store.profileFile("me")), false);
 });
 
-test("store: an old rule in the active profile is edited in the profile file", () => {
-  const { store, env } = setup();
-  store.writeProfileText("me", "permissions:\n  rules:\n    verifier:\n      # mine\n      - { match: \"skill configured\", decision: allow }\n");
+test("store: an old active profile requires migration before permission edits", () => {
+  const { store } = setup();
+  store.writeProfileText("me", "permissions: {rules: {verifier: [{match: skill configured, decision: allow}]}}\n");
   store.use("me", "alice");
-  const [rule] = store.permissionEntries().filter((e) => e.source === "profile:me");
-  assert.equal(rule.scope, "local");
-  assert.ok(permissionPanel(store, resolveConfig(store).config).permissionEntries.some((e) => e.id === rule.id));
-  store.editPermissionEntry(rule.id, { decision: "ask" }, { by: "alice" });
-  const text = fs.readFileSync(store.profileFile("me"), "utf8");
-  assert.match(text, /# mine/);
-  assert.match(text, /decision: ask/);
-  assert.ok(env);
-  store.removePermissionEntry(store.permissionEntries().find((e) => e.source === "profile:me").id, { by: "alice" });
-  assert.equal(store.permissionEntries().some((e) => e.source === "profile:me"), false);
+  const before = fs.readFileSync(store.profileFile("me"), "utf8");
+  assert.throws(() => store.permissionEntries(), /old config location/);
+  assert.equal(fs.readFileSync(store.profileFile("me"), "utf8"), before);
 });
 
 test("store: comments and old grants in permissions.yml survive an entry write", () => {

@@ -136,9 +136,10 @@ test("cli: quota set edits the active local profile; model --json reports effort
   const stateHome = path.join(repo, ".state");
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), baseYaml);
-  const profile = useLocalProfile(repo).profileFile("default");
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), baseYaml);
+  useLocalProfile(repo);
+  const profile = path.join(process.env.APM_CONFIG_HOME, "settings.yml");
   const run = (...args) =>
     spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], {
       cwd: repo,
@@ -191,7 +192,7 @@ test("doctor: warns when a configured agy command passes --effort with a depth-s
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/octo/repo.git"], { cwd: repo });
   fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), baseYaml);
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), baseYaml);
   const probe = {
     run: (c) => (c === "git" ? { ok: true, out: "git version 2.45.0" } : c === "gh" ? { ok: true, out: "gh version 2.69.0" } : { ok: true, out: "1.0.0" }),
     which: () => "/usr/local/bin/gh",

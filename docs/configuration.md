@@ -2,7 +2,7 @@
 
 ## Report time zone
 
-Set `report.timeZone` at the top level of `settings.yml` for all repositories that share the config home. Both layouts read this key even when `preferences.json` supplies the language. A repository file, profile, repository section or runtime override cannot set the zone.
+Set `report.timeZone` at the top level of `settings.yml` for all repositories that share the config home. A repository file, profile, repository section or runtime override cannot set the zone.
 
 Run `apm-flow settings set report.timeZone Asia/Shanghai` to select an IANA zone or use `UTC`. Run `apm-flow settings unset report.timeZone` to use the host zone. Invalid values, including numeric offsets, give a warning and use the host zone. The CLI warns when you save an invalid zone.
 
@@ -12,24 +12,22 @@ The zone also sets the local time of follow-up schedules and of `notifications.q
 
 This guide explains how APM configuration works. Every key is documented in [workflow/spec/config.md](../workflow/spec/config.md). For installation and setup steps, see [setup.md](setup.md).
 
-Each key has one home file. See [One home for each key](../workflow/spec/config.md#one-home-for-each-key-2188). The homes are `.github/apm/config.yml` (the repository), `settings.yml` (the machine) and a machine profile (the run policy). The schema reference (`apm-flow config schema`) shows the home of each key in the field `x-apm-home`. During the window, the old locations still load with a warning. The old path `.github/apm.example.yml` loads with a warning until the next formal release (#2248 ends the window). This repository uses the new file since #2247. To convert a machine, follow [Converting to the new layout](#converting-to-the-new-layout).
+Each key has one home. The schema field `x-apm-home` names it. Use `.github/apm/config.yml` for repository facts, `settings.yml` for machine settings and a machine profile for run policy.
 
-## Two layouts for each repository
+## Configuration layers
 
-The loader reads each repository in one of two layouts. The `active` file of the repository decides which one.
+The layers are `kit`, `repo`, `settings`, `settings:<owner/repo>`, `profile:<name>` and `runtime`. The selection `profiles.repos.<owner/repo>` takes priority over `profiles.default`. The profile file is in `<config home>/profiles/`.
 
-- **Old layout.** The repository has the file `<config home>/repos/<owner>/<repo>/active`. The loader reads the layers that the next section describes. It gives warning W3 on each load. The `host` layer gives W4 while `preferences.json` exists. When `preferences.json` does not exist, the `host` layer takes `report.language` from `settings.yml`. A problem in `settings.yml` is only a warning in this layout. A key of the old profile whose home is another file gives W5, and its value still applies. The folder `.github/apm/profiles` in the checkout gives W6.
-- **New layout.** The repository has no `active` file. The layers are `kit`, `repo`, `settings`, `settings:<owner/repo>`, `profile:<name>` and `runtime`. The loader reads `<config home>/settings.yml`, the section `repos.<owner/repo>` of that file, and the machine profile in `<config home>/profiles/` that `profiles` selects. `profiles.repos.<owner/repo>` selects first, then `profiles.default`. The loader does not read `preferences.json`. An error in `settings.yml` or in the profile stops the load of this repository only. Two repositories can use one profile. Each repository applies the caps of the profile on its own.
+If only the old shared file exists or the repository still has an `active` file, the load stops with E1. Follow [Converting to the new layout](#converting-to-the-new-layout). Use kit templates with `profile new <name> --from repo:<template>`.
 
-Both layouts give W7 for each key of `.github/apm.example.yml` whose home is another file. The value still applies. In the new layout, a value in `settings.yml` or in the profile wins over it. A runtime override of a key whose home is the repository file (`submit`, `docSkills`, `designSkills`, `selfReview`, `dispatch.backlog.exclude`, `permissions.rules` and `permissions.trustedDomains`) still applies and gives W8. `apm-flow override add` refuses a new override of such a key. The message names the repository file of the checkout. Each warning names `apm-flow migrate`. The texts are in [section P7 of the spec](../workflow/spec/config.md#p7-migration-and-compatibility).
+The loader ignores old overrides of repository keys and gives W9. It keeps other keys in the same override. Use `apm-flow override rm <id>` to remove the entry. New overrides of repository keys are errors.
 
-The read-only commands explain both layouts. `apm-flow config explain <key>` names the home file of the key, the layer that sets it and any runtime override. `apm-flow config --sources` names each layer and the key that selects the profile. `apm-flow config check` checks `settings.yml` and each machine profile by home. `apm-flow doctor` names the files that it read. It gives the warning `config.layout` that lists each old location in use (W1 to W4 and W6) and names `apm-flow migrate`.
+Use `apm-flow config explain <key>` to see the home, source and override. Use `apm-flow config --sources` for the layers and selection. `apm-flow config check` checks each file by home. `apm-flow doctor` gives W2 when both shared paths exist.
 
 In the new layout, `profile use` sets the default in `settings.yml`. Use `--repo` to select a profile for one registered repository. Use `--clear` with `--repo` to remove that choice. Without a default, that repository has no run policy. Without `--repo`, the command changes only the default. A repository with its own selection does not change, and the output names `--repo` for it. For a repository other than the current checkout, the follow-up lines name its checkout, because `profile drain` and `engine handoff` act on the current checkout.
 
 Each edit to a machine profile affects all its users. Check `profile ls` for the default and the repositories that use each profile. A template copy keeps only profile keys. Use `profile export <name>` to print YAML for the machine profiles folder.
 
-In the old layout, `profile use` writes the target's `active` file and gives W3 with the command `apm-flow migrate`. Edits use the local profile.
 
 `apm-flow settings` reads and writes `settings.yml`:
 
@@ -38,9 +36,9 @@ In the old layout, `profile use` writes the target's `active` file and gives W3 
 - `apm-flow settings edit --changes '<json>'` changes several keys in one write. A `null` value removes the key.
 - `--repo <owner/repo>` writes below `repos.<owner/repo>`. It accepts only the keys of that section.
 
-Each write holds the lock file `settings.yml.lock` in the config home, so the board and the CLI do not lose each other's change. The command checks the result and refuses the write when the result has a new error. It refuses a key whose home is another file, and the message names the file and the command. It keeps the comments and the other keys, and it replaces the file in one step. In the new layout, `apm-flow quota set` writes `quota` to `settings.yml`, and `--backlog` writes `dispatch.backlog.quotaPercent` to the machine profile that `settings.yml` selects for the repository. `apm-flow identity keys` writes `identity` and `appSlug` to the section `repos.<owner/repo>` of `settings.yml`, because the App is installed on one repository. In the old layout, the loader does not read `settings.yml` for these keys. So both commands keep writing your active local profile until `apm-flow migrate`. In that layout, `apm-flow settings set` writes the file and prints a note that the repository reads it only for `report.language`. Each command prints the file that it wrote.
+Each write holds the lock file `settings.yml.lock` in the config home, so the board and the CLI do not lose each other's change. The command checks the result and refuses the write when the result has a new error. It refuses a key whose home is another file, and the message names the file and the command. It keeps the comments and the other keys, and it replaces the file in one step. In the new layout, `apm-flow quota set` writes `quota` to `settings.yml`, and `--backlog` writes `dispatch.backlog.quotaPercent` to the machine profile that `settings.yml` selects for the repository. `apm-flow identity keys` writes `identity` and `appSlug` to the section `repos.<owner/repo>` of `settings.yml`, because the App is installed on one repository. Each command prints the file that it wrote.
 
-The board's APM configuration page uses the same commands ([board.md](board.md)). In the new layout, it saves a profile key with `apm-flow profile edit --changes` and a settings key with `apm-flow settings edit --changes`. It adds `--repo <owner/repo>` for a key that the section of the repository sets now. It never writes a key of the repository file. That row is read-only and names the file. The profile switch runs `apm-flow profile use <name> --repo <owner/repo>`, so it changes only the repository of the page. In the old layout, the page saves every editable key to the active profile. The switch writes the `active` file.
+The board's APM configuration page uses the same commands ([board.md](board.md)). In the new layout, it saves a profile key with `apm-flow profile edit --changes` and a settings key with `apm-flow settings edit --changes`. It adds `--repo <owner/repo>` for a key that the section of the repository sets now. It never writes a key of the repository file. That row is read-only and names the file. The profile switch runs `apm-flow profile use <name> --repo <owner/repo>`, so it changes only the repository of the page.
 
 ## Two-source configuration
 
@@ -51,16 +49,16 @@ If APM cannot read `runtime.json`, it warns you and skips the overrides.
 
 APM reads configuration from two sources and layers them together:
 
-1. **`.github/apm/config.yml` (committed):** Repository facts read by CI, the board, and every clone. The old path `.github/apm.example.yml` loads with a warning until the next formal release (#2248 ends the window).
-2. **Your local profile (outside the checkout):** Lives under `~/.config/apm/repos/<owner>/<repo>/profiles/` (or `$APM_CONFIG_HOME/repos/…`) and is shared across all clones and worktrees of the repository. It stores only your personal run policy (providers, models, capacity, schedule, quota, notifications, report language, identity) layered over the example.
+1. **`.github/apm/config.yml` (committed):** Repository facts read by CI, the board, and every clone.
+2. **Machine settings and profile:** `settings.yml` holds settings such as identity and quota. The selected machine profile holds run policy such as providers and capacity.
 
-In the old layout, a small **host** layer sits between these two. (In the new layout, `settings.yml` holds `report.language` and there is no host layer.) The board's Settings write the board language as `report.language` in `~/.config/apm/settings.yml` (or `$APM_CONFIG_HOME/settings.yml`). The write takes the settings lock. It keeps the comments and the other keys of the file. While the old `~/.config/apm/preferences.json` exists, the write also sets its `language`, so a repository in the old layout and an older apm-flow see the same language. The board reads in the order of the `host` layer: while `preferences.json` exists, its `language` decides. Without that file, `report.language` of `settings.yml` decides. So `apm-flow settings set report.language` changes the board language only after you remove `preferences.json` (or run `apm-flow migrate`). The language serves every repository on the machine. It becomes `report.language` above the repository config and below your profile, so a profile or an override still wins. A missing file, an invalid tag and invalid JSON or YAML add no layer. `apm-flow config explain report.language` shows the layer as `host`. The board names the layer by its file: `settings.yml` or `preferences.json`.
+The board reads and writes `report.language` in `settings.yml` under the settings lock. Only migration reads `preferences.json`.
 
-The **`submit.language`** key of the committed example sets the language of GitHub text and repository documents for the repository. The default is `en`. The key belongs to the repository file: `.github/apm/config.yml` (the old path `.github/apm.example.yml` loads during the window). Change it by PR. `apm-flow override add` refuses a new override of this key in both layouts. A runtime override that an older kit made keeps its effect until its `until` time, and the loader gives warning W8. In the new layout, a machine profile that sets the key is an error, and the board shows the row read-only on the APM configuration page. Only the old layout still accepts the key in an active local profile, with warning W5. `apm-flow config explain submit.language` names the layer that sets the effective value. The key replaces `intake.language`. A config that still has `intake.language` loads with a warning, and the value applies to `submit.language`. Run `apm-flow migrate` to move it. The board drafts new requests in this language, and `docSkills` uses it for a document with no language tag in its file name. `report.language` sets the language of decision cards, supervisor reports, notifications and replies to you. The [Output language table](../workflow/spec/report.md#output-language) maps each output to `submit.language` or `report.language`. The engine writes both resolved values in the brief of every role.
+The **`submit.language`** key of the committed example sets the language of GitHub text and repository documents for the repository. The default is `en`. The key belongs to the repository file: `.github/apm/config.yml`. Change it by PR. `apm-flow override add` refuses a new override of this key. The loader ignores old overrides and gives W9. In the new layout, a machine profile that sets the key is an error, and the board shows the row read-only on the APM configuration page. `apm-flow config explain submit.language` names the layer that sets the effective value. The key replaces `intake.language`. A config that still has `intake.language` loads with a warning, and the value applies to `submit.language`. Run `apm-flow migrate` to move it. The board drafts new requests in this language, and `docSkills` uses it for a document with no language tag in its file name. `report.language` sets the language of decision cards, supervisor reports, notifications and replies to you. The [Output language table](../workflow/spec/report.md#output-language) maps each output to `submit.language` or `report.language`. The engine writes both resolved values in the brief of every role.
 
 The **`intake.duplicateTitle`** key in `.github/apm/config.yml` controls how `apm-flow request check` and `apm-flow request file` handle open issues with the same normalized title. Set `warn` (default) to print a warning and exit 0. Set `error` to fail validation before any GitHub write. Set `off` to skip the lookup. Configs without this key stay valid and use `warn`. `request check` skips the live lookup when offline or when no repository slug or `gh` runner is available.
 
-Run `apm-flow config` to print the effective result. `apm-flow init` writes `.github/apm/config.yml` (it keeps `.github/apm.example.yml` where that file exists), and, where they are missing, `settings.yml` and the machine profile `default`. It selects `default` when the repository has no selection. In the old layout (an `active` file exists), it writes the local profile `default` and makes it active, as before. For stack-specific `checks` and CI proposals, see [setup.md](setup.md#manual-setup-and-stack-checks).
+Run `apm-flow config` to print the effective result. `apm-flow init` writes `.github/apm/config.yml`, and, where they are missing, `settings.yml` and the machine profile `default`. It selects `default` when the repository has no selection. Use `apm-flow migrate` for an old selection. For stack-specific `checks` and CI proposals, see [setup.md](setup.md#manual-setup-and-stack-checks).
 
 `commands.test` has no default, and `apm-flow init` writes no test command. The repository sets its own full test command. When `commands.test` is empty on the default branch, the implementer skips the full-test step before each handover and writes a warning line in the PR body. The verifier accepts that line. The verifier reads the default branch's value, never the PR's copy. A PR that empties or changes `commands.test` needs a maintainer request. `apm-flow doctor` warns until you set the command. A repository that relied on the old `npm test` default sets `commands.test: npm test`. See [config.md](../workflow/spec/config.md).
 
@@ -107,15 +105,13 @@ docSkills: {en: asd-ste100, zh: stc}
 
 Every reader looks for `.github/apm/config.yml` first and `.github/apm.example.yml` second. It reads one commit or one working tree. It never merges the two files.
 
-- When only `.github/apm.example.yml` exists, it loads with this warning: `.github/apm.example.yml: old location of the repository config. Rename it to .github/apm/config.yml with apm-flow migrate, then merge the change by PR. The old location loads until the next formal release.`
+- An old shared file alone gives `.github/apm.example.yml: old config location, no longer read. Run apm-flow migrate.`
 - When both files exist, the new file is used. The warning is: `.github/apm.example.yml: ignored, because .github/apm/config.yml exists. Remove the old file by PR.`
 - An invalid `.github/apm/config.yml` is an error that names that file. The old file is not read as a fallback. A key in the new file must have its home in the repository config.
-- The board in board-only mode reads `.github/apm/config.yml`, then `.github/apm.example.yml`, then `.github/apm.yml`. The two warnings above apply to the first two files only.
+- The board in board-only mode reads `.github/apm.yml` only when both shared paths are absent.
 - `apm-flow repos --scan` finds a checkout that has `.github/apm/config.yml`, `.github/apm.example.yml` or `.github/apm.yml`.
 
-The rest of this section names the old path. Read it as the path that the checkout has, in the order above.
-
-In the primary checkout, the engine and broker read `.github/apm.example.yml` at the default-branch commit the engine last fetched (recorded in `repo-base.json` in the state directory whenever a planner, reviewer, or verifier checkout is created, and by `apm-flow migrate --apply` and a dispatch-wide `apm-flow resume`, which fetch the default branch first). A primary checkout that fell behind still runs the current repository config. `apm-flow config explain` shows `origin/main@<sha>:<path that was read>` as the source. The path is `.github/apm/config.yml`, or `.github/apm.example.yml` in the old location.
+In the primary checkout the engine reads `.github/apm/config.yml` at the recorded default-branch commit. After the rename PR merges, use `apm-flow resume` to refresh the record.
 
 This reference refreshes when those checkouts start, not on every tick. One exception exists. When the config at the recorded commit is invalid, the next `engine tick` records the newest default-branch commit one time and loads the config again. A merged fix then takes effect with no maintainer step. The error names the recorded commit (`origin/main@<sha12>`) and `apm-flow resume`. That command records the newest commit by hand. `apm-flow doctor` gives the same fix. Linked worktrees, and a primary checkout with no recorded base yet, read their own working-tree file. `apm-flow config check` validates the file in your working tree. `apm-flow doctor` instead checks the recorded copy in a linked worktree too, so a PR that renames a state does not fail it; it warns `config.tree` when the checkout's own file is invalid for the installed `apm-flow`. `apm-flow doctor` warns `repo.checkout` when the primary checkout is on the default branch and behind it; run `git merge --ff-only origin/main` there.
 
@@ -160,7 +156,7 @@ The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implemente
 
 ### Converting to the new layout
 
-`apm-flow migrate` converts every registered repository from the old layout to the new layout. The old layout has the `active` file, the local profiles and `preferences.json`. The new layout has `settings.yml` and the machine profiles. The step runs after the other steps of `migrate`. Run it as a dry run first, then with `--apply`:
+The kit ships eight templates (`agy-only`, `claude-only`, `codebuddy-only`, `codex-only`, `frugal`, `muse-only`, `opencode-only`, `top3`). Use `apm-flow profile new <name> --from repo:<template>` to copy a kit template.
 
 - The dry run prints the plan. The plan lists the sources, each conflict, the planned `settings.yml`, the planned machine profiles, the profile selection, the `rules` that move to `permissions.yml`, each value that the step does not copy, the changes to the current checkout and the rollout order. It changes no file. When nothing is left to convert, it prints `layout: nothing to do`. `--json` adds the field `layout`.
 - A conflict is a key with different values in two repositories. The step never picks a value for you. Answer each conflict with a flag. You can repeat each flag.
@@ -184,11 +180,11 @@ The key `dispatch.maxImplementers` is renamed. Use `dispatch.capacity.implemente
 
 Do these steps on each machine that runs the engine. Use one command for each step.
 
-1. Upgrade the kit. A kit from before the change reads only `.github/apm.example.yml`. Run `apm-flow doctor` and check that it shows no error.
+1. Use v0.7.5 for the rollout. If you already upgraded, E1 identifies the old location.
 2. Do the dry run: `apm-flow migrate`. Read the plan. The plan changes no file.
 3. Answer each conflict with `--pick`, `--per-repo`, `--rename` or `--default`. Run the dry run again with the same flags. Do the next step when the output shows no conflict and no error.
 4. Run `apm-flow migrate --apply` with the same flags. Get the approval of the maintainer first.
-5. Check the result. Run `apm-flow doctor`. It must not show W3, W4 or W5 for a converted repository. Run `apm-flow config explain <key>` for a key that you moved. It names the new home file.
+5. Merge the rename PR. Run `apm-flow resume` to refresh the recorded base. Run `apm-flow doctor` and check the new homes with `apm-flow config explain <key>`.
 6. Run `apm-flow migrate` again. It prints `layout: nothing to do`.
 
 **Roll back.** The step copies or moves each old file into a `backup/<time>/` folder. These are the places:
@@ -289,7 +285,7 @@ A Ready issue that waits for the budget shows the reason, for example `host: CPU
 
 ## Profiles, overrides and the runtime layer
 
-In the old layout, one local profile is active at a time, and each profile is complete on its own (no `extends`). The kit ships eight built-in **templates** (`agy-only`, `claude-only`, `codebuddy-only`, `codex-only`, `frugal`, `muse-only`, `opencode-only`, `top3`) available in every repository without copying. Each `<provider>-only` template sends no work to another provider. `top3` is the Codex, Claude and Antigravity profile that the maintainers run. `frugal` runs one agent per role and stops early for quota. A repository may override or add templates under `.github/apm/profiles/`. Templates are starting points you copy, never runtime layers.
+Each machine profile is complete on its own. The kit ships eight built-in **templates** (`agy-only`, `claude-only`, `codebuddy-only`, `codex-only`, `frugal`, `muse-only`, `opencode-only`, `top3`) available in every repository without copying. Each `<provider>-only` template sends no work to another provider. `top3` is the Codex, Claude and Antigravity profile that the maintainers run. `frugal` runs one agent per role and stops early for quota. Use the kit templates. Templates are starting points you copy, never runtime layers.
 
 ```sh
 apm-flow profile ls                         # profiles (* active), default, users and templates
@@ -327,7 +323,7 @@ apm-flow permissions entry edit <id> --decision ask
 apm-flow permissions entry remove <id>
 ```
 
-`permissions entry` is for the maintainer only. No agent role can run it. Use `--scope repo` on `add` to write a rule into `.github/apm/config.yml`. If the checkout still uses the old path `.github/apm.example.yml` during the compatibility window, the command writes to that file instead. The default scope is `local` (`permissions.yml`). `--for` and `--until` work for a local entry only. `edit` cannot change the role or the scope. To move an entry, remove it and add another. `rm` is an alias of `remove`. When your files hold old formats (a grant, or a rule with no `id`), `permissions entry` and `permissions ls` write one migration warning to stderr. The old formats keep working and no file changes. To migrate the grants, run `apm-flow migrate --apply` (see "Migrating permission grants"). To migrate the rules, give each rule an `id:`. Add new ask and deny entries with `permissions entry add`. After `--apply`, the warning for grants stops.
+`permissions entry` is for the maintainer only. No agent role can run it. Use `--scope repo` on `add` to write a rule into `.github/apm/config.yml`. The default scope is `local` (`permissions.yml`). `--for` and `--until` work for a local entry only. `edit` cannot change the role or the scope. To move an entry, remove it and add another. `rm` is an alias of `remove`. When your files hold old formats (a grant, or a rule with no `id`), `permissions entry` and `permissions ls` write one migration warning to stderr. The old formats keep working and no file changes. To migrate the grants, run `apm-flow migrate --apply` (see "Migrating permission grants"). To migrate the rules, give each rule an `id:`. Add new ask and deny entries with `permissions entry add`. After `--apply`, the warning for grants stops.
 
 Every write is validated before saving. A repository fact in a profile, or a role targeting a provider the profile does not allow, is refused with a reason. Writes happen atomically under a lock and are recorded in the state directory's event log.
 

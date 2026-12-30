@@ -35,7 +35,7 @@ const LOCAL = {
   "*": [{ match: "command git log", decision: "allow" }],
 };
 
-function setup({ example = REPO, config, layout = "machine", rules = LOCAL } = {}) {
+function setup({ example = null, config = example === null ? REPO : null, layout = "machine", rules = LOCAL } = {}) {
   const root = tmp("apm-local-rules-repo-");
   const env = { APM_CONFIG_HOME: tmp("apm-local-rules-home-"), XDG_STATE_HOME: tmp("apm-local-rules-state-"), HOME: "/nonexistent" };
   fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
@@ -67,9 +67,8 @@ const ask = (store, command, role = "implementer") => {
 test("AC-1: a write for scope repo goes to the repository file of the working tree", () => {
   const add = (store) => store.addPermissionEntry({ role: "verifier", match: "command git diff", decision: "allow", scope: "repo", by: "alice" });
   // Only the old file.
-  const old = setup({ rules: null });
-  const a = add(old.store);
-  assert.ok(YAML.parse(fs.readFileSync(old.exampleFile, "utf8")).permissions.rules.verifier);
+  const old = setup({ example: REPO, rules: null });
+  assert.throws(() => add(old.store), /old config location/);
   assert.equal(fs.existsSync(old.configFile), false);
   // Only the new file.
   const fresh = setup({ example: null, config: "maintainers: [alice]\nlabels: []\n", rules: null });
@@ -77,7 +76,7 @@ test("AC-1: a write for scope repo goes to the repository file of the working tr
   assert.ok(YAML.parse(fs.readFileSync(fresh.configFile, "utf8")).permissions.rules.verifier);
   assert.equal(fs.existsSync(fresh.exampleFile), false);
   // Both files: the new file only.
-  const both = setup({ config: "maintainers: [alice]\nlabels: []\n", rules: null });
+  const both = setup({ example: REPO, config: "maintainers: [alice]\nlabels: []\n", rules: null });
   const c = add(both.store);
   assert.ok(YAML.parse(fs.readFileSync(both.configFile, "utf8")).permissions.rules.verifier);
   assert.equal(YAML.parse(fs.readFileSync(both.exampleFile, "utf8")).permissions.rules.verifier, undefined);
@@ -87,7 +86,6 @@ test("AC-1: a write for scope repo goes to the repository file of the working tr
   both.store.removePermissionEntry(c.id, { by: "alice" });
   assert.deepEqual(YAML.parse(fs.readFileSync(both.configFile, "utf8")).permissions.rules.verifier, []);
   fresh.store.removePermissionEntry(b.id, { by: "alice" });
-  old.store.removePermissionEntry(a.id, { by: "alice" });
 });
 
 test("AC-2: the local rules come before the repository rules of a role, and the role rules before the * rules", () => {
@@ -102,23 +100,16 @@ test("AC-2: the local rules come before the repository rules of a role, and the 
   assert.deepEqual(rulesOf(store, "verifier"), ["allow git log"]);
 });
 
-test("AC-3: in the old layout the rules of permissions.yml have no effect and are not listed", () => {
-  const { store } = setup({ layout: "legacy", rules: null });
-  fs.writeFileSync(store.permissionsFile, YAML.stringify({ rules: LOCAL }));
-  clearResolvedConfig();
-  assert.deepEqual(rulesOf(store), ["deny npm view *", "allow npm ci"]);
-  assert.equal(store.permissionEntries().some((e) => e.source === "local-rules"), false);
-  assert.equal(ruleLayers(store).some((l) => l.source === "local-rules"), false);
+test("AC-3: an active file blocks normal permission reads", () => {
+  const { store } = setup({ layout: "legacy" });
+  assert.throws(() => rulesOf(store), /old config location/);
+  assert.throws(() => store.permissionEntries(), /old config location/);
 });
 
 test("AC-4: a legacy repository with the rules in its profile and a migrated one decide alike", () => {
   const old = setup({ layout: "legacy" });
   const next = setup({ layout: "machine" });
-  const commands = ["npm view left-pad", "git status", "npm ls", "ls", "git log", "npm ci"];
-  const roles = ["implementer", "verifier"];
-  for (const role of roles) {
-    for (const command of commands) assert.deepEqual(ask(next.store, command, role), ask(old.store, command, role), `${role}: ${command}`);
-  }
+  assert.throws(() => rulesOf(old.store), /old config location/);
   // The expected decisions, so that both sides cannot agree on a wrong answer.
   assert.deepEqual(ask(next.store, "npm view left-pad"), ["approve", "rule:command npm view *"]);
   assert.equal(ask(next.store, "git status")[0], "deny");
@@ -128,7 +119,7 @@ test("AC-4: a legacy repository with the rules in its profile and a migrated one
 });
 
 test("AC-5: entry list shows the rules as local-rules; edit and remove change permissions.yml only", () => {
-  const { store, exampleFile } = setup();
+  const { store, exampleFile } = setup({ example: REPO, config: REPO });
   const before = fs.readFileSync(exampleFile, "utf8");
   const list = entryList(store, { json: true, all: true }).json.filter((e) => e.source === "local-rules");
   assert.equal(list.length, 5);

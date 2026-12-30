@@ -117,13 +117,14 @@ const ok = (r) => {
 const root = tmp("apm-rules-repo-");
 execFileSync("git", ["init", "-q"], { cwd: root });
 execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/rules.git"], { cwd: root });
-fs.mkdirSync(path.join(root, ".github"), { recursive: true });
-fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), `${example}\npermissions:\n  rules:\n    implementer:\n      - { match: "command foo *", decision: allow }\n      - { match: "command shared *", decision: ask }\n`);
-// A repository of the old layout: its local profile holds rules (the new layout keeps them in permissions.yml).
+fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
+fs.writeFileSync(path.join(root, ".github", "apm", "config.yml"), `${example}\npermissions:\n  rules:\n    implementer:\n      - { match: "command foo *", decision: allow }\n      - { match: "command shared *", decision: ask }\n`);
 const repoDir = path.join(HOMES.APM_CONFIG_HOME, "repos", "acme", "rules");
-fs.mkdirSync(path.join(repoDir, "profiles"), { recursive: true });
-fs.writeFileSync(path.join(repoDir, "profiles", "default.yml"), 'identity: app\nappSlug: acme-bot\npermissions:\n  rules:\n    implementer:\n      - {match: "command shared *", decision: ask}\n      - {match: "command mine *", decision: deny}\n');
-fs.writeFileSync(path.join(repoDir, "active"), "default\n");
+fs.mkdirSync(repoDir, { recursive: true });
+fs.mkdirSync(path.join(HOMES.APM_CONFIG_HOME, "profiles"));
+fs.writeFileSync(path.join(HOMES.APM_CONFIG_HOME, "profiles", "default.yml"), "{}\n");
+fs.writeFileSync(path.join(HOMES.APM_CONFIG_HOME, "settings.yml"), "profiles: {default: default}\nidentity: app\nappSlug: acme-bot\n");
+fs.writeFileSync(path.join(repoDir, "permissions.yml"), 'rules:\n  implementer:\n    - {match: "command shared *", decision: ask}\n    - {match: "command mine *", decision: deny}\n');
 
 const rulesOf = (...args) => JSON.parse(ok(cli(root, "permissions", "rules", ...args, "--json")));
 const explainJson = (role, command) => JSON.parse(ok(cli(root, "permissions", "explain", role, command, "--json")));
@@ -143,11 +144,11 @@ test("permissions rules lists every role, one role, and refuses an unknown role 
   for (const role of POLICY_ROLES) assert.ok(bad.stderr.includes(role), `${role} is named`);
 });
 
-test("a rule in the repository config and the local profile is attributed to the profile", () => {
+test("a rule in the repository config and the local local-rules is attributed to the local-rules", () => {
   const rows = rulesOf("implementer").entries.filter((e) => e.layer === "config");
-  assert.deepEqual(rows.map((e) => [e.pattern, e.source]), [["command shared *", "profile"], ["command mine *", "profile"], ["command foo *", "repo"]]);
-  assert.match(rows[0].file, /profiles[\\/]default\.yml$/);
-  assert.match(rows[2].file, /apm\.example\.yml$/);
+  assert.deepEqual(rows.map((e) => [e.pattern, e.source]), [["command shared *", "local-rules"], ["command mine *", "local-rules"], ["command foo *", "repo"]]);
+  assert.match(rows[0].file, /permissions\.yml$/);
+  assert.match(rows[2].file, /apm[\\/]config\.yml$/);
 });
 
 // The broker's answer for a request is the answer of the first listed entry it names.

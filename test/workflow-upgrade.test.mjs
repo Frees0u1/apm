@@ -58,21 +58,23 @@ test("loading the config removes the keys v3 dropped from the local profiles, wi
   const dir = tmp(t);
   const env = { APM_CONFIG_HOME: path.join(dir, "config"), XDG_STATE_HOME: path.join(dir, "state") };
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env, now: () => T0 });
-  fs.mkdirSync(store.profilesDir, { recursive: true });
-  fs.writeFileSync(store.profileFile("old"), V2_PROFILE);
+  fs.mkdirSync(path.dirname(store.machineProfileFile("old")), { recursive: true });
+  fs.mkdirSync(store.dir, { recursive: true });
+  fs.writeFileSync(path.join(env.APM_CONFIG_HOME, "settings.yml"), "profiles: {default: old}\n");
+  fs.writeFileSync(store.machineProfileFile("old"), V2_PROFILE);
   fs.writeFileSync(store.permissionsFile, "grants:\n  - id: grant-a\n    role: lander\n    pattern: git merge *\n    by: alice\n  - id: grant-b\n    role: implementer\n    pattern: npm test\n    by: alice\n");
   assert.ok(validateProfile(YAML.parse(V2_PROFILE), "old").errors.length > 0);
 
   const out = upgradeProfiles(store, T0);
-  const raw = YAML.parse(fs.readFileSync(store.profileFile("old"), "utf8"));
+  const raw = YAML.parse(fs.readFileSync(store.machineProfileFile("old"), "utf8"));
   assert.deepEqual(validateProfile(raw, "old"), { errors: [], warnings: [] });
   assert.equal(raw.dispatch.roles.implementer, "claude");
   assert.deepEqual(raw.permissions.rules.verifier, [{ match: "command ls *", decision: "allow" }]);
-  assert.deepEqual(out.find((r) => r.file === store.profileFile("old")).removed.sort(), [
+  assert.deepEqual(out.find((r) => r.file === store.machineProfileFile("old")).removed.sort(), [
     "dispatch.capacity.lander", "dispatch.roles.lander", "permissions.agentCreation", "permissions.rules.lander", "providers.claude.roles.lander", "quota.handoffAfter",
   ]);
   assert.deepEqual(store.grants({ includeExpired: true }).map((g) => g.id), ["grant-b"]);
-  assert.ok(fs.readdirSync(store.profilesDir).some((f) => f.startsWith("old.yml.bak-")), "a backup stays next to the profile");
+  assert.ok(fs.readdirSync(path.dirname(store.machineProfileFile("old"))).some((f) => f.startsWith("old.yml.bak-")), "a backup stays next to the profile");
   const events = readEvents(store.stateDir);
   assert.equal(events.filter((e) => e.type === "profile.upgrade").length, 2);
 

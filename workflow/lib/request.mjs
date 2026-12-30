@@ -11,8 +11,8 @@ import { labelNames } from "../../shared/queue-order.mjs";
 import { fileChildren, filedChildren } from "./children.mjs";
 import YAML from "yaml";
 import { applyRenamedKeys, validateHomeFile } from "../../shared/config-schema.mjs";
-import { EXAMPLE_PATH, loadConfig, parseConfig } from "./config.mjs";
-import { pickRepoConfig, readRepoConfigText, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W1 } from "../../shared/repo-config.mjs";
+import { loadConfig, parseConfig } from "./config.mjs";
+import { pickRepoConfig, readRepoConfigText, REPO_CONFIG_PATH, REPO_CONFIG_PATHS } from "../../shared/repo-config.mjs";
 
 const DEFAULT_DEPENDS_PATTERN = "Depends on #(\\d+)";
 const SLUG_RE = /^[\w.-]+\/[\w.-]+$/;
@@ -46,9 +46,9 @@ export function withEnvironment(body, lines) {
 
 // parseConfig, plus the home check that the loader runs for a file of the new layout (section P7): a key outside the
 // home `repo` is an error there. The old file keeps its current checks.
-function parseRepoConfigText(text, rel, legacy) {
+function parseRepoConfigText(text, rel) {
   const parsed = parseConfig(text);
-  if (!parsed.config || legacy) return parsed;
+  if (!parsed.config) return parsed;
   const raw = applyRenamedKeys(YAML.parse(text) ?? {}).raw;
   const home = validateHomeFile(raw, { home: "repo", label: rel });
   return home.errors.length ? { ...parsed, config: null, errors: [...parsed.errors, ...home.errors] } : parsed;
@@ -74,9 +74,9 @@ export function loadUpstreamConfig(gh, repo, root) {
     throw new Error(`cannot read ${at} of ${repo}: ${e.message}`);
   }
   if (!found) throw new Error(`cannot read ${REPO_CONFIG_PATHS.join(" or ")} of ${repo}: neither exists`);
-  const { config, errors, warnings } = parseRepoConfigText(found.text, found.path, found.legacy);
+  const { config, errors, warnings } = parseRepoConfigText(found.text, found.path);
   if (!config || errors.length) throw new Error(`invalid ${found.path} of ${repo}: ${errors.join("; ") || "no config"}`);
-  return withWarnings({ ...config, root }, [...(found.legacy ? [`${repo}: ${W1}`] : []), ...warnings.map((w) => `${repo}: ${w}`)]);
+  return withWarnings({ ...config, root }, warnings.map((w) => `${repo}: ${w}`));
 }
 
 // The config warnings ride on a non-enumerable property, the way loadConfig carries them (config.v2.warnings).
@@ -544,7 +544,7 @@ export function formatVerify(result) {
 }
 
 // Load repository config for request check/verify: uses the active profile when present.
-// Otherwise it tries .github/apm/config.yml first and .github/apm.example.yml second (with a warning) so read-only checks work in CI or fresh checkouts.
+// A fresh checkout can read the shared file without a selected profile.
 // The draft of `request check` and `request file`: the --file JSON with the option values put over it.
 export function mergeDraft(base, { title, body, type, state, labels = [] }) {
   return {
@@ -651,8 +651,8 @@ export function loadRequestConfig(root, env = process.env) {
     return loadConfig(root, { env });
   } catch {
     const pick = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel)));
-    if (!pick.path) throw new Error(`missing ${REPO_CONFIG_PATH} (or the old ${EXAMPLE_PATH})`);
-    const { config, errors, warnings } = parseRepoConfigText(fs.readFileSync(path.join(root, pick.path), "utf8"), pick.path, pick.legacy);
+    if (!pick.path) throw new Error(`missing ${REPO_CONFIG_PATH}`);
+    const { config, errors, warnings } = parseRepoConfigText(fs.readFileSync(path.join(root, pick.path), "utf8"), pick.path);
     if (!config || errors.length) throw new Error(errors.join("; ") || `invalid ${pick.path}`);
     return withWarnings({ ...config, root }, [...pick.warnings, ...warnings.map((w) => `${pick.path}: ${w}`)]);
   }

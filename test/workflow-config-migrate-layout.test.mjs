@@ -87,7 +87,7 @@ test("AC-2: the old values equal the config the old loader gives, additive and p
   });
   const plan = w.plan(x);
   clearResolvedConfig();
-  const loaded = resolveConfig(x, { runtime: false });
+  const loaded = resolveConfig(x, { runtime: false, local: true });
   assert.deepEqual(plan.old["acme/x"].p, loaded.config);
   assert.deepEqual(loaded.config.permissions.readable, ["/a", "/b"]);
   assert.equal(loaded.config.permissions.rules.implementer[0].match, "npm test");
@@ -339,12 +339,12 @@ test("#2375: the loader warns once about the removed engine.hostLoad.testRunner,
   const x = w.legacy("acme/x", { profiles: { p: "engine:\n  hostLoad:\n    testRunner: container\n" } });
   const y = w.legacy("acme/y", { file: `${BASE}testContainer: {}\n`, profiles: { q: "" } });
   clearResolvedConfig();
-  const old = resolveConfig(x, { runtime: false });
+  const old = resolveConfig(x, { runtime: false, local: true });
   assert.deepEqual(old.errors, []);
   assert.equal(old.warnings.filter((m) => m.includes("engine.hostLoad.testRunner: removed; it has no effect")).length, 1, old.warnings.join("\n"));
   assert.equal(old.warnings.some((m) => m.includes("unknown key")), false);
   clearResolvedConfig();
-  const own = resolveConfig(y, { runtime: false });
+  const own = resolveConfig(y, { runtime: false, local: true });
   assert.deepEqual(own.errors, []);
   assert.deepEqual(own.config.testContainer, {});
   assert.equal(own.warnings.some((m) => m.includes("testRunner")), false);

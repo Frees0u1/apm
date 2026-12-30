@@ -332,12 +332,9 @@ test("held filing: --upstream files on the kit repository with the kit's config 
   assert.equal(f.upstream, true);
   const kitConfig = fs.readFileSync(new URL("../.github/apm/config.yml", import.meta.url), "utf8");
   const gh = h.engine.filingGh;
-  // The kit repository of this test simulates a repository that still has the old path: the new path answers 404, the
-  // old path answers with the text of the current file.
   h.engine.filingGh = async () => {
     const inner = await gh();
     return (args, input) => {
-      if (args.some((a) => /contents\/\.github\/apm\/config\.yml/.test(a))) throw new Error("gh: Not Found (HTTP 404)");
       return args.some((a) => /contents\//.test(a)) ? kitConfig : inner(args, input);
     };
   };

@@ -17,9 +17,9 @@ const cli = (cwd, ...args) => spawnSync(process.execPath, [path.join(PACKAGE_ROO
 function repoWithWorktree() {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-mem-")));
   git(root, "init", "-q");
-  fs.mkdirSync(path.join(root, ".github"));
+  fs.mkdirSync(path.join(root, ".github", "apm"), { recursive: true });
   const template = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
-  fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), template.replace("[octocat]", "[alice]"));
+  fs.writeFileSync(path.join(root, ".github", "apm", "config.yml"), template.replace("[octocat]", "[alice]"));
   // A remote: every clone and worktree of the repository shares one local profile, keyed by owner/repo.
   git(root, "remote", "add", "origin", `https://github.com/acme/${path.basename(root)}.git`);
   useLocalProfile(root);

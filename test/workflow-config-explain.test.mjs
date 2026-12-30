@@ -14,7 +14,6 @@ import { runDoctor } from "../workflow/lib/doctor.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { homeOf } from "../shared/config-schema.mjs";
 import YAML from "yaml";
-import { useLocalProfile } from "./profile-helper.mjs";
 
 test("zone source follows the setting even when it equals the host zone", () => {
   const m = setup();
@@ -118,55 +117,20 @@ test("explain: a parent key lists the home of each leaf; chain and leaves stay",
   assert.match(out, / dispatch\.capacity\.implementer\n {3}home: {5}profile top3/);
 });
 
-test("explain: the old layout names the layer that applies, with a source line", () => {
-  const m = setup({ repoFile: `${REPO_FILE}report:\n  language: ja\n`, repoPath: ".github/apm.example.yml" });
-  fs.mkdirSync(m.store.profilesDir, { recursive: true });
-  fs.writeFileSync(m.store.activeFile, "mine\n");
-  fs.writeFileSync(path.join(m.store.profilesDir, "mine.yml"), "identity: app\ndispatch:\n  capacity:\n    implementer: 4\n");
-  // W7: a key of the old repository file whose home is settings.yml. W5: a key of the old profile with another home.
-  const lang = configExplain(m.store, "report.language", { json: true }).json;
-  assert.equal(lang.home.layer, "settings");
-  assert.equal(lang.home.read, undefined, "the old layout reads report.language from settings.yml");
-  assert.equal(lang.home.set, false);
-  assert.deepEqual(lang.source, { layer: "repo", file: ".github/apm.example.yml" });
-  assert.match(text(configExplain(m.store, "report.language")), /source: {3}repo \(\.github\/apm\.example\.yml\), not the home of this key/);
-  const id = configExplain(m.store, "identity", { json: true }).json;
-  assert.equal(id.source.layer, "profile:mine");
-  assert.equal(id.source.file, path.join(m.store.profilesDir, "mine.yml"));
-  const cap = configExplain(m.store, "dispatch.capacity.implementer", { json: true }).json;
-  assert.equal(cap.home.selectedBy, "active");
-  assert.equal(cap.source, null);
-  assert.match(text(configExplain(m.store, "dispatch.capacity.implementer")), /selected by the active file/);
-  assert.match(text(configExplain(m.store, "dispatch.capacity.implementer")), /layers: kit -> repo -> host -> profile -> runtime/);
+test("explain: an old shared file gives E1", () => {
+  const m = setup({ repoPath: ".github/apm.example.yml" });
+  assert.throws(() => configExplain(m.store, "identity"), /old config location/);
 });
 
-test("explain: the host layer is a source line, the old home of report.language", () => {
-  const m = setup({ repoPath: ".github/apm.example.yml" });
-  fs.mkdirSync(m.store.profilesDir, { recursive: true });
-  fs.writeFileSync(m.store.activeFile, "mine\n");
-  fs.writeFileSync(path.join(m.store.profilesDir, "mine.yml"), "{}\n");
-  fs.writeFileSync(path.join(m.env.APM_CONFIG_HOME, "preferences.json"), JSON.stringify({ language: "ja" }));
-  const lang = configExplain(m.store, "report.language", { json: true }).json;
-  assert.equal(lang.value, "ja");
-  assert.equal(lang.source.layer, "host");
-});
-
-test("explain: old layout, no preferences.json, report.language in settings.yml is the settings home", () => {
-  const m = setup({ repoPath: ".github/apm.example.yml" });
-  fs.mkdirSync(m.store.profilesDir, { recursive: true });
-  fs.writeFileSync(m.store.activeFile, "mine\n");
-  fs.writeFileSync(path.join(m.store.profilesDir, "mine.yml"), "{}\n");
-  m.settings("report:\n  language: ja\n");
-  const { json } = configExplain(m.store, "report.language", { json: true });
-  assert.equal(json.value, "ja");
-  assert.equal(json.home.set, true);
-  assert.equal(json.home.value, "ja");
-  assert.equal(json.home.read, undefined);
-  assert.equal(json.source, null);
-  const out = text(configExplain(m.store, "report.language"));
-  assert.doesNotMatch(out, /not read in the old layout|not the home|not set/);
-  // Another settings key is still not read in the old layout.
-  assert.equal(configExplain(m.store, "identity", { json: true }).json.home.read, false);
+test("explain: ignored repository keys have no runtime source", () => {
+  const m = setup();
+  fs.mkdirSync(m.store.dir, { recursive: true });
+  const entry = { id: "rt-mixed", kind: "override", key: "dispatch.backlog", value: { enabled: false, exclude: ["old"] } };
+  fs.writeFileSync(m.store.runtimeFile, JSON.stringify({ version: 1, entries: [entry] }));
+  const ignored = configExplain(m.store, "dispatch.backlog.exclude", { json: true }).json;
+  assert.equal(ignored.override, null);
+  assert.ok(ignored.chain.every((s) => s.layer !== "runtime"));
+  assert.equal(configExplain(m.store, "dispatch.backlog.enabled", { json: true }).json.override.id, entry.id);
 });
 
 test("sources: badges for settings, settings:<repo> and profile, and the selection", () => {
@@ -191,7 +155,7 @@ test("sources: badges for settings, settings:<repo> and profile, and the selecti
   fs.mkdirSync(m.store.profilesDir, { recursive: true });
   fs.writeFileSync(m.store.activeFile, "top3\n");
   fs.writeFileSync(path.join(m.store.profilesDir, "top3.yml"), "{}\n");
-  assert.match(configSources(m.store).out, /^# profile: top3, selected by the active file; layout legacy/);
+  assert.throws(() => configSources(m.store), /old config location/);
 });
 
 test("check: a misplaced key in a machine profile, and a selected profile with no file", () => {
@@ -221,13 +185,9 @@ test("explain: a selected name that is no profile name still explains, with no f
   assert.match(text(configExplain(m.store, "dispatch.capacity.implementer")), /home: {5}a machine profile, and none is selected/);
 });
 
-test("check: the old layout keeps its checks", () => {
+test("check: an old file fails before a missing profile", () => {
   const m = setup({ repoPath: ".github/apm.example.yml" });
-  fs.mkdirSync(m.store.profilesDir, { recursive: true });
-  fs.writeFileSync(m.store.activeFile, "missing\n");
-  const r = configCheck(m.store);
-  assert.equal(r.exit, 1);
-  assert.match(r.out, /active profile "missing" does not exist/);
+  assert.throws(() => configCheck(m.store), /old config location/);
 });
 
 // --- doctor
@@ -263,18 +223,10 @@ test("doctor: a machine-layout repository names settings.yml and the selected pr
   assert.equal(r.find((x) => x.id === "config.layout"), undefined);
 });
 
-test("doctor: an old-layout repository lists each old location once, in config.layout only", (t) => {
+test("doctor reports E1 for an old shared file", (t) => {
   const dir = gitRepo(t, ".github/apm.example.yml", DOCTOR_FILE);
-  useLocalProfile(dir, { text: "dispatch:\n  provider: claude\n" });
   const r = runDoctor({ cwd: dir, offline: true, probe });
-  const layout = r.find((x) => x.id === "config.layout");
-  assert.ok(layout, "a config.layout check");
-  assert.deepEqual([layout.ok, layout.level], [false, "warn"]);
-  assert.match(layout.fix, /apm-flow migrate/);
-  const count = (re) => (layout.detail.match(re) ?? []).length;
-  assert.equal(count(/\.github\/apm\.example\.yml: old location of the repository config/g), 1);
-  assert.equal(count(/old location of the profiles/g), 1);
-  const warn = r.find((x) => x.id === "config.warn");
-  assert.ok(!warn || !/old location|retired/.test(warn.detail), "no old location in config.warn");
-  assert.match(r.find((x) => x.id === "config").detail, /selected by the active file\) valid$/);
+  const check = r.find((x) => x.id === "config");
+  assert.equal(check.ok, false);
+  assert.equal(check.detail, ".github/apm.example.yml: old config location, no longer read. Run apm-flow migrate.");
 });

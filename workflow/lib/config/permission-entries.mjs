@@ -1,7 +1,7 @@
 // The permission entry model: every permission setting a user writes, read as one list of entries.
 //
 // Sources, each with its own match grammar (nothing translates one grammar into the other):
-//   - repository rules `permissions.rules.<role>` in .github/apm.example.yml, and the active profile's rules:
+//   - repository rules in .github/apm/config.yml and local rules in permissions.yml:
 //     grammar "rule" (the predicates and the `command …` and `mcp …` forms of matches() in workflow/lib/rules.mjs)
 //   - permissions.yml `grants` (allow-only) and `entries` (any decision): grammar "glob" (grantCovers() in store.mjs)
 //

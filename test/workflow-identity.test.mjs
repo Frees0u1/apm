@@ -334,9 +334,9 @@ test("doctor: identity.wrappers distinguishes human shell from agent session", (
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-doc-wrap-"));
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/web-wrappers.git"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
   const tpl = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]");
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), tpl);
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), tpl);
   useLocalProfile(repo, { text: "identity: app\nappSlug: my-bot\n" });
   const baseProbe = {
     run: (c) => ({ ok: true, out: c === "gh" ? "gh version 2.69.0" : "git version 2.40.0" }),
@@ -363,12 +363,13 @@ function skewedRepo(identity) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-skew-"));
   spawnSync("git", ["init", "-q"], { cwd: repo });
   spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/web.git"], { cwd: repo });
-  fs.mkdirSync(path.join(repo, ".github"), { recursive: true });
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), `identity: ${identity}\nappSlug: my-bot\nfutureKey: 1\nlabels:\n  - {name: X, group: from-the-future}\n`);
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(repo, "settings.yml"), `identity: ${identity}\nappSlug: my-bot\n`);
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), `futureKey: 1\nlabels:\n  - {name: X, group: from-the-future}\n`);
   return repo;
 }
 const cfgHome = () => fs.mkdtempSync(path.join(os.tmpdir(), "apm-nokeys-"));
-const flow = (repo, args, env = {}) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env: { ...process.env, XDG_CONFIG_HOME: cfgHome(), ...env } });
+const flow = (repo, args, env = {}) => spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), ...args], { cwd: repo, encoding: "utf8", env: { ...process.env, APM_CONFIG_HOME: repo, XDG_CONFIG_HOME: cfgHome(), ...env } });
 
 test("identity token: minting does not depend on the config passing validation", () => {
   const app = flow(skewedRepo("app"), ["identity", "token", "--optional"], { APM_IDENTITY: "human", APM_IDENTITY_FORCED: "" });
@@ -387,7 +388,7 @@ test("identity token: APM_IDENTITY=app never returns an empty token", () => {
   assert.equal(human.status, 1);
   assert.match(human.stderr, /Refusing to fall back to your own GitHub login/);
   const broken = skewedRepo("app");
-  fs.writeFileSync(path.join(broken, ".github", "apm.example.yml"), "identity: [unclosed\n");
+  fs.writeFileSync(path.join(broken, ".github", "apm", "config.yml"), "identity: [unclosed\n");
   const r = flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "app" });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /not valid YAML/);
@@ -396,7 +397,8 @@ test("identity token: APM_IDENTITY=app never returns an empty token", () => {
   assert.equal(soft.status, 0);
   assert.equal(soft.stdout, "");
   assert.match(soft.stderr, /warning/);
-  fs.writeFileSync(path.join(broken, ".github", "apm.example.yml"), "identity: App\n");
+  fs.writeFileSync(path.join(broken, ".github", "apm", "config.yml"), "{}\n");
+  fs.writeFileSync(path.join(broken, "settings.yml"), "identity: App\n");
   assert.match(flow(broken, ["identity", "token", "--optional"], { APM_IDENTITY: "app" }).stderr, /identity must be human or app/);
   const outside = flow(os.tmpdir(), ["identity", "token", "--optional"], { APM_IDENTITY: "app" });
   assert.equal(outside.status, 1);
@@ -406,7 +408,7 @@ test("identity wrappers: APM_IDENTITY=app fails closed on remote calls, keeps lo
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-fc-bin-"));
   fs.writeFileSync(path.join(bin, "gh"), '#!/bin/sh\necho "REAL_GH token=${GH_TOKEN:-none}"\n', { mode: 0o755 });
   const repo = skewedRepo("app");
-  const env = { PATH: `${WRAPPER_DIR}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" };
+  const env = { PATH: `${WRAPPER_DIR}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo, APM_CONFIG_HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" };
   const run = (cmd, args) => spawnSync(path.join(WRAPPER_DIR, cmd), args, { cwd: repo, encoding: "utf8", env, timeout: 20_000 });
   const gh = run("gh", ["api", "user"]);
   assert.equal(gh.status, 1);
@@ -446,7 +448,7 @@ test("identity wrappers: work through a renamed (symlinked) kit directory and fr
   const wrapper = path.join(link, "workflow", "identity", "bin");
   assert.ok(isWrapperDir(wrapper));
   assert.ok(isWrapperDir("/other/clone/workflow/identity/bin"));
-  const r = spawnSync(path.join(wrapper, "gh"), ["api", "user"], { cwd: wt, encoding: "utf8", timeout: 20_000, env: { PATH: `${wrapper}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" } });
+  const r = spawnSync(path.join(wrapper, "gh"), ["api", "user"], { cwd: wt, encoding: "utf8", timeout: 20_000, env: { PATH: `${wrapper}${path.delimiter}${bin}${path.delimiter}${process.env.PATH}`, HOME: repo, APM_CONFIG_HOME: repo, XDG_CONFIG_HOME: cfgHome(), APM_IDENTITY: "app" } });
   // The wrapper found apm-flow through the symlink and ran minting in the linked worktree (which reads its config).
   assert.equal(r.status, 1);
   assert.match(r.stderr, /could not mint a GitHub App token/);
@@ -456,17 +458,19 @@ test("identity wrappers: work through a renamed (symlinked) kit directory and fr
 test("identitySettings: reads only identity and appSlug, from the repository config under the active profile", async () => {
   const { identitySettings } = await import("../workflow/lib/config.mjs");
   const repo = skewedRepo("human");
-  assert.deepEqual(identitySettings(repo), { identity: "human" });
-  fs.writeFileSync(path.join(repo, ".github", "apm.example.yml"), "labels: not-even-a-list\nidentity: app\n");
-  assert.equal(identitySettings(repo).identity, "app");
-  assert.equal(identitySettings(fs.mkdtempSync(path.join(os.tmpdir(), "apm-empty-"))), null);
+  const env = { ...process.env, APM_CONFIG_HOME: repo };
+  assert.deepEqual(identitySettings(repo, env), { identity: "human" });
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), "labels: not-even-a-list\n");
+  fs.writeFileSync(path.join(repo, "settings.yml"), "identity: app\n");
+  assert.equal(identitySettings(repo, env).identity, "app");
+  assert.equal(identitySettings(fs.mkdtempSync(path.join(os.tmpdir(), "apm-empty-")), env), null);
   // The active local profile is the layer above; a v1 .github/apm.yml is not read.
   const other = fs.mkdtempSync(path.join(os.tmpdir(), "apm-idprof-"));
   spawnSync("git", ["init", "-q"], { cwd: other });
-  fs.mkdirSync(path.join(other, ".github"));
-  fs.writeFileSync(path.join(other, ".github", "apm.example.yml"), "identity: human\n");
+  fs.mkdirSync(path.join(other, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(other, ".github", "apm", "config.yml"), "maintainers: [alice]\n");
   fs.writeFileSync(path.join(other, ".github", "apm.yml"), "identity: app\n");
-  assert.equal(identitySettings(other).identity, "human");
+  assert.equal(identitySettings(other, { ...process.env, APM_CONFIG_HOME: other }).identity, "human");
   useLocalProfile(other, { text: "identity: app\nappSlug: bot\n" });
   assert.equal(identitySettings(other).identity, "app");
 });

@@ -21,7 +21,7 @@ npm run state-chart            # issue lifecycle chart: workflow/spec/states.md 
 
 ## How work flows
 
-This repository uses its own workflow ([`.github/apm/config.yml`](.github/apm/config.yml), [states](workflow/spec/states.md)). The old path `.github/apm.example.yml` loads with a warning until the next formal release (#2248 ends the window). `apm-flow init` writes the committed repository file. It also writes `settings.yml` and a machine profile outside the checkout for personal settings; `.github/apm.yml` is never read. Change shared settings in the repository file through a PR. Machine keys live in `settings.yml` and in the machine profiles ([configuration](docs/configuration.md)).
+This repository uses its own workflow ([`.github/apm/config.yml`](.github/apm/config.yml), [states](workflow/spec/states.md)). Use `apm-flow migrate` for old files. `apm-flow init` writes the committed repository file. It also writes `settings.yml` and a machine profile outside the checkout for personal settings; `.github/apm.yml` is never read. Change shared settings in the repository file through a PR. Machine keys live in `settings.yml` and in the machine profiles ([configuration](docs/configuration.md)).
 
 - Open an issue from a form. It receives a type and `Triage`. A maintainer moves it to `Backlog` or `Ready`.
 - A pull request closes its issue (`Closes #n`) and states how it was verified.
