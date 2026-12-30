@@ -107,7 +107,7 @@ function InFlightRowView({ repo, row, first, now, pr, onOpenReview, openAgent }:
 }) {
   const t = useT();
   const liveAgentId = useLiveAgentId({ repo, number: row.pr, issues: row.issues, agents: pr?.agents ?? [] });
-  const facts = inFlightFacts(row.stage, row.merge, now, t);
+  const facts = inFlightFacts(row.stage, row.merge, now, t, row.wait);
   const position = row.stage === "next" ? row.merge?.position ?? null : null;
   const title = row.title ?? pr?.title ?? "";
   const target = pressTarget({ repo, n: row.pr, title, liveAgentId, openAgent, pr, onOpenReview }, t);
@@ -128,10 +128,10 @@ function Row({ first, n, title, stage, target, position, facts = [] }: {
       <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
         <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{n}</Text>{title ? ` ${title}` : ""}
       </Text>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minWidth: 0 }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], minWidth: 0 }}>
         <StageChip stage={stage} />
         {position ? <Position n={position} /> : null}
-        {facts.length ? <Text numberOfLines={1} style={{ ...small, flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{facts.join(" · ")}</Text> : null}
+        {facts.length ? <Text style={{ ...small, flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontVariant: TABULAR }}>{facts.join(" · ")}</Text> : null}
       </View>
     </Press>
   );
