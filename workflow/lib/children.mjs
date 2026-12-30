@@ -55,7 +55,7 @@ function childScope(issues, parent, number) {
 // Files a split's children in order (each depends only on earlier ones) and keeps the parent's tracker checklist,
 // `- [ ] #<n> <title> <!-- apm:child <key> -->`, up to date after each, so a publish that stops halfway resumes
 // without filing twice. Returns [{ key, issue, state }] for the children filed now; `reused: true` marks a child
-// that `existing` named (an earlier run created it), whose relations may already exist.
+// recovered by marker or matched by title. Recorded keys still need relation checks.
 // Options, all off by default:
 //   trailer      a line that stays the last line of the parent body: the checklist goes above it;
 //   existing     (key) => number of an issue already filed for the key (a create that a crash left out of the
@@ -71,55 +71,65 @@ export function fileChildren(g, config, parent, number, children, state, { trail
   const out = [];
   // GitHub's REST relations take an issue's id, not its number.
   const ids = new Map();
+  const links = new Map();
   const idOf = (n) => {
     if (!ids.has(n)) ids.set(n, g.json("api", `repos/{owner}/{repo}/issues/${n}`)?.id ?? null);
     return ids.get(n);
   };
   for (const c of children || []) {
-    if (nums[c.key]) continue;
+    const recorded = nums[c.key];
     const deps = c.dependsOn.map((d) => (typeof d === "number" ? d : nums[d])).filter(Boolean);
-    const prior = existing?.(c.key);
+    const prior = recorded || existing?.(c.key);
     let made = prior ? { number: prior } : null;
     if (!made) {
       scope ??= childScope(openIssues ?? g.openIssues(), parent, number);
       made = findDuplicateOpenIssues(c.title, scope)[0];
     }
     const reused = Boolean(made);
-    if (reused && made.id) ids.set(made.number, made.id);
     if (!made) {
       const text = [c.body.trim(), `Part of #${number}.`, ...deps.map((n) => `Depends on #${n}`), itemTrailer?.(c.key)].filter(Boolean).join("\n\n");
       const labels = [state, sizeLabel(c.size, sizes), c.mode, ...inherited].filter(Boolean);
       made = g.json("api", "-X", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${c.title}`, "-f", `body=${text}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`]));
       if (!made?.number) throw new Error(`filing child ${c.key} of #${number} returned no issue`);
       if (made.id) ids.set(made.number, made.id);
-      scope.unshift({ ...made, title: c.title, parent: number, blockedBy: deps });
+      scope.unshift({ ...made, title: c.title });
     }
     nums[c.key] = made.number;
     // The native relations (the board, GitHub's own views and admission read them first): a sub-issue of the parent,
     // blocked by each dependency. Best effort: the body's lines above still carry both.
     const relations = [];
-    const current = prior ? g.json("api", `repos/{owner}/{repo}/issues/${prior}`) : made;
-    if (prior && current?.id) ids.set(prior, current.id);
-    if (!nativeParent(current ?? {})) {
+    const path = `repos/{owner}/{repo}/issues/${made.number}`;
+    // A snapshot can predate a partial publish. Read live relations once per issue.
+    if (!links.has(made.number)) {
+      const current = reused ? g.json("api", path) : made;
+      if (!current) throw new Error(`cannot read child #${made.number}`);
+      if (current.id) ids.set(made.number, current.id);
+      if (recorded && String(current.state).toLowerCase() === "closed") continue;
+      links.set(made.number, { parent: nativeParent(current), blocked: reused ? null : new Set() });
+    }
+    const link = links.get(made.number);
+    if (!link.parent) {
       try {
         g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${number}/sub_issues`, "-F", `sub_issue_id=${idOf(made.number)}`);
+        link.parent = number;
       } catch (e) {
         relations.push(`sub-issue: ${firstLine(e?.stderr || e?.message || e)}`);
       }
     }
-    let blocked = made.blockedBy ?? [];
-    if (reused && deps.length && !made.blockedBy) {
-      const path = `repos/{owner}/{repo}/issues/${made.number}/dependencies/blocked_by?per_page=100`;
-      blocked = g.json("api", path, "--paginate", "--slurp").flat().map((i) => i.number);
+    if (deps.length && !link.blocked) {
+      const pages = g.json("api", `${path}/dependencies/blocked_by?per_page=100`, "--paginate", "--slurp");
+      link.blocked = new Set(pages.flat().map((i) => i.number));
     }
     for (const d of new Set(deps)) {
-      if (d === made.number || blocked.includes(d)) continue;
+      if (d === made.number || link.blocked.has(d)) continue;
       try {
         g.gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${made.number}/dependencies/blocked_by`, "-F", `issue_id=${idOf(d)}`);
+        link.blocked.add(d);
       } catch (e) {
         relations.push(`blocked by #${d}: ${firstLine(e?.stderr || e?.message || e)}`);
       }
     }
+    if (recorded) continue;
     if (c.type && (!reused || prior)) {
       try {
         g.gh("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${made.number}`, "-f", `type=${c.type}`);

@@ -67,7 +67,11 @@ function fakeRepo({ crash = () => false, dropRelations = false, refuseDuplicate 
       return JSON.stringify({ data: { repository: { issue: { number: i.number, url: i.html_url, title: i.title, state: "OPEN", body: i.body, issueType: i.type ? { name: i.type } : null, labels: { nodes: i.labels.map((name) => ({ name })) }, milestone: null, parent: parents.has(i.number) ? { number: parents.get(i.number) } : null, projectItems: { nodes: [] } } } } });
     }
     if (args[0] === "api" && String(args[1]).includes("/issues?")) return JSON.stringify([issues.map((i) => ({ ...i, parent: parents.get(i.number), labels: i.labels.map((name) => ({ name })) }))]);
-    if (args[1]?.endsWith("/dependencies/blocked_by?per_page=100")) return "[[]]";
+    if (args[1]?.endsWith("/dependencies/blocked_by?per_page=100")) {
+      const prefix = args[1].split("?")[0];
+      const targets = [...issues, { number: 7, id: 9007 }];
+      return JSON.stringify([targets.filter((i) => relations.has(`api -X POST ${prefix} -F issue_id=${i.id}`))]);
+    }
     if (args[0] === "api" && args[1] === "-X" && args[2] === "POST" && args[3] === "repos/acme/app/issues") {
       const f = (k) => args.flatMap((x, j) => (x === "-f" && args[j + 1].startsWith(`${k}=`) ? [args[j + 1].slice(k.length + 1)] : []));
       const i = input !== undefined ? store(JSON.parse(input)) : store({ title: f("title")[0], body: f("body")[0], labels: f("labels[]") });
@@ -197,6 +201,28 @@ describe("request file: epic drafts", () => {
     assert.equal(repo.calls.slice(before).some((c) => /-X (POST|PATCH)/.test(c.a)), false);
   });
 
+  it("repairs missing links on a recorded child once, even when two keys share it", () => {
+    const parent = { body: "- [ ] #20 K <!-- apm:child a -->" };
+    const child = { number: 20, id: 9020, title: "K", body: "Part of #9." };
+    const writes = [];
+    const blocked = [];
+    const gh = {
+      json: (_, path) => path.includes("blocked_by") ? [blocked] : path.endsWith("/20") ? child : { id: 9007 },
+      gh: (...args) => {
+        writes.push(args);
+        if (args[3].endsWith("sub_issues")) child.parent = 9;
+        if (args[3].endsWith("blocked_by")) blocked.push({ number: 7 });
+        if (args.includes("PATCH")) parent.body = args.at(-1).slice(5);
+      },
+    };
+    const children = ["a", "b"].map((key) => ({ key, title: "K", dependsOn: [7] }));
+    const file = () => fileChildren(gh, CONFIG, parent, 9, children, "Ready", { openIssues: [child] });
+    assert.deepEqual(file(), [{ key: "b", issue: 20, state: "Ready", reused: true }]);
+    assert.deepEqual(file(), []);
+    assert.equal(writes.length, 3);
+    assert.deepEqual(filedChildren(parent.body), { a: 20, b: 20 });
+  });
+
   it("a stop before an item is created: the rerun files the missing items only", () => {
     // The epic create reaches GitHub, then the first item create throws before it is stored.
     const repo = fakeRepo({ crash: (a) => a.includes("title=First") });
@@ -234,6 +260,7 @@ describe("request file: epic drafts", () => {
     const again = run(repo);
     assert.equal(again.ok, true, formatFile(again));
     assert.equal(repo.issues.length, 3, "no second copy of item b");
+    assert.equal(repo.calls.filter((c) => c.a.includes("POST") && c.a.includes("blocked_by")).length, 2);
     const b = again.items.find((i) => i.key === "b");
     assert.equal(b.created, false);
     assert.match(b.note, /already in state Ready/);
@@ -377,7 +404,10 @@ describe("children: the trailer and existing options", () => {
       { number: 4, title: "K", parent: 9, pull_request: {} }, { number: 5, title: "K", body: "See Part of #9." },
       { number: 6, title: "K", parent: 2 }, { number: 2, labels: ["Epic"] }];
     const writes = [];
-    const gh = { gh: (...args) => writes.push(args), json: () => assert.fail("unexpected lookup") };
+    const gh = {
+      gh: (...args) => writes.push(args),
+      json: (_, path) => path.includes("blocked_by") ? [[{ number: 20 }]] : issues.find((i) => path.endsWith(`/${i.number}`)),
+    };
     const children = [{ key: "a", title: "K", dependsOn: [] }, { key: "b", title: "Shared", dependsOn: ["a", 20, 12] }];
     const result = fileChildren(gh, CONFIG, parent, 9, children, "Ready", { openIssues: issues });
     assert.deepEqual(result.map((c) => [c.issue, c.reused]), [[22, true], [12, true]]);
