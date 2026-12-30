@@ -133,6 +133,12 @@ export type InFlightMergeFacts = {
   paused: string | null;
 };
 
+export type InFlightWait = {
+  kind: "ci-fix" | "sync" | "review" | "review-fix" | "fix";
+  position: number | null;
+  why: string | null;
+};
+
 export type InFlightRow = {
   pr: number;
   title: string | null;
@@ -142,6 +148,7 @@ export type InFlightRow = {
   /** 0-based sort index by distance to merge. */
   position: number;
   merge: InFlightMergeFacts | null;
+  wait: InFlightWait | null;
   issues: number[];
   updatedAt: string | null;
 };
