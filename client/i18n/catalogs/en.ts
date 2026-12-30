@@ -2,6 +2,7 @@
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import sharedEn, { type KitMessageKey, type Message } from "../../../shared/i18n/catalogs/en.mjs";
 import { decisionNoteMessages } from "../decision-note-messages.ts";
+import { mergedMessages } from "../merged-messages.ts";
 import { permissionEntryMessages } from "../permission-entry-messages.ts";
 import { settingsMessages } from "../settings-messages.ts";
 import { shellMessages } from "../shell-messages.ts";
@@ -11,6 +12,7 @@ export type { Message };
 const clientMessages = {
   ...settingsMessages,
   ...shellMessages,
+  ...mergedMessages,
   ...inFlightMessages,
   ...decisionNoteMessages,
   ...permissionEntryMessages,
@@ -827,15 +829,6 @@ const clientMessages = {
   "supervisor.outbox.message": "{age}. {parts}",
   "supervisor.outbox.messageBy": "{age} by {by}. {parts}",
 
-
-  "merged.title": "Recently merged",
-  "merged.collapse": "Collapse Recently merged",
-  "merged.expand": "Expand Recently merged",
-  "merged.newer": "Newer merges",
-  "merged.older": "Older merges",
-  "merged.loadFailed": "Couldn't load older merges: {error}",
-  "merged.row.label": "Open merged PR #{pr}{title} on GitHub, merged {age} ago",
-  "merged.row.labelCommit": "Open merged PR #{pr}{title} on GitHub, commit {sha}, merged {age} ago",
 
   "review.loadWhat": "pull requests",
   "review.loginFailed": "Couldn't confirm your GitHub login",

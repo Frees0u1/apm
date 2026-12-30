@@ -27,7 +27,7 @@ import { forgetRemoved } from "./server/forget-repo";
 import { loadImages, saveImages } from "./server/images";
 import { createIntake } from "./server/intake";
 import { createDiscussion } from "./server/discussion";
-import { boardStateFingerprint, engineRecordsOf, forgetRepo as forgetAgents, repoAgents, repoSnapshot } from "./server/agents";
+import { boardStateFingerprint, engineRecordsOf, forgetRepo as forgetAgents, mergedLocalOf, repoAgents, repoSnapshot } from "./server/agents";
 import { createBoardHooks } from "./server/board-hooks";
 import { ignore } from "./shared/ignore.mjs";
 import { remoteRepo } from "./server/logic";
@@ -302,6 +302,8 @@ export default function contribute(server: PluginServerContext) {
     // The For you model's PR list: the board's own list read for that repository, and the engine records on this host.
     prs: async (repo) => (await board.listPrs(false, repo)).items,
     records: (repo) => engineRecordsOf(repo),
+    mergedLocal: (repo, days) => mergedLocalOf(repo, days),
+    mergedPriorities: async (repo) => (await repoWorkflow(repo)).workflow.labels.filter((l) => l.group === "priority").map((l) => l.name),
   });
   // A board change (a webhook burst, a new board state after a tick) reads the For you PR list again.
   watchers.add((e) => { if (e.repo) apm.prsChanged(e.repo); });

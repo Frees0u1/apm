@@ -1,8 +1,9 @@
 // For you › Recently merged as the client shows it (client/recently-merged.ts): pure, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasNewer, hasOlder, mergedRows, NO_MERGED, oldestAt, pageOf, withPage } from "../client/recently-merged.ts";
-import type { MergedRow } from "../shared/panel.ts";
+import { hasNewer, hasOlder, mergedDiff, mergedLabel, mergedRows, mergedTags, NO_MERGED, oldestAt, pageOf, withPage } from "../client/recently-merged.ts";
+import { t } from "../client/i18n/index.ts";
+import { mergedPageSchema, mergedRowSchema, type MergedRow } from "../shared/panel.ts";
 
 const row = (pr: number, minute: number): MergedRow => ({ pr, title: `Change ${pr}`, sha: "a".repeat(40), at: new Date(Date.UTC(2026, 11, 24, 10, minute)).toISOString() });
 const prs = (rows: MergedRow[]) => rows.map((r) => r.pr);
@@ -61,4 +62,35 @@ test("AC-4 (#1882): a GitHub page that repeats the oldest model PR (its time is 
   // The repeated PR arrives in the rows: it is no new row, the next new row sets the page.
   const t2 = withPage(NO_MERGED, model, [row(8, 40), row(7, 30)], true);
   assert.deepEqual(prs(pageOf(mergedRows(model, t2.loaded), t2.page)), [7], "PR 8 is a repeat; PR 7 is the first new row");
+});
+
+const full: MergedRow = { ...row(9, 50), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 };
+
+test("AC-2 (#2484): a row with all facts has its diff facts and its tags in order; the label names them and not the SHA", () => {
+  assert.deepEqual(mergedDiff(full), { commits: 3, additions: 120, deletions: 45 });
+  assert.deepEqual(mergedTags(full), [{ kind: "priority", text: "P1" }, { kind: "epic" }, { kind: "rework", count: 2 }]);
+  const label = mergedLabel(full, "5m", t);
+  assert.equal(label, "Open merged PR #9 Change 9 on GitHub, merged 5m ago, commits 3, additions 120, deletions 45, priority P1, epic item, rework 2");
+  assert.doesNotMatch(label, /aaaaaaa/, "the merge SHA is not in the label");
+});
+
+test("AC-2 (#2484): a row with no diff data shows no diff facts and no error", () => {
+  const legacy = row(9, 50);
+  assert.equal(mergedDiff(legacy), null);
+  assert.deepEqual(mergedTags(legacy), []);
+  assert.equal(mergedLabel(legacy, "5m", t), "Open merged PR #9 Change 9 on GitHub, merged 5m ago");
+  assert.deepEqual(mergedDiff({ ...legacy, additions: 4 }), { commits: 0, additions: 4, deletions: 0 }, "a count that is absent reads as 0");
+});
+
+test("AC-3 (#2484): a row with no tags shows none; rework 0 is no rework mark", () => {
+  const noTags: MergedRow = { ...row(9, 50), commits: 1, additions: 2, deletions: 3, rework: 0 };
+  assert.deepEqual(mergedTags(noTags), []);
+  assert.deepEqual(mergedTags({ ...noTags, priority: "P2" }), [{ kind: "priority", text: "P2" }]);
+  assert.doesNotMatch(mergedLabel(noTags, "1h", t), /priority|epic|rework/);
+});
+
+test("AC-5 (#2484): the new fields are optional, so a feed from an older engine still parses", () => {
+  const old = { pr: 4, title: "Old", sha: null, at: "2026-12-24T10:00:00Z" };
+  assert.deepEqual(mergedRowSchema.parse(old), old);
+  assert.deepEqual(mergedPageSchema.parse({ rows: [old, full], more: false }).rows[1], full);
 });

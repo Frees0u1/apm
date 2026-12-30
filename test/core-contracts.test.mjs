@@ -213,6 +213,22 @@ test("contract: brand new contract", () => {
   );
 });
 
+test("contractChanges reports the host-side capture runner scripts but not the browser sources (#2513)", () => {
+  for (const status of ["added", "modified", "removed"]) {
+    assert.deepEqual(
+      contractChanges({ files: [{ filename: "scripts/screenshots/x.mjs", status }] }),
+      [{ kind: "file", file: "scripts/screenshots/x.mjs", name: "scripts/screenshots/x.mjs" }],
+    );
+  }
+  assert.deepEqual(
+    contractChanges({ files: [{ filename: "scripts/screenshots/y.mjs", previous_filename: "scripts/screenshots/x.mjs", status: "renamed" }] }).map((c) => c.file),
+    ["scripts/screenshots/x.mjs", "scripts/screenshots/y.mjs"],
+  );
+  for (const filename of ["scripts/screenshots/harness.tsx", "scripts/screenshots/fixtures.ts", "scripts/screenshots/sub/x.mjs", "client/app.mjs"]) {
+    assert.deepEqual(contractChanges({ files: [{ filename, status: "modified" }] }), [], filename);
+  }
+});
+
 test("approvePrGated refuses rewritten contract assertion, removed/renamed contract test, manifest change, and unreadable or truncated file list", (t) => {
   const { dir, st, agentId, pr, head } = setupApproveEnv(t);
   const baseTest = `test("contract: autopilot gate", () => {\n  assert.equal("allow", "allow");\n});\n`;

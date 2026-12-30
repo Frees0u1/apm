@@ -16,6 +16,22 @@ export const TRACKER_DEPTH = 2;
 const issueRead = (gh, n) => gh.json("api", `repos/{owner}/{repo}/issues/${n}`);
 const partOf = (body) => Number(/^Part of #(\d+)\.?\s*$/m.exec(body || "")?.[1]) || null;
 
+// Whether an issue is an item of an epic: one of its `Part of #<parent>` trackers, within TRACKER_DEPTH levels, carries
+// the Epic label. `issue` is the issue read (REST shape). Reads each parent once; a failed read ends the walk.
+export function epicOf(gh, issue) {
+  const seen = new Set([issue?.number]);
+  let body = issue?.body;
+  for (let depth = 0; depth < TRACKER_DEPTH; depth++) {
+    const parent = partOf(body);
+    if (!parent || seen.has(parent)) return false;
+    seen.add(parent);
+    const p = issueRead(gh, parent);
+    if (isEpic(p)) return true;
+    body = p?.body;
+  }
+  return false;
+}
+
 // The open issues that break the two-level shape, as text lines for `apm-flow doctor`: an epic whose `apm:child` list
 // names an epic (nested epics), and a tracker whose own parent is already a child of another tracker (a third level).
 export function trackerProblems(issues) {

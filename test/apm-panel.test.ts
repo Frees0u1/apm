@@ -2380,6 +2380,55 @@ test("apm server: mergedPage reads one batch from GitHub, cuts it at `before`, s
   assert.deepEqual([last.rows.length, last.more], [1, false]);
 });
 
+test("apm server: mergedPage rows carry the GitHub diff facts and the local priority, Epic and rework facts (#2484)", async () => {
+  const days: string[][] = [];
+  const pr = (number: number, mergedAt: string) => ({ number, title: `Change ${number}`, mergeCommit: null, mergedAt, commits: [{}, {}, {}], additions: 120, deletions: 45 });
+  const f = fakes({
+    gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z"), { ...pr(6, "2026-12-24T08:00:00Z"), commits: undefined, additions: undefined, deletions: undefined }]),
+    mergedLocal: (_repo: string, d: string[]) => { days.push(d); return [{ pr: 7, priority: "P1", epic: true, rework: 2 }]; },
+  });
+  const page = await createApm(f.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual(page.rows[0], { pr: 7, title: "Change 7", sha: null, at: "2026-12-24T09:00:00Z", commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 });
+  assert.deepEqual(page.rows[1], { pr: 6, title: "Change 6", sha: null, at: "2026-12-24T08:00:00Z" }, "a row with no data keeps the old shape");
+  assert.ok(days[0].includes("2026-12-24") && days[0].includes("2026-12-25"), "the day of the merge and the next day are read");
+  const broken = fakes({ gh: async () => JSON.stringify([pr(7, "2026-12-24T09:00:00Z")]), mergedLocal: () => { throw new Error("boom"); } });
+  assert.equal((await createApm(broken.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z")).rows[0].additions, 120, "a failed local read still gives the page");
+});
+
+test("apm server: mergedPage reads the true commit count of a 100-commit row, and the priority and Epic of the closing issue from GitHub (#2484)", async () => {
+  const calls: string[][] = [];
+  const full = (n: number) => Array.from({ length: n }, () => ({}));
+  const row = (number: number, mergedAt: string, extra: object) => ({ number, title: `Change ${number}`, mergeCommit: null, mergedAt, commits: full(3), additions: 1, deletions: 1, ...extra });
+  const list = [
+    row(9, "2026-12-24T09:00:00Z", { commits: full(100), closingIssuesReferences: [{ number: 40 }] }),
+    row(8, "2026-12-24T08:00:00Z", { closingIssuesReferences: [{ number: 41 }] }),
+  ];
+  const issues: Record<string, object> = {
+    "40": { body: "", labels: [{ name: "Priority:P2" }, { name: "Priority:P1" }] },
+    "41": { body: "Part of #50.", labels: [] },
+    "50": { body: "", labels: [{ name: "Epic" }] },
+  };
+  const f = fakes({
+    gh: async (args: string[]) => {
+      calls.push(args);
+      if (args[0] === "pr") return JSON.stringify(list);
+      if (args[1].endsWith("/pulls/9")) return "125\n";
+      const n = args[1].split("/").pop() as string;
+      if (!issues[n]) throw new Error("not found");
+      return JSON.stringify(issues[n]);
+    },
+    mergedPriorities: async () => ["Priority:P1", "Priority:P2"],
+  });
+  const page = await createApm(f.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual([page.rows[0].commits, page.rows[0].priority], [125, "P1"], "GitHub's total, and the highest priority label");
+  assert.deepEqual([page.rows[1].priority, page.rows[1].epic], [undefined, true], "an item of an Epic");
+  assert.equal(calls.filter((c) => c[1]?.endsWith("/pulls/8")).length, 0, "a list under 100 commits needs no count read");
+  const down = fakes({ gh: async (args: string[]) => { if (args[0] === "pr") return JSON.stringify(list); throw new Error("down"); }, mergedPriorities: async () => { throw new Error("no labels"); } });
+  const kept = await createApm(down.deps).mergedPage("acme/widgets", "2026-12-24T10:00:00Z");
+  assert.deepEqual([kept.rows.length, kept.rows[0].commits], [2, 100], "failed reads keep the page, the listed count and no tags");
+  assert.deepEqual([kept.rows[0].priority, kept.rows[1].epic], [undefined, undefined]);
+});
+
 test("apm server: result messages carry a kit key beside the English text, and errors follow the board language", async () => {
   const f = fakes();
   const en = await createApm(f.deps).tickNow("acme/widgets");

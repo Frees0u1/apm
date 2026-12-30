@@ -3,7 +3,7 @@
 // Both commands enforce that an agent caller (`PASEO_AGENT_ID`) MUST be the exact `authorizedAgentId` bound when the
 // maintainer explicitly clicked Autopilot / Start supervisor in Paseo. Engine auto-created agents have no such binding
 // and are hard-refused here and by the permission broker.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -18,6 +18,7 @@ import { stateOf } from "./engine/state/index.mjs";
 import { prApprovalProof } from "./engine/supervisor.mjs";
 import { recordSupervisorOutcome } from "./engine/supervisor-status.mjs";
 import { humanGhEnv, isAgentSession, parseGhLogin } from "./identity.mjs";
+import { readRepoBase } from "./config/repo-base.mjs";
 import { isMaintainer } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
@@ -25,7 +26,7 @@ import { approvedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
 import { contractChanges, isContractTestFile, normalizeRepoPath } from "./core-contracts.mjs";
 import { toolsFor } from "./providers/index.mjs";
-import { answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
+import { hostContext, answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
 export const WORKER_ALLOW_ROLES = ["implementer", "planner", "reviewer", "verifier"];
@@ -360,29 +361,60 @@ function pendingTarget(state, run, request) {
   return null;
 }
 
-// Pin the reviewed fixture harness and its bundled sources. A browser verification entry alone
-// cannot establish what a worker's script loads. Any change needs a new review.
-// Review changes to the harness and bundled code before updating this pin.
-export const REVIEWED_CAPTURE_DIGEST = "5d833730c8c8d0f9240fe2f0d88200fdca4cb4949c06e2053506d52da05faf39";
+// The fixture harness and the sources it bundles are trusted only when they equal the default branch: the commit the engine
+// recorded in the state directory (readRepoBase: outside every checkout, so a worktree cannot move it), read from the primary
+// checkout with `--no-replace-objects`. A browser verification entry alone cannot establish what a worker's script loads, and
+// a change on a branch is not reviewed yet. Host-side runner scripts stay behind the core-contract gate (core-contracts.mjs).
+// Fails closed: any error, a link, an extra or a missing file, or a changed byte gives false.
+const CAPTURE_DIRS = ["scripts/screenshots", "client", "shared"];
 
-export function captureDigest(root) {
-  const hash = createHash("sha256");
+const blobId = (content, oidLength) => createHash(oidLength === 64 ? "sha256" : "sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
+
+function worktreeFiles(root) {
+  const files = new Map();
   function visit(file) {
     const stat = fs.lstatSync(file);
     if (stat.isDirectory()) {
-      for (const name of fs.readdirSync(file).sort()) visit(path.join(file, name));
+      for (const name of fs.readdirSync(file)) visit(path.join(file, name));
     } else {
       if (!stat.isFile() || stat.nlink !== 1) throw new Error("linked capture source");
-      hash.update(JSON.stringify([path.relative(root, file), stat.size]));
-      hash.update(fs.readFileSync(file));
+      files.set(path.relative(root, file).split(path.sep).join("/"), fs.readFileSync(file));
     }
   }
-  for (const dir of ["scripts/screenshots", "client", "shared"]) visit(path.join(root, dir));
-  return hash.digest("hex");
+  for (const dir of CAPTURE_DIRS) visit(path.join(root, dir));
+  return files;
+}
+
+function reviewedCapture({ worktree, repo, state, defaultBranch }) {
+  try {
+    if (!worktree || !repo || !state || !defaultBranch) return false;
+    const recorded = readRepoBase(state);
+    if (!recorded || recorded.branch !== defaultBranch) return false;
+    const git = (...args) => spawnSync("git", ["--no-replace-objects", "-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    if (git("cat-file", "-e", `${recorded.sha}^{commit}`).status !== 0) return false;
+    const listed = git("ls-tree", "-r", "-z", "--full-tree", recorded.sha, "--", ...CAPTURE_DIRS);
+    if (listed.status !== 0) return false;
+    const base = new Map();
+    for (const entry of listed.stdout.split("\0").filter(Boolean)) {
+      const m = /^(100644|100755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/s.exec(entry);
+      if (!m) return false;
+      base.set(m[3], m[2]);
+    }
+    const files = worktreeFiles(worktree);
+    if (base.size === 0 || files.size !== base.size) return false;
+    for (const [file, oid] of base) {
+      const content = files.get(file);
+      if (!content || blobId(content, oid.length) !== oid) return false;
+    }
+    return true;
+  } catch (e) {
+    ignore("an unreadable capture source: not reviewed", e);
+    return false;
+  }
 }
 
 const capture = /^(npm run screenshots(?: --)?|node scripts\/screenshots\/run\.mjs)(?: --out (\.apm\/tmp\/[a-zA-Z0-9_-]+))?$/;
-function safeCapture(root, command) {
+function safeCapture(root, command, host) {
   const match = capture.exec(command);
   if (!match || (match[2] && match[1] === "npm run screenshots") || !path.isAbsolute(root) || fs.realpathSync(root) !== path.resolve(root)) return false;
   const out = path.join(root, match[2] ?? ".apm/tmp/shots");
@@ -393,7 +425,7 @@ function safeCapture(root, command) {
   if (fs.lstatSync(out, { throwIfNoEntry: false })) return false;
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
   if (scripts?.screenshots !== "node scripts/screenshots/run.mjs" || scripts.prescreenshots || scripts.postscreenshots) return false;
-  return captureDigest(root) === REVIEWED_CAPTURE_DIGEST;
+  return reviewedCapture({ worktree: root, ...host });
 }
 
 function eligibleCapture(engine, target, listed) {
@@ -403,7 +435,7 @@ function eligibleCapture(engine, target, listed) {
   if (!capture.test(ask.subject) || (r.state && !["running", "waiting"].includes(r.state))) return false;
   return captureRequest(listed, toolsFor(r.provider).shell, ask.subject) &&
     captureDecision(freshDecision(engine, r, listed), ask.subject) &&
-    safeCapture(r.cwd, ask.subject);
+    safeCapture(r.cwd, ask.subject, { repo: engine.config.root, state: engine.dir, defaultBranch: hostContext(engine.config.root).defaultBranch });
 }
 
 function captureRequest(q, shellNames, subject) {

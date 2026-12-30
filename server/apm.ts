@@ -12,6 +12,7 @@ import { LIVE_RUN_STATES } from "../shared/cards.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { permissionMatchSchema, replayPreviewSchema, type PermissionAnswerEntry, type PermissionEntryInput } from "../shared/permission-panel.ts";
 import { firstLine as textFirstLine } from "../shared/helpers.mjs";
+import { githubReader, mergedPageOf, type MergedPr } from "./merged-page.ts";
 import { renderMessage } from "../shared/i18n/render.mjs";
 import type { LineChanged, Pr, SidebarSummary } from "../shared/contracts.ts";
 import { HEARTBEAT_MS, heartbeatEvent, type HeartbeatEvent } from "../shared/heartbeat.ts";
@@ -22,7 +23,7 @@ import { compactInbox, compactRun, compactRuns, compactRuntime } from "./compact
 import { createPageCache } from "./page-cache.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, mergedPageSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type AttentionPage, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock, type RunsPage } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type AttentionPage, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock, type RunsPage } from "../shared/panel.ts";
 import { followUpActions } from "./follow-up-actions.ts";
 import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
 import { quotaWindowsOf } from "./quota-history.ts";
@@ -53,6 +54,11 @@ export type ApmDeps = {
   prs(repo: string): Promise<Pr[]>;
   // The engine's implementer bindings and review records of the repository on this host.
   records(repo: string): ForYouRecords;
+  // The priority, Epic and rework facts that the engine wrote into the `merged` events of these UTC days (older pages of
+  // Recently merged). Optional: a host without it shows the page with the GitHub facts only.
+  mergedLocal?(repo: string, days: string[]): { pr: number; priority?: string; epic?: boolean; rework?: number }[];
+  // The repository's priority labels, highest first: with them an older row gets its priority from GitHub. Optional.
+  mergedPriorities?(repo: string): Promise<string[]>;
   // The board language (a BCP 47 tag) for the errors this file throws; null gives English.
   language(): string | null;
 };
@@ -756,14 +762,10 @@ export function createApm(deps: ApmDeps) {
       const t = Date.parse(before);
       if (!Number.isFinite(t)) throw fail("kit.server.before-not-time", undefined, "before is not a time.");
       const day = new Date(t).toISOString().replace(/\.\d+Z$/, "Z");
-      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt", "--limit", String(MERGED_BATCH)]);
-      const list = JSON.parse(out) as { number: number; title: string | null; mergeCommit: { oid: string } | null; mergedAt: string | null }[];
-      const skip = new Set(exclude);
-      const rows = list
-        .filter((p) => p.mergedAt && Date.parse(p.mergedAt) < t && !skip.has(p.number))
-        .map((p) => ({ pr: p.number, title: p.title ?? null, sha: p.mergeCommit?.oid ?? null, at: p.mergedAt as string }))
-        .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-      return mergedPageSchema.parse({ rows: rows.slice(0, MERGED_PAGE), more: rows.length > MERGED_PAGE || list.length >= MERGED_BATCH });
+      const out = await deps.gh(["pr", "list", "-R", repo, "--state", "merged", "--search", `merged:<${day} sort:updated-desc`, "--json", "number,title,mergeCommit,mergedAt,commits,additions,deletions,closingIssuesReferences", "--limit", String(MERGED_BATCH)]);
+      const list = JSON.parse(out) as MergedPr[];
+      const priorities = await deps.mergedPriorities?.(repo).catch((e) => { ignore("an unread label catalog leaves the rows with no priority from GitHub", e); return []; });
+      return mergedPageOf(list, { t, skip: new Set(exclude), size: MERGED_PAGE, batch: MERGED_BATCH, github: githubReader(deps.gh, repo, priorities ?? []), localOf: deps.mergedLocal ? (days) => deps.mergedLocal!(repo, days) : undefined });
     },
     // Attention rows of the live run set (`engine runs --rows --attention`): no history read, cached for `READ_TTL_MS`.
     attentionPage: (repo: string, before?: string, limit?: number): Promise<AttentionPage> => pageReads.get(repo, `attention\n${before ?? ""}\n${limit ?? RUNS_PAGE}`, async () =>
