@@ -1320,7 +1320,7 @@ test("sameAs: the report envelope and the briefs carry it (#2405 AC-1, AC-7)", a
 });
 
 test("duplicate ask card: deduplicates, ignores unrelated comments, dismisses on close, waives on reply, and runs block/close/drop (#2564 AC-3, AC-6)", async (t) => {
-  const { duplicateKey, isDuplicateCard, isDuplicateWaived, openDuplicateAsk } = await import("../workflow/lib/engine/duplicate-work.mjs");
+  const { DUPLICATE_ROLE, duplicateKey, isDuplicateCard, isDuplicateWaived, openDuplicateAsk } = await import("../workflow/lib/engine/duplicate-work.mjs");
   const { askStep, dismissAsks } = await import("../workflow/lib/engine/asks.mjs");
   const { readWorks } = await import("../workflow/lib/engine/work.mjs");
   const { readDrops } = await import("../workflow/lib/engine/drop.mjs");
@@ -1344,6 +1344,7 @@ test("duplicate ask card: deduplicates, ignores unrelated comments, dismisses on
     assert.equal(first.decision.target, "issue-40");
     assert.equal(first.decision.maintainerOnly, true);
     assert.equal(isDuplicateCard(first.decision), true);
+    assert.equal(first.decision.context.role, DUPLICATE_ROLE);
     assert.deepEqual(first.decision.options.map((o) => o.id), ["reply", "block", "close", "drop"]);
 
     // Deduplicates while open.

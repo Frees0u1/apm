@@ -9,8 +9,8 @@ import { allDecisions, requestDecision } from "./decisions.mjs";
 import { engineState, stateOf } from "./state/index.mjs";
 
 export const DUPLICATE_ROLE = "duplicate";
-export const LOCAL_MERGED_LIMIT = 500;
-export const REMOTE_CACHE_TTL_MS = 5 * 60_000;
+const LOCAL_MERGED_LIMIT = 500;
+const REMOTE_CACHE_TTL_MS = 5 * 60_000;
 
 const REMOTE_QUERY = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){
   defaultBranchRef{name}
@@ -22,7 +22,7 @@ const REMOTE_QUERY = `query($owner:String!,$name:String!){repository(owner:$owne
 // state object is garbage-collected.
 const remoteCaches = new WeakMap();
 
-export const matchIdOf = (match) => {
+const matchIdOf = (match) => {
   if (typeof match === "string") return match;
   if (!match) return "";
   if (match.id) return String(match.id);
@@ -107,21 +107,26 @@ function settleAsync(value) {
   return value;
 }
 
+export function extractRemoteCompleted(repo, defaultBranch = null) {
+  if (!repo) return null;
+  const resolvedBranch = defaultBranch || repo.defaultBranchRef?.name || null;
+  const rawIssues = repo.closedIssues?.nodes ?? repo.issues?.nodes ?? [];
+  const rawPrs = repo.mergedPrs?.nodes ?? repo.pullRequests?.nodes ?? [];
+  const issues = rawIssues
+    .filter((i) => i && String(i.stateReason ?? "").toUpperCase() === "COMPLETED")
+    .map((i) => ({ number: Number(i.number), title: i.title ?? "", closedAt: i.closedAt ?? null }));
+  const prs = rawPrs
+    .filter((p) => p && (!resolvedBranch || !p.baseRefName || p.baseRefName === resolvedBranch))
+    .map((p) => ({ number: Number(p.number), title: p.title ?? "", base: p.baseRefName ?? null, mergedAt: p.mergedAt ?? null }));
+  return { defaultBranch: resolvedBranch, issues, prs };
+}
+
 function fetchRemoteCompleted(gh, defaultBranch = null) {
   if (!gh) return null;
   if (typeof gh.graphql === "function") {
     try {
       const res = settleAsync(gh.graphql(REMOTE_QUERY));
-      const repo = res?.repository;
-      if (!repo) return null;
-      const resolvedBranch = defaultBranch || repo.defaultBranchRef?.name || null;
-      const issues = (repo.issues?.nodes || [])
-        .filter((i) => i && String(i.stateReason ?? "").toUpperCase() === "COMPLETED")
-        .map((i) => ({ number: Number(i.number), title: i.title ?? "", closedAt: i.closedAt ?? null }));
-      const prs = (repo.pullRequests?.nodes || [])
-        .filter((p) => p && (!resolvedBranch || !p.baseRefName || p.baseRefName === resolvedBranch))
-        .map((p) => ({ number: Number(p.number), title: p.title ?? "", base: p.baseRefName ?? null, mergedAt: p.mergedAt ?? null }));
-      return { defaultBranch: resolvedBranch, issues, prs };
+      return extractRemoteCompleted(res?.repository, defaultBranch);
     } catch (e) {
       ignore("duplicate lookup GraphQL query failed: admission fails open", e);
       return null;

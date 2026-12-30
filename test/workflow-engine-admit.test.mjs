@@ -646,4 +646,35 @@ test("gatherAdmitContext & findCompletedDuplicate: matches local merged events, 
   recordDuplicateWaiver(st, 100, "pr-70", { by: "alice" });
   const ctx2 = gatherAdmitContext(config, null, { state: st, job: { role: "planner", issue: 100 }, issue: { number: 100, title: "Add widget support", labels: [] } });
   assert.equal(ctx2.completedDuplicate, null);
+
+  // gatherAdmitContext uses gh when duplicateChecker is omitted (both with issue provided and via live fallback).
+  const ctxRemote = gatherAdmitContext(config, null, { state: st, gh, job: { role: "planner", issue: 101 }, issue: { number: 101, title: "Fix login timeout", labels: [] } });
+  assert.equal(ctxRemote.completedDuplicate?.id, "issue-10");
+  const decisionRemote = admit({ role: "planner", issue: 101 }, { ...ctxRemote, providerStatus: ok, openIssues: new Set() });
+  assert.equal(decisionRemote.ok, false);
+  assert.match(decisionRemote.reasons.join("; "), /duplicate: #101 matches completed issue #10 "Fix login timeout"/);
+
+  let liveCalls = 0;
+  const liveGh = {
+    graphql: () => {
+      liveCalls++;
+      return {
+        repository: {
+          defaultBranchRef: { name: "main" },
+          closedIssues: { nodes: [{ number: 10, title: "Fix login timeout", stateReason: "COMPLETED", closedAt: "2026-12-19T00:00:00Z" }] },
+          mergedPrs: { nodes: [] },
+          issue: {
+            number: 107, state: "OPEN", title: "[agy] Fix login timeout", body: "",
+            createdAt: "2026-12-20T00:00:00Z", updatedAt: "2026-12-20T00:00:00Z",
+            lastEditedAt: null, editor: null, author: { __typename: "User", login: "alice" },
+            labels: { nodes: [{ name: "Ready" }] }, blockedBy: { totalCount: 0, nodes: [] },
+          },
+        },
+      };
+    },
+    openIssues: () => [],
+  };
+  const ctxLive = gatherAdmitContext(config, null, { state: st, gh: liveGh, job: { role: "planner", issue: 107 } });
+  assert.equal(liveCalls, 1, "live fallback fetches issue and completed duplicates in one GraphQL query");
+  assert.equal(ctxLive.completedDuplicate?.id, "issue-10");
 });

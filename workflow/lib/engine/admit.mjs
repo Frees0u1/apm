@@ -29,7 +29,7 @@ import { readQueue } from "./store.mjs";
 import { filesState } from "./state/index.mjs";
 import { isSplit, issueSize, needsBrowser, planState } from "../plan.mjs";
 import { canRunBrowser } from "../providers/index.mjs";
-import { findCompletedDuplicate, formatDuplicateMatch } from "./duplicate-work.mjs";
+import { extractRemoteCompleted, findCompletedDuplicate, formatDuplicateMatch } from "./duplicate-work.mjs";
 
 // Concurrent runs per role: dispatch.capacity.<role> from the effective config; without it the role takes these kit
 // defaults.
@@ -459,13 +459,17 @@ const reviewerAvoid = (state, job) => (job.role === "reviewer" && job.issue ? re
 // { issue, pr, states } in the shapes the snapshot path gives admit (issue.state lowercase; `states` maps each native
 // blocker's number to whether it is open), or null when GraphQL cannot answer (an error, a missing issue, a blocker or
 // comment list longer than one page): the caller then reads with REST, as before.
-const ADMIT_QUERY = (withPr, withItems) => `query($owner:String!,$name:String!,$issue:Int!${withPr ? ",$pr:Int!" : ""}){repository(owner:$owner,name:$name){
+const ADMIT_QUERY = (withPr, withItems, withCompleted = false) => `query($owner:String!,$name:String!,$issue:Int!${withPr ? ",$pr:Int!" : ""}){repository(owner:$owner,name:$name){
+  ${withCompleted ? "defaultBranchRef{name} closedIssues:issues(states:CLOSED,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title stateReason closedAt}} mergedPrs:pullRequests(states:MERGED,first:100,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title baseRefName mergedAt}}" : ""}
   issue(number:$issue){number state title body createdAt updatedAt lastEditedAt editor{__typename login} author{__typename login} labels(first:50){nodes{name}} blockedBy(first:20){totalCount nodes{number state}}${withItems ? " comments(first:100){totalCount nodes{body createdAt url author{__typename login}}}" : ""}}
   ${withPr ? "pullRequest(number:$pr){number state headRefName labels(first:50){nodes{name}}}" : ""}}}`;
-function liveAdmitRead(gh, job, { withPr, withItems }) {
+const livePrOf = (repo, withPr) => (withPr && repo.pullRequest
+  ? { number: repo.pullRequest.number, state: String(repo.pullRequest.state).toLowerCase(), labels: (repo.pullRequest.labels?.nodes || []).map((l) => ({ name: l.name })), headRefName: repo.pullRequest.headRefName, head: { ref: repo.pullRequest.headRefName } }
+  : null);
+function liveAdmitRead(gh, job, { withPr, withItems, withCompleted }) {
   let repo;
   try {
-    repo = gh.graphql(ADMIT_QUERY(withPr, withItems), { issue: job.issue, ...(withPr ? { pr: job.pr } : {}) }).repository;
+    repo = gh.graphql(ADMIT_QUERY(withPr, withItems, withCompleted), { issue: job.issue, ...(withPr ? { pr: job.pr } : {}) }).repository;
   } catch (e) {
     ignore("the batched admission read failed: REST reads the issue and PR", e);
     return null;
@@ -476,10 +480,7 @@ function liveAdmitRead(gh, job, { withPr, withItems }) {
   // normalizeIssue reads missing comments as an empty list: leave `items` unset unless the whole thread came.
   if (!withItems || !issue.complete) delete issue.items;
   delete issue.complete;
-  const pr = withPr && repo.pullRequest
-    ? { number: repo.pullRequest.number, state: String(repo.pullRequest.state).toLowerCase(), labels: (repo.pullRequest.labels?.nodes || []).map((l) => ({ name: l.name })), headRefName: repo.pullRequest.headRefName, head: { ref: repo.pullRequest.headRefName } }
-    : null;
-  return { issue, pr, states: new Map((raw.blockedBy?.nodes || []).map((b) => [b.number, b.state === "OPEN"])) };
+  return { issue, pr: livePrOf(repo, withPr), states: new Map((raw.blockedBy?.nodes || []).map((b) => [b.number, b.state === "OPEN"])), remoteCompleted: withCompleted ? extractRemoteCompleted(repo) : undefined };
 }
 
 // Whether each issue number is open, in one GraphQL query (a PR counts open only while OPEN). A number GitHub does not
@@ -533,15 +534,18 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
   active.implementer = (active.implementer ?? 0) + orphanSlots(state, runs, job.issue).length;
   let prObj = pr;
   let iss = issue;
-  // The live fallback: one query for the issue, its native blockers and the PR (see liveAdmitRead).
+  // The live fallback: one query for the issue, its native blockers, the PR, and completed duplicates (see liveAdmitRead).
   let blockerOpen = new Map();
+  let remoteCompleted = undefined;
   if (iss === undefined && gh && job.issue && typeof gh.graphql === "function") {
     const withPr = prObj === undefined && Boolean(job.pr);
-    const got = liveAdmitRead(gh, job, { withPr, withItems: job.role === "implementer" && isNewWork(job) });
+    const withCompleted = isNewWork(job) && completedDuplicate === undefined && typeof duplicateChecker !== "function";
+    const got = liveAdmitRead(gh, job, { withPr, withItems: job.role === "implementer" && isNewWork(job), withCompleted });
     if (got) {
       iss = got.issue;
       if (withPr && got.pr) prObj = got.pr;
       blockerOpen = got.states;
+      remoteCompleted = got.remoteCompleted;
     }
   }
   if (prObj === undefined && gh && job.pr) {
@@ -627,7 +631,7 @@ export function gatherAdmitContext(config, dir, { state = filesState(dir), store
     const candidate = { ...iss, number: iss.number ?? job.issue };
     duplicate = typeof duplicateChecker === "function"
       ? duplicateChecker(candidate)
-      : findCompletedDuplicate({ issue: candidate, state, gh: null });
+      : findCompletedDuplicate({ issue: candidate, state, gh: remoteCompleted !== undefined ? null : gh, remote: remoteCompleted });
   }
   return {
     config, now, runs, activeRuns, reviewerProviders, implementerProvider: reviewerAvoid(state, job), active, orphanTurn, bound: new Set(listBindings(state).map((b) => b.issue)),
