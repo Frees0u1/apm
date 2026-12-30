@@ -381,7 +381,7 @@ export const GROUPS = [
   },
   {
     view: "Notifications", file: "NotificationsView.tsx", component: "NotificationsView",
-    controls: [["Back", '{t("settings.notifications.backA11y")}'], ["Channel of an event", '{t("settings.notifications.channelOf", { id: row.id })}']],
+    controls: [["Back", '{t("settings.notifications.backA11y")}'], ["Channel of an event", '{t("settings.notifications.channelOf", { id: label })}']],
   },
   { view: "Notifications", file: "NotificationsView.tsx", component: "LogRow", controls: [["Show the card of an entry", "{label}"]] },
   {
@@ -409,7 +409,7 @@ export const GROUPS = [
   },
   {
     view: "Settings", file: "SettingsView.tsx", component: "TimeZoneSettings",
-    controls: [["Time zone", "{t(\"settings.timeZone.row\")}"], ["Time zone save", "{t(\"settings.timeZone.saveA11y\")}"], ["Time zone reset", "{t(\"settings.timeZone.resetA11y\", { zone: host })}"]],
+    controls: [["Report time zone", "{t(\"settings.timeZone.row\")}"], ["Time zone reset", "{t(\"settings.timeZone.resetA11y\", { zone: host })}"]],
   },
   {
     view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", '{picking === "model" ? t("settings.board.model") : t("settings.board.draftingAgent")}']],
