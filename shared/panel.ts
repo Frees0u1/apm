@@ -333,7 +333,7 @@ const supervisorSchema = z.object({
   needsAuthorization: z.boolean().optional(),
   claim: z.object({ agentId: z.string(), bound: z.boolean() }).optional(), // the chat with the fresh claim; bound: autopilot rights are already its own
   waiting: z.string().nullable().optional(),
-  quiet: z.object({ until: z.string().nullable(), reason: z.string() }).optional(), // the provider is out of quota or paused: no brief until `until`
+  quiet: z.object({ until: z.string().nullable(), reason: z.string(), provider: z.string().nullable().optional() }).optional(), // the provider is out of quota or paused: no brief until `until`
   stale: z.object({
     pending: z.number(),
     oldestAt: z.string(),

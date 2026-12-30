@@ -1302,3 +1302,32 @@ test("a stored record without lastSkip or seenAt reads both as null, and both pa
   assert.doesNotThrow(() => liveInboxSchema.parse(JSON.parse(JSON.stringify(liveInboxPart(input)))));
   assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState(input)))));
 });
+
+test("both panel builders pass the quiet provider and the schema accepts a record without it (#2543)", (t) => {
+  const { dir, store, config, engine } = setup(t);
+  const until = new Date(T0 + 3600_000).toISOString();
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "exhausted", provider: "claude" } }));
+  assert.equal(panelState({ config, dir, store, now: T0 }).supervisor?.quiet?.provider, "claude");
+  assert.equal(livePanelState({ config, dir, store, now: T0 }).supervisor?.quiet?.provider, "claude");
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "exhausted" } }));
+  const oldFull = panelState({ config, dir, store, now: T0 });
+  assert.equal(oldFull.supervisor?.quiet?.provider ?? null, null, "an old panel has no provider field");
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(oldFull))));
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState({ config, dir, store, now: T0 })))));
+});
+
+test("the Quiet row uses catalog text with no raw exhausted word (#2543)", () => {
+  const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
+  const row = fs.readFileSync(path.join(root, "client/EnginePanel.tsx"), "utf8");
+  const en = fs.readFileSync(path.join(root, "client/i18n/catalogs/en.ts"), "utf8");
+  const zh = fs.readFileSync(path.join(root, "client/i18n/zh-CN/apm.ts"), "utf8");
+  assert.ok(row.includes("engine.quietReason.paused") && row.includes("engine.quietReason.exhausted"), "the row maps reason to a catalog key");
+  assert.ok(row.includes("engine.quietNoEnd") && row.includes("engine.quietProvider"), "the row names the provider and the unknown end time");
+  assert.ok(!row.includes("label: quiet.reason"), "the row never renders the raw reason word");
+  for (const [name, text] of [["en", en], ["zh-CN", zh]]) {
+    assert.ok(text.includes("engine.quietReason.exhausted"), `${name} names the localized reason`);
+    const lines = text.split("\n").filter((line) => line.includes("quietReason.exhausted") || line.includes("quietProvider") || line.includes("quietNoEnd"));
+    assert.ok(lines.length >= 3, `${name} covers reason, provider and clearing path`);
+    assert.ok(!lines.some((line) => /exhausted/i.test(line.split(":").slice(1).join(":"))), `${name} shows no raw exhausted word`);
+  }
+});

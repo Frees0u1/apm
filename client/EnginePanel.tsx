@@ -149,8 +149,14 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
         } />
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={t("engine.deadLetters", { count: panel!.supervisorDeadLetters! })} /> : null}
-      {quiet ? <Row icon="Clock" title={quiet.until ? t("engine.quietUntil", { time: timeText(quiet.until, timeZone) }) : t("engine.quiet")}
-        right={<EngineChips label={t("engine.quietReasonA11y", { reason: quiet.reason })} chips={[{ key: "quiet", label: quiet.reason, tone: "muted" }]} />} /> : null}
+      {quiet ? (() => {
+        const reasonText = t(quiet.reason === "paused" ? "engine.quietReason.paused" : "engine.quietReason.exhausted");
+        const providerText = quiet.provider ? t("engine.quietProvider", { provider: quiet.provider }) : null;
+        const meta = providerText ? `${providerText} · ${reasonText}` : reasonText;
+        const a11yReason = providerText ? `${reasonText}, ${providerText}` : reasonText;
+        return <Row icon="Clock" title={quiet.until ? t("engine.quietUntil", { time: timeText(quiet.until, timeZone) }) : t("engine.quietNoEnd")} meta={meta}
+          right={<EngineChips label={t("engine.quietReasonA11y", { reason: a11yReason })} chips={[{ key: "quiet", label: reasonText, tone: "muted" }]} />} />;
+      })() : null}
       {at("host", hostRow)}
       {at("github", githubRow)}
       {at("profile", profileRow)}
