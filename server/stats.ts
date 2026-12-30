@@ -61,6 +61,14 @@ type SavedReads = {
   save(key: string, value: unknown): Promise<void>;
 };
 
+// The ISO start of the previous calendar day in `zone` (the host zone without one). Taken from the instant just before today's
+// start, so a day of 23 or 25 hours does not shift it.
+export function yesterdayStart(now: number, zone: string | undefined): string {
+  if (zone) return new Date(dayStart(dayStart(now, zone) - 1, zone)).toISOString();
+  const today = new Date(now).setHours(0, 0, 0, 0);
+  return new Date(new Date(today - 1).setHours(0, 0, 0, 0)).toISOString();
+}
+
 export function createStats(deps: StatsDeps) {
   const reads = ttlCache<Read>({ ttl: STATS_TTL, max: READS_MAX, now: deps.now });
   const backgroundFailed = new Map<string, Error>();
@@ -108,11 +116,13 @@ export function createStats(deps: StatsDeps) {
 
   // The saved read of a checkout and window, or null when there is none, it is damaged, or it is not for this checkout
   // and window. Nothing unchecked is served.
-  async function savedRead(key: string, checkout: string, window: StatsWindow): Promise<Read | null> {
+  async function savedRead(key: string, checkout: string, window: StatsWindow, since: string | null): Promise<Read | null> {
     if (!deps.saved) return null;
     const file = await deps.saved.load(key).catch((e) => { ignore("saved read unreadable; the stats are read again", e); return null; }) as { checkout?: unknown; window?: unknown; read?: Partial<Read> | null } | null;
     const r = file?.read;
     if (!file || file.checkout !== checkout || file.window !== window || !r || r.checkout !== checkout) return null;
+    // Last day: a saved read counts only when it starts at the day start of now (a read of an earlier day is never served).
+    if (since !== null && r.since !== since) return null;
     if (typeof r.computedAt !== "string" || !Array.isArray(r.runs) || !(r.since === null || typeof r.since === "string")) return null;
     const permissions = r.permissions === null ? null : permissionStatsSchema.safeParse(r.permissions);
     const delivery = r.delivery === null ? null : deliveryStatsSchema.safeParse(r.delivery);
@@ -125,7 +135,10 @@ export function createStats(deps: StatsDeps) {
   // answers before the CLI finishes. With no usable saved read, the request waits for the fresh read.
   // A PR's Agents section is such a request too: it shows the old-data mark and asks again while `stale` is set.
   async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<{ read: Read; stale: boolean }> {
-    const key = `${checkout}\0${window}`;
+    // Last day is a fixed day, not a span back from now: its start (in the report zone, the host zone when none is read) is part of
+    // both keys, so the first read after midnight or after a zone change is another read, also as a saved one.
+    const since = window === "yesterday" ? yesterdayStart(deps.now(), deps.timeZone?.()) : null;
+    const key = since === null ? `${checkout}\0${window}` : `${checkout}\0${window}\0${since}`;
     const load = async (): Promise<Read> => {
       // A new read replaces an earlier failure that nobody has been told about yet.
       backgroundFailed.delete(key);
@@ -149,7 +162,7 @@ export function createStats(deps: StatsDeps) {
         backgroundFailed.delete(key);
         throw failure;
       }
-      const old = await savedRead(key, checkout, window);
+      const old = await savedRead(key, checkout, window, since);
       if (old) {
         // Only the call that starts the read keeps its failure: a poll that joins a read that a refresh started must not
         // report the refresh's error a second time. The cache drops a failed read, so the request after the error tries again.

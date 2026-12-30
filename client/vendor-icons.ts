@@ -64,6 +64,21 @@ export function vendorIcon(vendor: Vendor, dark: boolean): PluginSvgIcon | null 
   return icon;
 }
 
+// The vendor's mark in one color for the robot bulb (docs/design.md 10.3): the same path and viewBox as the official
+// mark, filled with `color`, with no gradient. White on a lit bulb, `ROBOT_INK.markOff` on an off bulb. Null when the
+// vendor has no mark (`other` keeps the round lamp).
+export function vendorMark(vendor: Vendor, color: string): PluginSvgIcon | null {
+  const m = MARKS[vendor];
+  if (!m) return null;
+  const key = `${vendor}:mark:${color}`;
+  let icon = CACHE.get(key);
+  if (!icon) {
+    const flat: Mark = { path: m.path, light: color, dark: color, viewBox: m.viewBox };
+    CACHE.set(key, (icon = { svg: svgOf(vendor, flat, false) }));
+  }
+  return icon;
+}
+
 export const VENDORS_WITH_ICON = Object.keys(MARKS) as Vendor[];
 
 // The vendor for a provider name as a run or provider row spells it ("claude", "agy:gemini", Paseo's "antigravity"), or null when it has no mark.

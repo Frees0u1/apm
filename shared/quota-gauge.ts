@@ -1,7 +1,7 @@
 // Quota as fuel-gauge dials (docs/design.md 9.3.4): one dial per provider, one per agy pool, at most two 270 degree rings
 // (weekly outside, session inside), the Fable window as a row beside them. Pure steps over the panel's provider block;
 // the board draws them.
-import { isFableWindow, isSessionWindow, perHour, poolName, SPEED_SERIES_MS, windowLengthMs, type SpeedSegment } from "./burn-rate.ts";
+import { formatDurationMs, isFableWindow, isSessionWindow, isWeeklyWindow, perHour, poolName, SPEED_SERIES_MS, type SpeedSegment } from "./burn-rate.ts";
 import type { ProviderBlock } from "./panel.ts";
 
 export type RingKind = "session" | "weekly" | "fable";
@@ -9,8 +9,6 @@ export type RingTone = "success" | "warning" | "danger" | "unknown";
 export type Ring = { kind: RingKind; name: string; usedPercent: number | null; remainingPercent: number | null; resetsAt: string | null; tone: RingTone };
 // weekly and session are the two rings, fable the row; any other window is dropped. spent: the weekly window is used up.
 export type Dial = { key: string; label: string | null; weekly: Ring | null; session: Ring | null; fable: Ring | null; spent: boolean };
-
-const isWeeklyWindow = (w: { id?: string | null; name: string }): boolean => !isFableWindow(w) && (windowLengthMs(w) ?? 0) >= 7 * 24 * 3600_000;
 
 // A ring turns amber from this used percent.
 const WARNING_USED = 70;
@@ -85,14 +83,19 @@ export function fableRow(d: Dial): string | null {
 }
 
 // Time left to a reset in the shortest form: "2d 3h", "4h 20m", "35min". Rounded up to whole minutes, at least 1min.
-// null when there is no time or it cannot be read.
+// null when there is no time or it cannot be read. The figures come from `formatDurationMs` in shared/burn-rate.ts,
+// the same source the exhaustion estimate uses.
 export function resetIn(iso: string | null, now: number): string | null {
   const at = iso ? Date.parse(iso) : NaN;
   if (Number.isNaN(at)) return null;
-  const minutes = Math.max(1, Math.ceil((at - now) / 60_000));
-  if (minutes >= 1440) return `${Math.floor(minutes / 1440)}d ${Math.floor((minutes % 1440) / 60)}h`;
-  if (minutes >= 60) return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-  return `${minutes}min`;
+  return formatDurationMs(at - now);
+}
+
+// True when both times parse to the same instant, whatever their ISO form ("…:00Z" and "…:00.000Z"). A missing or unreadable time never matches.
+export function sameInstant(a: string | null | undefined, b: string | null | undefined): boolean {
+  const x = a ? Date.parse(a) : NaN;
+  const y = b ? Date.parse(b) : NaN;
+  return Number.isFinite(x) && Number.isFinite(y) && x === y;
 }
 
 // The tile title: the provider as the engine names it, with the pool when it has one ("agy:gemini", "claude").
@@ -128,7 +131,8 @@ const arcPath = (c: number, radius: number, from: number, to: number, stroke: st
 
 // The dial as an SVG string: weekly outside, session inside; each ring a full 270 degree track with the remaining percent
 // drawn on it from the left end. A used-up weekly quota draws everything in the grey `unknown` colour.
-export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
+// With an outer label and both rings, one text names the weekly window in the bottom gap of the outer ring.
+export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE, outerLabel: string | null = null): string {
   // no weekly or session window (only Fable or other windows): the grey unknown dial, not a blank one
   if (!d.weekly && !d.session) return unknownDialSvg(colors, size);
   const c = size / 2;
@@ -148,7 +152,17 @@ export function dialSvg(d: Dial, colors: DialColors, size = DIAL_SIZE): string {
     const [dx, dy] = polar(c, radius, end).split(" ");
     return `${arc}<circle cx="${dx}" cy="${dy}" r="${STROKE / 2}" fill="${fill}"/>`;
   });
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}</svg>`;
+  // The outer label names the weekly window. It shows only on a two-ring dial, in the bottom gap
+  // below the ring ends, at the outer radius. The style matches the speed gauge mark labels.
+  const label = outerLabel != null && d.weekly && d.session
+    ? (() => {
+      const radius = c - STROKE / 2;
+      // The gap runs from RING_START + RING_SWEEP to RING_START + 360; its centre is at the bottom.
+      const [lx, ly] = polar(c, radius, RING_START + RING_SWEEP + (360 - RING_SWEEP) / 2).split(" ");
+      return `<text x="${lx}" y="${ly}" font-size="7" text-anchor="middle" dominant-baseline="middle" fill="${colors.unknown}">${outerLabel}</text>`;
+    })()
+    : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}">${rings.join("")}${label}</svg>`;
 }
 
 // The ring position of a speed (0 to 1 along the 270 degree ring), on a log scale of 5x per third of the ring: 4 %/h or less

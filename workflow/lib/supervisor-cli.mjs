@@ -1,12 +1,15 @@
 // CLI handler for `apm-flow supervisor ...` (and its legacy alias `apm-flow supervisor ...`).
+import { execFileSync } from "node:child_process";
 import { ignore } from "../../shared/ignore.mjs";
 import { shortSha } from "../../shared/helpers.mjs";
-import { isAgentSession } from "./identity.mjs";
+import { humanGhEnv, isAgentSession } from "./identity.mjs";
+import { repoSlug } from "./state.mjs";
+import { liveApprovedOnHead } from "./supervisor-approval.mjs";
 import * as sessionLock from "./supervisor-session.mjs";
 import * as supervisorMode from "./supervisor-mode.mjs";
 import { allowWorkerGated, answerArgs, answerPermissionGated, approvePrGated } from "./supervisor-gates.mjs";
 import { checkpoint, supervisorStart } from "./engine/session.mjs";
-import { ackSupervisorEvents } from "./engine/supervisor.mjs";
+import { ackSupervisorEvents, needsSkipApproval } from "./engine/supervisor.mjs";
 import { proposeGrant } from "./engine/decision-grants.mjs";
 import { stateOf } from "./engine/state/index.mjs";
 import { readSupervisorSummary } from "./stats.mjs";
@@ -128,7 +131,7 @@ function grant({ dir, rest, paseoAgentId, option, fail, print }) {
 function start(c) {
   const { root, dir, paseoAgentId, flag, ctx, configStore, runPreflight, defaultProbe, print } = c;
   const { config, gh } = ctx();
-  const r = sessionLock.claimSession(dir, { force: flag("--force"), paseoAgentId });
+  const r = sessionLock.claimSession(dir, { force: flag("--force"), paseoAgentId, authorizedAgentId: supervisorMode.readMode(dir)?.authorizedAgentId ?? null });
   if (!r.ok) return refused(c, r);
   let pre = null;
   try {
@@ -147,7 +150,7 @@ function checkpointSub({ dir, print }) {
 
 function claim(c) {
   const { dir, paseoAgentId, flag, option, print } = c;
-  const r = sessionLock.claimSession(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId });
+  const r = sessionLock.claimSession(dir, { force: flag("--force"), mine: option("--id", null), paseoAgentId, authorizedAgentId: supervisorMode.readMode(dir)?.authorizedAgentId ?? null });
   if (!r.ok) return refused(c, r);
   if (r.resumed) return print(`supervisor ${r.lock.id} online (claim refreshed)`);
   if (r.other) print(`took over from ${sessionLock.describe(r.other)}`);
@@ -210,17 +213,69 @@ function summary({ dir, flag, option, fail, print }) {
   ].join("\n"));
 }
 
+const ACK_FULL_SHA = /^[a-f0-9]{40}$/;
+
+function defaultAckGhExec(root, args) {
+  return execFileSync("gh", args, { cwd: root, env: humanGhEnv(process.env), encoding: "utf8", timeout: 15_000, maxBuffer: 16 * 1024 * 1024 }).trim();
+}
+
+// Reads live GitHub reviews once for each distinct PR and head pair in the batch, before the locked ledger write.
+// A read error, unknown maintainers, a bad PR number or a bad SHA means no confirmation (fail closed).
+function buildConfirmedLookup({ dir, root, maintainers, ids, ghExec }) {
+  let ledger = {};
+  try {
+    ledger = stateOf(dir).doc("supervisor").get()?.ledger ?? {};
+  } catch {
+    ledger = {};
+  }
+  const pairs = new Map();
+  for (const id of new Set(ids)) {
+    const item = ledger[id];
+    if (!needsSkipApproval(item)) continue;
+    const pr = Number(item.subject?.pr);
+    const head = item.subject?.head;
+    if (!Number.isSafeInteger(pr) || pr <= 0 || typeof head !== "string" || !ACK_FULL_SHA.test(head)) continue;
+    const key = `${pr}:${head}`;
+    if (!pairs.has(key)) pairs.set(key, { pr, head });
+  }
+  if (!pairs.size || !Array.isArray(maintainers) || !maintainers.length) return () => false;
+  let slug = null;
+  try {
+    slug = repoSlug(root);
+  } catch {
+    return () => false;
+  }
+  const confirmed = new Map();
+  for (const [key, { pr, head }] of pairs) {
+    try {
+      confirmed.set(key, liveApprovedOnHead(pr, slug, head, maintainers, ghExec) === true);
+    } catch {
+      confirmed.set(key, false);
+    }
+  }
+  return (pr, head) => confirmed.get(`${Number(pr)}:${String(head)}`) === true;
+}
+
 // `ack <id...> [--reason <t>]`: an event that was handled is never briefed again. Always exits 0: an id that is acked
 // already, or that the ledger does not know, is no error.
 // An id that is a verified review with no maintainer approval on its head is refused (exit 1, nothing acked) unless
-// `--skip-approval <reason>` is given.
-function ack({ dir, rest, paseoAgentId, option, fail, print }) {
+// the live GitHub reviews confirm a maintainer approval on the same PR and full head, or `--skip-approval <reason>`
+// is given.
+function ack({ dir, root, rest, paseoAgentId, option, fail, print, ctx, ghExec: injectedGhExec }) {
   const ids = rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason" && rest[i - 1] !== "--skip-approval");
   if (!ids.length) return fail("supervisor ack <id...> [--reason <t>] [--skip-approval <reason>]");
   const by = paseoAgentId ? `supervisor:${paseoAgentId}` : (process.env.USER || "maintainer");
+  let maintainers = null;
+  try {
+    maintainers = ctx?.()?.config?.maintainers ?? null;
+  } catch {
+    maintainers = null;
+  }
+  const ghExec = injectedGhExec ?? ((args) => defaultAckGhExec(root, args));
+  const isApprovedOnHead = buildConfirmedLookup({ dir, root, maintainers, ids, ghExec });
   let res;
   try {
-    res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", ""), skipApproval: option("--skip-approval", ""), enforceApproval: true });
+    res = ackSupervisorEvents(stateOf(dir), ids, { by, reason: option("--reason", ""), skipApproval: option("--skip-approval", ""), enforceApproval: true, isApprovedOnHead });
   } catch (e) {
     if (e?.code === "SKIP_APPROVAL_REQUIRED") return fail(e.message);
     throw e;
@@ -268,8 +323,8 @@ const SUB_COMMANDS = {
   watch,
 };
 
-export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, withBackend: openBackend }) {
+export function runSupervisorCli({ sub, rest, root, dir, paseoAgentId, env = process.env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, withBackend: openBackend, ghExec = null }) {
   const handler = Object.hasOwn(SUB_COMMANDS, sub || "status") ? SUB_COMMANDS[sub || "status"] : null;
   if (!handler) return fail(USAGE);
-  return handler({ sub, rest, root, dir, paseoAgentId, env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, withBackend: openBackend });
+  return handler({ sub, rest, root, dir, paseoAgentId, env, flag, option, fail, ctx, configStore, runPreflight, defaultProbe, print, errPrint, withBackend: openBackend, ghExec });
 }

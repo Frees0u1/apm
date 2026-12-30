@@ -105,7 +105,9 @@ test("successor instructions cover the incident and repeat brief", () => {
   const ack = section("## 2. Standing");
   const filing = section("### 4.5 Find");
   for (const phrase of ["supervisor status", "verified facts", "unknowns", "maintainer action",
-    "consent", "--force", "claim conflict", "permission refusal", "ack guard", "section 4.5"]) {
+    ' "another supervisor is claiming right now", check status and retry plain start without force',
+    'Only "another supervisor is online" indicates a held claim conflict',
+    "consent", "--force", "same claim is still held", "permission refusal", "ack guard", "section 4.5"]) {
     assert.ok(start.includes(phrase), phrase);
   }
   const rejectedBatch = [{ pr: 2590, approvedOnHead: false }, { pr: 2589, approvedOnHead: false }];
@@ -114,7 +116,9 @@ test("successor instructions cover the incident and repeat brief", () => {
     assert.ok(ack.includes(`approvedOnHead: ${event.approvedOnHead}`));
   }
   for (const phrase of ["live head", "confirmed approvals", "do not approve again", "acks nothing",
-    "--skip-approval", "already approved on", "On a repeat brief, check live state",
+    "run supervisor approve first even if GitHub shows APPROVED", "already APPROVED on head",
+    "same PR and full head", "no skip reason", "--skip-approval",
+    "only when the live check cannot confirm an approval", "On a repeat brief, check live state",
     "section 4.5"]) assert.ok(ack.includes(phrase), phrase);
   for (const phrase of ["each distinct systemic or repeated failure", "Search", "open issue",
     "request check", "request file", "--state Triage", "supervisor defect", "once",
