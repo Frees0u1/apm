@@ -113,7 +113,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
             </View>
           </View>
         )}
-      {editing && id ? <EditFollowUpSheet repo={repo} row={{ id, title }} onSaved={() => setEditing(false)} onClose={() => setEditing(false)} /> : null}
+      {editing && id ? <EditFollowUpSheet repo={repo} row={{ id, title }} fromMissing onSaved={() => setEditing(false)} onClose={() => setEditing(false)} /> : null}
     </Row>
   );
 }
