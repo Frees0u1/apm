@@ -4,6 +4,115 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.7.5] - 2026-12-30
+
+0.7.5 collects 166 merged changes since 0.7.4.
+
+> **Use 0.7.5. This release deprecates all earlier versions.** We do not support or fix 0.7.4 or any earlier release. Update the CLI and the Paseo plugin to `v0.7.5` (see [Upgrade](#upgrade-to-075)).
+
+### Upgrade to 0.7.5
+
+```sh
+npm install -g github:Frees0u1/apm#v0.7.5
+paseo plugin update apm --ref v0.7.5
+```
+
+Then run `apm-flow doctor` in each repository. A 0.7.4 config loads with no change. Old locations give a warning that names `apm-flow migrate`. Read [Migration](#migration) before you run `apm-flow migrate --apply`.
+
+### Migration
+
+- **One home for each config key.** Repository keys are in `.github/apm/config.yml`. Machine keys are in `settings.yml` in the config home. The run policy is in a machine profile in `profiles/` of the config home. The old layout (the `active` file, the local profiles of each repository and `preferences.json`) still loads, with a warning for each old location. To convert a machine, run `apm-flow migrate` as a dry run, answer each conflict, then run `apm-flow migrate --apply`. The step keeps a backup of each file that it replaces. Follow the [migration guide](docs/configuration.md#migration-guide). It gives the rollback and the order of the rename PR.
+- **Old repository file.** `.github/apm.example.yml` still loads in 0.7.5, with a warning. The next formal release stops reading it (#2248). Rename it to `.github/apm/config.yml` before that release. `apm-flow migrate --apply` makes the rename in the working tree. Merge that rename PR last. First, every machine and CI job of the repository must run 0.7.5. Every machine that runs the engine for it must also run `--apply`. A machine that did not migrate loses the values of the keys that the rename removes.
+- **Permission grants.** `apm-flow migrate` moves each grant in `permissions.yml` to an `allow` entry. The broker decides as before. apm-flow versions before 0.7.4 do not read entries, so update every machine first.
+- **`profile use`.** In the new layout, `apm-flow profile use <name>` sets the default profile for all repositories that use the default. Add `--repo <owner/repo>` to select a profile for one repository.
+- **`engine.hostLoad.testRunner` is removed.** The key has no effect and gives a warning. The repository key `testContainer` now selects the container test runner.
+- **Time zone and language.** `report.timeZone` is one key at the top level of `settings.yml` for all repositories. The board language is saved in `settings.yml`. Migration keeps both values.
+- **Shared settings rewrite.** The next engine tick removes 4 old deny rules (`profile set`, `profile unset`, `profile edit` and `engine handoff`) from the settings file of the primary checkout and adds `ask` rules. Other settings do not change.
+
+### By the numbers
+
+| Measure | 0.7.4 | 0.7.5 |
+|---|---|---|
+| Merged changes since the previous release | 131 | 166, in about 70 hours |
+| Merged changes by agent | Claude 98, Antigravity 21, Codex 10, no agent tag 2 | Claude 105, Codex 31, Antigravity 24, Muse 5, no agent tag 1 |
+| Issues closed in the release window | 155 | 184 |
+| Change size | 579 files, +40,875 and −5,115 lines | 527 files, +39,105 and −5,009 lines |
+| Files in `test/` | 389 | 423 |
+| Full test suite (`apm-flow test`) | 5,048 pass, 0 fail | 5,850 pass, 0 fail |
+
+### Highlight: container test runner
+
+With the repository key `testContainer`, `apm-flow test` runs the tests in a Linux container instead of on the host. On a macOS host, many agents that run full tests at the same time overload the file-event daemon `fseventsd`. The container keeps those file events off the host.
+
+We ran this repository on one 12-core macOS host with the same agent capacity. The container runner ran for 23.4 hours in a VM with 8 cores. Then the host runner ran for 18.2 hours. Values from the [host vs container report](docs/reports/host-vs-container-test-runner.md):
+
+| Measure (while tests run) | Host | Container | Change |
+|---|---|---|---|
+| Full test run, median wall time | 306.5 s | 80.5 s | 3.8× faster |
+| Full test run, p95 wall time | 413.1 s | 162.3 s | −61% |
+| Host `load5`, mean | 17.18 | 4.44 | −74% |
+| File-event probes that timed out (over 10 s) | 22.4% | 0.0% | none left |
+| `fseventsd` CPU time for each full run | 47.7 s | 5.9 s | −88% |
+| `fseventsd` CPU time for each hour | 206.5 s | 33.8 s | −84% |
+| Local result agrees with CI for the same commit | 73.1% | 87.4% | +14.3 points |
+| Container runs that fell back to the host | — | 0 of 183 | — |
+
+To turn it on, add `testContainer: {}` to `.github/apm/config.yml`. The machine needs a Docker-compatible runtime. Without the key, the tests run on the host as before. If no runtime answers, a run goes to the host with a one-line warning. For a non-Node stack, set `testContainer.image` or `testContainer.dockerfile` and `testContainer.setup`. On macOS, give the container VM about two-thirds of the host cores. See [Container runner](docs/development.md) for the best practices.
+
+The host runner also got lighter. A full `npm test` makes half of the file events that it made before (1,003,818 to 497,507). The test processes no longer grow the Node compile cache without a limit (about 450,000 files a day before). `apm-flow doctor` and the board warn when `fseventsd` uses more memory than `engine.hostLoad.fseventsdMaxMB` (default 1024 MB), and they name the fix.
+
+### Other measured results
+
+One host, values from the PR bodies:
+
+| What | Before | After |
+|---|---|---|
+| APM configuration page, first read | 93.3 KB | 32.2 KB (−66%) |
+| APM configuration page, warm open | 119 ms | 44 ms |
+| APM tab, runs page | 53.9 KB | 41.6 KB (−23%) |
+| PR summary, Agents section, with a `stats` read that takes 4 s | about 4,000 ms | under 2 ms (saved read) |
+| For you feed, test with 5 follow-ups of 20 reports each | over 100 KB | under 10 KB |
+| Engine activity step on a tick with no change (median) | 157 ms | 125 ms |
+| `apm-flow stats` | 1 min 51 s | 14 s (warm cache), 68 s (cold cache) |
+| GitHub calls of one merge | 8 or more | 2, plus issue reads |
+| Quota cost charged for each new turn | fixed 5% | learned from usage history (about 0.4% on the measured plan) |
+
+With the learned cost, quota admission no longer refuses work at 73% use under a 98% limit.
+
+### Features
+
+- **Machine settings and profiles.** One `settings.yml` and a set of machine profiles serve all repositories of a machine. You select a profile for each repository, on the CLI or on the board. `apm-flow settings get | set | unset | edit` changes machine keys under a shared lock. `apm-flow config explain <key>` and the board name the home file and the source of each value.
+- **One report time zone.** `report.timeZone` sets the zone of the board clocks and dates, the follow-up schedules, the quiet hours and the role briefs. Board Settings shows the zone.
+- **Duplicate guard.** `apm-flow request check` and `request file` warn when an open issue has the same title (`intake.duplicateTitle`, default `warn`). The engine does not start an issue whose title matches a completed issue or a merged PR. It asks the maintainer. Splits and epic requests reuse matching open child issues, and the engine files split children itself, so a plan no longer makes duplicates.
+- **Follow-ups you can edit and try.** Edit a follow-up in place on the CLI or on the board. The board can rewrite the question and the hints with AI. `apm-flow follow-up try`, `add --try` and **Try now** run one trial report. The daily report has a defined format with a details part, and it reads well on a phone. When a run needs a permission, the card names the reads that it needs, and you answer each item in Needs you.
+- **Answers that grant a command.** When a maintainer answer allows a command, the run that the answer starts can run it with no second card. The supervisor can propose a grant for one run, and only the maintainer's answer binds it. One answer settles the same request from the implementer and the verifier.
+- **Safer maintainer commands.** Administrative commands and profile changes ask the maintainer. Before, some of them were denied with no way to approve.
+- **Recovery cards.** A stalled implementer card can re-pin the implementer to the model that the profile selects now. A broken model key in a session stops at the first failure, with a card that offers a fresh session or another model.
+- **Autopilot.** The supervisor holds a pending request and continues its other work. It allows a screenshot request with no private content, with no card. When a change touches a core contract, the planner asks the maintainer and the supervisor does not approve.
+- **PR images.** The board shows PR images in a viewer. `apm-flow pr-assets push` compresses PNG files with `oxipng`, and `apm-flow doctor` warns when `oxipng` is missing in a repository with screenshot checks.
+- **Verifier memory prune.** `apm-flow memory prune` proposes which lessons to remove and why. `--apply` applies the approved proposal.
+- **Browser work on the right provider.** The engine sends browser work only to providers that can run a browser. Codex takes screenshots in the same way as the other providers.
+
+### Improvements
+
+- **For you and In flight.** Live issues show before their PR opens. Each row has two lines, and the stall reason stays complete on a phone, also for Conflict and Queued. Recently merged rows show diff facts and tags.
+- **Decision cards.** All cards use one bubble layout, with A/B/C options, short letter buttons and one note entry. The supervisor recommendation shows one time. The PR card explains a skipped or failed approval. The Review sheet has one action row with Approve as the main action.
+- **Board details.** The quota dial shows the window that runs out first. The Quiet row names the provider that ran out and how to clear it. Phone touch targets are at least 44 px. The attention chip opens Agents › Lite with the attention filter. An empty Tasks view has a **New request** button.
+- **Board in Simplified Chinese.** Every view had a text review. Terms are the same in all views, and untranslated fragments are gone.
+- **Faster engine and board.** The engine batches its GitHub reads, reads less of the event log on each tick, and skips work on a tick with no change. `apm-flow status` reads only live and recent runs. Board feeds wait longer after a failed delta and clear kept data when the account changes. See [Other measured results](#other-measured-results).
+- **State size.** State retention also applies to signals, reviews and engine logs.
+- **Model choice.** New Codex profiles use the standard model for Explore work. `apm-flow doctor` warns when a light model is the first choice of an implementer.
+
+### Fixes
+
+- **Engine.** A requeued revise turn no longer runs again after it pushed a new head. A stalled implementer gets a new card after its hold is released. An accepted design with work left no longer closes its issue with no follow-up. A same-head handover keeps its verifier proof. The provider of a queued reviewer is a preference, and an engine handoff moves queued jobs. The end of a host-load pause records one resume.
+- **Supervisor.** The supervisor agent no longer starts in plan mode with no access to its own commands. Ordinary Autopilot approvals work again with the screenshot checks. An ack of a verified review needs an approval on its head.
+- **Board.** Needs you does not count items that the supervisor still works on. The sidebar and the supervisor use the same midnight for their counts. A handled supervisor card shows its note one time. **Move** moves a Ready card. Dotted config keys no longer wrap inside a word. Stats labels no longer collide on a 390 px screen. The text "1 needs attention" is now good English.
+- **Config.** The removal of a retired key works on every write path. Migration always puts `identity` and `appSlug` in the section of the repository.
+- **Permissions.** A `gh` read with a `$(...)` argument that only reads is judged like the assignment form. Screen capture commands wait for the maintainer.
+- **Stats.** Stats count engine runs in Paseo worktrees and archived Codex sessions, and read slow-RPC lines without access to the Paseo home.
+- **Cleanup.** A not-planned close removes the unpushed branch and records its last commit. `pr-assets` uses the identity of the current repository. Upgrade advice checks no longer read the state folder of the machine.
+
 ## [0.7.4] - 2026-12-27
 
 0.7.4 collects 131 merged changes since 0.7.3.
