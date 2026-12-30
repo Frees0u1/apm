@@ -126,6 +126,51 @@ function stageForCode(code) {
   return Object.hasOwn(CODE_TO_STAGE, code) ? CODE_TO_STAGE[code] : "coding";
 }
 
+function waitKindForQueuedJob(job) {
+  if (job?.phase === "ci-fix") return "ci-fix";
+  if (job?.phase === "sync-main") return "sync";
+  if (job?.phase === "review-fix") return "review-fix";
+  if (job?.role === "reviewer") return "review";
+  return "fix";
+}
+
+function waitKindForInboxItem(item) {
+  if (item?.kind === "ci-fix") return "ci-fix";
+  if (item?.kind === "sync-main") return "sync";
+  if (item?.kind === "review-fix") return "review-fix";
+  return "fix";
+}
+
+// The wait of a queued row: its kind, its 1-based place in the engine queued list
+// (null for a binding inbox item) and the first admission refusal (or null).
+// The position follows queue.json order and never sorts.
+function matchesQueuedJob(job, pr, issues) {
+  if (!job) return false;
+  if (job.pr != null && job.pr === pr) return true;
+  if (job.issue != null && issues.includes(job.issue)) return true;
+  return false;
+}
+function waitForQueued(engine, pr, issues) {
+  const raw = Array.isArray(engine?.queued) ? engine.queued : [];
+  const flat = raw.map((j) => j?.job ?? j);
+  const idx = flat.findIndex((j) => j && j.role !== "verifier" && matchesQueuedJob(j, pr, issues));
+  if (idx >= 0) {
+    // A raw queue.json entry keeps its admission refusal at the top level (`reasons` beside `job`,
+    // as `normalizeQueued` in workflow/lib/engine/cli.mjs reads it); a flat entry keeps it on the job.
+    const job = flat[idx];
+    const kind = waitKindForQueuedJob(job);
+    const rawReasons = raw[idx]?.reasons;
+    const jobReasons = job?.reasons;
+    let reasons = [];
+    if (Array.isArray(rawReasons)) reasons = rawReasons;
+    else if (Array.isArray(jobReasons)) reasons = jobReasons;
+    return { kind, position: idx + 1, why: reasons.length ? reasons[0] : null };
+  }
+  const inboxItem = engine?.binding?.inbox?.length ? engine.binding.inbox[0] : null;
+  if (inboxItem) return { kind: waitKindForInboxItem(inboxItem), position: null, why: null };
+  return null;
+}
+
 function prIssuesOf(p) {
   if (Array.isArray(p.issues)) return [...p.issues];
   if (Array.isArray(p.engine?.issues)) return [...p.engine.issues];
@@ -329,6 +374,7 @@ function classifyPr(p, index, ctx) {
     };
   }
 
+  const stage = stageForCode(placed.code);
   return {
     inFlightEntry: {
       index,
@@ -336,11 +382,12 @@ function classifyPr(p, index, ctx) {
       row: {
         pr: prNum,
         title,
-        stage: stageForCode(placed.code),
+        stage,
         reason: placed.reason,
         reasonMsg: placed.reasonMsg,
         position: 0,
         merge: mergeFactsFor(queueEntry, holdEntry, prNum, ctx.queuePositions, ctx.mergeQueue?.paused),
+        wait: stage === "queued" ? waitForQueued(engine, prNum, issues) : null,
         issues,
         updatedAt,
       },
