@@ -2,8 +2,8 @@
 // read this result. Pure and node-importable (no react-native), so test/request-indicator.test.ts runs it.
 //
 // Priority: failed, then preview, then filing, then drafting, then idle. `count` is the number of rows in that status.
-export type IndicatorKind = "failed" | "preview" | "filing" | "drafting" | "idle";
-export type IndicatorStatus = { kind: IndicatorKind; count: number };
+type IndicatorKind = "failed" | "preview" | "filing" | "drafting" | "idle";
+type IndicatorStatus = { kind: IndicatorKind; count: number };
 
 const ORDER = ["failed", "preview", "filing", "drafting"] as const;
 
