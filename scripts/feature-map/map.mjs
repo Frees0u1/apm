@@ -104,6 +104,13 @@ export const GROUPS = [
     ],
   },
   {
+    view: "Edit follow-up", file: "FollowUpForms.tsx", component: "RewriteBox",
+    controls: [
+      ["Instruction", '{t("followUp.rewrite.instruction")}'], ["Rewrite", '{t("followUp.rewrite.runA11y")}'],
+      ["Accept", '{t("followUp.rewrite.acceptA11y")}'], ["Discard", '{t("followUp.rewrite.discardA11y")}'],
+    ],
+  },
+  {
     view: "Schedule", file: "FollowUpForms.tsx", component: "EditScheduleSheet",
     sheets: [["Edit schedule sheet", '{t("followUp.editSchedule.title")}']],
     controls: [["Cancel", '{t("common.cancel")}'], ["Save", '{t("followUp.editSchedule.saveA11y")}']],
