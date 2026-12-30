@@ -60,13 +60,23 @@ export function criticalHits(plan, criticalPaths = DEFAULT_CRITICAL_PATHS) {
   return planned.filter((p) => criticalPaths.some((c) => pathsOverlap(p, c)));
 }
 
-// Whether the plan's work starts a browser: the planner marked it (`browser: true`), or a planned path overlaps the paths
-// of a `verification` entry with `browser: true` (a plan without the mark, or work that changes UI code).
+// Whether `text` holds `command` as whole tokens: `npm run screenshots` matches in "run npm run screenshots." but not in
+// "npm run screenshots-x" or "xnpm run screenshots".
+function namesCommand(text, command) {
+  const escaped = command.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+  return new RegExp(`(?<![\\w-])${escaped}(?![\\w-])`).test(text);
+}
+
+// Whether the plan's work starts a browser: the planner marked it (`browser: true`), a planned path overlaps the paths
+// of a `verification` entry with `browser: true` (work that changes UI code), or an acceptance criterion names the
+// `command` of such an entry (a plan made before the mark existed). Only `ac` counts, not `nonGoals`.
 export function needsBrowser(plan, config) {
   if (plan?.browser === true) return true;
-  const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((v) => v?.browser === true && Array.isArray(v.paths));
+  const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((v) => v?.browser === true);
   const planned = (plan?.paths || []).filter((p) => typeof p === "string");
-  return entries.some((v) => planned.some((p) => v.paths.some((g) => pathsOverlap(p, g))));
+  if (entries.some((v) => Array.isArray(v.paths) && planned.some((p) => v.paths.some((g) => pathsOverlap(p, g))))) return true;
+  const acs = (Array.isArray(plan?.ac) ? plan.ac : []).filter((a) => typeof a === "string");
+  return entries.some((v) => typeof v.command === "string" && v.command.trim() && acs.some((a) => namesCommand(a, v.command)));
 }
 
 // Whether the issue's newest plan needs a browser: true or false, or null when the issue has no valid plan to read.

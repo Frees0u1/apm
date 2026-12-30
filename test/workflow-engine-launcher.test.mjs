@@ -655,6 +655,20 @@ test("implementer prompt: a Codex run whose plan needs a browser gets the sandbo
   assert.match(implPrompt(t, verification, "codex", { plan: { ...PLAN, paths: ["web/app.js"] } }).prompt, escalation, "paths of a browser verification entry");
 });
 
+test("implementer prompt: a codex turn for an unmarked plan whose AC names a browser command gets the escalation and design skill lines (#2478 AC-3)", (t) => {
+  const root = skillRoot(t, ["zz-design-2478", "zz-doc-2478"]);
+  const cfg = { ...config, root, designSkills: { primary: "zz-design-2478", secondary: [] }, docSkills: { en: "zz-doc-2478" }, verification: [{ name: "shots", paths: ["client/**"], command: "npm run screenshots", artifact: "x", browser: true }] };
+  const unmarked = { ...PLAN, paths: ["docs/reports/board-ui-audit.md"], ac: ["AC-1 the report exists", "AC-2 `npm run screenshots` ran"] };
+  assert.equal(unmarked.browser, undefined);
+  const prompt = implPrompt(t, cfg, "codex", { plan: unmarked }).prompt;
+  assert.match(prompt, /run the same browser command of the plan again outside the sandbox/);
+  // The skill folder of the test is the claude one, so the design line is read on a claude turn for the same plan.
+  assert.match(implPrompt(t, cfg, "claude", { plan: unmarked }).prompt, /for design work, the `zz-design-2478` skill/);
+  const plain = { ...unmarked, ac: ["AC-1 the report exists"] };
+  assert.doesNotMatch(implPrompt(t, cfg, "codex", { plan: plain }).prompt, /require_escalated/);
+  assert.doesNotMatch(implPrompt(t, cfg, "claude", { plan: plain }).prompt, /design work,/);
+});
+
 test("implementer prompt: a browser or UI plan names the design skill next to the writing skill (#2479 AC-3)", (t) => {
   const root = skillRoot(t, ["zz-design-2479", "zz-doc-2479"]);
   const cfg = { ...config, root, designSkills: { primary: "zz-design-2479", secondary: [] }, docSkills: { en: "zz-doc-2479" } };
