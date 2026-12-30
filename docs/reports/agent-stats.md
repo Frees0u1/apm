@@ -46,7 +46,7 @@ agy -p "reply ok" --output-format json --model=gemini-4-carbon-low --mode plan
 ## The command
 
 ```
-apm-flow stats [--since <7d|12h|date|all>] [--by role|issue|provider|model|run] [--json]
+apm-flow stats [--since <7d|12h|date|yesterday|all>] [--by role|issue|provider|model|run] [--json]
 ```
 
 Default: the last 30 days, grouped by role. Example on this repository (all time, 2026-12-04 to 2026-12-05, Claude only):
@@ -63,7 +63,7 @@ other          27  4h43m   1.5k  514.8k      122.6M         2.4M     $51.61
 
 What this already shows: cache reads dominate the token count, and implementers on Opus cost most. Reviewers are many but cheap per run; most of them ran on Sonnet (`--by model`). `other` is interactive sessions in the checkout that are not APM roles, such as a maintainer's own chats.
 
-`--json` returns `{since, by, groups, runs}`. Each run is `{provider, id, role, phase, issue, pr, label, start, end, activeMs, messages, tokens: {input, output, cacheRead, cacheWrite, cacheWrite1h}, models: {<model>: {tokens, costUsd}}, costUsd, unpriced}`. This is the contract the board can read.
+`--json` returns `{since, until, by, groups, runs}`. `until` is an ISO timestamp for `--since yesterday`, else null. Each run is `{provider, id, role, phase, issue, pr, label, start, end, activeMs, messages, tokens: {input, output, cacheRead, cacheWrite, cacheWrite1h}, models: {<model>: {tokens, costUsd}}, costUsd, unpriced}`. This is the contract the board can read. `--since yesterday` reports the previous full calendar day in `config.report.timeZone` (host zone when unset) as `[since, until)`.
 
 ## Limits
 
@@ -72,7 +72,7 @@ What this already shows: cache reads dominate the token count, and implementers 
 - Claude Code may prune old transcripts (its `cleanupPeriodDays` setting), so "all time" means as long as they are kept.
 - Classification is by prompt text. A run whose prompt does not follow the kit's wording counts as `other`, and a reviewer whose parent is unknown has no issue. A subagent started by another subagent counts as a reviewer unless its description names a role, so helpers a reviewer fans out to count as reviewer runs too.
 - A session is found only when it ran in the primary checkout, under `worktreeDir`, or in a folder that a run record names. A run that the engine never recorded, in a Paseo worktree, is not counted.
-- `--since` counts only activity inside the window, also for a session that started before it. A bare date (`2026-12-01`) is UTC midnight.
+- `--since` counts only activity inside the window, also for a session that started before it. A bare date (`2026-12-01`) is UTC midnight. `yesterday` counts only activity in `[since, until)`; Codex tokens are the last cumulative total before `until` less the last total before `since`. `--flow`, `--tabs`, `--slow-rpc` and `--quality` reject `--since yesterday` with exit 2.
 - Fast mode (`usage.speed: "fast"`, a higher price) is priced at the standard rate.
 - Codex totals are per session. A Codex session that worked on two issues counts once, under the first.
 - An agy run counts only when `apm-flow dispatch` started it, as a whole, when it ended inside `--since`; its time is agy's own `duration_seconds`. agy prints its result only at the end, so its log fills only then, and a run killed by the timeout prints no result and is not recorded; nor is a run that used no tokens (refused on its quota). A run on the provider's default model (no `{model}`) is recorded without a model and stays unpriced.
