@@ -12,7 +12,7 @@ import { surfaceLocked } from "./kept-locks";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
-import { foldedRows, rateLimitText, timeText, type FoldKey, type StoppedRun } from "./engine-text";
+import { foldedRows, quietRow, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
 import { useBoardTimeZone } from "./language";
 import { EngineChips } from "./EngineChips";
 import { useT, type MessageKey } from "./i18n";
@@ -151,8 +151,11 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
         } />
       ) : null}
       {(panel?.supervisorDeadLetters ?? 0) > 0 ? <Row icon="TriangleAlert" title={t("engine.deadLetters", { count: panel!.supervisorDeadLetters! })} /> : null}
-      {quiet ? <Row icon="Clock" title={quiet.until ? t("engine.quietUntil", { time: timeText(quiet.until, timeZone) }) : t("engine.quiet")}
-        right={<EngineChips label={t("engine.quietReasonA11y", { reason: quiet.reason })} chips={[{ key: "quiet", label: quiet.reason, tone: "muted" }]} />} /> : null}
+      {quiet ? (() => {
+        const row = quietRow(quiet, t, timeZone);
+        return <Row icon="Clock" title={row.title} meta={row.meta}
+          right={<EngineChips label={row.a11y} chips={[{ key: "quiet", label: row.chip, tone: "muted" }]} />} />;
+      })() : null}
       {at("host", hostRow)}
       {at("github", githubRow)}
       {at("profile", profileRow)}

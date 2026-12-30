@@ -364,14 +364,14 @@ test("a quiet period stops the clock: no entry dies, none is escalated, and the 
   const dir = tmp(t);
   const e = engineOf(dir);
   const snap = snapOf(5);
-  const quiet = { until: new Date(T0 + 3 * WINDOW).toISOString(), reason: "exhausted" };
+  const quiet = { until: new Date(T0 + 3 * WINDOW).toISOString(), reason: "exhausted", provider: null };
   const quietEv = (at, q = quiet) => evaluateSupervisor(e, { panel, snap, mode: "autopilot", now: T0 + at, quiet: q });
   assert.equal(deliver(e, snap, "autopilot", T0).fresh.length, 1);
 
   assert.deepEqual(quietEv(60_000).fresh, []);
   assert.equal(quietOf(dir).since, T0 + 60_000);
   // A moved reset time updates `until` and keeps `since`; a new evaluation (as after a restart) reads it from disk.
-  const moved = { until: new Date(T0 + 4 * WINDOW).toISOString(), reason: "paused" };
+  const moved = { until: new Date(T0 + 4 * WINDOW).toISOString(), reason: "paused", provider: null };
   assert.deepEqual(quietEv(2 * WINDOW, moved).fresh, []);
   assert.deepEqual(quietOf(dir), { since: T0 + 60_000, ...moved });
   assert.deepEqual(quietEv(3 * WINDOW, moved).fresh, []);
@@ -532,7 +532,7 @@ test("a provider pause is a quiet period that ends with the pause, and apm-flow 
 
   clock.at = T0 + 1000;
   assert.deepEqual(await briefSupervisor(e, { snap: snapOf(5, 6), panel }), null);
-  assert.deepEqual(quietOf(dir), { since: T0 + 1000, until, reason: "paused" });
+  assert.deepEqual(quietOf(dir), { since: T0 + 1000, until, reason: "paused", provider: String(MEM_CHOICE(e.config)).split(":")[0] });
   assert.equal(mem.sent.length, sent, "nothing is delivered during a pause");
 
   const out = [];
