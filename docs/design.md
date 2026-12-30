@@ -1199,6 +1199,8 @@ The two Stats frames (wide, compact) show the view of issue #725: they are rende
 
 A single scrolling column, max width 960 (`contentWidth.panel`), centred, padding 16 top and 24 sides, 24 between blocks. Frames: `stats-wide-light.png`, `stats-wide-dark.png`.
 
+Section 13 (#2600) proposes the next layout of this view: hero numbers first, then the repository data sections. This section describes the view as built until #2601 builds section 13.
+
 1. **Filter row.** The window is the kit `Segmented` (a tablist named "Window"): `7 days | 30 days | All time`, default `7d` (decision 3), kept while the screen is open, like the board's column choice. The view no longer offers 24h; the RPC and the CLI keep it. Then the repository, as a `pickf` field (`acme/widgets ⌄`, opens a `PickRow` list), shown only when the board has more than one repository; the first one is the default and the choice is kept while the screen is open. There is no sum over all repositories: each has its own checkout, and issue numbers would collide. On the right, `Updated 2m ago` 12 muted, the age of the server's figures (`Updated just now` under one minute); while the user's own pull refresh runs it reads `Updating…` (a polite live region), and the figures below stay as they are.
 2. **KPI tiles.** Four tiles in one row (2×2 on compact), each a `surface1` panel (1px `border`, radius 12, padding 16): the label (12/500 muted), the value in the `display` role with tabular numerals, then the change figure (12/500) and an 80×28 trend line. The tiles are **Merged PRs**, **Median cycle time**, **First-pass verifier** and **Reviewer findings** (findings per PR, `1.5 / PR`), from the `delivery` figures of `apm-flow stats --json`. The change figure is against the window before and always shows its sign (`+2`, `−1h`, `+25 pts`, `±0`); an improvement is `statusSuccess` (more merged PRs and a higher first-pass rate, less time and fewer findings), any other change is muted. A change too small for the tile to show (under a minute, a point or a tenth) reads `±0` and is muted. It is hidden when the window before has no merged PR (its runs may be pruned, so every merge would read as growth) and when either side is `–`. The trend line is inline SVG through the host `Icon`, clipped like `ApmLockup`. Non-null observations connect at their day x-positions into one continuous line across null gaps without dipping to 0. Fewer than two non-null points render empty so no isolated dot shows. A window change interpolates the values (`useAnimatedNumber` on a scaled integer: PRs, minutes, tenths, percent; instant under reduce motion). The eased integer is held between 0 and its limit (100 for the first-pass rate), because the spring overshoots. A figure that becomes or stops being `–` shows at once. A tile with no figure is named "<label>: no data" to assistive tech. Pure helpers: `client/stats-kpis.ts`.
 3. **Totals.** One **Est. cost** and one **Tokens** figure for the window (all five token kinds summed) sit in a secondary `surface1` summary container with a 1px `border` and `radius.panel` corners that match the KPI tiles. Each item shows its muted 12/500 label beside a 15/600 tabular figure, smaller than the `display` tile figures. The values ease on a window change like the tiles (cents and tokens as integers). They come from the transcripts, so they cover every run of the window, not only merged PRs.
@@ -1271,6 +1273,8 @@ A path is stored as `statsCheckouts: { "<owner/name>": "<path>" }` (not `stats`,
 ### 8.7 States
 
 Frame: `stats-states-wide-light.png`.
+
+These states stay in section 13. Section 13.5 adds the loading, empty, stale and failed state of each new section.
 
 | State | Treatment |
 | --- | --- |
@@ -1959,3 +1963,136 @@ Keep the last report and its time during a run or a skip. Show the skip time, th
 | Press a button | Scale to 0.97 | No scale |
 | Open a form or report sheet | Rise 12 px and fade in | Fade only |
 | Select Remove | Show confirmation in place | Fade only |
+
+## 13. Stats tab with hero numbers (issue #2600)
+
+Status: **draft**, part of epic #2598. The maintainer accepts or changes this design on its draft PR. Issue #2601 builds the accepted design in `client/Stats.tsx`. This section uses the candidate list of [stats-data-inventory.md](reports/stats-data-inventory.md) (#2599). Where it differs from section 8, this section is the reference for #2601.
+
+Open the [prototype](design/stats.html) at 1280 × 800 or 390 × 844. The query selects the frame:
+
+- `window`: `7d` (default), `30d` or `all`.
+- `state`: `ready` (default), `loading`, `stale`, `failed`, `failed-first`, `empty`, `none` or `older`.
+- `cost=0` hides **Where the cost went** (decision 1, option B). `supervisor=1` shows **Supervisor today** (decision 3, option A).
+- `theme=dark` and `lang=zh` (简体中文).
+
+All figures in the prototype are fixture data. The prototype draws a stand-in bar for the permission flow. The board keeps the Sankey chart of 8.2 item 3a.
+
+### 13.1 Direction
+
+- **Reader and task.** The maintainer opens Stats on the wide board (1280 wide, the main viewport) or on a phone. The question is: what did the agents deliver in this window, how fast and how clean, and at what cost?
+- **Lead and action.** The hero row is the lead. The only main action is the window choice (`7 days | 30 days | All time`). Every section below is read-only, except **Show more** in By issue.
+- **Baseline.** A dashboard puts a row of headline numbers first and the detail below. The view keeps that order. One change: the cost moves from the separate totals strip into the hero row. The inventory names cost as a hero candidate, and the strip was a second row of headline numbers with less weight.
+- **Order of the sections.** Each section answers the next question that a hero number raises, in the order the maintainer asks it (13.3).
+- **Look.** The view uses the existing tokens and kit parts of section 1 and section 8: `surface1` panels, the `display` role for hero values, `statusSuccess` for an improvement. It adds no colour. Day bars use the muted foreground.
+- **Motion.** No new motion. Hero values ease on a window change as in 8.2 item 2 (instant under reduce motion). Bars and lines are static.
+
+### 13.2 Hero numbers
+
+Four tiles in one row on wide screens, a 2 × 2 grid on a phone. Each tile is a `surface1` panel (1px `border`, radius 12, padding 16) with these lines, from the top: the label (12/500 muted), the value (`display`, tabular), the denominator line (12 muted), then the change figure and the 80 × 28 trend line. The tile layout, the change rule and the trend rule are those of 8.2 item 2. The denominator line is new.
+
+| Tile | Label | Value rule | Source field | Window | Denominator line | Comparison |
+|---|---|---|---|---|---|---|
+| 1 | **Merged PRs** | Count of `merged` events with a time in [`since`, `until`) | `delivery.merged` | Selected window | "in the last 7 days" (the window itself; a count has no other denominator) | `delivery.change.merged` against `delivery.previous` (the window of equal length before `since`). Trend: `delivery.series[].merged` |
+| 2 | **Median cycle time** | Median of (merge time − the earliest start of an implementer run of that PR), over merged PRs that have a start time | `delivery.cycleMedianMs`, `delivery.cycleN` | Selected window | "of 9 merged PRs", or "of 8 PRs with a start time" when `cycleN` < `merged` | `delivery.change.cycleMedianMs` (lower is better). Trend: `series[].cycleMedianMs` |
+| 3 | **First-pass verifier** | Share of merged PRs with no verifier run whose result is `fail` | `delivery.firstPassRate` | Selected window | "of 9 merged PRs" (`delivery.merged`) | `delivery.change.firstPassRate`, in points. Trend: `series[].firstPassRate` |
+| 4 | **Est. cost** | Sum of the list-price estimates of every transcript run with activity in the window. The value ends in `*` when a run is partly priced | `totals.costUsd`, `totals.unpriced` | Selected window | "142 runs" (`totals.runs`) | None: the stats read has no previous window for transcript totals. In place of the change figure, one muted line: "97.9M tokens · 31h12m active" |
+
+- **Tokens and active time** are the two other hero candidates of the inventory. They sit in tile 4 as its secondary line: the sum of all five token kinds (`tokenTotal(totals)`) and `totals.activeMs` (the sum of the gaps between transcript entries, without gaps over 30 minutes, `IDLE_MS`). They come from the same read and the same window as the cost, and they have no comparison either. One tile for the three keeps the row at four tiles, so the phone grid stays 2 × 2.
+- **The first-pass rule is the board rule.** A PR with revise rounds but no verifier fail counts as first pass. Eva's quality measure (`isFirstPass` in `workflow/lib/delivery-stats.mjs`) also needs zero revise rounds. The label stays "First-pass verifier" so that it names the board rule.
+- **A missing figure is `–`, never 0.** Tile 2 and tile 3 show `–` with "No merged PR" when `merged` is 0. Tile 4 shows `–` with "No transcript runs" when `totals.runs` is 0. Agy runs have no transcripts, so merges can show while the cost is `–`.
+- **The change figure follows 8.2 item 2.** It is hidden when `previous.merged` is 0 or when either side is null. A change that is too small to show reads `±0` and is muted.
+- **All time.** `delivery` is `null` for All time (8.7). Tiles 1 to 3 merge into one panel that spans three columns (the full width on a phone): "Delivery figures need a time window" and **Show 30 days**. Tile 4 stays, with All time figures. The row shows no `0` for a delivery figure that the read does not have.
+- **Reviewer findings** (`delivery.findingsPerPr`) is no longer a tile. It moves to **Delivery by day** (13.3), with its value and change. Decision 2 asks whether that is right.
+
+### 13.3 Sections, in order
+
+| # | Section | Source | Why it is here |
+|---|---|---|---|
+| 1 | **Delivery by day** | `delivery.series`, plus `findingsPerPr` and the `change` figures | It explains the change figures of tiles 1 to 3: which days moved them. It comes first because it uses the same figures as the hero row. |
+| 2 | **By agent** | `delivery.byAgent` | It splits the delivery by agent profile. After "what got delivered" the next question is "who delivered it". |
+| 3 | **Permission requests** | `permissions.flow` | It shows how often a person had to step in. That is the cost in maintainer time, after the delivery. |
+| 4 | **Where the cost went** (decision 1) | `byRole`, `byIssue` | It explains tile 4. It comes after the delivery sections because cost is the second question of the tab. |
+| 5 | **Supervisor today** (decision 3) | `apm.supervisor.summary` | The only figure with a fixed window, so it comes last, under its own window label. |
+
+**1. Delivery by day.** Heading 13/600 muted. One `surface1` panel with a grid of four rows. Each row has the label (150 wide), the day chart, the window value (13/600, right-aligned) and the change figure (12/500). The day chart of each row shares one column, so a point of a line sits over the bar of its day.
+
+- Row 1, **Merged PRs**: one bar per UTC day (`series[].merged`), 72 high, muted foreground. A day with no merge has no bar. Under the bars: the first day, "Days in UTC" and the last day (11 muted). The bars have one accessible label that reads every day ("Merged PRs per UTC day: Dec 23 1, Dec 24 0, …").
+- Rows 2 to 4, **Median cycle time**, **First-pass verifier**, **Reviewer findings**: a 28-high line of `series[].cycleMedianMs`, `firstPassRate` and `findingsPerPr`. The line joins the non-null days across the null days, like the trend line of 8.2 item 2. It is `statusSuccess` when the window change is an improvement, else muted. The value is `cycleMedianMs`, `firstPassRate` and `findingsPerPr` (`1.1 / PR`), with the change of 8.2 item 2.
+- The days are UTC days (`series` has one row per UTC day of [`since`, `until`)), not days of `report.timeZone`. The "Days in UTC" label says so. A 7-day window has 8 rows, because the first and the last day are partial. A 30-day window has 31 rows.
+- On a phone each row has two lines: the label, the value and the change on line 1, and the chart over the full width on line 2.
+
+**2. By agent.** As 8.2 item 4 and 8.3, with no change.
+
+**3. Permission requests.** As 8.2 item 3a and 8.3, with no change. The section does not show `permissionStats.top` (13.6).
+
+**4. Where the cost went.** Heading 13/600 muted. Two `surface1` lists side by side on wide screens, one above the other on a phone.
+
+- **By role**: one row per role in `byRole`, in the kit's role order. Line 1: the role and the cost (13/600, right-aligned). Line 2 (12 muted): "61 runs · 18h40m" (`runs`, `activeMs`).
+- **By issue**: the header gives the count ("5 of 23 issues", `byIssue.total`). One row per issue in `byIssue.rows`: `#2563` muted, the title cut with an ellipsis, the cost on the right. "No issue" is the last row when it has runs (the command's `-` key). **Show more** adds `STATS_PAGE` (25) rows. It is not shown when every issue is on the list.
+- The list order and the paging are those of the removed By issue list of section 8 (`STATS_FIRST` 5, `STATS_PAGE` 25).
+
+**5. Supervisor today.** Only with decision 3, option A. Heading "Supervisor today" with a muted right-hand label "Today in Asia/Singapore · not the window" (the `report.timeZone` zone). One `surface1` panel with the six counts of For you › Supervisor today (`client/SupervisorDay.tsx`): swaps, permissions approved, permissions escalated, code approved, code escalated, defects. Defects use `statusWarning` when the count is above 0. The panel is not pressable. The defect list stays in For you.
+
+**Note.** As 8.2 item 6, under the last section.
+
+### 13.4 Windows
+
+| Figure | Window | Rule | All time |
+|---|---|---|---|
+| Tiles 1 to 3, Delivery by day, By agent | Selected | [`since`, `until`) with `since` = now − 7 or 30 days. The change compares the window of equal length before `since`. Delivery by day uses UTC days | No figures: `delivery` is `null`. Tiles 1 to 3 show "Delivery figures need a time window" with **Show 30 days**. Delivery by day and By agent are not shown |
+| Tile 4 (cost, runs, tokens, active time) | Selected | Activity inside the window only | All time figures |
+| Permission requests | Selected | Requests inside the window | All time figures |
+| Where the cost went | Selected | Transcript runs inside the window | All time figures |
+| Supervisor today | **Fixed** | The calendar day of `report.timeZone`, from its first instant (`day.since`). The window toggle does not change it | The same day |
+
+The view keeps `7 days | 30 days | All time`. It does not show `24h`.
+
+### 13.5 Layouts and states
+
+**Wide (1280 × 800).** One column, max width 960 (`contentWidth.panel`), centred, 24 between blocks: the filter row, the checkout row (8.6), the hero row, then the sections of 13.3. Where the cost went has two columns.
+
+**Compact (390 × 844).** Padding 12. The window `Segmented` fills the first line. The hero row is 2 × 2. Delivery by day uses two lines per row. By agent uses the list rows of 8.3. Permission requests uses the compact chart of 8.3. Where the cost went has one column. Supervisor today has three counts per line. Pull to refresh, as today.
+
+All sections except Supervisor today come from one `apm.stats` read. They share its loading, stale and failed states. Supervisor today has its own read and its own states.
+
+| Section | Loading | Empty | Stale | Failed |
+|---|---|---|---|---|
+| View | Four tile skeletons and one skeleton per section (`Skeleton`, no shimmer). The content is marked busy, "Loading agent statistics" | No transcript runs and no delivery activity: "No agent runs in the last 7 days" with **Show 30 days** or **Show all time** (8.7) | A kept read (`keptSince`): `KeptMark` "Old data from 3m ago" in the filter row in place of "Updated …". A saved server read (`stale: true`): "Updated 3m ago" from its `computedAt`, and a silent read again every 2 s (8.5). The figures show as normal | The error banner with **Retry** above the earlier figures. With no earlier figures: the banner alone (8.7) |
+| Hero row | Tile skeletons | Per tile, 13.2: `0` for Merged PRs, `–` for the others | As the view | As the view |
+| Delivery by day | Skeleton | `merged` is 0: "No merged PRs in this window." in the panel. Older CLI: not shown | As the view | As the view |
+| By agent | Skeleton | `byAgent` is empty: "No agent opened a PR in this window." in the panel. Older CLI: not shown | As the view | As the view |
+| Permission requests | Skeleton | "No permission requests in this window." An older CLI with no `flow`: not shown | As the view | As the view |
+| Where the cost went | Skeleton | `totals.runs` is 0: "No transcript runs in this window." | As the view | As the view |
+| Supervisor today | Skeleton, 72 high | All counts 0 and no defects: "No supervisor activity today." No checkout: not shown | Its own `KeptMark` under the heading | `InlineError` with **Retry** in the section only, "Couldn't read the supervisor summary: <error>". The other sections are not affected |
+
+**Older CLI.** `delivery` is `null` for a window: tiles 1 to 3 show "Delivery figures are not available" and "Update apm-flow on this host." Tile 4 and the sections that do not need `delivery` stay.
+
+The prototype `empty` frame shows every section's empty state at the same time. On the board each one shows alone.
+
+### 13.6 Rules
+
+1. **Every figure comes from a read that exists today.** These reads are `apm.stats` (`totals`, `byRole`, `byIssue`, `permissions.flow`, `delivery`) and `apm.supervisor.summary`. The design adds no RPC and no Eva collection.
+2. **The one new request cost is the issue titles.** Where the cost went asks `apm.stats` for 5 issue rows (`issues: { offset: 0, limit: 5 }`) in place of 0. The server then reads the issue titles in one GraphQL request for the issues shown, cached for one hour (8.5 step 3). **Show more** asks for the next 25. With decision 1, option B, the view keeps `limit: 0` and this cost goes away.
+3. **No figure has an invented denominator.** A count names its window. A rate names its count of merged PRs. A median names the PRs it uses (`cycleN`). A share in the permission flow uses `flow.requests`. The view never divides two figures that the read does not relate.
+4. **One window per figure, and the figure says which.** Every figure follows the selected window, except Supervisor today, which says "not the window". The view shows no Eva figure, because Eva uses fixed UTC windows that the caller passes.
+5. **No private text.** The tab does not show `permissionStats.top` (each entry holds a raw command example) and no Eva output (paths, symbols, file lists). Issue titles come from the same repository on GitHub and stay in the board.
+6. **The cost is an estimate.** The label is "Est. cost" and the note says "at API list prices". A partly priced value ends in `*`.
+
+### 13.7 Open decisions
+
+1. **By role and By issue.** The maintainer removed both from the view on #725 (8.2 item 5) to give the space to delivery figures.
+   - A. Show them again as one section, **Where the cost went**, after the delivery and permission sections (13.3). **Recommended**: tile 4 shows the cost of the window, and this section is the only place in the board that says where that cost went. The delivery figures keep the top of the view.
+   - B. Keep them out. The view then asks for no issue rows, as today.
+2. **Reviewer findings.** The current tile is not in the inventory's hero candidates.
+   - A. Keep it as a fifth tile (or in place of Est. cost).
+   - B. Move it to **Delivery by day**, with its value, change and day line. **Recommended**: the inventory puts cost in the hero row, and findings per PR reads best next to first-pass rate and cycle time over the same days.
+   - C. Remove it from the view.
+3. **Supervisor today in Stats.** It already shows in For you.
+   - A. Show it last in Stats, under its fixed-window label (13.3 item 5).
+   - B. Keep it in For you only. **Recommended**: every other figure in Stats follows the window, and one fixed-window block in that list is easy to misread. For you is one tab away, and it has the defect list too.
+
+### 13.8 Controls and build
+
+New controls, with proposed names in `PROPOSED` (`scripts/feature-map/map.mjs`): **Stats › Show more issues** (decision 1, option A) and **Stats › Retry supervisor day** (decision 3, option A). The window toggle, **Show 30 days**, the checkout row and the error banner keep their live names.
+
+Issue #2601 builds the accepted design: `client/Stats.tsx` and `client/stats-kpis.ts` (hero row, Delivery by day, Where the cost went), the i18n catalogs (English and `zh-CN`), the screenshot fixtures, and section 8 of this document. It changes no server read, except the issue page of rule 2.

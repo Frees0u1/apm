@@ -445,7 +445,9 @@ export const GROUPS = [
 // Names for controls that a design proposes and the client does not have yet (workflow/spec/design-review.md). They stay
 // out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
 // name is in both.
-export const PROPOSED = [];
+export const PROPOSED = [
+  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Show more issues", "Stats › Retry supervisor day"] },
+];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.
 export const FEATURES = GROUPS.flatMap((g) => [

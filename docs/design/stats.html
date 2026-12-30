@@ -1,0 +1,349 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>APM · Stats</title>
+<!-- Design #2600 (docs/design.md section 13). Hero numbers first, then the repository data sections. Build: #2601.
+     Query: window=7d|30d|all, state=ready|loading|stale|failed|failed-first|empty|none|older, cost=0 (decision 1 B),
+     supervisor=1 (decision 3 A), theme=dark, lang=zh. All figures are fixture data. -->
+<style>
+  :root {
+    --page:#fff; --panel:#f4f4f5; --sub:#ebebed; --line:#d4d4d8; --ink:#18181b;
+    --muted:#60606c; --accent:#316aff; --contrast:white; --good:#20744a; --warn:#946000; --bad:#ad3933;
+    --bar:#8e8e99; --press:.97;
+  }
+  .dark {
+    color-scheme:dark;
+    --page:#18181b; --panel:#202024; --sub:#2d2d32; --line:#404047; --ink:#fafafa;
+    --muted:#b2b2bd; --accent:#709cff; --contrast:#09090b; --good:#78cd9c; --warn:#f3c076; --bad:#ff938b;
+    --bar:#8a8a96;
+  }
+  * { box-sizing:border-box }
+  body { margin:0; color:var(--ink); background:var(--page); font:13px/18px system-ui,sans-serif; font-variant-numeric:tabular-nums }
+  header { padding:0 16px; border-bottom:1px solid var(--line) }
+  h1,h2,h3,p { margin:0; overflow-wrap:anywhere }
+  h1 { font-size:20px; line-height:26px; letter-spacing:-.5px }
+  h2 { font-size:13px; line-height:18px; font-weight:600; color:var(--muted) }
+  .muted,small { color:var(--muted); font-size:12px; line-height:16px }
+  .row { display:flex; align-items:center; gap:8px }
+  .grow { flex:1; min-width:0 }
+  .bar-top { min-height:56px }
+  .brand { padding:3px; border-radius:6px; background:color-mix(in srgb,var(--accent) 10%,transparent); color:var(--accent) }
+  nav { display:flex; overflow:auto; color:var(--muted); scrollbar-width:none }
+  nav>* { padding:8px 12px; white-space:nowrap; font:600 14px/20px system-ui }
+  nav .on { color:var(--ink); box-shadow:inset 0 -2px }
+  .count { background:var(--ink); color:var(--page); border-radius:20px; padding:2px 6px; font-size:11px }
+  button { cursor:pointer; color:inherit; background:var(--sub); font:600 13px/18px system-ui; padding:7px 12px; border:0; border-radius:6px; transition:transform 150ms ease-out }
+  button:hover { background-color:color-mix(in srgb,currentColor 10%,var(--sub)) }
+  button:active { transform:scale(var(--press)) }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+  .quiet { background:transparent; padding-inline:8px }
+  main { width:100%; max-width:960px; margin:0 auto; padding:16px 24px 24px; display:grid; gap:24px }
+  .seg { display:flex; width:264px; padding:2px; border-radius:8px; background:var(--sub) }
+  .seg button { flex:1; background:transparent; font-weight:500; color:var(--muted) }
+  .seg button[aria-selected=true] { background:var(--page); color:var(--ink); box-shadow:0 1px 2px #0002 }
+  .kept { color:var(--warn); font-size:12px; font-weight:500 }
+  .mono { font-family:ui-monospace,Menlo,monospace; font-size:12px }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px }
+  .section { display:grid; gap:8px }
+  /* Hero row: four tiles, 2x2 on a phone. */
+  .hero { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px }
+  .tile { padding:16px; display:grid; gap:4px; align-content:start; min-height:132px }
+  .tile .lbl { font-size:12px; font-weight:500; color:var(--muted) }
+  .big { font-size:28px; line-height:34px; font-weight:600; letter-spacing:-.5px; white-space:nowrap }
+  .tile .foot { display:flex; align-items:center; justify-content:space-between; gap:8px; min-height:28px }
+  .chg { font-size:12px; font-weight:500; color:var(--muted) }
+  .chg.good { color:var(--good) }
+  .span3 { grid-column:span 3; display:grid; place-content:center; justify-items:center; gap:12px; text-align:center }
+  .span3 h3 { font-size:15px; line-height:20px }
+  /* Delivery by day */
+  .days { padding:16px; display:grid; gap:12px }
+  .bars { display:flex; align-items:flex-end; gap:2px; height:72px; border-bottom:1px solid var(--line) }
+  .bars i { flex:1; background:var(--bar); border-radius:2px 2px 0 0; min-height:0 }
+  .bars i.zero { height:0 !important }
+  .axis { display:flex; justify-content:space-between; margin-top:4px; color:var(--muted); font-size:11px; line-height:14px }
+  .multi { display:grid; grid-template-columns:150px minmax(0,1fr) 84px 64px; align-items:center; gap:12px }
+  .mrow { display:contents }
+  .multi .v { font-weight:600; text-align:right }
+  .multi .chg { text-align:right }
+  .multi svg { width:100%; height:28px; display:block }
+  /* Tables */
+  .table { overflow:hidden }
+  .tr { display:grid; grid-template-columns:minmax(160px,1fr) repeat(6,72px); align-items:center; min-height:44px; padding:0 12px; border-top:1px solid var(--line) }
+  .tr.head { min-height:32px; border-top:0; font-size:12px; font-weight:500; color:var(--muted) }
+  .tr>:not(:first-child) { text-align:right }
+  .tr .m { font-weight:600 }
+  .two { display:grid; grid-template-columns:1fr 1fr; gap:12px; align-items:start }
+  .list .li { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:2px 12px; padding:10px 12px; border-top:1px solid var(--line) }
+  .list .li:first-child { border-top:0 }
+  .list .li b { font-weight:600; text-align:right }
+  .list .li small { grid-column:1/-1 }
+  .list footer { display:flex; align-items:center; gap:8px; padding:6px 12px; border-top:1px solid var(--line) }
+  .ellipsis { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  /* Permission flow stand-in */
+  .flow { padding:16px; display:grid; gap:10px }
+  .stack { display:flex; height:12px; border-radius:6px; overflow:hidden; gap:2px }
+  .legend { display:flex; flex-wrap:wrap; gap:4px 16px }
+  .legend span::before { content:""; display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; background:var(--c) }
+  .note { color:var(--muted); font-size:12px }
+  .proto { border:1px dashed var(--line); border-radius:6px; padding:2px 8px; font-size:11px; color:var(--muted); justify-self:start }
+  .sup { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:12px 8px; padding:12px 16px }
+  .sup b { font-size:15px; line-height:20px; display:block }
+  .sup .warn { color:var(--warn) }
+  .empty-line { padding:16px; color:var(--muted) }
+  .banner { display:flex; align-items:center; gap:12px; padding:10px 12px; border-radius:8px; border:1px solid color-mix(in srgb,var(--bad) 40%,var(--line)); background:color-mix(in srgb,var(--bad) 8%,var(--page)); color:var(--ink) }
+  .banner .grow { color:var(--bad) }
+  .inline-err { display:flex; align-items:center; gap:8px; color:var(--bad); font-size:12px }
+  .whole-empty { padding:48px 16px; display:grid; justify-items:center; gap:8px; text-align:center }
+  .whole-empty h3 { font-size:16px; line-height:22px }
+  .sk { background:var(--sub); border-radius:12px }
+  @media(max-width:700px) {
+    header { padding:0 12px }
+    nav>* { padding-inline:8px }
+    main { padding:12px 12px 24px }
+    .seg { width:100% }
+    .hero { grid-template-columns:1fr 1fr }
+    .tile { min-height:124px; padding:12px }
+    .big { font-size:24px; line-height:30px }
+    .span3, .span3 + .tile { grid-column:1/-1; padding:16px }
+    .multi { display:grid; grid-template-columns:1fr; gap:16px }
+    .mrow { display:grid; grid-template-columns:minmax(0,1fr) auto 56px; align-items:center; gap:4px 12px }
+    .mrow .chart { grid-column:1/-1; grid-row:2 }
+    .days { padding:12px }
+    .tr.head { display:none }
+    .tr { grid-template-columns:1fr auto; min-height:56px; padding:8px 12px; gap:2px 8px }
+    .tr>:nth-child(n+2):not(.m2):not(.line2) { display:none }
+    .tr .line2 { grid-column:1/-1; text-align:left !important; color:var(--muted); font-size:12px }
+    .tr .m2 { font-size:14px; font-weight:600 }
+    .tr:nth-child(2) { border-top:0 }
+    .two { grid-template-columns:1fr }
+    .sup { grid-template-columns:repeat(3,minmax(0,1fr)) }
+    button { min-height:44px }
+  }
+  @media(min-width:701px) { .tr .m2,.tr .line2 { display:none } }
+  @media(prefers-reduced-motion:reduce) { button:active { transform:none } }
+</style>
+<header></header>
+<main aria-live="polite"></main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const zh = params.get("lang") === "zh";
+  const t = (en, cn) => zh ? cn : en;
+  document.documentElement.lang = t("en","zh-CN");
+  document.documentElement.classList.toggle("dark", params.get("theme") === "dark");
+  let win = ["7d","30d","all"].includes(params.get("window")) ? params.get("window") : "7d";
+  const state = params.get("state") || "ready";
+  const showCost = params.get("cost") !== "0";
+  const showSupervisor = params.get("supervisor") === "1";
+  const main = document.querySelector("main");
+
+  // ---------- Fixtures (the shapes of shared/stats.ts; all numbers made up) ----------
+  const H = 36e5, M = 6e4;
+  // A deterministic day series: merged PRs and the three per-day figures (null when no PR merged that day).
+  function seriesOf(n, merged) {
+    return merged.map((m,i) => ({ m,
+      cycle: m ? (40 + (i*37)%70) * M : null,
+      pass: m ? [1,.5,1,.667,0,1,.75][i%7] : null,
+      find: m ? [2,1.5,0,1,2,0,.5][i%7] : null }));
+  }
+  const F = {
+    "7d": { runs:142, cost:141.40, tokens:"97.9M", active:"31h12m",
+      delivery: { merged:9, prev:6, cycle:1*H, cycleN:8, dCycle:-30*M, pass:.667, dPass:.167, find:1.1, dFind:-.9,
+        start:23, series: seriesOf(8,[1,0,2,1,3,0,1,1]) } },
+    "30d": { runs:498, cost:512.80, tokens:"356.2M", active:"112h05m",
+      delivery: { merged:31, prev:24, cycle:1.2*H, cycleN:31, dCycle:6*M, pass:.71, dPass:.01, find:1.3, dFind:.2,
+        start:0, series: seriesOf(31,[1,0,2,1,0,1,3,0,1,1,2,0,0,1,2,1,0,1,3,2,0,1,1,0,2,1,1,0,1,0,1]) } },
+    "all": { runs:1872, cost:1904.10, tokens:"1.3B", active:"431h40m", delivery:null },
+  };
+  const agents = [["claude",5,4,2,"1h12m","$62.10","48.1M"],["codex",4,3,1,"58m","$51.30","39.2M"],["muse",2,2,0,"1h40m","$28.00","10.6M"],["agy:gemini",1,0,1,"–","–","–"]];
+  const roles = [["implementer",61,"18h40m","$88.20"],["reviewer",38,"5h10m","$24.60"],["verifier",22,"3h05m","$14.90"],["planner",12,"2h20m","$9.10"],["supervisor",9,"1h57m","$4.60"]];
+  const issues = [[2563,t("Board: keep the kept read when the window changes","看板：切换时间范围时保留已保存的读取"),"$21.40"],
+    [2571,t("Engine: retry a refused start twice","引擎：启动被拒时重试两次"),"$18.90"],
+    [2580,t("Docs: the review sheet footer at 375 px","文档：375 px 宽度下的评审面板底栏"),"$12.30"],
+    [2588,t("Stats: hide the change when the previous window is empty","统计：上一时间范围为空时隐藏变化值"),"$9.80"],
+    [2592,t("Kit: one shared Segmented for windows","组件：时间范围共用一个分段控件"),"$7.10"]];
+  const flow = { requests:120, whitelist:101, escalated:18, blacklist:1 };
+
+  // ---------- Formatting (shared/stats-view.mjs and client/stats-kpis.ts) ----------
+  const hours = ms => ms < H ? `${Math.round(ms/M)}m` : `${Math.round(ms/H*10)/10}h`;
+  const pct = x => `${Math.round(x*100)}%`;
+  const sign = (d, f) => `${d>0?"+":d<0?"−":"±"}${f(Math.abs(d))}`;
+  const money = n => "$" + n.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});
+  const winLabel = { "7d":t("7 days","7 天"), "30d":t("30 days","30 天"), "all":t("All time","全部时间") };
+  const lastLabel = { "7d":t("in the last 7 days","在过去 7 天内"), "30d":t("in the last 30 days","在过去 30 天内") };
+  const dayName = (start, i, len) => {
+    // 7d starts on 23 Dec; 30d starts on 30 Nov (UTC days).
+    const d = new Date(Date.UTC(2026, start ? 11 : 10, (start || 30) + i));
+    return zh ? `${d.getUTCMonth()+1}月${d.getUTCDate()}日` : d.toLocaleDateString("en-US",{month:"short",day:"numeric",timeZone:"UTC"});
+  };
+  // A trend through the non-null points at their day x-positions (trendPath in client/stats-kpis.ts).
+  function trend(points, w, h, cls) {
+    const obs = points.map((v,i) => [i,v]).filter(([,v]) => v !== null);
+    if (obs.length < 2) return `<svg width="${w}" height="${h}" aria-hidden="true"></svg>`;
+    const vs = obs.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs);
+    const x = i => 2 + i*(w-4)/(points.length-1), y = v => hi===lo ? h/2 : h-2-(v-lo)*(h-4)/(hi-lo);
+    const d = obs.map(([i,v],k) => `${k?"L":"M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
+    return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="var(${cls})" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  // A day-series line whose points sit at the centers of the day bars above it. Null days are skipped and the line joins
+  // across them; fewer than two points draw nothing.
+  function dayLine(points, cls) {
+    const n = points.length, obs = points.map((v,i) => [i,v]).filter(([,v]) => v !== null);
+    if (obs.length < 2) return `<svg aria-hidden="true"></svg>`;
+    const vs = obs.map(p => p[1]), lo = Math.min(...vs), hi = Math.max(...vs);
+    const y = v => hi===lo ? 14 : 26-(v-lo)*24/(hi-lo);
+    const d = obs.map(([i,v],k) => `${k?"L":"M"}${(i+.5).toFixed(2)} ${y(v).toFixed(1)}`).join(" ");
+    return `<svg viewBox="0 0 ${n} 28" preserveAspectRatio="none" aria-hidden="true"><path d="${d}" fill="none" stroke="var(${cls})" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  }
+
+  // ---------- Header and filter row ----------
+  function header() {
+    document.querySelector("header").innerHTML = `
+      <div class="row bar-top">
+        <svg class="brand" width="28" height="28" viewBox="0 0 22 22" aria-hidden="true"><path stroke="currentColor" stroke-width="3" fill="none" d="M1 15l4-4 3 2 4-6 4 6 2-2 3 4"/></svg>
+        <h1 class="grow">acme/widgets</h1>
+      </div>
+      <nav><span>${t("For you","待办")} <span class="count">20</span></span>
+        ${[t("Agents","智能体"),t("Tasks","任务")].map(s=>`<span>${s}</span>`).join("")}
+        <span class="on" aria-current="page">${t("Stats","统计")}</span>${[t("Docs","文档"),"APM"].map(s=>`<span>${s}</span>`).join("")}</nav>`;
+  }
+  function filterRow() {
+    const age = state === "stale" ? `<span class="kept">${t("Old data from 3m ago","旧数据，3 分钟前")}</span>`
+      : state === "loading" ? "" : `<span class="muted" role="status">${t("Updated just now","刚刚更新")}</span>`;
+    return `<div class="row" style="flex-wrap:wrap;gap:12px">
+        <div class="seg" role="tablist" aria-label="${t("Window","时间范围")}">${["7d","30d","all"].map(w =>
+          `<button role="tab" aria-selected="${w===win}" onclick="setWindow('${w}')">${winLabel[w]}</button>`).join("")}</div>
+        <span class="grow"></span>${age}</div>
+      <div class="row"><span class="muted" style="font-weight:500">${t("Checkout","检出目录")}</span>
+        <span class="mono grow ellipsis">/work/widgets</span><button class="quiet">${t("Change","更改")}</button></div>`;
+  }
+
+  // ---------- Hero numbers (section 13.2) ----------
+  function tile(label, big, den, chg, good, tr, a11y) {
+    return `<div class="panel tile" role="group" aria-label="${a11y}">
+      <div class="lbl">${label}</div><div class="big">${big}</div><small>${den}</small>
+      <div class="foot"><span class="chg ${good?"good":""}">${chg ?? "&nbsp;"}</span>${tr ?? ""}</div></div>`;
+  }
+  function costTile(f) {
+    if (empty) return tile(t("Est. cost","预估成本"), "–", t("No transcript runs","没有转录记录的运行"), null, false, null, t("Est. cost: no data","预估成本：无数据"));
+    return tile(t("Est. cost","预估成本"), money(f.cost), t(`${f.runs.toLocaleString("en-US")} runs`,`${f.runs.toLocaleString("en-US")} 次运行`),
+      `<span class="muted">${f.tokens} ${t("tokens","Token")} · ${f.active} ${t("active","活跃")}</span>`, false, null,
+      t(`Est. cost ${money(f.cost)}, ${f.runs} runs, ${f.tokens} tokens, ${f.active} active`,`预估成本 ${money(f.cost)}，${f.runs} 次运行，${f.tokens} Token，活跃 ${f.active}`));
+  }
+  function hero(f) {
+    const d = f.delivery;
+    if (!d) {
+      const older = state === "older";
+      return `<div class="hero"><div class="panel span3">
+          <h3>${older ? t("Delivery figures are not available","交付数据不可用") : t("Delivery figures need a time window","交付数据需要一个时间范围")}</h3>
+          ${older ? `<small>${t("Update apm-flow on this host.","请在这台主机上更新 apm-flow。")}</small>` : `<button onclick="setWindow('30d')">${t("Show 30 days","显示 30 天")}</button>`}
+        </div>${costTile(f)}</div>`;
+    }
+    const s = d.series;
+    const merged = empty ? 0 : d.merged;
+    const ofMerged = t(`of ${merged} merged PRs`,`共 ${merged} 个已合并 PR`);
+    const cycleDen = d.cycleN < d.merged ? t(`of ${d.cycleN} PRs with a start time`,`${d.cycleN} 个有开始时间的 PR`) : ofMerged;
+    if (empty) return `<div class="hero">${tile(t("Merged PRs","已合并的 PR"),"0",lastLabel[win],null,false,null,t("Merged PRs 0","已合并的 PR 0"))}
+      ${tile(t("Median cycle time","周期时间中位数"),"–",t("No merged PR","没有已合并的 PR"),null,false,null,t("Median cycle time: no data","周期时间中位数：无数据"))}
+      ${tile(t("First-pass verifier","一次通过验证"),"–",t("No merged PR","没有已合并的 PR"),null,false,null,t("First-pass verifier: no data","一次通过验证：无数据"))}
+      ${costTile(f)}</div>`;
+    return `<div class="hero">
+      ${tile(t("Merged PRs","已合并的 PR"), d.merged, lastLabel[win], sign(d.merged-d.prev,String), d.merged>d.prev, trend(s.map(x=>x.m),80,28,"--good"),
+        t(`Merged PRs ${d.merged}, ${sign(d.merged-d.prev,String)} against the window before`,`已合并的 PR ${d.merged}，比上一时间范围 ${sign(d.merged-d.prev,String)}`))}
+      ${tile(t("Median cycle time","周期时间中位数"), hours(d.cycle), cycleDen, sign(d.dCycle,hours), d.dCycle<0, trend(s.map(x=>x.cycle),80,28,d.dCycle<0?"--good":"--muted"),
+        t(`Median cycle time ${hours(d.cycle)}, ${cycleDen}`,`周期时间中位数 ${hours(d.cycle)}，${cycleDen}`))}
+      ${tile(t("First-pass verifier","一次通过验证"), pct(d.pass), ofMerged, sign(d.dPass,x=>t(`${Math.round(x*100)} pts`,`${Math.round(x*100)} 百分点`)), d.dPass>0, trend(s.map(x=>x.pass),80,28,d.dPass>0?"--good":"--muted"),
+        t(`First-pass verifier ${pct(d.pass)}, ${ofMerged}`,`一次通过验证 ${pct(d.pass)}，${ofMerged}`))}
+      ${costTile(f)}</div>`;
+  }
+
+  // ---------- Sections (section 13.3) ----------
+  function sec(title, body, extra = "") { return `<section class="section"><div class="row"><h2 class="grow">${title}</h2>${extra}</div>${body}</section>`; }
+  function byDay(f) {
+    const d = f.delivery;
+    if (!d) return "";
+    if (empty) return sec(t("Delivery by day","每日交付"), `<div class="panel empty-line">${t("No merged PRs in this window.","此时间范围内没有已合并的 PR。")}</div>`);
+    const s = d.series, max = Math.max(...s.map(x => x.m));
+    const bars = s.map((x,i) => `<i class="${x.m?"":"zero"}" style="height:${x.m/max*100}%" title="${dayName(d.start,i)}: ${x.m}"></i>`).join("");
+    // One grid: the bars and the three lines share the day column, so each point sits over its day's bar.
+    const mrow = (label, chart, value, chg, good) => `<div class="mrow"><span>${label}</span><div class="chart">${chart}</div><span class="v">${value}</span><span class="chg ${good?"good":""}">${chg}</span></div>`;
+    const row = (label, key, value, chg, good) => mrow(label, dayLine(s.map(x=>x[key]),good?"--good":"--muted"), value, chg, good);
+    const summary = t(`Merged PRs per UTC day: ${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join(", ")}`,`每个 UTC 日的已合并 PR：${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join("，")}`);
+    const axis = `<div class="axis"><span>${dayName(d.start,0)}</span><span>${t("Days in UTC","按 UTC 日")}</span><span>${dayName(d.start,s.length-1)}</span></div>`;
+    return sec(t("Delivery by day","每日交付"), `<div class="panel days"><div class="multi">
+          ${mrow(t("Merged PRs","已合并的 PR"), `<div class="bars" role="img" aria-label="${summary}">${bars}</div>${axis}`, d.merged, sign(d.merged-d.prev,String), d.merged>d.prev)}
+          ${row(t("Median cycle time","周期时间中位数"),"cycle",hours(d.cycle),sign(d.dCycle,hours),d.dCycle<0)}
+          ${row(t("First-pass verifier","一次通过验证"),"pass",pct(d.pass),sign(d.dPass,x=>t(`${Math.round(x*100)} pts`,`${Math.round(x*100)} 百分点`)),d.dPass>0)}
+          ${row(t("Reviewer findings","评审发现的问题"),"find",`${d.find} / PR`,sign(d.dFind,x=>String(Math.round(x*10)/10)),d.dFind<0)}
+        </div></div>`);
+  }
+  function byAgent(f) {
+    if (!f.delivery) return "";
+    if (empty) return sec(t("By agent","按 Agent"), `<div class="panel empty-line">${t("No agent opened a PR in this window.","此时间范围内没有 Agent 打开 PR。")}</div>`);
+    const head = `<div class="tr head"><span>${t("Agent","Agent")}</span>${[t("PRs","PR"),t("Merged","已合并"),t("Revise","修订"),t("Median","中位数"),t("Cost","成本"),t("Tokens","Token")].map(h=>`<span>${h}</span>`).join("")}</div>`;
+    const rows = agents.map(([a,p,m,r,med,c,tk]) => `<div class="tr" role="group" aria-label="${a}: ${p} PRs, ${m} merged, ${r} revise rounds, median ${med}">
+      <span style="font-weight:500">${a}</span><span>${p}</span><span class="m">${m}</span><span>${r}</span><span>${med}</span><span>${c}</span><span>${tk}</span>
+      <span class="m2">${med}</span><span class="line2">${[t(`${p} PR${p===1?"":"s"}`,`${p} 个 PR`),t(`${m} merged`,`已合并 ${m}`),t(`${r} revise`,`修订 ${r}`),c==="–"?null:c,tk==="–"?null:tk].filter(Boolean).join(" · ")}</span></div>`).join("");
+    return sec(t("By agent","按 Agent"), `<div class="panel table">${head}${rows}</div>`);
+  }
+  function permissions() {
+    if (state === "older") return "";
+    const body = empty ? `<div class="panel empty-line">${t("No permission requests in this window.","此时间范围内没有权限请求。")}</div>`
+      : `<div class="panel flow">
+          <div class="stack" role="img" aria-label="${t("Permission requests 120. Whitelist 101, Escalated 18, Blacklist 1","权限请求 120。白名单 101，已上报 18，黑名单 1")}">
+            <i style="flex:${flow.whitelist};background:var(--good)"></i><i style="flex:${flow.escalated};background:var(--warn)"></i><i style="flex:${flow.blacklist};background:var(--bad)"></i></div>
+          <div class="legend muted"><span style="--c:var(--good)">${t("Whitelist","白名单")} <b>101</b> 84%</span><span style="--c:var(--warn)">${t("Escalated","已上报")} <b>18</b> 15%</span><span style="--c:var(--bad)">${t("Blacklist","黑名单")} <b>1</b> &lt;1%</span></div>
+          <span class="proto">${t("Prototype stand-in: the board keeps the Sankey of section 8.2 item 3a.","原型中的示意：看板保留第 8.2 节第 3a 项的桑基图。")}</span>
+        </div>`;
+    return sec(compactNow() && !empty ? t("Permission requests · 120","权限请求 · 120") : t("Permission requests","权限请求"), body);
+  }
+  function costSections(f) {
+    if (!showCost) return "";
+    if (empty) return sec(t("Where the cost went","成本去向"), `<div class="panel empty-line">${t("No transcript runs in this window.","此时间范围内没有转录记录的运行。")}</div>`);
+    const roleRows = roles.map(([r,n,a,c]) => `<div class="li"><span>${r[0].toUpperCase()+r.slice(1)}</span><b>${c}</b><small>${t(`${n} runs · ${a}`,`${n} 次运行 · ${a}`)}</small></div>`).join("");
+    const issueRows = issues.map(([n,title,c]) => `<div class="li"><span class="ellipsis"><span class="muted">#${n}</span>&nbsp; ${title}</span><b>${c}</b></div>`).join("")
+      + `<div class="li"><span class="muted">${t("No issue","无 Issue")}</span><b>$14.60</b></div>`;
+    return sec(t("Where the cost went","成本去向"), `<div class="two">
+        <div class="panel list" role="list" aria-label="${t("By role","按角色")}"><div class="li"><span class="muted" style="font-weight:500">${t("By role","按角色")}</span></div>${roleRows}</div>
+        <div class="panel list" role="list" aria-label="${t("By issue","按 Issue")}"><div class="li"><span class="muted" style="font-weight:500">${t("By issue","按 Issue")}</span><small style="grid-column:auto;text-align:right">${t("5 of 23 issues","23 个 Issue 中的 5 个")}</small></div>${issueRows}
+          <footer><button class="quiet">${t("Show more","显示更多")}</button></footer></div>
+      </div>`);
+  }
+  function supervisor() {
+    if (!showSupervisor) return "";
+    const title = t("Supervisor today","监督者今日概况");
+    const fixed = `<small>${t("Today in Asia/Singapore · not the window","新加坡时间今天 · 不随时间范围变化")}</small>`;
+    if (state === "failed") return sec(title, `<div class="inline-err"><span class="grow">${t("Couldn't read the supervisor summary: timed out","无法读取监督者摘要：超时")}</span><button class="quiet">${t("Retry","重试")}</button></div>`, fixed);
+    const figs = [[3,t("Agent swaps","Agent 交接")],[12,t("Permissions approved","已批准的权限")],[1,t("Permissions escalated","已上报的权限")],[2,t("Code approved","已批准的代码")],[0,t("Code escalated","已上报的代码")],[1,t("Defects","缺陷")]];
+    return sec(title, empty ? `<div class="panel empty-line">${t("No supervisor activity today.","今天监督者没有活动。")}</div>`
+      : `<div class="panel sup">${figs.map(([v,l],i) => `<div><b class="${i===5&&v?"warn":""}">${v}</b><small>${l}</small></div>`).join("")}</div>`, fixed);
+  }
+  function noteLine() { return `<p class="note">${t("Est. cost at API list prices; agy runs not counted.","预估成本按 API 标价计算；不含 agy 的运行。")}</p>`; }
+
+  // ---------- States (section 13.5) ----------
+  function skeleton() {
+    return `<div aria-busy="true" aria-label="${t("Loading agent statistics","正在加载 Agent 统计")}" style="display:grid;gap:24px">
+      <div class="hero">${[0,1,2,3].map(()=>`<div class="sk" style="height:132px"></div>`).join("")}</div>
+      <div class="sk" style="height:220px"></div><div class="sk" style="height:180px"></div><div class="sk" style="height:132px"></div></div>`;
+  }
+  const empty = state === "empty";
+  const compactNow = () => matchMedia("(max-width:700px)").matches;
+  function render() {
+    header();
+    const f = state === "older" ? { ...F[win === "all" ? "7d" : win], delivery:null } : F[win];
+    let body;
+    if (state === "loading") body = skeleton();
+    else if (state === "failed-first") body = `<div class="banner" role="alert"><span class="grow">${t("Couldn't read agent statistics: apm-flow stats timed out after 60 s. Try a shorter window.","无法读取 Agent 统计：apm-flow stats 在 60 秒后超时。请试试更短的时间范围。")}</span><button>${t("Retry","重试")}</button></div>`;
+    else if (state === "none") body = `<div class="whole-empty"><h3>${t(`No agent runs ${lastLabel[win] ?? "so far"}`,`${lastLabel[win] ?? "到目前为止"}没有 Agent 运行`)}</h3>
+        <p class="muted">${t("Try a longer window.","试试更长的时间范围。")}</p><button onclick="setWindow('${win==="7d"?"30d":"all"}')">${win==="7d"?t("Show 30 days","显示 30 天"):t("Show all time","显示全部时间")}</button></div>`;
+    else body = (empty ? `<span class="proto">${t("Prototype: every section's empty state at once. On the board each one shows alone, and with no runs and no delivery activity the whole view shows No agent runs.","原型：同时显示每个部分的空状态。看板上每个空状态单独出现；没有运行也没有交付活动时，整个视图显示“没有 Agent 运行”。")}</span>` : "")
+      + (state === "failed" ? `<div class="banner" role="alert"><span class="grow">${t("Couldn't read agent statistics: apm-flow stats timed out after 60 s. Try a shorter window.","无法读取 Agent 统计：apm-flow stats 在 60 秒后超时。请试试更短的时间范围。")}</span><button>${t("Retry","重试")}</button></div>` : "")
+      + hero(f) + byDay(f) + byAgent(f) + permissions() + costSections(f) + supervisor() + noteLine();
+    main.innerHTML = filterRow() + body;
+  }
+  function setWindow(w) { win = w; render(); }
+  matchMedia("(max-width:700px)").onchange = render;
+  render();
+</script>
+</html>
