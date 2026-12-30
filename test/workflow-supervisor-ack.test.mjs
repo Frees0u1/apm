@@ -541,7 +541,7 @@ test("a provider pause is a quiet period that ends with the pause, and apm-flow 
     flag: () => false, option: (k, d) => d,
     fail: (m) => { throw new Error(m); }, ctx: () => ({ config: base }), print: (s) => out.push(s), errPrint: () => {},
   });
-  assert.match(out[0], new RegExp(`; quiet period \\(paused\\) until ${until.replace(/\./g, "\\.")}$`));
+  assert.ok(out[0].includes(`; quiet period (paused) until ${until}; caller: unknown`));
 
   entries.length = 0;
   clock.at = T0 + 2 * WINDOW;
