@@ -70,6 +70,7 @@ const clientMessages = {
   "engine.provider.runsOnIt": { one: "{count} run on it", other: "{count} runs on it" },
   "engine.provider.notInProfile": "not in profile",
   "engine.provider.quotaError": "quota: {error}",
+  "engine.provider.weekRing": "week",
   "engine.control.noNew": "No new work",
   "engine.control.noNewState": "No new work",
   "engine.control.draining": "Draining",

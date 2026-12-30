@@ -186,6 +186,31 @@ test("a blocked ring keeps its red track", () => {
   assert.match(dialSvg(d, colors, 64), /stroke="#d" stroke-opacity="0.35"/);
 });
 
+test("the outer ring names the weekly window on a two-ring dial only", () => {
+  const [two] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 50)]));
+  const labeled = dialSvg(two, colors, 64, "week");
+  assert.equal((labeled.match(/<text /g) ?? []).length, 1, "exactly one label");
+  assert.match(labeled, />week<\/text>/);
+  assert.match(labeled, /<text [^>]*font-size="7" text-anchor="middle" dominant-baseline="middle" fill="#u">week<\/text>/, "the style of the speed gauge mark labels");
+  const text = labeled.match(/<text x="([\d.]+)" y="([\d.]+)"[^>]*>week<\/text>/)!;
+  const [tx, ty] = [Number(text[1]), Number(text[2])];
+  assert.ok(tx >= 0 && tx <= 64 && ty >= 0 && ty <= 64, "inside the viewBox");
+  assert.ok(Math.abs(Math.hypot(tx - 32, ty - 32) - 29.5) < 0.01, "at the outer radius");
+  assert.ok(ty > 32, "below the centre, in the bottom gap");
+  const [spent] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 100)]));
+  assert.match(dialSvg(spent, colors, 64, "week"), />week<\/text>/, "a used-up dial keeps the label");
+  const [weeklyOnly] = quotaDials(block([win("7d", "Weekly", 50)]));
+  const [sessionOnly] = quotaDials(block([win("5h", "Session", 20)]));
+  assert.doesNotMatch(dialSvg(weeklyOnly, colors, 64, "week"), /<text /);
+  assert.doesNotMatch(dialSvg(sessionOnly, colors, 64, "week"), /<text /);
+  assert.doesNotMatch(unknownDialSvg(colors), /<text /, "the unknown dial draws no label");
+  assert.doesNotMatch(dialSvg(two, colors, 64), /<text /, "no label without the parameter");
+  const [fable] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 50), FABLE]));
+  assert.match(dialSvg(fable, colors, 64, "week"), />week<\/text>/);
+  assert.equal(fableRow(fable), "fable: 62% left", "the Fable row is unchanged");
+  assert.equal(dialCentre(fable), dialCentre(two), "the centre figure is unchanged");
+});
+
 test("a used-up weekly quota greys the whole dial, even when the weekly window is also blocked", () => {
   const [d] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 100, { blocked: true })]));
   const svg = dialSvg(d, colors, 64);

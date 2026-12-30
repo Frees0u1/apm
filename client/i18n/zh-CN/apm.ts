@@ -27,6 +27,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.provider.runsOnIt": { other: "{count} 个运行使用它" },
   "engine.provider.notInProfile": "不在配置档中",
   "engine.provider.quotaError": "额度：{error}",
+  "engine.provider.weekRing": "周",
   "engine.control.noNew": "停止领取",
   "engine.control.noNewState": "已停止领取",
   "engine.control.draining": "正在收尾",
