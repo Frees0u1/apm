@@ -78,7 +78,6 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.row.detailsA11y": "详情，{names}",
   "engine.headroom": "余量 {percent}%",
   "engine.deadLetters": { other: "{count} 条死信" },
-  "engine.quiet": "静默",
   "engine.quietUntil": "静默至 {time}",
   "engine.quietNoEnd": "静默，结束时间未知",
   "engine.quietReason.paused": "已暂停",

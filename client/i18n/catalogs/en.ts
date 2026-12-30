@@ -121,7 +121,6 @@ const clientMessages = {
   "engine.row.detailsA11y": "Details, {names}",
   "engine.headroom": "{percent}% headroom",
   "engine.deadLetters": { one: "{count} dead letter", other: "{count} dead letters" },
-  "engine.quiet": "Quiet",
   "engine.quietUntil": "Quiet until {time}",
   "engine.quietNoEnd": "Quiet, no end time known",
   "engine.quietReason.paused": "Paused",

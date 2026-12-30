@@ -1324,6 +1324,8 @@ test("the Quiet row uses catalog text with no raw exhausted word (#2543)", () =>
   assert.ok(row.includes("engine.quietReason.paused") && row.includes("engine.quietReason.exhausted"), "the row maps reason to a catalog key");
   assert.ok(row.includes("engine.quietNoEnd") && row.includes("engine.quietProvider"), "the row names the provider and the unknown end time");
   assert.ok(!row.includes("label: quiet.reason"), "the row never renders the raw reason word");
+  assert.ok(row.includes("meta={providerText"), "the meta names the provider only, so the reason shows one time in the chip");
+  assert.ok(!/"engine\.quiet":/.test(en) && !/"engine\.quiet":/.test(zh), "no dead engine.quiet key stays in either catalog");
   for (const [name, text] of [["en", en], ["zh-CN", zh]]) {
     assert.ok(text.includes("engine.quietReason.exhausted"), `${name} names the localized reason`);
     const lines = text.split("\n").filter((line) => line.includes("quietReason.exhausted") || line.includes("quietProvider") || line.includes("quietNoEnd"));
