@@ -1,0 +1,199 @@
+// The PR body images and the pr-assets read. GitHub is a stub: no test reads the network.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { GH_SIGNED_OUT, prImage, prSummary } from "../shared/contracts.ts";
+import { assetPath, imagesOf, PR_IMAGE_MAX_BYTES, readPrImage, type PrImageDeps } from "../server/pr-images.ts";
+
+const REPO = "Acme/Widgets";
+const asset = (file: string, n = 7) => `https://github.com/acme/widgets/blob/pr-assets/pr-${n}/${file}?raw=true`;
+const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
+
+test("imagesOf lists every image of a long body in order, after the 1,500 character cut", () => {
+  const body = `${"x".repeat(2000)}\n![One](${asset("a.png")})\n![Two](${asset("b.png")} "title")\n![Three](https://github.com/user-attachments/assets/abc)`;
+  const images = imagesOf(body, REPO, 7);
+  assert.deepEqual(images.map((i) => [i.index, i.caption, i.kind]), [[0, "One", "asset"], [1, "Two", "asset"], [2, "Three", "link"]]);
+  assert.equal(images[1].url, asset("b.png"));
+});
+
+test("imagesOf reads reference-style and <img> images, and skips code", () => {
+  const body = [
+    "![Ref][r1] and ![Short][]",
+    `<img alt="Tag" width="300" src="${asset("c.png")}">`,
+    "```", `![Fenced](${asset("no.png")})`, "```",
+    `\`![Inline](${asset("no2.png")})\``,
+    "![Missing][nope]",
+    `[r1]: ${asset("d.png")}`, `[short]: ${asset("e.png")}`,
+  ].join("\n");
+  assert.deepEqual(imagesOf(body, REPO, 7).map((i) => [i.caption, i.url]), [
+    ["Ref", asset("d.png")], ["Short", asset("e.png")], ["Tag", asset("c.png")],
+  ]);
+});
+
+test("imagesOf stays fast on a body of unclosed images and long runs of blanks", () => {
+  const body = `![a](x${" ".repeat(60_000)}\n![b](y\t${"\t ".repeat(20_000)}`;
+  const t = Date.now();
+  assert.deepEqual(imagesOf(body, REPO, 7), []);
+  assert.ok(Date.now() - t < 1000);
+});
+
+test("imagesOf stays fast on crafted bodies of unclosed openers at the body size limit", () => {
+  const bodies = ["![".repeat(32768), "[\n".repeat(32768), "<img ".repeat(13107), "![a](".repeat(13107), "![a][".repeat(13107), "[a]: ".repeat(13107), '![a](x "'.repeat(8192)];
+  for (const body of bodies) {
+    const t = Date.now();
+    imagesOf(body, REPO, 7);
+    const ms = Date.now() - t;
+    assert.ok(ms < 500, `${ms} ms on ${JSON.stringify(body.slice(0, 8))}`);
+  }
+});
+
+test("imagesOf still reads an image whose caption and tag are within the bounds", () => {
+  const long = "c".repeat(900);
+  const body = `![${long}](${asset("a.png")})\n<img ${'data-x="y" '.repeat(100)}src="${asset("b.png")}" alt="B">`;
+  assert.deepEqual(imagesOf(body, REPO, 7).map((i) => [i.caption.length, i.kind]), [[900, "asset"], [1, "asset"]]);
+});
+
+test("an image that is not on pr-assets is a link (AC-6)", () => {
+  const [i] = imagesOf("![x](https://github.com/user-attachments/assets/1)", REPO, 7);
+  assert.equal(i.kind, "link");
+});
+
+test("assetPath accepts the one exact form, in any letter case of the repository", () => {
+  assert.equal(assetPath(asset("shot-1_a.png"), "ACME/widgets", 7), "shot-1_a.png");
+});
+
+test("assetPath refuses everything else (AC-3)", () => {
+  const ok = asset("a.png");
+  const refused: [string, string][] = [
+    ["other repository", "https://github.com/acme/other/blob/pr-assets/pr-7/a.png?raw=true"],
+    ["other owner", "https://github.com/evil/widgets/blob/pr-assets/pr-7/a.png?raw=true"],
+    ["other PR", asset("a.png", 8)],
+    ["leading zero", "https://github.com/acme/widgets/blob/pr-assets/pr-07/a.png?raw=true"],
+    ["other host", ok.replace("https://github.com", "https://example.com")],
+    ["other scheme", ok.replace("https:", "http:")],
+    ["subdomain host", ok.replace("github.com", "github.com.evil.io")],
+    ["other branch", ok.replace("pr-assets", "main")],
+    ["traversal", "https://github.com/acme/widgets/blob/pr-assets/pr-7/../a.png?raw=true"],
+    ["dot-dot file", asset("..")],
+    ["dot file", asset(".")],
+    ["encoded slash", asset("..%2Fa.png")],
+    ["encoded backslash", asset("..%5Ca.png")],
+    ["encoded dots", asset("%2E%2E")],
+    ["backslash", asset("..\\a.png")],
+    ["extra segment", asset("sub/a.png")],
+    ["no query", ok.replace("?raw=true", "")],
+    ["other query", ok.replace("?raw=true", "?raw=true&x=1")],
+    ["ref query", ok.replace("?raw=true", "?ref=main")],
+    ["fragment", `${ok}#x`],
+    ["trailing space", `${ok} `],
+    ["empty file", asset("")],
+  ];
+  for (const [name, url] of refused) assert.equal(assetPath(url, REPO, 7), null, name);
+});
+
+type Calls = string[][];
+function deps(over: { body?: string; entry?: unknown; blob?: unknown; fail?: (args: string[]) => Error | null; repos?: string[] } = {}): { d: PrImageDeps; calls: Calls } {
+  const calls: Calls = [];
+  const body = over.body ?? `![A](${asset("a.png")})\n![B](https://github.com/user-attachments/assets/1)`;
+  const d: PrImageDeps = {
+    checkRepo: async (r) => { if (!(over.repos ?? [REPO]).includes(r)) throw new Error("Not a board repository"); },
+    readBody: async () => body,
+    ghJson: async <T>(args: string[]) => {
+      calls.push(args);
+      const err = over.fail?.(args);
+      if (err) throw err;
+      if (args[1].includes("/git/blobs/")) return over.blob as T;
+      return (over.entry ?? { type: "file", size: 16, sha: "a".repeat(40), encoding: "base64", content: `${PNG}\n` }) as T;
+    },
+  };
+  return { d, calls };
+}
+const read = (d: PrImageDeps, index = 0, repo = REPO, number = 7) => readPrImage(d, { repo, number, index });
+
+test("readPrImage serves the bytes of an asset image by index, with the path built from the validated parts (AC-2)", async () => {
+  const { d, calls } = deps();
+  assert.deepEqual(await read(d), { ok: true, mimeType: "image/png", data: PNG });
+  assert.deepEqual(calls, [["api", `repos/${REPO}/contents/pr-7/a.png?ref=pr-assets`]]);
+});
+
+test("readPrImage refuses a repository the board does not list, before any read (AC-3)", async () => {
+  const { d, calls } = deps();
+  await assert.rejects(read(d, 0, "evil/other"), /Not a board repository/);
+  assert.equal(calls.length, 0);
+});
+
+test("readPrImage refuses an index out of range, a bad index and a link, with no read (AC-3, AC-6)", async () => {
+  const { d, calls } = deps();
+  assert.deepEqual(await read(d, 2), { ok: false, reason: "missing" });
+  assert.deepEqual(await read(d, -1), { ok: false, reason: "missing" });
+  assert.deepEqual(await read(d, 1.5), { ok: false, reason: "missing" });
+  assert.deepEqual(await read(d, 1), { ok: false, reason: "not-image" });
+  assert.equal(calls.length, 0);
+});
+
+test("readPrImage never reads a URL of another PR, repository or branch in the body (AC-3)", async () => {
+  const body = [asset("a.png", 8), "https://github.com/acme/other/blob/pr-assets/pr-7/a.png?raw=true", asset("..%2Fa.png")]
+    .map((u, i) => `![${i}](${u})`).join("\n");
+  const { d, calls } = deps({ body });
+  for (const i of [0, 1, 2]) assert.deepEqual(await read(d, i), { ok: false, reason: "not-image" });
+  assert.equal(calls.length, 0);
+});
+
+test("readPrImage checks the size before it downloads, and again after decoding (AC-4)", async () => {
+  const big = deps({ entry: { type: "file", size: PR_IMAGE_MAX_BYTES + 1, content: PNG, encoding: "base64" } });
+  assert.deepEqual(await read(big.d), { ok: false, reason: "too-large" });
+  assert.equal(big.calls.length, 1);
+  const lie = deps({ entry: { type: "file", size: 16, encoding: "base64", content: `iVBORw0KGg${"A".repeat(PR_IMAGE_MAX_BYTES * 2)}` } });
+  assert.deepEqual(await read(lie.d), { ok: false, reason: "too-large" });
+});
+
+test("readPrImage reads a file over 1 MB through the blob API (AC-4)", async () => {
+  const sha = "b".repeat(40);
+  const { d, calls } = deps({ entry: { type: "file", size: 2_000_000, sha, content: "", encoding: "none" }, blob: { size: 2_000_000, encoding: "base64", content: PNG } });
+  assert.deepEqual(await read(d), { ok: true, mimeType: "image/png", data: PNG });
+  assert.deepEqual(calls[1], ["api", `repos/${REPO}/git/blobs/${sha}`]);
+});
+
+test("readPrImage refuses a blob over the cap and a bad sha (AC-4)", async () => {
+  const sha = "b".repeat(40);
+  const big = deps({ entry: { type: "file", size: 2_000_000, sha, content: "" }, blob: { size: PR_IMAGE_MAX_BYTES + 1, encoding: "base64", content: PNG } });
+  assert.deepEqual(await read(big.d), { ok: false, reason: "too-large" });
+  const bad = deps({ entry: { type: "file", size: 2_000_000, sha: "../x", content: "" } });
+  assert.deepEqual(await read(bad.d), { ok: false, reason: "failed" });
+  assert.equal(bad.calls.length, 1);
+});
+
+test("readPrImage refuses bytes that are not a PNG, JPEG, WebP or GIF (AC-4, AC-5)", async () => {
+  const svg = Buffer.from("<svg onload=alert(1)></svg>").toString("base64");
+  assert.deepEqual(await read(deps({ entry: { type: "file", size: 20, encoding: "base64", content: svg } }).d), { ok: false, reason: "not-image" });
+  assert.deepEqual(await read(deps({ entry: { type: "file", size: 20, encoding: "base64", content: "not base64!" } }).d), { ok: false, reason: "not-image" });
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]).toString("base64");
+  assert.deepEqual(await read(deps({ entry: { type: "file", size: 6, encoding: "base64", content: jpeg } }).d), { ok: true, mimeType: "image/jpeg", data: jpeg });
+});
+
+test("readPrImage gives each failure its own reason (AC-5)", async () => {
+  const fails = (e: string) => read(deps({ fail: () => new Error(e) }).d);
+  assert.deepEqual(await fails("gh: Not Found (HTTP 404)"), { ok: false, reason: "missing" });
+  assert.deepEqual(await fails("gh: Resource not accessible (HTTP 403)"), { ok: false, reason: "access" });
+  assert.deepEqual(await fails("gh: Bad credentials (HTTP 401)"), { ok: false, reason: "access" });
+  assert.deepEqual(await fails(GH_SIGNED_OUT), { ok: false, reason: "access" });
+  assert.deepEqual(await fails("socket hang up"), { ok: false, reason: "failed" });
+  assert.deepEqual(await read(deps({ entry: [] }).d), { ok: false, reason: "missing" });
+  assert.deepEqual(await read(deps({ entry: { type: "dir", size: 1 } }).d), { ok: false, reason: "missing" });
+});
+
+test("a failed read of the body is a reason, not a throw", async () => {
+  const { d } = deps();
+  d.readBody = async () => { throw new Error("gh: Not Found (HTTP 404)"); };
+  assert.deepEqual(await read(d), { ok: false, reason: "missing" });
+});
+
+test("the summary contract accepts a payload without images, and the RPC output has both shapes (AC-8)", () => {
+  const base = { headSha: "a", stats: { additions: 1, deletions: 1, changedFiles: 1 }, checks: [], files: [], verdict: null, body: "" };
+  assert.deepEqual(prSummary.output.parse(base).images, []);
+  const withImages = { ...base, images: [{ index: 0, caption: "c", kind: "asset", url: asset("a.png") }] };
+  assert.equal(prSummary.output.parse(withImages).images.length, 1);
+  assert.equal(prImage.output.safeParse({ ok: true, mimeType: "image/png", data: PNG }).success, true);
+  assert.equal(prImage.output.safeParse({ ok: false, reason: "missing" }).success, true);
+  assert.equal(prImage.output.safeParse({ ok: false, reason: "other" }).success, false);
+  assert.equal(prImage.input.safeParse({ repo: REPO, number: 7, index: -1 }).success, false);
+});
