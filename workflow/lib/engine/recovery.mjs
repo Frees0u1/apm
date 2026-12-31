@@ -203,15 +203,17 @@ export async function settleQuotaProbes(engine, now = engine.now()) {
     if (!r.quotaProbe || !["running", "waiting"].includes(r.state) || !hasHandle(r.backend)) continue;
     const backend = engine.backends?.[r.backend.kind];
     if (typeof backend?.lastTurn !== "function") continue;
+    let by = null;
     try {
-      if (!await probePassed(backend, r, now)) continue;
+      by = await probePassed(backend, r, now);
+      if (!by) continue;
     } catch (e) {
       ignore("the probe's turn or agent cannot be read: the probe keeps its claim", e);
       continue;
     }
     clearQuotaRejection(engineState(engine), r.quotaProbe, now);
     updateRun(engineState(engine), r.run, { quotaProbe: null }, now);
-    engineState(engine).events.append({ kind: "run.quota_probe_passed", run: r.run, pool: r.quotaProbe }, now);
+    engineState(engine).events.append({ kind: "run.quota_probe_passed", run: r.run, pool: r.quotaProbe, ...(by === "permission" ? { by } : {}) }, now);
     out.push({ run: r.run, pool: r.quotaProbe });
   }
   return out;
@@ -221,15 +223,33 @@ export async function settleQuotaProbes(engine, now = engine.now()) {
 // failure of that turn. The text alone is not enough: the turn may have ended since reconcile read the agent, with a
 // structured quota failure and no banner text. collect decides an ended turn. A failure of an older turn (the wall before
 // the resume) can stay on the agent until a turn completes, so only a failure of the turn read here counts.
+// Returns "reply", "permission" or null. A permission the probe asked for after its resume also proves it: the model ran
+// and called a tool, so the quota answers. Without this the ask waits for the supervisor while the supervisor waits for
+// the probe. Nothing is approved here: the ask stays pending for the normal permission route.
 async function probePassed(backend, r, now) {
   const turn = await backend.lastTurn(r.backend);
-  if (!turn?.text) return false;
   const dispatched = r.delivery?.dispatchedAt;
+  if (!turn?.text) return askedAfterResume(r, dispatched) ? passedOnAsk(backend, r, turn) : null;
   const stale = turnKey(turn) === r.delivery?.previousTurn || (dispatched && turn.at && Date.parse(turn.at) < Date.parse(dispatched));
-  if (stale || assistantQuotaRejection(r.provider, turn, r, now)) return false;
+  if (stale || assistantQuotaRejection(r.provider, turn, r, now)) return null;
   const agent = await backend.status(r.backend);
   const failedHere = Boolean(turn.id) && agent?.lastFailure?.turnId === turn.id;
-  return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere;
+  return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere ? "reply" : null;
+}
+
+function askedAfterResume(r, dispatched) {
+  const from = Date.parse(dispatched ?? "");
+  return Object.entries(r.permissions ?? {}).some(([id, v]) => {
+    if (v !== "pending") return false;
+    const at = Date.parse(r.asks?.[id]?.at ?? "");
+    return Number.isFinite(at) && (!Number.isFinite(from) || at >= from);
+  });
+}
+
+async function passedOnAsk(backend, r, turn) {
+  const agent = await backend.status(r.backend);
+  const failedHere = Boolean(turn?.id) && agent?.lastFailure?.turnId === turn.id;
+  return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere ? "permission" : null;
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(), { extraRuns = [], blocked } = {}) {
