@@ -48,9 +48,57 @@ function stalledStart({ st, issue, state, openDecisions, json, print }) {
   return 1;
 }
 
+// An agent's start with a provider that differs from a bound implementer's pin: nothing is queued, exit 1.
+function pinnedStart({ issue, from, to, json, print }) {
+  const cmd = `apm-flow engine handoff --issue ${issue} --to ${to}`;
+  if (json) print(JSON.stringify({ added: false, pinned: { issue, from, to, command: cmd } }, null, 2));
+  else print(`#${issue} is pinned to ${from}; nothing was queued. Ask the maintainer to move it: ${cmd}`);
+  return 1;
+}
+
+const REPIN_REFUSALS = ["PAUSED", "ACTIVE_TURN", "NOT_STUCK", "DELIVERING", "BAD_PROVIDER"];
+
+// A maintainer's start on a bound implementer: re-pins when `--provider` differs from the pin and every guard passes.
+// { repinned } (null when the pin stays) or { refused: { code, reason } } with nothing changed.
+function maintainerRepin({ boundStart, repinForStart }, { dir, state, config, store, job, by }) {
+  const bound = boundStart(state, job, { config, store });
+  if (bound.action === "refuse") return { refused: { code: bound.code, reason: bound.reason } };
+  if (bound.action !== "repin") return { repinned: null };
+  try {
+    return { repinned: repinForStart({ dir, state, config, store, now: () => Date.now() }, job.issue, job.provider, { by, model: job.model, effort: job.effort, pr: job.pr }) };
+  } catch (e) {
+    if (!REPIN_REFUSALS.includes(e.code)) throw e;
+    return { refused: { code: e.code, reason: e.message } };
+  }
+}
+
+function printQueued({ queued, job, repinned, lifted, describeJob, json, print }) {
+  if (json) return print(JSON.stringify(repinned ? { ...queued, repinned: { issue: repinned.issue, from: repinned.from, to: repinned.to } } : queued, null, 2));
+  const prefix = repinned ? `re-pinned #${repinned.issue} from ${repinned.from} to ${repinned.to}; ` : "";
+  return print(queued.added
+    ? `${prefix}queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)${lifted ? `; the start lifts the stall on #${job.issue}` : ""}`
+    : `${prefix}already queued: ${describeJob(job)}`);
+}
+
+function checkAgentStart({ force, provider, model, allowed, sub, fail }) {
+  if (force) fail("--force is maintainer-only and cannot be used from an agent session");
+  if (provider && !allowed.includes(provider)) fail(`provider "${provider}" is not allowed for role ${sub} in the active profile`);
+  if (model) fail("--model override is maintainer-only from an agent session");
+}
+
+function differsFromPin(binding, job) {
+  return Boolean(binding && !binding.split && binding.provider && job.provider && job.provider !== binding.provider);
+}
+
+function refusedStart({ code, reason, json, print }) {
+  if (json) print(JSON.stringify({ added: false, refused: { code, reason } }, null, 2));
+  else print(reason);
+  return 1;
+}
+
 export async function start(cli) {
   const { sub, arg, flag, option, fail, kit, print } = cli;
-  const [{ ctx, primaryRoot, stateDir }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }, { filesState }, { readBinding }, { openDecisions }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot"), lib("engine/cli"), lib("engine/implementers"), lib("engine/decisions")]);
+  const [{ ctx, primaryRoot, stateDir, configStore }, { EFFORT_LEVELS }, { roleProviders }, { describeJob, queueStart, START_ROLES, startJob }, { readSnapshot }, { filesState }, { readBinding }, { boundStart, repinForStart }, { openDecisions }] = await Promise.all([kit(), lib("protocol"), lib("providers"), lib("engine/launcher"), lib("engine/snapshot"), lib("engine/cli"), lib("engine/implementers"), lib("engine/control"), lib("engine/decisions")]);
   const { config } = ctx();
   const dir = stateDir(primaryRoot(config.root));
   const num = (name) => {
@@ -66,29 +114,33 @@ export async function start(cli) {
     const fromAgent = Boolean(agentId);
     // Read before the agent-session check.
     const provider = option("--provider", null), model = option("--model", null), force = flag("--force");
-    if (fromAgent) {
-      if (force) fail("--force is maintainer-only and cannot be used from an agent session");
-      if (provider && !roleProviders(config, sub).includes(provider)) {
-        fail(`provider "${provider}" is not allowed for role ${sub} in the active profile`);
-      }
-      if (model) fail("--model override is maintainer-only from an agent session");
-    }
+    if (fromAgent) checkAgentStart({ force, provider, model, allowed: roleProviders(config, sub), sub, fail });
+    const by = fromAgent ? `agent:${agentId.slice(0, 8)}` : option("--by", os.userInfo().username);
     const job = startJob({
       role: sub, target: arg(2) ?? null, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", null),
       provider, model, effort, force,
       // An agent's start is the agent's own: its cause names the session, so it never lifts a stall.
-      by: fromAgent ? `agent:${agentId.slice(0, 8)}` : option("--by", os.userInfo().username),
+      by,
       snapshot: readSnapshot(dir),
     });
+    const state = filesState(dir);
+    const store = configStore(config.root);
+    const binding = sub === "implementer" && job.issue ? readBinding(state, job.issue) : null;
+    // An agent session cannot re-pin a bound implementer: queue nothing and name the handoff command.
+    if (fromAgent && differsFromPin(binding, job)) {
+      return pinnedStart({ issue: job.issue, from: binding.provider, to: job.provider, json: flag("--json"), print });
+    }
     // A stalled implementer: an agent's start lifts nothing (dispatchTurns skips the binding), so it queues nothing and
     // names the card that can. A maintainer's start lifts the stall (postEvent).
-    const st = sub === "implementer" && job.issue ? readBinding(filesState(dir), job.issue)?.stall : null;
-    if (st && fromAgent) return stalledStart({ st, issue: job.issue, state: filesState(dir), openDecisions, json: flag("--json"), print });
-    const queued = queueStart(dir, job);
-    if (flag("--json")) return print(JSON.stringify(queued, null, 2));
-    return print(queued.added
-      ? `queued ${describeJob(job)}; the engine admits and starts it on its next tick (apm-flow engine status)${st ? `; the start lifts the stall on #${job.issue}` : ""}`
-      : `already queued: ${describeJob(job)}`);
+    const st = binding?.stall ?? null;
+    if (st && fromAgent) return stalledStart({ st, issue: job.issue, state, openDecisions, json: flag("--json"), print });
+    let repinned = null;
+    if (!fromAgent) {
+      const res = maintainerRepin({ boundStart, repinForStart }, { dir, state, config, store, job, by });
+      if (res.refused) return refusedStart({ ...res.refused, json: flag("--json"), print });
+      repinned = res.repinned;
+    }
+    return printQueued({ queued: queueStart(dir, job), job, repinned, lifted: Boolean(st), describeJob, json: flag("--json"), print });
   } catch (e) {
     if (e.code === "USAGE") fail(`${e.message}\n${usageLine}`);
     throw e;
@@ -203,7 +255,7 @@ export async function verdict(cli) {
 
 export async function admit(cli) {
   const { flag, option, fail, kit, print } = cli;
-  const [{ ctx, stateDir, primaryRoot, configStore }, { admit: admitJob, formatAdmit, gatherAdmitContext }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }, { hostThrottle }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor"), lib("engine/host-load")]);
+  const [{ ctx, stateDir, primaryRoot, configStore }, { admit: admitJob, formatAdmit, gatherAdmitContext }, { boundStart }, { filesState }, { RUN_ROLES }, { EFFORT_LEVELS }, { recoveryProviderStatus }, { skillsDrift }, { hostThrottle }] = await Promise.all([kit(), lib("engine/admit"), lib("engine/control"), lib("engine/cli"), lib("engine/runs"), lib("protocol"), lib("engine/recovery"), lib("doctor"), lib("engine/host-load")]);
   const { config, gh } = ctx();
   const num = (name) => {
     const v = option(name, null);
@@ -215,18 +267,43 @@ export async function admit(cli) {
   const effort = option("--effort", null);
   if (effort != null && !EFFORT_LEVELS.includes(effort)) fail(`--effort is one of ${EFFORT_LEVELS.join(", ")}`);
   flag("--dry-run"); // admit never starts anything; accepted so a dry run can be asked for explicitly
-  const job = {
+  const rawJob = {
     role, issue: num("--issue"), pr: num("--pr"), phase: option("--phase", undefined), provider: option("--provider", null), model: option("--model", null),
     effort, force: flag("--force"), continuation: flag("--continue"),
     // --start: the job as a person's `apm-flow start` (the host start budget does not limit it), not as the engine's.
     ...(flag("--start") ? { cause: `start@${new Date().toISOString()}` } : {}),
   };
   const dir = stateDir(primaryRoot(config.root));
+  const store = configStore(config.root);
+  const state = filesState(dir);
+  const bound = boundStart(state, rawJob, { config, store });
+  // An agent session's start never re-pins (pinnedStart), so its admit refuses the re-pin the same way.
+  let reason = bound.action === "refuse" ? bound.reason : null;
+  if (bound.action === "repin" && cli.env.PASEO_AGENT_ID) reason = `#${rawJob.issue} is pinned to ${bound.from}; an agent session cannot move it. Ask the maintainer: apm-flow engine handoff --issue ${rawJob.issue} --to ${bound.to}`;
+  if (reason) {
+    const d = {
+      ok: false, provider: null, model: null, thinking: null, permission: null,
+      reasons: [reason], reasonFacts: [null], selfClearing: false,
+      notes: [], paseo: null, job: rawJob,
+    };
+    print(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
+    return 3;
+  }
+  const job = bound.job;
   // Quota from the engine's cached Paseo usage report, as the engine's own admission reads it.
-  const gates = gatherAdmitContext(config, dir, { store: configStore(config.root), gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root) });
+  const gates = gatherAdmitContext(config, dir, { store, gh, job, providerStatus: recoveryProviderStatus({ config, dir }), skillsDrift: skillsDrift(config, config.root) });
+  // A re-pinning start cancels suspended implementer runs of the issue before the next turn runs.
+  if (bound.action === "repin") {
+    const cancelled = new Set(gates.runs.filter((r) => r.state === "suspended" && r.role === "implementer" && r.ref?.issue === job.issue).map((r) => r.run));
+    if (cancelled.size) gates.activeRuns = gates.activeRuns.filter((r) => !cancelled.has(r.run));
+  }
   // The host start budget as the engine host wrote it for its last tick (engine/host-load.mjs): null when it wrote none.
   gates.hostStarts = hostThrottle(dir, Date.now());
   const d = admitJob(job, gates);
+  if (bound.action === "repin") {
+    d.notes = [...(d.notes ?? []), `start re-pins #${job.issue} from ${bound.from} to ${bound.to}`];
+    d.repin = { issue: job.issue, from: bound.from, to: bound.to };
+  }
   print(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));
   return d.ok ? 0 : 3;
 }

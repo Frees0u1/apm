@@ -294,3 +294,25 @@ test("kept values outlive a component: a write lands in the store and a later re
   keptWrite("test:note", "", (prev) => `${prev}!`);
   assert.equal(keptRead("test:note", ""), "my note!");
 });
+
+const quotaEntry = (): RuntimeEntry => ({ id: "q1", kind: "pause", at: "", by: "engine", reason: "quota: 5h 95%", provider: "claude" }) as RuntimeEntry;
+
+test("Off on an automatic quota pause shows Off at once and settles only when a person's pause arrives (#2663)", () => {
+  const a = createAnswered();
+  a.pause("o/r", "claude", true, T);
+  assert.equal(a.overlayProvider("o/r", { name: "claude", pause: quotaEntry() }, T + 1).pause?.by, "you", "the quota pause gives way to the pending Off");
+  a.settlePauses("o/r", new Map([["claude", quotaEntry()]]), T + 2); // the quota pause alone does not settle Off
+  assert.equal(a.overlayProvider("o/r", { name: "claude", pause: quotaEntry() }, T + 3).pause?.by, "you");
+  a.settlePauses("o/r", new Map([["claude", entry("p1")]]), T + 4);
+  assert.equal(a.overlayProvider("o/r", { name: "claude", pause: entry("p1") }, T + 4 + SETTLED_GRACE_MS).pause?.id, "p1", "settled: the server state shows again after the grace");
+});
+
+test("Auto settles when no person's pause remains, even with a quota pause present (#2663)", () => {
+  const a = createAnswered();
+  a.pause("o/r", "claude", false, T);
+  assert.equal(a.overlayProvider("o/r", { name: "claude", pause: entry("p1") }, T + 1).pause, null);
+  a.settlePauses("o/r", new Map([["claude", entry("p1")]]), T + 2); // still held by a person
+  assert.equal(a.overlayProvider("o/r", { name: "claude", pause: entry("p1") }, T + 3).pause, null);
+  a.settlePauses("o/r", new Map([["claude", quotaEntry()]]), T + 4); // only the quota pause is left
+  assert.equal(a.overlayProvider("o/r", { name: "claude", pause: quotaEntry() }, T + 5 + SETTLED_GRACE_MS).pause?.reason, "quota: 5h 95%");
+});

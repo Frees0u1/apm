@@ -424,7 +424,7 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
       // The resume message of a suspended run may have been delivered: it never gives way (Quota, spec/engine.md).
       if (row.delivering) throw new Error("a resume message of its suspended run may have been delivered; try again once the backend confirms it");
       const pick = pickHandoffTarget(engine, row, to, now);
-      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr, refuseIfActive: true }, now);
+      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr, refuseIfActive: true, guardIntent: true }, now);
       st.events.append({ kind: "implementer.handoff", issue: row.issue, by, from: row.provider, to: pick.target }, now);
       return { issue: row.issue, from: row.provider, to: pick.target, available: pick.available };
     } catch (e) {
@@ -432,6 +432,75 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
       return { issue: row.issue, from: row.provider, error: e.message };
     }
   });
+}
+
+// The first guard that stops a re-pin of binding `b` to `target`: { code, reason }, or null when none does.
+function repinRefusal(state, b, target, { config, store, runs }) {
+  const paused = runtimeGates(store ?? null).paused.all;
+  if (paused) return { code: "PAUSED", reason: `dispatch is paused (${paused}); hand-offs wait until the pause ends` };
+  const allRuns = Array.isArray(runs) ? runs : listRuns(state);
+  const turn = b.turn?.run ? (allRuns.find((r) => r.run === b.turn.run) ?? readRun(state, b.turn.run)) : null;
+  const activeRun = (turn && ACTIVE_STATES.includes(turn.state) ? turn : null)
+    ?? allRuns.find((r) => r.role === "implementer" && r.ref?.issue === b.issue && ACTIVE_STATES.includes(r.state));
+  if (activeRun) return { code: "ACTIVE_TURN", reason: `#${b.issue} already has an active implementer turn (${activeRun.run}, ${activeRun.state}); nothing moved` };
+  if (allRuns.some((r) => r.state === "suspended" && r.role === "implementer" && r.ref?.issue === b.issue && r.suspension?.intent)) {
+    return { code: "DELIVERING", reason: "a resume message of its suspended run may have been delivered; try again once the backend confirms it" };
+  }
+  const allowed = config ? roleProviders(config, "implementer") : null;
+  if (allowed && !allowed.includes(target)) return { code: "BAD_PROVIDER", reason: `provider policy: ${target} is not among implementer's providers (${allowed.join(", ")})` };
+  return null;
+}
+
+// How `apm-flow start` and `apm-flow admit` treat an implementer job for a bound, pinned issue (not split):
+// - "none": not an implementer job with an issue, or no non-split pinned binding. `job` is unchanged.
+// - "keep": no `--provider` given or `--provider` equals the pin. `job` is what `dispatchTurns` builds from the pin.
+// - "repin": `--provider` differs from the pin and every re-pin gate passes. `job` has `{ provider, model, effort, pinned: true }`.
+// - "refuse": `--provider` differs from the pin, and a gate refuses the re-pin (`reason`, `code`).
+export function boundStart(state, job, { config = null, store = null, runs = null } = {}) {
+  if (!job || job.role !== "implementer" || !job.issue) return { action: "none", job, binding: null };
+  const b = readBinding(state, job.issue);
+  if (!b || b.split || !b.provider) return { action: "none", job, binding: b ?? null };
+  if (!job.provider || job.provider === b.provider) {
+    return {
+      action: "keep",
+      from: b.provider,
+      to: b.provider,
+      binding: b,
+      job: { ...job, provider: b.provider, model: b.model ?? null, effort: b.thinking ?? null, pinned: true },
+    };
+  }
+  const target = job.provider;
+  const refusal = repinRefusal(state, b, target, { config, store, runs });
+  if (refusal) return { action: "refuse", ...refusal, from: b.provider, to: target, binding: b, job };
+  return {
+    action: "repin",
+    from: b.provider,
+    to: target,
+    binding: b,
+    job: { ...job, provider: target, model: job.model ?? null, effort: job.effort ?? null, pinned: true },
+  };
+}
+
+// Re-pins a bound implementer from `apm-flow start implementer <n> --provider <target>` through the same move path as
+// `engine handoff --issue`. Applies handoffGates, active-turn, resume-delivery and role-provider guards; refuses with a
+// coded error and changes neither the binding nor the queue when any guard fails.
+export function repinForStart(engine, issue, target, { by, model = null, effort = null, pr = null } = {}) {
+  const st = engineState(engine);
+  const now = engine.now?.() ?? Date.now();
+  handoffGates(engine);
+  const res = boundStart(st, { role: "implementer", issue, provider: target, model, effort, pr }, { config: engine.config ?? null, store: engine.store ?? null });
+  if (res.action === "refuse") throw Object.assign(new Error(res.reason), { code: res.code });
+  if (res.action !== "repin") return null;
+  const binding = moveImplementer(
+    { ...engine, dir: engine.dir ?? st.dir, state: st },
+    issue,
+    target,
+    { by, why: `re-pinned by ${by} via start`, pr: pr ?? res.binding?.pr ?? null, refuseIfActive: true, guardIntent: true, model: model ?? null, thinking: effort ?? null },
+    now,
+  );
+  if (!binding) return null;
+  st.events.append({ kind: "implementer.handoff", issue, by, from: res.from, to: target, via: "start" }, now);
+  return { issue, from: res.from, to: target, model: model ?? null, effort: effort ?? null, binding };
 }
 
 // Admission refuses a named provider that is not among the role's (unless the job is pinned or forced): the job waits

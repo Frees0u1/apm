@@ -116,6 +116,9 @@ export const machineProviderPause = defineRpc({
   input: z.object({
     provider: z.string().min(1),
     pause: z.boolean(),
+    // The board's Auto / Off control. `off` pauses with no expiry and no automatic resume, `auto` removes the person's
+    // pauses and keeps the engine's quota pauses. An older client sends only `pause`, which keeps its old meaning.
+    mode: z.enum(["auto", "off"]).optional(),
     now: z.boolean().optional(),
     noNew: z.boolean().optional(),
     autoResumeOnQuota: z.boolean().optional(),

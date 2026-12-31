@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { describeRefresh, refreshRepoBase } from "../workflow/lib/config/repo-base.mjs";
+import { realPath } from "../workflow/lib/paths.mjs";
 import { discoverableProviders } from "../workflow/lib/providers.mjs";
 import { inspectCheckout, readRegistry } from "../workflow/lib/repos.mjs";
 import { checkRegisteredConfigs, formatRegisteredConfigs, runConfigCheck } from "./lib/registry-config-check.mjs";
@@ -143,17 +144,37 @@ else {
 }
 
 const cliOf = (dir) => path.join(dir, "bin", "apm-flow.mjs");
+const sameDir = (a, b) => realPath(a) === realPath(b);
 // The config check, before anything changes: the new code validates the config here, so a key that `main` made
 // invalid stops the update now ("nothing was changed"), not after the CLI and skills are swapped. `labels sync` is
 // idempotent and is the command that reads the config first.
 if (pluginOn) {
   // Every registered repository first: the engine ticks all of them with the new CLI, and the check is read only.
+  // Refresh the recorded config base of each other registered checkout before the check, so a fix on origin's default
+  // branch is read instead of a stale record. Step 1 already refreshed this checkout.
   const registered = readRegistry().repos;
+  const refreshRegistered = (dir, slug) => {
+    if (sameDir(dir, root)) return null;
+    const res = refreshRepoBase(dir);
+    if (!res.error) console.log(`${slug}: ${describeRefresh(res)}`);
+    return res;
+  };
+  if (dry) {
+    for (const r of registered) {
+      if (String(r.slug).startsWith("local/") || sameDir(r.path, root)) continue;
+      console.log(`$ record origin/<default branch> as the base of the repository config (${r.slug})`);
+    }
+  }
   console.log("$ apm-flow config check --json (staged copy, in the primary checkout of each registered repository)");
   if (dry) for (const r of registered) console.log(`  ${r.slug}: ${r.path}`);
   else {
     const exec = (args, cwd) => execFileSync("node", [cliOf(staging), ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
-    const result = checkRegisteredConfigs({ entries: registered, inspect: (dir) => inspectCheckout(dir), check: (dir) => runConfigCheck(exec, dir) });
+    const result = checkRegisteredConfigs({
+      entries: registered,
+      inspect: (dir) => inspectCheckout(dir),
+      refresh: refreshRegistered,
+      check: (dir) => runConfigCheck(exec, dir),
+    });
     console.log(formatRegisteredConfigs(result));
     if (result.failed.length) fail(`the config check failed in ${result.failed.length} registered repositor${result.failed.length === 1 ? "y" : "ies"}; no install, skill or plugin was changed`);
   }
