@@ -408,9 +408,6 @@
   "scripts/screenshots/agents-fixtures.ts": {
     "max-params": {
       "count": 1
-    },
-    "no-nested-ternary": {
-      "count": 3
     }
   },
   "scripts/screenshots/fixtures.ts": {
@@ -1033,9 +1030,6 @@
   "workflow/lib/engine/panel.mjs": {
     "complexity": {
       "count": 5
-    },
-    "no-nested-ternary": {
-      "count": 7
     }
   },
   "workflow/lib/engine/permissions.mjs": {

@@ -14,7 +14,9 @@
 //   - the personal config home and the state home are fresh directories there, so no test reads or writes the real
 //     ~/.config/apm or ~/.local/state/apm. The caller's own APM_CONFIG_HOME or XDG_STATE_HOME does not count: the setup
 //     replaces it. A test that sets either variable itself later still wins. At exit, a guard reads the caller's real
-//     registry (repositories.json) again and fails the run when an entry under a temporary folder appeared;
+//     registry (repositories.json) again and fails the run when an entry under a temporary folder appeared. A write guard
+//     in workflow/lib/repos.mjs (writeRegistry) also refuses registry writes outside APM_TEST_TMP when NODE_TEST_CONTEXT
+//     is set, so a test run without this setup file cannot write to the real registry;
 //   - npm (a test that packs the kit) keeps its cache and logs there too, not in ~/.npm, which a sandbox refuses.
 import fs from "node:fs";
 import nodeModule from "node:module";

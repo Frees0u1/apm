@@ -9,8 +9,8 @@ import { useEffect, useState } from "react";
 import { Image, Text, View } from "react-native";
 import type { LineBrief } from "../shared/agents-line";
 import {
-  ago, clock, eventText, formatNonBlockingWait, lineBrief, needsAttention, runCancel, runGet, runHandoff, runRetry, startedByText,
-  type RunDetail, type RunRow, type RuntimeEntry,
+  ago, clock, eventText, formatNonBlockingWait, lineBrief, needsAttention, runCancel, runGet, runHandoff, runRetry, startedByText, workHandoff,
+  type QueuedJob, type RunDetail, type RunRow, type RuntimeEntry,
 } from "../shared/contracts";
 import type { Act } from "./act";
 import { useT } from "./i18n";
@@ -18,7 +18,7 @@ import { useBoardTimeZone } from "./language";
 import { Btn, InlineError, MONO, msg, Sheet, Skeleton, useUi } from "./kit";
 import { RunDiagnostics } from "./RunDenials";
 import { RunAvatar, runTitle, StatePill } from "./run-ui";
-import { briefActions, briefView, handOffText, headlineAge, headlineText, carriesDiagnostics, staleCredentialsText, withDiagnostics, type BriefRow, type BriefTarget } from "./task-brief";
+import { briefActions, briefView, handOffTargetLabel, handOffText, headlineAge, headlineText, carriesDiagnostics, queuedHandoffOf, queuedWaitText, staleCredentialsText, withDiagnostics, type BriefRow, type BriefTarget } from "./task-brief";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -45,6 +45,7 @@ const readKey = (t: BriefTarget) => (t.row ? `${t.row.run}:${t.row.state}` : `${
 
 type Props = {
   repo: string; target: BriefTarget | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi;
+  runs?: RunRow[] | null; queued?: QueuedJob[] | null;
   openAgent?: (agentId: string) => void; onClose(): void;
 };
 
@@ -66,12 +67,17 @@ export function TaskBrief(p: Props) {
 
 type Body = Props & { t: BriefTarget; now: number };
 
-// The item's timeline, then the selected run's own details and actions. The brief read decides only the timeline: the
-// details and actions are drawn once, here, whatever the read does (loading, error or data). Without a row there are none.
+// The item's timeline, then any queued implementer handoff controls, then the selected run's own details and actions.
+// The brief read decides only the timeline: the details and actions are drawn once, here, whatever the read does
+// (loading, error or data).
 function BriefBody(p: Body & { issue: number }) {
+  const row = p.t.row;
+  const runHandlesHandoff = !!row && briefActions(row, p.t.run).handOff;
+  const queuedJob = runHandlesHandoff ? null : queuedHandoffOf(p.issue, p.queued, p.runs);
   return (
     <>
       <BriefTimeline {...p} />
+      {queuedJob ? <QueuedHandOff {...p} job={queuedJob} /> : null}
       <Selected {...p} />
     </>
   );
@@ -243,6 +249,32 @@ function DeliveryLine({ r }: { r: RunRow }) {
     <Text selectable style={{ fontSize: type.meta.fontSize, color: needsAttention(r) ? c.statusDanger : c.foregroundMuted }}>
       {t("brief.delivery.line", { what })}{checked ? ` · ${t("brief.delivery.checked", { checked })}` : ""}{del?.lastError ? ` · ${del.lastError}` : ""}{del?.publishError ? ` · ${t("brief.delivery.publishFailed", { error: del.publishError })}` : ""}
     </Text>
+  );
+}
+
+// A queued implementer waiting on a blocked pinned provider: wait reason and Hand off buttons before any quota card opens.
+function QueuedHandOff(p: Body & { job: QueuedJob }) {
+  const t = useT();
+  const timeZone = useBoardTimeZone();
+  const { c } = useUi();
+  const handoff = useRpc(workHandoff);
+  const { job } = p;
+  const issue = job.issue!;
+  const targets = job.handoff ?? [];
+  return (
+    <View style={{ gap: space[2] }}>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>
+        {queuedWaitText(t, job, p.now, timeZone)}
+      </Text>
+      {targets.length ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
+          {targets.map((to) => (
+            <Btn key={to.target} kind={to.available ? "secondary" : "quiet"} label={handOffTargetLabel(t, to)} a11y={t("brief.handOff.a11y", { run: `#${issue}`, target: to.target })} disabled={!!p.a.busy}
+              onPress={() => void p.a.act(`handoff:${issue}`, () => handoff({ repo: p.repo, issue, to: to.target })).then((ok) => ok && p.onClose())} />
+          ))}
+        </View>
+      ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("brief.handOff.noProvider")}</Text>}
+    </View>
   );
 }
 

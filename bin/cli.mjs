@@ -183,6 +183,7 @@ const COMMAND_TABLE = {
   "agy-settings": async (cli) => (await lib("cli/local")).agySettings(cli),
   state: async (cli) => (await lib("cli/local")).state(cli),
   stats: async (cli) => (await lib("cli/local")).stats(cli),
+  eva: async (cli) => (await lib("cli/eva")).evaCommand(cli),
   schedule: async (cli) => (await lib("cli/local")).schedule(cli),
   identity: async (cli) => (await lib("cli/identity")).identity(cli),
   hooks: async (cli) => (await lib("cli/local")).hooks(cli),

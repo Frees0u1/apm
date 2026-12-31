@@ -268,6 +268,7 @@ export const GROUPS = [
     controls: [["Toggle", '{t("engine.nonBlocking.toggleA11y")}'], ["Wait threshold", '{t("engine.nonBlocking.waitA11y")}'], ["Apply wait", '{t("engine.nonBlocking.applyA11y")}']],
   },
   { view: "Task brief", file: "TaskBrief.tsx", component: "TaskBrief", sheets: [["Task brief", "{target?.title ?? t(\"brief.run\")}"]] },
+  { view: "Task brief", file: "TaskBrief.tsx", component: "QueuedHandOff", controls: [["Hand off queued", "{t(\"brief.handOff.a11y\", { run: `#${issue}`, target: to.target })}"]] },
   { view: "Task brief", file: "TaskBrief.tsx", component: "HandOff", controls: [["Hand off", "{t(\"brief.handOff.a11y\", { run: runTitle(r), target: to.target })}"]] },
   {
     view: "Task brief", file: "TaskBrief.tsx", component: "RunButtons",
