@@ -113,6 +113,15 @@ test("AC-5: the projection keeps listed names and numbers only", () => {
   assert.ok(FAILURE_CLASSES.includes("rework"));
 });
 
+test("AC-5: a coverage object from a caller passes only its counts", () => {
+  const raw = { runs: { read: 4, cut: 1, files: ["src/secret.mjs"] }, events: { read: "x", cut: -1 }, decisions: { read: 2, cut: 0 }, path: "/home/u/state", extra: "npm run x" };
+  const doc = publicReport({ complete: false, reason: "budget:maxRecords", coverage: { current: raw, previous: "src/a.mjs" } });
+  assert.deepEqual(doc.coverage.current, { runs: { read: 4, cut: 1 }, events: { read: null, cut: null }, decisions: { read: 2, cut: 0 }, recordsCut: 1 });
+  assert.equal(doc.coverage.previous, null);
+  const text = JSON.stringify(doc);
+  for (const secret of ["secret", "/home", "npm run", "src/a.mjs"]) assert.equal(text.includes(secret), false, secret);
+});
+
 test("AC-6: the command is in the manifest and in the usage text", async () => {
   const { COMMANDS, lookup, allows } = await import("../workflow/lib/manifest.mjs");
   assert.ok(COMMANDS.includes("eva"));

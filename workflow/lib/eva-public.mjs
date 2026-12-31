@@ -139,12 +139,20 @@ function comparison(c) {
 
 const windowOf = (w) => ({ since: iso(w?.since), until: iso(w?.until) });
 
+// One side of the coverage: records read and records cut for runs, events and decisions. It takes only these numbers from
+// `parts`, so another object passes nothing else. A missing side is null.
+const coverageSide = (parts) => {
+  if (!isObject(parts)) return null;
+  const part = (k) => ({ read: count(parts[k]?.read), cut: count(parts[k]?.cut) });
+  const out = { runs: part("runs"), events: part("events"), decisions: part("decisions") };
+  return { ...out, recordsCut: Object.values(out).reduce((a, p) => a + (p.cut ?? 0), 0) };
+};
+
 // Records read and records cut for one snapshot.
 export function coverageOf(snapshot) {
   const cov = snapshot?.coverage ?? {};
-  const part = (k) => ({ read: count(cov[k]?.records), cut: count(cov[k]?.truncated) });
-  const parts = { runs: part("runs"), events: part("events"), decisions: part("decisions") };
-  return { ...parts, recordsCut: Object.values(parts).reduce((a, p) => a + (p.cut ?? 0), 0) };
+  const part = (k) => ({ read: cov[k]?.records, cut: cov[k]?.truncated });
+  return coverageSide({ runs: part("runs"), events: part("events"), decisions: part("decisions") });
 }
 
 // current: the map of collector results of the current window by id. comparison: the result of compareWindows.
@@ -156,7 +164,7 @@ export function publicReport({ complete, reason = null, current, windows, covera
     complete: complete === true,
     ...(reason ? { reason: typeof reason === "string" && /^[a-z][\w:-]{0,40}$/i.test(reason) ? reason : "incomplete" } : {}),
     windows: { current: windowOf(windows?.current), previous: windowOf(windows?.previous) },
-    coverage: { current: coverage?.current ?? null, previous: coverage?.previous ?? null },
+    coverage: { current: coverageSide(coverage?.current), previous: coverageSide(coverage?.previous) },
     ...(complete
       ? {
           reviewOutcomes: reviewOutcomes(r["review-outcomes"]),
