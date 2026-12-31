@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { loadConfig } from "../workflow/lib/config.mjs";
 import { checkAll, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { configGet } from "../workflow/lib/config/commands.mjs";
 import { checkoutBehindCheck, runDoctor } from "../workflow/lib/doctor.mjs";
 import { configStore } from "../workflow/lib/config.mjs";
 import { stateDirOf } from "../workflow/lib/config/paths.mjs";
@@ -209,4 +210,20 @@ test("repo layer: a replace ref cannot swap the recorded commit's file", () => {
 test("loadConfig without fromBase still reads the working tree in a linked worktree", () => {
   const tree = prWorktree();
   assert.throws(() => loadConfig(tree), /maintainers/);
+});
+
+test("config get guidance: reads the recorded base in a linked worktree, and an invalid value reads as empty", () => {
+  const get = (root) => configGet(configStore(root), "guidance").out;
+  // The branch sets its own guidance: the recorded base has none, so the value stays empty.
+  const tree = prWorktree();
+  write(tree, EXAMPLE_PATH, `${BASE}guidance: "Branch rule."\n`);
+  assert.equal(get(tree), "");
+  // A primary checkout with no record reads its own file: a valid value is printed, a bad one is not.
+  const root = behind({ origin: false });
+  write(root, EXAMPLE_PATH, `${BASE}guidance: "Keep it small."\n`);
+  assert.equal(get(root), "Keep it small.");
+  write(root, EXAMPLE_PATH, `${BASE}guidance: "a\\u001bb"\n`);
+  assert.equal(get(root), "");
+  write(root, EXAMPLE_PATH, `${BASE}guidance: "${"x".repeat(4001)}"\n`);
+  assert.equal(get(root), "");
 });
