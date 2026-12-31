@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setEpicParked } from "../workflow/lib/epic-park.mjs";
+import { makeGh } from "../workflow/lib/github.mjs";
 import { parkedWork } from "../workflow/lib/parked.mjs";
 import { readSnapshot, writeSnapshot, SNAPSHOT_VERSION } from "../workflow/lib/engine/snapshot.mjs";
 import { repoSlug } from "../workflow/lib/state.mjs";
@@ -17,18 +18,20 @@ const L = (...names) => names.map((name) => ({ name }));
 
 function fakeGh(view, { editError = null } = {}) {
   const calls = [];
-  const gh = (...args) => {
-    calls.push(args);
-    if (editError) throw new Error(editError);
-    return "";
+  // The same shape as makeGh returns: a plain object, so a call to the object itself throws.
+  return {
+    gh: (...args) => {
+      calls.push(args);
+      if (editError) throw new Error(editError);
+      return "";
+    },
+    json: (...args) => {
+      calls.push(args);
+      if (view instanceof Error) throw view;
+      return view;
+    },
+    calls,
   };
-  gh.json = (...args) => {
-    calls.push(args);
-    if (view instanceof Error) throw view;
-    return view;
-  };
-  gh.calls = calls;
-  return gh;
 }
 const writes = (gh) => gh.calls.filter((c) => c[0] === "issue" && c[1] === "edit");
 const run = (gh, over = {}) => setEpicParked({ gh, config, issue: 5, parked: true, env: {}, loginOf: () => "Alice", ...over });
@@ -51,6 +54,19 @@ test("park adds only Epic:Parked, release removes only it (exact gh arguments)",
   const release = fakeGh(epicView("Epic:Parked"));
   assert.deepEqual(run(release, { parked: false }), { issue: 5, parked: false, changed: true });
   assert.deepEqual(writes(release), [["issue", "edit", "5", "--remove-label", "Epic:Parked"]]);
+});
+
+test("a real makeGh object with a stub runner: park and release write through gh.gh (the CLI wiring)", () => {
+  for (const [parked, labels, flag] of [[true, [], "--add-label"], [false, ["Epic:Parked"], "--remove-label"]]) {
+    const seen = [];
+    const runner = (_cmd, args) => {
+      seen.push(args);
+      return args[0] === "issue" && args[1] === "view" ? JSON.stringify(epicView(...labels)) : "";
+    };
+    const gh = makeGh(root, { runner });
+    assert.deepEqual(run(gh, { parked }), { issue: 5, parked, changed: true });
+    assert.deepEqual(seen.filter((a) => a[1] === "edit"), [["issue", "edit", "5", flag, "Epic:Parked"]]);
+  }
 });
 
 test("a repeat call writes nothing and reports changed: false", () => {

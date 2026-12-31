@@ -59,6 +59,7 @@ function epicLabels(gh, issue) {
 }
 
 // { gh, config, issue, parked, env, loginOf, dir } -> { issue, parked, changed }; throws an Error that names the cause.
+// `gh` is the object that makeGh(root) returns ({ gh, json, … }), not a function.
 // loginOf() reads the gh login (only called outside an agent session). `dir` is the engine state directory.
 export function setEpicParked({ gh, config, issue, parked, env = process.env, loginOf = () => resolveGhLogin({ cwd: config?.root, env }), dir = null }) {
   const refused = authorize({ config, env, loginOf });
@@ -70,7 +71,7 @@ export function setEpicParked({ gh, config, issue, parked, env = process.env, lo
   const was = have.includes(PARKED_LABEL);
   if (was === parked) return { issue, parked, changed: false };
   try {
-    gh("issue", "edit", String(issue), parked ? "--add-label" : "--remove-label", PARKED_LABEL);
+    gh.gh("issue", "edit", String(issue), parked ? "--add-label" : "--remove-label", PARKED_LABEL);
   } catch (e) {
     throw new Error(`could not ${parked ? "add" : "remove"} ${PARKED_LABEL} on #${issue}: ${msg(e)}${/not found|does not exist|could not add label/i.test(msg(e)) ? `; the repository may have no ${PARKED_LABEL} label (run apm-flow labels sync)` : ""}`);
   }
