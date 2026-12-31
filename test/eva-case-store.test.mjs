@@ -9,7 +9,7 @@ import { main as casesCommand } from "../scripts/eva/cases.mjs";
 import { settingsPath } from "../workflow/lib/config/paths.mjs";
 import { experimentDir } from "../workflow/lib/eva-gate.mjs";
 import { DEFAULT_CASE_LIMITS, STORE_FILE, addCases, pruneStore, readStore, resolveLimits } from "../scripts/eva/experiments/case-store.mjs";
-import { freezeCases } from "../scripts/eva/experiments/cases.mjs";
+import { caseId, freezeCases } from "../scripts/eva/experiments/cases.mjs";
 import { sampleId } from "../scripts/eva/sample.mjs";
 
 const SLUG = "acme/gadgets";
@@ -249,4 +249,52 @@ test("AC-3: the command refuses a bad limit flag and writes nothing", async () =
   // Control: a valid lower value runs.
   assert.equal((await run(["--repo", SLUG, "--max-cases", "10"])).code, 0);
   assert.equal(fs.existsSync(path.join(dirOf(), STORE_FILE)), true);
+});
+
+test("a pair is stored whole: a changed control of a stored detect case adds nothing and leaves no orphan", () => {
+  add({ now: T0 });
+  const [first] = readStore({ env, slug: SLUG }).filter((e) => e.case.expected === "detect");
+  const detect = first.case;
+  const c2 = { ...readStore({ env, slug: SLUG }).find((e) => e.case.expected === "clean").case, base: rev(9) };
+  c2.id = caseId(c2);
+  c2.pair = detect.id;
+  // The next freeze has the same detect case (same id) with a new control C2.
+  const frozen = { ...freeze(), cases: [{ ...detect, pair: c2.id }, c2] };
+  const r = add({ frozen, now: T0 + 60 * DAY });
+  assert.equal(r.added, 0);
+  assert.equal(r.written, false);
+  assert.equal(readStore({ env, slug: SLUG }).length, 2);
+  // Past the age of the first pair, nothing of it stays: no younger control without its detect case.
+  assert.equal(add({ frozen, now: T0 + 100 * DAY }).added, 2, "the pair is new once the old one expired");
+  const left = readStore({ env, slug: SLUG });
+  const ids = new Set(left.map((e) => e.case.id));
+  assert.ok(left.every((e) => ids.has(e.case.pair)));
+  // An orphan that is already in a file is dropped by the next prune.
+  const file = path.join(dirOf(), STORE_FILE);
+  const rec = JSON.parse(fs.readFileSync(file, "utf8"));
+  rec.cases.pop();
+  fs.writeFileSync(file, JSON.stringify(rec));
+  assert.equal(pruneStore({ env, slug: SLUG, now: T0 + 100 * DAY }).expired, 1);
+  assert.deepEqual(readStore({ env, slug: SLUG }), []);
+});
+
+test("an invalid incoming case is refused before any write, and the stored cases stay readable", () => {
+  add();
+  const file = path.join(dirOf(), STORE_FILE);
+  const before = fs.readFileSync(file, "utf8");
+  const good = freeze(["b.mjs"]);
+  const [d, c] = good.cases;
+  const bad = {
+    "a case that fails validation": [{ ...d, base: "not-a-sha" }, c],
+    "a case of another repository": [{ ...d, repository: OTHER }, c],
+    "a case whose pair is not in the freeze": [d],
+  };
+  for (const [name, cases] of Object.entries(bad)) {
+    assert.throws(() => add({ frozen: { ...good, cases } }), /refused/, name);
+    assert.equal(fs.readFileSync(file, "utf8"), before, name);
+    assert.deepEqual(names(dirOf()), [STORE_FILE], name);
+  }
+  assert.equal(readStore({ env, slug: SLUG }).length, 2);
+  // Control: the good freeze is added.
+  assert.equal(add({ frozen: good }).added, 2);
 });

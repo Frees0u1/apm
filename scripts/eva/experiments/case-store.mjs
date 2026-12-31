@@ -41,7 +41,27 @@ const isExpired = (entry, now, maxAgeDays) => Date.parse(entry.storedAt) + maxAg
 function withoutExpired(entries, now, maxAgeDays) {
   const gone = new Set();
   for (const e of entries) if (isExpired(e, now, maxAgeDays)) gone.add(e.case.id).add(e.case.pair);
-  return entries.filter((e) => !gone.has(e.case.id));
+  const kept = entries.filter((e) => !gone.has(e.case.id));
+  // A case whose pair is not among the kept cases is an orphan, whatever made it: drop it too.
+  const ids = new Set(kept.map((e) => e.case.id));
+  return kept.filter((e) => ids.has(e.case.pair));
+}
+
+// The incoming cases as validated records. Throws before any write when one case is invalid, belongs to another repository,
+// or has a pair that is not in the same freeze: such a case would make the stored file unreadable.
+function checkIncoming(cases, slug) {
+  const ids = new Set(cases.map((c) => c?.id));
+  return cases.map((c, i) => {
+    let ok;
+    try {
+      ok = parseCase(serializeCase(c));
+    } catch (e) {
+      throw new Error(`frozen case ${i} is refused: ${e.message}`);
+    }
+    if (ok.repository !== slug) throw new Error(`frozen case ${i} is refused: it belongs to another repository`);
+    if (!ids.has(ok.pair)) throw new Error(`frozen case ${i} is refused: its pair is not in the freeze`);
+    return ok;
+  });
 }
 
 const render = (slug, entries) => `${JSON.stringify({ v: STORE_VERSION, kind: STORE_KIND, repository: slug, cases: entries.map((e) => ({ storedAt: e.storedAt, case: JSON.parse(serializeCase(e.case)) })) })}\n`;
@@ -101,14 +121,16 @@ function writeStore({ env, slug, signal, io = {} }, entries) {
 export function addCases({ env = process.env, slug, frozen, now, limits, signal, io } = {}) {
   const lim = resolveLimits(limits);
   if (frozen?.repository !== slug || !Array.isArray(frozen.cases)) throw new Error("frozen cases belong to another repository");
+  const incoming = checkIncoming(frozen.cases, slug);
   const dir = allowed({ env, slug, signal });
   const { entries: stored, text: before } = readFile(dir, slug);
   const live = withoutExpired(stored, now, lim.maxAgeDays);
   signal?.throwIfAborted();
-  // A stored case keeps its first group and split (workflow/spec/report.md, "Scope of a group"): the incoming copy is dropped.
+  // A stored case keeps its first group and split (workflow/spec/report.md, "Scope of a group"). A pair is added whole, or not at all:
+  // when either case of an incoming pair is stored, both incoming copies are dropped, so a changed control cannot leave an orphan.
   const have = new Set(live.map((e) => e.case.id));
   const storedAt = new Date(now).toISOString();
-  const fresh = frozen.cases.filter((c) => !have.has(c.id)).map((c) => ({ storedAt, case: c }));
+  const fresh = incoming.filter((c) => !have.has(c.id) && !have.has(c.pair)).map((c) => ({ storedAt, case: c }));
   const merged = [...live, ...fresh];
   const text = render(slug, merged);
   const counts = { added: fresh.length, kept: live.length, expired: stored.length - live.length };

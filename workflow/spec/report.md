@@ -705,9 +705,9 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Limits.** `DEFAULT_CASE_LIMITS` is `maxCases` 5000, `maxBytes` 8 MiB (the size of `cases.json`) and `maxAgeDays` 90. If the merged store is above `maxCases` or `maxBytes`, the command refuses, exits 1 and writes nothing. The expiry of that run is not written either.
 
-**Merge.** A new case with the `id` of a stored case is dropped, and the stored case keeps its first `group` and `split` (see [Scope of a group](#replay-cases)). A new case with a new `id` takes `storedAt` of the run.
+**Merge.** The store adds a pair whole or not at all. If either case of a new pair has the `id` of a stored case, the store drops both new cases, and the stored cases keep their first `group` and `split` (see [Scope of a group](#replay-cases)). This also holds when a later freeze gives a stored detect case another control. A new pair takes `storedAt` of the run. Before any write, each new case must pass `parseCase`, belong to the repository and have its `pair` in the same freeze. Otherwise the run throws and writes nothing.
 
-**Expiry.** A case expires when `storedAt` is more than `maxAgeDays` old. The case and its `pair` expire together, so no control stays alone. Each store run and each prune applies it.
+**Expiry.** A case expires when `storedAt` is more than `maxAgeDays` old. The case and its `pair` expire together. After that pass, the store also drops each case whose `pair` is not stored, so no control stays alone. Each store run and each prune applies it.
 
 **Cleanup.** `--prune-only` removes expired cases and the scratch files `.cases.json.<8 hex digits>.tmp` of an interrupted write. It touches no other name, no symlink and no folder, and nothing outside the store folder.
 
