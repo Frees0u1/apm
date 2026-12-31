@@ -8,6 +8,7 @@ import { minutes, money } from "../shared/stats-view.mjs";
 import { getLanguage, useT } from "./i18n/index.ts";
 import { Btn, InfoTip, InlineError, IssueLink, TABULAR, useUi } from "./kit";
 import type { ViewWindow } from "./stats-bounds.ts";
+import { costListsStyle } from "./stats-layout.ts";
 import { barsText, dayLabel, deliveryDays, issuesShown, mergeIssueRows, tipContent, tipText, trendPath, type DayRow, type TipId } from "./stats-kpis.ts";
 import { optical, radius, space, type } from "./tokens";
 
@@ -201,7 +202,7 @@ export function CostBreakdown({ data, repo, window, more }: { data: AgentStats; 
   return (
     <Section tip="costWent" window={window} title={t("stats.costWent")}>
       {data.totals.runs === 0 ? <Panel><EmptyLine text={t("stats.costWent.empty")} /></Panel> : (
-        <View style={{ flexDirection: compact ? "column" : "row", gap: space[3], alignItems: "flex-start" }}>
+        <View style={costListsStyle(compact)}>
           {list(t("stats.byRole"), <RoleRows data={data} />)}
           {list(t("stats.byIssue.count", { n: shown, count: data.byIssue.total }), <IssueRows repo={repo} rows={rows} />,
             shown < data.byIssue.total && more.enabled ? (
