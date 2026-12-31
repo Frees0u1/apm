@@ -41,7 +41,8 @@ test("imagesOf stays fast on crafted bodies of unclosed openers at the body size
   for (const body of bodies) {
     const t = Date.now();
     imagesOf(body, REPO, 7);
-    assert.ok(Date.now() - t < 2000, `slow on ${JSON.stringify(body.slice(0, 8))}`);
+    const ms = Date.now() - t;
+    assert.ok(ms < 500, `${ms} ms on ${JSON.stringify(body.slice(0, 8))}`);
   }
 });
 
