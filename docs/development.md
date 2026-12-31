@@ -464,6 +464,18 @@ Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRe
 
 `selectProposals` keys each candidate by repository, detector, class and target. It removes duplicates, open work and unchanged rejections. It simulates a two-slot `P3` budget with human work first. Each excluded candidate has a reason ID. A failure class with a qualifying sub-cause (`SUB_CAUSES` in `failures.mjs`) gives a `repair` proposal. A class with none gives a `diagnosis` task. `summary.md` shows each selected proposal as plain text from `TEMPLATE_TEXT`, with its affected issues. [Repair proposals](../workflow/spec/report.md#repair-proposals) gives the key, fingerprint, qualification, template and budget rules. `test/eva-proposals.test.mjs` tests the module.
 
+### Testing Eva isolation
+
+[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#planned-eva-permissions) are proposals.
+Do not add them to existing installations. Test each implementation in disposable repositories.
+
+1. Capture ordinary startup, an engine tick, Stats, a manual report and delivery of a user issue. Record imports, file activity, timers, calls and queue use.
+2. Repeat with no grant, a conflicting profile and Autopilot. Assert no additional experiment activity. Compare prompts, checks and scheduling.
+3. Enable only the capability under test for one repository. Use a fake publisher. Check that another repository on the same machine stays unchanged.
+4. Run outside the engine tick. Set finite time, CPU, memory, disk, concurrency and quota limits. Exhaust each budget and introduce user work. Verify that experiments yield and use no delivery slots.
+5. Revoke permission during a run and restart. Verify that workers stop and no publication repeats. Reconcile pending effects under [supervisor authority](../workflow/spec/supervisor.md#planned-eva-authority).
+6. Remove only owned scratch files and expired cases. Check that ordinary history and unresolved recovery records survive. Document the supported controls, limits and cleanup procedure with each implementation.
+
 ### Offline report
 
 `npm run eva:report` runs the whole Phase 1 chain in one local command. It reads one snapshot of the engine state directory. It runs the five sample sources: ESLint suppressions, doc links, coverage gaps, review and verifier outcomes, and CI recovery. It then measures quality and intervention, ranks failures and selects local repair proposals. The command is offline. It makes no network call and no GitHub call. It never writes the engine state directory. It publishes nothing. It does not change supervisor authority or dispatch.

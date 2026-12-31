@@ -1,40 +1,51 @@
 # Project Eva
 
 Project Eva aims to help APM detect delivery failures, test possible repairs and recover from changes that reduce quality.
-Phase 1 must give maintainers a useful local report even if later phases never start.
+Phase 1 provides read-only statistics and a manual offline report. Phase 2 and all later phases are experimental and off by default.
 
 This roadmap describes proposed behavior. The [workflow rules](../../workflow/spec/states.md) still govern APM.
 The [Project Eva board](https://github.com/users/Frees0u1/projects/2) tracks progress. Each issue lists its dependencies and acceptance criteria.
 
 ## How a phase starts
 
-| Milestone | Manual epic | Input | Result for the maintainer |
+| Milestone | Tracking epic | Input | Result for the maintainer |
 | --- | --- | --- | --- |
 | [Phase 1](https://github.com/Frees0u1/apm/milestone/1) | [#1213](https://github.com/Frees0u1/apm/issues/1213) | Local records and repository files | A report with trends, evidence and proposed repairs |
 | [Phase 2](https://github.com/Frees0u1/apm/milestone/2) | [#1221](https://github.com/Frees0u1/apm/issues/1221) | Phase 1 samples and proposals | Replay results and a trial of issue creation |
 | [Phase 3](https://github.com/Frees0u1/apm/milestone/3) | [#1222](https://github.com/Frees0u1/apm/issues/1222) | Replay results and a strategy to test | A decision with evidence and conditions for another trial |
 | [Phase 4](https://github.com/Frees0u1/apm/milestone/4) | [#1223](https://github.com/Frees0u1/apm/issues/1223) | An approved change and a known good version | A staged release with evidence that recovery works |
 
-Each epic has the `Manual` and `Blocked` labels. The maintainer owns acceptance. The engine handles implementation issues at `Priority:P3`.
-Initially, only the 14 Phase 1 implementation issues enter `Backlog`. The roadmap issue [#1212](https://github.com/Frees0u1/apm/issues/1212) and its PR are separate.
-The engine can plan eligible work in advance. It promotes backlog work when capacity remains after eligible `Ready` work, subject to quota and other limits.
+Phase 1 passed [final acceptance](https://github.com/Frees0u1/apm/issues/1213#issuecomment-8246165450).
+Keep each later epic under `Epic:Parked` until the maintainer accepts the previous phase and chooses to start development.
+Follow the [parked epic rules](../../workflow/spec/states.md). A P3 item can stay in Backlog while its epic is parked.
+Keep the marked checklist, native sub-issues, GitHub **Blocked by** links and `Depends on` lines in sync.
+Each later epic and its children depend on the preceding epic. [#2673](https://github.com/Frees0u1/apm/issues/2673) is the first Phase 2 task. All subsequent tasks depend on it directly.
 
-Each later epic and each of its implementation issues depend directly on the preceding epic.
-Keep GitHub's **Blocked by** links and the `Depends on #<number>` lines identical. The [scheduler](../../workflow/spec/states.md#11-picking-from-backlog) uses native dependencies first.
-A milestone groups issues. It cannot prevent dispatch.
+The maintainer uses `apm-flow epic release <number>` to allow development.
+Closing an epic does not release the next one. Releasing an epic grants no runtime permission.
+Before acceptance, record evidence for all children and the isolation checks below on the epic.
 
-Keep both `Blocked` and `Manual` on implementation issues in phases that await release.
-The [blocked issue check](../../workflow/lib/engine/blocked.mjs) can request a decision even when a comment explains the delay.
-The temporary `Manual` label prevents those requests and stops planning. The engine handles the work after release.
+## Experimental scope
 
-1. Review all sub-issues and the exit criteria for the current phase.
-2. Record the evidence in the epic. Keep the epic open if evidence is missing or a criterion fails.
-3. Close the epic after acceptance. This removes the dependency but leaves the next phase in `Blocked`.
-4. When ready, replace `Blocked` with `Backlog` on the next phase's implementation issues.
-5. Remove `Manual` from those issues. Keep `Manual` and `Blocked` on the epic. Preserve all dependencies.
+Keep the Phase 1 board, CLI counts, manual report and local proposals available without experiment settings.
+Opening Stats or running a report must never start an experiment.
+Use the [proposed local permissions](../../workflow/spec/config.md#planned-eva-permissions) for every repository, including APM itself.
 
-For example, [#1224](https://github.com/Frees0u1/apm/issues/1224) waits for [#1213](https://github.com/Frees0u1/apm/issues/1213) even if someone moves [#1224](https://github.com/Frees0u1/apm/issues/1224) to `Backlog` early.
-Closing [#1213](https://github.com/Frees0u1/apm/issues/1213) alone cannot start [#1224](https://github.com/Frees0u1/apm/issues/1224) while it remains in `Blocked`.
+| Planned capability | Scope of one grant |
+| --- | --- |
+| `replay` | Collect bounded cases and run isolated checks. |
+| `issueIntake` | Publish eligible proposals after replay passes and publication checks succeed. |
+| `strategyTrials` | Test one strategy on explicitly selected tasks. |
+| `rollout` | Apply an approved change to the authorized cohort and recover within existing authority. |
+
+A grant cannot enable another capability. Every new capability starts off.
+For each phase, compare a fresh installation and an upgrade with ordinary delivery.
+Test two repositories on one profile, a fork and revocation during work.
+With experiments off, verify that APM loads no experiment module, starts no experimental scan, timer or worker, and creates no experiment storage.
+Check for zero extra GitHub or model calls, jobs, decisions, notifications and writes.
+Confirm that prompts, checks, dispatch, quotas and user task priority stay unchanged.
+Repeat with one grant and check that every other capability and repository stays inactive.
+See the [development checks](../development.md#testing-eva-isolation) for cleanup and resource limits.
 
 ## What counts as an improvement?
 
@@ -144,14 +155,17 @@ Before closing [#1213](https://github.com/Frees0u1/apm/issues/1213), check these
 
 ## Phase 2. Reproduce failures and test intake
 
-Build the case set in [#1224](https://github.com/Frees0u1/apm/issues/1224). Measure detection in [#1227](https://github.com/Frees0u1/apm/issues/1227). Test issue creation in [#1230](https://github.com/Frees0u1/apm/issues/1230).
+Implement the local permission check in [#2673](https://github.com/Frees0u1/apm/issues/2673) first.
+Verify the disabled path before collecting cases. Build the case set in [#1224](https://github.com/Frees0u1/apm/issues/1224). Measure detection in [#1227](https://github.com/Frees0u1/apm/issues/1227). Test issue creation in [#1230](https://github.com/Frees0u1/apm/issues/1230).
 Freeze the base commit, input, expected result and tool versions for each historical failure.
 Pair injected defects with clean controls in disposable worktrees without production credentials or write access to the source repository.
 Keep a separate holdout set. Split related failures together to prevent leakage.
 Measure detection and false alarms by class. Quarantine unstable cases and publish their count.
 
 After replay passes, test issue creation with a simulated publisher. Keep live publication off by default. Apply the mode limits below. Recheck the current revision, open work and prior decisions before each write.
-Start with at most two open generated issues at P3. Give human work precedence.
+Require separate permission for live intake. Give human work precedence. Allow at most two open generated P3 issues per repository.
+Set finite publication rate and total limits before enabling writes. Check both limits and open capacity before each attempt.
+Reject proposals with unknown origins. Reject proposals derived directly or indirectly from issues that Eva created.
 Persist the intent and key before publication. After a timeout, reconcile by key before retrying. Pause publication if the result remains uncertain.
 Require a regression test for each accepted repair. Accept Phase 2 only if timeouts and retries cannot create duplicates and stale proposals cannot proceed.
 
@@ -160,9 +174,11 @@ Require a regression test for each accepted repair. Accept Phase 2 only if timeo
 Define the experiment in [#1225](https://github.com/Frees0u1/apm/issues/1225). Evaluate the results in [#1228](https://github.com/Frees0u1/apm/issues/1228). Record the decision in [#1231](https://github.com/Frees0u1/apm/issues/1231).
 Extend the [context experiment](../../workflow/spec/context-experiment.md) only after replay can reject a known regression.
 Record the hypothesis, baseline, treatment, assignment unit, minimum useful effect, sample size, quality margins, cost limit and stopping rule before exposure.
+Require a separate trial grant and an explicit task list. Exclude human requests unless the maintainer selects them.
+Measure added latency, disk use, token consumption and delivery capacity against the baseline. Stop on a budget breach.
 Assign by stable issue identity. Serialize experiments that touch the same behavior. Freeze evaluator, model, prompt and policy versions.
 Separate human and harvested issues by size and domain. Keep synthetic cases offline.
-Require enough mature human cases for a general rollout. Check difficult tasks separately.
+Require enough mature human cases before recommending wider use. Check difficult tasks separately.
 
 Stop exposure on a safety breach. Split a changed baseline into a new study.
 At the planned cutoff, compute uncertainty against the declared margins. Missing evidence or insufficient power gives an inconclusive result.
@@ -178,6 +194,9 @@ Keep the evaluator and permission boundary unchanged during each trial. Require 
 Evaluate a replacement against frozen cases before a later trial uses it.
 Only the engine merges under the [merge rules](../../workflow/spec/merge.md).
 
+Require a separate rollout grant before saving a snapshot. Limit every expansion to the approved repository and cohort.
+Leave other repositories, shared profiles and kit defaults unchanged.
+
 1. Record the last known good revision, configuration, compatible state version, owner and recovery check.
 2. Test restoration in isolation. Block automatic rollout if a migration cannot restore compatible state.
 3. Expose a small cohort first. Pin active runs to their original version. Expand only after the quality window closes.
@@ -188,9 +207,15 @@ Bound retries by time and count. Use backoff for transient failures. After a res
 If restoration fails, isolate the affected work. Send one decision with impact, attempts, evidence and safe choices.
 Accept Phase 4 only if a restart during rollback restores the baseline once and an incompatible migration stops safely.
 
+### Changes to kit defaults
+
+A successful experiment cannot change the kit defaults. Propose a generally useful improvement in a separate PR.
+Show benefits across repository types and languages, check compatibility and quantify storage, runtime and maintenance costs.
+Require independent review and maintainer approval. Users must be able to receive the improvement with experiments off.
+
 ## Who can act?
 
-The [supervisor rules](../../workflow/spec/supervisor.md) remain authoritative. These proposed limits apply only to this feedback process.
+The [supervisor rules](../../workflow/spec/supervisor.md) remain authoritative. The following limits apply only after explicit local permission. No supervisor mode can enable experiments.
 
 | Selected mode | Maximum future action |
 | --- | --- |
