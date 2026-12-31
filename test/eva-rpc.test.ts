@@ -18,6 +18,7 @@ const rate0 = { count: nil, denominator: nil, rate: nil };
 const stat0 = { count: nil, median: nil, p90: nil };
 const part0 = { read: 0, cut: 0 };
 const side0 = { runs: part0, events: part0, decisions: part0, recordsCut: 0 };
+const cards = (total: number) => ({ total, person: 1, automatic: 1, dismissed: 1, open: 1, unknownActor: 1, unattributed: 0 });
 function doc(over: { complete?: boolean; reason?: string; since?: string; until?: string; candidates?: ReturnType<typeof candidate>[] } = {}) {
   const complete = over.complete ?? true;
   return JSON.stringify({
@@ -29,7 +30,7 @@ function doc(over: { complete?: boolean; reason?: string; since?: string; until?
       ciRecovery: { affectedIssues: 0, affectedPrs: 0, chains: 0, repairs: 0, repeatedChains: 0, outcomes: {}, events: {}, attempts: {}, elapsedMs: stat0, ambiguous: 0 },
       quality: { cohort: nil, outcomes: {}, regressions: {}, rates: {}, denominators: {}, groups: {}, omittedGroups: 0 },
       intervention: {
-        admittedIssues: 0, personRequired: {},
+        admittedIssues: 0, personRequired: {}, decisionCards: cards(6), permissionAsks: cards(3),
         recovery: { failures: 0, mature: 0, immature: 0, unknown: 0, closedWithoutRecovery: 0, attempts: rate0, manualAttempts: rate0, recovered: rate0, unrecovered: rate0, durationMs: stat0, repeatedFailures: { ...rate0, immature: 0 } },
       },
       failures: { affectedIssues: 3, candidates: over.candidates ?? [] },
@@ -112,6 +113,8 @@ test("apm.eva: a complete read returns the datasets under their board names, the
   assert.deepEqual(r.bounds, b7);
   assert.equal(r.complete, true);
   assert.ok(r.reviews && r.ci && r.person && r.quality && r.failures && r.change);
+  assert.equal(r.person.decisionCards?.total, 6);
+  assert.equal(r.person.permissionAsks?.total, 3);
   assert.deepEqual(r.titles, { 4: "Issue 4", 5: "Issue 5" });
   assert.equal(r.stale, undefined);
 });
