@@ -10,7 +10,7 @@ import { tick } from "../workflow/lib/engine/tick.mjs";
 import { handoffCards, isoIn, mixedSuspended, overGemini } from "./engine-quota-helper.mjs";
 import { attachStore, issue, setup } from "./engine-tick-helper.mjs";
 
-async function pausedPin(t) {
+async function pausedPin(t, { pauseProvider = "agy:gemini", until = null } = {}) {
   const ctx = setup(t, { issues: [issue(12, ["Ready"])] });
   const { dir, engine } = ctx;
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "claude"], roles: {} } };
@@ -18,9 +18,10 @@ async function pausedPin(t) {
   runs.transition(dir, run, "cancelled", { note: "turn over" }, engine.now());
   implementers.editBinding(filesState(dir), 12, (b) => Object.assign(b, { turn: null }), engine.now());
   const store = attachStore(t, engine);
-  store.addRuntime({ kind: "pause", provider: "agy:gemini", reason: "weekly quota", by: "alice" });
+  const pauseUntil = typeof until === "number" ? isoIn(engine, until) : until;
+  store.addRuntime({ kind: "pause", provider: pauseProvider, reason: "weekly quota", by: "alice", ...(pauseUntil ? { until: pauseUntil } : {}) });
   implementers.postEvent(filesState(dir), 12, { key: "sync:1", kind: "sync-main", source: "engine", text: "merge main" }, engine.now());
-  return { ...ctx, store };
+  return { ...ctx, store, pauseUntil };
 }
 
 test("a pinned turn waiting on a paused provider that is still in the profile opens one card after 2 hours; a Move answer re-pins and the turn starts there (#1518)", async (t) => {
@@ -261,6 +262,87 @@ test("a far reset of the pinned provider opens no issue card while every other p
   ctx.advance(60_000);
   await tick(ctx.engine);
   assert.deepEqual(handoffCards(ctx.dir), []);
+});
+
+test("the issue card opens at once when the pinned provider's pause ends 60 minutes or more away (#2658)", async (t) => {
+  const ctx = await pausedPin(t, { until: 4 * 3600_000 });
+  await tick(ctx.engine); // the turn is refused: it waits for its pinned provider
+  await tick(ctx.engine);
+  const [card] = handoffCards(ctx.dir);
+  assert.ok(card, "the next tick, no 2-hour wait");
+  assert.match(card.key, /^quota-handoff:issue-12@agy:gemini:\d{4}-/);
+  assert.equal(card.target, "issue-12");
+  assert.equal(card.run, null);
+  assert.ok(card.facts.quota.includes(`, pause ends ${ctx.pauseUntil}`), card.facts.quota);
+});
+
+test("a base-provider pause ending 60 minutes or more away opens the issue card at once and uses the latest stacked end (#2658)", async (t) => {
+  const ctx = await pausedPin(t, { until: 30 * 60_000 });
+  const baseUntil = isoIn(ctx.engine, 4 * 3600_000);
+  ctx.store.addRuntime({ kind: "pause", provider: "agy", reason: "weekly quota", by: "alice", until: baseUntil });
+  await tick(ctx.engine);
+  await tick(ctx.engine);
+  const [card] = handoffCards(ctx.dir);
+  assert.ok(card, "latest stacked pause end is 4 hours away");
+  assert.ok(card.facts.quota.includes(`, pause ends ${baseUntil}`), card.facts.quota);
+});
+
+test("a pinned provider pause ending less than 60 minutes away keeps the 2-hour rule (#2658)", async (t) => {
+  const ctx = await pausedPin(t, { until: 50 * 60_000 });
+  await tick(ctx.engine);
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "50 minutes away: no early card");
+  ctx.advance(40 * 60_000);
+  ctx.store.addRuntime({ kind: "pause", provider: "agy:gemini", reason: "short hold", by: "alice", until: isoIn(ctx.engine, 50 * 60_000) }, { replace: (e) => e.kind === "pause" && e.provider === "agy:gemini" });
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "at 40 minutes: still before 2 hours");
+  ctx.advance(40 * 60_000);
+  ctx.store.addRuntime({ kind: "pause", provider: "agy:gemini", reason: "short hold", by: "alice", until: isoIn(ctx.engine, 50 * 60_000) }, { replace: (e) => e.kind === "pause" && e.provider === "agy:gemini" });
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "at 80 minutes: still before 2 hours");
+  ctx.advance(30 * 60_000);
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "at 110 minutes: still before 2 hours");
+  ctx.advance(11 * 60_000);
+  await tick(ctx.engine);
+  assert.equal(handoffCards(ctx.dir).length, 1, "after 2 hours: one card opens");
+});
+
+test("a timed pause stacked with an untimed pause of the same provider keeps the 2-hour rule (#2658)", async (t) => {
+  const ctx = await pausedPin(t, { until: 4 * 3600_000 });
+  ctx.store.addRuntime({ kind: "pause", provider: "agy", reason: "manual hold", by: "alice" });
+  await tick(ctx.engine);
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "untimed pause makes the pause end unknown");
+  ctx.advance(110 * 60_000);
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), [], "before 2 hours: no card");
+  ctx.advance(11 * 60_000);
+  await tick(ctx.engine);
+  const [card] = handoffCards(ctx.dir);
+  assert.ok(card, "after 2 hours: one card opens");
+  assert.ok(!card.facts.quota.includes("pause ends"), card.facts.quota);
+});
+
+test("a far pause end opens no issue card while every other provider is paused (#2658)", async (t) => {
+  const ctx = await pausedPin(t, { until: 4 * 3600_000 });
+  ctx.store.addRuntime({ kind: "pause", provider: "claude", reason: "away", by: "alice" });
+  await tick(ctx.engine);
+  ctx.advance(60_000);
+  await tick(ctx.engine);
+  assert.deepEqual(handoffCards(ctx.dir), []);
+});
+
+test("unreadable runtime entries fall back to the 2-hour rule for the issue card (#2658)", async (t) => {
+  const { quotaWaitStep } = await import("../workflow/lib/engine/quota-waits.mjs");
+  const ctx = await pausedPin(t, { until: 4 * 3600_000 });
+  await tick(ctx.engine); // records pinWait while runtime is readable
+  ctx.engine.store = { runtime: () => { throw new Error("corrupt runtime.json"); } };
+  await quotaWaitStep(ctx.engine, null);
+  assert.deepEqual(handoffCards(ctx.dir), [], "unreadable runtime: pause end unknown, no early card");
+  ctx.advance(121 * 60_000);
+  await quotaWaitStep(ctx.engine, null);
+  assert.equal(handoffCards(ctx.dir).length, 1, "after 2 hours: one card opens");
 });
 
 test("resumeSuspended keeps suspension.intent when deliverMessage throws and deliveryOf returns unknown, and clears it only on none (#1628)", async (t) => {
