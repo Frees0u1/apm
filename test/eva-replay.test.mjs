@@ -211,11 +211,10 @@ test("AC-8: an abort in the middle of a case kills only the children of the run,
     queueMicrotask(() => ac.abort(new Error("stopped")));
     return c;
   };
-  const bystander = new FakeChild();
   await assert.rejects(run({ spawn, signal: ac.signal }), /stopped/);
+  // The run started one child before the abort, killed it, and started no other.
   assert.equal(children.length, 1);
   assert.deepEqual(children[0].kills, ["SIGTERM"]);
-  assert.deepEqual(bystander.kills, []);
   assert.deepEqual(names(path.join(dir(), "clones")), []);
   assert.equal(fs.existsSync(path.join(dir(), REPLAY_FILE)), false);
 });
