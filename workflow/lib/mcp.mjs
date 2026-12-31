@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseJsonc, parseToml } from "./config-formats.mjs";
 import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
+import { MCP_SERVER_TYPES } from "../../shared/mcp-config.mjs";
 import { readSettings, repoSettings } from "./config/settings.mjs";
 import { discoverRepos, inspectCheckout } from "./repos.mjs";
 
@@ -507,12 +508,14 @@ function filterRepositories(discovered, repoFilter, env) {
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
-// The mcp.servers entries of one settings mapping, enabled ones only (the doctor check reads the same set).
-const declaredServers = (section) => (isObj(section?.mcp?.servers) ? Object.entries(section.mcp.servers).filter(([, e]) => isObj(e) && e.enabled !== false) : []);
+// The mcp.servers entries of one settings mapping with a valid `type`, disabled ones too: a disabled entry of a
+// repository still replaces the top-level entry of the same name. readSettings returns the mapping also when the schema
+// reports errors, so an entry with another type is not read as a server.
+const declaredServers = (section) => (isObj(section?.mcp?.servers) ? Object.entries(section.mcp.servers).filter(([, e]) => isObj(e) && MCP_SERVER_TYPES.includes(e.type)) : []);
+const enabled = (entries) => entries.filter(([, e]) => e.enabled !== false);
 
 // One machine server as the list shows it: an allowlist of name, scope, repo, transport and sanitized URL.
 // A command, args, env names, header names and variable names never leave settings.yml.
-// The schema requires `type` (stdio, http or sse), so an entry with another value is not read as a server.
 const machineEntry = (name, e, repo) => ({ name, scope: "machine", repo, transport: e.type, url: e.type === "stdio" ? null : sanitizeUrl(e.url) });
 
 // The mcp.servers of settings.yml (spec: workflow/spec/mcp.md, Machine servers). With `slugs` (the repositories of --repo)
@@ -530,11 +533,11 @@ function machineServers({ settings, env, slugs }) {
   if (slugs) {
     const owns = slugs.map((slug) => [slug, repoSection(slug)]);
     // A top-level entry stays in the view while one selected repository does not replace it.
-    for (const [n, e] of top) if (owns.some(([, own]) => !own.some(([m]) => m === n))) out.push(machineEntry(n, e, null));
-    for (const [slug, own] of owns) for (const [n, e] of own) out.push(machineEntry(n, e, slug));
+    for (const [n, e] of enabled(top)) if (owns.some(([, own]) => !own.some(([m]) => m === n))) out.push(machineEntry(n, e, null));
+    for (const [slug, own] of owns) for (const [n, e] of enabled(own)) out.push(machineEntry(n, e, slug));
   } else {
-    for (const [n, e] of top) out.push(machineEntry(n, e, null));
-    if (isObj(raw.repos)) for (const slug of Object.keys(raw.repos)) for (const [n, e] of repoSection(slug)) out.push(machineEntry(n, e, slug));
+    for (const [n, e] of enabled(top)) out.push(machineEntry(n, e, null));
+    if (isObj(raw.repos)) for (const slug of Object.keys(raw.repos)) for (const [n, e] of enabled(repoSection(slug))) out.push(machineEntry(n, e, slug));
   }
   out.sort((a, b) => a.name.localeCompare(b.name) || String(a.repo).localeCompare(String(b.repo)));
   return { servers: out, warnings };

@@ -67,7 +67,7 @@ The key `mcp.servers` in `settings.yml` declares servers that the engine gives t
 - **Fields.** An entry holds `name`, `scope`, `repo`, `transport` (`stdio`, `http` or `sse`) and `url`. `url` goes through `sanitizeUrl()` and is `null` for `stdio`. The projection is an allowlist. A command, `args`, `env`, a header name or a variable name never appears.
 - **Without `--repo`.** The list holds the top-level entries and each `repos.*` entry.
 - **With `--repo`.** The list shows the merged view of each selected repository. An entry of `repos.<slug>` replaces the top-level entry with the same name.
-- **Filters.** `--provider` does not filter these entries. An entry with `enabled: false` is not listed, as the doctor check ignores it.
+- **Filters.** `--provider` does not filter these entries. An entry with `enabled: false` is not listed, as the doctor check ignores it. A disabled entry of `repos.<slug>` still replaces the top-level entry of the same name, so `--repo <slug>` does not list that server. An entry whose `type` is not `stdio`, `http` or `sse` is not listed.
 - **Errors.** A `settings.yml` that cannot be read or parsed adds one `warnings` entry with `provider` `settings`, `file` `settings.yml` and the fixed reason `unreadable settings.yml`. The command does not fail.
 - **Text.** The section `machine servers (settings.yml):` has the columns SERVER, TRANSPORT, URL and REPOSITORY. `INVENTORY_VERSION` stays 1, because the field is additive.
 

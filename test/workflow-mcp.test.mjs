@@ -524,3 +524,41 @@ test("mcp list: --repo gives the merged view, and a settings error is a fixed wa
   assert.deepEqual(bad.warnings, [{ provider: "settings", file: "settings.yml", repo: null, reason: "unreadable settings.yml" }]);
   assert.ok(!JSON.stringify(bad).includes("SECRETLINE"));
 });
+
+test("mcp list: an entry with a missing or malformed type is not listed, in JSON and text", () => {
+  const settings = {
+    raw: {
+      mcp: {
+        servers: {
+          good: { type: "http", url: "https://mcp.example.com/mcp" },
+          notype: { url: "https://notype.example.com/mcp" },
+          numtype: { type: 5, url: "https://numtype.example.com/mcp" },
+          maptype: { type: { leak: "SECRETTYPE" }, url: "https://maptype.example.com/mcp" },
+        },
+      },
+    },
+    errors: ["schema error"],
+  };
+  const res = inventoryMcpServers({ repos: repoList, env: {}, probe: false, settings });
+  assert.deepEqual(res.machineServers.map((s) => s.name), ["good"]);
+  assert.equal(res.warnings.length, 1, "the schema error is a warning");
+  const text = formatMcpInventory(res);
+  assert.match(text, /good\s+http/);
+  for (const out of [JSON.stringify(res), text]) for (const bad of ["SECRETTYPE", "notype", "numtype", "maptype"]) assert.ok(!out.includes(bad), `${bad} must not appear`);
+});
+
+test("mcp list --repo: a disabled repository entry turns off the top-level server of the same name", () => {
+  const settings = {
+    raw: {
+      mcp: { servers: { docs: { type: "http", url: "https://docs.example.com/mcp" }, keep: { type: "stdio", command: "x" } } },
+      repos: { "o/r": { mcp: { servers: { docs: { type: "http", url: "https://docs.example.com/mcp", enabled: false } } } } },
+    },
+    errors: [],
+  };
+  const forRepo = inventoryMcpServers({ repos: repoList, repo: "o/r", env: {}, probe: false, settings });
+  assert.deepEqual(forRepo.machineServers.map((s) => [s.name, s.repo]), [["keep", null]]);
+  const other = inventoryMcpServers({ repos: repoList, repo: "o/other", env: {}, probe: false, settings });
+  assert.deepEqual(other.machineServers.map((s) => s.name), ["docs", "keep"]);
+  const all = inventoryMcpServers({ repos: repoList, env: {}, probe: false, settings });
+  assert.deepEqual(all.machineServers.map((s) => [s.name, s.repo]), [["docs", null], ["keep", null]]);
+});
