@@ -113,6 +113,22 @@ test("AC-5: the projection keeps listed names and numbers only", () => {
   assert.ok(FAILURE_CLASSES.includes("rework"));
 });
 
+test("AC-1, AC-2: intervention carries the seven outcome buckets of decision cards and permission asks, and nothing else", () => {
+  const keys = ["automatic", "dismissed", "open", "person", "total", "unattributed", "unknownActor"];
+  const raw = { total: 9, person: 4, automatic: 2, dismissed: 1, open: 1, unknownActor: 1, unattributed: "src/a.mjs", entries: [{ runId: "run:abc" }], note: "npm run x" };
+  const doc = publicReport({ complete: true, current: { intervention: { decisions: { decisionCards: raw, permissionAsks: { ...raw, total: 5 } } } } });
+  const { decisionCards, permissionAsks } = doc.intervention;
+  assert.deepEqual(Object.keys(decisionCards).sort(), keys);
+  assert.deepEqual(Object.keys(permissionAsks).sort(), keys);
+  assert.deepEqual(decisionCards, { total: 9, person: 4, automatic: 2, dismissed: 1, open: 1, unknownActor: 1, unattributed: null });
+  assert.equal(permissionAsks.total, 5);
+  const empty = publicReport({ complete: true, current: {} }).intervention;
+  assert.deepEqual(Object.values(empty.decisionCards), keys.map(() => null));
+  assert.deepEqual(Object.keys(empty.permissionAsks).sort(), keys);
+  const text = JSON.stringify(doc);
+  for (const secret of ["run:abc", "npm run", "src/a.mjs"]) assert.equal(text.includes(secret), false, secret);
+});
+
 test("AC-5: a coverage object from a caller passes only its counts", () => {
   const raw = { runs: { read: 4, cut: 1, files: ["src/secret.mjs"] }, events: { read: "x", cut: -1 }, decisions: { read: 2, cut: 0 }, path: "/home/u/state", extra: "npm run x" };
   const doc = publicReport({ complete: false, reason: "budget:maxRecords", coverage: { current: raw, previous: "src/a.mjs" } });

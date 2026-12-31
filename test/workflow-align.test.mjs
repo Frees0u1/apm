@@ -39,6 +39,29 @@ test("config: the CLI and the board accept and reject the same board keys", () =
   }
 });
 
+test("config: the CLI and the board accept and reject the same guidance", () => {
+  const cases = [
+    ["guidance: \"\"", false],
+    ["guidance: \"Prefer small PRs.\\nKeep tests close.\\tThanks.\"", false],
+    ["guidance: 42", true],
+    ["guidance: [a]", true],
+    ["guidance: \"a\\u0000b\"", true],
+    ["guidance: \"a\\rb\"", true],
+    ["guidance: \"a\\u0085b\"", true],
+    [`guidance: "${"x".repeat(4000)}"`, false],
+    [`guidance: "${"x".repeat(4001)}"`, true],
+    [`guidance: "${"😀".repeat(3000)}"`, false],
+    [`guidance: "${"😀".repeat(4001)}"`, true],
+  ];
+  for (const [yaml, bad] of cases) {
+    const text = withKeys(yaml);
+    const cli = parseConfig(text).errors.filter((e) => e.startsWith("guidance:"));
+    const board = (resolveWorkflow(text).error ?? "").match(/guidance: [^;]*/g) ?? [];
+    assert.equal(cli.length > 0, bad, `CLI on ${yaml.slice(0, 40)}`);
+    assert.deepEqual(board, cli, `board on ${yaml.slice(0, 40)}`);
+  }
+});
+
 test("config: the CLI and the board accept and reject the same intake, issueTypes and label groups", () => {
   const cases = [
     ["intake: {state: Triage}", false],

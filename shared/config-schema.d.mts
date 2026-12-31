@@ -11,6 +11,7 @@ export interface SchemaNode {
   max?: number;
   exclusiveMin?: boolean;
   pattern?: string;
+  noControl?: boolean;
   values?: unknown[];
   items?: SchemaNode;
   fields?: Record<string, SchemaNode>;
@@ -97,6 +98,8 @@ export function splitKey(key: string | string[]): string[];
 export const STALE_KEYS: Record<string, string>;
 export const RETIRED_KEYS: Record<string, string>;
 export const RENAMED_KEYS: Record<string, string>;
+export const GUIDANCE_MAX_LENGTH: number;
+export function guidanceErrors(value: unknown): string[];
 export function applyRenamedKeys<T>(raw: T): { raw: T; warnings: string[]; found: string[] };
 export function notAKey(key: string, hint?: string): string;
 export function writableKey(key: string | string[], removal: boolean): boolean;
