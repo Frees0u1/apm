@@ -19,6 +19,7 @@
     "shared/",
     "bin/",
     "workflow/",
+    "scripts/eva/",
     "skills/",
     "agents/",
     "CHANGELOG.md"

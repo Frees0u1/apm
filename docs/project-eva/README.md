@@ -84,6 +84,10 @@ Count invalid, missing and truncated inputs separately. Reuse [delivery statisti
 | [#1219](https://github.com/Frees0u1/apm/issues/1219) | [#1218](https://github.com/Frees0u1/apm/issues/1218) | Produce JSON and a readable summary with identical counts. |
 | [#1712](https://github.com/Frees0u1/apm/issues/1712) | [#1219](https://github.com/Frees0u1/apm/issues/1219) | Measure broker permission decisions by provider and role, and compare them with the previous window. |
 
+### Count command
+
+`apm-flow eva --json --since <ISO> --until <ISO> --previous-since <ISO>` prints the count datasets of one window and its previous window as JSON ([issue #2649](https://github.com/Frees0u1/apm/issues/2649)). The board reads it. The command writes no file. It runs no tree scan, no proposal and no permissions collector. Its output holds counts, rates, medians and issue numbers only, and no path, symbol, run ID or command text. See [Offline report](../../workflow/spec/report.md#offline-report).
+
 ### Permission measures
 
 `npm run eva:report` has a permission section in `summary.md` and in `report.json`.

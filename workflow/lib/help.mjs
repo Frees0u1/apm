@@ -464,6 +464,14 @@ Work
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   state export                              print every state record kind and the runtime entries as one JSON document
+  eva --json --since <ISO> --until <ISO> --previous-since <ISO> [--max-elapsed-ms <n>]
+                                            read only: counts, rates, medians and p90 of review outcomes, CI
+                                            recovery, quality, intervention and failure ranking for [since, until)
+                                            and the change against [previous-since, since), as JSON from the
+                                            state directory. It writes no file. It prints no path, symbol, run ID or
+                                            command text. Each value is an ISO instant with a zone. A read that
+                                            reaches a limit prints complete: false and the reason. Exit 2 when a
+                                            bound is missing or the order is wrong
   stats [--since <7d|12h|date|yesterday|all|ISO> [--until <ISO>] [--previous-since <ISO>]] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--slow-rpc [--method <prefix>]] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
