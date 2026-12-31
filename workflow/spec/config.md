@@ -49,7 +49,11 @@ It allows a capability only when `enabled: true` and that capability is `true` f
 It denies, with a reason, a missing `settings.yml` (old layout), a file that cannot be read, a missing entry, an unknown or non-boolean key, an unknown capability and a missing grant.
 The gate reads the raw `settings.yml` again on each call. It never reads the effective config, keeps no cache and imports no experiment code.
 
-Each capability is unavailable until it passes the isolation checks of [#2736](https://github.com/Frees0u1/apm/issues/2736). A grant has no effect before then.
+`experimentDir({ env, slug, capability })` in the same file gives the storage folder of one capability of one repository: `<state directory>/experiments/eva/<capability>`.
+It calls `experimentGrant` first. On a no, it throws an error that holds the reason of the gate. It creates no folder: the experiment feature creates the folder after it has the path.
+The state directory key is `owner-repo`, so the folder follows the existing state layout. Experiment code gets its storage path only from this function.
+
+The isolation checks exist and run in CI as `test/eva-isolation.test.mjs`. With no grant, they show that a repository has the same prompts, policies, schedule and dispatch as the default config, that no static import path from the engine or CLI entry points reaches an experiment module, and that an engine tick adds no experiment file, GitHub call, model call, queue entry, decision or notification. With one grant, they show that every other capability, every other repository and a fork stay denied, that a revocation stops the next check, and that a fresh process agrees. Each check has a control case that shows it can fail. A new experiment feature adds its own isolation checks to this file before it uses a grant.
 
 `experiments` is not a config key. These rules keep every other source from granting:
 - The effective config never holds `experiments`. Every layer drops the key before the merge.

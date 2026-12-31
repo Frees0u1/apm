@@ -2,6 +2,8 @@
 // A grant exists only as `repos.<owner/repo>.experiments.eva` in settings.yml, written by hand. The gate reads the raw
 // file again on each call. It never reads the effective config and keeps no cache, so a revoked grant stops at once.
 // It imports no experiment code: each experiment feature calls experimentGrant before its first side effect.
+import path from "node:path";
+import { stateDirOf } from "./config/paths.mjs";
 import { parseSettings } from "./config/settings.mjs";
 
 // Every capability starts off. A new capability is a new entry here, and its default stays false.
@@ -41,4 +43,13 @@ export function experimentGrant({ env = process.env, slug, capability } = {}) {
   if (experiments.eva.enabled !== true) return deny(`repos.${slug}.experiments.eva.enabled is not true`);
   if (experiments.eva[capability] !== true) return deny(`repos.${slug}.experiments.eva.${capability} is not true`);
   return { allowed: true, reason: `repos.${slug}.experiments.eva grants ${capability}` };
+}
+
+// The storage folder of one capability of one repository: <state directory>/experiments/eva/<capability>.
+// It asks the gate first and throws the gate's reason on a no. It makes no folder: the experiment feature does that
+// after it has this path. The folder key is the state directory key, so it follows the existing state layout.
+export function experimentDir({ env = process.env, slug, capability } = {}) {
+  const grant = experimentGrant({ env, slug, capability });
+  if (!grant.allowed) throw new Error(`Eva experiment storage is refused: ${grant.reason}`);
+  return path.join(stateDirOf(slug, env), "experiments", "eva", capability);
 }
