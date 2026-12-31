@@ -278,23 +278,24 @@ test("a pair is stored whole: a changed control of a stored detect case adds not
   assert.deepEqual(readStore({ env, slug: SLUG }), []);
 });
 
-test("an invalid incoming case is refused before any write, and the stored cases stay readable", () => {
-  add();
-  const file = path.join(dirOf(), STORE_FILE);
-  const before = fs.readFileSync(file, "utf8");
-  const good = freeze(["b.mjs"]);
-  const [d, c] = good.cases;
-  const bad = {
-    "a case that fails validation": [{ ...d, base: "not-a-sha" }, c],
-    "a case of another repository": [{ ...d, repository: OTHER }, c],
-    "a case whose pair is not in the freeze": [d],
-  };
-  for (const [name, cases] of Object.entries(bad)) {
-    assert.throws(() => add({ frozen: { ...good, cases } }), /refused/, name);
-    assert.equal(fs.readFileSync(file, "utf8"), before, name);
-    assert.deepEqual(names(dirOf()), [STORE_FILE], name);
-  }
-  assert.equal(readStore({ env, slug: SLUG }).length, 2);
-  // Control: the good freeze is added.
-  assert.equal(add({ frozen: good }).added, 2);
-});
+// One test for each kind of bad input, so that each one shows its own failure.
+const BAD_FREEZES = {
+  "a case that fails validation": ([d, c]) => [{ ...d, base: "not-a-sha" }, c],
+  "a case of another repository": ([d, c]) => [{ ...d, repository: OTHER }, c],
+  "a case whose pair is not in the freeze": ([d]) => [d],
+  "a case whose partner does not point back": ([d, c]) => [d, { ...c, pair: "zz-other" }],
+};
+for (const [name, make] of Object.entries(BAD_FREEZES)) {
+  test(`an incoming freeze with ${name} is refused before any write, and the stored cases stay readable`, () => {
+    add();
+    const file = path.join(dirOf(), STORE_FILE);
+    const before = fs.readFileSync(file, "utf8");
+    const good = freeze(["b.mjs"]);
+    assert.throws(() => add({ frozen: { ...good, cases: make(good.cases) } }), /refused/);
+    assert.equal(fs.readFileSync(file, "utf8"), before);
+    assert.deepEqual(names(dirOf()), [STORE_FILE]);
+    assert.equal(readStore({ env, slug: SLUG }).length, 2);
+    // Control: the good freeze is added.
+    assert.equal(add({ frozen: good }).added, 2);
+  });
+}
