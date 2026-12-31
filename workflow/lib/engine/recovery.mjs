@@ -672,7 +672,7 @@ function targetPrKnown(snap, run) {
 
 // Whether the resume message may go out now: the agent takes it (a first send records the intent), or the provider
 // conversation changed since the suspension (the run is given up). False: wait or given up.
-async function intentReady({ engine, run, hold, giveUp, now }, backend, agent, intent) {
+export async function intentReady({ engine, run, hold, giveUp, now }, backend, agent, intent) {
   const changed = run.providerSessionKey && agent.sessionKey && agent.sessionKey !== run.providerSessionKey;
   if (hold.intent) {
     if (changed) giveUp("The provider conversation changed and cannot be safely resumed.");
@@ -682,8 +682,15 @@ async function intentReady({ engine, run, hold, giveUp, now }, backend, agent, i
     if (agent.status === "error" || changed) giveUp("The original agent cannot accept a resume message.");
     return false;
   }
-  updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
-  return true;
+  // Under the run lock, and only while the run is still suspended: a hand-off that cancelled it first wins, and no
+  // resume message goes to the old session.
+  let wrote = false;
+  updateRun(engineState(engine), run.run, (cur) => {
+    if (cur.state !== "suspended") return null;
+    wrote = true;
+    return { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } };
+  }, now);
+  return wrote;
 }
 
 // Whether the bound session already holds the report schema: a session APM created got it in its first prompt, so its

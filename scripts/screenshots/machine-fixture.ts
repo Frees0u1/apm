@@ -55,6 +55,17 @@ export function machineFixture(repo: string, profile: string) {
         },
         status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null },
       },
+      {
+        // Off: a person's pause with no expiry
+        name: "muse", allowed: true, running: [], repos: [repo], pausedRepos: [repo], allPaused: true,
+        pause: { id: "off-muse", kind: "pause", provider: "muse", at: ago(40 * minute), by: "ann", reason: "paused muse" },
+        quota: {
+          error: null, plan: null, windows: [
+            { id: "five_hour", name: "Session", usedPercent: 22, resetsAt: ago(-120 * minute), pool: null, blocked: false, history: samples([22]) },
+          ],
+        },
+        status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null },
+      },
     ],
     decisions: [{ key: "provider:codex", decision: machineDecision(ago(5 * minute)), repos: [{ repo, id: "d-901" }], at: ago(5 * minute) }],
     badgeCount: 2,
