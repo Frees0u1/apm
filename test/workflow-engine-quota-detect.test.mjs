@@ -541,6 +541,62 @@ test("recovery probe gate (#1558): an active probe run and an intent-bearing sus
   assert.equal(gate().detail, "waiting for the quota recovery probe", "a suspended run with a resume intent");
 });
 
+test("recovery probe fact (#2690): a waiting probe gives kind probe and the probe fact; the legacy fields stay; the fact clears when the probe ends", async (t) => {
+  const { recoveryProviderStatus, expireQuotaProbes, recordQuotaRejection } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [] });
+  const status = () => recoveryProviderStatus(engine, engine.now())("claude");
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", run: "probe2" }, engine.now()), engine.now());
+  const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+  runs.transition(dir, r.run, "starting", {}, engine.now());
+  runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+  assert.equal(status().kind, undefined, "no probe: no kind");
+  runs.updateRun(dir, r.run, { quotaProbe: "claude" }, engine.now());
+  const waiting = status();
+  assert.deepEqual({ available: waiting.available, hard: waiting.hard, detail: waiting.detail }, { available: false, hard: true, detail: "waiting for the quota recovery probe" });
+  assert.equal(waiting.kind, "probe");
+  assert.deepEqual(waiting.probe, { provider: "claude", run: "probe2", issue: 12, role: "implementer", awaiting: null, usage: "unknown" });
+  runs.updateRun(dir, r.run, { permissions: { q1: "pending" } }, engine.now());
+  assert.equal(status().probe.awaiting, "permission", "a pending ask on the probe run");
+  advance(21 * 60_000);
+  expireQuotaProbes(engine);
+  assert.equal(status().kind, undefined, "an expired probe leaves no fact");
+  assert.equal(status().probe, undefined);
+  runs.updateRun(dir, r.run, { quotaProbe: "claude" }, engine.now());
+  assert.equal(status().kind, "probe");
+  runs.updateRun(dir, r.run, { quotaProbe: null }, engine.now());
+  assert.equal(status().probe, undefined, "a passed probe leaves no fact");
+  recordQuotaRejection(dir, { pool: "claude", retryAt: engine.now() + 3_600_000 }, engine.now());
+  const rejected = status();
+  assert.equal(rejected.kind, undefined, "another rejection is not a probe");
+  assert.equal(rejected.probe, undefined);
+  assert.match(rejected.detail, /provider rejected quota/);
+});
+
+test("recovery probe fact (#2690): usage is below only for a measured reading newer than the probe's start", async (t) => {
+  const { recoveryProviderStatus } = await import("../workflow/lib/engine/recovery.mjs");
+  const { normalizeUsage, writeUsage } = await import("../workflow/lib/engine/quota.mjs");
+  const { dir, mem, engine, advance } = setup(t, { issues: [] });
+  engine.config = { ...engine.config, quota: { ...engine.config.quota, enabled: true, pausePercent: 90 } };
+  const r = runs.createRun(dir, runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", run: "probe3" }, engine.now()), engine.now());
+  const h = mem.create({ labels: { "apm.repo": "acme/widgets", "apm.run": r.run }, prompt: "work" });
+  runs.transition(dir, r.run, "starting", {}, engine.now());
+  runs.transition(dir, r.run, "running", { backend: h }, engine.now());
+  const dispatchedAt = engine.now();
+  runs.updateRun(dir, r.run, { quotaProbe: "claude", delivery: { dispatchedAt: new Date(dispatchedAt).toISOString() } }, engine.now());
+  const usageOf = (fetchedAt, windows) => writeUsage(dir, normalizeUsage({ providers: [{ providerId: "claude", status: "available", fetchedAt: new Date(fetchedAt).toISOString(), windows }] }, engine.now()));
+  const window = { id: "5h", label: "5h", usedPct: 20, resetsAt: null };
+  const probeUsage = () => recoveryProviderStatus(engine, engine.now())("claude").probe.usage;
+  advance(60_000);
+  usageOf(dispatchedAt - 10_000, [window]);
+  assert.equal(probeUsage(), "unknown", "a reading from before the probe started proves nothing");
+  usageOf(engine.now(), [window]);
+  assert.equal(probeUsage(), "below", "a fresh measured reading under the threshold");
+  usageOf(engine.now(), [{ ...window, usedPct: 95 }]);
+  assert.equal(probeUsage(), "unknown", "a reading over the threshold is not below");
+  usageOf(engine.now(), [{ ...window, resetsAt: new Date(engine.now() - 1000).toISOString() }]);
+  assert.equal(probeUsage(), "unknown", "every window past its reset leaves no measurement");
+});
+
 test("Slice 4: a quota probe that never ends expires after 20 minutes and clears the claim", async (t) => {
   const { expireQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
   const { dir, mem, engine, advance } = setup(t, { issues: [] });

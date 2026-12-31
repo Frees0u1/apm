@@ -8,9 +8,10 @@ import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admi
 import { runTitle, stateFromAgent, withPr } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
+import { pendingAsks } from "./permissions.mjs";
 import { providerFetchedAt, readUsage, readUsageHistory, usageAvailable, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, QUOTA_RESUME_GONE, transition, updateRun } from "./runs.mjs";
-import { readBinding, recordSessionKitVersion, requeueTurn, stallKey, unstallBinding } from "./implementers.mjs";
+import { readBinding, recordSessionGuidance, recordSessionKitVersion, requeueTurn, stallKey, unstallBinding } from "./implementers.mjs";
 import { clearStall, readStalls } from "./stalls.mjs";
 import { retargetReviewer, reviewerHeadOf } from "./reviews.mjs";
 import { readQueue, samePath } from "./store.mjs";
@@ -296,7 +297,30 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
       const pool = run.quotaProbe ?? run.suspension.pool;
       return parseTarget(pool).provider === provider && (target === provider || pool === target);
     });
-    if (probe) return { available: false, hard: true, detail: "waiting for the quota recovery probe" };
+    if (probe) {
+      // `usage` is "below" only when a measured window is under the threshold and the reading is newer than the probe's
+      // start (a reading from before the rejection proves nothing). A guard that is off, an unknown usage and "no
+      // windows" stay "unknown". The read has no side effect (startWork: false).
+      const u = usage(target, { startWork: false });
+      const probeSince = Date.parse(probe.delivery?.dispatchedAt ?? probe.suspension?.intent?.at ?? "");
+      const fetchedAt = Date.parse(providerFetchedAt(usageData, target) ?? "");
+      const fresh = Number.isFinite(probeSince) && Number.isFinite(fetchedAt) && fetchedAt > probeSince;
+      const below = fresh && Boolean(u?.available) && !["usage unknown", "guard off", "no windows"].includes(u.detail);
+      return {
+        available: false,
+        hard: true,
+        detail: "waiting for the quota recovery probe",
+        kind: "probe",
+        probe: {
+          provider: target,
+          run: probe.run,
+          issue: probe.ref?.issue ?? probe.ref?.pr ?? null,
+          role: probe.role ?? null,
+          awaiting: pendingAsks([probe]).length ? "permission" : null,
+          usage: below ? "below" : "unknown",
+        },
+      };
+    }
     return usage(target, opts) ?? { available: true };
   };
 }
@@ -731,6 +755,7 @@ async function sendResume({ engine, run, hold, now, out }, backend, { decision, 
       : `Resume APM run ${run.run} after a temporary provider quota error. Continue the original task in this workspace from the current state. Check Git and GitHub for completed side effects before repeating any actions. Finish with the original apm-report for this run.`;
     await deliverMessage(backend, run.backend, message, intent.id, Boolean(hold.intent || continuation));
     if (rebuilt?.kitVersion && run.ref?.issue) recordSessionKitVersion(engine.state, run.ref.issue, rebuilt.kitVersion, now);
+    if (rebuilt?.kitVersion && run.ref?.issue) recordSessionGuidance(engine.state, run.ref.issue, rebuilt.guidanceHash ?? null, now);
   } catch (error) {
     const rejection = quotaRejection(run.provider, error, now, now, hold.failures);
     if (!rejection) {
@@ -918,6 +943,7 @@ export async function dispatchContinuation(engine, run, backend, { skillsDrift =
     return suspendRun(engine, run, rejection, { id: session.previousTurn });
   }
   if (built.kitVersion && run.ref?.issue) recordSessionKitVersion(engine.state, run.ref.issue, built.kitVersion, now);
+  if (built.kitVersion && run.ref?.issue) recordSessionGuidance(engine.state, run.ref.issue, built.guidanceHash ?? null, now);
   // A PR may exist now: the session's name follows (`#2/impl` becomes `#2/PR5/impl`). Best effort, after the turn is sent.
   const title = runTitle(withPr(run, session.job?.pr), built.title);
   if (!isExternal(run.backend) && typeof backend.rename === "function" && title !== (agent.title ?? null)) {

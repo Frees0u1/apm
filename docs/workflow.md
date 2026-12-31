@@ -105,6 +105,7 @@ Orphans are leftover worktrees, local branches, agents, Paseo workspaces or proj
 - `apm-flow cleanup --orphans` removes orphans, requires a fresh engine snapshot (at most 10 minutes old), and skips anything with uncommitted changes, unpushed commits, or a running agent (printing why and exiting 1).
 - A branch whose PR was squash-merged is removed when its tip is inside the merged PR's head; commits after that head or a failed lookup keep it. If that head is not in the local repository, cleanup fetches it first. A head that cannot be fetched keeps the branch, and the reason says so. Pass `--force` to remove those too.
 - Worktrees APM did not create are listed as "not APM's" and are never touched. See [engine.md](../workflow/spec/engine.md).
+- Some provider CLIs make a temporary folder for each session (`muse-<12 hex>`) and leave it after the session ends. `apm-flow cleanup --session-tmp` removes the folders of ended sessions. It needs no engine snapshot. `--dry-run` lists the folders and their total size and removes nothing. A folder stays when a live process uses it, when anything in it changed in the last 24 hours, or when the probe for live processes fails. `apm-flow doctor` warns with the `session-tmp` check. See [development.md](development.md#test-slots).
 
 ## Throughput
 
