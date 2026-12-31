@@ -1647,6 +1647,94 @@
       },
       "x-apm-scope": "policy"
     },
+    "mcp": {
+      "type": "object",
+      "properties": {
+        "servers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "enum": [
+                  "stdio",
+                  "http",
+                  "sse"
+                ],
+                "description": "stdio starts `command`; http and sse connect to `url`"
+              },
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "description": "stdio only: the program to start"
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "stdio only: its arguments"
+              },
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "description": "http and sse only: an http or https URL"
+              },
+              "env": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Z_][A-Z0-9_]*$"
+                },
+                "description": "stdio only: names of environment variables of the engine process. The engine reads each value at agent start and never stores it"
+              },
+              "headers": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string",
+                  "pattern": "^[A-Z_][A-Z0-9_]*$"
+                },
+                "propertyNames": {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*$"
+                },
+                "description": "http and sse only: header name to the name of an environment variable of the engine process that holds the full header value"
+              },
+              "roles": {
+                "type": "array",
+                "items": {
+                  "enum": [
+                    "implementer",
+                    "planner",
+                    "verifier",
+                    "reviewer",
+                    "setup",
+                    "follow-up"
+                  ]
+                },
+                "minItems": 1,
+                "description": "the roles that get the server (default: implementer, planner, verifier, reviewer)"
+              },
+              "enabled": {
+                "type": "boolean",
+                "description": "false keeps the entry and passes it to no agent",
+                "default": true
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+          },
+          "description": "server name to entry. The engine passes the enabled servers of a role to Paseo as mcpServers when it starts an agent. Values of secrets stay in the engine environment: the config holds variable names only. Only settings.yml (and repos.<owner/repo> there) sets it",
+          "default": {}
+        }
+      },
+      "x-apm-scope": "policy",
+      "x-apm-home": "settings",
+      "description": "MCP servers that the engine gives to agents at start (workflow/spec/config.md)"
+    },
     "labels": {
       "type": "array",
       "items": {

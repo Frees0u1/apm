@@ -281,7 +281,7 @@ const P2: Record<string, Home> = {
   engine: "settings", state: "settings", supervisor: "settings", stats: "settings", quota: "settings",
   providers: "settings", "providers.<name>.models": "profile", "providers.<name>.roles": "profile", "providers.<name>.efforts": "profile",
   "providers.<name>.pools.<pool>.models": "profile", "providers.<name>.pools.<pool>.roles": "profile", "providers.<name>.pools.<pool>.efforts": "profile",
-  schedule: "settings", followUps: "settings", verifier: "settings",
+  schedule: "settings", followUps: "settings", verifier: "settings", mcp: "settings",
   "permissions.rules": "repo", "permissions.trustedDomains": "repo", "permissions.readable": "settings", "permissions.loopbackPorts": "settings",
   "permissions.policies": "settings", "permissions.askTimeout": "settings", "permissions.askTimeoutFatal": "settings",
   "permissions.repeatedDenials": "settings", "permissions.repeatedAllows": "settings",

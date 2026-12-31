@@ -311,6 +311,43 @@ Every key is optional except `maintainers` and `labels`.
 
 The board checks `maintainers` (when set; unset is an `apm-flow` error but not a board one), `intake`, `issueTypes` and the label groups with the same rules as `apm-flow` (`server/workflow.ts` and `workflow/lib/config.mjs`, kept aligned by `test/workflow-align.test.mjs`); a bad key falls back to its default with the error shown in the board's About (the workflow file row of the repository). The board's issue formats are the repository's own issue forms (`.github/ISSUE_TEMPLATE/*.yml`, `config.yml` excepted), else the kit's (`workflow/templates/github/ISSUE_TEMPLATE`).
 
+## MCP servers (`mcp.servers`)
+
+`mcp.servers` declares MCP servers that the engine gives to agents at start (#2737). The key is optional. Without it, nothing changes.
+
+- **Home.** `settings.yml` and `repos.<owner/repo>.mcp.servers` in `settings.yml`. A server of the repository section replaces the top-level server of the same name. A server with another name is added. The repository config, a machine profile and a runtime override refuse `mcp`. The error names `settings.yml`. A runtime override that was stored earlier has no effect and gives a warning. The reason: a server entry starts a program and names secrets on the machine, so a PR must not set it.
+- **Entry.** `{type, command, args, url, env, headers, roles, enabled}`.
+  - `type` is required: `stdio`, `http` or `sse`.
+  - A `stdio` entry needs `command`, takes `args` and `env`, and has no `url` or `headers`.
+  - An `http` or `sse` entry needs an `http` or `https` `url`, takes `headers`, and has no `command`, `args` or `env`.
+  - `env` is a list of variable names. `headers` maps a header name to a variable name. The variable holds the full header value, for example `Bearer <token>`. A variable name matches `^[A-Z_][A-Z0-9_]*$`. A literal secret does not match, so the config cannot hold one.
+  - A server name matches `^[A-Za-z0-9][A-Za-z0-9_-]*$`, so it fits the permission entry `mcp <server>/<tool>`.
+  - `roles` takes values from the dispatch roles. The default is `implementer`, `planner`, `verifier` and `reviewer`.
+  - `enabled` is `true` by default. `false` keeps the entry and passes it to no agent.
+- **Start.** When `createAgent` creates an agent, `sessionMcpServers(config, role, env)` (`workflow/lib/engine/mcp-servers.mjs`) selects the enabled servers of the role. It reads each variable from the environment of the engine process and gives `backend.create` the map `mcpServers`. The Paseo backend puts the map in the create options only when it is not empty. The values live only in that call. The run record, the start intent, the binding and its `launch`, events, prompts and `apm-flow config` output never hold them. Paseo itself can store the options that it receives: that is outside the control of the engine.
+- **Missing variable.** The engine starts the agent without that server. It appends the event `run.mcp` `{ run, server, variables }`, with the server name and the variable names only.
+- **Bound sessions.** A changed declaration applies only to agents that start after the change. It does not replace a bound session, because `launchChanged` compares only the `launch` record, and `launch` holds no MCP data.
+- **Not in this section.** Provider support facts, the doctor warning, `mcp list` and the MCP guide are tracked in #2738.
+
+Example `settings.yml`:
+
+```yaml
+mcp:
+  servers:
+    docs:
+      type: http
+      url: https://mcp.example.com/mcp
+      headers: { Authorization: DOCS_MCP_AUTHORIZATION }
+      roles: [implementer, planner]
+    tracker:
+      type: stdio
+      command: npx
+      args: ["-y", "example-tracker-mcp"]
+      env: [TRACKER_TOKEN]
+```
+
+A server is only useful when agents know when to use it. Add a line to `guidance` in `.github/apm/config.yml`, for example: `Use the docs MCP server to look up the public API before you change it. Do not paste its output into GitHub text.`
+
 ## Providers
 
 The adapter table in [`workflow/lib/providers.mjs`](../lib/providers.mjs) knows these providers:
@@ -427,6 +464,7 @@ The table gives the home of each top-level key of `SCHEMA` in [`shared/config-sc
 | `schedule` | settings | `apm-flow schedule install` writes launchd or cron jobs on this machine. |
 | `followUps` | settings | It sets when the maintainer gets follow-up reports. |
 | `verifier` | settings | It sets timing of the engine on this machine, as `engine` does. |
+| `mcp` | settings | `mcp.servers` starts programs and names secrets on this machine. A PR must never set it, so the repository file, a profile and a runtime override refuse it (section P4, [MCP servers](#mcp-servers-mcpservers)). |
 | `permissions` | none | The parent has no home. Each child has its own home. |
 | `permissions.rules` | repo | These are the rules that the repository shares by PR. Local rules are permission items in `permissions.yml` (section P10). |
 | `permissions.trustedDomains` | repo | The sites are the documentation of the stack of the repository. A PR shows each new site to the reviewer. |
@@ -494,6 +532,7 @@ The section accepts these keys only:
 | `state.keepDays` | The repository must keep its records longer. |
 | `dispatch.nonBlocking` | The maintainer answers this repository at other times. |
 | `permissions.readable`, `permissions.loopbackPorts`, `permissions.policies` | The repository needs other folders, ports or capabilities. |
+| `mcp.servers` | The repository needs an MCP server that the other repositories do not need. |
 
 Any other key in `repos.<owner/repo>` is a validation error. Examples are `providers`, `quota`, `stats`, `notify`, `engine.hostLoad` and `supervisor`, because they describe the machine or a provider account. `report.language` is one value for the person.
 
