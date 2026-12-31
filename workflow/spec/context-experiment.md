@@ -81,3 +81,11 @@ All four cells passed the 22-mature-issue target (38 / 37 / 40 / 43; 158 mature 
 
 - **Handover preflight adopted:** 4-cell main effect on handover revises per mature issue was `-0.29` (SE `0.110`, `z = -2.59 < -1.96`), consistent across concurrency windows (`-29%` to `-64%`), with no cost or merge-time regression. Rolled out to 100% of eligible implementer turns (`handoverPreflight: true` by default).
 - **Stable-prefix layout retired:** cache read share showed no lift (first request `-0.6` pp; `<1h` warm turns `0.0` pp at the `99.0%` ceiling) because Claude Code injects dynamic worktree context upstream of the user prompt and initial-request writes account for only `5.4%` of total cost. Combining `stable-prefix` with `preflight` also showed a negative interaction (`+0.58` handover revises/issue, `z = +2.62`). The original prompt layout is retained and `promptLayoutExperiment` is now a retired no-op.
+
+## Planned Eva trials
+
+The studies above grant no permission for [Eva strategy trials](../../docs/project-eva/README.md#experimental-scope).
+Require the local `strategyTrials` grant and explicit maintainer selection of the repository and tasks before assignment.
+Exclude unselected requests. Keep synthetic cases offline. Freeze the baseline and bound exposure before the first assignment.
+Stop on revocation, harm or excess cost. Keep the baseline if evidence is incomplete.
+A trial result cannot authorize rollout or change a shared prompt, profile or kit default.

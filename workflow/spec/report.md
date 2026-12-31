@@ -632,6 +632,14 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Blind spot.** A call that the compiled rules of a provider allow never reaches the broker. The event log does not record it, and these measures do not count it. `blindSpot` holds this sentence, and the report shows it.
 
+## Planned Eva experiment data
+
+The [experimental phases](../../docs/project-eva/README.md#experimental-scope) must leave Phase 1 reads and manual reports independent.
+A proposal is local evidence. It grants no publication authority.
+Never collect cases, create experiment storage or migrate experiment data on a Stats read, report run or ordinary engine tick.
+After permission, keep separate stores per repository for cases, trial outcomes and recovery records.
+Limit bytes, case count and retention time. Expire disposable data without deleting Phase 1 history or unresolved recovery evidence.
+
 ## Offline report
 
 [`scripts/eva/report.mjs`](../../scripts/eva/report.mjs) runs the Phase 1 chain in one local command, `npm run eva:report`. It exports `generateReport`, `renderSummary` and `main`. The command is offline. It makes no network call and no GitHub call. It imports no engine module. It never writes the engine state directory. It publishes nothing. It does not change supervisor authority, dispatch, the engine tick or `watch.json`. It runs no test and no coverage tool: the caller gives the lcov file.
