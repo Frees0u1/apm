@@ -77,7 +77,7 @@ export function ThresholdButtons({ cardKey, th, values, expanded, hidden, saved,
   const t = useT();
   const zone = useBoardTimeZone();
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", maxWidth: "100%", alignItems: "center", columnGap: space[1], minHeight: 28 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", maxWidth: "100%", alignItems: "center", columnGap: space[1], rowGap: space[1], minHeight: 28 }}>
       {/* The title only names the row: each chip label already carries the meaning, so a screen reader skips it. */}
       <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ ...type.caption, color: c.foregroundMuted }}>{t("engine.thresholds.title")}</Text>
       {THRESHOLD_FIELDS.map((field) => (
@@ -219,7 +219,7 @@ export function AutoSwitch({ on, label, hint, disabled, onPress }: { on: boolean
   }, [on, reduceMotion, x, k]);
   return (
     <Press accessibilityRole="switch" accessibilityLabel={label} accessibilityHint={hint} aria-checked={on} accessibilityState={{ checked: on }}
-      disabled={disabled} hover={false} hitSlop={{ top: 10, bottom: 10 }} onPress={onPress}
+      disabled={disabled} hover={false} hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }} onPress={onPress}
       style={{ minHeight: 24, justifyContent: "center", marginRight: -space[1] / 2 }}>
       <Animated.View style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE * 2, justifyContent: "center", backgroundColor: k.interpolate({ inputRange: [0, 1], outputRange: [colors.off, colors.on] }) }}>
         <Animated.View style={{ width: 16, height: 16, borderRadius: radius.pill, backgroundColor: on ? colors.onInk : colors.offThumb, transform: [{ translateX: x }] }} />

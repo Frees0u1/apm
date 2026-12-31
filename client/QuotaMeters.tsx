@@ -23,7 +23,9 @@ import { DIAL_SIZE, gaugePosition, dialCentre, dialCentreKind, dialCentreRing, d
 const METER_SIZE = 52;
 // The caption under a dial: the window of the centre figure, and that the figure is what is left.
 const DIAL_CAPTION = { weekly: "engine.provider.dialWeekLeft", session: "engine.provider.dialSessionLeft" } as const;
-const UNIT_SIZE = 9; // the unit after a figure inside a ring
+const UNIT_SIZE = 9;
+const UNIT_SIZE_LONG = 8;
+const CENTRE_MAX_WIDTH = 44; // the inner edge of the ring; a figure of 4 or more characters (0.52, <0.01) uses a smaller size // the unit after a figure inside a ring
 const METER_WIDTH = 64; // room for the reset countdown below the ring
 
 const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 100% left" fits on one line
@@ -71,8 +73,8 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget, note }: { re
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: METER_SIZE, height: METER_SIZE, alignItems: "center", justifyContent: "center" }}>
           <Icon icon={{ svg }} size={METER_SIZE} />
           {centre ? (
-            <Text numberOfLines={1} style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>
-              {centre.n}{centre.unit ? <Text style={{ fontSize: UNIT_SIZE, fontWeight: "500" }}>{centre.unit}</Text> : null}
+            <Text numberOfLines={1} style={{ position: "absolute", maxWidth: CENTRE_MAX_WIDTH, fontSize: centre.n.length > 3 ? type.caption.fontSize : type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>
+              {centre.n}{centre.unit ? <Text style={{ fontSize: centre.n.length > 3 ? UNIT_SIZE_LONG : UNIT_SIZE, fontWeight: "500" }}>{centre.unit}</Text> : null}
             </Text>
           ) : null}
         </View>
@@ -125,7 +127,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget, note }: { re
           // recomputes it on render. The gauge speed above still reads the session window only.
           const estimateMs = exhaustionEstimate(poolWindows, now);
           const estimateText = estimateMs == null ? null : t("engine.providers.exhaustion", { time: formatDurationMs(estimateMs) });
-          const speedCentre = s ? { n: speedHourText(s.perMinute), unit: " %/h" } : { n: "–", unit: null };
+          const speedCentre = s ? { n: speedHourText(s.perMinute), unit: "%/h" } : { n: "–", unit: null };
           const noSpeed = t("engine.provider.noSpeed");
           const speedFace = !row ? null : showChart
             ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track, { labelColor: c.foregroundMuted }), null, hotText, hasPoints ? "%/h" : noSpeed, null, null, { pressed: true, onPress: toggleChart })
