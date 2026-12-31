@@ -634,7 +634,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 ## Replay cases
 
-[`scripts/eva/experiments/cases.mjs`](../../scripts/eva/experiments/cases.mjs) defines the replay case format and the deterministic freeze of Phase 1 output into cases. The module is pure. It reads no file, makes no network call, reads no clock and no `process` state, and imports no engine code. It stores nothing. The store and the replay gate are separate work. No engine tick, no command and no Stats read loads the module.
+[`scripts/eva/experiments/cases.mjs`](../../scripts/eva/experiments/cases.mjs) defines the replay case format and the deterministic freeze of Phase 1 output into cases. The module is pure. It reads no file, makes no network call, reads no clock and no `process` state, and imports no engine code. It stores nothing. Only the [Replay case store](#replay-case-store) loads it, and only after the replay grant. No engine tick, no Stats read and no other command loads the module.
 
 **Format.** `{ v, kind, id, repository, base, environment, input, expected, pair, group, split, source }`.
 
@@ -683,6 +683,42 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 **Scope of a group.** A group key and a split are valid only inside one freeze. A later freeze can add a link or a smaller case `id`, and then the same case gets another group key and possibly another split. A store that keeps cases of several freezes for one repository must keep the first split of each stored `(repository, base, input.ref, expected)`, or freeze the whole store again at once. Otherwise one failure can be in both splits and the holdout leaks.
 
 **Determinism.** `freezeCases({ repository, environment, samples, failures, evidence, holdoutPercent })` returns `{ v, kind: "eva.cases", repository, cases, exclusions, counts }`. The caller gives the environment, so the freeze reads no process state. `cases` sort by group, then `id`. `exclusions` sort by reason, then `ref`. Two freezes of the same input give byte-identical serialized output, also when the input lists are in another order.
+
+## Replay case store
+
+[`scripts/eva/cases.mjs`](../../scripts/eva/cases.mjs) is the command `npm run eva:cases`. [`scripts/eva/experiments/case-store.mjs`](../../scripts/eva/experiments/case-store.mjs) is the store. They freeze Phase 1 output with `freezeCases` and keep the cases of one repository. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for that repository. The command does not run replays or isolated checks.
+
+**Command.** `npm run eva:cases -- --repo <owner/repo> [flags]`.
+
+| Flag | Meaning |
+|---|---|
+| `--repo` | Required. The command takes no repository name from git, so it does no I/O before the gate. |
+| `--report` | The Phase 1 `report.json`. Default `.apm/eva/report.json`. The command reads the result of the `failures` collector. |
+| `--history` | The history folder. Default `.apm/eva/history`. The command reads `samples/*.jsonl` with a plain read. It makes no folder and takes no writer lock. |
+| `--evidence` | An optional regression evidence file for `parseRegressionEvidence`. |
+| `--max-cases`, `--max-bytes`, `--max-age-days` | Lower limits. A value must be a positive integer that is not above its default. |
+| `--prune-only` | Remove expired cases and leftover scratch files. Read no input and freeze nothing. |
+
+**Gate first.** The first step is `experimentGrant({ slug, capability: "replay" })`. The file imports only Node built-ins and the gate. After a yes, it loads the store and the freeze module with `import()`. With no grant, the command writes the reason to stderr and exits 1. It reads no input, loads no experiment module and makes no file. A grant for another repository or another capability gives the same result.
+
+**Layout.** The store is one file, `cases.json`, in `experimentDir(slug, "replay")`. It holds `{ v, kind: "eva.case-store", repository, cases: [{ storedAt, case }] }`. Each `case` is a validated [replay case](#replay-cases). The store never writes under `.apm/eva/history/`, the report store or the folder of another repository. A store file that names another repository (two slugs can share one folder key) or that fails validation is refused and left as it is.
+
+**Limits.** `DEFAULT_CASE_LIMITS` is `maxCases` 5000, `maxBytes` 8 MiB (the size of `cases.json`) and `maxAgeDays` 90. If the merged store is above `maxCases` or `maxBytes`, the command refuses, exits 1 and writes nothing. The expiry of that run is not written either.
+
+**Merge.** The store adds a pair whole or not at all. If either case of a new pair has the `id` of a stored case, the store drops both new cases, and the stored cases keep their first `group` and `split` (see [Scope of a group](#replay-cases)). This also holds when a later freeze gives a stored detect case another control. A new pair takes `storedAt` of the run. Before any write, each new case must pass `parseCase`, belong to the repository and have its `pair` in the same freeze, and the partner must point back. Otherwise the run throws and writes nothing.
+
+**Expiry.** A case expires when `storedAt` is more than `maxAgeDays` old. The case and its `pair` expire together. After that pass, the store also drops each case whose `pair` is not stored, so no control stays alone. Each store run and each prune applies it.
+
+**Cleanup.** `--prune-only` removes expired cases and the scratch files `.cases.json.<8 hex digits>.tmp` of an interrupted write. It touches no other name, no symlink and no folder, and nothing outside the store folder.
+
+**Cancellation and revocation.** The store checks the grant again before each write and each prune, and the write checks it and the abort signal again just before the rename. SIGINT aborts the run. An abort or a revoked grant before the rename leaves the old `cases.json` as it was and no temp file.
+
+**Recovery.**
+
+- A refusal for a full store: run `--prune-only`, or set a lower `--max-age-days`, or move `cases.json` away to start a new store. A flag cannot raise a limit above its default.
+- A damaged `cases.json`: the command names the problem. Move the file away and run the command again.
+- A leftover scratch file after a crash: run `--prune-only`.
+- To stop at once: remove `replay` from the grant in `settings.yml`. The next call is refused. Stored files stay until you delete the folder.
 
 ## Planned Eva experiment data
 

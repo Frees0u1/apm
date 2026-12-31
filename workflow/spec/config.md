@@ -39,7 +39,7 @@ After a GitHub repository rename, update the checkout's `origin` and the reposit
 
 ## Eva experiment permissions
 
-[Project Eva](../../docs/project-eva/README.md#experimental-scope) defines the contract. The permission gate is available. No experiment feature uses it yet.
+[Project Eva](../../docs/project-eva/README.md#experimental-scope) defines the contract. The permission gate is available. One experiment feature uses it: `npm run eva:cases` needs the `replay` capability. See [Replay case store](report.md#replay-case-store) for its limits, cleanup and recovery steps.
 Only a local maintainer can opt in through `repos.<owner/repo>.experiments.eva` in `settings.yml`. Edit the file by hand.
 The node is closed. Its keys are `enabled` and the capabilities `replay`, `issueIntake`, `strategyTrials` and `rollout`.
 Each value is `true` or `false`. Each key defaults to false.

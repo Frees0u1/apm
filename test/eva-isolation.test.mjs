@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test, { mock } from "node:test";
 import { pathToFileURL } from "node:url";
+import { main as casesCommand } from "../scripts/eva/cases.mjs";
 import { settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { evaCounts } from "../workflow/lib/cli/eva.mjs";
@@ -403,5 +404,78 @@ test("conflicting settings: a profile, the repository file and a runtime overrid
     alone.cleanup();
     clash.cleanup();
     open.cleanup();
+  }
+});
+
+// ---- eva:cases: the replay command ------------------------------------------------------------------------------
+
+const casesMain = async (m, argv, over = {}) => {
+  const calls = { read: [], store: 0, out: "", err: "" };
+  const code = await casesCommand(argv, {
+    env: m.env,
+    now: Date.parse("2026-12-20T00:00:00Z"),
+    readInput: ({ kind }) => {
+      calls.read.push(kind);
+      return kind === "history" ? [] : kind === "report" ? JSON.stringify({ collectors: [] }) : null;
+    },
+    importStore: () => {
+      calls.store++;
+      return import("../scripts/eva/experiments/case-store.mjs");
+    },
+    out: { write: (s) => (calls.out += s) },
+    err: { write: (s) => (calls.err += s) },
+    ...over,
+  });
+  return { code, ...calls };
+};
+
+test("eva:cases: the command statically imports only Node built-ins and the gate, and its walk reaches no experiment module", () => {
+  const src = fs.readFileSync(path.join(PACKAGE_ROOT, "scripts/eva/cases.mjs"), "utf8");
+  assert.deepEqual([...src.matchAll(STATIC_IMPORT)].map((m) => m[1]).sort(), ["../../workflow/lib/eva-gate.mjs", "node:fs", "node:path", "node:url"]);
+  const reached = walkImports(PACKAGE_ROOT, ["scripts/eva/cases.mjs"]);
+  assert.ok(reached.has("workflow/lib/eva-gate.mjs"), "the walk sees the gate");
+  assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), []);
+  // The experiment modules load only through import() calls of the command.
+  assert.match(src, /import\("\.\/experiments\/case-store\.mjs"\)/);
+  // Control: the same walk finds the store when it starts at the store, so a static edge to it would fail the check above.
+  assert.deepEqual([...walkImports(PACKAGE_ROOT, ["scripts/eva/experiments/case-store.mjs"])].filter((f) => EXPERIMENT.test(f)).sort(), ["scripts/eva/experiments/case-store.mjs", "scripts/eva/experiments/cases.mjs"]);
+});
+
+test("eva:cases: with no grant, or for an unselected repository, it makes no file, imports no experiment module and reads no input", async () => {
+  const none = machine();
+  const wrong = machine();
+  const off = machine();
+  const ok = machine();
+  try {
+    loadVariant(wrong, "stack-go", { settings: { repos: { [OTHER]: { experiments: { eva: { enabled: true, replay: true } } } } } });
+    loadVariant(off, "stack-go", { settings: { repos: { [SLUG]: { experiments: { eva: { enabled: true, replay: false, rollout: true } } } } } });
+    loadVariant(ok, "stack-go", { settings: GRANT });
+    for (const [name, m] of [["no grant", none], ["a grant for another repository", wrong], ["another capability", off]]) {
+      const before = snapshot(m.base);
+      for (const argv of [["--repo", SLUG], ["--repo", SLUG, "--prune-only"]]) {
+        const r = await casesMain(m, argv);
+        assert.equal(r.code, 1, name);
+        assert.match(r.err, /eva:cases is off:/, name);
+        assert.deepEqual(r.read, [], `${name}: no input read`);
+        assert.equal(r.store, 0, `${name}: no experiment module imported`);
+      }
+      assert.deepEqual(snapshot(m.base), before, `${name}: no file made`);
+    }
+    // A missing --repo does no I/O either.
+    assert.equal((await casesMain(none, [])).code, 1);
+    // Control: with the grant the same command reads its input, imports the store and makes the file.
+    const before = snapshot(ok.base);
+    const r = await casesMain(ok, ["--repo", SLUG]);
+    assert.equal(r.code, 0, r.err);
+    assert.deepEqual(r.read, ["report", "history"]);
+    assert.equal(r.store, 1);
+    const added = Object.keys(snapshot(ok.base)).filter((f) => !(f in before));
+    assert.deepEqual(added.map((f) => path.basename(f)), ["cases.json"]);
+    assert.ok(added[0].includes(path.join("experiments", "eva", "replay")));
+    // Control: a revoked grant stops the next run at once.
+    fs.writeFileSync(settingsPath(ok.env), "profiles: {default: default}\n");
+    assert.equal((await casesMain(ok, ["--repo", SLUG])).code, 1);
+  } finally {
+    for (const m of [none, wrong, off, ok]) m.cleanup();
   }
 });
