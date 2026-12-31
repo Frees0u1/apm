@@ -243,7 +243,9 @@ export function EvaGroup({ view, window, repo, keptAt, onRetry }: EvaGroupProps)
   } else if (view.kind === "failed") {
     body = null;
   } else if (view.kind === "partial") {
-    body = <EvaRetry text={t("stats.eva.partial", { reason: view.reason })} onRetry={onRetry} />;
+    // One Retry: a later failed read shows its error in the same row as the limit notice.
+    const stop = t("stats.eva.partial", { reason: view.reason });
+    body = <EvaRetry text={view.error ? `${t("stats.eva.failed", { error: view.error })} ${stop}` : stop} onRetry={onRetry} />;
   } else {
     body = view.empty ? <Panel><EmptyLine text={t("stats.eva.empty")} /></Panel> : <Sections eva={view.eva} window={window} repo={repo} />;
   }
@@ -256,7 +258,7 @@ export function EvaGroup({ view, window, repo, keptAt, onRetry }: EvaGroupProps)
         {keptAt !== null ? <Text accessibilityRole="text" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("stats.eva.kept", { age: age(new Date(keptAt).toISOString()) })}</Text> : null}
         {updated ? <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updated}</Text> : null}
       </View>
-      {error ? <EvaRetry text={t("stats.eva.failed", { error })} onRetry={onRetry} /> : null}
+      {error && view.kind !== "partial" ? <EvaRetry text={t("stats.eva.failed", { error })} onRetry={onRetry} /> : null}
       {body}
     </View>
   );

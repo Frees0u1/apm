@@ -221,7 +221,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
       <>
         {failed ? <Banner text={t("stats.readFailed", { error: failed })} onRetry={() => void q.refetch()} /> : null}
         {failed && !shown ? evaKnown : pending ? (
-          <View aria-busy accessibilityLabel={t("stats.loadingA11y")} style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
+          <View aria-busy accessibilityLabel={t("stats.loadingA11y")} style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} />{evaKnown}</View>
         ) : state === "empty" ? (
           <View style={{ gap: space[6] }}>
             <Empty title={t("stats.empty.title", { window: t(`stats.window.last.${win}`) })} text={next ? t("stats.empty.text") : undefined}>
