@@ -50,9 +50,11 @@ const unamp = (s: string) => s.replace(/&amp;/gi, "&");
 export function imagesOf(body: string, repo: string, number: number): PrImage[] {
   const text = withoutCode(body);
   const defs = new Map<string, string>();
-  for (const m of text.matchAll(/^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?/gm)) defs.set(refKey(m[1]), m[2]);
+  // Every part is bounded and no label or caption crosses a line: the body is the PR author's text, and an unbounded
+  // scan from each start would take quadratic time on a crafted body.
+  for (const m of text.matchAll(/^ {0,3}\[([^\]\n]{1,1000})\]:[ \t]*<?([^\s>]{1,2000})>?/gm)) defs.set(refKey(m[1]), m[2]);
   const found: { caption: string; url: string }[] = [];
-  const re = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?\s*(?:(?:"[^"]*"|'[^']*')\s*)?\)|!\[([^\]]*)\]\[([^\]]*)\]|<img\b[^>]*>/gi;
+  const re = /!\[([^\]\n]{0,1000})\]\(\s*<?([^)\s>]{1,2000})>?\s*(?:(?:"[^"\n]{0,1000}"|'[^'\n]{0,1000}')\s*)?\)|!\[([^\]\n]{0,1000})\]\[([^\]\n]{0,1000})\]|<img\b[^>]{0,2000}>/gi;
   for (const m of text.matchAll(re)) {
     if (m[2] !== undefined) found.push({ caption: m[1], url: m[2] });
     else if (m[3] !== undefined) {

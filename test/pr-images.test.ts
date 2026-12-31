@@ -36,6 +36,21 @@ test("imagesOf stays fast on a body of unclosed images and long runs of blanks",
   assert.ok(Date.now() - t < 1000);
 });
 
+test("imagesOf stays fast on crafted bodies of unclosed openers at the body size limit", () => {
+  const bodies = ["![".repeat(32768), "[\n".repeat(32768), "<img ".repeat(13107), "![a](".repeat(13107), "![a][".repeat(13107), "[a]: ".repeat(13107), '![a](x "'.repeat(8192)];
+  for (const body of bodies) {
+    const t = Date.now();
+    imagesOf(body, REPO, 7);
+    assert.ok(Date.now() - t < 2000, `slow on ${JSON.stringify(body.slice(0, 8))}`);
+  }
+});
+
+test("imagesOf still reads an image whose caption and tag are within the bounds", () => {
+  const long = "c".repeat(900);
+  const body = `![${long}](${asset("a.png")})\n<img ${'data-x="y" '.repeat(100)}src="${asset("b.png")}" alt="B">`;
+  assert.deepEqual(imagesOf(body, REPO, 7).map((i) => [i.caption.length, i.kind]), [[900, "asset"], [1, "asset"]]);
+});
+
 test("an image that is not on pr-assets is a link (AC-6)", () => {
   const [i] = imagesOf("![x](https://github.com/user-attachments/assets/1)", REPO, 7);
   assert.equal(i.kind, "link");
