@@ -31,21 +31,6 @@ test("guidanceLines: the fixed frame surrounds the trimmed text (#2682 AC-3)", (
   assert.equal(lines.at(-1), GUIDANCE_FRAME.close);
 });
 
-test("guidance-rule has no importer in production code yet (#2682 AC-4)", () => {
-  const roots = ["bin", "server", "shared", "workflow", "client", "src"].map((d) => path.join(PACKAGE_ROOT, d)).filter((d) => fs.existsSync(d));
-  const hits = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.name === "node_modules" || e.name.startsWith(".")) continue;
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (/\.(mjs|js|ts|tsx)$/.test(e.name) && /guidance-rule/.test(fs.readFileSync(p, "utf8"))) hits.push(path.relative(PACKAGE_ROOT, p));
-    }
-  };
-  roots.forEach(walk);
-  assert.deepEqual(hits, []);
-});
-
 test("the kit writes no top-level guidance value: templates, init and migrate (#2682 AC-5)", () => {
   // Templates and shared profiles.
   const templates = path.join(PACKAGE_ROOT, "workflow", "templates");

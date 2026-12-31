@@ -602,3 +602,44 @@ test("a reused session is told to read the skill again after a kit version chang
   assert.match(resumeText[0], line, "the quota resume repeats the line");
   assert.equal(implementers.readBinding(filesState(dir), 12).agent.kitVersion, "kit-2", "a delivered turn records the new version");
 });
+
+test("a reused session gets repository guidance again only after it changed, and the hash is recorded after a delivered send", async (t) => {
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])], prs: [bare(55, 12)] });
+  engine.config = { ...engine.config, guidance: "Prefer small PRs.", dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {} } };
+  engine.launcher.build = (job, decision, run) => {
+    const real = createLauncher(engine.config, dir, { backend: "memory", branchExists: () => false, snapshot: () => snapshot, checkout: () => "/tmp/c", kitVersion: "kit-1" }).build(job, decision, run);
+    return { prompt: real.prompt, kitVersion: real.kitVersion, guidanceHash: real.guidanceHash, cwd: "/tmp/wt", title: "Fix it", worktreeKey: "issue-12" };
+  };
+  const recorded = () => implementers.readBinding(filesState(dir), 12).agent.guidance;
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, phase: "implement" }], engine.now());
+  const first = (await tick(engine)).started[0].run;
+  const h1 = recorded();
+  assert.ok(h1, "a new session records the hash it received");
+  assert.match(mem.byRun(first).spec.prompt, /Prefer small PRs\./);
+  mem.finish(first, report({ role: "implementer", run: first, issue: 12, pr: 55, status: "design-review", next: "maintainer" }), new Date(engine.now()).toISOString());
+  await tick(engine);
+  // Changed guidance: the send is refused first, then delivered by the quota resume. The record moves only with the delivery.
+  engine.config = { ...engine.config, guidance: "Prefer tabs." };
+  enqueueJobs(dir, [{ role: "implementer", issue: 12, pr: 55, phase: "revise" }], engine.now());
+  const send = mem.send;
+  const refused = [];
+  mem.send = (...args) => {
+    if (args[1].includes("Continue in this issue's existing workspace")) {
+      refused.push(args[1]);
+      throw new Error("⚠ Individual quota reached. Please upgrade your subscription to increase your limits.");
+    }
+    return send(...args);
+  };
+  const resumed = (await tick(engine)).started[0];
+  assert.equal(resumed.state, "suspended");
+  assert.match(refused[0], /The repository guidance changed since your last turn\.\n[^\n]*\nPrefer tabs\./);
+  assert.equal(recorded(), h1, "a refused send keeps the older hash");
+  mem.send = send;
+  advance(61_000);
+  await tick(engine);
+  const delivered = mem.sent.filter((s) => s.text?.includes("Continue in this issue's existing workspace")).map((s) => s.text);
+  assert.equal(delivered.length, 1);
+  assert.match(delivered[0], /Prefer tabs\./, "the quota resume repeats the changed text");
+  assert.notEqual(recorded(), h1);
+  assert.ok(recorded(), "a delivered turn records the new hash");
+});
