@@ -1,7 +1,7 @@
 // The captured instant of one Stats selection (docs/design.md 13.6 "One cutoff per selection"). The view captures one instant when it
 // opens a selection (repository, window, zone, and for Last day the report day) and again on each refresh: a pull, the toolbar
 // Refresh, and a refocus after the reuse period. A retry keeps the instant, so it keeps the bounds.
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { nowMs } from "./useNow.ts";
 
 // A cutoff is reused this long; the server caches a read for as long (server/stats.ts STATS_TTL).
@@ -24,7 +24,9 @@ type Cut = { sel: string; epoch: number; at: number; forced: boolean };
 
 // `sel` names the selection; another `sel` is a new open. Returns the instant (epoch ms), whether the read must bypass the server
 // cache (a refresh the user asked for), and `recapture` for the pull.
-export function useStatsCutoff(sel: string): { at: number; forced: boolean; recapture(): void } {
+// `takeForced` is true once for a forced instant, so the silent poll of a stale read does not bypass the server cache again.
+export function useStatsCutoff(sel: string): { at: number; forced: boolean; takeForced(): boolean; recapture(): void } {
+  const spent = useRef(-1);
   const e = useSyncExternalStore(subscribe, current, current);
   const [cut, setCut] = useState<Cut>(() => ({ sel, epoch: e, at: nowMs(), forced: false }));
   let live = cut;
@@ -39,5 +41,10 @@ export function useStatsCutoff(sel: string): { at: number; forced: boolean; reca
     g.addEventListener?.("focus", on);
     return () => g.removeEventListener?.("focus", on);
   }, []);
-  return { at: live.at, forced: live.forced, recapture: () => setCut((c) => ({ ...c, at: nowMs(), forced: true })) };
+  const takeForced = () => {
+    if (!live.forced || spent.current === live.at) return false;
+    spent.current = live.at;
+    return true;
+  };
+  return { at: live.at, forced: live.forced, takeForced, recapture: () => setCut((c) => ({ ...c, at: nowMs(), forced: true })) };
 }

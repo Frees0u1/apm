@@ -95,7 +95,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     // sent while it reads fresh figures (`stale`) is no good answer to keep.
     queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => keepsFresh(r, bounds, since), store: (r) => ({ window: win, data: r }) },
       async () => {
-        const r = await fetch({ repo, window: win, bounds, issues: { offset: 0, limit: STATS_FIRST }, refresh: forceNext || cut.forced || undefined });
+        const r = await fetch({ repo, window: win, bounds, issues: { offset: 0, limit: STATS_FIRST }, refresh: forceNext || cut.takeForced() || undefined });
         if (r.status === "ok" && !takesReply(bounds, r.bounds)) throw new Error(t0);
         return r;
       }),
