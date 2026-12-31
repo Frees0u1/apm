@@ -996,7 +996,7 @@ const th = (first) => compact ? '' : `<div class="tr th" role="row"><span role="
 const NOTE = `<div class="note">
   <span>Est. cost is what these tokens would cost at API list prices. It is not a bill: a subscription is not charged per token.</span>
   <span>Time is active time, without pauses over 30 minutes. Read from the Claude Code and Codex transcripts on this Paseo host; Antigravity (agy) runs are not counted yet.</span>
-  <span>* Some tokens are for a model without a price. Add it under <span class="mono">stats.prices</span> in <span class="mono">.github/apm.yml</span>.</span></div>`;
+  <span>* Some tokens are for a model without a price. Add it under <span class="mono">stats.prices</span>.</span></div>`;
 
 function statsBody() {
   return `${compact ? winSeg() : ''}<div class="st-wrap"><div class="st">${filterRow()}${totals()}
