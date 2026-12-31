@@ -69,6 +69,8 @@ const WINDOW_OPTIONS: { value: ViewWindow; labelKey: MessageKey }[] = [
 
 // The views that wait for these reads (client/tab-timings.ts).
 const STATS_VIEW: readonly string[] = ["stats"];
+// The Eva group draws on its own when its read arrives, so no tab open waits for it.
+const EVA_VIEWS: readonly string[] = [];
 
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
 export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
@@ -122,7 +124,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const ev = useQuery({
     queryKey: evaKey,
     enabled: !day.waiting && !!bounds,
-    queryFn: (ctx) => readKept(ctx, { repo, contract: agentEva, views: [], good: (r) => evaKeepsFresh(r, bounds), store: (r) => ({ window: win, data: r }) },
+    queryFn: (ctx) => readKept(ctx, { repo, contract: agentEva, views: EVA_VIEWS, good: (r) => evaKeepsFresh(r, bounds), store: (r) => ({ window: win, data: r }) },
       async () => {
         const forced = cut.takeForced("eva");
         const r = await fetchEva({ repo, window: win, bounds: bounds!, refresh: forcing() || forced || undefined });

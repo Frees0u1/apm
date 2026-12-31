@@ -65,8 +65,8 @@ const countText = (delta: number | null) => deltaText(delta, String);
 
 /* ---------- 2. Quality ---------- */
 
-export const QUALITY_OUTCOMES = ["firstPass", "rework", "blocked", "abandoned", "open", "unknown"] as const;
-export type QualityOutcome = (typeof QUALITY_OUTCOMES)[number];
+const QUALITY_OUTCOMES = ["firstPass", "rework", "blocked", "abandoned", "open", "unknown"] as const;
+type QualityOutcome = (typeof QUALITY_OUTCOMES)[number];
 const OUTCOME_LABEL: Record<QualityOutcome, MessageKey> = {
   firstPass: "stats.eva.outcome.firstPass", rework: "stats.eva.outcome.rework", blocked: "stats.eva.outcome.blocked",
   abandoned: "stats.eva.outcome.abandoned", open: "stats.eva.outcome.open", unknown: "stats.eva.outcome.unknown",
@@ -113,7 +113,7 @@ export function qualityModel(eva: Eva, t: Translate): QualityModel | null {
 /* ---------- 3. Review outcomes ---------- */
 
 export type ReviewCell = { key: string; label: string; count: number; warn: boolean };
-export type ReviewModel = { reviewer: ReviewCell[]; verifier: ReviewCell[]; missing: number; denom: string };
+type ReviewModel = { reviewer: ReviewCell[]; verifier: ReviewCell[]; missing: number; denom: string };
 
 export function reviewModel(eva: Eva, t: Translate): ReviewModel | null {
   const r = eva.reviews;
@@ -129,7 +129,7 @@ export function reviewModel(eva: Eva, t: Translate): ReviewModel | null {
 
 /* ---------- 4. CI recovery ---------- */
 
-export type CiModel = { figures: EvaFigure[]; counts: string };
+type CiModel = { figures: EvaFigure[]; counts: string };
 
 export function ciModel(eva: Eva, t: Translate): CiModel | null {
   const c = eva.ci;
@@ -165,7 +165,7 @@ export function ciModel(eva: Eva, t: Translate): CiModel | null {
 /* ---------- 5. Person work ---------- */
 
 export type PersonRow = { key: "cards" | "asks"; label: string; cells: { key: string; label: string; count: number }[] };
-export type PersonModel = { ratio: EvaFigure; table: PersonRow[]; recovery: EvaFigure[] };
+type PersonModel = { ratio: EvaFigure; table: PersonRow[]; recovery: EvaFigure[] };
 
 const BUCKETS = [["person", "stats.eva.person.person"], ["automatic", "stats.eva.person.automatic"], ["dismissed", "stats.eva.person.dismissed"], ["open", "stats.eva.person.open"]] as const satisfies readonly (readonly [string, MessageKey])[];
 
@@ -217,8 +217,8 @@ export const FAILURE_CLASSES = [
   "unrecovered-failure", "repeated-failure", "unknown-failure-outcome", "stall-delay", "open-decision-wait", "ci-unresolved", "ci-repeated", "ci-rerun",
 ] as const;
 export const FAILURE_TIERS = ["quality", "intervention", "delay"] as const;
-export const MAX_CLASSES = 5;
-export const MAX_LINKS = 3;
+const MAX_CLASSES = 5;
+const MAX_LINKS = 3;
 
 // The label of a class or tier from the catalog; a name that has no entry shows as it is.
 export const classLabel = (name: string, t: Translate): string => ((FAILURE_CLASSES as readonly string[]).includes(name) ? t(`stats.eva.class.${name}` as MessageKey) : name);
@@ -228,7 +228,7 @@ export type FailureRow = {
   key: string; label: string; tier: string; affected: number; exposed: number; share: number; rateText: string; recurring: boolean; unknownCause: boolean;
   links: { issue: number; title: string | null }[]; more: number;
 };
-export type FailuresModel = { header: string; rows: FailureRow[] };
+type FailuresModel = { header: string; rows: FailureRow[] };
 
 export function failuresModel(eva: Eva, t: Translate): FailuresModel | null {
   const f = eva.failures;
