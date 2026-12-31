@@ -92,6 +92,7 @@ export const MANIFEST = {
   "agy-settings": e(["state"], NONE),
   state: read,
   stats: read,
+  eva: read,
   lint: read,
 };
 
