@@ -9,6 +9,16 @@ maintainers: ["@owner"]
 # Agents start every title, body and comment with [<agent>], e.g. [claude].
 agentPrefix: true
 
+# Repository guidance for agents: preferences only (workflow/spec/config.md). The engine puts it in the role prompts.
+guidance: |
+  Follow the Kit for All rule in AGENTS.md (section "Kit for All").
+  Shipped behavior serves the general needs of users of any repository.
+  Paths, stack assumptions and commands that only this repository uses stay local: in the config, in docs/ or in the contributor files.
+  Old workflows keep working.
+  Experimental storage, computation and publication stay off by default.
+  A concern about a breach names concrete evidence: a file and line in a shipped file, or a command that a user would run. A general worry is not evidence.
+  This rule adds no approval step. Nobody asks for a maintainer decision only because of this rule.
+
 # Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
 handoverPreflight: true
 
