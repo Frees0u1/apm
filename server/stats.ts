@@ -10,7 +10,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
-import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsBounds, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { deliveryStatsSchema, evaDocSchema, evaStatsOk, type EvaStats, type EvaWindow, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsBounds, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
 import { sameName } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
@@ -31,6 +31,8 @@ export type StatsDeps = {
   // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show. With bounds, the
   // flags are `--since <since> --until <until> --previous-since <previousSince>` instead of the window name.
   run(cwd: string, window: StatsWindow, bounds?: StatsBounds): Promise<string>;
+  // stdout of `apm-flow eva --json` for the bounds, run in cwd; rejects on any failure. Absent: Eva reads are unavailable.
+  eva?(cwd: string, bounds: StatsBounds): Promise<string>;
   // Parsed JSON (warm worker) or stdout string of `apm-flow supervisor summary --json --since <iso>` run in cwd; rejects with the message to show.
   supervisor(cwd: string, sinceIso: string): Promise<unknown>;
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
@@ -46,6 +48,23 @@ type Read = { checkout: string; computedAt: string; since: string | null; runs: 
 type Result = { status: "ok" } & AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
 type SupervisorResult = { status: "ok"; computedAt: string; day: SupervisorDay } | { status: "no-checkout" } | { status: "error"; message: string };
+
+type EvaResult = EvaStats | { status: "error"; message: string } | { status: "unavailable"; reason: "checkout" | "cli" };
+type EvaRead = Omit<EvaStats, "status" | "stale">;
+const evaReadSchema = evaStatsOk.omit({ status: true, stale: true });
+// Every error of an Eva read is one of these fixed texts. An exception, command output, a path or an input value never
+// reaches the board.
+const EVA_TEXT = {
+  repo: "This repository is not one of the configured repositories.",
+  window: "Eva reads need the window yesterday, 7d or 30d.",
+  bounds: "The bounds do not fit the window and the report time zone.",
+  workspaces: "Couldn't list the Paseo workspaces.",
+  run: "apm-flow eva did not finish. Try again.",
+  shape: "apm-flow eva printed a result that the board does not know. Update the board and apm-flow together.",
+  other: "apm-flow eva answered for other bounds. Try again.",
+} as const;
+class EvaFailure extends Error {}
+class EvaOldCli extends Error {}
 
 export const STATS_TTL = 2 * 60_000;
 export const SUPERVISOR_TTL = 60_000;
@@ -243,9 +262,87 @@ export function createStats(deps: StatsDeps) {
     return Object.fromEntries(numbers.flatMap((n) => { const t = known.get(n); return t ? [[n, t]] : []; }));
   }
 
+  // Eva reads: one entry per checkout, window and bounds in memory, and only the latest bounds of each checkout and window are
+  // kept (a new key evicts the old one). A read that failed in the background is reported once, as for `apm.stats`.
+  const evaReads = ttlCache<EvaRead>({ ttl: STATS_TTL, max: READS_MAX, now: deps.now });
+  const evaLatest = new Map<string, string>();
+  const evaFailed = new Map<string, Error>();
+
+  // The command's JSON for the bounds, checked and with the Failure ranking titles. Throws EvaFailure or EvaOldCli only.
+  async function fetchEva(checkout: string, repo: string, bounds: StatsBounds): Promise<EvaRead> {
+    let raw: string;
+    try {
+      raw = await deps.eva!(checkout, bounds);
+    } catch (e) {
+      ignore("the Eva command failed; the board shows a fixed message", e);
+      throw /Unknown command "eva"/.test((e as Error | undefined)?.message ?? "") ? new EvaOldCli() : new EvaFailure(EVA_TEXT.run);
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(raw);
+    } catch (e) {
+      ignore("the Eva command printed no JSON; the board shows a fixed message", e);
+      throw new EvaFailure(EVA_TEXT.shape);
+    }
+    const parsed = evaDocSchema.safeParse(json);
+    if (!parsed.success) throw new EvaFailure(EVA_TEXT.shape);
+    const doc = parsed.data;
+    const same = (a: string | null, b: string) => a !== null && Date.parse(a) === Date.parse(b);
+    const { current, previous } = doc.windows;
+    if (!same(current.since, bounds.since) || !same(current.until, bounds.until) || !same(previous.since, bounds.previousSince) || !same(previous.until, bounds.since)) throw new EvaFailure(EVA_TEXT.other);
+    const base = { computedAt: new Date(deps.now()).toISOString(), bounds, coverage: doc.coverage, ...(doc.reason ? { reason: doc.reason } : {}) };
+    if (!doc.complete) return { ...base, complete: false, quality: null, reviews: null, ci: null, person: null, failures: null, change: null, titles: {} };
+    if (!doc.quality || !doc.reviewOutcomes || !doc.ciRecovery || !doc.intervention || !doc.failures || !doc.comparison) throw new EvaFailure(EVA_TEXT.shape);
+    // The issues of the first 5 Failure ranking classes, 3 each: at most 15 titles.
+    const numbers = [...new Set(doc.failures.candidates.slice(0, 5).flatMap((c) => c.issues.slice(0, 3)))];
+    const names = await titles(repo, numbers);
+    return { ...base, complete: true, quality: doc.quality, reviews: doc.reviewOutcomes, ci: doc.ciRecovery, person: doc.intervention, failures: doc.failures, change: doc.comparison, titles: names };
+  }
+
+  // A saved complete read counts only for the same checkout, window and bounds.
+  async function savedEva(key: string, checkout: string, window: EvaWindow, bounds: StatsBounds): Promise<EvaRead | null> {
+    if (!deps.saved) return null;
+    const file = await deps.saved.load(key).catch((e) => { ignore("saved Eva read unreadable; it is read again", e); return null; }) as { checkout?: unknown; window?: unknown; bounds?: unknown; read?: unknown } | null;
+    if (!file || file.checkout !== checkout || file.window !== window || JSON.stringify(file.bounds) !== JSON.stringify(bounds)) return null;
+    const read = evaReadSchema.safeParse(file.read);
+    return read.success && read.data.complete && JSON.stringify(read.data.bounds) === JSON.stringify(bounds) ? read.data : null;
+  }
+
+  async function readEva(checkout: string, repo: string, window: EvaWindow, given: StatsBounds, refresh: boolean): Promise<{ read: EvaRead; stale: boolean }> {
+    const bounds = normal(given);
+    const pair = `${checkout}\0${window}`;
+    const key = [pair, bounds.timeZone, bounds.previousSince, bounds.since, bounds.until].join("\0");
+    const old = evaLatest.get(pair);
+    if (old !== undefined && old !== key) { evaReads.delete(old); evaFailed.delete(old); }
+    evaLatest.set(pair, key);
+    const saveKey = `eva\0${pair}`;
+    const load = async (): Promise<EvaRead> => {
+      evaFailed.delete(key);
+      const read = await fetchEva(checkout, repo, bounds);
+      // Only a complete read is saved: a partial one must not replace a usable cold-start read.
+      if (read.complete) await deps.saved?.save(saveKey, { checkout, window, bounds, read }).catch((e) => ignore("an Eva read that could not be saved is still shown", e));
+      return read;
+    };
+    if (!refresh && evaReads.state(key) !== "fresh") {
+      const failure = evaFailed.get(key);
+      if (failure) {
+        evaFailed.delete(key);
+        throw failure;
+      }
+      const saved = await savedEva(saveKey, checkout, window, bounds);
+      if (saved) {
+        const mine = evaReads.state(key) === "idle";
+        const started = evaReads(key, false, load);
+        if (mine) started.catch((e) => evaFailed.set(key, e as Error));
+        return { read: saved, stale: true };
+      }
+    }
+    return { read: await evaReads(key, refresh, load), stale: false };
+  }
+
   return {
     // How many entries each cache holds, for tests.
-    cacheSizes: () => ({ reads: reads.size(), supervisorReads: supervisorReads.size(), closing: closing.size(), titles: titleCache.size() }),
+    cacheSizes: () => ({ reads: reads.size(), supervisorReads: supervisorReads.size(), closing: closing.size(), titles: titleCache.size(), eva: evaReads.size() }),
     // The repository's primary checkout on this host (the statsCheckouts setting, else a Paseo workspace), or null.
     // The engine host runs each repository's engine in it.
     async checkout(api: Api, repo: string): Promise<string | null> {
@@ -292,6 +389,30 @@ export function createStats(deps: StatsDeps) {
       const names = await titles(input.repo, view.byIssue.rows.flatMap((r) => (r.issue === null ? [] : [r.issue])));
       const rows = view.byIssue.rows.map((r) => ({ ...r, title: r.issue === null ? null : names[r.issue] ?? null }));
       return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery, ...(stale ? { stale } : {}), ...(input.bounds ? { bounds: input.bounds } : {}) };
+    },
+
+    // The Eva figures of one window (docs/design.md 13.4). Every failure is a fixed message; see EVA_TEXT.
+    async eva(api: Api, input: { repo: string; window: EvaWindow; bounds: StatsBounds; refresh?: boolean }): Promise<EvaResult> {
+      const { repos } = await deps.settings();
+      if (!repos.includes(input.repo)) return { status: "error", message: EVA_TEXT.repo };
+      if (input.window !== "yesterday" && input.window !== "7d" && input.window !== "30d") return { status: "error", message: EVA_TEXT.window };
+      if (boundsProblem(input.window, input.bounds, deps.timeZone?.())) return { status: "error", message: EVA_TEXT.bounds };
+      const refresh = !!input.refresh;
+      let found: Found;
+      try {
+        found = await resolve(api, input.repo, refresh);
+      } catch (e) {
+        ignore("the workspaces could not be listed; the board shows a fixed message", e);
+        return { status: "error", message: EVA_TEXT.workspaces };
+      }
+      if (!found) return { status: "unavailable", reason: "checkout" };
+      if (!deps.eva) return { status: "unavailable", reason: "cli" };
+      try {
+        const { read, stale } = await readEva(found.path, input.repo, input.window, input.bounds, refresh);
+        return { status: "ok", ...read, bounds: input.bounds, ...(stale ? { stale } : {}) };
+      } catch (e) {
+        return e instanceof EvaOldCli ? { status: "unavailable", reason: "cli" } : { status: "error", message: e instanceof EvaFailure ? e.message : EVA_TEXT.run };
+      }
     },
 
     // The supervisor's day: from the midnight of the report time zone. The cache key holds that instant, so a new day or a new zone misses it.
@@ -468,6 +589,11 @@ export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | n
 // ELECTRON_RUN_AS_NODE makes it act as Node (Node ignores it). If that runtime cannot start, `node` from PATH is tried.
 export const runBundled = (cwd: string, window: StatsWindow, given?: string | null, bounds?: StatsBounds) =>
   runCli(cwd, ["stats", "--json", ...(bounds ? ["--since", bounds.since, "--until", bounds.until, "--previous-since", bounds.previousSince] : ["--since", window])], "stats", statsTimeout(window), given, "Try a shorter window.");
+
+// `apm-flow eva --json` for the bounds. The budget (50 s) is shorter than the timeout (60 s), so a slow read stops at the
+// budget and returns a partial result before this process stops the command.
+export const runEva = (cwd: string, bounds: StatsBounds, given?: string | null) =>
+  runCli(cwd, ["eva", "--json", "--since", bounds.since, "--until", bounds.until, "--previous-since", bounds.previousSince, "--max-elapsed-ms", "50000"], "eva", 60_000, given, "");
 
 // `apm-flow supervisor summary --json --since <iso>`: the supervisor's day, read from the event log.
 export const runSupervisorSummary = (cwd: string, sinceIso: string, given?: string | null) =>
