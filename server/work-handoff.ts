@@ -1,7 +1,7 @@
 // Board server helper for `apm.work.handoff` (issue-level handoff for queued implementers).
 // Maps already-started and no-longer-waiting refusals (`NOT_STUCK`) into a non-mutating refresh result
 // while letting real errors (`PAUSED`, `NO_TARGET`, etc.) propagate.
-export type WorkHandoffResult = {
+type WorkHandoffResult = {
   ok: true;
   moved: boolean;
   message: string;

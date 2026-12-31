@@ -71,7 +71,7 @@ export const denialSchema = z.object({ shape: z.string(), rule: z.string() });
 export type Denial = z.infer<typeof denialSchema>;
 
 // A compact `apm.runs` row leaves out each null field (`compactRun` in server/compact.ts), so each one defaults to null here.
-export const handoffTargetSchema = z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() });
+const handoffTargetSchema = z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() });
 export type HandoffTarget = z.infer<typeof handoffTargetSchema>;
 
 export const runRowSchema = z.object({
