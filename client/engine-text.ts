@@ -38,12 +38,14 @@ export function quietRow(quiet: QuietState, t: Translate, timeZone?: string): { 
   return { title, meta, chip: reason, a11y: t("engine.quietReasonA11y", { reason: meta ? `${reason}, ${meta}` : reason }) };
 }
 
-export type FoldKey = "host" | "github" | "profile" | "provider";
+export type FoldKey = "provider";
 
-// The Engine rows that fold into the Details row on compact. Wide folds nothing; a rate-limited GitHub row stays visible.
-export function foldedRows(compact: boolean, present: Record<FoldKey, boolean>, githubLimited: boolean): FoldKey[] {
+// The Engine rows that fold into the Details row on compact. Wide folds nothing. Machine rows
+// (Host, GitHub, Profile) live on the Machine page, so compact folds only the
+// Supervisor provider row into Details. Extra present keys from older callers are ignored.
+export function foldedRows(compact: boolean, present: Record<string, boolean | undefined>, _githubLimited?: boolean): FoldKey[] {
   if (!compact) return [];
-  return (["host", "github", "profile", "provider"] as const).filter((k) => present[k] && !(k === "github" && githubLimited));
+  return present.provider ? ["provider"] : [];
 }
 
 // What each off step tells the user before the form.
@@ -102,7 +104,7 @@ export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheri
   };
 }
 
-export type MachineWriteResult = { applied: string[]; errors: { repo: string; error: string }[] };
+type MachineWriteResult = { applied: string[]; errors: { repo: string; error: string }[] };
 
 // Whether the machine profile row opens the picker. The picker lists every profile,
 // so the button shows whenever a profile exists, even with no active default.

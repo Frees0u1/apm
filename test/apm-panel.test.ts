@@ -2147,30 +2147,29 @@ test("engine chips: each state shows its facts as labels with the tone that says
   assert.deepEqual(chips({ ...status(), host: null, panel: null, error: null } as EngineStatus), []);
 });
 
-test("engine chips: the host start budget shows one warn chip while the engine runs (#1781)", () => {
+test("engine chips: the host start budget stays on the Machine page, not on the repository APM tab (#2634)", () => {
   const s = status();
   const hostThrottle = { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "host: CPU 78% busy (limit 85%), one new start per 5 minutes" };
   const throttled = engineChips({ ...s, panel: { ...s.panel!, hostThrottle } }, null, null, NOW);
-  assert.deepEqual(throttled.map((x) => [x.key, x.label, x.tone]), [["host", "CPU 78%: slow starts", "warn"], ["tick", "Tick 12 s ago", "muted"]]);
+  assert.deepEqual(throttled.map((x) => [x.key, x.label, x.tone]), [["tick", "Tick 12 s ago", "muted"]]);
   assert.equal(engineChips({ ...s, panel: { ...s.panel!, hostThrottle: null } }, null, null, NOW).some((x) => x.key === "host"), false, "no budget: no chip");
   assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostThrottle } }).panel?.hostThrottle, "the status contract keeps the field");
 });
 
-test("engine chips: an over-limit fseventsd reading shows one warn chip with the fix, also during a pause (#2264)", () => {
+test("engine chips: an over-limit fseventsd reading stays on the Machine page, not on the repository APM tab (#2634)", () => {
   const s = status();
   const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
   const withChip = (st: EngineStatus) => engineChips(st, null, null, NOW).find((x) => x.key === "fseventsd");
-  const normal = withChip({ ...s, panel: { ...s.panel!, hostFseventsd } });
-  assert.deepEqual([normal?.label, normal?.tone], ["fseventsd 9.2 GB: run sudo killall fseventsd", "warn"]);
+  assert.equal(withChip({ ...s, panel: { ...s.panel!, hostFseventsd } }), undefined, "machine signal: no chip on the APM tab");
   const pause = { id: "p", kind: "pause" as const, at: iso(0), by: "alice", noNew: true };
   const paused = status({ runtime: [pause] });
-  assert.ok(withChip({ ...paused, panel: { ...paused.panel!, hostFseventsd } }), "the chip also shows during a pause");
+  assert.equal(withChip({ ...paused, panel: { ...paused.panel!, hostFseventsd } }), undefined, "machine signal stays off during a pause too");
   assert.equal(withChip({ ...s, panel: { ...s.panel!, hostFseventsd: null } }), undefined, "no reading over the limit: no chip");
   assert.equal(withChip(s), undefined, "a panel from an older engine has no field: no chip");
   assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostFseventsd } }).panel?.hostFseventsd, "the status contract keeps the field");
 });
 
-test("apm server: partOf keeps hostFseventsd in the status feed, full and compact, and the chip shows from it (#2264)", () => {
+test("apm server: partOf keeps hostFseventsd in the status feed, full and compact; the APM tab shows no chip for it (#2634)", () => {
   const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
   const read = { checkout: "/src/widgets", panel: panel({ hostFseventsd }), error: null };
   const host = { checkout: "/src/widgets", running: false, lastTick: NOW, error: null };
@@ -2178,7 +2177,7 @@ test("apm server: partOf keeps hostFseventsd in the status feed, full and compac
   const compact = partOf("acme/widgets", "status", read, host, { now: NOW, compact: true }) as EngineStatus;
   assert.deepEqual(full.panel?.hostFseventsd, hostFseventsd);
   assert.deepEqual(compact.panel?.hostFseventsd, hostFseventsd);
-  assert.ok(engineChips(full, null, null, NOW).some((x) => x.key === "fseventsd"), "the board's status gives the chip");
+  assert.equal(engineChips(full, null, null, NOW).some((x) => x.key === "fseventsd"), false, "the APM tab shows no machine chip");
   assert.equal(status().panel?.hostFseventsd, null, "no reading: null in the feed");
 });
 
@@ -2776,7 +2775,7 @@ test("engine chips: every state reads from the board language, and no translator
     }
   }
   const zh = (name: string) => labels(cases.find((x) => x[0] === name)!, zhTr).map((x) => x[1] as string);
-  assert.deepEqual(zh("running"), ["CPU 78%：放慢启动", "1 项需要处理", "fseventsd 9.2 GB：运行 sudo killall fseventsd", "2 个挂起", "实时更新未开启", "心跳 12 秒前"]);
+  assert.deepEqual(zh("running"), ["1 项需要处理", "2 个挂起", "实时更新未开启", "心跳 12 秒前"]);
   assert.equal(zh("slow")[0], "上次心跳用时 41 秒（上限 60 秒）");
   assert.equal(zh("slowLegacy")[0], "last tick took 41 s (limit 60 s)", "an older alert keeps its English text");
   assert.deepEqual(zh("noNew").slice(0, 3), ["只收尾进行中的任务", "1 个运行进行中", "由 alice"]);

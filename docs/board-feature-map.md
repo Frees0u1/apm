@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-151 views, 419 sites.
+152 views, 420 sites.
 
 ## Board
 
@@ -43,6 +43,14 @@ The Decisions section lists each machine decision one time (the card of Needs yo
 | Name | Kind |
 |---|---|
 | Machine page › Back | control |
+
+## Machine page
+
+Component `WarningList` in `client/MachineHostPanel.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Copy the fix | control |
 
 ## Repository title
 
@@ -1497,3 +1505,13 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 | Stats checkout › Save | control |
 | Stats checkout › Use found | control |
 | Stats checkout › Cancel | control |
+
+## Proposed controls for Stats (#2600)
+
+These names apply to the [prototype](design/stats.html) only. Move them to the live map in #2601.
+
+- Stats › Definition
+- Stats › Open issue
+- Stats › Show more issues
+- Stats › Retry Eva figures
+- Stats › Retry supervisor day

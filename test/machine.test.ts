@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { aggregateMachineState, isMachineDecision, machineBadgeCount, machineDecisionKey } from "../shared/machine.mjs";
+import { aggregateMachineState, isMachineDecision, isMachinePreflight, machineBadgeCount, machineDecisionKey } from "../shared/machine.mjs";
 import { machineFeedSchema } from "../shared/machine-rpc.ts";
 import { decisionSchema, type Decision, type ProviderBlock, type RuntimeEntry } from "../shared/panel.ts";
 import { createMachine, type MachineDeps, type MachinePanelRead } from "../server/machine.ts";
@@ -395,6 +395,204 @@ test("createMachine.quotaHistory resolves provider history without repo", async 
   assert.equal(res.windows.length, 1);
   assert.equal(res.windows[0].name, "5h");
   assert.equal(res.windows[0].history.length, 2);
+});
+
+test("isMachinePreflight keeps machine checks and drops repository-only checks (#2634)", () => {
+  assert.equal(isMachinePreflight("engine.version"), true);
+  assert.equal(isMachinePreflight("paseo.version"), true);
+  assert.equal(isMachinePreflight("hooks.paths"), true);
+  assert.equal(isMachinePreflight("skills.claude"), true);
+  assert.equal(isMachinePreflight("skills:codex"), false);
+  assert.equal(isMachinePreflight("policies"), false);
+  assert.equal(isMachinePreflight("engine"), false);
+  assert.equal(isMachinePreflight("state.version"), false);
+  assert.equal(isMachinePreflight("orphans"), false);
+  assert.equal(isMachinePreflight("github.quota"), false);
+  assert.equal(isMachinePreflight("preflight.identity"), false);
+  assert.equal(isMachinePreflight(null), false);
+  assert.equal(isMachinePreflight(""), false);
+});
+
+test("aggregateMachineState aggregates rate limit, deduplicates slow ticks, and carries fix commands (#2634)", () => {
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  const state = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.4", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [
+      {
+        repo: "acme/one",
+        host: { checkout: "/src/one", running: true, lastTick: NOW, error: null },
+        panel: {
+          health: { rateLimit: { remaining: 10, limit: 50 }, rateLimitBackoff: { attempts: 1, until: future } },
+          alerts: [{ kind: "slow-tick", text: "last tick took 41 s", msg: { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 30 } } }],
+          preflight: {
+            at: AT,
+            failed: [
+              { id: "engine.version", level: "error", detail: "engine drift", fix: "paseo plugin reload apm", command: "paseo plugin reload apm" },
+              { id: "policies", level: "fail", detail: "repo policy", fix: "fix me" },
+            ],
+          },
+          profile: { name: "default", overrides: 0 },
+          providers: [],
+          runtime: [],
+        },
+        decisions: [],
+        error: null,
+      },
+      {
+        repo: "acme/two",
+        host: { checkout: "/src/two", running: true, lastTick: NOW, error: null },
+        panel: {
+          health: { rateLimit: { remaining: 40, limit: 50 } },
+          alerts: [{ kind: "slow-tick", text: "last tick took 42 s" }],
+          preflight: { at: AT, failed: [{ id: "skills.claude", level: "warn", detail: "skills drift", fix: "apm-flow skills install" }] },
+          profile: { name: "default", overrides: 0 },
+          providers: [],
+          runtime: [],
+        },
+        decisions: [],
+        error: null,
+      },
+    ],
+  });
+  assert.deepEqual(state.health.rateLimit, { remaining: 10, limit: 50 });
+  assert.deepEqual(state.health.rateLimitBackoff, { attempts: 1, until: future });
+  const slow = state.health.items.find((i) => i.kind === "slow-tick");
+  assert.ok(slow, "one deduplicated slow-tick item");
+  assert.equal(slow.actionable, false);
+  assert.deepEqual(slow.repos, ["acme/one", "acme/two"]);
+  assert.deepEqual(slow.msg, { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 30 } });
+  const machineIds = state.health.preflight.map((p) => p.id).sort();
+  assert.deepEqual(machineIds, ["engine.version", "skills.claude"]);
+  const pluginDrift = state.health.items.find((i) => i.kind === "plugin-drift");
+  assert.equal(pluginDrift?.command, "paseo plugin reload apm");
+  const fseventsdNone = state.health.items.find((i) => i.kind === "host-fseventsd");
+  assert.equal(fseventsdNone, undefined);
+  const preflightEngine = state.health.items.find((i) => i.id === "preflight:engine.version");
+  assert.equal(preflightEngine?.command, "paseo plugin reload apm");
+});
+
+test("mergePreflightCheck carries the error fix and command when a later repo upgrades the level", () => {
+  const repo = (level: string, fix: string | null, command: string | null) => ({
+    repo: level === "error" ? "acme/blocked" : "acme/updating",
+    host: { checkout: "/src/x", running: true, lastTick: NOW, error: null },
+    panel: {
+      health: {},
+      preflight: { at: AT, failed: [{ id: "engine.version", level, detail: `${level} detail`, fix, command }] },
+      profile: { name: "default", overrides: 0 },
+      providers: [],
+      runtime: [],
+    },
+    decisions: [],
+    error: null,
+  });
+  const warnFirst = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [repo("warn", "wait for the hot update to finish", null), repo("error", "align text", "paseo plugin reload apm")],
+  });
+  const merged = warnFirst.health.items.find((i) => i.id === "preflight:engine.version");
+  assert.equal(merged?.severity, "error");
+  assert.equal(merged?.detail, "error detail");
+  assert.equal(merged?.fix, "align text");
+  assert.equal(merged?.command, "paseo plugin reload apm");
+  const errorFirst = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [repo("error", "align text", "paseo plugin reload apm"), repo("warn", "wait for the hot update to finish", null)],
+  });
+  const kept = errorFirst.health.items.find((i) => i.id === "preflight:engine.version");
+  assert.equal(kept?.severity, "error");
+  assert.equal(kept?.fix, "align text");
+  assert.equal(kept?.command, "paseo plugin reload apm");
+});
+
+test("aggregateMachineState skips stale and expired GitHub readings before comparing ratios", () => {
+  const past = new Date(Date.now() - 3_600_000).toISOString();
+  const future = new Date(Date.now() + 3_600_000).toISOString();
+  const repo = (name: string, stale: boolean, rateLimit: { remaining: number; limit: number; resetAt?: string }) => ({
+    repo: name,
+    host: { checkout: `/src/${name}`, running: true, lastTick: NOW, error: null },
+    panel: {
+      health: { rateLimit },
+      stale,
+      profile: { name: "default", overrides: 0 },
+      providers: [],
+      runtime: [],
+    },
+    decisions: [],
+    error: null,
+  });
+  const state = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [
+      repo("acme/stale", true, { remaining: 3, limit: 5000, resetAt: future }),
+      repo("acme/expired", false, { remaining: 2, limit: 5000, resetAt: past }),
+      repo("acme/fresh", false, { remaining: 40, limit: 50 }),
+    ],
+  });
+  assert.deepEqual(state.health.rateLimit, { remaining: 40, limit: 50 });
+  const onlyStale = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [repo("acme/stale", true, { remaining: 3, limit: 5000, resetAt: future })],
+  });
+  assert.equal(onlyStale.health.rateLimit, null);
+  assert.equal(onlyStale.health.rateLimitBackoff, null);
+});
+
+test("aggregateMachineState with no repositories keeps null rate limit and no health items", () => {
+  const state = aggregateMachineState({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5" },
+    profile: { default: "default", profiles: ["default"], legacy: false },
+    repos: [],
+  });
+  assert.equal(state.health.rateLimit, null);
+  assert.equal(state.health.rateLimitBackoff, null);
+  assert.deepEqual(state.health.items, []);
+  assert.deepEqual(state.health.staleRepos, []);
+  assert.deepEqual(state.engines.summary, { total: 0, running: 0, healthy: 0, stale: 0, error: 0, noCheckout: 0 });
+});
+
+test("machineFeedSchema parses a base-shape feed without the new optional fields", () => {
+  const feed = machineFeedSchema.parse({
+    at: AT,
+    hostname: "mini.local",
+    versions: { pluginRunning: "0.7.5", pluginOnDisk: "0.7.5", cli: "0.7.5", pluginDrift: false },
+    profile: { default: "default", profiles: ["default"], legacy: false, byRepo: [] },
+    engines: { repos: [], summary: { total: 0, running: 0, healthy: 0, stale: 0, error: 0, noCheckout: 0 } },
+    health: {
+      hostThrottle: null,
+      hostFseventsd: null,
+      staleRepos: [],
+      preflight: [],
+      items: [{ id: "host-throttle", kind: "host-throttle", severity: "warn", actionable: false, title: "t", detail: "d", fix: null, repos: [] }],
+    },
+    providers: [],
+    decisions: [],
+    badgeCount: 0,
+  });
+  assert.equal(feed.health.rateLimit, null);
+  assert.equal(feed.health.rateLimitBackoff, null);
+  assert.equal(feed.health.items[0].command, null);
+  assert.equal(feed.health.items[0].msg, null);
+  assert.ok("rateLimit" in feed.health, "the key stays present as null for older readers");
+  assert.ok("rateLimitBackoff" in feed.health, "the key stays present as null for older readers");
+  assert.ok("command" in feed.health.items[0], "the key stays present as null for older readers");
+  assert.ok("msg" in feed.health.items[0], "the key stays present as null for older readers");
 });
 
 test("aggregateMachineState merges multi-pool, dropped-pool, expired, and cross-repo pauses deterministically", () => {

@@ -17,6 +17,7 @@ export const GROUPS = [
   { view: "Toolbar", file: "Screen.tsx", component: "Toolbar", controls: [["Refresh", '{t("common.refresh")}'], ["Settings", '{t("settings.board.title")}'], ["View tabs", '{t("shell.tabsA11y")}']] },
   { view: "Toolbar", file: "MachinePage.tsx", component: "MachineButton", note: "The count at its corner is the open machine items. Zero stays hidden. The button also shows in the reduced toolbar row above Onboarding.", controls: [["Machine", '{count ? t("shell.machine.buttonCount", { count }) : t("shell.machine.button")}']] },
   { view: "Machine page", file: "MachinePage.tsx", component: "MachinePage", note: "The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.", controls: [["Back", '{t("shell.machine.backA11y")}']] },
+  { view: "Machine page", file: "MachineHostPanel.tsx", component: "WarningList", controls: [["Copy the fix", '{t("shell.machine.host.copyFix")}']] },
   {
     view: "Repository title", file: "RepoTitle.tsx", component: "RepositoryPicker", note: "The title shows the Needs you total for other repositories. The sheet shows each other repository’s count. Zero counts stay hidden.", sheets: [["Repository sheet", '{t("shell.repo.title")}']],
     controls: [["Repository", '{total ? t("shell.repo.changeCountA11y", { repo: p.repo, count: total }) : t("shell.repo.changeA11y", { repo: p.repo })}'], ["Repository choice", '{count ? t("shell.repo.rowCountA11y", { repo: r, count }) : r}']],
@@ -448,7 +449,9 @@ export const GROUPS = [
 // Names for controls that a design proposes and the client does not have yet (workflow/spec/design-review.md). They stay
 // out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
 // name is in both.
-export const PROPOSED = [];
+export const PROPOSED = [
+  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Definition", "Stats › Open issue", "Stats › Show more issues", "Stats › Retry Eva figures", "Stats › Retry supervisor day"] },
+];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.
 export const FEATURES = GROUPS.flatMap((g) => [
