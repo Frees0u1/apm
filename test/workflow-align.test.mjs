@@ -59,7 +59,11 @@ test("config: the CLI and the board accept and reject the same guidance", () => 
     const board = (resolveWorkflow(text).error ?? "").match(/guidance: [^;]*/g) ?? [];
     assert.equal(cli.length > 0, bad, `CLI on ${yaml.slice(0, 40)}`);
     assert.deepEqual(board, cli, `board on ${yaml.slice(0, 40)}`);
+    // The board keeps a valid value and falls back to "" for a bad one.
+    assert.equal(resolveWorkflow(text).workflow.guidance, bad ? "" : YAML.parse(text).guidance, `board value on ${yaml.slice(0, 40)}`);
   }
+  assert.equal(resolveWorkflow(null).workflow.guidance, "");
+  assert.equal(resolveWorkflow(withKeys("guidance: \"Prefer small PRs.\"")).workflow.guidance, "Prefer small PRs.");
 });
 
 test("config: the CLI and the board accept and reject the same intake, issueTypes and label groups", () => {

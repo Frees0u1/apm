@@ -9,6 +9,7 @@ import {
 import { loadImages, saveImages } from "../server/images.ts";
 import { fetchFormats, isFormFile, KIT_FORMS, kitFormats, parseForm } from "../server/formats.ts";
 import { remoteRepo } from "../server/logic.ts";
+import { GUIDANCE_FRAME } from "../workflow/lib/engine/guidance-rule.mjs";
 
 const labels = [
   { name: "Triage", group: "state" as const, description: "" },
@@ -31,6 +32,28 @@ test("prompt: the forms, the allowed labels and the words, and nothing else", ()
   assert.match(draftPrompt({ repo: "a/b", text: "登录按钮是灰色的", formats: kitFormats(), labels, intake, submitLanguage: "en" }), /language tagged en\./);
   assert.match(draftPrompt({ repo: "a/b", text: "x", formats: kitFormats(), labels, intake, submitLanguage: "zh-CN" }), /language tagged zh-CN\./);
   assert.doesNotMatch(p, /language of the request/);
+});
+
+test("prompt: repository guidance sits once in its frame before intake.guidance; empty guidance changes nothing (#2684 AC-1, AC-2)", () => {
+  const base = { repo: "acme/widgets", text: "x", formats: kitFormats(), labels };
+  for (const intakeGuidance of ["", "Name the screen."]) {
+    const i = { ...intake, guidance: intakeGuidance };
+    const plain = draftPrompt({ ...base, intake: i });
+    for (const empty of [undefined, "", "  \n\t "]) assert.equal(draftPrompt({ ...base, intake: i, guidance: empty }), plain, JSON.stringify(empty));
+    const p = draftPrompt({ ...base, intake: i, guidance: "\n Prefer small PRs. \n" });
+    const framed = [GUIDANCE_FRAME.open, "Prefer small PRs.", GUIDANCE_FRAME.close].join("\n");
+    assert.equal(p.split(framed).length - 1, 1);
+    assert.equal(p.split(GUIDANCE_FRAME.open).length - 1, 1);
+    assert.ok(p.indexOf(framed) > p.indexOf("# Formats"));
+    assert.ok(p.indexOf(framed) < p.indexOf("# The request, as typed"));
+    if (intakeGuidance) assert.ok(p.indexOf(framed) < p.indexOf("# Repository guidance\n\nName the screen."));
+    else assert.doesNotMatch(p, /# Repository guidance/);
+  }
+});
+
+test("intake agent: the prompt carries the guidance that the workflow read (#2684 AC-2)", () => {
+  const agent = fs.readFileSync(new URL("../server/intake-agent.ts", import.meta.url), "utf8");
+  assert.match(agent, /draftPrompt\(\{[^}]*guidance: workflow\.guidance/);
 });
 
 test("answer: parsed from JSON, a fenced block or braces; unknown types and labels are dropped", () => {
@@ -136,6 +159,8 @@ test("settings and workflow: requests and intake default sensibly", () => {
   assert.deepEqual(w.intake, { state: "Triage", guidance: "", duplicateTitle: "warn" });
   assert.deepEqual(w.submit, { language: "en" });
   assert.deepEqual(w.issueTypes, []);
+  assert.equal(w.guidance, "");
+  assert.equal(workflowSchema.parse({ guidance: "Prefer small PRs." }).guidance, "Prefer small PRs.");
   assert.equal(remoteRepo("git@github.com:acme/widgets.git\n"), "acme/widgets");
   assert.equal(remoteRepo("https://github.com/acme/widgets"), "acme/widgets");
   assert.equal(remoteRepo("https://gitlab.com/acme/widgets.git"), null);
