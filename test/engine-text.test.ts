@@ -109,7 +109,7 @@ test("the Auto / Off control names its mode and what a press does, also for a pa
   const basePause = { id: "p", kind: "pause" as const, by: "ann", at: "", provider: "agy" };
   const both = providerControl(own, "agy:gemini", t, basePause);
   assert.deepEqual([both.mode, both.target, both.lift], ["off", "agy:gemini", ["agy:gemini", "agy"]]);
-  assert.equal(both.autoLabel, "Set agy:gemini to Auto. Lifts the manual pauses on agy:gemini and on agy, so the other pools of agy follow their quota too. Quota pauses stay");
+  assert.equal(both.autoLabel, "Set agy:gemini to Auto. Lifts the manual pauses on agy:gemini and on agy, so the pools of agy that inherit it follow their quota too. Quota pauses stay");
   assert.deepEqual(providerControl(own, "agy:gemini", t, { ...basePause, by: "engine", reason: "quota: x" }).lift, ["agy:gemini"], "a quota pause on the base stays");
   assert.deepEqual(providerControl(own, "agy:gemini", t, null).lift, ["agy:gemini"]);
   const quotaPaused = providerControl({ ...base, pause: { id: "q", kind: "pause", by: "engine", reason: "quota: x", at: "", provider: "agy" } }, "agy:gemini", t);

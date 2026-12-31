@@ -111,7 +111,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.providers.autoA11y": "自动。{key} 按额度运行",
   "engine.providers.autoSetA11y": "将 {key} 设为自动。解除手动暂停，额度暂停保留",
   "engine.providers.autoSetInheritedA11y": "将 {key} 设为自动。解除 {target} 上的手动暂停，额度暂停保留",
-  "engine.providers.autoSetPoolA11y": "将 {key} 设为自动。解除 {key} 和 {base} 上的手动暂停，{base} 的其他池也按额度运行。额度暂停保留",
+  "engine.providers.autoSetPoolA11y": "将 {key} 设为自动。解除 {key} 和 {base} 上的手动暂停，继承它的 {base} 的其他池也按额度运行。额度暂停保留",
   "engine.providers.offA11y": "关闭。{key} 不再启动新工作",
   "engine.providers.offSetA11y": "将 {key} 设为关闭。不再启动新工作，运行中的任务继续",
   "engine.provider.stateNormal": "正常",

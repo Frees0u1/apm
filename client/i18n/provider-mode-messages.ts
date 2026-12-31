@@ -9,7 +9,7 @@ export const providerModeMessages = {
   "engine.providers.autoA11y": "Auto. {key} follows its quota",
   "engine.providers.autoSetA11y": "Set {key} to Auto. Lifts the manual pause. Quota pauses stay",
   "engine.providers.autoSetInheritedA11y": "Set {key} to Auto. Lifts the manual pause on {target}. Quota pauses stay",
-  "engine.providers.autoSetPoolA11y": "Set {key} to Auto. Lifts the manual pauses on {key} and on {base}, so the other pools of {base} follow their quota too. Quota pauses stay",
+  "engine.providers.autoSetPoolA11y": "Set {key} to Auto. Lifts the manual pauses on {key} and on {base}, so the pools of {base} that inherit it follow their quota too. Quota pauses stay",
   "engine.providers.offA11y": "Off. {key} starts no new work",
   "engine.providers.offSetA11y": "Set {key} to Off. It starts no new work. Live runs continue",
   "engine.provider.stateNormal": "Normal",
