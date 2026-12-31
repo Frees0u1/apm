@@ -79,6 +79,14 @@ function judge(row, st, { now, maxAgeMs, uid, current }) {
   return null;
 }
 
+// True when the probe text names the folder. It matches the unique folder name after a slash, not the whole path: on macOS a
+// process gets TMPDIR in the form without the `/private` prefix, and the base here is the resolved form. A longer name
+// that starts with this one does not match. A false match only keeps a folder.
+function mentions(text, row) {
+  const name = row.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`/${name}(?![\\w-])`).test(text);
+}
+
 // One probe reading for all candidates: a candidate is removable unless the reading names its path. A failed reading keeps all.
 function applyProbe(out, candidates, probe) {
   let reading;
@@ -93,7 +101,7 @@ function applyProbe(out, candidates, probe) {
     return;
   }
   for (const row of candidates) {
-    const used = [row.dir, realOf(row.dir)].some((p) => reading.text.includes(p));
+    const used = mentions(reading.text, row);
     row.removable = !used;
     row.why = used ? "a live process uses it" : null;
   }

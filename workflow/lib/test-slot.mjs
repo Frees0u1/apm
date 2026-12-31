@@ -40,8 +40,15 @@ export function slotCount(testSlots, env, cores) {
 export function slotDir(env) {
   if (env.APM_TEST_SLOT_DIR) return env.APM_TEST_SLOT_DIR;
   const who = typeof process.getuid === "function" ? process.getuid() : os.userInfo().username;
-  // The host temporary folder, not a provider session folder: the slots count runs of every session.
-  return path.join(hostTmp(), `apm-test-slots-${who}`);
+  // The host temporary folder, not a provider session folder: the slots count runs of every session. A sandbox that refuses
+  // it gets the slots in the temporary folder of the process, as before.
+  const host = path.join(hostTmp(), `apm-test-slots-${who}`);
+  try {
+    prepareDir(host);
+    return host;
+  } catch {
+    return path.join(os.tmpdir(), `apm-test-slots-${who}`);
+  }
 }
 
 // Makes the folder (only the user can enter it) and refuses one that is a link or belongs to another user.

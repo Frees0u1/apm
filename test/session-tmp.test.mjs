@@ -101,6 +101,30 @@ test("AC-3: a folder that a live process uses stays, by open file or by TMPDIR",
   ]);
 });
 
+test("AC-3: a TMPDIR in the unresolved form (no /private prefix on macOS) still counts as use; a longer name does not", () => {
+  const b = base();
+  session(b, NAME);
+  session(b, OTHER);
+  const probe = () => ({ ok: true, text: `PATH=/bin TMPDIR=/var/folders/zz/T/${NAME} muse\nTMPDIR=/var/folders/zz/T/${OTHER}0 muse` });
+  const found = findSessionTmp(opts(b, { probe }));
+  assert.deepEqual(found.folders.map((r) => [r.name, r.removable]), [[NAME, false], [OTHER, true]]);
+});
+
+test("AC-1: a slot folder in a host folder that cannot be written falls back to the session folder", { skip: process.getuid?.() === 0 }, () => {
+  const b = base();
+  const dir = session(b, NAME);
+  const lib = pathToFileURL(path.resolve("workflow/lib/test-slot.mjs")).href;
+  const code = `import { slotDir } from ${JSON.stringify(lib)}; console.log(slotDir({}));`;
+  fs.chmodSync(b, 0o555);
+  try {
+    const run = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env: { ...process.env, TMPDIR: dir }, encoding: "utf8" });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(path.dirname(run.stdout.trim()), dir);
+  } finally {
+    fs.chmodSync(b, 0o755);
+  }
+});
+
 test("AC-3: a failed probe removes nothing and says why", () => {
   const b = base();
   const dir = session(b, NAME);

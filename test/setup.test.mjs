@@ -105,6 +105,17 @@ test("test setup: in a provider session folder, the sweep also lists the host te
   assert.ok(!fs.existsSync(dead), "the dead run folder of an earlier session is swept");
 });
 
+test("test setup: in a provider session folder, the run folder is made in the host folder so the next session's sweep finds it", () => {
+  const host = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-")));
+  const session = path.join(host, "muse-0123456789ab");
+  fs.mkdirSync(session);
+  const env = { ...process.env, APM_TEST_REPO_TMP: path.join(session, "repo-tmp"), TMPDIR: session };
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "APM_CONFIG_HOME", "XDG_STATE_HOME", "NODE_COMPILE_CACHE"]) delete env[v];
+  const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", "console.log(process.env.APM_TEST_TMP)"], { cwd: ROOT, env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(path.dirname(r.stdout.trim()), host);
+});
+
 const cacheName = `apm-test-compile-cache-${process.getuid?.() ?? os.userInfo().username}`;
 const cacheRun = (extra) => {
   const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cache-sys-")));
