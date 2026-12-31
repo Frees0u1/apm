@@ -632,6 +632,56 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Blind spot.** A call that the compiled rules of a provider allow never reaches the broker. The event log does not record it, and these measures do not count it. `blindSpot` holds this sentence, and the report shows it.
 
+## Replay cases
+
+[`scripts/eva/experiments/cases.mjs`](../../scripts/eva/experiments/cases.mjs) defines the replay case format and the deterministic freeze of Phase 1 output into cases. The module is pure. It reads no file, makes no network call, reads no clock and no `process` state, and imports no engine code. It stores nothing. The store and the replay gate are separate work. No engine tick, no command and no Stats read loads the module.
+
+**Format.** `{ v, kind, id, repository, base, environment, input, expected, pair, group, split, source }`.
+
+- `v` is a string `"<major>.<minor>"`. The current version is `"1.0"`. `kind` is `"eva.case"`.
+- `repository` is `owner/name`. `base` is the git SHA that the case pins.
+- `environment` is `{ node, detector: { id, version }, input: { kind, v } }`. `node` is the Node major version, a positive integer that the caller gives. `detector` and `input` name the detector and the input version that made the case.
+- `input` is `{ kind, ref, path? }`. `ref` is an ID: the sample `id` of a delivery sample, or the ID of a failure candidate. `path` is the canonical safe path of the sample target.
+- `expected` is `detect` or `clean`. A `detect` case expects the finding at `base`. A `clean` case expects no finding at `base`.
+- `pair` is the `id` of the other case of the pair. `group` is a group key. `split` is `train` or `holdout`. `source` is an ID.
+
+**Identity.** `id` is a hash of `repository`, `base`, `input.ref` and `expected`. It contains no time. `validateCase` rejects a record whose `id` does not match. The same input at the same revision with the same outcome always has the same `id`.
+
+**Rejection.** Every string must match the pattern of its field. The format has no field for free text. `validateCase` passes each string to the privacy guard of the repository. It rejects a token, a home path, a local host name and a local network address. A missing field, an unknown field in the current minor version or an older one, a `pair` that equals `id` and a bad `id` are rejected. Each error reads `<field>: <code>`.
+
+**Compatibility.**
+
+- A reader rejects an unknown major version.
+- A later minor version may add a top-level field. The value is a boolean, a number, `null` or an ID string. A reader keeps the field in a round trip.
+- A record of the current minor version or an older one has no unknown field. Nested objects have no unknown field in any minor version.
+
+`serializeCase` writes canonical JSON with sorted keys. `parseCase` and `serializeCase` give a stable round trip.
+
+**Pairing.** Each failure case has one clean control that points back to it. `freezeCases` derives a control only from positive evidence.
+
+- A delivery sample is a `detect` candidate at its `observation.revision`. Its control is the same finding `id` at the earliest later revision of the same source where that source saw other findings and not this one.
+- A failure candidate from [Failure ranking](#failure-ranking) is a `detect` candidate at its first `sha:` evidence ID. Its control is an `eva.revert` record of [Delivery quality](#delivery-quality) for one of its PRs, when the record names a different `sha:` revision.
+- One control belongs to one failure case. When two observations of one finding share a control, the later observation keeps it. The other one is a duplicate.
+
+**Exclusions.** An input that gives no case is not dropped. `exclusions` lists it with one reason from `EXCLUSION_REASONS`. The `ref` of an exclusion is a hash of the input.
+
+| Reason | Meaning |
+|---|---|
+| `duplicate` | Another input has the same case, or holds the same control. |
+| `invalid` | The sample or the candidate does not pass validation. |
+| `no-control` | No clean control is proven. |
+| `no-revision` | A failure candidate has no `sha:` evidence. |
+| `other-repository` | The sample belongs to another repository. |
+| `private-content` | The sample holds private content. |
+
+`counts` is `{ candidates, cases, controls, excluded, byReason, bySplit }`. `cases` counts failure cases and `controls` counts controls. `candidates` equals `cases + excluded`. `excluded` equals the sum of `byReason`. `bySplit` counts every case record, controls included.
+
+**Groups and split.** Related failure cases share one group. Two failure cases are related when they share a sample `id`, a `(detector, class, target.path)` key or an issue or PR evidence ID (`issue-<n>`, `pr-<n>`). The groups are the connected components of these links. The group key is a hash of the smallest case `id` in the group. A control takes the group of its failure.
+
+`splitOf(group, { holdoutPercent })` gives `holdout` when a hash of the group key, modulo 100, is below `holdoutPercent` (default 20). Otherwise it gives `train`. So all cases of one group are in one split, and a control is in the split of its failure.
+
+**Determinism.** `freezeCases({ repository, environment, samples, failures, evidence, holdoutPercent })` returns `{ v, kind: "eva.cases", repository, cases, exclusions, counts }`. The caller gives the environment, so the freeze reads no process state. `cases` sort by group, then `id`. `exclusions` sort by reason, then `ref`. Two freezes of the same input give byte-identical serialized output, also when the input lists are in another order.
+
 ## Planned Eva experiment data
 
 The [experimental phases](../../docs/project-eva/README.md#experimental-scope) must leave Phase 1 reads and manual reports independent.

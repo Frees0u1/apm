@@ -1,0 +1,243 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import {
+  CASE_VERSION, DEFAULT_HOLDOUT_PERCENT, EXCLUSION_REASONS, caseId, freezeCases, groupKey, parseCase, serializeCase, splitOf, validateCase,
+} from "../scripts/eva/experiments/cases.mjs";
+import { sampleId } from "../scripts/eva/sample.mjs";
+
+const OPTS = { home: "/Users/someone", hostname: "build-host-1" };
+const PRIVACY = OPTS;
+const REPO = "owner/name";
+const ENV = { node: 22 };
+const rev = (n) => String(n).repeat(40).slice(0, 40);
+const R = [rev(1), rev(2), rev(3), rev(4)];
+const AT = ["2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00Z", "2026-12-04T00:00:00Z"];
+
+function sample(path, cls, r, over = {}) {
+  const rec = {
+    v: "1.0", kind: "eva.sample", source: "snapshot", domain: "backend", size: "M", repository: REPO,
+    detector: { id: "hotspot", version: "0.1.0" }, class: cls, target: { path }, evidence: [],
+    observation: { at: AT[r], revision: R[r] }, input: { kind: "eva.snapshot", v: 1 }, ...over,
+  };
+  rec.id = sampleId(rec);
+  return rec;
+}
+
+// A at revisions 0 and 1; B at 1, 2 and 3; C at 3. A is gone at 2 (B seen), B is gone nowhere before 3.
+const SAMPLES = [
+  sample("a.mjs", "churn", 0),
+  sample("a.mjs", "churn", 1),
+  sample("b.mjs", "churn", 1),
+  sample("b.mjs", "churn", 2),
+  sample("c.mjs", "slow", 2, { evidence: ["issue-7"] }),
+  sample("d.mjs", "slow", 0, { evidence: ["issue-7"] }),
+];
+const freeze = (over = {}) => freezeCases({ repository: REPO, environment: ENV, samples: SAMPLES, privacy: PRIVACY, ...over });
+const detects = (r) => r.cases.filter((c) => c.expected === "detect");
+
+function goodCase() {
+  const r = freeze();
+  return structuredClone(r.cases[0]);
+}
+const errorsOf = (rec) => {
+  const r = validateCase(rec, OPTS);
+  assert.equal(r.ok, false);
+  return r.errors.join("\n");
+};
+
+test("AC-1: the module imports no engine code and reads no file, network, clock or process state", () => {
+  const src = fs.readFileSync(new URL("../scripts/eva/experiments/cases.mjs", import.meta.url), "utf8");
+  const specs = [...src.matchAll(/^import\s[^;]*?from\s*["']([^"']+)["']/gm)].map((m) => m[1]).sort();
+  assert.deepEqual(specs, ["../../../server/github-privacy.mjs", "../failures.mjs", "../sample.mjs", "../snapshot.mjs", "node:crypto"]);
+  assert.doesNotMatch(src, /node:(fs|net|http|https|child_process|os)|\bfetch\(|Date\.now|new Date\(|process\.|import\(/);
+  assert.doesNotMatch(src, /workflow\/lib/);
+});
+
+test("AC-2: a frozen case pins repository, base, environment, input and expected outcome, and passes validation", () => {
+  const c = goodCase();
+  assert.equal(c.repository, REPO);
+  assert.match(c.base, /^[0-9a-f]{40}$/);
+  assert.deepEqual(c.environment, { node: 22, detector: { id: "hotspot", version: "0.1.0" }, input: { kind: "eva.snapshot", v: 1 } });
+  assert.equal(c.input.kind, "eva.sample");
+  assert.ok(["detect", "clean"].includes(c.expected));
+  assert.equal(c.v, `${CASE_VERSION.major}.${CASE_VERSION.minor}`);
+  assert.equal(validateCase(c, OPTS).ok, true);
+  assert.deepEqual(parseCase(serializeCase(c), OPTS), c);
+  assert.equal(caseId(c), c.id);
+});
+
+test("AC-2: validateCase rejects a missing field, free text, an unknown field and private content", () => {
+  for (const field of ["repository", "base", "environment", "input", "expected", "pair", "group", "split", "source"]) {
+    const c = goodCase();
+    delete c[field];
+    assert.match(errorsOf(c), new RegExp(`${field}`), field);
+  }
+  const c1 = goodCase();
+  delete c1.environment.node;
+  assert.match(errorsOf(c1), /environment\.node: missing/);
+  const c2 = goodCase();
+  c2.source = "a free text note";
+  assert.match(errorsOf(c2), /source: bad-value/);
+  const c3 = goodCase();
+  c3.note = "x";
+  assert.match(errorsOf(c3), /note: unknown-field/);
+  const c4 = goodCase();
+  c4.input.extra = "x";
+  assert.match(errorsOf(c4), /input\.extra: unknown-field/);
+  const c5 = goodCase();
+  c5.input.path = "/Users/someone/x.mjs";
+  assert.match(errorsOf(c5), /private-content \(home path\)|unsafe-path/);
+  const c6 = goodCase();
+  c6.source = "build-host-1";
+  assert.match(errorsOf(c6), /private-content \(local hostname\)/);
+  const c7 = goodCase();
+  c7.environment.detector.version = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
+  assert.match(errorsOf(c7), /private-content \(credential\)/);
+  const c8 = goodCase();
+  c8.id = "0".repeat(32);
+  assert.match(errorsOf(c8), /id: mismatch/);
+  const c9 = goodCase();
+  c9.pair = c9.id;
+  assert.match(errorsOf(c9), /pair: self/);
+  assert.match(errorsOf({ ...goodCase(), v: "2.0" }), /unsupported-major/);
+  // Control: the unchanged case still passes.
+  assert.equal(validateCase(goodCase(), OPTS).ok, true);
+});
+
+test("compatibility: a later minor version may add an ID-valued top-level field; the current minor may not", () => {
+  const later = { ...goodCase(), v: "1.1", extra: "flag-1" };
+  const r = validateCase(later, OPTS);
+  assert.equal(r.ok, true);
+  assert.equal(r.case.extra, "flag-1");
+  assert.match(errorsOf({ ...later, extra: "free text here" }), /extra: free-text/);
+  assert.match(errorsOf({ ...goodCase(), extra: "flag-1" }), /extra: unknown-field/);
+});
+
+test("AC-3: each failure case has a paired clean control, and the counts reconcile", () => {
+  const r = freeze();
+  const byId = new Map(r.cases.map((c) => [c.id, c]));
+  for (const d of detects(r)) {
+    const k = byId.get(d.pair);
+    assert.equal(k.expected, "clean");
+    assert.equal(k.pair, d.id);
+    assert.equal(k.group, d.group);
+    assert.equal(k.split, d.split);
+    assert.equal(k.input.ref, d.input.ref);
+  }
+  // A is seen at revisions 0 and 1. The first later revision without A is 2 (B and C are seen there).
+  const a1 = detects(r).find((c) => c.input.path === "a.mjs");
+  assert.equal(a1.base, R[1], "the nearer observation holds the control");
+  assert.equal(byId.get(a1.pair).base, R[2]);
+  const { counts } = r;
+  assert.equal(counts.candidates, SAMPLES.length);
+  assert.equal(counts.byReason.duplicate, 1, "A at revision 0 shares its control with A at revision 1");
+  assert.equal(counts.candidates, counts.cases + counts.excluded);
+  assert.equal(counts.excluded, Object.values(counts.byReason).reduce((a, b) => a + b, 0));
+  assert.equal(counts.cases, detects(r).length);
+  assert.equal(counts.controls, counts.cases);
+  assert.equal(counts.bySplit.train + counts.bySplit.holdout, r.cases.length);
+  assert.deepEqual(Object.keys(counts.byReason), EXCLUSION_REASONS);
+});
+
+test("AC-3: an input with no proven control, no revision or no validity is excluded with a counted reason", () => {
+  const bad = { ...sample("e.mjs", "churn", 0), size: "huge" };
+  const leak = sample("f.mjs", "churn", 0, { source: "build-host-1" });
+  const other = sample("g.mjs", "churn", 0, { repository: "owner/other" });
+  const dup = sample("a.mjs", "churn", 0, { evidence: ["pr-9"] });
+  const lone = sample("z.mjs", "churn", 3, { source: "lonely", observation: { at: AT[3], revision: R[3] } });
+  const failures = { candidates: [{ class: "regression", issues: [1], evidence: ["issue-1", "pr-1"] }, { class: 5, issues: [] }] };
+  const r = freeze({ samples: [...SAMPLES, bad, leak, other, dup, lone], failures });
+  const reasons = (name) => r.exclusions.filter((x) => x.reason === name).length;
+  assert.equal(reasons("invalid"), 2, "the bad sample and the bad candidate");
+  assert.equal(reasons("private-content"), 1);
+  assert.equal(reasons("other-repository"), 1);
+  assert.equal(reasons("duplicate"), 2, "A at revision 0 shares its control with A at revision 1, and the copy repeats a case");
+  assert.equal(reasons("no-revision"), 1);
+  assert.equal(reasons("no-control"), r.counts.byReason["no-control"]);
+  assert.ok(r.counts.byReason["no-control"] >= 1, "the lonely sample has no later revision of its source");
+  assert.equal(r.counts.candidates, SAMPLES.length + 5 + 2);
+  assert.equal(r.counts.candidates, r.counts.cases + r.counts.excluded);
+  assert.ok(r.exclusions.every((x) => EXCLUSION_REASONS.includes(x.reason) && /^x-[0-9a-f]{16}$/.test(x.ref)));
+});
+
+test("AC-3: a failure candidate needs a sha: evidence ID, and a control comes from a revert record of its PR", () => {
+  const sha = (n) => `sha:${rev(n)}`;
+  const failures = [
+    { class: "ci-unresolved", issues: [4], evidence: ["issue-4", "pr-4", sha(5)] },
+    { class: "ci-repeated", issues: [8], evidence: ["issue-8", "pr-8", sha(6)] },
+  ];
+  const evidence = { records: [{ kind: "eva.revert", pr: 4, evidence: sha(7), at: "2026-12-05T00:00:00.000Z" }, { kind: "eva.regression", pr: 8, evidence: sha(9), at: "2026-12-05T00:00:00.000Z" }] };
+  const r = freezeCases({ repository: REPO, environment: ENV, samples: [], failures, evidence, privacy: PRIVACY });
+  assert.equal(detects(r).length, 1, "only the candidate with a revert record has a control");
+  const d = detects(r)[0];
+  assert.equal(d.base, rev(5));
+  assert.equal(d.input.kind, "eva.failure");
+  assert.equal(r.cases.find((c) => c.id === d.pair).base, rev(7));
+  assert.equal(r.counts.byReason["no-control"], 1);
+  for (const c of r.cases) assert.equal(validateCase(c, OPTS).ok, true);
+});
+
+test("AC-4: failures linked by a sample id, a target and an issue or PR share one group and one split", () => {
+  // The filler samples make revisions 1 and 3 show other findings, so each finding below has a control.
+  const sym = (path, symbol, r, over = {}) => sample(path, "churn", r, { target: { path, symbol }, ...over });
+  const xf0 = sym("x.mjs", "f", 0);
+  const xf2 = sym("x.mjs", "f", 2);
+  const xg = sym("x.mjs", "g", 0);
+  const m = sample("m.mjs", "slow", 0, { evidence: ["issue-5"] });
+  const n = sample("n.mjs", "slow", 0, { evidence: ["issue-5"] });
+  const w = sample("w.mjs", "slow", 0, { evidence: ["pr-3"] });
+  const v = sample("v.mjs", "slow", 0, { evidence: ["pr-3"] });
+  const lone = sample("q.mjs", "slow", 0);
+  const filler = [sample("f1.mjs", "x", 1), sample("f2.mjs", "x", 3)];
+  const r = freeze({ samples: [xf0, xf2, xg, m, n, w, v, lone, ...filler] });
+  const groupOf = (path, base, symbol) => detects(r).find((c) => c.input.path === path && (base == null || c.base === base) && (symbol == null || c.input.ref === sampleId(sym(path, symbol, 0))))?.group;
+  assert.ok(groupOf("x.mjs", R[0], "f") && groupOf("x.mjs", R[2], "f"));
+  assert.equal(groupOf("x.mjs", R[0], "f"), groupOf("x.mjs", R[2], "f"), "one sample id at two revisions");
+  assert.equal(groupOf("x.mjs", R[0], "f"), groupOf("x.mjs", R[0], "g"), "one detector, class and path");
+  assert.equal(groupOf("m.mjs"), groupOf("n.mjs"), "a shared issue");
+  assert.equal(groupOf("w.mjs"), groupOf("v.mjs"), "a shared PR");
+  assert.notEqual(groupOf("m.mjs"), groupOf("w.mjs"));
+  assert.notEqual(groupOf("q.mjs"), groupOf("m.mjs"));
+  const splitsByGroup = new Map();
+  for (const c of r.cases) splitsByGroup.set(c.group, new Set([...(splitsByGroup.get(c.group) ?? []), c.split]));
+  assert.ok(splitsByGroup.size >= 4);
+  for (const [g, s] of splitsByGroup) assert.equal(s.size, 1, `group ${g} spans one split`);
+  // Control: with several groups, the split is not constant, so the check can fail.
+  const many = Array.from({ length: 40 }, (_, i) => splitOf(groupKey([`g${i}`])));
+  assert.ok(many.includes("train") && many.includes("holdout"));
+  // The same group always gives the same split, and 0 and 100 percent are the two ends.
+  assert.equal(splitOf("g", { holdoutPercent: 0 }), "train");
+  assert.equal(splitOf("g", { holdoutPercent: 100 }), "holdout");
+  assert.equal(splitOf("g"), splitOf("g", { holdoutPercent: DEFAULT_HOLDOUT_PERCENT }));
+  assert.throws(() => splitOf("g", { holdoutPercent: 101 }), /holdoutPercent/);
+  assert.throws(() => freeze({ holdoutPercent: 1.5 }), /holdoutPercent/);
+});
+
+test("AC-5: two freezes of the same input, also in shuffled order, are byte-identical", () => {
+  const failures = [
+    { class: "ci-unresolved", issues: [4], evidence: ["issue-4", "pr-4", `sha:${rev(5)}`] },
+    { class: "ci-repeated", issues: [8], evidence: ["pr-8", "issue-8", `sha:${rev(6)}`, `sha:${rev(7)}`] },
+  ];
+  const evidence = { records: [{ kind: "eva.revert", pr: 8, evidence: `sha:${rev(9)}`, at: "2026-12-05T00:00:00.000Z" }, { kind: "eva.revert", pr: 4, evidence: `sha:${rev(8)}`, at: "2026-12-05T00:00:00.000Z" }] };
+  const junk = [{ nonsense: true }, sample("a.mjs", "churn", 0, { evidence: ["pr-9"] })];
+  const run = (samples, f, ev) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples: [...samples, ...junk], failures: f, evidence: ev, privacy: PRIVACY }));
+  const a = run(SAMPLES, failures, evidence);
+  assert.equal(run(SAMPLES, failures, evidence), a);
+  const shuffled = [...SAMPLES, ...junk].reverse().slice(1);
+  const reversed = JSON.stringify(freezeCases({
+    repository: REPO, environment: ENV, samples: [...shuffled, junk[1]].reverse(), failures: [...failures].reverse(), evidence: { records: [...evidence.records].reverse() }, privacy: PRIVACY,
+  }));
+  assert.equal(reversed.length > 100, true);
+  const ordered = (samples) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples, failures: [...failures].reverse(), evidence: { records: [...evidence.records].reverse() }, privacy: PRIVACY }));
+  assert.equal(ordered([...SAMPLES, ...junk]), ordered([...SAMPLES, ...junk].reverse()));
+  assert.equal(ordered([...SAMPLES, ...junk]), a);
+  // Control: a different input gives different bytes.
+  assert.notEqual(run(SAMPLES.slice(1), failures, evidence), a);
+});
+
+test("the freeze needs a repository and a Node major version from the caller", () => {
+  assert.throws(() => freezeCases({ environment: ENV }), /repository/);
+  assert.throws(() => freezeCases({ repository: REPO }), /environment\.node/);
+  assert.deepEqual(freezeCases({ repository: REPO, environment: ENV }).counts.candidates, 0);
+});
