@@ -6,8 +6,8 @@ import type { MessageKey } from "./i18n";
 import { shouldLoad } from "./image-viewer";
 
 export type PrImage = PrSummary["images"][number];
-export type ImageFailureReason = Extract<PrImageOutput, { ok: false }>["reason"];
-export type ImageLoad = { kind: "idle" } | { kind: "loading" } | { kind: "ready"; uri: string } | { kind: "error"; reason: ImageFailureReason };
+type ImageFailureReason = Extract<PrImageOutput, { ok: false }>["reason"];
+type ImageLoad = { kind: "idle" } | { kind: "loading" } | { kind: "ready"; uri: string } | { kind: "error"; reason: ImageFailureReason };
 export type Gallery = {
   images: readonly PrImage[];
   /** The index of the image open in the viewer, or null. */

@@ -1,7 +1,7 @@
 // The pure part of the PR image viewer (client/image-viewer.ts): zoom, pan clamp, the move between images, the keys. Pure, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actualZoom, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
+import { actualZoom, Gesture, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
 
 const box = { width: 400, height: 300 };
 const image = { width: 1600, height: 1200 };
@@ -64,6 +64,41 @@ test("pinch helpers: the distance and the midpoint of two touches", () => {
   assert.deepEqual(midpoint({ x: 0, y: 0 }, { x: 10, y: 20 }), { x: 5, y: 10 });
 });
 
+test("a drag pans the zoomed picture and stops at its edge", () => {
+  const g = new Gesture();
+  const seen: unknown[] = [];
+  g.bind({ fit: 0.25, pixelRatio: 1, image, box }, (v) => seen.push(v));
+  g.set({ zoom: 1, offset: { x: 0, y: 0 } });
+  // The first move only starts the gesture.
+  assert.equal(g.move([{ x: 100, y: 100 }], { x: 0, y: 0 }), null);
+  assert.deepEqual(g.move([{ x: 90, y: 100 }], { x: -10, y: 0 }), { zoom: 1, offset: { x: -10, y: 0 } });
+  assert.deepEqual(g.move([{ x: -900, y: 100 }], { x: -1000, y: 0 })?.offset, { x: -600, y: 0 });
+  assert.equal(seen.length, 2);
+});
+
+test("a pinch zooms about the centre, and a finger added or lifted starts the gesture again", () => {
+  const g = new Gesture();
+  g.bind({ fit: 0.25, pixelRatio: 1, image, box }, () => undefined);
+  g.set({ zoom: 0.25, offset: { x: 0, y: 0 } });
+  const two = (gap: number) => [{ x: 100, y: 100 }, { x: 100 + gap, y: 100 }];
+  assert.equal(g.move(two(100), { x: 0, y: 0 }), null);
+  // Fingers twice as far apart: twice the zoom.
+  assert.equal(g.move(two(200), { x: 0, y: 0 })?.zoom, 0.5);
+  // The zoom never goes below Fit.
+  assert.equal(g.move(two(10), { x: 0, y: 0 })?.zoom, 0.25);
+  // One finger now: a new start, so no view yet.
+  assert.equal(g.move([{ x: 100, y: 100 }], { x: 0, y: 0 }), null);
+  g.end();
+  assert.equal(g.move([{ x: 5, y: 5 }], { x: 0, y: 0 }), null);
+});
+
+test("a gesture with no geometry or no touch gives no view", () => {
+  const g = new Gesture();
+  assert.equal(g.move([{ x: 1, y: 1 }], { x: 0, y: 0 }), null);
+  g.bind({ fit: 1, pixelRatio: 1, image, box }, () => undefined);
+  assert.equal(g.move([], { x: 0, y: 0 }), null);
+});
+
 test("Previous and Next stop at the ends of the list", () => {
   assert.equal(neighbor(0, -1, 3), null);
   assert.equal(neighbor(0, 1, 3), 1);
@@ -78,9 +113,9 @@ test("the viewer moves over the asset images only, in body order", () => {
 });
 
 test("the keys: Escape closes only the viewer, the arrows move, other keys pass", () => {
-  assert.deepEqual(viewerKey("Escape"), { action: "close", handled: true });
-  assert.deepEqual(viewerKey("ArrowLeft"), { action: "previous", handled: true });
-  assert.deepEqual(viewerKey("ArrowRight"), { action: "next", handled: true });
+  assert.deepEqual(viewerKey("Escape"), { close: true });
+  assert.deepEqual(viewerKey("ArrowLeft"), { move: -1 });
+  assert.deepEqual(viewerKey("ArrowRight"), { move: 1 });
   assert.equal(viewerKey("Enter"), null);
   assert.equal(viewerKey("Tab"), null);
 });

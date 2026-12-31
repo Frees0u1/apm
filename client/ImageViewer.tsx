@@ -1,10 +1,10 @@
 // The viewer of the PR images (docs/board.md "PR images in the review sheet"): a full-screen layer over the review sheet.
 // It starts at Fit. Desktop: arrow keys move, Escape closes the viewer only. Phone: pinch zooms and a drag pans (PanResponder).
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Animated, Image, Modal as RNModal, PanResponder, Platform, PixelRatio, Text, View, type GestureResponderEvent, type LayoutChangeEvent } from "react-native";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { Animated, Image, Modal as RNModal, PanResponder, Platform, PixelRatio, Text, View, type LayoutChangeEvent } from "react-native";
 import { useT, type Translate } from "./i18n";
-import { actualZoom, clampOffset, clampZoom, distance, fitZoom, midpoint, neighbor, stepZoom, viewable, viewerKey, zoomAround, zoomTo, type Point, type Size } from "./image-viewer";
+import { actualZoom, fitZoom, Gesture, neighbor, stepZoom, viewable, viewerKey, zoomTo, type Size, type View as ViewState } from "./image-viewer";
 import { InlineError, Press, Spinner, UiContext, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
 import { radius, space, type } from "./tokens";
@@ -44,8 +44,8 @@ export function ImageViewer({ gallery }: { gallery: Gallery }) {
       const hit = viewerKey(e.key);
       if (!hit) return;
       e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
-      if (hit.action === "close") latest.current.setOpen(null);
-      else moveRef.current(hit.action === "next" ? 1 : -1);
+      if ("close" in hit) latest.current.setOpen(null);
+      else moveRef.current(hit.move);
     };
     webDoc.addEventListener("keydown", onKey, true);
     return () => webDoc.removeEventListener("keydown", onKey as never, true);
@@ -116,8 +116,6 @@ function Glass(p: { icon?: string; text?: string; label: string; onPress(): void
   );
 }
 
-type View2 = { zoom: number; offset: Point };
-
 // The picture with its zoom and pan. It is laid out at its natural size and moved by transform, so a zoom needs no new layout.
 function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; position: number; count: number; reduceMotion: boolean }) {
   const t = useT();
@@ -134,63 +132,37 @@ function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; positi
   // Fit never shows the picture larger than 100%: a small picture stays sharp.
   const fit = box && natural ? Math.min(fitZoom(box, natural), actualZoom(pixelRatio)) : 1;
   const scale = useAnimatedValue(1), tx = useAnimatedValue(0), ty = useAnimatedValue(0);
-  const view = useRef<View2>({ zoom: 1, offset: { x: 0, y: 0 } });
   const [zoom, setZoom] = useState(1);
-  const geo = useLatest({ box, natural, fit, pixelRatio, reduceMotion: p.reduceMotion });
+  const [gesture] = useState(() => new Gesture());
+  const geometry = box && natural ? { fit, pixelRatio, image: natural, box } : null;
   // Sets the picture to `next`. `animate` springs (buttons); a drag sets it at once, and reduce motion never springs.
-  const apply = (next: View2, animate: boolean) => {
-    view.current = next;
+  const apply = (next: ViewState, animate: boolean) => {
+    gesture.set(next);
     setZoom(next.zoom);
-    const spring = animate && !reduced("scale", geo.current.reduceMotion);
+    const spring = animate && !reduced("scale", p.reduceMotion);
     for (const [v, to] of [[scale, next.zoom], [tx, next.offset.x], [ty, next.offset.y]] as const) {
       if (spring) springTo(v, to, "snap"); else { v.stopAnimation(); v.setValue(to); }
     }
   };
   const applyRef = useLatest(apply);
+  // The gesture drives the picture through the newest `apply` and geometry.
+  useLayoutEffect(() => {
+    gesture.bind(box && natural ? { fit, pixelRatio, image: natural, box } : null, (next) => applyRef.current(next, false));
+  }, [gesture, box, natural, fit, pixelRatio, applyRef]);
   // The image starts at Fit, and a new box (a rotated phone, a resized window) goes back to Fit.
   useEffect(() => {
     if (box && natural) applyRef.current({ zoom: fit, offset: { x: 0, y: 0 } }, false);
   }, [box, natural, fit, applyRef]);
 
-  const to = (z: number, animate = true) => {
-    const g = geo.current;
-    if (!g.box || !g.natural) return;
-    applyRef.current(zoomTo(view.current, z, { x: 0, y: 0 }, { fit: g.fit, pixelRatio: g.pixelRatio, image: g.natural, box: g.box }), animate);
-  };
-  const gesture = useRef<{ n: number; offset: Point; zoom: number; dist: number; mid: Point; dx: number; dy: number } | null>(null);
-  const responder = useMemo(() => {
-    const touchesOf = (e: GestureResponderEvent) => e.nativeEvent.touches.map((x) => ({ x: x.pageX, y: x.pageY }));
-    // The handlers read the refs when a touch moves, never while rendering.
-    // eslint-disable-next-line react-hooks/refs -- PanResponder handlers run on touch events only
-    return PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: () => true,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderRelease: () => { gesture.current = null; },
-      onPanResponderTerminate: () => { gesture.current = null; },
-      onPanResponderMove: (e, g) => {
-        const { box: b, natural: n, fit: f, pixelRatio: pr } = geo.current;
-        if (!b || !n) return;
-        const pts = touchesOf(e);
-        if (!pts.length) return;
-        const two = pts.length >= 2;
-        const cur = gesture.current;
-        const mid = two ? midpoint(pts[0]!, pts[1]!) : pts[0]!;
-        // A finger added or lifted starts the gesture again from the picture as it is.
-        if (!cur || cur.n !== (two ? 2 : 1)) {
-          gesture.current = { n: two ? 2 : 1, offset: view.current.offset, zoom: view.current.zoom, dist: two ? distance(pts[0]!, pts[1]!) : 0, mid, dx: g.dx, dy: g.dy };
-          return;
-        }
-        if (two) {
-          const z = clampZoom(cur.zoom * (distance(pts[0]!, pts[1]!) / (cur.dist || 1)), f, pr);
-          const base = zoomAround(cur.offset, cur.zoom, z, { x: 0, y: 0 });
-          applyRef.current({ zoom: z, offset: clampOffset({ x: base.x + mid.x - cur.mid.x, y: base.y + mid.y - cur.mid.y }, z, n, b) }, false);
-        } else {
-          applyRef.current({ zoom: view.current.zoom, offset: clampOffset({ x: cur.offset.x + g.dx - cur.dx, y: cur.offset.y + g.dy - cur.dy }, view.current.zoom, n, b) }, false);
-        }
-      },
-    });
-  }, [geo, applyRef]);
+  const to = (z: number) => { if (geometry) apply(zoomTo(gesture.view, z, { x: 0, y: 0 }, geometry), true); };
+  const [responder] = useState(() => PanResponder.create({
+    onStartShouldSetPanResponder: () => true,
+    onMoveShouldSetPanResponder: () => true,
+    onPanResponderTerminationRequest: () => false,
+    onPanResponderRelease: () => gesture.end(),
+    onPanResponderTerminate: () => gesture.end(),
+    onPanResponderMove: (e, g) => { gesture.move(e.nativeEvent.touches.map((x) => ({ x: x.pageX, y: x.pageY })), { x: g.dx, y: g.dy }); },
+  }));
 
   const ready = box && natural;
   const actual = actualZoom(pixelRatio);
@@ -207,10 +179,10 @@ function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; positi
       </View>
       <Bar position="bottom">
         <Step dir={-1} position={p.position} count={p.count} onMove={p.onMove} />
-        <Glass icon="ZoomOut" label={t("review.viewer.zoomOut")} disabled={!ready || near(zoom, fit)} onPress={() => to(stepZoom(view.current.zoom, -1, fit, pixelRatio))} />
+        <Glass icon="ZoomOut" label={t("review.viewer.zoomOut")} disabled={!ready || near(zoom, fit)} onPress={() => to(stepZoom(zoom, -1, fit, pixelRatio))} />
         <Glass text={t("review.viewer.fit")} label={t("review.viewer.fitA11y")} on={!!ready && near(zoom, fit)} disabled={!ready} onPress={() => to(fit)} />
         <Glass text="100%" label={t("review.viewer.actualA11y")} on={!!ready && near(zoom, actual)} disabled={!ready} onPress={() => to(actual)} />
-        <Glass icon="ZoomIn" label={t("review.viewer.zoomIn")} disabled={!ready} onPress={() => to(stepZoom(view.current.zoom, 1, fit, pixelRatio))} />
+        <Glass icon="ZoomIn" label={t("review.viewer.zoomIn")} disabled={!ready} onPress={() => to(stepZoom(zoom, 1, fit, pixelRatio))} />
         <Step dir={1} position={p.position} count={p.count} onMove={p.onMove} />
       </Bar>
     </View>
