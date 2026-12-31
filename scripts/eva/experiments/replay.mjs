@@ -12,12 +12,12 @@ import { ID } from "../snapshot.mjs";
 import { atomicWrite, guardWrite } from "../fsutil.mjs";
 import { parseCase, serializeCase } from "./cases.mjs";
 
-export const REPLAY_VERSION = 1;
-export const REPLAY_KIND = "eva.replay";
+const REPLAY_VERSION = 1;
+const REPLAY_KIND = "eva.replay";
 export const REPLAY_FILE = "replay.json";
-export const REPLAYABLE_DETECTORS = Object.freeze(["doc-links", "eslint-suppressions"]);
-export const MAX_ATTEMPTS = 10;
-export const OUTCOMES = Object.freeze(["detected", "missed", "cleanPass", "falseAlarm", "unstable", "unreplayable"]);
+const REPLAYABLE_DETECTORS = Object.freeze(["doc-links", "eslint-suppressions"]);
+const MAX_ATTEMPTS = 10;
+const OUTCOMES = Object.freeze(["detected", "missed", "cleanPass", "falseAlarm", "unstable", "unreplayable"]);
 
 const WORKER = fileURLToPath(new URL("./replay-worker.mjs", import.meta.url));
 const MAX_OUTPUT = 8 * 1024 * 1024;
@@ -168,7 +168,7 @@ function replayable(c) {
 
 // Writes replay.json. The gate and the signal are asked again just before the rename, so a revocation or an abort during the
 // write leaves no new file and no temp file.
-export function writeReplay({ env = process.env, slug, result, signal, io = {} } = {}) {
+function writeReplay({ env = process.env, slug, result, signal, io = {} } = {}) {
   const dir = allowed({ env, slug, signal });
   const rename = io.rename ?? fs.renameSync;
   atomicWrite(dir, REPLAY_FILE, `${JSON.stringify(result)}\n`, {
