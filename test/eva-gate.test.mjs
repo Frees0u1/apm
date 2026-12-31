@@ -11,6 +11,7 @@ import { resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { EVA_CAPABILITIES, experimentGrant } from "../workflow/lib/eva-gate.mjs";
 import { applyLayout } from "../workflow/lib/config/migrate-layout-apply.mjs";
+import { planLayout } from "../workflow/lib/config/migrate-layout.mjs";
 import { writeRegistry } from "../workflow/lib/repos.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 
@@ -186,4 +187,28 @@ test("migrate of an old layout with experiments in its files creates no grant", 
   applyLayout(store, { by: "alice" });
   denied(experimentGrant({ env, slug: SLUG, capability: "replay" }), /no repos|no settings/);
   assert.equal(/experiments/.test(fs.existsSync(settingsPath(env)) ? fs.readFileSync(settingsPath(env), "utf8") : ""), false);
+});
+
+test("migrate keeps a hand-written grant of a repository that is still in the old layout", () => {
+  const env = { APM_CONFIG_HOME: tmp("eva-keep-home-"), XDG_STATE_HOME: tmp("eva-keep-state-"), HOME: "/nonexistent" };
+  const legacy = (slug) => {
+    const root = tmp("eva-keep-repo-");
+    fs.mkdirSync(path.join(root, ".github"), { recursive: true });
+    fs.writeFileSync(path.join(root, ".github", "apm.example.yml"), "maintainers: [alice]\nlabels: []\n");
+    const store = new ConfigStore({ root, slug, env });
+    fs.mkdirSync(store.profilesDir, { recursive: true });
+    fs.writeFileSync(path.join(store.profilesDir, "mine.yml"), "dispatch:\n  capacity:\n    implementer: 3\n");
+    fs.writeFileSync(store.activeFile, "mine");
+    return store;
+  };
+  const a = legacy(SLUG);
+  const b = legacy("acme/other");
+  writeRegistry({ repos: [a, b].map((s) => ({ slug: s.slug, path: s.root })) }, { env });
+  fs.writeFileSync(settingsPath(env), "repos:\n  acme/other:\n    experiments:\n      eva: {enabled: true, replay: true}\n");
+  assert.equal(experimentGrant({ env, slug: "acme/other", capability: "replay" }).allowed, true);
+  const plan = planLayout(a, {});
+  assert.equal(plan.dropped.some((d) => /experiments/.test(d.key)), false);
+  applyLayout(a, { by: "alice" });
+  assert.equal(experimentGrant({ env, slug: "acme/other", capability: "replay" }).allowed, true);
+  denied(experimentGrant({ env, slug: SLUG, capability: "replay" }), /no repos/);
 });
