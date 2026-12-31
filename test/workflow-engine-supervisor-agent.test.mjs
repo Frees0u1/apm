@@ -7,7 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { placeholderValues } from "../workflow/lib/agysettings.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
-import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
+import { retireStaleCards } from "../workflow/lib/engine/supervisor-cards.mjs";
 import { compile, modeFor, rolePolicy } from "../workflow/lib/policy.mjs";
 import { unattendedAllow } from "../workflow/lib/config/commands.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -19,7 +19,7 @@ import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, answerSupervisorPermission, briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
-import { allSignals, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
+import { allSignals, enqueue, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { readHealth, tick } from "../workflow/lib/engine/tick.mjs";
 import { claimSession, editSession, readSession, releaseSession } from "../workflow/lib/supervisor-session.mjs";
@@ -59,128 +59,121 @@ function setup(t, { quota = {}, issues = [] } = {}) {
 
 const supervisors = (mem) => mem.list({ labels: { "apm.role": "supervisor" } });
 
-test("contract: #2468: only the bound supervisor can allow one fixture capture without a card", async (t) => {
+test("contract: #2694: a bound Autopilot answer line holds no admin-ask card for the supervisor's own command", async (t) => {
   const { dir, engine } = setup(t);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "bound", { now: T0 });
-  // The primary checkout holds the recorded default-branch commit; the worker's worktree starts as a copy of it.
-  const repo = path.join(dir, "repo");
-  const cwd = path.join(dir, "wt");
-  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
-    fs.cpSync(file, path.join(repo, file), { recursive: true });
-    fs.cpSync(file, path.join(cwd, file), { recursive: true });
-  }
-  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q", "-b", "main");
-  const commit = () => {
-    git("add", "-A", "-f");
-    git("commit", "-q", "-m", "base");
-    return git("rev-parse", "HEAD");
-  };
-  const record = (sha, branch = "main") => writeRepoBase(dir, { branch, sha });
-  const baseSha = commit();
-  git("update-ref", "refs/remotes/origin/main", baseSha);
-  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-  record(baseSha);
-  engine.config.root = repo;
   const subject = "npm run screenshots";
-  const worker = { id: "shot", name: "Bash", input: { command: subject, description: "Capture board", timeout: 5000 } };
   runs.createRun(dir, {
     ...runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "claude", run: "r1" }, T0),
-    cwd, state: "waiting", permissions: { shot: "pending" }, asks: { shot: { subject, rule: "needs:write" } },
+    cwd: dir, state: "waiting", permissions: { shot: "pending" }, asks: { shot: { subject, rule: "needs:write" } },
     backend: { kind: "paseo", agentId: "worker" },
   }, T0);
   let id = 0;
   async function check(command, expected, agentId = "bound") {
     const q = { id: String(++id), name: "Bash", kind: "tool", input: { command } };
-    const view = { labels: { "apm.role": "supervisor" }, requests: [q] };
-    await brokerSupervisor(engine, { handle: { agentId }, view }, {
-      status: async () => ({ requests: [worker] }),
+    await brokerSupervisor(engine, { handle: { agentId }, view: { labels: { "apm.role": "supervisor" }, requests: [q] } }, {
+      status: async () => ({ requests: [] }),
       respondToPermission: async () => {},
     });
     const event = engine.state.events.read({ kind: "permission" }).find((e) => e.request === q.id);
     assert.equal(event.rule, expected, command);
-    if (expected === "manifest:supervisor answer") assert.equal(event.held, "admin-ask");
+    return event;
   }
-  const line = "apm-flow supervisor answer r1 shot allow --reason fixture";
-  await check(line, "autopilot-screenshot");
-  await check(line, "autopilot-unauthorized", "other");
-  worker.input.run_in_background = true;
-  await check(line, "manifest:supervisor answer");
-  delete worker.input.run_in_background;
-  for (const command of [subject, subject + " -- --out .apm/tmp/x"]) {
-    worker.input.command = command;
-    runs.updateRun(dir, "r1", { asks: { shot: { subject: command, rule: "needs:write" } } });
-    await check(line, "autopilot-screenshot");
-    fs.mkdirSync(path.join(cwd, ".apm/tmp", command === subject ? "shots" : "x"), { recursive: true });
-    await check(line, "manifest:supervisor answer");
+  const answer = (verb, request = "shot", reason = "fixture") => `apm-flow supervisor answer r1 ${request} ${verb} --reason ${reason}`;
+  // The target, whatever it is, never changes the broker's decision on the command: the CLI judges the worker action.
+  for (const verb of ["allow", "deny", "ask"]) await check(answer(verb), "autopilot-authorized");
+  await check(answer("allow", "missing"), "autopilot-authorized");
+  for (const ineligible of ["", "npm run SCREENSHOTS", "npm run snapshot", "screencapture", "sh -c 'npm run screenshots'"]) {
+    runs.updateRun(dir, "r1", { asks: { shot: { subject: ineligible, rule: "needs:write", held: "admin-ask" } } });
+    const event = await check(answer("allow"), "autopilot-authorized");
+    assert.equal(event.decision, "approve");
+    assert.equal(event.held, undefined);
   }
-  fs.rmSync(path.join(cwd, ".apm"), { recursive: true });
-  worker.input.command = subject;
-  for (const bad of ["deny", "ask", "allow allow", "allow --reason twice"]) {
-    await check(line.replace("allow", bad), "manifest:supervisor answer");
+  assert.equal(readSession(dir)?.asyncCards, undefined, "no card for the supervisor's own command");
+  assert.equal(pendingSignals(dir).length, 0);
+  // No new authority: an unbound session, a chained or substituted line, the npx and node forms, a user rule.
+  await check(answer("allow"), "autopilot-unauthorized", "other");
+  await check(answer("allow") + " | cat", "autopilot-shell-meta");
+  await check(`cd x && ${answer("allow")}`, "autopilot-shell-meta");
+  await check("npx " + answer("allow"), "autopilot-form");
+  await check("node bin/apm-flow.mjs supervisor answer r1 shot allow --reason fixture", "autopilot-form");
+  // A malformed answer line gets the usage text at once and no card.
+  for (const bad of ["apm-flow supervisor answer r1 shot allow", "apm-flow supervisor answer r1 shot allow --reason", "apm-flow supervisor answer r1 shot allow --reason --x",
+    "apm-flow supervisor answer r1 shot maybe --reason x", "apm-flow supervisor answer r1 allow --reason x"]) {
+    const event = await check(bad, "autopilot-answer-usage");
+    assert.equal(event.decision, "deny");
+    assert.equal(event.async, undefined);
   }
-  await check(line.replace("shot", "missing"), "manifest:supervisor answer");
-  for (const subject of ["", "npm run SCREENSHOTS", "npm run snapshot"]) {
-    runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
-    await check(line, "manifest:supervisor answer");
-  }
-  runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
-  await check(line + " | cat", "autopilot-shell-meta");
-  for (const held of ["escapes-worktree", "unreadable", "invariant-text", "agent-spawn", "user-ask", "intake-file", "admin-ask", "maintainer"]) {
-    runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write", held } } });
-    await check(line, "manifest:supervisor answer");
-  }
-  for (const unsafe of ["screencapture", "sh -c 'npm run screenshots'", "npm run screenshots -- --url https://example.org",
-    "npm run screenshots -- --profile signed-in", "npm run screenshots -- --out ../outside",
-    "npm run screenshots -- --page credentials", "npm run screenshots -- --page tokens",
-    "npm run screenshots -- --page personal-data", "npm run screenshots -- --unknown"]) {
-    runs.updateRun(dir, "r1", { asks: { shot: { subject: unsafe, rule: "needs:write" } } });
-    await check(line, "manifest:supervisor answer");
-  }
-  runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
-  for (const role of ["implementer", "supervisor"]) {
-    const match = role === "implementer" ? "command npm run screenshots" : "command apm-flow supervisor answer *";
-    engine.config.permissions = { ...engine.config.permissions, rules: { [role]: [{ match, decision: "ask" }] } };
-    await check(line, "manifest:supervisor answer");
-  }
+  // Another administrative command keeps its hold.
+  const admin = await check("apm-flow engine handoff r1", "manifest:engine handoff");
+  assert.equal(admin.held, "admin-ask");
+  engine.config.permissions = { ...engine.config.permissions, rules: { supervisor: [{ match: "command apm-flow supervisor answer *", decision: "ask" }] } };
+  const asked = await check(answer("allow"), "manifest:supervisor answer");
+  assert.notEqual(asked.decision, "approve");
   engine.config.permissions.rules = {};
-  const schema = path.join(cwd, "shared/config-schema.mjs");
-  const original = fs.readFileSync(schema);
-  fs.appendFileSync(schema, "\n");
-  await check(line, "manifest:supervisor answer");
-  fs.writeFileSync(schema, original);
-  const run = path.join(cwd, "scripts/screenshots/run.mjs");
-  const runOriginal = fs.readFileSync(run);
-  fs.appendFileSync(run, "\n");
-  await check(line, "manifest:supervisor answer");
-  fs.writeFileSync(run, runOriginal);
-  await check(line, "autopilot-screenshot");
-  // An extra file, a missing file and a link are refused.
-  const extra = path.join(cwd, "client/extra.txt");
-  fs.writeFileSync(extra, "x");
-  await check(line, "manifest:supervisor answer");
-  fs.rmSync(extra);
-  const moved = path.join(cwd, "shared/config-schema.mjs");
-  fs.renameSync(moved, moved + ".off");
-  await check(line, "manifest:supervisor answer");
-  fs.renameSync(moved + ".off", moved);
-  fs.symlinkSync(path.join(cwd, "package.json"), extra);
-  await check(line, "manifest:supervisor answer");
-  fs.rmSync(extra);
-  await check(line, "autopilot-screenshot");
-  // No record, a record for another branch and an unknown commit are refused.
-  record(baseSha, "other");
-  await check(line, "manifest:supervisor answer");
-  record("0".repeat(40));
-  await check(line, "manifest:supervisor answer");
-  engine.state.doc("repo-base").set({});
-  await check(line, "manifest:supervisor answer");
-  // A change that reached the default branch is trusted with no edit to supervisor-gates.mjs.
-  fs.appendFileSync(path.join(repo, "shared/config-schema.mjs"), "\n");
-  fs.appendFileSync(schema, "\n");
-  record(commit());
-  await check(line, "autopilot-screenshot");
+  // Copilot has no rights at all.
+  setMode(dir, "copilot", { by: "alice", now: T0 });
+  const copilot = await check(answer("allow"), "manifest:supervisor answer");
+  assert.notEqual(copilot.decision, "approve");
+});
+
+const answerCard = (agentId = "bound", command = "apm-flow supervisor answer r1 shot allow --reason fixture", extra = {}) => ({
+  agentId, command, expires: T0 + 3_600_000, ask: { subject: command, rule: "manifest:supervisor answer", held: "admin-ask", provider: "claude" },
+  response: { behavior: "deny", message: "on hold" }, ...extra,
+});
+
+test("#2694: a card for an answer line retires once its target settles, also after a restart, and grants nothing late", async (t) => {
+  const { dir, engine, store } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  const seed = (run, request, permissions) => runs.createRun(dir, {
+    ...runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "claude", run }, T0),
+    cwd: dir, state: "waiting", permissions, asks: { [request]: { subject: "npm run screenshots", rule: "needs:write" } },
+    times: { admitted: new Date(T0).toISOString() },
+    backend: { kind: "paseo", agentId: `w-${run}` },
+  }, T0);
+  seed("r1", "shot", { shot: "pending" });
+  seed("r2", "other", { other: "pending" });
+  const st = filesState(dir);
+  const cards = {
+    live: answerCard("bound", "apm-flow supervisor answer r2 other allow --reason fixture"),
+    stale: answerCard(),
+    plain: answerCard("bound", "apm-flow engine handoff r1"),
+    done: answerCard("bound", "apm-flow supervisor answer r1 shot deny --reason x", { answer: "deny", expires: null }),
+  };
+  editSession(dir, () => ({ id: "s", host: "h", seen: new Date(T0).toISOString(), asyncCards: cards }), T0);
+  for (const key of Object.keys(cards)) enqueue(st, { key: permissionKey("supervisor", key), kind: "permission", ref: null, text: key }, T0);
+  assert.deepEqual(retireStaleCards(engine), [], "every target is still pending");
+  assert.equal(readSession(dir).asyncCards.stale.retired, undefined);
+  // The worker request is answered by the maintainer; the card for the supervisor's own line is moot.
+  runs.updateRun(dir, "r1", { permissions: { shot: "approve" } });
+  assert.deepEqual(retireStaleCards(engine), ["stale"]);
+  assert.deepEqual(retireStaleCards(engine), [], "retired once");
+  const after = readSession(dir).asyncCards;
+  assert.equal(after.stale.retired, "target-settled");
+  assert.equal(after.stale.expires, null);
+  assert.equal(after.stale.command, cards.stale.command, "the record stays");
+  for (const key of ["live", "plain", "done"]) assert.equal(after[key].retired, undefined, key);
+  assert.equal(st.events.read({ kind: "permission.retired" }).length, 1);
+  assert.deepEqual(allSignals(st).map((s) => s.key).sort(), ["live", "plain", "done"].map((k) => permissionKey("supervisor", k)).sort());
+  assert.ok(!panelState({ config: engine.config, dir, store, now: T0 }).permissions.some((p) => p.request === "stale"), "the panel stops listing it");
+  assert.ok(panelState({ config: engine.config, dir, store, now: T0 }).permissions.some((p) => p.request === "live"));
+  // A late answer on the retired card grants nothing and sends nothing.
+  await assert.rejects(answerSupervisorPermission(engine, "stale", "always", { by: "alice", backend: {} }), { code: "NOT_PENDING" });
+  assert.deepEqual(store.grants(), []);
+  assert.equal(readSession(dir).asyncCards.stale.answer, undefined);
+  assert.equal(readSession(dir).asyncCards.stale.expires, null);
+  // A late answer on a live card whose target vanished retires it first, without a grant, and never touches another card.
+  runs.updateRun(dir, "r2", { permissions: { other: "approve" } });
+  await assert.rejects(answerSupervisorPermission(engine, "live", "once", { by: "alice", backend: {} }), { code: "NOT_PENDING" });
+  assert.equal(readSession(dir).asyncCards.live.retired, "target-settled");
+  assert.equal(readSession(dir).asyncCards.live.expires, null);
+  assert.equal(readSession(dir).asyncCards.plain.retired, undefined);
+  assert.equal(readSession(dir).asyncCards.plain.answer, undefined);
+  // The unrelated card still takes its one answer; a second answer is refused.
+  assert.equal((await answerSupervisorPermission(engine, "plain", "once", { by: "alice", backend: {} })).answer, "once");
+  await assert.rejects(answerSupervisorPermission(engine, "plain", "once", { by: "alice", backend: {} }), { code: "NOT_PENDING" });
 });
 
 test("#2693: the capture parser accepts allow-listed options, an empty value and a tail filter only", async () => {
@@ -208,82 +201,6 @@ test("#2693: the capture parser accepts allow-listed options, an empty value and
     "npm run screenshots\n--views stats", "sh -c 'npm run screenshots'", "node scripts/screenshots/run.mjs.sh", "", null,
   ];
   for (const command of bad) assert.equal(parseCapture(command), null, String(command));
-});
-
-test("#2693: the supervisor allows the routine fixture capture with a path in the reason", async (t) => {
-  const { dir, engine } = setup(t);
-  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
-  bindAuthorizedAgent(dir, "bound", { now: T0 });
-  const repo = path.join(dir, "repo");
-  const cwd = path.join(dir, "wt");
-  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
-    fs.cpSync(file, path.join(repo, file), { recursive: true });
-    fs.cpSync(file, path.join(cwd, file), { recursive: true });
-  }
-  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q", "-b", "main");
-  git("add", "-A", "-f");
-  git("commit", "-q", "-m", "base");
-  const baseSha = git("rev-parse", "HEAD");
-  git("update-ref", "refs/remotes/origin/main", baseSha);
-  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-  writeRepoBase(dir, { branch: "main", sha: baseSha });
-  engine.config.root = repo;
-  const example = 'npm run screenshots -- --out .apm/tmp/after --views stats --scenarios "" 2>&1 | tail -15';
-  const worker = { id: "shot", name: "Bash", input: { command: example, description: "Capture stats", timeout: 5000 } };
-  runs.createRun(dir, {
-    ...runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "claude", run: "r1" }, T0),
-    cwd, state: "waiting", permissions: { shot: "pending" }, asks: { shot: { subject: example, rule: "needs:write" } },
-    backend: { kind: "paseo", agentId: "worker" },
-  }, T0);
-  let id = 0;
-  async function check(command, expected, subject = worker.input.command) {
-    worker.input.command = subject;
-    runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
-    const q = { id: String(++id), name: "Bash", kind: "tool", input: { command } };
-    await brokerSupervisor(engine, { handle: { agentId: "bound" }, view: { labels: { "apm.role": "supervisor" }, requests: [q] } }, {
-      status: async () => ({ requests: [worker] }),
-      respondToPermission: async () => {},
-    });
-    const event = engine.state.events.read({ kind: "permission" }).find((e) => e.request === q.id);
-    assert.equal(event.rule, expected, `${command} for ${subject}`);
-  }
-  const allow = (reason) => `apm-flow supervisor answer r1 shot allow --reason ${reason}`;
-  const refused = "manifest:supervisor answer";
-  await check(allow('"Local fixtures in .apm/tmp"'), "autopilot-screenshot");
-  await check(allow("'Local fixtures in .apm/tmp'"), "autopilot-screenshot");
-  await check(allow(".apm/tmp/after"), "autopilot-screenshot");
-  // Each change alone against the known good request.
-  const npm = "npm run screenshots --";
-  for (const subject of [`${npm} --views stats`, `${npm} --scenarios ""`, `${npm} --themes dark`, `${npm} --sizes wide`,
-    `${npm} --states live`, "npm run screenshots 2>&1 | tail -15"]) {
-    await check(allow("fixture"), "autopilot-screenshot", subject);
-  }
-  await check(allow('"Local fixtures in .apm/tmp"'), "autopilot-screenshot", example);
-  // Unsafe forms stay with the maintainer.
-  for (const subject of [`${example} | sh`, `${npm} --views stats > out.txt`, `${npm} --views stats; id`, `${npm} --views $(id)`,
-    `${npm} --ref main`, `${npm} --views a/b`, `${npm} --out .apm/tmp/a --out .apm/tmp/b`, `${npm} --out ../outside --views stats`]) {
-    await check(allow("fixture"), refused, subject);
-  }
-  // The other gate checks still apply to the new form: an existing output directory, a worker request that differs, a changed source.
-  fs.mkdirSync(path.join(cwd, ".apm/tmp/after"), { recursive: true });
-  await check(allow("fixture"), refused, example);
-  fs.rmSync(path.join(cwd, ".apm"), { recursive: true });
-  await check(allow("fixture"), "autopilot-screenshot", example);
-  worker.input.command = `${npm} --views stats`;
-  runs.updateRun(dir, "r1", { asks: { shot: { subject: example, rule: "needs:write" } } });
-  const q = { id: "mismatch", name: "Bash", kind: "tool", input: { command: allow("fixture") } };
-  await brokerSupervisor(engine, { handle: { agentId: "bound" }, view: { labels: { "apm.role": "supervisor" }, requests: [q] } }, {
-    status: async () => ({ requests: [worker] }), respondToPermission: async () => {},
-  });
-  assert.equal(engine.state.events.read({ kind: "permission" }).find((e) => e.request === "mismatch").rule, refused);
-  worker.input.command = example;
-  const schema = path.join(cwd, "shared/config-schema.mjs");
-  fs.appendFileSync(schema, "\n");
-  await check(allow("fixture"), refused, example);
-  // Reasons that smuggle shell text or a option-like word stay refused.
-  fs.writeFileSync(schema, fs.readFileSync(path.join(repo, "shared/config-schema.mjs")));
-  await check(allow("a;b"), "autopilot-shell-meta", example);
 });
 
 test("contract: #2513: the capture gate holds no pinned digest of the capture sources", () => {

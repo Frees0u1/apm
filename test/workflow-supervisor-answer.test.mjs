@@ -88,15 +88,9 @@ for (const [provider, name, input] of [
     const subject = Array.isArray(input.command) ? input.command.join(" ") : input.command;
     const q = { id: HOOK.id, name, kind: "tool", input };
     s.seedRun([q], { provider, ask: { subject } });
-    const event = {
-      kind: "permission", role: "supervisor", agentId: AUTH,
-      subject: 'apm-flow supervisor answer run-1 perm-hook allow --reason "routine hook call"',
-    };
-    filesState(s.dir).events.append({ ...event, decision: "approve", rule: "autopilot-screenshot" }, T0);
-    filesState(s.dir).events.append({ ...event, decision: "deny", async: true, rule: "manifest:supervisor answer" }, T0 + 1);
     for (const change of [{ command: "screencapture" }, { workdir: "/" }, { env: { CHROME_PATH: "other" } }]) {
       q.input = { ...input, ...change };
-      await assert.rejects(s.call({}), /screenshot|broker denies|maintainer/);
+      await assert.rejects(s.call({}), /screen capture|broker denies|maintainer/);
     }
     q.input = input;
     const worker = s.agents.get("worker-1");
@@ -104,7 +98,7 @@ for (const [provider, name, input] of [
     await assert.rejects(s.call({}), /no longer lists/);
     worker.requests = [q];
     fs.symlinkSync(s.root, path.join(s.worktree, ".apm"));
-    await assert.rejects(s.call({}), /screenshot/);
+    await assert.rejects(s.call({}), /screen capture/);
     fs.unlinkSync(path.join(s.worktree, ".apm"));
     assert.equal(s.responses.length, 0);
     await s.call({});
@@ -116,6 +110,26 @@ for (const [provider, name, input] of [
     assert.deepEqual(s.store.grants(), []);
   });
 }
+
+test("#2694: the CLI refuses allow on an ineligible capture or an unreadable subject, and leaves the one worker request pending", async (t) => {
+  for (const subject of ["npm run screenshots", "screencapture -x out.png", "npm run snapshot", ""]) {
+    const s = setup(t);
+    const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: subject || "x" } };
+    s.seedRun([q], { ask: { subject } });
+    // A request the broker holds keeps its own refusal; every other capture meets the eligibility check.
+    const pattern = subject.startsWith("screencapture") ? /waits for the maintainer/ : /screen capture is not an eligible fixture capture.*deny with the fix, or answer ask/s;
+    await assert.rejects(s.call({}), pattern, subject);
+    assert.equal(s.responses.length, 0);
+    assert.equal(readRun(filesState(s.dir), "run-1").permissions[HOOK.id], "pending");
+    assert.equal(readSession(s.dir)?.asyncCards, undefined, "no card for the refusal");
+    // Deny and ask need no eligibility: they give no rights.
+    assert.equal((await s.call({ answer: "ask", reason: "needs the maintainer" })).answer, "ask");
+    assert.equal(readRun(filesState(s.dir), "run-1").permissions[HOOK.id], "pending");
+    assert.equal((await s.call({ answer: "deny", reason: "use a fixture capture" })).answer, "deny");
+    assert.equal(s.responses.length, 1);
+    assert.equal(s.responses[0].response.behavior, "deny");
+  }
+});
 
 test("AC-1: allow answers a pending run request once and records the supervisor, resolution and reason", async (t) => {
   const s = setup(t);

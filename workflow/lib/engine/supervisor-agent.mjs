@@ -16,7 +16,8 @@
 // and the `apm-flow decide` line to answer it. It is sent while the agent is idle (a busy agent gets it on a later
 // tick), and each open decision is sent once to each agent: one briefed to an agent that is gone goes to its
 // replacement. The answer is applied by the engine's route step (tick.mjs).
-import { ordinaryAnswer, screenshotAnswer } from "../supervisor-gates.mjs";
+import { ANSWER_USAGE, validAnswerLine } from "../supervisor-gates.mjs";
+import { cardClosed, retireStaleCards } from "./supervisor-cards.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { actionFor, decide, normalize, unitsOf } from "../broker.mjs";
 import { apmFlowCommand, prepare } from "../broker-classify.mjs";
@@ -317,7 +318,11 @@ function supervisorDecider(engine, { supMode, authorized, agentId, running, prov
       // A Tier 0 invariant and the user's own decisions (tier 1: an entry, a grant, a rule) still come first.
       const first = decide({ run: { role: "supervisor", provider: running }, policy: effectivePolicy, grants, request: q, ctx });
       if (first.tier <= 1 || first.decision !== "pending" || first.userAsk) return first;
-      if (first.rule === "manifest:supervisor answer" && !ordinaryAnswer(engine, cmdOf(q))) return first;
+      // The broker allows the command; `supervisor answer` itself checks the worker action. A malformed line gets the
+      // usage text at once, never a card.
+      if (first.rule === "manifest:supervisor answer" && !validAnswerLine(cmdOf(q))) {
+        return { decision: "deny", rule: "autopilot-answer-usage", subject: cmdOf(q), response: { behavior: "deny", message: `APM denied this for the supervisor (rule autopilot-answer-usage). Run exactly \`apm-flow ${ANSWER_USAGE}\`, as its own shell call, with a non-empty reason that does not start with --.` } };
+      }
       return { decision: "approve", rule: "autopilot-authorized", subject: cmdOf(q), response: { behavior: "allow" } };
     }
     const denied = autopilotDeny(engine, { supMode, authorized, agentId }, q);
@@ -458,10 +463,6 @@ export async function brokerSupervisor(engine, found, backend) {
     decideFirst: async (q) => {
       const command = authorized ? literalCommand(q, running) : null;
       let d = decideSup(q);
-      if (authorized && d.decision === "pending" && d.rule === "manifest:supervisor answer" && d.held === "admin-ask" &&
-          !d.userAsk && await screenshotAnswer(engine, command, backend) && isAuthorizedAgent(engine.dir, agentId)) {
-        d = { decision: "approve", rule: "autopilot-screenshot", subject: d.subject, response: { behavior: "allow", ...actionFor(q, "allow") } };
-      }
       if (authorized && d.decision === "pending" && !holdsFiling(d)) {
         const grant = claimCommand(engine, agentId, q, command, d);
         d = grant ?? holdRequest(engine, { agentId, provider: running, now }, q, d);
@@ -494,9 +495,11 @@ export async function brokerSupervisor(engine, found, backend) {
 function answerHeldRequest(engine, request, answer, opts) {
   const now = engine.now();
   let card, answers;
+  retireStaleCards(engine);
   updateCards(engine, (cur) => {
     card = cur?.asyncCards?.[request];
-    if (!card || card.answer) throw Object.assign(new Error(`the supervisor has no pending request ${request}`), { code: "NOT_PENDING" });
+    // A retired card, or one whose target settled since the pass above, grants nothing.
+    if (cardClosed(engine, card)) throw Object.assign(new Error(`the supervisor has no pending request ${request}`), { code: "NOT_PENDING" });
     answers = answersFor(card.ask, answer, opts.answers);
     const subject = card.command ?? card.ask.subject;
     const allowed = answer !== "deny" && !answers;

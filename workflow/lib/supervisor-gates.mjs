@@ -445,7 +445,17 @@ function safeCapture(root, command, host) {
   return reviewedCapture({ worktree: root, ...host });
 }
 
+// Fails closed: an unreadable worktree or a throwing check is no eligible capture.
 function eligibleCapture(engine, target, listed) {
+  try {
+    return eligibleCaptureUnsafe(engine, target, listed);
+  } catch (e) {
+    ignore("an unreadable capture request is not eligible", e);
+    return false;
+  }
+}
+
+function eligibleCaptureUnsafe(engine, target, listed) {
   const { r, ask } = target;
   if (!r.backend?.agentId || !r.provider || !WORKER_ALLOW_ROLES.includes(r.role) || !captureDecision(ask, ask?.subject)) return false;
   if (ask.provider && ask.provider !== r.provider) return false;
@@ -473,50 +483,27 @@ function captureDecision(d, subject) {
 
 export const answerArgs = (rest) => rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
 
-function parseCaptureAnswer(command) {
-  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) allow --reason (?:[\w.,:/-]+|"[\w.,:/ -]+"|'[\w.,:/ -]+')$/.exec(command);
-  if (!parts || /^(supervisor|overseer)$/.test(parts[1])) return false;
-  const reason = command.slice(command.indexOf("--reason ") + 9).replace(/['"]/g, "").trim();
-  const args = answerArgs([parts[1], parts[2], "allow", "--reason", reason]);
-  if (!reason || reason.startsWith("--") || args.length !== 3) return false;
-  return { run: args[0], request: args[1], reason };
+// The broker approves the bound supervisor's own command when the line is one valid standalone answer. It does not judge
+// the worker action: answerPermissionGated does, so one worker request leaves one decision and no second card.
+const ANSWER_LINE = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) (?:allow|deny|ask) --reason (?!--)\S/;
+export const validAnswerLine = (command) => typeof command === "string" && ANSWER_LINE.test(command);
+export const ANSWER_USAGE = "supervisor answer <run> <request> allow|deny|ask --reason <text>";
+
+// The run and request an answer line names, or null.
+export const answerLineTarget = (command) => {
+  const parts = typeof command === "string" ? /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) /.exec(command) : null;
+  return parts ? { run: parts[1], request: parts[2] } : null;
+};
+
+// Whether a worker request is still waiting for an answer (a card for an answer line retires when it is not).
+export function targetPending(dir, run, request) {
+  return Boolean(pendingTarget(stateOf(dir), run, request));
 }
 
-export function ordinaryAnswer(engine, command) {
-  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) (?:allow|deny|ask) --reason \S/.exec(command);
-  if (!parts) return false;
-  try {
-    const subject = pendingTarget(stateOf(engine.dir), parts[1], parts[2])?.ask?.subject;
-    return typeof subject === "string" && subject.trim() !== "" && !/screen|capture|snapshot/i.test(subject);
-  } catch {
-    return false;
-  }
-}
-
-export async function screenshotAnswer(engine, command, backend) {
-  const args = parseCaptureAnswer(command);
-  if (!args) return false;
-  try {
-    const target = pendingTarget(stateOf(engine.dir), args.run, args.request);
-    if (!target?.r.backend || !parseCapture(target.ask?.subject)) return false;
-    const agent = await backend.status(target.r.backend);
-    const listed = agent?.requests?.find((q) => q.id === args.request);
-    return !agent?.archived && eligibleCapture(engine, target, listed);
-  } catch {
-    return false;
-  }
-}
-
-// The CLI receives only the answer arguments. Use the supervisor's permission event to
-// recognize an automatic approval even if the stored worker command has since changed.
-function automaticAnswer(state, agentId, run, request, reason) {
-  const event = state.events.read({ kind: "permission" }).findLast((e) => {
-    if (e.decision !== "approve" || e.agentId !== agentId || e.role !== "supervisor") return false;
-    const args = parseCaptureAnswer(e.subject);
-    return args && args.run === run && args.request === request && args.reason === reason;
-  });
-  return event?.rule === "autopilot-screenshot";
-}
+// A request that is, or might be, a screen capture needs `eligibleCapture` before the supervisor may allow it. An
+// unreadable subject counts as one: the check fails closed.
+const CAPTURE_WORDS = /screen|capture|snapshot/i;
+const needsCaptureCheck = (subject) => typeof subject !== "string" || subject.trim() === "" || CAPTURE_WORDS.test(subject);
 
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
 // broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized
@@ -596,12 +583,14 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
       if (d.held) throw refuse(`this request waits for the maintainer (${d.held}${d.heldWhy ? `: ${d.heldWhy}` : ""}); the supervisor can deny it but cannot allow it; do not send allow again, deny with the fix or answer ask`);
     }
 
-    if (answer === "allow" && automaticAnswer(state, paseoAgentId, run, request, why)) {
+    // The broker approved this command line without judging the worker action. A screen capture runs a script, so only an
+    // eligible fixture capture may be allowed here; the maintainer decides every other one.
+    if (answer === "allow" && needsCaptureCheck(target.ask?.subject)) {
       const current = pendingTarget(state, run, request);
       if (!current || agent.archived || current.r.backend?.agentId !== target.r.backend?.agentId || current.r.cwd !== target.r.cwd ||
-          current.r.provider !== target.r.provider || current.ask?.subject !== target.ask.subject ||
+          current.r.provider !== target.r.provider || current.ask?.subject !== target.ask?.subject ||
           !isAuthorizedAgent(dir, paseoAgentId) || !eligibleCapture(engine, current, listed)) {
-        throw refuse("The screenshot request changed or needs maintainer review.");
+        throw refuse("this screen capture is not an eligible fixture capture, or the request changed; the supervisor cannot allow it. The maintainer decides. Do not send allow again: deny with the fix, or answer ask");
       }
     }
     res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
