@@ -105,7 +105,7 @@ export function plates(snap: RepoEngineSnapshot, now: number, t: Translate): Sta
 
 const TONE: Record<(typeof ENGINE)[keyof typeof ENGINE]["color"], Tone> = { statusSuccess: "ok", statusWarning: "warn", statusDanger: "danger", foregroundMuted: "muted" };
 // The states in which the engine still starts or finishes work: the belts keep running.
-const MOVING = new Set(["running", "no-new", "draining", "supervisor-missing"]);
+const MOVING = new Set(["running", "recovering", "no-new", "draining", "supervisor-missing"]);
 
 const holds = (runtime: readonly RuntimeEntry[] | null) => (runtime ?? []).filter((e) => e.kind === "hold" && !e.expired).length;
 
