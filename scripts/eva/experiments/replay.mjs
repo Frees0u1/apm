@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { experimentDir } from "../../../workflow/lib/eva-gate.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 import { ID } from "../snapshot.mjs";
 import { atomicWrite, guardWrite } from "../fsutil.mjs";
 import { parseCase, serializeCase } from "./cases.mjs";
@@ -36,14 +37,31 @@ export function childEnv(home, parent = process.env) {
   return env;
 }
 
-// Runs one child and resolves { code, stdout }. The child is tracked, so an abort kills it (SIGTERM, then SIGKILL after the
-// grace period) and rejects with the abort reason. A child that cannot start resolves with code null.
+const POSIX = process.platform !== "win32";
+
+// Sends a signal to one child of the run. On POSIX the child leads its own process group (it was started with `detached`),
+// so the signal reaches its grandchildren too, such as the git process of the detector. A fake child has no pid: the signal
+// goes to the child object.
+function signalChild(child, sig) {
+  try {
+    if (POSIX && Number.isInteger(child.pid)) process.kill(-child.pid, sig);
+    else child.kill(sig);
+  } catch (e) {
+    // ESRCH: the group is already gone.
+    if (e?.code !== "ESRCH") child.kill(sig);
+  }
+}
+
+// Runs one child and resolves { code, stdout }. The child is tracked, so an abort stops it (SIGTERM, then SIGKILL after the
+// grace period) and rejects with the abort reason. The promise settles only after the child has closed, so the caller never
+// removes a folder that the child still writes in. A child that ignores SIGKILL for a second grace period is given up.
+// A child that cannot start resolves with code null.
 function runChild(ctx, cmd, args, opts) {
   ctx.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
     let child;
     try {
-      child = ctx.spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "ignore"] });
+      child = ctx.spawn(cmd, args, { ...opts, detached: POSIX, stdio: ["ignore", "pipe", "ignore"] });
     } catch {
       resolve({ code: null, stdout: "" });
       return;
@@ -51,20 +69,20 @@ function runChild(ctx, cmd, args, opts) {
     ctx.children.add(child);
     let stdout = "";
     let done = false;
-    let term;
+    let timer;
     const finish = (fn, value) => {
       if (done) return;
       done = true;
-      clearTimeout(term);
+      clearTimeout(timer);
       ctx.signal?.removeEventListener("abort", onAbort);
       ctx.children.delete(child);
       fn(value);
     };
     function onAbort() {
-      child.kill("SIGTERM");
-      term = setTimeout(() => {
-        child.kill("SIGKILL");
-        finish(reject, ctx.signal.reason);
+      signalChild(child, "SIGTERM");
+      timer = setTimeout(() => {
+        signalChild(child, "SIGKILL");
+        timer = setTimeout(() => finish(reject, ctx.signal.reason), ctx.killGraceMs);
       }, ctx.killGraceMs);
     }
     ctx.signal?.addEventListener("abort", onAbort, { once: true });
@@ -72,7 +90,12 @@ function runChild(ctx, cmd, args, opts) {
       if (stdout.length < MAX_OUTPUT) stdout += String(d);
     });
     child.on("error", () => finish(resolve, { code: null, stdout: "" }));
-    child.on("close", (code) => (ctx.signal?.aborted ? finish(reject, ctx.signal.reason) : finish(resolve, { code, stdout })));
+    child.on("close", (code) => {
+      if (!ctx.signal?.aborted) return finish(resolve, { code, stdout });
+      // The leader is gone, but a grandchild may have trapped SIGTERM: end the group before the clone is removed.
+      if (POSIX && Number.isInteger(child.pid)) signalChild(child, "SIGKILL");
+      return finish(reject, ctx.signal.reason);
+    });
     if (ctx.signal?.aborted) onAbort();
   });
 }
@@ -156,7 +179,17 @@ async function attempt(ctx, c) {
     if (w.code !== 0 && !(parsed?.ok === false)) return { status: "unstable", reason: "worker-exit" };
     return classifyAttempt({ detector: c.environment.detector.id, ref: c.input.ref }, parsed);
   } finally {
-    fs.rmSync(scratch, { recursive: true, force: true });
+    removeScratch(ctx, scratch);
+  }
+}
+
+// After an abort the abort reason stays the error that the caller sees. Any other failure to clean up is reported.
+function removeScratch(ctx, scratch) {
+  try {
+    fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+  } catch (e) {
+    if (!ctx.signal?.aborted) throw e;
+    ignore("the abort reason outranks a failed removal of the scratch clone", e);
   }
 }
 

@@ -769,7 +769,7 @@ The library writes the file with an atomic write. The gate and the signal are ch
 
 **Meter.** The library calls `meter.allow()` before each attempt. If the answer is no, the run stops with `stopped: "budget"`. The case in progress and each later case that needs a clone are `unreplayable` (`budget`). The library writes this partial result.
 
-**Abort.** The library tracks each child that it starts. On an abort it sends SIGTERM to those children only, and SIGKILL after the grace period (`killGraceMs`, default 2000 ms). It removes the scratch folder of the case, writes no `replay.json` and throws the abort reason.
+**Abort.** The library tracks each child that it starts. On POSIX each child leads its own process group. On an abort the library sends SIGTERM to the group of each child of the run, and only to those groups. It sends SIGKILL after the grace period (`killGraceMs`, default 2000 ms). It waits until the child has closed, then ends the group once more, so a grandchild that traps SIGTERM does not write in the clone. It gives up on a child that survives SIGKILL for one more grace period. Then it removes the scratch folder of the case, writes no `replay.json` and throws the abort reason. If the removal fails after an abort, the abort reason stays the error.
 
 ## Planned Eva experiment data
 

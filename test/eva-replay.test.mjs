@@ -252,6 +252,41 @@ test("AC-9: a grant revoked during the run leaves no replay.json and no temp fil
   assert.deepEqual(names(dir()).filter((n) => n !== "clones"), []);
 });
 
+// The write is the last step: the children are done, and the grant or the signal changes during the atomic write.
+test("AC-9: a revoke or an abort during the write, before the rename, leaves no replay.json and no temp file", async () => {
+  const folder = dir();
+  const fsync = (fd) => fs.fsyncSync(fd);
+  await assert.rejects(run({ attempts: 1, io: { fsync: (fd) => (fsync(fd), fs.writeFileSync(settingsPath(env), "profiles: {default: default}\n")) } }), /refused/);
+  assert.deepEqual(names(folder).filter((n) => n !== "clones"), []);
+  grant();
+  const ac = new AbortController();
+  await assert.rejects(run({ attempts: 1, signal: ac.signal, io: { fsync: (fd) => (fsync(fd), ac.abort(new Error("stopped"))) } }), /stopped/);
+  assert.deepEqual(names(folder).filter((n) => n !== "clones"), []);
+});
+
+test("AC-8: an abort also stops a grandchild that traps SIGTERM, before the clone is removed", async () => {
+  const pidFile = path.join(tmp, "grandchild.pid");
+  const script = `process.on("SIGTERM",()=>{});const c=require("node:child_process").spawn("sleep",["30"],{stdio:"ignore"});require("node:fs").writeFileSync(${JSON.stringify(pidFile)},String(c.pid));setInterval(()=>{},1000)`;
+  const ac = new AbortController();
+  const p = run({ spawn: withWorker(script), signal: ac.signal, killGraceMs: 100 });
+  const settled = assert.rejects(p, /stopped/);
+  while (!fs.existsSync(pidFile) || fs.readFileSync(pidFile, "utf8") === "") await new Promise((r) => setTimeout(r, 20));
+  const pid = Number(fs.readFileSync(pidFile, "utf8"));
+  ac.abort(new Error("stopped"));
+  await settled;
+  assert.deepEqual(names(path.join(dir(), "clones")), []);
+  const alive = () => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (let i = 0; i < 50 && alive(); i++) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(alive(), false);
+});
+
 test("the meter stops the run: the cases that did not run are unreplayable (budget) and a partial result is written", async () => {
   let n = 0;
   const { result } = await run({ meter: { allow: () => n++ < 1 }, attempts: 1 });
