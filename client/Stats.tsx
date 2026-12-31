@@ -220,7 +220,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     content = (
       <>
         {failed ? <Banner text={t("stats.readFailed", { error: failed })} onRetry={() => void q.refetch()} /> : null}
-        {failed && !shown ? null : pending ? (
+        {failed && !shown ? evaKnown : pending ? (
           <View aria-busy accessibilityLabel={t("stats.loadingA11y")} style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
         ) : state === "empty" ? (
           <View style={{ gap: space[6] }}>
