@@ -803,3 +803,95 @@ test("stats server: the title cache is bounded by its size cap", async () => {
   assert.equal(stats.cacheSizes().titles, 1000);
   assert.ok(r.status === "ok" && r.byIssue.rows.every((x) => x.title === `Issue ${x.issue}`), "titles pushed over the cap are still answered");
 });
+
+// Explicit bounds: the host checks them, passes them to the CLI, and keys the memory and saved reads by them.
+const ZONE = "Asia/Singapore";
+const SINCE = "2026-12-23T16:00:00.000Z"; // 2026-12-24 00:00 in Singapore
+const UNTIL = "2026-12-30T16:00:00.000Z";
+const PREV = "2026-12-16T16:00:00.000Z";
+const b7 = { timeZone: ZONE, previousSince: PREV, since: SINCE, until: UNTIL };
+const days = (timeZone: string) => ({ timeZone, rows: [{ day: "2026-12-24", merged: 1, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null }] });
+
+test("stats server: bounds are checked on the host and a refused request never reaches the CLI", async () => {
+  const { stats, api, calls } = fake({ timeZone: () => ZONE });
+  const ask = (window: StatsWindow, bounds: object) => stats.agentStats(api, { repo: "acme/widgets", window, bounds: bounds as never });
+  const refuse = async (window: StatsWindow, bounds: object, re: RegExp) => {
+    const r = await ask(window, bounds);
+    assert.equal(r.status, "error");
+    assert.match(r.status === "error" ? r.message : "", re);
+  };
+  await refuse("7d", { ...b7, timeZone: "Not/AZone" }, /not an IANA time zone/);
+  await refuse("7d", { ...b7, timeZone: "Asia/Tokyo" }, /not the report time zone Asia\/Singapore/);
+  await refuse("all", b7, /yesterday, 7d or 30d/);
+  await refuse("24h", b7, /yesterday, 7d or 30d/);
+  await refuse("7d", { ...b7, until: "2026-12-30T15:00:00.000Z" }, /exactly 7 days/);
+  await refuse("30d", b7, /exactly 30 days/);
+  await refuse("7d", { ...b7, previousSince: "2026-12-16T15:00:00.000Z" }, /7 days before/);
+  await refuse("7d", { ...b7, since: "2026-12-24" }, /ISO instants/);
+  await refuse("yesterday", b7, /consecutive midnights of Asia\/Singapore/);
+  assert.equal(calls.run.length, 0);
+  // Last day: consecutive midnights of the zone are accepted, midnights of another offset are not.
+  const day = { timeZone: ZONE, previousSince: "2026-12-28T16:00:00.000Z", since: "2026-12-29T16:00:00.000Z", until: "2026-12-30T16:00:00.000Z" };
+  assert.equal((await ask("yesterday", day)).status, "ok");
+  await refuse("yesterday", { ...day, until: "2026-12-30T17:00:00.000Z" }, /consecutive midnights/);
+});
+
+test("stats server: valid bounds run the CLI with them, are echoed, and key the caches", async () => {
+  const seen: unknown[] = [];
+  const mk = (over: Partial<StatsDeps> = {}) => fake({ timeZone: () => ZONE, run: async (_cwd, _w, bounds) => { seen.push(bounds ?? null); return JSON.stringify({ since: bounds?.since ?? null, runs: [run({ issue: 1 })] }); }, ...over });
+  const { stats, api } = mk();
+  const first = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", bounds: b7 });
+  assert.equal(first.status === "ok" && first.bounds?.until, UNTIL);
+  assert.deepEqual(seen, [b7]);
+  await stats.agentStats(api, { repo: "acme/widgets", window: "7d", bounds: b7 });
+  assert.equal(seen.length, 1, "the same bounds: from the cache");
+  // The same window a day later is another read, and a request without bounds is another again.
+  const next = { timeZone: ZONE, previousSince: "2026-12-17T16:00:00.000Z", since: "2026-12-24T16:00:00.000Z", until: "2026-12-31T16:00:00.000Z" };
+  const other = await stats.agentStats(api, { repo: "acme/widgets", window: "7d", bounds: next });
+  assert.equal(seen.length, 2, "other bounds are not served the cached read");
+  assert.equal(other.status === "ok" && other.since, next.since);
+  const plain = await stats.agentStats(api, { repo: "acme/widgets", window: "7d" });
+  assert.equal(seen.length, 3);
+  assert.equal(plain.status === "ok" && plain.bounds, undefined);
+  assert.equal(seen[2], null, "without bounds the CLI gets the window only");
+});
+
+test("stats server: a saved read is served only for the same bounds, and day rows of another zone are dropped", async () => {
+  const keyOf = (b: typeof b7) => `/work/acme\u00007d\u0000${b.timeZone}\u0000${b.previousSince}\u0000${b.since}\u0000${b.until}`;
+  const saved = (b: typeof b7 | undefined, zone: string) => ({
+    checkout: "/work/acme", window: "7d", ...(b ? { bounds: b } : {}),
+    read: { checkout: "/work/acme", computedAt: "2026-12-20T00:00:00.000Z", since: SINCE, runs: [run({ issue: 9 })], permissions: null, delivery: { ...delivery, days: days(zone) } },
+  });
+  const cold = async (files: Map<string, unknown>, bounds?: typeof b7) => {
+    const mem = memorySaved(files);
+    const f = fake({ timeZone: () => ZONE, saved: mem.saved, run: async () => JSON.stringify({ since: SINCE, runs: [] }) });
+    return { r: await f.stats.agentStats(f.api, { repo: "acme/widgets", window: "7d", ...(bounds ? { bounds } : {}) }), runs: f.calls.run.length };
+  };
+  const same = await cold(new Map([[keyOf(b7), saved(b7, ZONE)]]), b7);
+  assert.equal(same.r.status === "ok" && same.r.stale, true);
+  assert.equal(same.r.status === "ok" && same.r.delivery?.days?.rows.length, 1);
+  // The file holds day rows of another zone: the figures stay, the day rows go.
+  const wrongZone = await cold(new Map([[keyOf(b7), saved(b7, "Asia/Tokyo")]]), b7);
+  assert.equal(wrongZone.r.status === "ok" && wrongZone.r.stale, true);
+  assert.equal(wrongZone.r.status === "ok" && wrongZone.r.delivery?.merged, 2);
+  assert.equal(wrongZone.r.status === "ok" && wrongZone.r.delivery?.days, undefined);
+  // Bounds in the file that differ from the request's, or a file without bounds, are not served for bounds.
+  const mismatch = await cold(new Map([[keyOf(b7), saved({ ...b7, until: "2026-12-31T16:00:00.000Z" }, ZONE)]]), b7);
+  assert.equal(mismatch.r.status === "ok" && mismatch.r.stale, undefined);
+  const unbound = await cold(new Map([[keyOf(b7), saved(undefined, ZONE)]]), b7);
+  assert.equal(unbound.r.status === "ok" && unbound.r.stale, undefined);
+  // A saved read with bounds is never served to a request without them.
+  const plain = await cold(new Map([[KEY, saved(b7, ZONE)]]));
+  assert.equal(plain.r.status === "ok" && plain.r.stale, undefined);
+});
+
+test("stats server: a fresh read with bounds drops day rows that the CLI built for another zone", async () => {
+  const mk = (zone: string) => fake({ timeZone: () => ZONE, run: async () => JSON.stringify({ since: SINCE, runs: [run({ issue: 1 })], delivery: { ...delivery, days: days(zone) } }) });
+  const same = mk(ZONE);
+  const a = await same.stats.agentStats(same.api, { repo: "acme/widgets", window: "7d", bounds: b7 });
+  assert.equal(a.status === "ok" && a.delivery?.days?.rows.length, 1);
+  const other = mk("Asia/Tokyo");
+  const b = await other.stats.agentStats(other.api, { repo: "acme/widgets", window: "7d", bounds: b7 });
+  assert.equal(b.status === "ok" && b.delivery?.merged, 2, "the figures stay");
+  assert.equal(b.status === "ok" && b.delivery?.days, undefined);
+});

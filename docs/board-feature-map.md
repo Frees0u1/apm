@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-152 views, 420 sites.
+151 views, 419 sites.
 
 ## Board
 
@@ -36,17 +36,9 @@ The count at its corner is the open machine items. Zero stays hidden. The button
 
 ## Machine page
 
-Component `MachinePage` in `client/MachinePage.tsx`.
+Component `WarningList` in `client/MachineHostPanel.tsx`.
 
 The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.
-
-| Name | Kind |
-|---|---|
-| Machine page › Back | control |
-
-## Machine page
-
-Component `WarningList` in `client/MachineHostPanel.tsx`.
 
 | Name | Kind |
 |---|---|
