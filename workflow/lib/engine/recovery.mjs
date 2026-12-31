@@ -229,12 +229,21 @@ export async function settleQuotaProbes(engine, now = engine.now()) {
 async function probePassed(backend, r, now) {
   const turn = await backend.lastTurn(r.backend);
   const dispatched = r.delivery?.dispatchedAt;
-  if (!turn?.text) return askedAfterResume(r, dispatched) ? passedOnAsk(backend, r, turn) : null;
-  const stale = turnKey(turn) === r.delivery?.previousTurn || (dispatched && turn.at && Date.parse(turn.at) < Date.parse(dispatched));
-  if (stale || assistantQuotaRejection(r.provider, turn, r, now)) return null;
+  // The last turn can still be the wall turn from before the resume: the resumed turn has only a tool call so far.
+  const stale = !turn || turnKey(turn) === r.delivery?.previousTurn || Boolean(dispatched && turn.at && Date.parse(turn.at) < Date.parse(dispatched));
+  if (turn?.text && !stale) {
+    if (assistantQuotaRejection(r.provider, turn, r, now)) return null;
+    return await agentRunsTurn(backend, r, turn) ? "reply" : null;
+  }
+  if (!askedAfterResume(r, dispatched)) return null;
+  return await agentRunsTurn(backend, r, stale ? null : turn) ? "permission" : null;
+}
+
+// The agent still runs or waits, with no failure of the turn read here. A failure of an older turn does not count.
+async function agentRunsTurn(backend, r, turn) {
   const agent = await backend.status(r.backend);
-  const failedHere = Boolean(turn.id) && agent?.lastFailure?.turnId === turn.id;
-  return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere ? "reply" : null;
+  const failedHere = Boolean(turn?.id) && agent?.lastFailure?.turnId === turn.id;
+  return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere;
 }
 
 function askedAfterResume(r, dispatched) {
@@ -244,12 +253,6 @@ function askedAfterResume(r, dispatched) {
     const at = Date.parse(r.asks?.[id]?.at ?? "");
     return Number.isFinite(at) && (!Number.isFinite(from) || at >= from);
   });
-}
-
-async function passedOnAsk(backend, r, turn) {
-  const agent = await backend.status(r.backend);
-  const failedHere = Boolean(turn?.id) && agent?.lastFailure?.turnId === turn.id;
-  return ["running", "waiting"].includes(stateFromAgent(agent)) && !failedHere ? "permission" : null;
 }
 
 export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(), { extraRuns = [], blocked } = {}) {
