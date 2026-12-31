@@ -147,6 +147,9 @@ Setup
                                             uncommitted or unpushed work or a running agent, and exits 1 when it kept
                                             something; --force removes those too. Never touches a worktree APM did
                                             not create. Needs the engine's snapshot
+  cleanup --session-tmp [--dry-run] [--json]  list and remove the temporary folders of ended provider sessions
+                                            (muse-<12 hex> in the host temporary folder) that no live process uses and
+                                            nothing changed in for 24 hours; --dry-run removes nothing
   permissions init <agy|claude|codex|codebuddy|muse> [--example]
                                             create an empty local permission profile, or one compiled from the
                                             implement policy (--example)

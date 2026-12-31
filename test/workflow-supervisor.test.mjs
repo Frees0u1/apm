@@ -167,6 +167,14 @@ test("supervisor event selection: idle returns empty; copilot skips review/idle/
   assert.equal(resumed.out[0].msg, "quota resume");
 });
 
+test("supervisor event selection: a provider held by a recovery probe still fires the quota pause event (#2690)", () => {
+  const now = T0;
+  const provider = { name: "p1", quota: { windows: [{ name: "Session", usedPercent: 10, resetsAt: new Date(now + 1_200_000).toISOString() }] }, status: { available: false, kind: "probe" } };
+  const panel = { providers: [provider], paused: [], permissions: [], decisions: [], stalls: [], toApprove: [] };
+  const paused = selectSupervisorEvents(panel, { issues: [], prs: [] }, { quota: { mode: "resume", until: 0 } }, now, { mode: "autopilot" });
+  assert.equal(paused.out[0].msg, "quota pause");
+});
+
 test("supervisor proof, lease retries, escalation, retirement, and stale-target reverify", (t) => {
   const now = T0;
   const at = new Date(now - 7000).toISOString();

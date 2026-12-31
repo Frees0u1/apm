@@ -24,6 +24,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registryPath } from "../server/apm-paths.mjs";
+import { ignore } from "../shared/ignore.mjs";
+import { hostTmp } from "../workflow/lib/session-tmp.mjs";
 import { compileCacheDir, makeRunDir, pruneCompileCache, REPO_PATTERN, repoBase, SYSTEM_PATTERN, sweepRunDirs } from "../scripts/test-tmp.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -99,14 +101,22 @@ if (!process.env.APM_TEST_TMP) {
     }
   })();
   const inRepo = repoBase(root);
-  sweepRunDirs({ bases: [...(system ? [{ dir: system, pattern: SYSTEM_PATTERN }] : []), { dir: inRepo, pattern: REPO_PATTERN }] });
+  // In a provider session folder (muse-<12 hex>), the run folders of earlier sessions are in the host temporary folder, the
+  // parent of it: sweep that one too.
+  const host = hostTmp();
+  const systemBases = [...new Set([system, host].filter(Boolean))].map((dir) => ({ dir, pattern: SYSTEM_PATTERN }));
+  sweepRunDirs({ bases: [...systemBases, { dir: inRepo, pattern: REPO_PATTERN }] });
+  // The host folder first, so the sweep of the next session finds the folder; then the folder of the process.
   const makeDir = () => {
-    try {
-      return makeRunDir(fs.realpathSync(os.tmpdir()), "apm-test-");
-    } catch {
-      fs.mkdirSync(inRepo, { recursive: true });
-      return makeRunDir(inRepo, "test-");
+    for (const base of new Set([host, system].filter(Boolean))) {
+      try {
+        return makeRunDir(base, "apm-test-");
+      } catch (e) {
+        ignore("this base is refused: try the next one", e);
+      }
     }
+    fs.mkdirSync(inRepo, { recursive: true });
+    return makeRunDir(inRepo, "test-");
   };
   const dir = makeDir();
   process.env.APM_TEST_TMP = dir;

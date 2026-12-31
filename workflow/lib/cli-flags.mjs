@@ -6,7 +6,7 @@ export const FLAGS = {
   init: { "--maintainer": true, "--force": false, "--propose": false, "--json": false, "--checks": false, "--ci": false },
   doctor: { "--json": false, "--offline": false },
   epic: { "--json": false },
-  cleanup: { "--orphans": false, "--force": false, "--json": false },
+  cleanup: { "--orphans": false, "--session-tmp": false, "--dry-run": false, "--force": false, "--json": false },
   "permissions init": { "--example": false },
   config: { "--json": false, "--sources": false, "--view": false },
   "config get": { "--json": false },

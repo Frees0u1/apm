@@ -37,6 +37,18 @@ The personal template includes the commented [single Claude subscription example
 
 After a GitHub repository rename, update the checkout's `origin` and the repository entry in the APM board's Settings. The CLI derives the runtime state directory (`${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/`) and GitHub App key directory (`${XDG_CONFIG_HOME:-~/.config}/apm/app/<owner>-<repo>/`) from the remote. With the supervisor and workers stopped, move those directories or give the new name a symlink to the existing directory. Local provider permission profiles are keyed by the checkout's Git common directory. Update any rules that explicitly name the old repository, then run `apm-flow doctor` from the checkout.
 
+## Planned Eva permissions
+
+[Project Eva](../../docs/project-eva/README.md#experimental-scope) defines a future contract. These keys are not available yet.
+Only a local maintainer can opt in through `repos.<owner/repo>.experiments.eva` in `settings.yml`.
+Require both `enabled: true` and an explicit true value for the requested capability.
+The proposed keys are `replay`, `issueIntake`, `strategyTrials` and `rollout`. Each defaults to false.
+Deny missing, invalid or unknown grants. Match the exact repository. A fork needs its own grant.
+
+Check the source of the grant before loading experimental modules or accessing experimental state.
+Global settings, profiles, repository files, runtime overrides and agents cannot grant access.
+Initialization, migration and upgrade must preserve the disabled default. No repository gets an exception.
+
 ## Layers, profiles and the runtime layer (config v2)
 
 The effective config is merged from these layers, in order; later layers win. Mappings merge key by key; lists and values replace. The schema is [`shared/config-schema.mjs`](../../shared/config-schema.mjs), shared by `apm-flow`, the engine and the board, and exported as [config.schema.json](config.schema.json) (`apm-flow config schema`).
