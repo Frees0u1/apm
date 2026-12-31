@@ -68,6 +68,7 @@ When the quota guard is enabled (`apm-flow quota set --enabled true`, which writ
 - New work can use an available fallback provider.
 - The supervisor waits for its existing provider.
 - An active run that receives an explicit Antigravity quota rejection waits for its pool and resumes in the original agent (see [session recovery](workflow.md#session-recovery)).
+- After a quota rejection, one resumed run for each provider tests the quota. The test passes when that run writes a new reply or asks for a permission. A run that asks for a permission no longer holds the supervisor. The engine does not approve the request. The supervisor or the maintainer answers it as usual.
 - The engine lifts its own pause when usage drops below the threshold, and never removes a pause you set manually. A failed or empty usage report counts as unknown and lifts nothing.
 
 Run `apm-flow quota` to view usage, thresholds, and pauses. `apm-flow doctor` warns when a guarded provider has no fresh usage data. Explain quota limits to the maintainer in chat, not on GitHub issues.

@@ -278,8 +278,8 @@ test("quota rejection on AGY suspends without publishing, releases capacity, and
 // Two agy implementer runs hit the quota wall; one minute later one of them resumes as the pool's probe.
 // `before(run)` runs before the wall: a test plants the turn the run showed when it failed.
 const AGY_WALL = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.";
-async function probing(t, before = () => {}) {
-  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"])] });
+async function probing(t, before = () => {}, count = 2) {
+  const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"]), issue(13, ["Ready"])].slice(0, count) });
   engine.config = { ...engine.config, dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini"], roles: {}, capacity: { ...engine.config.dispatch.capacity, implementer: 3 } } };
   const started = (await tick(engine)).started.map((s) => s.run);
   for (const r of started) {
@@ -287,7 +287,7 @@ async function probing(t, before = () => {}) {
     mem.fail(r, `${AGY_WALL} Resets in 1m0s.`);
   }
   await tick(engine);
-  assert.deepEqual(started.map((r) => runs.readRun(dir, r).state), ["suspended", "suspended"]);
+  assert.deepEqual(started.map((r) => runs.readRun(dir, r).state), Array(count).fill("suspended"));
   advance(61_000);
   const resumed = (await tick(engine)).resumed;
   assert.equal(resumed.length, 1, "one probe per pool");
@@ -401,6 +401,121 @@ test("a probe whose turn ended idle after its reply is left to collect, which pa
   await tick(engine);
   assert.equal(runs.readRun(dir, probe).quotaProbe, null, "collect clears the claim at the turn end");
   assert.equal(rejected(), false);
+});
+
+// A probe that asks for a permission before it writes a reply. Its provider is the supervisor's only candidate.
+const ASK = (id = "req-1") => ({ id, provider: "agy:gemini", name: "Bash", kind: "tool", input: { command: "npm pack a version" } });
+const pendingOf = (dir, run) => Object.entries(runs.readRun(dir, run).permissions ?? {}).filter(([, v]) => v === "pending").map(([id]) => id);
+
+test("a quota probe that waits for a permission passes on the ask and frees the supervisor, without approving it (#2692)", async (t) => {
+  const { supervisorQuiet } = await import("../workflow/lib/engine/supervisor-agent.mjs");
+  const { dir, mem, engine, advance, probe, sibling, at, rejected, passed } = await probing(t);
+  advance(5_000);
+  mem.ask(probe, ASK());
+  assert.notEqual(supervisorQuiet(engine, null), null, "the probe holds the supervisor's only provider");
+  assert.equal(supervisorQuiet(engine, null).until, null, "with no known end");
+  const next = await tick(engine);
+  assert.deepEqual(next.quotaProbesSettled, [{ run: probe, pool: "agy:gemini" }]);
+  assert.deepEqual(passed().map((e) => [e.run, e.by]), [[probe, "permission"]]);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, null);
+  assert.equal(rejected(), false);
+  assert.deepEqual(pendingOf(dir, probe), ["req-1"], "nothing was approved");
+  assert.equal(mem.sent.filter((s) => s.permission).length, 0);
+  assert.equal(runs.readRun(dir, sibling).state, "running", "the sibling resumes once");
+  // The sibling is the pool's next probe (the existing one-probe-per-pool rule). Its first reply releases the supervisor.
+  assert.equal(runs.readRun(dir, sibling).quotaProbe, "agy:gemini");
+  advance(5_000);
+  mem.say(sibling, "Starting.", at());
+  await tick(engine);
+  assert.equal(supervisorQuiet(engine, null), null, "the supervisor is available again");
+  assert.equal(passed().length, 2, "one pass per probe, none repeated");
+  assert.deepEqual(pendingOf(dir, probe), ["req-1"]);
+});
+
+test("with no suspended sibling, one tick passes the probe on its ask and frees the supervisor (#2692)", async (t) => {
+  const { supervisorQuiet } = await import("../workflow/lib/engine/supervisor-agent.mjs");
+  const { pendingAsks } = await import("../workflow/lib/engine/permissions.mjs");
+  const { dir, mem, engine, advance, probe, rejected, passed } = await probing(t, () => {}, 1);
+  advance(5_000);
+  mem.ask(probe, ASK());
+  assert.equal(supervisorQuiet(engine, null)?.until, null, "the probe holds the supervisor's only provider, with no known end");
+  await tick(engine);
+  assert.deepEqual(passed().map((e) => [e.run, e.by]), [[probe, "permission"]]);
+  assert.equal(rejected(), false);
+  assert.equal(supervisorQuiet(engine, null), null, "free after one tick");
+  assert.deepEqual(pendingAsks(runs.listRuns(dir)).map((a) => [a.run, a.request]), [[probe, "req-1"]], "the ask is still pending for the permission route");
+  assert.equal(mem.sent.filter((s) => s.permission).length, 0, "nothing was approved");
+});
+
+test("a probe whose last turn is still the wall turn with its banner passes on a later ask (#2692)", async (t) => {
+  const { dir, mem, engine, advance, probe, rejected, passed } = await probing(t, (m, r) => m.say(r, AGY_WALL));
+  advance(5_000);
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini", "the old banner alone proves nothing");
+  mem.ask(probe, ASK());
+  await tick(engine);
+  assert.deepEqual(passed().map((e) => [e.run, e.by]), [[probe, "permission"]]);
+  assert.equal(rejected(), false);
+  assert.deepEqual(pendingOf(dir, probe), ["req-1"]);
+});
+
+test("a probe's ask does not pass it while a fresh banner is the newest reply (#2692)", async (t) => {
+  const { dir, mem, engine, advance, probe, at } = await probing(t);
+  advance(5_000);
+  mem.say(probe, AGY_WALL, at());
+  mem.ask(probe, ASK());
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+});
+
+test("a quota probe's ask that predates its resume does not pass it (#2692)", async (t) => {
+  const { settleQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, mem, engine, advance, probe, sibling, rejected } = await probing(t);
+  advance(5_000);
+  mem.ask(probe, ASK());
+  const dispatched = runs.readRun(dir, probe).delivery.dispatchedAt;
+  runs.updateRun(dir, probe, { permissions: { "req-1": "pending" }, asks: { "req-1": { at: new Date(Date.parse(dispatched) - 60_000).toISOString() } } }, engine.now());
+  assert.deepEqual(await settleQuotaProbes(engine), []);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, "agy:gemini");
+  assert.equal(rejected(), true);
+  assert.equal(runs.readRun(dir, sibling).state, "suspended");
+});
+
+test("a quota probe with no reply and no ask still expires after 20 minutes (#2692)", async (t) => {
+  const { expireQuotaProbes } = await import("../workflow/lib/engine/recovery.mjs");
+  const { dir, engine, advance, probe, sibling } = await probing(t);
+  advance(21 * 60_000);
+  assert.deepEqual(expireQuotaProbes(engine), [{ run: probe, pool: "agy:gemini" }]);
+  assert.equal(runs.readRun(dir, probe).quotaProbe, null);
+  assert.equal(runs.readRun(dir, sibling).state, "suspended");
+});
+
+test("a quota probe that passed on an ask and then ends on a banner is suspended again (#2692)", async (t) => {
+  const { dir, mem, engine, advance, probe, at, rejected } = await probing(t);
+  advance(5_000);
+  mem.ask(probe, ASK());
+  await tick(engine);
+  assert.equal(rejected(), false);
+  mem.answer(probe, "req-1");
+  advance(60_000);
+  mem.finish(probe, AGY_WALL, at());
+  await tick(engine);
+  assert.equal(runs.readRun(dir, probe).state, "suspended");
+  assert.equal(rejected(), true);
+});
+
+test("a fresh engine object over the same state settles a probe's ask once, with no second resume or pass (#2692)", async (t) => {
+  const { dir, mem, engine, advance, probe, sibling, passed } = await probing(t);
+  advance(5_000);
+  mem.ask(probe, ASK());
+  await tick(engine);
+  const resumes = mem.sent.length;
+  const { engine: fresh } = { engine: Object.assign(Object.create(Object.getPrototypeOf(engine)), engine) };
+  await tick(fresh);
+  assert.equal(passed().length, 1);
+  assert.equal(mem.sent.length, resumes, "no second resume or brief");
+  assert.equal(runs.readRun(dir, sibling).state, "running");
+  assert.deepEqual(pendingOf(dir, probe), ["req-1"]);
 });
 
 test("recovery probe gate (#1558): an active probe run and an intent-bearing suspended run each block a second probe, read from the run index", async (t) => {

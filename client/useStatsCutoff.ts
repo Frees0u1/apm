@@ -27,8 +27,9 @@ const take = (sel: string, e: number, forced: boolean): Cut => takeCutoff(seen, 
 // `sel` names the selection; another `sel` is a new open. Returns the instant (epoch ms), whether the read must bypass the server
 // cache (a refresh the user asked for), and `recapture` for the pull.
 // `takeForced` is true once for a forced instant, so the silent poll of a stale read does not bypass the server cache again.
-export function useStatsCutoff(sel: string): { at: number; forced: boolean; takeForced(): boolean; recapture(): void } {
-  const spent = useRef(-1);
+// Each read of the selection (the stats read and the Eva read) spends the forced instant once, under its own `channel`.
+export function useStatsCutoff(sel: string): { at: number; forced: boolean; takeForced(channel?: string): boolean; recapture(): void } {
+  const spent = useRef<Record<string, number>>({});
   const e = useSyncExternalStore(subscribe, current, current);
   const [cut, setCut] = useState<Cut>(() => take(sel, e, false));
   let live = cut;
@@ -43,9 +44,9 @@ export function useStatsCutoff(sel: string): { at: number; forced: boolean; take
     g.addEventListener?.("focus", on);
     return () => g.removeEventListener?.("focus", on);
   }, []);
-  const takeForced = () => {
-    if (!live.forced || spent.current === live.at) return false;
-    spent.current = live.at;
+  const takeForced = (channel = "stats") => {
+    if (!live.forced || spent.current[channel] === live.at) return false;
+    spent.current[channel] = live.at;
     return true;
   };
   return { at: live.at, forced: live.forced, takeForced, recapture: () => setCut((c) => take(c.sel, c.epoch, true)) };
