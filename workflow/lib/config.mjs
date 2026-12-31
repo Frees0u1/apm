@@ -8,7 +8,7 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
+import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, guidanceErrors, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
 import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
@@ -52,6 +52,8 @@ const DEFAULTS = {
   handoverPreflight: true,
   skillPreflight: true,
   promptLayoutExperiment: false,
+  // Repository guidance for agents (workflow/spec/config.md). No role reads it yet.
+  guidance: "",
   branchPrefix: "agent/issue-",
   worktreeDir: ".worktrees",
   worktreeSeeds: [],
@@ -353,6 +355,8 @@ function checkStats(c, raw, errors) {
 function checkReportAndMemory(c, raw, errors) {
   if (typeof c.report.language !== "string" || !/^[a-z]{2,3}(-[A-Za-z0-9]+)*$/.test(c.report.language)) errors.push("report.language: a language tag such as en or zh-CN");
   if (typeof c.approveCommand !== "string" || !/^\S+$/.test(c.approveCommand)) errors.push("approveCommand: one word, e.g. /approve");
+  // The board applies the same rules to guidance (server/workflow.ts); a test keeps them aligned.
+  errors.push(...guidanceErrors(c.guidance));
   if (typeof c.verifierMemory !== "string" || !insideRepo(c.verifierMemory)) errors.push("verifierMemory: a path inside the repository");
 }
 

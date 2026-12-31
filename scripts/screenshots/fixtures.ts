@@ -10,6 +10,7 @@ import * as placement from "../../shared/review-placement.mjs";
 const GH_ACCOUNTS = "apm.gh.accounts";
 import { lineBriefSchema } from "../../shared/agents-line.ts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
+import { statsAnswer, statsFixture } from "./stats-fixtures.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
 import { failedRow } from "./failed-row-fixture.ts";
@@ -27,57 +28,6 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
     repo: REPO, number, title, url: `https://github.com/${REPO}/pull/${number}`, author: "agent", column, draft: false, changes: false, verdict: "pass", checks: "pass",
     state: "PendingReview", blocked: false, headSha: `abc${number}00`, updatedAt: at, mine: false, selfApprove: null, ...over,
   });
-
-// The Stats view: a week of runs and the manual permission review figures.
-function statsFixture() {
-  const tokens = { input: 4_000_000, output: 900_000, cacheRead: 90_000_000, cacheWrite: 3_000_000, cacheWrite1h: 0 };
-  const row = (key: string, runs: number, costUsd: number) => ({ key, runs, activeMs: runs * 1_500_000, messages: runs * 40, tokens, costUsd, unpriced: false });
-  const rate = (requests: number, manual: number, runs: number, manualRuns: number) => ({
-    requests, rule: requests - manual - 1, denied: 1, pending: manual - 1, unattended: 1, manual,
-    manualRate: requests ? manual / requests : null, runs, manualRuns, runRate: runs ? manualRuns / runs : null,
-  });
-  const roles = [row("supervisor", 6, 20), row("implementer", 14, 89.9), row("verifier", 9, 31.5)];
-  return {
-    status: "ok", checkout: "/work/widgets", computedAt: new Date(Date.now() - (scenario === "pr-agents-stale" ? 3 * 60_000 : 0)).toISOString(), since: "2026-12-04T00:00:00Z",
-    ...(scenario === "pr-agents-stale" ? { stale: true } : {}),
-    totals: row("total", 29, 141.4), byRole: roles,
-    byIssue: { rows: [{ ...row("#203", 5, 27.1), issue: 203, title: "Board: show merge queue rows" }], total: 1 }, unpriced: false,
-    delivery: (() => {
-      const win = { since: "2026-12-04T00:00:00.000Z", until: "2026-12-11T00:00:00.000Z" };
-      const prev = { since: "2026-11-27T00:00:00.000Z", until: "2026-12-04T00:00:00.000Z" };
-      return {
-        window: win, previous: { ...prev, merged: 6, cycleMedianMs: 5_400_000, cycleN: 6, firstPassRate: 0.5, findingsPerPr: 2 },
-        merged: 9, cycleMedianMs: 3_600_000, cycleN: 9, firstPassRate: 0.667, findingsPerPr: 1.1,
-        change: { merged: 3, cycleMedianMs: -1_800_000, firstPassRate: 0.167, findingsPerPr: -0.9 },
-        series: [
-          { day: "2026-12-04", merged: 2, cycleMedianMs: 4_200_000, firstPassRate: 0.5, findingsPerPr: 1.5 },
-          { day: "2026-12-05", merged: 0, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null },
-          { day: "2026-12-06", merged: 3, cycleMedianMs: 3_000_000, firstPassRate: 1, findingsPerPr: 1 },
-          { day: "2026-12-07", merged: 1, cycleMedianMs: 5_100_000, firstPassRate: 1, findingsPerPr: 0 },
-          { day: "2026-12-08", merged: 2, cycleMedianMs: 2_400_000, firstPassRate: 0.5, findingsPerPr: 2 },
-          { day: "2026-12-09", merged: 0, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null },
-          { day: "2026-12-10", merged: 1, cycleMedianMs: 2_700_000, firstPassRate: 1, findingsPerPr: 0.5 },
-        ],
-        byAgent: [
-          { agent: "claude-only", prs: 7, merged: 7, reviseRounds: 2, medianMs: 3_600_000, costUsd: 98.4, tokens: 612_000_000, unpriced: false },
-          { agent: "codex", prs: 2, merged: 2, reviseRounds: 0, medianMs: 2_700_000, costUsd: 31.2, tokens: 188_000_000, unpriced: true },
-          { agent: "agy", prs: 1, merged: 0, reviseRounds: 1, medianMs: null, costUsd: null, tokens: null, unpriced: null },
-        ],
-      };
-    })(),
-    permissions: {
-      from: "2026-12-04T00:00:00Z", total: rate(120, 18, 29, 9),
-      // 101 whitelist + 1 blacklist + 18 escalated; every end node of the chart has requests.
-      flow: {
-        requests: 120, whitelist: 101, blacklist: 1, escalated: 18, autopilot: 4,
-        human: { once: 5, always: 2, denied: 1, answered: 1, advance: 1 }, later: { allowed: 1, denied: 0 }, unrecorded: { closed: 2, open: 1 },
-      },
-      byDay: [{ day: "2026-12-10", ...rate(70, 8, 15, 4) }, { day: "2026-12-11", ...rate(50, 10, 14, 5) }],
-      byRole: [{ role: "implementer", ...rate(80, 12, 14, 6) }, { role: "verifier", ...rate(40, 6, 9, 3) }],
-      top: [{ command: "git push", count: 6, example: "git push origin agent/issue-203" }, { command: "gh api", count: 4, example: "gh api repos/acme/widgets/pulls" }],
-    },
-  };
-}
 
 // supervisor-stale shows the stale supervisor banner on the APM view (two briefs wait, the oldest 45 minutes); bind-claim shows the Bind this chat banner (autopilot, a fresh claim not yet bound).
 // ?scenario= picks a non-happy state: loading (board reads never answer), empty (no issues, no PRs), error (board reads fail),
@@ -163,7 +113,7 @@ const out = {
   // The Docs view. Method names are strings, so a --ref run still builds against a base without the RPC.
   "apm.docs.list": { status: "ok", files: ["README.md", "CONTRIBUTING.md", "docs/board.md", "docs/design.md", "docs/running-agents.md", "workflow/spec/states.md", "workflow/spec/merge.md"] },
   [statsCheckouts.name]: { checkouts: [{ repo: REPO, path: "/work/widgets", source: "workspace" }] },
-  [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(), delivery: null } : statsFixture()),
+  [agentStats.name]: agentStatsOk.parse(scenario === "alltime" ? { ...statsFixture(scenario), since: null, delivery: null } : scenario === "nodelivery" ? { ...statsFixture(scenario), delivery: null } : statsFixture(scenario)),
   [configGet.name]: {
     repo: REPO, profile: activeProfile, revision: "r1",
     ...(homesSelection ? { selection: homesSelection } : {}),
@@ -918,6 +868,7 @@ out["apm.supervisor.summary"] = supervisorSummaryNow();
 let supervisorReads = 0;
 
 export const fixtureFor = (method: string, input?: unknown): unknown => {
+  if (method === agentStats.name && !(input as { pr?: number } | undefined)?.pr && scenario !== "kept" && scenario !== "pr-agents-stale") return statsAnswer(scenario, statsFixture(scenario), input as Parameters<typeof statsAnswer>[2]);
   if (method === "apm.supervisor.summary" && scenario === "supervisor-error" && supervisorReads++ === 0) throw new Error("apm-flow supervisor summary exited 1");
   if (method === "apm.supervisor.summary" && scenario !== "loading" && scenario !== "kept") return supervisorSummaryNow();
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
