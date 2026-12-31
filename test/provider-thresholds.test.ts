@@ -36,9 +36,11 @@ test("source marks: none for an own value, a dotted ring for an inherited one, a
   assert.equal(sourceMark({ kind: "own" }), "none");
   for (const kind of ["base", "global", "kit"]) assert.equal(sourceMark({ kind }), "inherited");
   assert.equal(sourceMark({ kind: "override", until: "2026-12-31T18:00:00Z" }), "lock");
-  assert.equal(sourceText({ kind: "base", key: "agy" }, t as never, (s) => s), 'engine.thresholds.base{"key":"agy"}');
-  assert.equal(sourceText({ kind: "override", until: "x" }, t as never, () => "18:00"), 'engine.thresholds.overrideUntil{"time":"18:00"}');
-  assert.equal(sourceText({ kind: "own" }, t as never, (s) => s), "engine.thresholds.own");
+  assert.equal(sourceText({ kind: "base", key: "agy" }, t as never, "UTC"), 'engine.thresholds.base{"key":"agy"}');
+  // The end time of an override is in the board zone, not the browser zone.
+  assert.equal(sourceText({ kind: "override", until: "2026-12-31T10:00:00Z" }, t as never, "Asia/Tokyo"), 'engine.thresholds.overrideUntil{"time":"19:00"}');
+  assert.equal(sourceText({ kind: "override", until: "2026-12-31T10:00:00Z" }, t as never, "UTC"), 'engine.thresholds.overrideUntil{"time":"10:00"}');
+  assert.equal(sourceText({ kind: "own" }, t as never, "UTC"), "engine.thresholds.own");
 });
 
 test("Done sends only the changed values", () => {

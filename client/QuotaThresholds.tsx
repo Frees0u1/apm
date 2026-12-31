@@ -6,6 +6,7 @@ import { AccessibilityInfo, Animated, Easing, findNodeHandle, Platform, Text, Vi
 import type { Thresholds } from "../shared/panel";
 import type { ThresholdField } from "./answered";
 import { useT } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { PercentSlider, Press, Spinner, useUi } from "./kit";
 import { FLIP_FADE_MS, FLIP_IN, FLIP_OUT, FLIP_PERSPECTIVE, reduced, SAVED_FADE_MS, SAVED_HOLD_MS, springTo, useAnimatedValue } from "./motion";
 import { autoSwitchColors, sourceMark, sourceText, THRESHOLD_FIELDS } from "./thresholds";
@@ -23,7 +24,6 @@ const HIDDEN: ViewStyle = { position: "absolute", width: 1, height: 1, overflow:
 export type Values = Record<ThresholdField, number>;
 export type SaveState = "edit" | "saving" | "failed";
 type Translate = ReturnType<typeof useT>;
-const timeOf = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 // Moves focus (web) or the screen reader focus (native) to a control.
 export function focusOn(el: unknown) {
@@ -38,9 +38,10 @@ const titled = (name: string) => (web ? ({ title: name } as object) : {});
 
 function SourceMark({ th, field, t }: { th: Thresholds; field: ThresholdField; t: Translate }) {
   const { c } = useUi();
+  const zone = useBoardTimeZone();
   const mark = sourceMark(th.source[field]);
   if (mark === "none") return null;
-  const name = sourceText(th.source[field], t, timeOf);
+  const name = sourceText(th.source[field], t, zone);
   return (
     <View accessible accessibilityLabel={name} {...titled(name)} style={{ width: 12, height: 12, alignItems: "center", justifyContent: "center" }}>
       {mark === "lock" ? <Icon name="Lock" size={12} color={c.statusWarning} />
@@ -74,11 +75,12 @@ export function ThresholdButtons({ cardKey, th, values, expanded, hidden, saved,
 }) {
   const { c } = useUi();
   const t = useT();
+  const zone = useBoardTimeZone();
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], minHeight: 28 }}>
       {THRESHOLD_FIELDS.map((field) => (
         <Press key={field} ref={(el: unknown) => { buttonRefs[field] = el; }} focusable={!hidden} accessibilityRole="button"
-          accessibilityLabel={t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, timeOf) })}
+          accessibilityLabel={t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, zone) })}
           aria-expanded={expanded} accessibilityState={{ expanded }} hitSlop={{ top: 12, bottom: 12 }} onPress={() => onOpen(field)}
           style={{ height: 20, paddingHorizontal: space[1], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: optical }}>
           <Text style={{ ...type.caption, color: c.foregroundMuted }}>{t(WORD[field])}</Text>
@@ -102,6 +104,7 @@ export function ThresholdBack({ cardKey, th, saved, draft, onDraft, state, error
 }) {
   const { c, compact, reduceMotion } = useUi();
   const t = useT();
+  const zone = useBoardTimeZone();
   const saving = state === "saving";
   const failed = state === "failed";
   const message = error ? t("engine.thresholds.failed", { message: error }) : "";
@@ -128,7 +131,7 @@ export function ThresholdBack({ cardKey, th, saved, draft, onDraft, state, error
                 <SourceMark th={th} field={field} t={t} />
                 <Text style={{ ...type.section, marginLeft: "auto", fontVariant: TABULAR, color: draft[field] !== saved[field] ? c.accent : c.foreground }}>{draft[field]}%</Text>
               </View>
-              <PercentSlider value={draft[field]} onChange={(v) => onDraft(field, v)} label={t(SLIDER_A11Y[field])} hint={sourceText(th.source[field], t, timeOf)}
+              <PercentSlider value={draft[field]} onChange={(v) => onDraft(field, v)} label={t(SLIDER_A11Y[field])} hint={sourceText(th.source[field], t, zone)}
                 disabled={saving || legacy || locked} focusRef={(el) => { sliderRefs[field] = el; }} />
             </View>
           );

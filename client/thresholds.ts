@@ -1,6 +1,7 @@
 // The pure parts of the provider card thresholds (docs/design.md 14): the slider steps, the source text and the colors
 // of the Auto switch. No react-native here, so test/provider-thresholds.test.ts runs them in node.
-import type { ThresholdSource, Thresholds } from "../shared/panel.ts";
+import type { ThresholdSource } from "../shared/panel.ts";
+import { hhmm } from "../shared/time-zone.mjs";
 import type { ThresholdField } from "./answered.ts";
 import type { Translate } from "./engine-text.ts";
 import { edgeOn, isDarkSurface } from "./tint.ts";
@@ -35,12 +36,13 @@ export const thumbCenter = (value: number, width: number) =>
 
 
 // The name of a source mark (its tooltip and accessible name), or the hint `this provider` for an own value.
-export function sourceText(source: ThresholdSource, t: Translate, time: (iso: string) => string): string {
+// The end time of an override is in the board zone.
+export function sourceText(source: ThresholdSource, t: Translate, timeZone: string | undefined): string {
   switch (source.kind) {
     case "base": return t("engine.thresholds.base", { key: source.key ?? "" });
     case "global": return t("engine.thresholds.global");
     case "kit": return t("engine.thresholds.kit");
-    case "override": return source.until ? t("engine.thresholds.overrideUntil", { time: time(source.until) }) : t("engine.thresholds.override");
+    case "override": return source.until ? t("engine.thresholds.overrideUntil", { time: hhmm(Date.parse(source.until), timeZone) }) : t("engine.thresholds.override");
     default: return t("engine.thresholds.own");
   }
 }
@@ -56,7 +58,6 @@ export function changedValues(draft: Record<ThresholdField, number>, saved: Reco
   return Object.fromEntries(THRESHOLD_FIELDS.filter((f) => draft[f] !== saved[f]).map((f) => [f, draft[f]]));
 }
 
-export const savedValues = (th: Thresholds): Record<ThresholdField, number> => ({ pausePercent: th.pausePercent, weeklyAskPercent: th.weeklyAskPercent });
 
 // The colors of the Auto switch (docs/design.md 14.2). On: the green track, moved towards `foreground` until the word
 // `Auto` (surface1) reads at 4.5:1 on it. Off: the track reads at 3:1 against the card and against the thumb (WCAG
