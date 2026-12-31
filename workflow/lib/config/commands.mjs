@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import { keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
+import { guidanceErrors, keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { resolveTimeZone } from "../../../shared/time-zone.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { oldLocation } from "../../../shared/repo-config.mjs";
@@ -75,8 +75,12 @@ export function configSources(store, { json = false, primary } = {}) {
 
 export function configGet(store, key, { json = false, primary } = {}) {
   if (!key) throw usage("config get <key>");
-  const r = resolveConfig(store, { primary });
-  const value = getIn(r.config, key);
+  // `guidance` reaches agent prompts, so it is read from the recorded default-branch commit even in a linked worktree
+  // (a PR branch cannot set its own guidance), and a value that fails its check reads as empty, as on the board.
+  const guidance = key === "guidance";
+  const r = resolveConfig(store, { primary, fromBase: guidance });
+  const read = getIn(r.config, key);
+  const value = guidance && guidanceErrors(read ?? "").length ? "" : read;
   if (value === undefined && !nodeAt(key)) throw new Error(`${key}: not a config key`);
   if (json) return { json: value ?? null };
   return { out: isObj(value) || Array.isArray(value) ? YAML.stringify(value).trimEnd() : String(value ?? "") };

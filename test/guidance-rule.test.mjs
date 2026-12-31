@@ -61,6 +61,9 @@ test("GUIDANCE_SKILL_RULE: the six stand-alone skills carry it word for word and
 });
 
 test("the delivery table is in the docs and the spec; no page says that no role reads the key (#2684 AC-5)", () => {
+  for (const file of ["workflow/spec/config.schema.json", "shared/config-schema.mjs", "workflow/lib/config.mjs"]) {
+    assert.doesNotMatch(fs.readFileSync(path.join(PACKAGE_ROOT, file), "utf8"), /No role reads it yet/, file);
+  }
   for (const file of ["docs/configuration.md", "workflow/spec/config.md"]) {
     const text = fs.readFileSync(path.join(PACKAGE_ROOT, file), "utf8");
     assert.doesNotMatch(text, /No role reads it yet/, file);
