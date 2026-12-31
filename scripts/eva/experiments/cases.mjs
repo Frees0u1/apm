@@ -26,7 +26,7 @@ function sortKeys(v) {
   if (!isObject(v)) return v;
   return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])]));
 }
-const hash = (value) => crypto.createHash("sha256").update(typeof value === "string" ? value : JSON.stringify(sortKeys(value))).digest("hex");
+const hash = (value) => crypto.createHash("sha256").update(typeof value === "string" ? value : (JSON.stringify(sortKeys(value)) ?? "null")).digest("hex");
 const byText = (a, b) => Number(a > b) - Number(a < b);
 const canonicalPath = (p) => typeof p === "string" && SAFE_PATH.test(p) && p.split("/").every((s) => s !== "" && s !== ".");
 

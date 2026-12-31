@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import {
-  CASE_VERSION, DEFAULT_HOLDOUT_PERCENT, EXCLUSION_REASONS, caseId, freezeCases, groupKey, parseCase, serializeCase, splitOf, validateCase,
+  CASES_KIND, CASE_KIND, CASE_VERSION, DEFAULT_HOLDOUT_PERCENT, EXCLUSION_REASONS, EXPECTED, SPLITS, caseId, freezeCases, groupKey, parseCase, serializeCase, splitOf, validateCase,
 } from "../scripts/eva/experiments/cases.mjs";
 import { sampleId } from "../scripts/eva/sample.mjs";
 
@@ -60,7 +60,11 @@ test("AC-2: a frozen case pins repository, base, environment, input and expected
   assert.match(c.base, /^[0-9a-f]{40}$/);
   assert.deepEqual(c.environment, { node: 22, detector: { id: "hotspot", version: "0.1.0" }, input: { kind: "eva.snapshot", v: 1 } });
   assert.equal(c.input.kind, "eva.sample");
-  assert.ok(["detect", "clean"].includes(c.expected));
+  assert.deepEqual(EXPECTED, ["detect", "clean"]);
+  assert.deepEqual(SPLITS, ["train", "holdout"]);
+  assert.ok(EXPECTED.includes(c.expected) && SPLITS.includes(c.split));
+  assert.equal(c.kind, CASE_KIND);
+  assert.equal(freeze().kind, CASES_KIND);
   assert.equal(c.v, `${CASE_VERSION.major}.${CASE_VERSION.minor}`);
   assert.equal(validateCase(c, OPTS).ok, true);
   assert.deepEqual(parseCase(serializeCase(c), OPTS), c);
@@ -116,6 +120,7 @@ test("compatibility: a later minor version may add an ID-valued top-level field;
 
 test("AC-3: each failure case has a paired clean control, and the counts reconcile", () => {
   const r = freeze();
+  for (const c of r.cases) assert.equal(validateCase(c, OPTS).ok, true, c.id);
   const byId = new Map(r.cases.map((c) => [c.id, c]));
   for (const d of detects(r)) {
     const k = byId.get(d.pair);
@@ -220,15 +225,11 @@ test("AC-5: two freezes of the same input, also in shuffled order, are byte-iden
     { class: "ci-repeated", issues: [8], evidence: ["pr-8", "issue-8", `sha:${rev(6)}`, `sha:${rev(7)}`] },
   ];
   const evidence = { records: [{ kind: "eva.revert", pr: 8, evidence: `sha:${rev(9)}`, at: "2026-12-05T00:00:00.000Z" }, { kind: "eva.revert", pr: 4, evidence: `sha:${rev(8)}`, at: "2026-12-05T00:00:00.000Z" }] };
-  const junk = [{ nonsense: true }, sample("a.mjs", "churn", 0, { evidence: ["pr-9"] })];
+  const junk = [{ nonsense: true }, undefined, sample("a.mjs", "churn", 0, { evidence: ["pr-9"] })];
   const run = (samples, f, ev) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples: [...samples, ...junk], failures: f, evidence: ev, privacy: PRIVACY }));
   const a = run(SAMPLES, failures, evidence);
   assert.equal(run(SAMPLES, failures, evidence), a);
-  const shuffled = [...SAMPLES, ...junk].reverse().slice(1);
-  const reversed = JSON.stringify(freezeCases({
-    repository: REPO, environment: ENV, samples: [...shuffled, junk[1]].reverse(), failures: [...failures].reverse(), evidence: { records: [...evidence.records].reverse() }, privacy: PRIVACY,
-  }));
-  assert.equal(reversed.length > 100, true);
+  assert.equal(a.length > 100, true);
   const ordered = (samples) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples, failures: [...failures].reverse(), evidence: { records: [...evidence.records].reverse() }, privacy: PRIVACY }));
   assert.equal(ordered([...SAMPLES, ...junk]), ordered([...SAMPLES, ...junk].reverse()));
   assert.equal(ordered([...SAMPLES, ...junk]), a);
