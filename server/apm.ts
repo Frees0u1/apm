@@ -28,6 +28,8 @@ import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema
 import { followUpActions } from "./follow-up-actions.ts";
 import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
 import { quotaWindowsOf } from "./quota-history.ts";
+import { refusalOf, runWorkHandoff } from "./work-handoff.ts";
+export { refusalOf };
 
 export type ApmDeps = {
   // The repository's checkout on this host, or null.
@@ -112,13 +114,6 @@ const firstLine = (e: unknown) => {
 // JSON from the CLI, also when it exits 1 after printing it (config --sources with an invalid layer).
 function cliJson(deps: ApmDeps, checkout: string, args: string[]): Promise<unknown> {
   return parseCliJson(() => deps.cli(checkout, args));
-}
-
-// Why `work handback` refused: its `refused:`, `state:` and `missing:` lines (the CLI prints them to stderr), else the error's own message.
-export function refusalOf(e: unknown): string {
-  const stderr = String((e as { stderr?: string })?.stderr ?? "");
-  const reasons = stderr.split("\n").map((l) => l.match(/^(?:refused|state|missing): (.+)$/)?.[1]).filter(Boolean);
-  return reasons.length ? reasons.join("; ") : String((e as Error)?.message ?? e);
 }
 
 // The chip counts the intervention cards shown in Needs you.
@@ -797,6 +792,7 @@ export function createApm(deps: ApmDeps) {
     retry: (repo: string, run: string) => write(repo, ["engine", "retry", run]),
     cancel: (repo: string, run: string) => write(repo, ["engine", "cancel", run]),
     handoff: (repo: string, run: string, to?: string) => write(repo, ["engine", "handoff", run, ...(to ? ["--to", to] : [])]),
+    handoffIssue: async (repo: string, issue: number, to?: string) => runWorkHandoff(issue, async () => writeRawIn(repo, await checkoutFor(repo), ["engine", "handoff", "--issue", String(issue), ...(to ? ["--to", to] : []), "--yes"]), () => { for (const fn of lineListeners.get(repo) ?? []) fn(); }),
     pause: (repo: string, { provider, pause, now, noNew, autoResumeOnQuota, reason, restartStopped, dropRuns }: { provider?: string; pause: boolean; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) => {
       if (pause) {
         return write(repo, ["pause", ...(provider ? ["--provider", provider] : []), ...(now ? ["--now"] : []), ...(noNew ? ["--no-new"] : []), ...(autoResumeOnQuota === false ? ["--no-auto-resume"] : []), "--reason", reason || (now ? "stopped from the board" : noNew ? "finishing in-flight from the board" : "paused from the board")]);

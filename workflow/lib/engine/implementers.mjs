@@ -27,7 +27,7 @@
 import { shortSha } from "../../../shared/helpers.mjs";
 import { canRunBrowser } from "../providers/index.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { listRuns, transition } from "./runs.mjs";
+import { ACTIVE_STATES, listRuns, readRun, transition } from "./runs.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
 
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
@@ -490,6 +490,7 @@ export function repinBinding(state, issue, { provider, model = null, thinking = 
   const b = editBinding(state, issue, (b, cur) => {
     if (!cur) return null;
     remember(b, "repin", now, { by, from: { provider: b.provider, model: b.model }, to: { provider, model } });
+    delete b.refusal;
     return Object.assign(b, { provider, model, thinking });
   }, now);
   if (b) state.events.append({ kind: "implementer.repin", issue, by, provider, model }, now);
@@ -518,6 +519,11 @@ export function moveImplementer(engine, issue, target, { by, why, pr = null }, n
   const { state } = engine;
   const b = readBinding(state, issue);
   if (!b) return null;
+  // Never re-pin or append a move event if an active run already holds this binding's turn.
+  const turn = b.turn?.run ? readRun(state, b.turn.run) : null;
+  if (turn && ACTIVE_STATES.includes(turn.state)) {
+    throw Object.assign(new Error(`#${issue} already has an active implementer turn (${turn.run}, ${turn.state}); nothing moved`), { code: "NOT_STUCK" });
+  }
   // Every suspended run of the issue gives way, not only the current turn: a detached one (a revived run, an old turn)
   // would else keep the issue's target and resume on the provider it was moved from.
   for (const run of listRuns(engine.dir, { state: "suspended" }).filter((r) => r.role === "implementer" && r.ref?.issue === issue)) {

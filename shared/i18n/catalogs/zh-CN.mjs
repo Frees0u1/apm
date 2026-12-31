@@ -415,5 +415,7 @@ export default {
     "kit.server.override-value": "覆盖设置需要一个值。",
     "kit.server.specify-enabled": "请指定 enabled 或 wait。",
     "kit.server.before-not-time": "before 不是有效的时间。",
+    "kit.server.handoff.already-started": "#{issue} 的实现者已启动，已刷新看板。",
+    "kit.server.handoff.not-waiting": "#{issue} 已不再等待交接，已刷新看板。",
   },
 };

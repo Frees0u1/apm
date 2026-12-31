@@ -3,7 +3,8 @@
 import { isAgentRole, PROVIDER_COLOR, providerOf, ROLE_ICON, ROLE_LABEL, type AgentRole, type CardAgent } from "../shared/agents.ts";
 import { FACTORY } from "./agents-line.ts";
 import type { LineBrief, ShipItem } from "../shared/agents-line.ts";
-import { age, canCancel, canHandOff, canRetry, clock, type RunRow } from "../shared/panel.ts";
+import { LIVE_RUN_STATES } from "../shared/cards.ts";
+import { age, canCancel, canHandOff, canRetry, clock, type HandoffTarget, type QueuedJob, type RunRow } from "../shared/panel.ts";
 import { shortSha } from "../shared/helpers.mjs";
 import type { MessageKey, useT } from "./i18n/index.ts";
 
@@ -269,6 +270,48 @@ export const handOffText = (t: T, pool: string, resets: string | null): string =
 
 // The Hand off line of a stale-credentials run: usage shows the pool available, the turn was refused for quota; the command clears it.
 export const staleCredentialsText = (t: T, pool: string, provider: string): string => t("brief.handOff.stale", { pool, provider });
+
+// Selects the queued implementer entry for `issue` when it carries handoff targets and no active or suspended
+// implementer run owns the issue. Returns null once an implementer run starts or a suspended run handles handoff.
+export function queuedHandoffOf(
+  issue: number | null,
+  queued: readonly QueuedJob[] | null | undefined,
+  runs: readonly RunRow[] | null | undefined,
+): QueuedJob | null {
+  if (issue == null || !queued?.length) return null;
+  const owned = (runs ?? []).some(
+    (r) => r.role === "implementer" && r.ref?.issue === issue && ((LIVE_RUN_STATES as readonly string[]).includes(r.state) || r.state === "suspended"),
+  );
+  if (owned) return null;
+  return queued.find((j) => j.role === "implementer" && j.issue === issue && Array.isArray(j.handoff)) ?? null;
+}
+
+// Formats the wait reason of a queued implementer whose pinned provider cannot take work.
+export function queuedWaitText(t: T, job: QueuedJob, now: number, timeZone?: string): string {
+  const provider = job.provider ?? t("brief.handOff.itsProvider");
+  const reasons = job.reasons ?? [];
+  const hasQuota = Boolean(job.resetsAt) || reasons.some((r) => /^quota:|out of quota/i.test(r));
+  if (hasQuota) {
+    return handOffText(t, provider, job.resetsAt ? clock(job.resetsAt, now, t, timeZone) : null);
+  }
+  if (reasons.some((r) => /not in the active profile/i.test(r))) {
+    return t("brief.handOff.waitingDropped", { provider });
+  }
+  if (reasons.some((r) => /paused/i.test(r))) {
+    return t("brief.handOff.waitingPaused", { provider });
+  }
+  if (reasons[0]) {
+    return t("brief.handOff.waitingReason", { provider, reason: reasons[0] });
+  }
+  return handOffText(t, provider, null);
+}
+
+// Formats a handoff target button label, distinguishing paused targets from quota-exhausted ones.
+export function handOffTargetLabel(t: T, to: HandoffTarget): string {
+  if (to.available) return t("brief.handOff.to", { target: to.target });
+  if (to.detail && /^paused:/i.test(to.detail)) return t("brief.handOff.toPaused", { target: to.target });
+  return t("brief.handOff.toNoQuota", { target: to.target });
+}
 
 // A compact `apm.runs` row has no delivery detail (`source` and the errors stay; `checked`, `evidence` and `denials` go).
 // The brief reads the whole run with `apm.run.get` and draws its delivery and denials from that record, as the engine's panel

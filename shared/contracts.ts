@@ -333,6 +333,11 @@ export const followUpRemove = defineRpc({ name: "apm.follow-up.remove", input: f
 export const followUpSeen = defineRpc({ name: "apm.follow-up.seen", input: followUpIn.extend({ at: isoTimeSchema.optional() }), output: ok });
 export const workPause = defineRpc({ name: "apm.work.pause", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().optional() }), output: ok });
 export const workResume = defineRpc({ name: "apm.work.resume", input: repoIn.extend({ issue: z.number().int().positive() }), output: ok });
+export const workHandoff = defineRpc({
+  name: "apm.work.handoff",
+  input: repoIn.extend({ issue: z.number().int().positive(), to: z.string().optional() }),
+  output: ok.extend({ moved: z.boolean().optional() }),
+});
 export const workClose = defineRpc({ name: "apm.work.close", input: repoIn.extend({ issue: z.number().int().positive(), reason: z.string().trim().min(1) }), output: ok });
 // Hand a Manual item back through `apm-flow work handback`. The check reads the suggested agents, the missing evidence and
 // the state problems; it answers `engine: false` when this host runs no engine for the repository (the board then only

@@ -13,7 +13,7 @@ import { localDayStart, otherRepoNeeds, sidebarView } from "../client/sidebarVie
 import { readDay, reportDayStart, shownSummary, staleDay, takesEvent } from "../client/report-day.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import { createRunsTracker, type FetchRunsSections, type PageResult, type SectionsSnap } from "../client/runsSections.ts";
-import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workPause, workResume } from "../shared/contracts.ts";
+import { configExplain, decideRpc, engineStatus, forYouFeed, inbox, notifyLog, outboxList, profileDiff, queuedJobsFor, quotaHistory, runsFeed, runtimeFeed, startWork, workClose, workHandback, workHandbackCheck, workHandoff, workPause, workResume } from "../shared/contracts.ts";
 import {
   canCancel, canStepDown, capacityOverride, capacityRows, stepMin, stepText, stepValue, eventText, changeErrors, attentionLabelCount, clock, configRows, engineHeader, filterRuns, formatNonBlockingWait, isCurrent, joinPage, livePanelSchema, needsAttention, panelSchema, parseNonBlockingWait, providerWord, rowOfRecord, runsFeedSchema, runtimeFeedSchema, runtimeEntrySchema, runtimeWhat, holdRelease, holdWho, splitHolds, startedByText, groupOf, inboxItems, overrideUntil, parseValue, runPill, runSlots, slotRuns, endedRuns, runCaption, slotWhere, cellPlan, runsEmpty, sourceBadge, userWaitSuspendedRuns,
   untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, runsPageSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
@@ -164,6 +164,41 @@ test("apm server: pause, resume and close run `apm-flow work` with --by; close n
   assert.equal(workClose.name, "apm.work.close");
   assert.equal(workPause.name, "apm.work.pause");
   assert.equal(workResume.name, "apm.work.resume");
+  assert.equal(workHandoff.name, "apm.work.handoff");
+});
+
+test("apm server: handoffIssue moves one issue, refreshes on already-started race, and throws real errors (#2647)", async () => {
+  const cliCalls: string[][] = [];
+  const f = fakes({
+    cli: async (_cwd, args) => {
+      cliCalls.push(args);
+      if (args.includes("--to") && args.includes("codex")) return "#2600: claude -> codex\n";
+      if (args.includes("--to") && args.includes("started")) {
+        throw Object.assign(new Error("#2600 is pinned to claude (out of quota), but nothing waits on it: a turn is running"), { code: "NOT_STUCK" });
+      }
+      if (args.includes("--to") && args.includes("ready")) {
+        throw new Error("#2600 is pinned to claude, which can take work; nothing to hand off");
+      }
+      throw Object.assign(new Error("dispatch is paused (freeze); hand-offs wait until the pause ends"), { code: "PAUSED" });
+    },
+  });
+  const apm = createApm(f.deps);
+  const moved = await apm.handoffIssue("acme/widgets", 2600, "codex");
+  assert.deepEqual(moved, { ok: true, moved: true, message: "#2600: claude -> codex" });
+  assert.equal(cliCalls[0].join(" "), "engine handoff --issue 2600 --to codex --yes --by alice");
+
+  const started = await apm.handoffIssue("acme/widgets", 2600, "started");
+  assert.equal(started.ok, true);
+  assert.equal(started.moved, false);
+  assert.deepEqual(started.msg, { key: "kit.server.handoff.already-started", vars: { issue: 2600 } });
+
+  const notWaiting = await apm.handoffIssue("acme/widgets", 2600, "ready");
+  assert.equal(notWaiting.ok, true);
+  assert.equal(notWaiting.moved, false);
+  assert.deepEqual(notWaiting.msg, { key: "kit.server.handoff.not-waiting", vars: { issue: 2600 } });
+
+  await assert.rejects(apm.handoffIssue("acme/widgets", 2600, "other"), /dispatch is paused/);
+  assert.equal(f.nudges(), 4);
 });
 
 const handbackOut = {

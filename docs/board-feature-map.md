@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-150 views, 418 sites.
+151 views, 419 sites.
 
 ## Board
 
@@ -846,6 +846,14 @@ Component `TaskBrief` in `client/TaskBrief.tsx`.
 | Name | Kind |
 |---|---|
 | Task brief | view |
+
+## Task brief
+
+Component `QueuedHandOff` in `client/TaskBrief.tsx`.
+
+| Name | Kind |
+|---|---|
+| Task brief › Hand off queued | control |
 
 ## Task brief
 
