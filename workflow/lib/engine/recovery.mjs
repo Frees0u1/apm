@@ -8,6 +8,7 @@ import { admit, gatherAdmitContext, providerDropped, runtimeGates } from "./admi
 import { runTitle, stateFromAgent, withPr } from "./backend.mjs";
 import { heldRun, turnKey } from "./delivery.mjs";
 import { requeueStoppedRuns, stoppedSnapshot } from "./control.mjs";
+import { pendingAsks } from "./permissions.mjs";
 import { providerFetchedAt, readUsage, readUsageHistory, usageAvailable, usageProviderStatus } from "./quota.mjs";
 import { hasHandle, isActive, listRuns, ownsTarget, QUOTA_RESUME_GONE, transition, updateRun } from "./runs.mjs";
 import { readBinding, recordSessionKitVersion, requeueTurn, stallKey, unstallBinding } from "./implementers.mjs";
@@ -273,7 +274,26 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
       const pool = run.quotaProbe ?? run.suspension.pool;
       return parseTarget(pool).provider === provider && (target === provider || pool === target);
     });
-    if (probe) return { available: false, hard: true, detail: "waiting for the quota recovery probe" };
+    if (probe) {
+      // `usage` is "below" only when fresh usage for the target is under its threshold; a guard that is off or a usage
+      // that is unknown stays "unknown". The read has no side effect (startWork: false).
+      const u = usage(target, { startWork: false });
+      const below = Boolean(u?.available) && u.detail !== "usage unknown" && u.detail !== "guard off";
+      return {
+        available: false,
+        hard: true,
+        detail: "waiting for the quota recovery probe",
+        kind: "probe",
+        probe: {
+          provider: target,
+          run: probe.run,
+          issue: probe.ref?.issue ?? probe.ref?.pr ?? null,
+          role: probe.role ?? null,
+          awaiting: pendingAsks([probe]).length ? "permission" : null,
+          usage: below ? "below" : "unknown",
+        },
+      };
+    }
     return usage(target, opts) ?? { available: true };
   };
 }

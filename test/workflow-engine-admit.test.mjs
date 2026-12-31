@@ -269,6 +269,22 @@ test("gatherAdmitContext: a live read takes GitHub's native blocked-by before th
   assert.ok(admit({ role: "implementer", issue: 12, phase: "implement", turn: true }, ctx).reasons.some((r) => /depends on open #7/.test(r)));
 });
 
+test("admit: a recovery probe refusal carries an admission fact of kind probe on both provider paths; other quota refusals stay quota (#2690)", () => {
+  const probe = { provider: "claude", run: "r1", issue: 9, role: "implementer", awaiting: null, usage: "unknown" };
+  const held = () => ({ available: false, hard: true, detail: "waiting for the quota recovery probe", kind: "probe", probe });
+  const job = { role: "reviewer", issue: 9, pr: 41 };
+  const noProvider = admit(job, ctxOf({ providerStatus: held }));
+  assert.equal(noProvider.reasonFacts[0].kind, "probe");
+  assert.deepEqual(noProvider.reasonFacts[0].probe, probe);
+  assert.match(noProvider.reasons[0], /^no reviewer provider available/, "the reason text is unchanged");
+  const fixed = admit({ ...job, provider: "claude", pinned: true }, ctxOf({ providerStatus: held }));
+  assert.equal(fixed.reasonFacts[0].kind, "probe");
+  assert.match(fixed.reasons[0], /^quota: claude unavailable \(waiting for the quota recovery probe\)$/);
+  const plain = admit({ ...job, provider: "claude", pinned: true }, ctxOf({ providerStatus: () => ({ available: false, detail: "claude 95% >= 90%", window: "5h", percent: 95, threshold: 90 }) }));
+  assert.equal(plain.reasonFacts[0].kind, "quota");
+  assert.equal("probe" in plain.reasonFacts[0], false, "only the probe kind carries the probe field");
+});
+
 test("admit: selfClearing is true only when every refusal clears by itself (quota, the engine's quota pause, a pause with an end time)", () => {
   const job = { role: "reviewer", issue: 9, pr: 41 };
   const none = { all: false, noNew: false, providers: {} };

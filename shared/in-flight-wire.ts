@@ -6,9 +6,19 @@ import { IN_FLIGHT_STAGES } from "./for-you.mjs";
 import { wireMessageSchema } from "./wire-message.ts";
 
 export const inFlightStageSchema = z.enum(IN_FLIGHT_STAGES as [typeof IN_FLIGHT_STAGES[number], ...typeof IN_FLIGHT_STAGES[number][]]);
+// The quota recovery probe that holds a provider. `awaiting` is "permission" while the probe run waits on an ask.
+// `usage` is "below" only when fresh usage for the target is under its threshold.
+export const probeFactSchema = z.object({
+  provider: z.string(),
+  run: z.string(),
+  issue: z.number().nullable(),
+  role: z.string().nullable(),
+  awaiting: z.literal("permission").nullable(),
+  usage: z.enum(["below", "unknown"]),
+});
 // One structured admission fact beside an admission reason string.
 export const inFlightAdmissionFactSchema = z.object({
-  kind: z.enum(["capacity", "quota", "paused"]),
+  kind: z.enum(["capacity", "quota", "paused", "probe"]),
   role: z.string().nullable().default(null),
   busy: z.number().nullable().default(null),
   cap: z.number().nullable().default(null),
@@ -18,6 +28,7 @@ export const inFlightAdmissionFactSchema = z.object({
   threshold: z.number().nullable().default(null),
   resetsAt: z.string().nullable().default(null),
   by: z.string().nullable().default(null),
+  probe: probeFactSchema.optional(),
 });
 export type InFlightAdmissionFact = z.infer<typeof inFlightAdmissionFactSchema>;
 // Structured reviewer wait facts: open slots, planned slots, open statuses in slot order.
