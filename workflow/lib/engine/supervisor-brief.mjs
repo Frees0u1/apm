@@ -8,6 +8,7 @@ import { VERSION } from "../skills.mjs";
 import { SUPERVISOR_KEY, SUPERVISOR_WORKSPACE_TITLE } from "./backend.mjs";
 import { confineWorktree } from "./confine.mjs";
 import { describeDecision, markBriefed } from "./decisions.mjs";
+import { guidanceDeltaLines, guidanceHash, guidanceLines } from "./guidance-rule.mjs";
 import { languageRule, timeZoneRule } from "./language-rule.mjs";
 import { deliverMessage, messageId, quotaRejection, readyToSend, recordQuotaRejection } from "./recovery.mjs";
 import { engineState } from "./state/index.mjs";
@@ -51,13 +52,14 @@ function modeInstruction(mode, authorized, language) {
 }
 
 // The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true }) {
+export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true, guidanceDelta = [] }) {
   const notice = pauseNotice(pause, liveRuns);
   const isNew = new Set(fresh);
   return [
     `APM decisions for ${repo}.`,
     languageRule({ submit: { language: submitLanguage }, report: { language } }),
     timeZoneRule({ report: { timeZone } }),
+    ...(guidanceDelta.length ? [guidanceDelta.join("\n")] : []),
     ...(notice ? [notice] : []),
     rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
     ...decisions.map(describeDecision),
@@ -70,11 +72,13 @@ export function supervisorBrief({ repo, rules = [], decisions = [], pause = null
   ].join("\n\n");
 }
 
-// The first prompt of a new supervisor agent: its role, then the brief.
-export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized }) {
+// The first prompt of a new supervisor agent: its role, the repository guidance (the config text, when set), then the brief.
+export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized, guidance }) {
+  const guide = guidanceLines({ guidance });
   return [
     `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
+    ...(guide.length ? [guide.join("\n")] : []),
     supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized }),
   ].join("\n\n");
 }
@@ -198,7 +202,13 @@ function completeQueued(ctx, entry) {
   return ctx.stored((cur) => {
     const q = briefQueueOf(cur);
     if (!q.some((e) => e.id === entry.id)) return cur;
-    const counted = cur?.agent?.agentId === ctx.agentId ? { agent: { ...cur.agent, briefs: (cur.agent.briefs ?? 0) + 1 } } : {};
+    // The brief reached the agent: it now holds the guidance the entry carried (a removal drops the record).
+    let counted = {};
+    if (cur?.agent?.agentId === ctx.agentId) {
+      const { guidance: held, ...rest } = cur.agent;
+      const guidance = entry.guidance ? entry.guidance.hash : held;
+      counted = { agent: { ...rest, ...(guidance ? { guidance } : {}), briefs: (cur.agent.briefs ?? 0) + 1 } };
+    }
     return {
       ...cur,
       briefQueue: q.filter((e) => e.id !== entry.id),
@@ -285,10 +295,18 @@ export async function drainDueQueueStep(ctx) {
   return null;
 }
 
+// The guidance hash the agent holds: that of its last queued brief that carries one (not sent yet), else its record.
+function heldGuidance(lock, agentId) {
+  const queued = briefQueueOf(lock).filter((q) => q.agentId === agentId && q.guidance).at(-1)?.guidance;
+  if (queued) return queued.hash;
+  return lock?.agent?.agentId === agentId ? lock.agent.guidance : null;
+}
+
 function buildNewBriefEntry(ctx, newIds, newEvents) {
   const { engine, found, now, supEval, rules, pending, pause, liveRuns, facts, fresh, supMode, authorizePending, watchForNew, agentId } = ctx;
   const newEventLines = supEval ? formatEventLines(newEvents, supEval.state.ledger) : [];
   const evDigest = newEvents.length ? `:${newEvents.map((x) => x.key).sort().join(",")}` : "";
+  const guidanceDelta = guidanceDeltaLines(heldGuidance(ctx.lock, agentId), engine.config);
   const text = ctx.buildBrief({
     repo: engine.repo,
     rules,
@@ -303,6 +321,7 @@ function buildNewBriefEntry(ctx, newIds, newEvents) {
     timeZone: engine.config.report?.timeZone,
     submitLanguage: engine.config.submit?.language ?? "en",
     authorized: supMode !== "autopilot" || authorizePending || isAuthorizedAgent(engine.dir, agentId),
+    ...(guidanceDelta.length ? { guidanceDelta } : {}),
   });
   return {
     agentId,
@@ -311,6 +330,7 @@ function buildNewBriefEntry(ctx, newIds, newEvents) {
     watch: watchForNew,
     id: messageId(agentId, `brief:${new Date(now).toISOString()}:${ctx.quota?.turn ?? "initial"}:${newIds.join(",")}:${watchForNew?.digest ?? ""}${evDigest}`),
     text,
+    ...(guidanceDelta.length ? { guidance: { hash: guidanceHash(engine.config) } } : {}),
     sessionKey: found.view.sessionKey ?? null,
     createdAt: now,
     attempts: 0,
@@ -424,7 +444,7 @@ function recordSuccessor(ctx, { agentId, prior }) {
       quota: null,
       previousAgent: null,
       lastDeliveredAt: new Date(now).toISOString(),
-      agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1, version: VERSION },
+      agent: { kind: backend.kind, agentId, provider: choice.provider, ...(choice.why ? { providerReason: choice.why } : {}), at: new Date(now).toISOString(), briefs: 1, version: VERSION, ...(guidanceHash(engine.config) ? { guidance: guidanceHash(engine.config) } : {}) },
     };
   });
   if (ok && released) engineState(engine).events.append({ kind: "supervisor.claim-released", id: released, agentId: outgoing, reason: rotatedFrom ? "rotation" : "continuation" }, now);
@@ -447,7 +467,7 @@ export async function createSupervisorStep(ctx) {
     worktree: null,
     worktreeKey: SUPERVISOR_KEY,
     primaryProject: true,
-    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, timeZone: engine.config.report?.timeZone, language: engine.config.report?.language ?? "en", submitLanguage: engine.config.submit?.language ?? "en" }),
+    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, timeZone: engine.config.report?.timeZone, language: engine.config.report?.language ?? "en", submitLanguage: engine.config.submit?.language ?? "en", guidance: engine.config.guidance }),
     ...(attachments ? { attachments } : {}),
     outputSchema: null,
     provider: choice.paseo.provider,

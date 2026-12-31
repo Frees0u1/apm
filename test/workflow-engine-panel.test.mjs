@@ -1376,6 +1376,53 @@ test("both panel builders pass the quiet provider and the schema accepts a recor
   assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(livePanelState({ config, dir, store, now: T0 })))));
 });
 
+test("panel: a recovery probe on the only allowed provider gives status kind probe, not threshold (#2690)", (t) => {
+  const { dir, store, config, start } = setup(t);
+  const status = () => panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status;
+  assert.equal(status().available, true, "the provider is open without a probe");
+  const run = start({ issue: 7, role: "implementer" });
+  updateRun(dir, run.run, { quotaProbe: "codebuddy" }, T0);
+  const held = status();
+  assert.deepEqual([held.available, held.kind, held.detail], [false, "probe", "waiting for the quota recovery probe"]);
+  assert.deepEqual(held.probe, { provider: "codebuddy", run: run.run, issue: 7, role: "implementer", awaiting: null, usage: "unknown" });
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(panelState({ config, dir, store, now: T0 })))));
+  // The fact clears on the next snapshot after the probe ends.
+  updateRun(dir, run.run, { quotaProbe: null }, T0);
+  assert.deepEqual([status().available, status().kind, status().probe], [true, null, undefined], "the probe fact is gone");
+});
+
+test("panel: a real threshold block keeps kind threshold, and mixed providers keep their own kind (#2690)", (t) => {
+  const { dir, store, config, start } = setup(t);
+  const cfg = { ...config, quota: { ...config.quota, enabled: true, pausePercent: 90 }, dispatch: { ...config.dispatch, provider: "codebuddy", providers: ["codebuddy", "claude"], roles: {} } };
+  const resetsAt = new Date(T0 + 3600_000).toISOString();
+  writeJson(path.join(dir, "usage.json"), { v: 1, at: new Date(T0).toISOString(), providers: { "codebuddy-code": { status: "ok", fetchedAt: new Date(T0).toISOString(), windows: [{ id: "5h", label: "5h", usedPct: 95, resetsAt }], error: null } } });
+  const of = (name) => panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === name)?.status;
+  assert.equal(of("codebuddy").kind, "threshold", "a real threshold block");
+  assert.equal(of("codebuddy").probe, undefined);
+  // A probe holds codebuddy, which wins over the threshold (the legacy order); claude has no block.
+  const run = start({ issue: 8, role: "implementer" });
+  updateRun(dir, run.run, { quotaProbe: "codebuddy" }, T0);
+  assert.equal(of("codebuddy").kind, "probe");
+  assert.notEqual(of("claude")?.kind, "probe", "another provider is not held by this probe");
+});
+
+test("panel: the supervisor quiet block adds cause probe when a probe holds every candidate (#2690)", (t) => {
+  const { dir, store, config, engine, start } = setup(t);
+  const until = new Date(T0 + 3600_000).toISOString();
+  const quiet = () => panelState({ config, dir, store, now: T0 }).supervisor?.quiet;
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "exhausted", provider: "codebuddy" } }));
+  assert.equal(quiet().cause, undefined, "no probe: the block keeps its shape");
+  const run = start({ issue: 9, role: "implementer" });
+  updateRun(dir, run.run, { quotaProbe: "codebuddy" }, T0);
+  const probe = quiet();
+  assert.equal(probe.cause, "probe");
+  assert.equal(probe.probe.run, run.run);
+  assert.equal(livePanelState({ config, dir, store, now: T0 }).supervisor.quiet.cause, "probe", "the live builder agrees");
+  engine.state.doc("supervisor").update(() => ({ quiet: { since: T0, until, reason: "paused", provider: "codebuddy" } }));
+  assert.equal(quiet().cause, undefined, "a pause is not a probe");
+  assert.doesNotThrow(() => panelSchema.parse(JSON.parse(JSON.stringify(panelState({ config, dir, store, now: T0 })))));
+});
+
 test("the Quiet row renders through quietRow and keeps no dead engine.quiet key (#2543)", () => {
   const root = path.join(path.dirname(new URL(import.meta.url).pathname), "..");
   const row = fs.readFileSync(path.join(root, "client/EnginePanel.tsx"), "utf8");

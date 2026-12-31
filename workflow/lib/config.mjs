@@ -52,7 +52,7 @@ const DEFAULTS = {
   handoverPreflight: true,
   skillPreflight: true,
   promptLayoutExperiment: false,
-  // Repository guidance for agents (workflow/spec/config.md). No role reads it yet.
+  // Repository guidance for agents (workflow/spec/config.md). The engine puts it in the prompts of its roles and of the supervisor.
   guidance: "",
   branchPrefix: "agent/issue-",
   worktreeDir: ".worktrees",

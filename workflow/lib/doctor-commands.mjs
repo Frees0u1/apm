@@ -78,6 +78,21 @@ export function verificationUiCheck(config, root) {
   return check("verification.ui", false, `web UI at ${uncovered.join(", ")} has no verification entry: a change there has no allowed capture command for screenshots`, "run `apm-flow init --propose` and add the proposed verification entry to .github/apm/config.yml by PR", "warn");
 }
 
+// session-tmp: the temporary folders of ended provider sessions that `cleanup --session-tmp` can remove (session-tmp.mjs).
+// A warning only. No result for a probe without `sessionTmp` and for a read that throws.
+export function sessionTmpCheck(p) {
+  let found;
+  try {
+    found = p.sessionTmp ? p.sessionTmp() : null;
+  } catch {
+    return null;
+  }
+  if (!found) return null;
+  const rows = found.folders.filter((r) => r.removable);
+  if (!rows.length) return check("session-tmp", true, `no removable provider session folder in ${found.base}${found.probeError ? ` (not checked: ${found.probeError})` : ""}`);
+  return check("session-tmp", false, `${rows.length} ended provider session folder(s), ${(found.removableTotal / 1024 / 1024).toFixed(0)} MB, in ${found.base}`, "apm-flow cleanup --session-tmp removes them (--dry-run lists them first)", "warn", "apm-flow cleanup --session-tmp");
+}
+
 // tools.oxipng: `pr-assets push` compresses PNG files only when `oxipng` is on PATH, and otherwise pushes the original
 // files with one line on stderr. A repository that uses screenshots (a `verification` entry, a primary design skill
 // or a web UI) gets a warning with the install command. Any other repository gets no line (null). The tool stays optional.

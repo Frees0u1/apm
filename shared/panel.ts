@@ -18,7 +18,7 @@ export {
   CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, homeOfKey, isStepperKey, overrideUntil, parseValue, REPO_FILE, repoFileOf, resetLayerOf, saveTargetOf, showValue, splitSave, stepMin, stepText, stepValue, valueAt,
   type ConfigGroup, type ConfigRow, type KeyHome, type OverrideFor, type SaveSplit, type SaveTarget,
 } from "./panel-settings.ts";
-import { inFlightIssueRowSchema, inFlightRowSchema } from "./in-flight-wire.ts";
+import { inFlightIssueRowSchema, inFlightRowSchema, probeFactSchema } from "./in-flight-wire.ts";
 import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
 export { inFlightAdmissionFactSchema, inFlightInboxSchema, inFlightIssueRowSchema, inFlightMergeSchema, inFlightReviewersSchema, inFlightRowSchema, inFlightStageSchema, inFlightWaitSchema, type InFlightAdmissionFact, type InFlightInbox, type InFlightIssueRow, type InFlightMerge, type InFlightReviewers, type InFlightRow, type InFlightWait } from "./in-flight-wire.ts";
 export {
@@ -196,7 +196,7 @@ export const providerSchema = z.object({
     poolWindows: z.record(z.string(), z.array(windowSchema)).optional(),
   }).nullable(),
   // The quota gate admission applies on Paseo's usage (kind: threshold when not available); null: no target names it.
-  status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable() }).nullable().optional(),
+  status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable(), probe: probeFactSchema.optional() }).nullable().optional(),
 });
 export type ProviderBlock = z.infer<typeof providerSchema>;
 
@@ -356,7 +356,7 @@ const supervisorSchema = z.object({
   needsAuthorization: z.boolean().optional(),
   claim: z.object({ agentId: z.string(), bound: z.boolean() }).optional(), // the chat with the fresh claim; bound: autopilot rights are already its own
   waiting: z.string().nullable().optional(),
-  quiet: z.object({ until: z.string().nullable(), reason: z.string(), provider: z.string().nullable().optional() }).optional(), // the provider is out of quota or paused: no brief until `until`
+  quiet: z.object({ until: z.string().nullable(), reason: z.string(), provider: z.string().nullable().optional(), cause: z.literal("probe").optional(), probe: probeFactSchema.optional() }).optional(), // the provider is out of quota or paused: no brief until `until`
   stale: z.object({
     pending: z.number(),
     oldestAt: z.string(),

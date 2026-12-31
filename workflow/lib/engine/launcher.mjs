@@ -16,6 +16,7 @@ import { ALLOWS_ROLES, ALLOWS_RUN, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTE
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
+import { guidanceDeltaLines, guidanceHash, guidanceLines } from "./guidance-rule.mjs";
 import { languageRule, reportTimeZone, timeZoneRule } from "./language-rule.mjs";
 import { experimentVersion, hashText, PREFLIGHT_LINES } from "../handover-experiment.mjs";
 import { COMMIT, VERSION } from "../skills.mjs";
@@ -431,10 +432,14 @@ export function rolePrompt(job, run, config) {
   const commands = "Run every git, gh and apm-flow command as its own shell call, never chained with &&, ; or |.";
   const language = languageRule(config);
   const timeZone = timeZoneRule(config);
+  // The repository guidance goes after the rules above and before the report contract. A reused session's turn carries
+  // only the delta (job.guidanceDelta); no guidance adds no line and no separator.
+  const guide = job.guidanceDelta ?? guidanceLines(config);
+  const guidance = guide.length ? [...guide, ""] : [];
   if (job.role === "implementer" && job.stablePromptPrefix) {
-    return [commands, "", language, timeZone, "", reportContract(job, run, true), "", ...identity, ...task(job, config)].join("\n");
+    return [commands, "", language, timeZone, "", ...guidance, reportContract(job, run, true), "", ...identity, ...task(job, config)].join("\n");
   }
-  return [...task(job, config), ...identity, "", commands, "", language, timeZone, "", reportContract(job, run)].join("\n");
+  return [...task(job, config), ...identity, "", commands, "", language, timeZone, "", ...guidance, reportContract(job, run)].join("\n");
 }
 
 // Hashes of the implementer prompt without task content: rolePrompt run on a fixed placeholder job, so an issue, title,
@@ -521,11 +526,13 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       const hints = isImplementer && provider ? skillHints({ config, provider, design: isDesign }) : null;
       // A reused session got the kit's text when it started; say when the kit changed since its last prompt.
       const kitVersionChange = isImplementer && (job.continued || run?.session) ? kitChange(binding, run, kitVersion, state) : null;
+      // The same rule for the repository guidance: a reused session gets it again only after it changed or was removed.
+      const guidanceDelta = isImplementer && (job.continued || run?.session) ? guidanceDeltaLines(binding?.agent?.guidance, config) : null;
       const preflightOn = config.handoverPreflight === true;
       const followUpRecord = job.role === "follow-up" ? getFollowUp(state, job.followUp) : null;
       const common = {
         prompt: rolePrompt({
-          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(job.role === "implementer" ? { openAsks: workerAsks(job) } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(browser ? { browser: true } : {}), ...(kitVersionChange ? { kitVersionChange } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
+          ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(job.role === "implementer" ? { openAsks: workerAsks(job) } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(browser ? { browser: true } : {}), ...(kitVersionChange ? { kitVersionChange } : {}), ...(guidanceDelta ? { guidanceDelta } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: preflightOn,
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
@@ -540,7 +547,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
       common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, ...promptHashes(config, { handoverPreflight: preflightOn }) });
-      return { ...common, kitVersion, cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
+      return { ...common, kitVersion, guidanceHash: guidanceHash(config), cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the
     // read of an earlier attempt, which the first attempt's own writes would change) and tells the session. Returns

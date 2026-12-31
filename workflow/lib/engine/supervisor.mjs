@@ -146,7 +146,8 @@ const makeEvent = (id, msg, kind = "info", fact = null) => ({ key: hash(id), msg
 
 function isProviderExhausted(provider) {
   const pausePct = provider?.status?.pausePercent ?? 98;
-  return provider?.status?.kind === "threshold"
+  // A provider held by a recovery probe was a threshold block before the probe kind existed: it still counts as out.
+  return ["threshold", "probe"].includes(provider?.status?.kind)
     || (provider?.quota?.windows ?? []).some((w) => (w.usedPercent ?? 0) >= pausePct);
 }
 
