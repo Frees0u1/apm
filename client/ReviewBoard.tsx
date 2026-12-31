@@ -40,6 +40,10 @@ import { useTone, refOf, ManualBadge } from "./Board";
 import { TAB } from "./tab-timings.ts";
 import { useTabFirstContent } from "./useTabTiming";
 import { KeptMark } from "./KeptMark";
+import { ImageViewer } from "./ImageViewer";
+import { PrImages } from "./PrImages";
+import { usePrImages, type Gallery } from "./usePrImages";
+import { useFocusReturn } from "./useFocusReturn";
 import { footerMode } from "./footer-fit";
 
 const noop = () => {};
@@ -261,6 +265,11 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   const agents = usePrAgents(pr.repo, pr.number, true);
   const sha = sum.data?.headSha ?? pr.headSha;
   const activeSha = confirmSha ?? sha;
+  // The images of the PR body: the hook lives here, not in the sheet's content (host Modal content has no query context on native).
+  const gallery = usePrImages(pr.repo, pr.number, sha, sum.data?.images ?? []);
+  // Close returns focus to the thumbnail that opened the viewer. The sheet stays mounted under the viewer, so its scroll position stays.
+  const rememberOpener = useFocusReturn(gallery.open !== null);
+  const openImage = (index: number) => { rememberOpener(); gallery.setOpen(index); };
   // The action and commit are fixed when confirmed, so Retry repeats exactly that: after the refetch an accepted
   // design is no longer a draft, and Retry must not turn into Approve.
   const actKey = prActKey(pr.repo, pr.number);
@@ -418,14 +427,15 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
 
   // The summary, its error with a retry, or a skeleton while it loads.
   const summaryArea = (): ReactNode => {
-    if (sum.data) return <Summary pr={pr} data={sum.data} agents={<PrAgents data={agents.data} />} />;
+    if (sum.data) return <Summary pr={pr} data={sum.data} gallery={gallery} onOpenImage={openImage} agents={<PrAgents data={agents.data} />} />;
     if (sum.error) return <InlineError text={t("review.sheet.summaryFailed")} onRetry={() => void sum.refetch()} />;
     return <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>;
   };
 
   const updatedAge = age(pr.updatedAt, undefined, t);
   return (
-    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o) onClose(); }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
+    <>
+    <Sheet title={`${pr.title} ${refOf(pr, multi)}`} open onOpenChange={(o) => { if (!o && gallery.open === null) onClose(); /* Escape with the viewer open closes the viewer only */ }} contentContainerStyle={{ gap: space[4] }} footer={footer}>
     <>
       {handBack.sheet}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
@@ -457,6 +467,8 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
       {summaryArea()}
     </>
     </Sheet>
+    <ImageViewer gallery={gallery} />
+    </>
   );
 }
 
@@ -464,7 +476,7 @@ type SummaryData = Omit<PrSummary, "headSha">;
 
 const DESCRIPTION_MAX = 240;
 
-function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: ReactNode }) {
+function Summary({ pr, data, gallery, onOpenImage, agents }: { pr: Pr; data: SummaryData; gallery: Gallery; onOpenImage(index: number): void; agents?: ReactNode }) {
   const { c } = useUi();
   const t = useT();
   const [fullHeight, setFullHeight] = useState(0);
@@ -493,6 +505,12 @@ function Summary({ pr, data, agents }: { pr: Pr; data: SummaryData; agents?: Rea
             <View onLayout={(e) => setFullHeight(e.nativeEvent.layout.height)}><Markdown>{data.body}</Markdown></View>
           </View>
           {fullHeight > DESCRIPTION_MAX ? <MoreLink label={t("review.sheet.readFull")} url={pr.url} /> : null}
+        </Section>
+      ) : null}
+      {/* Below the clip, so an image after the excerpt still shows: all the images of the full body, in body order. */}
+      {data.images.length ? (
+        <Section title={t("review.images.title")}>
+          <PrImages gallery={gallery} onOpen={onOpenImage} />
         </Section>
       ) : null}
       {agents}

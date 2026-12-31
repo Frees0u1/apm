@@ -67,11 +67,12 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 // settings opens the gear; apm-config and stats-checkout open from the APM and Stats views. Before a ref that predates them,
 // each falls back to where the same thing lived (the gear's APM pane, the Agent statistics group), so Before and After show one subject.
 // in-flight, recently-merged: For you scrolled to that section (the base client has both). review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
-// -revise: the Revise message box with a message typed.
+// -revise: the Revise message box with a message typed. -images: the sheet scrolled to its Images thumbnails (the strip loads an image only when it is on screen);
+// -viewer: the image viewer open on the first image (`--open "Next image"` then shows the next one; the keys and the 100% button work in a real page).
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change", "flip"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change", "flip", "image-viewer"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -80,7 +81,7 @@ const langParam = lang ? `&lang=${encodeURIComponent(lang)}` : "";
 const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
 const reduce = args.motion === "reduce";
-const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise"];
+const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise", "review-sheet-images", "review-sheet-viewer"];
 const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
 const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications", ...PERMISSIONS]);
 
@@ -129,6 +130,18 @@ async function openForYouSection(page, failures, what, view) {
 async function requireDialog(page, failures, what) {
   const opened = await page.getByRole("dialog").first().waitFor({ timeout: 3000 }).then(() => true, () => false);
   if (!opened) failures.push(`${what}: the review sheet did not open`);
+}
+
+// The Images section of the open review sheet, scrolled to the middle of the sheet. A thumbnail loads only while it is on screen, so the view
+// waits for the first one; review-sheet-viewer opens it. A missing section or thumbnail fails the run.
+async function showImages(page, view, failures, what) {
+  const heading = page.getByRole("heading", { name: await tr(page, "review.images.title", "Images"), exact: true }).first();
+  if (!(await heading.waitFor({ timeout: 3000 }).then(() => true, () => false))) { failures.push(`${what}: the review sheet has no Images section`); return; }
+  await heading.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+  const named = patternFromTemplate(await tr(page, "review.images.named", "Image __N__ of __C__: __CAP__", { n: "__N__", count: "__C__", caption: "__CAP__" }), { __N__: "\\d+", __C__: "\\d+", __CAP__: ".*" });
+  const first = page.getByRole("button", { name: named }).first();
+  if (!(await first.waitFor({ timeout: 4000 }).then(() => true, () => false))) { failures.push(`${what}: no thumbnail loaded`); return; }
+  if (view === "review-sheet-viewer") { await first.click({ timeout: 3000 }); await page.waitForTimeout(800); }
 }
 
 async function setSheetWidth(page, width, what) {
@@ -293,6 +306,41 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await shoot(12);
   } else if (name === "settings") {
     await shoot(1); await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }); await shoot(12);
+  } else if (name === "image-viewer") {
+    // The image viewer of the review sheet: open on the first image, Next, zoom in, then Escape. Each step is filmed. The run also checks
+    // that Escape closes only the viewer, that focus returns to the thumbnail, and that the sheet keeps its scroll position (a failure fails the run).
+    await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(400);
+    await pickPrFilter(page, s.compact);
+    const reviewRe = patternFromTemplate(await tr(page, "needsYou.reviewPr", "Review PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
+    await page.getByRole("button", { name: reviewRe }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(600);
+    await requireDialog(page, failures, `image-viewer ${size} ${theme}`);
+    await setSheetWidth(page, s.sheet, `${size} ${theme}`);
+    const heading = page.getByRole("heading", { name: await tr(page, "review.images.title", "Images"), exact: true }).first();
+    await heading.waitFor({ timeout: 4000 });
+    await heading.evaluate((el) => el.scrollIntoView({ block: "center", behavior: "instant" }));
+    const named = patternFromTemplate(await tr(page, "review.images.named", "Image __N__ of __C__: __CAP__", { n: "__N__", count: "__C__", caption: "__CAP__" }), { __N__: "\\d+", __C__: "\\d+", __CAP__: ".*" });
+    const thumb = page.getByRole("button", { name: named }).first();
+    await thumb.waitFor({ timeout: 4000 });
+    const thumbName = await thumb.getAttribute("aria-label");
+    const scrollOf = () => heading.evaluate((el) => { let n = el; while (n && n.scrollHeight <= n.clientHeight + 1) n = n.parentElement; return n ? n.scrollTop : -1; });
+    const before = await scrollOf();
+    await shoot(1);
+    await thumb.focus();
+    await thumb.click({ timeout: 3000 });
+    await shoot(12);
+    await page.keyboard.press("ArrowRight"); await shoot(8);
+    await click(await tr(page, "review.viewer.zoomIn", "Zoom in")); await shoot(10);
+    await click(await tr(page, "review.viewer.actualA11y", "Show the image at 100%")); await shoot(10);
+    await page.keyboard.press("Escape"); await page.waitForTimeout(400); await shoot(10);
+    const sheetOpen = await page.getByRole("dialog").first().isVisible().catch(() => false);
+    const viewerGone = (await page.getByRole("button", { name: await tr(page, "review.viewer.close", "Close image") }).count()) === 0;
+    const focusOk = await thumb.evaluate((el) => document.activeElement === el);
+    const after = await scrollOf();
+    const problems = [!sheetOpen && "Escape closed the review sheet", !viewerGone && "Escape left the viewer open", !focusOk && `focus did not return to the thumbnail "${thumbName}"`, after !== before && `the sheet scroll moved from ${before} to ${after}`].filter(Boolean);
+    console.log(`image viewer ${size} ${theme}: ${problems.length ? problems.join("; ") : "ok"}`);
+    if (problems.length) failures.push(`image viewer ${size} ${theme}: ${problems.join("; ")}`);
   } else if (name === "sheet") {
     const newReq = await ensureNewRequest();
     await shoot(1); await click(newReq); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
@@ -480,7 +528,9 @@ try {
         // A size with `sheet` sets the dialog width (the dialog stops at 560 px otherwise) and prints the width it got.
         await requireDialog(page, failures, `${view} ${size} ${theme}`);
         await setSheetWidth(page, s.sheet, `${size} ${theme}`);
-        if (view === "review-sheet-revise") {
+        if (view === "review-sheet-images" || view === "review-sheet-viewer") {
+          await showImages(page, view, failures, `${view} ${size} ${theme}`);
+        } else if (view === "review-sheet-revise") {
           const reviseRe = patternFromTemplate(await tr(page, "review.sheet.reviseA11y", "Request changes on PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
           await page.getByRole("button", { name: reviseRe }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.getByLabel(await tr(page, "review.sheet.message", "Message"), { exact: true }).first().fill("Rename the flag and keep the old name as an alias.").catch(optionalStep);
