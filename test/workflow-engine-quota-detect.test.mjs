@@ -468,7 +468,7 @@ test("a quota probe that passed on an ask and then ends on a banner is suspended
   assert.equal(rejected(), true);
 });
 
-test("a restarted engine settles a probe's ask once, with no second resume or pass (#2692)", async (t) => {
+test("a fresh engine object over the same state settles a probe's ask once, with no second resume or pass (#2692)", async (t) => {
   const { dir, mem, engine, advance, probe, sibling, passed } = await probing(t);
   advance(5_000);
   mem.ask(probe, ASK());
