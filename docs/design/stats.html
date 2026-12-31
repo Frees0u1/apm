@@ -208,26 +208,34 @@
   // ---------- Fixtures (the shapes of shared/stats.ts; all numbers and titles made up) ----------
   const H = 36e5, M = 6e4;
   // A deterministic day series: merged PRs and the three per-day figures (null when no PR merged that day).
-  function seriesOf(n, merged) {
+  function seriesOf(merged) {
     return merged.map((m,i) => ({ m,
       cycle: m ? (40 + (i*37)%70) * M : null,
-      pass: m ? [1,.5,1,.667,0,1,.75][i%7] : null,
-      find: m ? [2,1.5,0,1,2,0,.5][i%7] : null }));
+      pass: m ? Math.round(m * [1,.5,1,0,2/3,1,.5][i%7])/m : null,
+      find: m ? Math.round(m * [2,1.5,.5,1,1,0,1.5][i%7])/m : null }));
   }
   const F = {
     // Last day: one calendar day of the report time zone. The series has one row, so no trend line and no Delivery by day.
     "yesterday": { runs:24, cost:19.80, tokens:"13.6M", active:"4h25m",
       delivery: { merged:2, prev:1, cycle:.8*H, cycleN:2, dCycle:-12*M, pass:.5, dPass:-.5, find:1.5, dFind:.5,
-        start:30, series: seriesOf(1,[2]) } },
+        start:30, series: seriesOf([2]) } },
     "7d": { runs:142, cost:141.40, tokens:"97.9M", active:"31h12m",
       delivery: { merged:9, prev:6, cycle:1*H, cycleN:8, dCycle:-30*M, pass:.667, dPass:.167, find:1.1, dFind:-.9,
-        start:23, series: seriesOf(8,[1,0,2,1,3,0,1,1]) } },
+        start:23, series: seriesOf([1,0,2,1,3,0,2,0]) } },
     "30d": { runs:498, cost:512.80, tokens:"356.2M", active:"112h05m",
-      delivery: { merged:31, prev:24, cycle:1.2*H, cycleN:31, dCycle:6*M, pass:.71, dPass:.01, find:1.3, dFind:.2,
-        start:0, series: seriesOf(31,[1,0,2,1,0,1,3,0,1,1,2,0,0,1,2,1,0,1,3,2,0,1,1,0,2,1,1,0,1,0,1]) } },
+      delivery: { merged:31, prev:24, cycle:1.2*H, cycleN:31, dCycle:6*M, pass:.71, dPass:.01, find:1.2, dFind:.2,
+        start:0, series: seriesOf([1,0,2,1,0,1,3,0,1,1,2,0,0,1,2,1,0,1,3,2,0,0,0,1,0,2,1,3,0,2,0]) } },
   };
-  const agents = [["claude",5,4,2,"1h12m","$62.10","48.1M"],["codex",4,3,1,"58m","$51.30","39.2M"],["muse",2,2,0,"1h40m","$28.00","10.6M"],["agy:gemini",1,0,1,"–","–","–"]];
-  const roles = [["implementer",61,"18h40m","$88.20"],["reviewer",38,"5h10m","$24.60"],["verifier",22,"3h05m","$14.90"],["planner",12,"2h20m","$9.10"],["supervisor",9,"1h57m","$4.60"]];
+  const agents = {
+    yesterday: [["claude",2,1,0,"54m","$11.10","8.1M"],["codex",1,1,1,"42m","$8.70","5.5M"]],
+    "7d": [["claude",5,4,2,"1h12m","$62.10","48.1M"],["codex",4,3,1,"58m","$51.30","39.2M"],["muse",2,2,0,"1h40m","$28.00","10.6M"],["agy:gemini",1,0,1,"–","–","–"]],
+    "30d": [["claude",17,14,6,"1h15m","$237.10","161.1M"],["codex",13,11,4,"1h","$188.30","133.2M"],["muse",7,6,1,"1h40m","$87.40","61.9M"],["agy:gemini",2,0,1,"–","–","–"]],
+  };
+  const roles = {
+    yesterday: [["implementer",12,"2h40m","$12.10"],["reviewer",6,"55m","$4.20"],["verifier",4,"30m","$2.50"],["planner",2,"20m","$1.00"]],
+    "7d": [["implementer",61,"18h40m","$88.20"],["reviewer",38,"5h10m","$24.60"],["verifier",22,"3h05m","$14.90"],["planner",12,"2h20m","$9.10"],["supervisor",9,"1h57m","$4.60"]],
+    "30d": [["implementer",213,"68h40m","$322.20"],["reviewer",137,"18h10m","$89.60"],["verifier",83,"11h05m","$54.90"],["planner",42,"8h20m","$31.50"],["supervisor",23,"5h50m","$14.60"]],
+  };
   // Issue titles: the board reads them from GitHub through the server's title cache (section 13.8).
   const TITLES = {
     2477:t("Engine: hold a run when its provider pauses","引擎：提供方暂停时保留运行"),
@@ -245,29 +253,33 @@
     2604:t("Kit: Segmented keeps focus on a window change","组件：切换时间范围时分段控件保持焦点"),
     2605:t("Engine: retry the merge after an update-branch","引擎：更新分支后重试合并"),
   };
-  const issues = [[2563,"$21.40"],[2571,"$18.90"],[2580,"$12.30"],[2588,"$9.80"],[2592,"$7.10"]];
-  const flow = { requests:120, whitelist:101, escalated:18, blacklist:1 };
+  const issueCosts = {
+    yesterday: { total: 5, other: "$1.40", rows: [[2601,"$7.20"],[2604,"$5.10"],[2605,"$3.60"],[2571,"$1.50"],[2588,"$1.00"]] },
+    "7d": { total: 23, other: "$14.60", rows: [[2563,"$21.40"],[2571,"$18.90"],[2580,"$12.30"],[2588,"$9.80"],[2592,"$7.10"]] },
+    "30d": { total: 85, other: "$41.20", rows: [[2563,"$56.20"],[2571,"$38.60"],[2519,"$30.70"],[2588,"$25.90"],[2490,"$21.40"]] },
+  };
+  const flows = { yesterday:[13,7,0], "7d":[101,18,1], "30d":[351,98,4] };
   // Eva fixtures: the shapes after the privacy pass of section 13.4 (counts, rates, class names, issue numbers only).
   // q: quality outcomes [firstPass, rework, blocked, abandoned, open, unknown] and the changes in points.
   // r: review outcomes. ci: CI recovery. p: person work. f: failure ranking [class, tier, affected, exposed, issues].
   const E = {
     "yesterday": { cov:[172,41,12],
-      q:{ out:[2,1,0,0,2,0], d:[-17,17,0,0] }, r:{ rev:[2,3,0], ver:[3,1,0,0], miss:0, excl:0 },
+      q:{ out:[1,1,0,0,3,0], d:[-17,17,0,0] }, r:{ rev:[2,3,0], ver:[3,1,0,0], miss:0, excl:0 },
       ci:{ chains:1, prs:1, merged:1, unres:0, med:"22m", p90:"22m", repairs:1, reruns:0, repeated:0, d:[-1,0,-1,-14*M] },
       p:{ per:.4, n:2, issues:5, chg:.1, cards:[1,3,0,0], asks:[1,6,0,0], failed:1, rec:0, notRec:0, check:1, med:"–", again:[0,0] },
-      f:{ total:3, rows:[["review-findings","quality",2,4,[2601,2604]],["rework","quality",1,3,[2604]],["human-intervention","intervention",2,5,[2601,2605]]] } },
+      f:{ total:3, rows:[["review-findings","quality",2,4,[2601,2604]],["rework","quality",1,2,[2604]],["human-intervention","intervention",2,5,[2601,2605]]] } },
     "7d": { cov:[1204,311,88],
-      q:{ out:[14,4,1,0,4,0], d:[6,-6,0,0] }, r:{ rev:[9,12,0], ver:[14,4,1,1], miss:0, excl:3 },
-      ci:{ chains:6, prs:5, merged:5, unres:1, med:"38m", p90:"2h10m", repairs:7, reruns:2, repeated:1, d:[2,2,0,-9*M] },
+      q:{ out:[7,2,1,0,13,0], d:[6,-6,0,0] }, r:{ rev:[9,12,0], ver:[14,4,1,1], miss:0, excl:3 },
+      ci:{ chains:6, prs:5, merged:5, unres:1, med:"38m", p90:"2h10m", repairs:7, reruns:1, repeated:1, d:[2,2,0,-9*M] },
       p:{ per:.43, n:10, issues:23, chg:-.12, cards:[6,14,1,2], asks:[4,31,0,0], failed:9, rec:7, notRec:1, check:1, med:"12m", again:[1,6] },
-      f:{ total:9, rows:[["review-findings","quality",7,20,[2563,2571,2580,2588,2592]],["rework","quality",4,18,[2563,2571,2580,2588]],
-        ["verify-fail","quality",3,20,[2571,2580,2592]],["human-intervention","intervention",6,23,[2563,2571,2577,2580,2588]],["ci-unresolved","delay",1,5,[2580]]] } },
+      f:{ total:9, rows:[["review-findings","quality",7,20,[2563,2571,2580,2588,2592]],
+        ["verify-fail","quality",3,20,[2571,2580,2592]],["rework","quality",2,9,[2563,2571]],["human-intervention","intervention",6,23,[2563,2571,2577,2580,2588]],["ci-unresolved","delay",1,5,[2580]]] } },
     "30d": { cov:[4980,1342,377],
-      q:{ out:[52,17,4,2,9,1], d:[3,-3,-1,1] }, r:{ rev:[38,47,1], ver:[58,15,3,2], miss:1, excl:9 },
-      ci:{ chains:21, prs:17, merged:18, unres:3, med:"44m", p90:"3h05m", repairs:26, reruns:6, repeated:4, d:[-3,-2,1,5*M] },
+      q:{ out:[23,7,4,2,48,1], d:[3,-3,-1,1] }, r:{ rev:[38,47,1], ver:[58,15,3,2], miss:1, excl:9 },
+      ci:{ chains:21, prs:17, merged:18, unres:3, med:"44m", p90:"3h05m", repairs:26, reruns:6, repeated:4, d:[-3,-4,1,5*M] },
       p:{ per:.39, n:33, issues:85, chg:-.04, cards:[21,52,4,3], asks:[12,118,1,0], failed:31, rec:26, notRec:3, check:2, med:"15m", again:[3,24] },
-      f:{ total:11, rows:[["review-findings","quality",29,79,[2481,2502,2519,2563,2571]],["rework","quality",17,69,[2477,2502,2563,2571,2580]],
-        ["verify-fail","quality",13,79,[2490,2519,2571,2580,2592]],["human-intervention","intervention",21,85,[2477,2490,2519,2563,2577]],["ci-repeated","delay",4,17,[2502,2519,2571,2580]]] } },
+      f:{ total:11, rows:[["review-findings","quality",29,79,[2481,2502,2519,2563,2571]],
+        ["verify-fail","quality",13,79,[2490,2519,2571,2580,2592]],["rework","quality",7,30,[2477,2502,2563,2571,2580]],["human-intervention","intervention",21,85,[2477,2490,2519,2563,2577]],["ci-repeated","delay",4,17,[2502,2519,2571,2580]]] } },
   };
   const classLabel = { "review-findings":t("Reviewer findings","评审发现问题"), "rework":t("Rework","返工"), "verify-fail":t("Verifier fail","验证未通过"),
     "human-intervention":t("Person decision","需要人工决策"), "ci-unresolved":t("CI unresolved","CI 未解决"), "ci-repeated":t("CI repeated","CI 反复失败") };
@@ -331,14 +343,14 @@
         t("Each day: the PRs that merged that day.","每天：当天合并的 PR。")],
       group:[t("Quality and recovery","质量与恢复"), t("Eva figures from the engine records of this checkout. Regressions are not measured here.","Eva 根据此检出目录的引擎记录得出的数据。此处不统计回归。"),
         t(`Eva: ${cov[0].toLocaleString("en-US")} runs, ${cov[1]} events, ${cov[2]} decisions. 0 truncated.`,`Eva：${cov[0].toLocaleString("en-US")} 次运行、${cov[1]} 个事件、${cov[2]} 个决策，0 条被截断。`), winText(), t("Each section has its own.","见各分区的说明。")],
-      quality:[t("Quality","质量"), t("The outcome of each issue whose first run started in the window, at the end of the window. Merged first pass: no verifier fail and no revise round.","第一次运行在此时间范围内开始的每个 Issue 在范围结束时的结果。合并且一次通过：没有验证未通过，也没有修订轮次。"),
+      quality:[t("Quality","质量"), t("Issue outcomes at the end of the window. Include issues whose first recorded implementer run began in the window. Merged first pass: no verifier fail and no revise round.","统计首次由实现者接手的 Issue 在本期末的结果。合并且一次通过：没有验证未通过，也没有修订轮次。"),
         t("Eva quality","Eva 质量数据"), winText(), t("Merged first pass and rework: the merged issues. Blocked and abandoned: all started issues.","合并且一次通过、返工：已合并的 Issue。受阻、放弃：所有已开始的 Issue。")],
-      reviews:[t("Review outcomes","评审结果"), t("Reviewer and verifier verdicts, one per PR head.","评审者和验证者的结论，每个 PR head 一条。"),
+      reviews:[t("Review outcomes","评审结果"), t("Count each verdict once per target, role, class and head.","同一目标、角色、结论类别和提交版本只计一次。"),
         t("Eva review outcomes","Eva 评审结果"), t(`Verdicts reported in the window. ${winText(false)} No change figure.`,`在此时间范围内报告的结论。${winText(false)}没有变化值。`), t("Classified runs. Excluded runs are not in it.","已分类的运行，不含排除的运行。")],
-      ci:[t("CI recovery","CI 修复"), t("CI failure chains: from the first failed check to a merge, or to the end of the window.","CI 失败链：从第一次检查失败到合并，或到时间范围结束。"),
-        t("Eva CI recovery","Eva CI 修复数据"), t(`Chains that started in the window, or merged in it. ${winText()}`,`在此时间范围内开始或合并的失败链。${winText()}`), t("Failure chains.","失败链。")],
-      person:[t("Person work","人工工作"), t("Decisions that needed a person, and failed runs with their recovery.","需要人工处理的决策，以及失败的运行和恢复情况。"),
-        t("Eva intervention","Eva 人工干预数据"), t(`${winText()} Recovery waits 24 hours.`,`${winText()}恢复情况观察 24 小时。`), t("Per issue: issues whose first run started in the window. Recovered: failed runs with a known outcome.","每个 Issue：第一次运行在此时间范围内开始的 Issue。已恢复：结果已知的失败运行。")],
+      ci:[t("CI recovery","CI 修复"), t("CI failure chains run from the first failure to merge or window end. Repeated chains need multiple repairs.","CI 失败链从首次失败到合并或本期末。需要多次修复的链计为反复失败。"),
+        t("Eva CI recovery","Eva CI 修复数据"), t(`Chains that started in the window, or merged in it. ${winText()}`,`在此时间范围内开始或合并的失败链。${winText()}`), t("All chains. Time to merge uses merged chains only.","全部失败链。合并用时只统计已合并的链。")],
+      person:[t("Person work","人工工作"), t("Person decisions and recovery from stalls and run failures.","人工决策，以及运行停滞或失败后的恢复情况。"),
+        t("Eva intervention","Eva 人工干预数据"), t(`${winText()} Recovery waits 24 hours.`,`${winText()}恢复情况观察 24 小时。`), t("Count distinct issues with any run admitted in the window. Recovery uses failures with a known outcome. Check for repeats for 24 hours after recovery.","本期内有运行获准启动的 Issue 各计一次。恢复情况只统计结果已知的故障。恢复后再观察 24 小时，统计是否再次失败。")],
       ranking:[t("Failure ranking","失败排名"), t("Failure classes by the issues they affected. Recurring: 3 issues or more.","按受影响的 Issue 数排列的失败类别。反复出现：3 个或更多 Issue。"),
         t("Eva failures","Eva 失败数据"), t(`${winText(false)} No change figure.`,`${winText(false)}没有变化值。`), t("The issues exposed to each class.","每个类别涉及的 Issue。")],
       byagent:[t("By agent","按 Agent"), t("PRs per agent profile: started, merged, revise rounds, median cycle time, cost and tokens.","每个 Agent 配置的 PR：开始、合并、修订轮次、周期时间中位数、成本和 Token。"),
@@ -368,7 +380,7 @@
   // Anchored under the icon, or above it with no room below; kept 12 px inside the page (menuPlacement in client/kit.tsx).
   function placeTip() {
     document.getElementById("tip")?.remove();
-    const b = openTip && document.querySelector(`[data-tip="${openTip}"]`);
+    const b = openTip && Array.from(document.querySelectorAll("[data-tip]")).find(el => el.dataset.tip === openTip);
     if (!b || !DEF(openTip)) return;
     document.body.insertAdjacentHTML("beforeend", tipPanel());
     const el = document.getElementById("tip"), r = b.getBoundingClientRect(), vw = document.documentElement.clientWidth;
@@ -378,9 +390,15 @@
     const below = r.bottom + 6, h = el.offsetHeight;
     el.style.top = `${(below + h > innerHeight - 12 && r.top - 6 - h > 12 ? r.top - 6 - h : below) + scrollY}px`;
   }
-  function toggleTip(id) { openTip = openTip === id ? null : id; render(); }
-  addEventListener("keydown", e => { if (e.key === "Escape" && openTip) { openTip = null; render(); } });
-  addEventListener("click", e => { if (openTip && !e.target.closest(".tip,.tipb")) { openTip = null; render(); } });
+  function toggleTip(id) {
+    openTip = openTip === id ? null : id;
+    for (const button of document.querySelectorAll("[data-tip]")) {
+      button.setAttribute("aria-expanded", String(button.dataset.tip === openTip));
+    }
+    placeTip();
+  }
+  addEventListener("keydown", e => { if (e.key === "Escape" && openTip) toggleTip(null); });
+  addEventListener("click", e => { if (openTip && !e.target.closest(".tip,.tipb")) toggleTip(null); });
 
   // An issue or PR number with its title; a press opens it on GitHub.
   const issueHref = n => `https://github.com/${REPO}/issues/${n}`;
@@ -459,7 +477,7 @@
     const s = d.series, max = Math.max(...s.map(x => x.m));
     const bars = s.map((x,i) => `<i class="${x.m?"":"zero"}" style="height:${x.m/max*100}%" title="${dayName(d.start,i)}: ${x.m}"></i>`).join("");
     // One grid: the bars and the three lines share the day column, so each point sits over its day's bar.
-    const mrow = (label, chart, value, chg, good) => `<div class="mrow"><span>${label}</span><div class="chart">${chart}</div><span class="v">${value}</span><span class="chg ${good?"good":""}">${chg}</span></div>`;
+    const mrow = (label, chart, value, chg, good) => `<div class="mrow" role="group" aria-label="${label}, ${value}, ${chg}. ${defText("byday")}"><span>${label}</span><div class="chart">${chart}</div><span class="v">${value}</span><span class="chg ${good?"good":""}">${chg}</span></div>`;
     const row = (label, key, value, chg, good) => mrow(label, dayLine(s.map(x=>x[key]),good?"--good":"--muted"), value, chg, good);
     const summary = t(`Merged PRs per day: ${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join(", ")}. ${defText("byday")}`,`每天的已合并 PR：${s.map((x,i)=>`${dayName(d.start,i)} ${x.m}`).join("，")}。${defText("byday")}`);
     const axis = `<div class="axis"><span>${dayName(d.start,0)}</span><span>${dayName(d.start,s.length-1)}</span></div>`;
@@ -507,7 +525,7 @@
           ${cell(r.rev[0],t("Findings","发现问题"),true)}${cell(r.rev[1],t("Clean","无问题"))}${cell(r.rev[2],t("Failed","运行失败"),true)}<span></span></div>
         <div class="rv" role="group" aria-label="${t("Verifier","验证者")}"><span class="lbl muted" style="font-weight:500">${t("Verifier","验证者")}</span>
           ${cell(r.ver[0],t("Pass","通过"))}${cell(r.ver[1],t("Fail","未通过"),true)}${cell(r.ver[2],t("Needs a person","需要人工"))}${cell(r.ver[3],t("Failed","运行失败"),true)}</div>
-        ${r.miss ? `<small class="warnt">${t(`Report missing ${r.miss}`,`缺少报告 ${r.miss}`)}</small>` : ""}
+        ${r.miss ? `<small class="warnt" role="group" aria-label="${t(`Report missing ${r.miss}`,`缺少报告 ${r.miss}`)}. ${defText("reviews")}">${t(`Report missing ${r.miss}`,`缺少报告 ${r.miss}`)}</small>` : ""}
         <small>${t(`${total} classified runs · ${r.excl} excluded`,`${total} 次已分类的运行 · 排除 ${r.excl} 次`)}</small></div>`);
   }
   function ciRecovery(e) {
@@ -515,6 +533,7 @@
     if (empty) return evaEmpty("ci", t("No CI failure in this window.","此时间范围内没有 CI 失败。"));
     const c = e.ci, ofC = t(`of ${c.chains}`,`共 ${c.chains} 条`);
     const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+    const repairs = t(`${n(c.repairs,"repair","repairs")} · ${n(c.reruns,"rerun","reruns")} · ${n(c.repeated,"repeated chain","repeated chains")}`,`${c.repairs} 次修复 · ${c.reruns} 次重跑 · ${c.repeated} 条反复失败的链`);
     return sec("ci", `<div class="panel eva">
         <div class="figs">
           ${fig(t("Failure chains","失败链"), c.chains, t(`on ${c.prs} PR${c.prs===1?"":"s"}`,`涉及 ${c.prs} 个 PR`), sign(c.d[0],String), c.d[0]<0)}
@@ -522,22 +541,22 @@
           ${fig(t("Unresolved","未解决"), c.unres, ofC, sign(c.d[2],String), c.d[2]<0, c.unres ? "warnt" : "")}
           ${fig(t("Time to merge","到合并用时"), c.med, t(`median · p90 ${c.p90}`,`中位数 · p90 ${c.p90}`), sign(c.d[3],hours), c.d[3]<0)}
         </div>
-        <small>${t(`${n(c.repairs,"repair","repairs")} · ${n(c.reruns,"rerun","reruns")} · ${n(c.repeated,"repeated chain","repeated chains")}`,`${c.repairs} 次修复 · ${c.reruns} 次重跑 · ${c.repeated} 条反复失败的链`)}</small></div>`);
+        <small role="group" aria-label="${repairs}. ${defText("ci")}">${repairs}</small></div>`);
   }
   function personWork(e) {
     curSec = "person";
-    if (empty) return evaEmpty("person", t("No decision and no failed run in this window.","此时间范围内没有决策，也没有失败的运行。"));
+    if (empty) return evaEmpty("person", t("No decision or failure in this window.","此时间范围内没有决策或故障。"));
     const p = e.p;
     const cols = [t("Person","人工"),t("Automatic","自动"),t("Dismissed","已忽略"),t("Open","未处理")];
-    const prow = (l, v) => `<span class="l">${l}</span>${v.map(n => `<span>${n}</span>`).join("")}`;
+    const prow = (l, v) => `<span class="l">${l}</span>${v.map((n,i) => `<span role="group" aria-label="${l}, ${cols[i]}, ${n}. ${defText("person")}">${n}</span>`).join("")}`;
     return sec("person", `<div class="panel eva">
-        <div class="fig" role="group" aria-label="${t(`Person decisions per issue ${p.per.toFixed(2)}, ${p.n} decisions, ${p.issues} admitted issues`,`每个 Issue 的人工决策 ${p.per.toFixed(2)}，${p.n} 次决策，${p.issues} 个已接收的 Issue`)}. ${defText("person")}"><span class="lbl">${t("Person decisions per issue","每个 Issue 的人工决策")}</span><b style="font-size:22px;line-height:28px">${p.per.toFixed(2)}</b>
+        <div class="fig" role="group" aria-label="${t(`Person decisions per issue ${p.per.toFixed(2)}, ${p.n} decisions, ${p.issues} admitted issues`,`每个 Issue 的人工决策 ${p.per.toFixed(2)}，${p.n} 次决策，${p.issues} 个已接收的 Issue`)}, ${sign(p.chg, x => x.toFixed(2))}. ${defText("person")}"><span class="lbl">${t("Person decisions per issue","每个 Issue 的人工决策")}</span><b style="font-size:22px;line-height:28px">${p.per.toFixed(2)}</b>
           <small>${t(`${p.n} decisions · ${p.issues} admitted issues`,`${p.n} 次决策 · ${p.issues} 个已接收的 Issue`)}</small>
           <span class="chg ${p.chg<0?"good":""}">${sign(p.chg, x => x.toFixed(2))}</span></div>
         <div class="pt"><span></span>${cols.map(c => `<span class="h">${c}</span>`).join("")}
           ${prow(t("Decision cards","决策卡片"), p.cards)}${prow(t("Permission asks","权限询问"), p.asks)}</div>
         <div class="figs sep">
-          ${fig(t("Failed runs","失败的运行"), p.failed, t(`${p.check} in the 24-hour check`,`${p.check} 个在 24 小时观察期`))}
+          ${fig(t("Failures","故障次数"), p.failed, t(`${p.check} in the 24-hour check`,`${p.check} 个在 24 小时观察期`))}
           ${fig(t("Recovered","已恢复"), p.rec, t(`of ${p.rec+p.notRec} with an outcome`,`共 ${p.rec+p.notRec} 个有结果`))}
           ${fig(t("Median recovery","恢复时间中位数"), p.med, "")}
           ${fig(t("Failed again","再次失败"), p.again[0], t(`of ${p.again[1]} checked`,`共检查 ${p.again[1]} 个`), null, false, p.again[0] ? "warnt" : "")}
@@ -552,7 +571,7 @@
         <span><span style="font-weight:500">${classLabel[cls] ?? cls}</span> <small style="display:inline">${tierLabel[tier]}</small>${a >= 3 ? ` <small class="warnt" style="display:inline;font-weight:500">${t("Recurring","反复出现")}</small>` : ""}</span>
         <span class="rate">${t(`${a} of ${x} issues`,`${x} 个 Issue 中的 ${a} 个`)}<span><i style="width:${a/x*100}%"></i></span></span>
         <b>${pc(a,x)}</b>
-        <div class="iss-list">${nums.slice(0, SHOWN).map(issueLink).join("")}${nums.length > SHOWN ? `<small>${t(`+${nums.length-SHOWN} more`,`另有 ${nums.length-SHOWN} 个`)}</small>` : ""}</div></div>`).join("");
+        <div class="iss-list">${nums.slice(0, SHOWN).map(issueLink).join("")}${a > SHOWN ? `<small>${t(`+${a-SHOWN} more`,`另有 ${a-SHOWN} 个`)}</small>` : ""}</div></div>`).join("");
     return sec("ranking", `<div class="panel list rank" role="list" aria-label="${DEF("ranking")[0]}">${rows}</div>`, `<small>${t(`${e.f.rows.length} of ${e.f.total} classes`,`${e.f.total} 个类别中的 ${e.f.rows.length} 个`)}</small>`);
   }
   function evaGroup() {
@@ -575,33 +594,38 @@
     if (!f.delivery) return "";
     if (empty) return sec("byagent", `<div class="panel empty-line">${t("No agent PRs in this window.","此时间范围内没有 Agent 的 PR。")}</div>`);
     const head = `<div class="tr head"><span>${t("Agent","Agent")}</span>${[t("PRs","PR"),t("Merged","已合并"),t("Revise","修订"),t("Median","中位数"),t("Cost","成本"),t("Tokens","Token")].map(h=>`<span>${h}</span>`).join("")}</div>`;
-    const rows = agents.map(([a,p,m,r,med,c,tk]) => `<div class="tr" role="group" aria-label="${a}: ${p} PRs, ${m} merged, ${r} revise rounds, median ${med}. ${defText("byagent")}">
+    const rows = agents[win].map(([a,p,m,r,med,c,tk]) => `<div class="tr" role="group" aria-label="${a}, ${t(`${p} PRs, ${m} merged, ${r} revise rounds, median ${med}`,`${p} 个 PR，已合并 ${m}，修订 ${r} 轮，中位数 ${med}`)}, ${c}, ${tk}. ${defText("byagent")}">
       <span style="font-weight:500">${a}</span><span>${p}</span><span class="m">${m}</span><span>${r}</span><span>${med}</span><span>${c}</span><span>${tk}</span>
       <span class="m2">${med}</span><span class="line2">${[t(`${p} PR${p===1?"":"s"}`,`${p} 个 PR`),t(`${m} merged`,`已合并 ${m}`),t(`${r} revise`,`修订 ${r}`),c==="–"?null:c,tk==="–"?null:tk].filter(Boolean).join(" · ")}</span></div>`).join("");
     return sec("byagent", `<div class="panel table">${head}${rows}</div>`);
   }
   function permissions() {
     if (state === "older") return "";
+    const counts = flows[win], total = counts.reduce((a,b) => a+b, 0);
+    const labels = [t("Whitelist","白名单"),t("Escalated","已上报"),t("Blacklist","黑名单")];
+    const colors = ["--good","--warn","--bad"];
+    const summary = counts.map((n,i) => `${labels[i]} ${n}`).join(", ");
     const body = empty ? `<div class="panel empty-line">${t("No permission requests in this window.","此时间范围内没有权限请求。")}</div>`
       : `<div class="panel flow">
-          <div class="stack" role="img" aria-label="${t("Permission requests 120. Whitelist 101, Escalated 18, Blacklist 1","权限请求 120。白名单 101，已上报 18，黑名单 1")}. ${defText("perms")}">
-            <i style="flex:${flow.whitelist};background:var(--good)"></i><i style="flex:${flow.escalated};background:var(--warn)"></i><i style="flex:${flow.blacklist};background:var(--bad)"></i></div>
-          <div class="legend muted"><span style="--c:var(--good)">${t("Whitelist","白名单")} <b>101</b> 84%</span><span style="--c:var(--warn)">${t("Escalated","已上报")} <b>18</b> 15%</span><span style="--c:var(--bad)">${t("Blacklist","黑名单")} <b>1</b> &lt;1%</span></div>
+          <div class="stack" role="img" aria-label="${DEF("perms")[0]} ${total}. ${summary}. ${defText("perms")}">
+            ${counts.map((n,i) => n ? `<i style="flex:${n};background:var(${colors[i]})"></i>` : "").join("")}</div>
+          <div class="legend muted">${counts.map((n,i) => n ? `<span style="--c:var(${colors[i]})">${labels[i]} <b>${n}</b> ${n*100 < total ? "&lt;1%" : pc(n,total)}</span>` : "").join("")}</div>
           <span class="proto">${t("Prototype stand-in for the Sankey chart","原型示意：看板使用桑基图")}</span>
         </div>`;
-    return sec("perms", body, compactNow() && !empty ? `<small>120</small>` : "");
+    return sec("perms", body, compactNow() && !empty ? `<small>${total}</small>` : "");
   }
   function costSections(f) {
     if (!showCost) return "";
     if (empty) return sec("costwent", `<div class="panel empty-line">${t("No transcript runs in this window.","此时间范围内没有转录记录的运行。")}</div>`);
-    const roleRows = roles.map(([r,n,a,c]) => `<div class="li"><span>${r[0].toUpperCase()+r.slice(1)}</span><b>${c}</b><small>${t(`${n} runs · ${a}`,`${n} 次运行 · ${a}`)}</small></div>`).join("");
-    const issueRows = issues.map(([n,c]) => `<a class="li" href="${issueHref(n)}" target="_blank" rel="noopener" title="${t("Open on GitHub","在 GitHub 上打开")}" aria-label="${issueText(n)}, ${c}">
+    const { total, other, rows: issues } = issueCosts[win];
+    const roleRows = roles[win].map(([r,n,a,c]) => `<div class="li" role="listitem" aria-label="${r}, ${c}, ${t(`${n} runs`,`${n} 次运行`)}, ${a}. ${defText("costwent")}"><span>${r[0].toUpperCase()+r.slice(1)}</span><b>${c}</b><small>${t(`${n} runs · ${a}`,`${n} 次运行 · ${a}`)}</small></div>`).join("");
+    const issueRows = issues.map(([n,c]) => `<a class="li" href="${issueHref(n)}" target="_blank" rel="noopener" title="${t("Open on GitHub","在 GitHub 上打开")}" aria-label="${issueText(n)}, ${c}. ${defText("costwent")}">
         <span class="ellipsis"><span class="num">#${n}</span>&nbsp; <span class="ttl">${TITLES[n]}</span></span><b>${c}</b></a>`).join("")
-      + `<div class="li"><span class="muted">${t("No issue","无 Issue")}</span><b>$14.60</b></div>`;
+      + `<div class="li" role="listitem" aria-label="${t("No issue","无 Issue")}, ${other}. ${defText("costwent")}"><span class="muted">${t("No issue","无 Issue")}</span><b>${other}</b></div>`;
     return sec("costwent", `<div class="two">
         <div class="panel list" role="list" aria-label="${t("By role","按角色")}"><div class="li"><span class="muted" style="font-weight:500">${t("By role","按角色")}</span></div>${roleRows}</div>
-        <div class="panel list" role="list" aria-label="${t("By issue","按 Issue")}"><div class="li"><span class="muted" style="font-weight:500">${t("By issue","按 Issue")}</span><small style="grid-column:auto;text-align:right">${t("5 of 23 issues","23 个 Issue 中的 5 个")}</small></div>${issueRows}
-          <footer><button class="quiet">${t("Show more","显示更多")}</button></footer></div>
+        <div class="panel list" role="list" aria-label="${t("By issue","按 Issue")}"><div class="li"><span class="muted" style="font-weight:500">${t("By issue","按 Issue")}</span><small style="grid-column:auto;text-align:right">${t(`${issues.length} of ${total} issues`,`${total} 个 Issue 中的 ${issues.length} 个`)}</small></div>${issueRows}
+          ${issues.length < total ? `<footer><button class="quiet">${t("Show more","显示更多")}</button></footer>` : ""}</div>
       </div>`);
   }
   function supervisor() {
@@ -610,7 +634,7 @@
     if (state === "failed") return sec("supervisor", `<div class="inline-err"><span class="grow">${t("Couldn't read the supervisor summary: timed out","无法读取监督者摘要：超时")}</span><button class="quiet">${t("Retry","重试")}</button></div>`, fixed);
     const figs = [[3,t("Agent swaps","Agent 交接")],[12,t("Permissions approved","已批准的权限")],[1,t("Permissions escalated","已上报的权限")],[2,t("Code approved","已批准的代码")],[0,t("Code escalated","已上报的代码")],[1,t("Defects","缺陷")]];
     return sec("supervisor", empty ? `<div class="panel empty-line">${t("No supervisor activity today.","今天监督者没有活动。")}</div>`
-      : `<div class="panel sup">${figs.map(([v,l],i) => `<div><b class="${i===5&&v?"warn":""}">${v}</b><small>${l}</small></div>`).join("")}</div>`, fixed);
+      : `<div class="panel sup">${figs.map(([v,l],i) => `<div role="group" aria-label="${l}, ${v}. ${defText("supervisor")}"><b class="${i===5&&v?"warn":""}">${v}</b><small>${l}</small></div>`).join("")}</div>`, fixed);
   }
 
   // ---------- States (section 13.7) ----------
@@ -640,7 +664,7 @@
     main.innerHTML = filterRow() + body;
     placeTip();
   }
-  function setWindow(w) { win = w; render(); }
+  function setWindow(w) { openTip = null; win = w; render(); }
   matchMedia("(max-width:700px)").onchange = render;
   addEventListener("resize", placeTip);
   render();
