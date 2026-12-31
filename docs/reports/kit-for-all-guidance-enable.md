@@ -30,8 +30,8 @@ Each proof is a test in `test/repo-guidance-enable.test.mjs` (named "this file" 
 | Verification | `rolePrompt` adds the framed value once | same test as planning |
 | Follow-up | `rolePrompt` adds the framed value once | same test as planning |
 | Supervision, first prompt | `supervisorPrompt` adds the framed value once | same test as planning |
-| Supervision, later brief | `supervisorBrief` adds a line only when the hash changed | this file: "a reused session with an equal hash gets no guidance lines" |
-| Setup | No delivery, by design. The setup role has no guidance line. | `workflow/spec/config.md`, delivery table; `test/workflow-guidance-delivery.test.mjs` |
+| Supervision, later brief | `supervisorBrief` adds a line only when the hash changed | this file: "a reused session with an equal hash gets no guidance lines" (equal hash) and "a later supervisor brief carries a line only for a changed or removed value" (changed, removed); `test/workflow-guidance-delivery.test.mjs` (session record) |
+| Setup | No delivery, by design. `taskLines` in `workflow/lib/engine/launcher.mjs` has no setup case, so the engine builds no prompt for setup. | this file: "setup gets no guidance"; `workflow/spec/config.md`, delivery table |
 | Stand-alone skills | The skill sentence tells the run to read `apm-flow config get guidance` | `test/guidance-rule.test.mjs` |
 
 Session rules, from `workflow/lib/engine/guidance-rule.mjs`:

@@ -85,6 +85,20 @@ test("a reused session with an equal hash gets no guidance lines (#2679 AC-2)", 
   assert.equal(brief, supervisorBrief({ repo: "acme/widgets", timeZone: "UTC" }));
 });
 
+test("a later supervisor brief carries a line only for a changed or removed value (#2679 AC-2)", () => {
+  const cfg = withGuidance(OWN);
+  const changed = supervisorBrief({ repo: "acme/widgets", timeZone: "UTC", guidanceDelta: guidanceDeltaLines("old-hash", cfg) });
+  assert.equal(count(changed, FRAME_OPEN), 1);
+  assert.match(changed, /The repository guidance changed since your last turn\./);
+  const removed = supervisorBrief({ repo: "acme/widgets", timeZone: "UTC", guidanceDelta: guidanceDeltaLines(guidanceHash(cfg), bare) });
+  assert.equal(count(removed, FRAME_OPEN), 0);
+  assert.match(removed, /The repository guidance was removed since your last turn\./);
+});
+
+test("setup gets no guidance: the engine builds no prompt for the setup role (#2679 AC-4)", () => {
+  assert.throws(() => rolePrompt({ role: "setup", provider: "claude" }, "r1", withGuidance(OWN)), /no report envelope for the setup role/);
+});
+
 test("a repository with no guidance gets prompts byte-identical to no key and none of this text (#2679 AC-3)", () => {
   for (const job of JOBS) {
     const plain = rolePrompt({ ...job, provider: "claude" }, "r1", bare);
