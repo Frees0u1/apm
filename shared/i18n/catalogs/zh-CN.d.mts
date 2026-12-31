@@ -64,6 +64,8 @@ type Messages = {
   readonly "kit.decision.blocked.drop.effect": string;
   readonly "kit.decision.outside.conflict.question": string;
   readonly "kit.decision.outside.ciRed.question": string;
+  readonly "kit.decision.outside.verifierFail.question": string;
+  readonly "kit.decision.outside.verifierFailLinked.question": string;
   readonly "kit.decision.outside.ack.label": string;
   readonly "kit.decision.outside.ack.effect": string;
   readonly "kit.decision.outside.drop.label": string;
@@ -165,6 +167,16 @@ type Messages = {
   readonly "kit.panel.status.state.draining": string;
   readonly "kit.panel.status.state.paused": string;
   readonly "kit.panel.status.state.quota": string;
+  readonly "kit.panel.status.state.recovering": string;
+  readonly "kit.panel.status.header.recovering": string;
+  readonly "kit.panel.status.header.recoveringPermission": string;
+  readonly "kit.panel.status.header.recoveringBelow": string;
+  readonly "kit.panel.status.header.recoveringUnknown": string;
+  readonly "kit.panel.chips.probe": string;
+  readonly "kit.panel.chips.probePermission": string;
+  readonly "kit.panel.chips.probeBelow": string;
+  readonly "kit.panel.chips.probeUnknown": string;
+  readonly "kit.panel.status.provider.probing": string;
   readonly "kit.panel.status.state.stopped": string;
   readonly "kit.panel.status.state.error": string;
   readonly "kit.panel.status.state.supervisor-missing": string;

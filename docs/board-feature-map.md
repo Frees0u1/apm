@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-155 views, 422 sites.
+157 views, 424 sites.
 
 ## Board
 
@@ -1495,6 +1495,22 @@ Component `CostBreakdown` in `client/StatsSections.tsx`.
 
 ## Stats
 
+Component `EvaRetry` in `client/StatsEva.tsx`.
+
+| Name | Kind |
+|---|---|
+| Stats › Retry Eva figures | control |
+
+## Stats
+
+Component `FailureRowView` in `client/StatsEva.tsx`.
+
+| Name | Kind |
+|---|---|
+| Stats › Open failing issue | control |
+
+## Stats
+
 Component `NoDelivery` in `client/Stats.tsx`.
 
 | Name | Kind |
@@ -1533,7 +1549,6 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 
 These names apply to the [prototype](design/stats.html) only. Move them to the live map in #2601.
 
-- Stats › Retry Eva figures
 - Stats › Retry supervisor day
 
 ## Proposed controls for Machine page thresholds (#2681)

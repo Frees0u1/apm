@@ -62,12 +62,13 @@ export function actedCards(model: NeedsYouModel | null, acted: ReadonlyMap<numbe
 // without structured facts. Each fact names its class, its short label and its full detail text when the detail differs.
 export type InFlightFactClass =
   | "step" | "retry" | "waitKind" | "queuePosition" | "reviewers" | "inbox"
-  | "capacity" | "quota" | "paused" | "reason" | "clears" | "attempt" | "queuePause" | "legacy";
+  | "capacity" | "quota" | "paused" | "probe" | "reason" | "clears" | "attempt" | "queuePause" | "legacy";
 export type InFlightFact = { class: InFlightFactClass; label: string; detail?: string | null };
 type AdmissionFact = {
   kind?: string | null; role?: string | null; busy?: number | null; cap?: number | null;
   provider?: string | null; window?: string | null; percent?: number | null;
   threshold?: number | null; resetsAt?: string | null; by?: string | null;
+  probe?: { provider: string; run: string; issue: number | null; role: string | null; awaiting: "permission" | null; usage: "below" | "unknown" } | null;
 } | null | undefined;
 
 // The merge facts of a merge-queue row, as short parts of one line: the step (or when a back-off retries),
@@ -144,6 +145,12 @@ function quotaFactOf(wait: InFlightWait | null | undefined, merge: InFlightMerge
   const r = inboxRefusalOf(merge);
   return r?.kind === "quota" ? r : null;
 }
+function probeFactOf(wait: InFlightWait | null | undefined, merge: InFlightMerge | null): AdmissionFact {
+  const w = factOf(wait);
+  if (w?.kind === "probe") return w;
+  const r = inboxRefusalOf(merge);
+  return r?.kind === "probe" ? r : null;
+}
 const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
 
 // The typed facts of a card (docs/design.md 2.3.0). The builder reads the structured wire facts first and drops the
@@ -158,7 +165,7 @@ export type InFlightFactsInput = {
 type FactCtx = InFlightFactsInput & {
   reviewers: { open: number; planned: number; statuses: string[] } | null;
   inbox: { count: number; kinds: string[] } | null;
-  capacity: AdmissionFact; paused: AdmissionFact; quota: AdmissionFact;
+  capacity: AdmissionFact; paused: AdmissionFact; quota: AdmissionFact; probe: AdmissionFact;
   out: InFlightFact[]; seen: Set<string>;
 };
 const ctxEmit = (ctx: FactCtx, key: string, fact: InFlightFact): void => {
@@ -274,7 +281,22 @@ function emitPausedQuota(ctx: FactCtx): void {
   emitPausedOnly(ctx, detail);
   if (!sameFactProvider(paused, quota) || !paused) emitQuotaOnly(ctx, detail);
 }
-const isCovered = (ctx: Pick<FactCtx, "capacity" | "paused" | "quota" | "reviewers" | "inbox">, s: string): boolean => {
+// The recovery probe tag: the provider, the probe issue and a permission wait. The probe's own text is the English reason, so the tag replaces it.
+function emitProbe(ctx: FactCtx): void {
+  const { probe, wait, merge, t } = ctx;
+  if (!probe) return;
+  const fact = probe.probe;
+  const provider = fact?.provider ?? probe.provider ?? "";
+  const label = fact?.issue != null ? t("inFlight.fact.tag.probeIssue", { provider, issue: fact.issue }) : t("inFlight.fact.tag.probe", { provider });
+  const permission = fact?.awaiting === "permission" ? t("inFlight.fact.tag.probePermission") : null;
+  ctxEmit(ctx, `probe:${provider}`, {
+    class: "probe",
+    label: permission ? `${label} · ${permission}` : label,
+    detail: wait?.why ?? merge?.why ?? null,
+  });
+}
+const isCovered = (ctx: Pick<FactCtx, "capacity" | "paused" | "quota" | "probe" | "reviewers" | "inbox">, s: string): boolean => {
+  if (ctx.probe && /^quota:/.test(s) && s.includes("quota recovery probe")) return true;
   if (ctx.capacity && /^capacity:/.test(s)) return true;
   if ((ctx.paused || ctx.quota) && (/^paused:/.test(s) || /^quota:/.test(s) || s.includes("quota:"))) return true;
   if (ctx.reviewers && /waiting for \d+ of \d+ reviewer/.test(s)) return true;
@@ -317,9 +339,10 @@ export function inFlightFacts(input: InFlightFactsInput): InFlightFact[] {
     capacity: capacityFactOf(wait ?? null, merge),
     paused: pausedFactOf(wait ?? null, merge),
     quota: quotaFactOf(wait ?? null, merge),
+    probe: probeFactOf(wait ?? null, merge),
     out: [], seen: new Set<string>(),
   };
-  const structured = Boolean(reviewers || inbox || ctx.capacity || ctx.paused || ctx.quota);
+  const structured = Boolean(reviewers || inbox || ctx.capacity || ctx.paused || ctx.quota || ctx.probe);
   if (!structured) return inFlightFullText(stage, merge, now, t, wait).map((label) => ({ class: "legacy", label }));
   emitHead(ctx);
   emitQueue(ctx);
@@ -327,6 +350,7 @@ export function inFlightFacts(input: InFlightFactsInput): InFlightFact[] {
   emitInbox(ctx);
   emitCapacity(ctx);
   emitPausedQuota(ctx);
+  emitProbe(ctx);
   emitReasons(ctx);
   emitClearsTail(ctx);
   return ctx.out;

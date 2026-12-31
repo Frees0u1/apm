@@ -3,7 +3,7 @@
 import type { EngineHead } from "./agents-line.ts";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
-import { ago, clock, engineHeader, quotaOut, quotaText, untilText, type EngineState, type EngineStatus, type RuntimeEntry } from "./panel.ts";
+import { ago, clock, engineHeader, probeHeld, probeOf, quotaOut, quotaText, untilText, type EngineState, type EngineStatus, type RuntimeEntry } from "./panel.ts";
 
 // One engine fact as a short label. `tone`: `warn` needs action, `danger` is an error, `ok` is good, `muted` is background.
 // The state word is the pill (`ENGINE`), so no chip repeats it, and the supervisor mode is the mode switch's, not a chip.
@@ -63,6 +63,7 @@ function stateChips(state: EngineState, s: EngineStatus, now: number, timeZone: 
   if (all && (state === "no-new" || state === "draining" || state === "paused" || state === "stopped")) return pauseChips(state, s, all, { now, timeZone, tr });
   if (state === "paused") return providerPauseChips(s, now, timeZone, tr);
   if (state === "quota") return quotaChips(s, now, timeZone, tr);
+  if (state === "recovering") return recoveringChips(s, tr);
   if (state === "supervisor-missing") return [chip("supervisor", supervisorMissingDetail(s, tr), "warn", "UserX")];
   // A slow-tick alert with a message renders in the board language; an older alert has only its English text.
   const alert = s.panel?.alerts?.find((a) => a.kind === "slow-tick");
@@ -108,6 +109,21 @@ function quotaChips(s: EngineStatus, now: number, timeZone: string | undefined, 
   return [
     ...out.map((x) => chip(`quota:${x.name}`, quotaText(x, tr), "warn", "Gauge")),
     ...(resumes ? [chip("resumes", say(tr, "kit.panel.chips.resumes", `Resumes ${clock(resumes, now, ENGLISH, timeZone)}`, { time: clock(resumes, now, tr, timeZone) }), "warn", "Clock")] : []),
+  ];
+}
+
+// A quota recovery probe holds the provider: the provider and probe issue, a permission wait, the usage state and the live runs.
+function recoveringChips(s: EngineStatus, tr: Translate): EngineChip[] {
+  const held = (s.panel?.providers ?? []).find((x) => x.allowed && probeHeld(x));
+  const probe = held ? probeOf(held) : null;
+  const name = probe?.provider ?? held?.name ?? "";
+  const issue = probe?.issue != null ? ` #${probe.issue}` : "";
+  const n = s.counts.runs;
+  return [
+    chip("probe", say(tr, "kit.panel.chips.probe", `Checking ${name}${issue}`, { provider: name, issue }), "warn", "Gauge"),
+    ...(probe?.awaiting === "permission" ? [chip("permission", say(tr, "kit.panel.chips.probePermission", "Waiting for permission"), "warn", "User")] : []),
+    chip("usage", probe?.usage === "below" ? say(tr, "kit.panel.chips.probeBelow", "Quota restored, verifying") : say(tr, "kit.panel.chips.probeUnknown", "Check in progress"), "muted"),
+    ...(n > 0 ? [chip("active", say(tr, "kit.panel.chips.runsActive", `${runs(n)} active`, { count: n }), "muted")] : []),
   ];
 }
 

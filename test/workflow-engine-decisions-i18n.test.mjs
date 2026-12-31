@@ -321,15 +321,22 @@ test("AC-2: blocked.mjs, outside-blocked.mjs, and handback.mjs set messages matc
   // outside-blocked.mjs (conflict + linked issue, and ci-red + unlinked)
   const oDir = makeDir(t);
   const oEngine = makeEngine(oDir);
+  const failReport = (head) => ({
+    body: `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role: "verifier", issue: null, pr: 33, status: "fail", next: "implementer", needs: null, summary: "tests missing", head, run: "r1" })}\n\`\`\``,
+    at: "2026-12-06T09:30:00Z", login: "alice", bot: false,
+  });
+  const failHead = "fedcba0987654321".repeat(2) + "fedcba09";
   const oSnap = {
-    issues: [{ number: 21, title: "Linked", labels: [{ name: "PendingReview" }] }],
+    issues: [{ number: 21, title: "Linked", labels: [{ name: "PendingReview" }] }, { number: 22, title: "Linked 2", labels: [{ name: "PendingReview" }] }],
     prs: [
+      { number: 33, title: "Verifier fail", isDraft: false, headRefName: "feat/z", headRefOid: failHead, baseRefName: "main", body: "", labels: [{ name: "PendingReview" }], mergeable: "MERGEABLE", statusCheckRollup: [], comments: [failReport(failHead)] },
+      { number: 34, title: "Verifier fail linked", isDraft: false, headRefName: "feat/w", headRefOid: failHead, baseRefName: "main", body: "Closes #22", closes: [22], labels: [{ name: "PendingReview" }], mergeable: "MERGEABLE", statusCheckRollup: [], comments: [{ ...failReport(failHead), body: failReport(failHead).body.replace('"pr":33', '"pr":34') }] },
       { number: 31, title: "Manual PR", isDraft: false, headRefName: "feat/x", headRefOid: "1234567890abcdef".repeat(2) + "12345678", body: "Closes #21", labels: [{ name: "PendingReview" }], mergeable: "CONFLICTING", statusCheckRollup: [] },
       { number: 32, title: null, isDraft: false, headRefName: "feat/y", headRefOid: "abcdef1234567890".repeat(2) + "abcdef12", body: "", labels: [{ name: "PendingReview" }], mergeable: "MERGEABLE", statusCheckRollup: [{ conclusion: "FAILURE", status: "COMPLETED" }] },
     ],
   };
   const oIds = outsideBlockedStep(oEngine, oSnap, T0);
-  assert.equal(oIds.length, 2);
+  assert.equal(oIds.length, 4);
   for (const id of oIds) assertCardMessagesMatch(readDecision(oEngine.state, id), `outside-${id}`);
 
   // handback.mjs (with suggested agents: titled and untitled, and both PR and no-PR)

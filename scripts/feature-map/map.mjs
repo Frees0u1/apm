@@ -440,6 +440,9 @@ export const GROUPS = [
   { view: "Stats", file: "StatsSections.tsx", component: "StatsTip", controls: [["Definition", "(no label)"]] },
   { view: "Stats", file: "StatsSections.tsx", component: "IssueRows", controls: [["Open issue", "{r.title}"]] },
   { view: "Stats", file: "StatsSections.tsx", component: "CostBreakdown", controls: [["Show more issues", '{t("stats.byIssue.moreA11y")}']] },
+  // The Eva group (13.3 items 2 to 6): Retry stays inside the group, and the Failure ranking has issue links.
+  { view: "Stats", file: "StatsEva.tsx", component: "EvaRetry", controls: [["Retry Eva figures", '{t("stats.eva.retryA11y")}']] },
+  { view: "Stats", file: "StatsEva.tsx", component: "FailureRowView", controls: [["Open failing issue", "{l.title}"]] },
   { view: "Stats", file: "Stats.tsx", component: "NoDelivery", controls: [["Show 30 days", '{t("stats.window.show.30d")}']] },
   // ── Docs ─────────────────────────────────────────────────────
   { view: "Docs", file: "Docs.tsx", component: "DocsView", controls: [["Back to files", '{t("docs.backToList")}']] },
@@ -454,7 +457,7 @@ export const GROUPS = [
 // out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
 // name is in both.
 export const PROPOSED = [
-  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry Eva figures", "Stats › Retry supervisor day"] },
+  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry supervisor day"] },
   { title: "Machine page thresholds", design: 2681, implement: 2681, prototype: "design/provider-thresholds.html", names: ["Machine page › Session threshold", "Machine page › Week threshold", "Machine page › Session threshold slider", "Machine page › Week threshold slider", "Machine page › Save thresholds", "Machine page › Cancel threshold edit", "Machine page › Auto switch"] },
 ];
 
