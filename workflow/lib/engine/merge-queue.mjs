@@ -116,7 +116,11 @@ function unapprovedHold(engine, pr, { gate, items, now, askSettled = null, askOp
   if (implementer) return implementer;
   const reviewers = reviewGate(engine.state, pr.number, n);
   if (reviewers) return { code: "reviewers", why: reviewers };
-  if (verdict === "fail") return { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
+  if (verdict === "fail") {
+    // A PR outside APM has one card per cause, and a conflict or red checks come first there (outside-blocked.mjs).
+    const first = n ? null : conflictHold(engine, pr, gate.code) ?? (ciState(pr) === "red" ? { code: "checks-red", why: `checks failed on head ${short(pr.headRefOid)}` } : null);
+    return first ?? { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
+  }
   const verifier = verdict ? null : runningVerifier(engine, pr);
   if (verifier) return { code: "verifier-running", why: `the verifier is still checking head ${short(pr.headRefOid)}` };
   const mismatch = !verdict && engine.state ? readStalls(engine.state).find((s) => s.key === verifierMismatchStallKey(pr.number)) : null;

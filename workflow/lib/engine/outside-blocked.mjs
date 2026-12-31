@@ -22,20 +22,24 @@ const isOutsideCard = (d) => d.kind === "ask" && d.context?.role === OUTSIDE_ROL
 // the PR before the verdict does) when the PR is an open, non-draft, non-Manual outside-APM PR in PendingReview or
 // approved and blocked that way; else null. The open issue the PR closes
 // (link.mjs) counts for PendingReview and Manual. held: the runtime holds (admit.mjs), which silence the PR.
-export function outsideBlock(pr, snap, config, held = []) {
+export function outsideBlock(pr, snap, config, held = [], partialKeeps = false) {
   if (!pr || pr.isDraft || !pr.headRefOid || issueNumberOf(pr, config)) return null;
   const link = prLink(pr, snap, config);
   const linked = link?.via === "closes" ? (snap?.issues || []).find((i) => i.number === link.issue) ?? null : null;
   if (hasManualLabel(pr) || (linked && hasManualLabel(linked))) return null;
   if (held.some((h) => (h.pr && h.pr === pr.number) || (linked && h.issue === linked.number))) return null;
   if (!labelNames(pr).includes("PendingReview") && !labelNames(linked).includes("PendingReview") && !approvalOf(pr, config)) return null;
-  return causeOf(pr, config);
+  return causeOf(pr, config, partialKeeps);
 }
 
-const causeOf = (pr, config) => {
+// partialKeeps: the snapshot cut this PR's comments and none of them judges the head. The PR may still carry the fail
+// that the cut hid, so the cause stays "verifier-fail" to keep an open card; the step opens no new card for it.
+const causeOf = (pr, config, partialKeeps) => {
   if (pr.mergeable === "CONFLICTING") return "conflict";
   if (ciState(pr) === "red") return "ci-red";
-  return verifierFail(pr, config) ? "verifier-fail" : null;
+  if (verifierFail(pr, config)) return "verifier-fail";
+  const unjudged = pr.complete === false && !verdictInfoFor(pr.comments ?? [], pr.headRefOid, config);
+  return partialKeeps && unjudged ? "verifier-fail" : null;
 };
 
 // The question of a card, as text and as catalog message: { question, questionMsg, run }.
@@ -72,13 +76,14 @@ export function outsideBlockedStep(engine, snap, now = engine.now()) {
   if (engine.dryRun || !snap) return [];
   const st = engineState(engine);
   const held = engine.store ? runtimeGates(engine.store).held : [];
-  const blocked = (snap.prs || []).map((pr) => ({ pr, cause: outsideBlock(pr, snap, engine.config, held) })).filter((x) => x.cause);
+  const blocked = (snap.prs || []).map((pr) => ({ pr, cause: outsideBlock(pr, snap, engine.config, held, true) })).filter((x) => x.cause);
   const live = new Set(blocked.map(({ pr, cause }) => outsideKey(pr, cause)));
   dismissDecisions(st, (d) => isOutsideCard(d) && !live.has(d.key), "the PR is no longer blocked outside APM", now);
   const all = allDecisions(st);
   const opened = [];
   for (const { pr, cause } of blocked) {
     const key = outsideKey(pr, cause);
+    if (cause === "verifier-fail" && !verifierFail(pr, engine.config)) continue; // kept only, never opened (partial comments)
     // An answered card (even `ack`) is not asked again for the same head and cause; a dismissed or superseded one is,
     // when the block comes back on that head (a flapping `mergeable`, a re-run of the checks, a lifted hold).
     if (all.some((d) => d.key === key && ["answered", "applied"].includes(d.status) && !(d.status === "applied" && d.answer?.applied?.what === "rejected-unauthorized"))) continue;

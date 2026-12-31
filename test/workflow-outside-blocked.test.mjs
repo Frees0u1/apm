@@ -222,7 +222,16 @@ test("outside PR verifier-fail card: dismissed when the head moves or the PR is 
   assert.equal(outsideBlockedStep(engine, snapOf([failed()]), NOW).length, 1);
   assert.deepEqual(outsideBlockedStep(engine, snapOf([failed({ labels: [{ name: "PendingReview" }, { name: "Manual" }] })]), NOW), []);
   assert.deepEqual(cards(engine), [], "Manual: card dismissed");
+  assert.equal(outsideBlockedStep(engine, snapOf([failed()]), NOW).length, 1);
   assert.deepEqual(outsideBlockedStep(engine, snapOf([]), NOW), []);
+  assert.deepEqual(cards(engine), [], "the PR is gone: card dismissed");
+  // A runtime hold on the PR silences it, and lifting the hold brings the card back.
+  assert.equal(outsideBlockedStep(engine, snapOf([failed()]), NOW).length, 1);
+  engine.store = { runtime: () => [{ kind: "hold", pr: 839, issue: null, reason: "later", by: "alice" }] };
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([failed()]), NOW), []);
+  assert.deepEqual(cards(engine), [], "runtime hold: card dismissed");
+  engine.store = { runtime: () => [] };
+  assert.equal(outsideBlockedStep(engine, snapOf([failed()]), NOW).length, 1, "hold lifted");
   const other = setup(t);
   requestDecision(other.engine.state, { kind: "ask", key: "ask:merge:pr-839@x", target: "pr-839", ref: { issue: null, pr: 839 }, question: "refused?", options: [{ id: "retry", label: "r", effect: "e" }, { id: "drop", label: "d", effect: "e" }], context: { role: "merge", head: H } }, NOW);
   assert.deepEqual(outsideBlockedStep(other.engine, snapOf([failed()]), NOW), []);
@@ -242,4 +251,33 @@ test("merge queue: a verifier fail on an outside PR needs you; a PR that APM bin
   assert.equal(e.decision, cards(engine)[0].id);
   const bound = entry(failed({ number: 30, headRefName: "agent/issue-12" }));
   assert.deepEqual([bound.code, bound.needsYou, bound.clears], ["verifier-fail", false, "the implementer pushes a fix"]);
+});
+
+test("outside PR verifier-fail card: stays open while the snapshot's comments are partial and none judges the head; no card opens from them", (t) => {
+  const { engine } = setup(t);
+  assert.equal(outsideBlockedStep(engine, snapOf([failed()]), NOW).length, 1);
+  const cut = failed({ complete: false, comments: [] });
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([cut]), NOW), []);
+  assert.equal(cards(engine).length, 1, "the cut hides the fail: the card stays");
+  // A cut that shows a newer verdict for the head (here a pass) clears the card.
+  const pass = { ...failReport(H, "run-2", "2026-12-06T09:40:00Z"), body: failReport(H).body.replace('"fail"', '"pass"').replace('"implementer"', '"maintainer"') };
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([failed({ complete: false, comments: [pass] })]), NOW), []);
+  assert.deepEqual(cards(engine), []);
+  // Partial comments alone never open a card.
+  assert.deepEqual(outsideBlockedStep(setup(t).engine, snapOf([cut]), NOW), []);
+});
+
+test("merge queue: an unapproved outside PR with a verifier fail and a conflict or red checks holds on the first cause its card names", (t) => {
+  const { engine } = setup(t);
+  const entry = (p) => {
+    const q = mergeQueue(engine, snapOf([p]), { now: NOW });
+    return [...q.prs, ...q.holds].find((e) => e.pr === p.number);
+  };
+  const c = entry(failed({ mergeable: "CONFLICTING" }));
+  assert.deepEqual([c.code, c.needsYou], ["conflicting", true]);
+  const r = entry(failed({ statusCheckRollup: red }));
+  assert.deepEqual([r.code, r.needsYou], ["checks-red", true]);
+  assert.equal(entry(failed()).code, "verifier-fail");
+  // A PR that APM binds keeps the verifier-fail hold.
+  assert.equal(entry(failed({ number: 30, headRefName: "agent/issue-12", mergeable: "CONFLICTING" })).code, "verifier-fail");
 });
