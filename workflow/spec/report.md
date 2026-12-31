@@ -659,8 +659,8 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 **Pairing.** Each failure case has one clean control that points back to it. `freezeCases` derives a control only from positive evidence.
 
-- A delivery sample is a `detect` candidate at its `observation.revision`. Its control is the same finding `id` at the earliest later revision of the same source where that source saw other findings and not this one.
-- A failure candidate from [Failure ranking](#failure-ranking) is a `detect` candidate at its first `sha:` evidence ID. Its control is an `eva.revert` record of [Delivery quality](#delivery-quality) for one of its PRs, when the record names a different `sha:` revision.
+- A delivery sample is a `detect` candidate at its `observation.revision`. Its control is the earliest later revision where the same detector of the same source saw another finding on the same `target.path` and did not see this finding. Another path, another detector or another source at that revision shows nothing about this finding, so it gives no control.
+- A failure candidate from [Failure ranking](#failure-ranking) is a `detect` candidate at its first `sha:` evidence ID. Its `input.ref` is a hash of its class and that SHA. It holds no issue number, so a later window that adds an issue to the candidate keeps the same `ref`. Its control is an `eva.revert` record of [Delivery quality](#delivery-quality) for its PR, when the record names a different `sha:` revision. A candidate with more than one `pr-<n>` evidence ID has no control, because the evidence does not say which PR a SHA belongs to.
 - One control belongs to one failure case. When two observations of one finding share a control, the later observation keeps it. The other one is a duplicate.
 
 **Exclusions.** An input that gives no case is not dropped. `exclusions` lists it with one reason from `EXCLUSION_REASONS`. The `ref` of an exclusion is a hash of the input.
@@ -679,6 +679,8 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 **Groups and split.** Related failure cases share one group. Two failure cases are related when they share a sample `id`, a `(detector, class, target.path)` key or an issue or PR evidence ID (`issue-<n>`, `pr-<n>`). The groups are the connected components of these links. The group key is a hash of the smallest case `id` in the group. A control takes the group of its failure.
 
 `splitOf(group, { holdoutPercent })` gives `holdout` when a hash of the group key, modulo 100, is below `holdoutPercent` (default 20). Otherwise it gives `train`. So all cases of one group are in one split, and a control is in the split of its failure.
+
+**Scope of a group.** A group key and a split are valid only inside one freeze. A later freeze can add a link or a smaller case `id`, and then the same case gets another group key and possibly another split. A store that keeps cases of several freezes for one repository must keep the first split of each stored `(repository, base, input.ref, expected)`, or freeze the whole store again at once. Otherwise one failure can be in both splits and the holdout leaks.
 
 **Determinism.** `freezeCases({ repository, environment, samples, failures, evidence, holdoutPercent })` returns `{ v, kind: "eva.cases", repository, cases, exclusions, counts }`. The caller gives the environment, so the freeze reads no process state. `cases` sort by group, then `id`. `exclusions` sort by reason, then `ref`. Two freezes of the same input give byte-identical serialized output, also when the input lists are in another order.
 

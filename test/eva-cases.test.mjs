@@ -24,14 +24,17 @@ function sample(path, cls, r, over = {}) {
   return rec;
 }
 
-// A at revisions 0 and 1; B at 1, 2 and 3; C at 3. A is gone at 2 (B seen), B is gone nowhere before 3.
+const symSample = (path, symbol, cls, r, over = {}) => sample(path, cls, r, { target: { path, symbol }, ...over });
+
+// Two findings (f, g) on a.mjs and on b.mjs. a.f is seen at revisions 0 and 1 and is gone at 2, where a.g shows the detector looked at a.mjs.
+// b.f at 0 is gone at 2, where b.g is seen. a.g and b.g have no later revision.
 const SAMPLES = [
-  sample("a.mjs", "churn", 0),
-  sample("a.mjs", "churn", 1),
-  sample("b.mjs", "churn", 1),
-  sample("b.mjs", "churn", 2),
-  sample("c.mjs", "slow", 2, { evidence: ["issue-7"] }),
-  sample("d.mjs", "slow", 0, { evidence: ["issue-7"] }),
+  symSample("a.mjs", "f", "churn", 0),
+  symSample("a.mjs", "f", "churn", 1),
+  symSample("a.mjs", "g", "churn", 1),
+  symSample("a.mjs", "g", "churn", 2),
+  symSample("b.mjs", "f", "slow", 0, { evidence: ["issue-7"] }),
+  symSample("b.mjs", "g", "slow", 2, { evidence: ["issue-7"] }),
 ];
 const freeze = (over = {}) => freezeCases({ repository: REPO, environment: ENV, samples: SAMPLES, privacy: PRIVACY, ...over });
 const detects = (r) => r.cases.filter((c) => c.expected === "detect");
@@ -149,7 +152,7 @@ test("AC-3: an input with no proven control, no revision or no validity is exclu
   const bad = { ...sample("e.mjs", "churn", 0), size: "huge" };
   const leak = sample("f.mjs", "churn", 0, { source: "build-host-1" });
   const other = sample("g.mjs", "churn", 0, { repository: "owner/other" });
-  const dup = sample("a.mjs", "churn", 0, { evidence: ["pr-9"] });
+  const dup = symSample("a.mjs", "f", "churn", 0, { evidence: ["pr-9"] });
   const lone = sample("z.mjs", "churn", 3, { source: "lonely", observation: { at: AT[3], revision: R[3] } });
   const failures = { candidates: [{ class: "regression", issues: [1], evidence: ["issue-1", "pr-1"] }, { class: 5, issues: [] }] };
   const r = freeze({ samples: [...SAMPLES, bad, leak, other, dup, lone], failures });
@@ -184,18 +187,20 @@ test("AC-3: a failure candidate needs a sha: evidence ID, and a control comes fr
 });
 
 test("AC-4: failures linked by a sample id, a target and an issue or PR share one group and one split", () => {
-  // The filler samples make revisions 1 and 3 show other findings, so each finding below has a control.
-  const sym = (path, symbol, r, over = {}) => sample(path, "churn", r, { target: { path, symbol }, ...over });
+  // A "z" finding on each path, at a later revision, shows that the detector looked at the path: it makes the control of the other findings.
+  const sym = (path, symbol, r, over = {}) => symSample(path, symbol, "churn", r, over);
+  const witness = (path, r, over = {}) => symSample(path, "z", "slow", r, over);
   const xf0 = sym("x.mjs", "f", 0);
   const xf2 = sym("x.mjs", "f", 2);
   const xg = sym("x.mjs", "g", 0);
-  const m = sample("m.mjs", "slow", 0, { evidence: ["issue-5"] });
-  const n = sample("n.mjs", "slow", 0, { evidence: ["issue-5"] });
-  const w = sample("w.mjs", "slow", 0, { evidence: ["pr-3"] });
-  const v = sample("v.mjs", "slow", 0, { evidence: ["pr-3"] });
-  const lone = sample("q.mjs", "slow", 0);
-  const filler = [sample("f1.mjs", "x", 1), sample("f2.mjs", "x", 3)];
-  const r = freeze({ samples: [xf0, xf2, xg, m, n, w, v, lone, ...filler] });
+  const xz = [symSample("x.mjs", "z", "churn", 1), symSample("x.mjs", "z", "churn", 3)];
+  const m = symSample("m.mjs", "f", "slow", 0, { evidence: ["issue-5"] });
+  const n = symSample("n.mjs", "f", "slow", 0, { evidence: ["issue-5"] });
+  const w = symSample("w.mjs", "f", "slow", 0, { evidence: ["pr-3"] });
+  const v = symSample("v.mjs", "f", "slow", 0, { evidence: ["pr-3"] });
+  const lone = symSample("q.mjs", "f", "slow", 0);
+  const witnesses = ["m.mjs", "n.mjs", "w.mjs", "v.mjs", "q.mjs"].map((p) => witness(p, 1));
+  const r = freeze({ samples: [xf0, xf2, xg, ...xz, m, n, w, v, lone, ...witnesses] });
   const groupOf = (path, base, symbol) => detects(r).find((c) => c.input.path === path && (base == null || c.base === base) && (symbol == null || c.input.ref === sampleId(sym(path, symbol, 0))))?.group;
   assert.ok(groupOf("x.mjs", R[0], "f") && groupOf("x.mjs", R[2], "f"));
   assert.equal(groupOf("x.mjs", R[0], "f"), groupOf("x.mjs", R[2], "f"), "one sample id at two revisions");
@@ -225,7 +230,7 @@ test("AC-5: two freezes of the same input, also in shuffled order, are byte-iden
     { class: "ci-repeated", issues: [8], evidence: ["pr-8", "issue-8", `sha:${rev(6)}`, `sha:${rev(7)}`] },
   ];
   const evidence = { records: [{ kind: "eva.revert", pr: 8, evidence: `sha:${rev(9)}`, at: "2026-12-05T00:00:00.000Z" }, { kind: "eva.revert", pr: 4, evidence: `sha:${rev(8)}`, at: "2026-12-05T00:00:00.000Z" }] };
-  const junk = [{ nonsense: true }, undefined, sample("a.mjs", "churn", 0, { evidence: ["pr-9"] })];
+  const junk = [{ nonsense: true }, undefined, symSample("a.mjs", "f", "churn", 0, { evidence: ["pr-9"] })];
   const run = (samples, f, ev) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples: [...samples, ...junk], failures: f, evidence: ev, privacy: PRIVACY }));
   const a = run(SAMPLES, failures, evidence);
   assert.equal(run(SAMPLES, failures, evidence), a);
@@ -235,6 +240,49 @@ test("AC-5: two freezes of the same input, also in shuffled order, are byte-iden
   assert.equal(ordered([...SAMPLES, ...junk]), a);
   // Control: a different input gives different bytes.
   assert.notEqual(run(SAMPLES.slice(1), failures, evidence), a);
+});
+
+test("a control needs the same detector to see another finding on the same path at the later revision", () => {
+  const x = symSample("x.mjs", "f", "churn", 0);
+  const control = (...later) => {
+    const r = freeze({ samples: [x, ...later] });
+    return { cases: detects(r).filter((c) => c.input.path === "x.mjs").length, reasons: r.counts.byReason };
+  };
+  // Control: the same detector sees another finding on x.mjs at revision 2.
+  assert.equal(control(symSample("x.mjs", "g", "churn", 2)).cases, 1);
+  // Only another path is seen: nothing shows that the detector looked at x.mjs.
+  const otherPath = control(symSample("y.mjs", "g", "churn", 2));
+  assert.deepEqual([otherPath.cases, otherPath.reasons["no-control"]], [0, 2]);
+  // Only another detector, or another source, sees x.mjs.
+  assert.equal(control(symSample("x.mjs", "g", "churn", 2, { detector: { id: "other", version: "1" } })).cases, 0);
+  assert.equal(control(symSample("x.mjs", "g", "churn", 2, { source: "unknown" })).cases, 0);
+  // The same finding at the later revision is no control.
+  assert.equal(control(symSample("x.mjs", "f", "churn", 2), symSample("y.mjs", "g", "churn", 2)).cases, 0);
+});
+
+test("a failure candidate with more than one PR has no control, so no pair compares two unrelated revisions", () => {
+  const sha = (n) => `sha:${rev(n)}`;
+  const records = [{ kind: "eva.revert", pr: 4, evidence: sha(8), at: "2026-12-05T00:00:00.000Z" }];
+  const two = { class: "ci-repeated", issues: [4, 8], evidence: ["issue-4", "issue-8", "pr-4", "pr-8", sha(1), sha(9)] };
+  const one = { class: "ci-repeated", issues: [4], evidence: ["issue-4", "pr-4", sha(1)] };
+  const run = (c) => freezeCases({ repository: REPO, environment: ENV, failures: [c], evidence: { records }, privacy: PRIVACY });
+  assert.equal(run(two).counts.byReason["no-control"], 1);
+  assert.equal(run(two).cases.length, 0);
+  assert.equal(detects(run(one)).length, 1, "control: one PR with its own revert record gives a pair");
+});
+
+test("a failure keeps its ref, case ids and split when a later window adds an issue to the candidate", () => {
+  const sha = (n) => `sha:${rev(n)}`;
+  const records = [{ kind: "eva.revert", pr: 4, evidence: sha(8), at: "2026-12-05T00:00:00.000Z" }];
+  const freezeOf = (issues) => freezeCases({
+    repository: REPO, environment: ENV, failures: [{ class: "ci-repeated", issues, evidence: ["pr-4", ...issues.map((i) => `issue-${i}`), sha(1)] }], evidence: { records }, privacy: PRIVACY,
+  });
+  const a = detects(freezeOf([4]))[0];
+  const b = detects(freezeOf([4, 12]))[0];
+  assert.equal(a.input.ref, b.input.ref);
+  assert.equal(a.id, b.id);
+  assert.equal(a.pair, b.pair);
+  assert.equal(a.split, b.split);
 });
 
 test("the freeze needs a repository and a Node major version from the caller", () => {

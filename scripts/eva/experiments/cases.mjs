@@ -186,24 +186,26 @@ function readSamples(samples, repository, privacy, exclude) {
   return valid;
 }
 
-// The revisions that each source observed, oldest first, with the finding ids seen at each.
+// The revisions that each (source, detector) observed, oldest first, with the finding ids and the target paths seen at each.
 function observedRevisions(valid) {
   const seen = new Map();
   for (const s of valid) {
-    const key = `${s.source}\0${s.observation.revision}`;
-    const e = seen.get(key) ?? { source: s.source, revision: s.observation.revision, at: s.observation.at, ids: new Set() };
+    const key = `${s.source}\0${s.detector.id}\0${s.observation.revision}`;
+    const e = seen.get(key) ?? { source: s.source, detector: s.detector.id, revision: s.observation.revision, at: s.observation.at, ids: new Set(), paths: new Set() };
     if (s.observation.at < e.at) e.at = s.observation.at;
     e.ids.add(s.id);
+    e.paths.add(s.target.path);
     seen.set(key, e);
   }
   return [...seen.values()].sort((a, b) => byText(a.at, b.at) || byText(a.revision, b.revision));
 }
 
-// One detect candidate for each valid sample. Its control is the earliest later revision of its source where other findings were seen and not this one.
+// One detect candidate for each valid sample. Its control is the earliest later revision where the same detector of the same source
+// saw another finding on the same target path and not this one. Only that shows the detector looked at the path.
 function sampleItems(valid, environment) {
   const revisions = observedRevisions(valid);
   return valid.map((s) => {
-    const control = revisions.find((r) => r.source === s.source && r.at > s.observation.at && !r.ids.has(s.id));
+    const control = revisions.find((r) => r.source === s.source && r.detector === s.detector.id && r.at > s.observation.at && !r.ids.has(s.id) && r.paths.has(s.target.path));
     return {
       raw: s,
       at: s.observation.at,
@@ -217,20 +219,23 @@ function sampleItems(valid, environment) {
   });
 }
 
-// One detect candidate for each failure candidate that has a `sha:` evidence ID. Its control is an eva.revert record of one of its PRs.
+// One detect candidate for each failure candidate that has a `sha:` evidence ID. Its control is an eva.revert record of its PR.
+// A candidate with more than one PR has no control: the evidence does not say which PR a `sha:` ID belongs to.
 function failureItems(candidates, evidence, environment, exclude) {
   const reverts = (Array.isArray(evidence?.records) ? evidence.records : []).filter((r) => r?.kind === "eva.revert" && typeof r.evidence === "string" && SHA.test(r.evidence.slice(4)) && r.evidence.startsWith("sha:"));
   const env = { node: environment.node, detector: { id: FAILURES_ID, version: String(FAILURES_VERSION) }, input: { kind: "eva.snapshot", v: 1 } };
   const items = [];
   for (const c of candidates) {
     const ids = (Array.isArray(c?.evidence) ? c.evidence : []).filter((e) => typeof e === "string" && ID.test(e)).sort(byText);
-    if (typeof c?.class !== "string" || !ID.test(c.class) || !Array.isArray(c.issues)) exclude(c, "invalid");
+    if (typeof c?.class !== "string" || !ID.test(c.class)) exclude(c, "invalid");
     else if (!ids.some((e) => e.startsWith("sha:") && SHA.test(e.slice(4)))) exclude(c, "no-revision");
     else {
       const base = ids.find((e) => e.startsWith("sha:") && SHA.test(e.slice(4))).slice(4);
-      const prs = new Set(ids.filter((e) => /^pr-\d+$/.test(e)).map((e) => Number(e.slice(3))));
-      const control = reverts.filter((r) => prs.has(r.pr) && r.evidence.slice(4) !== base).map((r) => r.evidence.slice(4)).sort(byText)[0] ?? null;
-      const ref = `fc-${hash([c.class, c.issues]).slice(0, 29)}`;
+      const prs = [...new Set(ids.filter((e) => /^pr-\d+$/.test(e)))];
+      const pr = prs.length === 1 ? Number(prs[0].slice(3)) : null;
+      const control = reverts.filter((r) => r.pr === pr && r.evidence.slice(4) !== base).map((r) => r.evidence.slice(4)).sort(byText)[0] ?? null;
+      // The ref holds only the class and the base: a later window that adds an issue to the candidate keeps the same ref.
+      const ref = `fc-${hash([c.class, base]).slice(0, 29)}`;
       items.push({ raw: c, at: "", base, environment: env, input: { kind: "eva.failure", ref }, source: FAILURES_ID, control, links: [`id:${ref}`, ...linksOf(ids)] });
     }
   }
