@@ -24,7 +24,7 @@ import { SupervisorModeSwitch } from "./SupervisorMode";
 import { radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
-const CONTROL_STATES = ["running", "quota", "paused", "supervisor-missing"];
+const CONTROL_STATES = ["running", "quota", "recovering", "paused", "supervisor-missing"];
 const SETUP_CMD = "apm-flow setup";
 const controlLabel = (state: string, isOffOrDraining: boolean): MessageKey =>
   state === "no-new" ? "engine.control.noNewState" : state === "draining" ? "engine.control.draining" : isOffOrDraining ? "common.resume" : "engine.control.turnOff";

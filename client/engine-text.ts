@@ -1,7 +1,7 @@
 // The words and the choices of the engine panel, the engine-control sheet and the provider rows, as pure functions the views draw.
 import type { EngineStatus, ProviderBlock } from "../shared/contracts.ts";
 
-import { isQuotaPause, providerMode, type RuntimeEntry } from "../shared/panel.ts";
+import { isQuotaPause, probeHeld, probeOf, providerMode, type RuntimeEntry } from "../shared/panel.ts";
 import { whenText } from "./follow-ups.ts";
 import { dialReset, quotaDials, resetIn, sameInstant } from "../shared/quota-gauge.ts";
 import type { MessageKey } from "./i18n/catalogs/en.ts";
@@ -28,11 +28,18 @@ export function rateLimitText(health: Health | undefined, now: number, t: Transl
   return { text: `${rl.remaining}/${rl.limit}${who}${reset}`, limited: false };
 }
 
-type QuietState = { until: string | null; reason: string; provider?: string | null };
+type QuietState = { until: string | null; reason: string; provider?: string | null; cause?: "probe"; probe?: { provider: string; issue: number | null } };
 
 // The Quiet row's words: the title names the reset time or the unknown end, the meta names the provider (or nothing),
 // the chip and the accessible label name the localized reason. The reason shows one time: in the chip only.
 export function quietRow(quiet: QuietState, t: Translate, timeZone?: string): { title: string; meta?: string; chip: string; a11y: string } {
+  if (quiet.cause === "probe") {
+    const provider = quiet.probe?.provider ?? quiet.provider;
+    const issue = quiet.probe?.issue != null ? `#${quiet.probe.issue}` : null;
+    const meta = [provider && t("engine.quietProvider", { provider }), issue].filter(Boolean).join(" · ") || undefined;
+    const reason = t("engine.quietReason.probe");
+    return { title: t("engine.quietProbe"), meta, chip: reason, a11y: t("engine.quietReasonA11y", { reason: meta ? `${reason}, ${meta}` : reason }) };
+  }
   const reason = t(quiet.reason === "paused" ? "engine.quietReason.paused" : "engine.quietReason.exhausted");
   const meta = quiet.provider ? t("engine.quietProvider", { provider: quiet.provider }) : undefined;
   const title = quiet.until ? t("engine.quietUntil", { time: timeText(quiet.until, timeZone) }) : t("engine.quietNoEnd");
@@ -90,6 +97,11 @@ export function runningIndicatorLabel(count: number, t: Translate): string | nul
 export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheritedTarget?: string) {
   const gate = !x.pause && x.status?.available === false ? x.status : null;
   const recoveryAt = typeof x.pause?.until === "string" ? x.pause.until : gate?.resetsAt ?? null;
+  if (probeHeld(x)) {
+    const probe = probeOf(x);
+    const text = [t("engine.provider.probeCaption"), probe?.issue != null && `#${probe.issue}`, probe?.awaiting === "permission" && t("engine.provider.probePermission")].filter(Boolean).join(" · ");
+    return { text, warning: true, recoveryAt: null };
+  }
   if (x.pause || gate) {
     const quotaLimit = t("engine.provider.quotaLimit");
     const reason = isQuotaPause(x.pause) ? quotaLimit : x.pause?.reason || gate?.detail || (gate ? quotaLimit : null);
@@ -116,6 +128,7 @@ export function providerState(x: ProviderBlock, now: number, t: Translate, opts:
     const label = until ? t("engine.provider.stateOffUntil", { time: at(until) }) : t("engine.provider.stateOff");
     return { mode: "off" as const, text: [label, x.pause?.reason, scope].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
   }
+  if (probeHeld(x)) return { mode: "auto" as const, text: [t("engine.provider.stateProbe"), scope].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
   if (x.pause || x.status?.available === false) {
     const reset = meta.recoveryAt && Date.parse(meta.recoveryAt) > now ? meta.recoveryAt : null;
     const label = reset ? t("engine.provider.stateQuotaReset", { time: at(reset) }) : t("engine.provider.stateQuotaPause");

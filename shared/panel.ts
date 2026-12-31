@@ -19,6 +19,7 @@ export {
   type ConfigGroup, type ConfigRow, type KeyHome, type OverrideFor, type SaveSplit, type SaveTarget,
 } from "./panel-settings.ts";
 import { inFlightIssueRowSchema, inFlightRowSchema, probeFactSchema } from "./in-flight-wire.ts";
+import { PROBE_WAIT_DETAIL, probeHeld, probeOf, recoveringLine } from "./probe-view.ts";
 import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
 export { inFlightAdmissionFactSchema, inFlightInboxSchema, inFlightIssueRowSchema, inFlightMergeSchema, inFlightReviewersSchema, inFlightRowSchema, inFlightStageSchema, inFlightWaitSchema, type InFlightAdmissionFact, type InFlightInbox, type InFlightIssueRow, type InFlightMerge, type InFlightReviewers, type InFlightRow, type InFlightWait } from "./in-flight-wire.ts";
 export {
@@ -641,7 +642,7 @@ export type PermissionView = z.infer<typeof permissionViewSchema>;
 
 /* ---------- The engine header ---------- */
 
-export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota", "stopped", "error", "supervisor-missing", "unset"] as const;
+export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota", "recovering", "stopped", "error", "supervisor-missing", "unset"] as const;
 export type EngineState = (typeof ENGINE_STATES)[number];
 export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
@@ -649,6 +650,7 @@ export const ENGINE: Record<EngineState, { icon: string; word: string; color: "s
   draining: { icon: "CirclePause", word: "Draining", color: "statusWarning" },
   paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
   quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
+  recovering: { icon: "Activity", word: "Checking quota", color: "statusWarning" },
   stopped: { icon: "CircleStop", word: "Off", color: "foregroundMuted" },
   error: { icon: "AlertCircle", word: "Engine error", color: "statusDanger" },
   "supervisor-missing": { icon: "UserX", word: "Supervisor missing", color: "statusWarning" },
@@ -754,6 +756,10 @@ export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLI
     const list = (t: Translate) => allowed.map((x) => `${x.name} ${untilText(x.pause!.until, now, t)}`).join(", ");
     return { state: "paused", line: [msg("kit.panel.status.header.providersPaused", `every provider paused: ${list(ENGLISH)}`, { list: list(tr) }), first.reason || null].filter(Boolean).join(" · ") };
   }
+  // Every allowed provider paused, out for quota or held by a recovery probe, at least one by a probe: the probe
+  // checks the quota, so the header says a check runs and keeps the live runs visible.
+  const probing = allowed.filter(probeHeld);
+  if (probing.length && allowed.every((x) => x.pause || quotaOut(x) || probeHeld(x))) return { state: "recovering", line: recoveringLine(probing[0], s.counts.runs, msg) };
   // Every allowed provider paused or out for quota, at least one for quota: admission starts nothing.
   if (allowed.length && allowed.every((x) => x.pause || quotaOut(x))) {
     const out = allowed.filter(quotaOut);
@@ -788,7 +794,8 @@ export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLI
 // reason "quota: …".
 export { isQuotaPause, pauseOutranks, pauseRank, providerMode };
 // Out for quota: the engine's quota pause, or (between ticks) over the gate admission applies.
-export const quotaOut = (x: ProviderBlock) => isQuotaPause(x.pause) || (!x.pause && x.status?.available === false);
+export const quotaOut = (x: ProviderBlock) => isQuotaPause(x.pause) || (!x.pause && x.status?.available === false && !probeHeld(x));
+export { PROBE_WAIT_DETAIL, probeHeld, probeOf };
 
 // A provider out for quota, as the header and its block say it: `claude 5h 92%` (the windows at or over the
 // threshold), else the gate's or the pause's detail.
@@ -801,6 +808,7 @@ export function quotaText(x: ProviderBlock, tr: Translate = ENGLISH): string {
 }
 // The provider block's state word: paused for quota, paused by someone, not in profile, or allowed.
 export function providerWord(x: ProviderBlock, tr: Translate = ENGLISH): { text: string; tone: "warning" | "muted" | "success" } {
+  if (probeHeld(x)) return { text: say(tr, "kit.panel.status.provider.probing", "checking quota"), tone: "warning" };
   if (quotaOut(x)) return { text: say(tr, "kit.panel.status.provider.pausedQuota", "paused · quota"), tone: "warning" };
   if (x.pause) {
     const reason = x.pause.reason;

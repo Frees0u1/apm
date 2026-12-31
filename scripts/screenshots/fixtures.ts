@@ -39,6 +39,7 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
 // queue-paused (the merge queue is paused with a long reason: its In flight rows say so), providers-none (no provider tile: the empty line),
 // supervisor-empty (a quiet day: the popup shows its empty line), supervisor-error (the first Supervisor today read fails; Retry recovers),
 // pr-agents-stale (the PR summary's Agents section shows a saved read with the old-data mark; use with --views reviews --open),
+// recovery-probe and recovery-probe-legacy (a quota recovery probe holds the only provider; use with --views apm),
 // feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry),
 // homes-machine and homes-legacy (the APM configuration page in the new and the old layout; use with --views apm-config).
 export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
@@ -689,6 +690,18 @@ const apmEvents = {
 // Scenario "quiet-noend": the quiet period has no known end, so the Quiet row names the provider, the reason, and the unknown end.
 const quietPanel = (apmEvents["apm.engine.status"] as { panel?: { supervisor?: Record<string, unknown> } }).panel;
 if (scenario === "quiet-noend" && quietPanel?.supervisor) quietPanel.supervisor = { ...quietPanel.supervisor, quiet: { until: null, reason: "exhausted", provider: "claude" } };
+// Scenario "recovery-probe": the only allowed provider is held by a quota recovery probe while a run is active, and the supervisor is quiet
+// for the check. "recovery-probe-legacy" sends only the detail text of an older engine, with no probe fact.
+if (scenario === "recovery-probe" || scenario === "recovery-probe-legacy") {
+  const status = apmEvents["apm.engine.status"] as { panel: { supervisor: Record<string, unknown>; providers: Record<string, unknown>[] } | null };
+  const claude = providers.find(({ name }) => name === "claude")!;
+  const gate = { available: false, kind: scenario === "recovery-probe" ? "probe" : "threshold", detail: "waiting for the quota recovery probe", pausePercent: null, resetsAt: null };
+  const probe = { provider: "claude", run: "r1", issue: 98, role: "implementer", awaiting: "permission", usage: "below" };
+  if (status.panel) {
+    status.panel.providers = [{ ...claude, status: scenario === "recovery-probe" ? { ...gate, probe } : gate }];
+    status.panel.supervisor = { ...status.panel.supervisor, quiet: { until: null, reason: "exhausted", provider: "claude", ...(scenario === "recovery-probe" ? { cause: "probe", probe } : null) } };
+  }
+}
 // The stale-supervisor banner: two briefs wait with the oldest 45 minutes old, and health.error names the brief error.
 if (scenario === "supervisor-stale") {
   const status = apmEvents["apm.engine.status"] as { panel: { supervisor: Record<string, unknown>; health: Record<string, unknown> } | null };
