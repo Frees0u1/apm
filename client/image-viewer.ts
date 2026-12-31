@@ -2,7 +2,7 @@
 // A zoom is the shown size divided by the natural size, both in CSS pixels. Fit is the zoom that shows the whole image; 100% shows one image pixel for each screen pixel.
 
 export type Size = { width: number; height: number };
-export type Point = { x: number; y: number };
+type Point = { x: number; y: number };
 export type View = { zoom: number; offset: Point };
 
 // The most the viewer zooms past the larger of Fit and 100%.
@@ -45,7 +45,7 @@ export function zoomAround(offset: Point, from: number, to: number, focal: Point
   return { x: focal.x - (focal.x - offset.x) * k, y: focal.y - (focal.y - offset.y) * k };
 }
 
-export type Geometry = { fit: number; pixelRatio: number; image: Size; box: Size };
+type Geometry ={ fit: number; pixelRatio: number; image: Size; box: Size };
 // The zoom and offset after zoom `to` around `focal`, clamped. One place for the buttons (focal at the centre) and for pinch.
 export function zoomTo(state: View, to: number, focal: Point, g: Geometry): View {
   const zoom = clampZoom(to, g.fit, g.pixelRatio);
