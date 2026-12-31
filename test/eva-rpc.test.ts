@@ -207,6 +207,48 @@ test("apm.eva: the memory holds one entry per checkout and window, and bounds ar
   assert.equal(g.calls.eva.length, 4, "after the TTL the read starts again");
 });
 
+// A runner that answers for the bounds it is asked for.
+const forBounds = (b: { since: string; until: string; previousSince: string }) =>
+  doc({ since: b.since, until: b.until }).replace(/"previous":\{"since":"[^"]+","until":"[^"]+"\}/, `"previous":{"since":"${b.previousSince}","until":"${b.since}"}`);
+const NEXT = { timeZone: ZONE, previousSince: SINCE, since: UNTIL, until: "2027-01-06T16:00:00.000Z" };
+
+test("apm.eva: invalid plugin settings give a fixed message, never the raw settings error", async () => {
+  const f = fake({ settings: async () => { throw new Error("APM settings are invalid: repos[0] \"secret/value\". Reset them in Settings."); } });
+  assert.deepEqual(await ask(f), { status: "error", message: "The board settings could not be read." });
+  assert.equal(f.calls.eva.length, 0);
+});
+
+test("apm.eva: a read that still runs is not evicted by a request for other bounds, so no extra process starts", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const f = fake({ eva: async (_cwd, b) => { if (b.since === SINCE) await gate; return forBounds(b); } });
+  const a = ask(f);
+  await new Promise((r) => setTimeout(r, 0));
+  const b = await ask(f, { bounds: NEXT });
+  assert.equal(b.status, "ok");
+  const again = ask(f);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(f.calls.eva.length, 2, "the second request for the first bounds joins the running read");
+  release();
+  assert.equal((await a).status, "ok");
+  assert.equal((await again).status, "ok");
+});
+
+test("apm.eva: a background failure for bounds that are no longer the latest is not kept for a later request", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const mem = memorySaved(new Map([[SAVED_KEY, savedFile()]]));
+  let first = true;
+  const f = fake({ saved: mem.saved, eva: async (_cwd, b) => { if (b.since === SINCE && first) { first = false; await gate; throw new Error("boom"); } return forBounds(b); } });
+  assert.equal((await ask(f)).status === "ok", true, "the saved read is shown while the read runs");
+  assert.equal((await ask(f, { bounds: NEXT })).status, "ok", "newer bounds become the latest");
+  release();
+  await new Promise((r) => setTimeout(r, 0));
+  await new Promise((r) => setTimeout(r, 0));
+  const r = await ask(f);
+  assert.equal(r.status, "ok", "the old failure is not reported to a request it did not cause");
+});
+
 const SAVED_KEY = "eva\0/work/acme\x007d";
 const savedFile = (over: object = {}) => {
   const read = JSON.parse(JSON.stringify({ ...(JSON.parse(doc()) as object) }));

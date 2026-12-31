@@ -59,6 +59,7 @@ const EVA_TEXT = {
   window: "Eva reads need the window yesterday, 7d or 30d.",
   bounds: "The bounds do not fit the window and the report time zone.",
   workspaces: "Couldn't list the Paseo workspaces.",
+  settings: "The board settings could not be read.",
   run: "apm-flow eva did not finish. Try again.",
   shape: "apm-flow eva printed a result that the board does not know. Update the board and apm-flow together.",
   other: "apm-flow eva answered for other bounds. Try again.",
@@ -313,7 +314,9 @@ export function createStats(deps: StatsDeps) {
     const pair = `${checkout}\0${window}`;
     const key = [pair, bounds.timeZone, bounds.previousSince, bounds.since, bounds.until].join("\0");
     const old = evaLatest.get(pair);
-    if (old !== undefined && old !== key) { evaReads.delete(old); evaFailed.delete(old); }
+    // Only a finished entry of other bounds is dropped: a read that still runs stays, so callers on different bounds do not
+    // start a new process on each request. A finished read of the old bounds then ages out with its TTL.
+    if (old !== undefined && old !== key && evaReads.state(old) !== "running") { evaReads.delete(old); evaFailed.delete(old); }
     evaLatest.set(pair, key);
     const saveKey = `eva\0${pair}`;
     const load = async (): Promise<EvaRead> => {
@@ -333,7 +336,8 @@ export function createStats(deps: StatsDeps) {
       if (saved) {
         const mine = evaReads.state(key) === "idle";
         const started = evaReads(key, false, load);
-        if (mine) started.catch((e) => evaFailed.set(key, e as Error));
+        // A failure counts only while these are still the latest bounds of the checkout and window; nothing else would ever read or clear it.
+        if (mine) started.catch((e) => { if (evaLatest.get(pair) === key) evaFailed.set(key, e as Error); });
         return { read: saved, stale: true };
       }
     }
@@ -393,7 +397,14 @@ export function createStats(deps: StatsDeps) {
 
     // The Eva figures of one window (docs/design.md 13.4). Every failure is a fixed message; see EVA_TEXT.
     async eva(api: Api, input: { repo: string; window: EvaWindow; bounds: StatsBounds; refresh?: boolean }): Promise<EvaResult> {
-      const { repos } = await deps.settings();
+      // Invalid settings throw a text with the raw validation error, which can hold setting values: it stays on the host.
+      let repos: string[];
+      try {
+        ({ repos } = await deps.settings());
+      } catch (e) {
+        ignore("the settings could not be read; the board shows a fixed message", e);
+        return { status: "error", message: EVA_TEXT.settings };
+      }
       if (!repos.includes(input.repo)) return { status: "error", message: EVA_TEXT.repo };
       if (input.window !== "yesterday" && input.window !== "7d" && input.window !== "30d") return { status: "error", message: EVA_TEXT.window };
       if (boundsProblem(input.window, input.bounds, deps.timeZone?.())) return { status: "error", message: EVA_TEXT.bounds };
