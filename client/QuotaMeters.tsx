@@ -18,9 +18,12 @@ import { space, type } from "./tokens";
 import { useLatest } from "./useLatest";
 import { compactHistoryStamp, exhaustionEstimate, formatDurationMs, isSessionWindow, speedHeat, speedHourText, speedLabel, speedSeries, windowSpeed, type UsageSample } from "../shared/burn-rate.ts";
 import type { ProviderBlock } from "../shared/panel.ts";
-import { DIAL_SIZE, gaugePosition, dialCentre, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
+import { DIAL_SIZE, gaugePosition, dialCentre, dialCentreKind, dialCentreRing, dialLabel, dialReset, dialRings, dialSvg, fableRow, quotaDials, resetIn, speedChartSvg, speedGaugeSvg, unknownDialSvg, type DialColors } from "../shared/quota-gauge.ts";
 
 const METER_SIZE = 52;
+// The caption under a dial: the window of the centre figure, and that the figure is what is left.
+const DIAL_CAPTION = { weekly: "engine.provider.dialWeekLeft", session: "engine.provider.dialSessionLeft" } as const;
+const UNIT_SIZE = 9; // the unit after a figure inside a ring
 const METER_WIDTH = 64; // room for the reset countdown below the ring
 
 const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 100% left" fits on one line
@@ -61,14 +64,19 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget, note }: { re
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
   const caption = providerState(provider, now, t, { timeZone: useBoardTimeZone(), locale: getLanguage(), inheritedTarget });
-  const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null, extra: { text: string; color: string } | null = null, press: { pressed: boolean; onPress(): void } | null = null) => {
+  // centre: the figure and its unit, drawn inside the ring (the unit smaller, after the number). top: the line under the ring; sub: the line under that.
+  const face = (label: string, svg: string, centre: { n: string; unit: string | null } | null, color: string, top: string | null, sub: string | null, extra: { text: string; color: string } | null = null, press: { pressed: boolean; onPress(): void } | null = null) => {
     const inner = (
       <>
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: METER_SIZE, height: METER_SIZE, alignItems: "center", justifyContent: "center" }}>
           <Icon icon={{ svg }} size={METER_SIZE} />
-          {centre ? <Text style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>{centre}</Text> : null}
+          {centre ? (
+            <Text numberOfLines={1} style={{ position: "absolute", fontSize: type.meta.fontSize, fontWeight: "600", color, fontVariant: TABULAR }}>
+              {centre.n}{centre.unit ? <Text style={{ fontSize: UNIT_SIZE, fontWeight: "500" }}>{centre.unit}</Text> : null}
+            </Text>
+          ) : null}
         </View>
-        <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{top}</Text>
+        {top ? <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.caption.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{top}</Text> : null}
         {sub ? <Text numberOfLines={1} style={{ ...type.caption, maxWidth: "100%", color: c.foregroundMuted, fontVariant: TABULAR }}>{sub}</Text> : null}
         {extra ? <Text numberOfLines={1} style={{ maxWidth: "100%", fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: extra.color, fontVariant: TABULAR }}>{extra.text}</Text> : null}
       </>
@@ -83,7 +91,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget, note }: { re
   return (
     <View style={{ gap: space[1] }}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", columnGap: space[3], rowGap: space[2] }}>
-        {!dials.length ? face(`${provider.name}: usage unknown`, unknownDialSvg(colors), "–", c.foregroundMuted, "usage", "unknown") : dials.map((d) => {
+        {!dials.length ? face(`${provider.name}: usage unknown`, unknownDialSvg(colors), { n: "–", unit: null }, c.foregroundMuted, "usage", "unknown") : dials.map((d) => {
           const low = dialCentre(d);
           const centreRing = dialCentreRing(d);
           // the weekly window runs out first and is amber: the figure is moved towards the foreground until it reads at 4.5:1
@@ -117,12 +125,16 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget, note }: { re
           // recomputes it on render. The gauge speed above still reads the session window only.
           const estimateMs = exhaustionEstimate(poolWindows, now);
           const estimateText = estimateMs == null ? null : t("engine.providers.exhaustion", { time: formatDurationMs(estimateMs) });
+          const speedCentre = s ? { n: speedHourText(s.perMinute), unit: " %/h" } : { n: "–", unit: null };
+          const noSpeed = t("engine.provider.noSpeed");
           const speedFace = !row ? null : showChart
-            ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track, { labelColor: c.foregroundMuted }), "", hotText, hasPoints ? "%/h" : "no speed", null, null, { pressed: true, onPress: toggleChart })
-            : face(speedLabel(row, estimateMs), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), s ? speedHourText(s.perMinute) : "–", hotText, s ? "%/h" : "no speed", estimateText, null, { pressed: false, onPress: toggleChart });
+            ? face(speedLabel(row), speedChartSvg(segments, now, hot, colors.track, { labelColor: c.foregroundMuted }), null, hotText, hasPoints ? "%/h" : noSpeed, null, null, { pressed: true, onPress: toggleChart })
+            : face(speedLabel(row, estimateMs), speedGaugeSvg(s ? gaugePosition(s.perMinute) : null, hot, colors.track, c.foregroundMuted), speedCentre, hotText, s ? null : noSpeed, estimateText, null, { pressed: false, onPress: toggleChart });
+          const centreKind = dialCentreKind(d);
+          const dialCaption = centreKind ? t(DIAL_CAPTION[centreKind]) : null;
           return (
             <View key={d.key} style={{ flexDirection: "row", gap: space[1], maxWidth: "100%" }}>
-              {face(dialLabel(provider.name, d, now), dialSvg(d, colors, DIAL_SIZE, t("engine.provider.weekRing")), low == null ? "–" : `${Math.round(low)}%`, worst, "left", reset ? `↻ ${reset}` : null, fable)}
+              {face(dialLabel(provider.name, d, now), dialSvg(d, colors, DIAL_SIZE), low == null ? { n: "–", unit: null } : { n: String(Math.round(low)), unit: "%" }, worst, dialCaption,reset ? `↻ ${reset}` : null, fable)}
               {speedFace}
             </View>
           );

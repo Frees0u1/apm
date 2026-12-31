@@ -4,7 +4,6 @@ import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 
 export const providerModeMessages = {
   "engine.providers.modeGroupA11y": "{key} mode",
-  "engine.providers.modeAuto": "Auto",
   "engine.providers.modeOff": "Off",
   "engine.providers.autoA11y": "Auto. {key} follows its quota",
   "engine.providers.autoSetA11y": "Set {key} to Auto. Lifts the manual pause. Quota pauses stay",
@@ -24,6 +23,7 @@ export const providerModeMessages = {
   "engine.provider.stateOffUntil": "Off · until {time}",
   "engine.providers.autoSwitchA11y": "{key} Auto",
   // The quota thresholds of a provider card (docs/design.md 14).
+  "engine.thresholds.title": "Thresholds:",
   "engine.thresholds.session": "Session",
   "engine.thresholds.week": "Week",
   "engine.thresholds.sessionA11y": "{key}: pauses at {value}% session use ({source}). Press to change",
