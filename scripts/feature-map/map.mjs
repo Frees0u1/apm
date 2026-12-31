@@ -455,7 +455,7 @@ export const GROUPS = [
 // name is in both.
 export const PROPOSED = [
   { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry Eva figures", "Stats › Retry supervisor day"] },
-  { title: "Machine page thresholds", design: 2681, implement: 2681, prototype: "design/provider-thresholds.html", names: ["Machine page › Pause threshold", "Machine page › Weekly alert threshold", "Machine page › Pause threshold slider", "Machine page › Weekly alert threshold slider", "Machine page › Save thresholds", "Machine page › Cancel threshold edit"] },
+  { title: "Machine page thresholds", design: 2681, implement: 2681, prototype: "design/provider-thresholds.html", names: ["Machine page › Session threshold", "Machine page › Week threshold", "Machine page › Session threshold slider", "Machine page › Week threshold slider", "Machine page › Save thresholds", "Machine page › Cancel threshold edit", "Machine page › Auto switch"] },
 ];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.

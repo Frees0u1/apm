@@ -1540,9 +1540,10 @@ These names apply to the [prototype](design/stats.html) only. Move them to the l
 
 These names apply to the [prototype](design/provider-thresholds.html) only. Move them to the live map in #2681.
 
-- Machine page › Pause threshold
-- Machine page › Weekly alert threshold
-- Machine page › Pause threshold slider
-- Machine page › Weekly alert threshold slider
+- Machine page › Session threshold
+- Machine page › Week threshold
+- Machine page › Session threshold slider
+- Machine page › Week threshold slider
 - Machine page › Save thresholds
 - Machine page › Cancel threshold edit
+- Machine page › Auto switch

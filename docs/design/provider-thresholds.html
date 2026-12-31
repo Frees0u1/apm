@@ -3,18 +3,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>APM · Machine › Providers thresholds</title>
-<!-- Design #2681 (docs/design.md section 14). Each provider card shows its two quota thresholds in the lower-left corner.
-     A press on either value flips that card. The back has two sliders and saves to quota.providers.<card key>.
+<!-- Design #2681 (docs/design.md section 14). Each provider card shows its two quota thresholds, Session and Week, in the
+     lower-left corner. A press on either value flips that card. The back has the same size as the front: two sliders and
+     the actions. It saves to quota.providers.<card key>. The Auto switch replaces the Auto/Off segmented control.
      Query: theme=dark, lang=zh, compact=1 (phone layout; a narrow window turns it on too),
      flip=<card key> with state=back|edited|saving|failed|legacy|override|profile (the card that shows its back),
      saved=<card key> (the front after a save), sheet=1 (every state of one card side by side), motion=reduce,
-     at=<ms> (with flip: stop the flip at that time, for frame captures).
+     at=<ms> (with flip: stop the flip at that time, for frame captures), fail=1 (every save fails).
      All figures are fixture data. -->
 <style>
   :root {
     --page:#fff; --panel:#f4f4f5; --sub:#e4e4e7; --line:#d4d4d8; --ink:#18181b;
     --muted:#60606c; --accent:#316aff; --contrast:#fff; --good:#20744a; --warn:#946000; --bad:#ad3933;
     --track:#e4e4e7; --ring-good:#1f9d55; --ring-warn:#d08a00;
+    --sw-on:#20744a; --sw-on-ink:#fff; --sw-off:#c4c4cc; --sw-thumb:#fff;
     --flip-in:480ms; --flip-out:320ms; --glide:cubic-bezier(.3,.6,.2,1); --back-ease:cubic-bezier(.4,0,.2,1);
     --press:.97;
   }
@@ -23,6 +25,7 @@
     --page:#18181b; --panel:#232328; --sub:#323238; --line:#404047; --ink:#fafafa;
     --muted:#b2b2bd; --accent:#709cff; --contrast:#09090b; --good:#78cd9c; --warn:#f3c076; --bad:#ff938b;
     --track:#36363d; --ring-good:#4cc38a; --ring-warn:#f0b54a;
+    --sw-on:#78cd9c; --sw-on-ink:#09090b; --sw-off:#4a4a52; --sw-thumb:#fafafa;
   }
   * { box-sizing:border-box }
   body { margin:0; color:var(--ink); background:var(--page); font:13px/18px system-ui,sans-serif; font-variant-numeric:tabular-nums }
@@ -32,6 +35,7 @@
   button:active:not(:disabled) { transform:scale(var(--press)) }
   button:disabled { cursor:default }
   :focus-visible { outline:2px solid var(--accent); outline-offset:1px; border-radius:6px }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); white-space:nowrap }
   main { max-width:960px; margin:0 auto; padding:16px 24px 32px; display:grid; gap:12px }
   .compact main { padding:12px }
   h1 { font-size:20px; line-height:26px; font-weight:600 }
@@ -41,15 +45,14 @@
   .title a { color:var(--accent) }
   .tiles { display:flex; flex-wrap:wrap; gap:8px; align-items:stretch }
 
-  /* The card: the front sets the height. The back joins the same grid cell only while the card shows it (or flips away from it),
-     so a closed card never grows to the height of its back. When the back is taller, the height eases with the flip (script). */
+  /* The card: the front sets the size. The back lies on the same box (inset 0), so the flipped card keeps the front's
+     width and height and never grows. */
   .card { flex:0 1 208px; min-width:0; perspective:900px; display:grid }
   .compact .card { flex:1 1 168px; max-width:179px }
   .inner { position:relative; display:grid; transform-style:preserve-3d; transition:transform var(--flip-out) var(--back-ease) }
-  .card:not(.flipped):not(.closing) .back { position:absolute; inset:0 0 auto 0; min-height:100%; visibility:hidden }
   .card.flipped .inner { transform:rotateY(180deg); transition:transform var(--flip-in) var(--glide) }
-  .face { grid-area:1/1; min-width:0; display:flex; flex-direction:column; gap:4px; padding:0 8px 8px; background:var(--panel); border-radius:12px; backface-visibility:hidden; -webkit-backface-visibility:hidden }
-  .back { transform:rotateY(180deg); padding-top:8px; gap:6px }
+  .face { min-width:0; display:flex; flex-direction:column; gap:4px; padding:0 8px 8px; background:var(--panel); border-radius:12px; backface-visibility:hidden; -webkit-backface-visibility:hidden }
+  .back { position:absolute; inset:0; transform:rotateY(180deg); padding-top:8px }
   .reduce .inner, .reduce .card.flipped .inner { transform:none; transition:none }
   .reduce .back { transform:none; opacity:0; transition:opacity 150ms ease-out }
   .reduce .front { transition:opacity 150ms ease-out }
@@ -62,11 +65,16 @@
   .name b { font-size:15px; line-height:20px; font-weight:600 }
   .mark { width:14px; height:14px; border-radius:4px; display:inline-grid; place-items:center; font-size:9px; font-weight:700; color:#fff; flex:none }
   .plan { font-size:11px; line-height:14px; padding:1px 6px; border-radius:999px; background:var(--sub); color:var(--muted); white-space:nowrap }
-  .seg { display:flex; margin-right:-4px }
-  .seg span { min-width:40px; padding:1px 6px; border-radius:999px; font-size:11px; line-height:16px; text-align:center; color:var(--muted); background:var(--sub) }
-  .seg span.on { color:var(--panel); font-weight:600; background:var(--accent) }
-  .seg span.on.off { background:var(--muted) }
-  .seg span + span { margin-left:4px }
+  /* Auto switch: one track. On: green, the word Auto inside the track, the thumb at the right. Off: grey, the thumb at the
+     left, no word. The hit area grows to 44 px with ::after. */
+  .sw { position:relative; flex:none; width:60px; height:24px; padding:2px; border-radius:999px; background:var(--sw-off); transition:background-color 200ms ease-out }
+  .sw::after { content:""; position:absolute; inset:-10px -4px }
+  .sw .thumb { display:block; width:20px; height:20px; border-radius:50%; background:var(--sw-thumb); box-shadow:0 1px 2px #0004; transition:transform 229ms var(--glide) }
+  .sw .word { position:absolute; left:8px; top:5px; font-size:11px; line-height:14px; font-weight:600; color:var(--sw-on-ink); opacity:0; transition:opacity 150ms ease-out }
+  .sw[aria-checked=true] { background:var(--sw-on) }
+  .sw[aria-checked=true] .thumb { transform:translateX(36px) }
+  .sw[aria-checked=true] .word { opacity:1 }
+  .reduce .sw, .reduce .sw .thumb, .reduce .sw .word { transition:none }
   .meters { display:flex; justify-content:center; gap:4px 16px; flex-wrap:wrap }
   .meter { width:64px; display:flex; flex-direction:column; align-items:center }
   .meter svg { width:52px; height:52px; display:block }
@@ -76,16 +84,15 @@
   .meter .sub { font-size:11px; line-height:14px; color:var(--muted) }
   .status { font-size:11px; line-height:14px; text-align:center; color:var(--muted) }
   .status.warn { color:var(--warn) }
-  .foot { display:flex; align-items:center; justify-content:space-between; gap:4px; min-height:28px; margin-top:auto }
-  .foot { flex-wrap:wrap }
+  .foot { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:4px; min-height:28px; margin-top:auto }
   .limits { display:flex; align-items:center; gap:2px; min-width:0 }
-  /* A threshold: the word muted, the figure in the foreground with a dotted underline that says "you can change this".
-     The hit area grows to 44 px with ::after, so the row stays 28 px high. */
+  /* A threshold: the window word muted, the figure in the foreground with a dotted underline that says "you can change
+     this". The hit area grows to 44 px with ::after, so the row stays 28 px high. */
   .lim { position:relative; display:inline-flex; align-items:baseline; gap:3px; padding:3px 4px; border-radius:6px; font-size:11px; line-height:14px; color:var(--muted); white-space:nowrap }
   .lim::after { content:""; position:absolute; inset:-8px -2px }
   .lim:hover { background:var(--sub) }
   .lim em { font-style:normal; font-weight:600; color:var(--ink); text-decoration:underline dotted; text-underline-offset:3px }
-  .lim .ok { color:var(--good); font-weight:700; transition:opacity 200ms ease-out }
+  .lim .ok { color:var(--good); font-weight:700 }
   .lim.muted em { color:var(--muted) }
   .run { display:flex; align-items:center; gap:4px; margin-left:auto; color:var(--muted); font-size:11px }
   .spin { width:16px; height:16px; position:relative; display:grid; place-items:center }
@@ -94,21 +101,18 @@
   @keyframes turn { to { transform:rotate(360deg) } }
   .reduce .spin::before { animation:none }
 
-  /* Back */
-  .bhead { display:flex; align-items:baseline; justify-content:space-between; gap:8px }
-  .bhead b { font-size:15px; line-height:20px; font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-  .bhead span { font-size:11px; line-height:14px; color:var(--muted); white-space:nowrap }
-  .knob { display:grid; gap:0 }
-  .krow { display:flex; align-items:baseline; justify-content:space-between; gap:6px }
-  .kl { display:flex; align-items:baseline; gap:6px; min-width:0; flex-wrap:wrap }
+  /* Back: two sliders and the actions, nothing else. */
+  .knob { display:grid }
+  .krow { display:flex; align-items:center; gap:4px; min-height:20px }
   .krow label { font-size:12px; line-height:16px; font-weight:500 }
-  .line { min-height:14px }
-  .line[hidden] { display:block; visibility:hidden }
-  .krow output { font-size:15px; line-height:20px; font-weight:600 }
+  .krow output { margin-left:auto; font-size:15px; line-height:20px; font-weight:600 }
   .krow output.changed { color:var(--accent) }
-  .src { font-size:11px; line-height:14px; color:var(--muted) }
+  /* Source mark: no mark for the card's own key. A dotted ring for an inherited value (base key or global), a layers
+     glyph for a profile value, a lock for an override. The name of the layer is the tooltip and the accessible name. */
+  .src { display:inline-grid; place-items:center; width:14px; height:14px; color:var(--muted) }
+  .src svg { width:12px; height:12px; display:block }
   .src.warn { color:var(--warn) }
-  /* Percent slider: a 4 px track filled to the value in accent, a 20 px thumb, a 44 px tall hit area. */
+  /* Percent slider: a 4 px track filled to the value in accent, a 20 px thumb. */
   input[type=range] { -webkit-appearance:none; appearance:none; width:100%; height:28px; margin:0; background:transparent; cursor:pointer;
     --p:50% }
   input[type=range]::-webkit-slider-runnable-track { height:4px; border-radius:2px; background:linear-gradient(to right,var(--accent) var(--p),var(--track) var(--p)) }
@@ -119,18 +123,21 @@
   input[type=range]::-moz-range-thumb { width:16px; height:16px; border-radius:50%; background:var(--page); border:2px solid var(--accent) }
   input[type=range]:disabled { cursor:default; --accent:var(--muted) }
   .reduce input[type=range]::-webkit-slider-thumb { transition:none }
-  .err { font-size:11px; line-height:14px; color:var(--bad) }
-  .note { font-size:11px; line-height:14px; color:var(--muted) }
-  .acts { display:flex; justify-content:flex-end; gap:4px; margin-top:auto }
-  .btn { min-height:32px; padding:6px 12px; border-radius:8px; font-weight:600; font-size:13px; line-height:18px; display:inline-flex; align-items:center; gap:6px }
+  .acts { display:flex; align-items:center; justify-content:flex-end; gap:4px; margin-top:auto }
+  /* State flag at the left of the actions: a red "!" after a failed save, an amber "!" for the legacy layout. The reason is
+     the tooltip and the accessible name. */
+  .flag { margin-right:auto; width:20px; height:20px; border-radius:50%; display:grid; place-items:center; font-size:12px; line-height:12px; font-weight:700; color:var(--contrast); background:var(--bad) }
+  .flag.warn { background:var(--warn) }
+  .btn { min-height:32px; min-width:32px; padding:6px 12px; border-radius:8px; font-weight:600; font-size:13px; line-height:18px; display:inline-flex; align-items:center; justify-content:center; gap:6px }
   .btn.quiet { color:var(--muted) }
   .btn.quiet:hover { background:var(--sub) }
   .btn.main { background:var(--accent); color:var(--contrast) }
+  .btn.main.retry { background:var(--bad) }
   .btn.main:disabled { opacity:.7 }
-  .btn .wheel { width:12px; height:12px; border-radius:50%; border:2px solid currentColor; border-left-color:transparent; animation:turn .8s linear infinite }
+  .btn .wheel { width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-left-color:transparent; animation:turn .8s linear infinite }
   .reduce .btn .wheel { animation:none }
-  .compact .btn { min-height:44px }
-  .compact input[type=range] { height:44px }
+  .compact .btn { min-height:36px }
+  .compact input[type=range] { height:32px }
 
   /* sheet=1: every state of one card side by side, each under its name */
   .sheet { display:grid; grid-template-columns:repeat(auto-fill,minmax(208px,1fr)); gap:16px 8px }
@@ -152,43 +159,54 @@ const setCompact = () => document.documentElement.classList.toggle("compact", q.
 setCompact(); addEventListener("resize", setCompact);
 
 const T = zh ? {
-  machine:"本机", providers:"提供方", profile:"claude-only", auto:"自动", off:"关闭", left:"剩余", speed:"%/h", noSpeed:"无速度",
+  machine:"本机", providers:"提供方", profile:"claude-only", auto:"自动", left:"剩余", speed:"%/h", noSpeed:"无速度",
   normal:"正常", quotaPause:"额度暂停 · 1 月 1 日 09:37 重置", offPaused:"关闭 · 已暂停 muse",
-  pause:"暂停", alert:"提醒", noAuto:"不自动暂停", thresholds:"阈值",
-  pauseAt:"会话暂停阈值", alertAt:"周提醒阈值", cancel:"取消", done:"完成", saving:"正在保存", retry:"重试",
-  own:(k)=>k, from:(k)=>`来自 ${k}`, global:"全局", profileSrc:"配置档 fast", override:"临时覆盖 · 至 18:00",
-  savesTo:(k)=>`保存到 quota.providers.${k}`, savesProfile:"保存到配置档 fast",
+  session:"会话", week:"周", sessionSr:"暂停阈值", weekSr:"提醒阈值", noAuto:"不自动暂停", thresholds:"阈值",
+  cancel:"取消", done:"完成", saving:"正在保存", retry:"重试",
+  from:(k)=>`来自 ${k}`, global:"全局", profileSrc:"配置档 fast", override:"临时覆盖 · 至 18:00", own:"本提供方",
   failed:"未保存：settings.yml 正被另一次写入锁定", legacy:"先运行 apm-flow migrate，才能在这里修改",
   saved:"已保存", running:"1 个运行中",
-  a11yPause:(k,v,src)=>`${k}：会话用量达到 ${v}% 时自动暂停（${src}）。按下修改阈值`,
-  a11yAlert:(k,v,src)=>`${k}：周用量达到 ${v}% 时提醒你（${src}）。按下修改阈值`,
-  states:{front:"正面", back:"背面（刚打开）", edited:"已修改", saving:"正在保存", saved:"已保存，回到正面", failed:"保存失败", noauto:"不自动暂停", older:"旧引擎：无阈值", override:"临时覆盖", profile:"配置档里的值", legacy:"旧配置布局"},
+  autoA11y:(k)=>`${k} 自动`,
+  a11ySession:(k,v,src)=>`${k}：会话用量达到 ${v}% 时自动暂停（${src}）。按下修改`,
+  a11yWeek:(k,v,src)=>`${k}：周用量达到 ${v}% 时提醒你（${src}）。按下修改`,
+  states:{front:"正面", off:"自动已关闭", back:"背面（刚打开）", edited:"已修改", saving:"正在保存", saved:"已保存，回到正面", failed:"保存失败", noauto:"不自动暂停", older:"旧引擎：无阈值", override:"临时覆盖", profile:"配置档里的值", legacy:"旧配置布局"},
 } : {
-  machine:"Machine", providers:"Providers", profile:"claude-only", auto:"Auto", off:"Off", left:"left", speed:"%/h", noSpeed:"no speed",
+  machine:"Machine", providers:"Providers", profile:"claude-only", auto:"Auto", left:"left", speed:"%/h", noSpeed:"no speed",
   normal:"Normal", quotaPause:"Quota pause · resets Jan 1, 09:37", offPaused:"Off · paused muse",
-  pause:"Pause", alert:"Alert", noAuto:"No auto-pause", thresholds:"Thresholds",
-  pauseAt:"Session pause at", alertAt:"Weekly alert at", cancel:"Cancel", done:"Done", saving:"Saving", retry:"Retry",
-  own:(k)=>k, from:(k)=>`from ${k}`, global:"global", profileSrc:"profile fast", override:"override · until 18:00",
-  savesTo:(k)=>`Saves to quota.providers.${k}`, savesProfile:"Saves to profile fast",
+  session:"Session", week:"Week", sessionSr:"pause threshold", weekSr:"alert threshold", noAuto:"No auto-pause", thresholds:"thresholds",
+  cancel:"Cancel", done:"Done", saving:"Saving", retry:"Retry",
+  from:(k)=>`from ${k}`, global:"global", profileSrc:"profile fast", override:"override · until 18:00", own:"this provider",
   failed:"Not saved: settings.yml is locked by another write", legacy:"Run apm-flow migrate to change these here",
   saved:"Saved", running:"1 running",
-  a11yPause:(k,v,src)=>`${k}: pauses at ${v}% session use (${src}). Press to change thresholds`,
-  a11yAlert:(k,v,src)=>`${k}: alerts you at ${v}% weekly use (${src}). Press to change thresholds`,
-  states:{front:"Front", back:"Back, just opened", edited:"Edited", saving:"Saving", saved:"Saved, back on the front", failed:"Save failed", noauto:"No auto-pause", older:"Older engine: no thresholds", override:"Override", profile:"Value from a profile", legacy:"Legacy layout"},
+  autoA11y:(k)=>`${k} Auto`,
+  a11ySession:(k,v,src)=>`${k}: pauses at ${v}% session use (${src}). Press to change`,
+  a11yWeek:(k,v,src)=>`${k}: alerts you at ${v}% weekly use (${src}). Press to change`,
+  states:{front:"Front", off:"Auto off", back:"Back, just opened", edited:"Edited", saving:"Saving", saved:"Saved, back on the front", failed:"Save failed", noauto:"No auto-pause", older:"Older engine: no thresholds", override:"Override", profile:"Value from a profile", legacy:"Legacy layout"},
 };
 
-// Fixture cards. thresholds: { pause, alert } with the layer each value comes from (own key, base key, global, profile, override).
+// Fixture cards. t: { session, week } with the layer each value comes from (own key, base key, global, profile, override).
 const CARDS = [
   { key:"claude", mark:"#d97757", letter:"C", plan:"Team 5x", mode:"auto", session:59, weekly:62, speed:20, status:"normal", running:true,
-    t:{ pause:{ v:98, src:"own" }, alert:{ v:98, src:"global" } } },
+    t:{ session:{ v:98, src:"own" }, week:{ v:98, src:"global" } } },
   { key:"codex", mark:"#10a37f", letter:"O", plan:"plus", mode:"auto", session:87, weekly:2, speed:null, status:"quota",
-    t:{ pause:{ v:90, src:"global" }, alert:{ v:30, src:"own" } } },
+    t:{ session:{ v:90, src:"global" }, week:{ v:30, src:"own" } } },
   { key:"agy:gemini", mark:"#4f7cff", letter:"G", plan:null, mode:"auto", session:64, weekly:71, speed:9, status:"normal",
-    t:{ pause:{ v:85, src:"base", base:"agy" }, alert:{ v:98, src:"global" } } },
+    t:{ session:{ v:85, src:"base", base:"agy" }, week:{ v:98, src:"global" } } },
   { key:"muse", mark:"#2f6bff", letter:"M", plan:null, mode:"off", session:78, weekly:null, speed:null, status:"off",
-    t:{ pause:{ v:90, src:"global" }, alert:{ v:98, src:"global" } } },
+    t:{ session:{ v:90, src:"global" }, week:{ v:98, src:"global" } } },
 ];
-const srcText = (c, s) => s.src === "own" ? T.own(c.key) : s.src === "base" ? T.from(s.base) : s.src === "profile" ? T.profileSrc : s.src === "override" ? T.override : T.global;
+const srcText = (s) => s.src === "own" ? T.own : s.src === "base" ? T.from(s.base) : s.src === "profile" ? T.profileSrc : s.src === "override" ? T.override : T.global;
+const GLYPH = {
+  inherit:`<svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 1.6"/></svg>`,
+  profile:`<svg viewBox="0 0 12 12"><path d="M6 1.5 10.5 4 6 6.5 1.5 4Z" fill="currentColor"/><path d="M1.5 7 6 9.5 10.5 7" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  lock:`<svg viewBox="0 0 12 12"><rect x="2" y="5.5" width="8" height="5.5" rx="1.2" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>`,
+};
+// The card's own key has no mark: a mark says "this value comes from somewhere else".
+function srcMark(id, s) {
+  if (s.src === "own") return `<span class="sr" id="${id}">${T.own}</span>`;
+  const g = s.src === "profile" ? GLYPH.profile : s.src === "override" ? GLYPH.lock : GLYPH.inherit;
+  return `<span class="src${s.src === "override" ? " warn" : ""}" id="${id}" role="img" aria-label="${srcText(s)}" title="${srcText(s)}">${g}</span>`;
+}
 
 // A 270 degree open ring, gap at the bottom; fill = share left.
 function arc(r, f) {
@@ -211,43 +229,43 @@ function gauge(c) {
   return `<div class="meter" aria-hidden="true"><div class="dial"><svg viewBox="0 0 64 64">${svg}</svg><b style="color:${c.speed ? "var(--good)" : "var(--muted)"}">${c.speed ?? "–"}</b></div><span class="top">${c.speed ? T.speed : T.noSpeed}</span></div>`;
 }
 
-// One card. view: front state (normal | saved | noauto | older) and back state (null | back | edited | saving | failed | legacy | override | profile).
+// One card. view: front state (normal | off | saved | noauto | older) and back state (null | back | edited | saving | failed | legacy | override | profile).
 function card(c, view = {}) {
   const t = structuredClone(c.t);
   const back = view.back ?? null;
-  if (back === "override") t.alert = { v: 50, src: "override" };
-  if (back === "profile") t.pause = { v: 80, src: "profile" };
-  const edit = { pause: t.pause.v, alert: t.alert.v };
-  if (back === "edited" || back === "saving" || back === "failed") edit.pause = 92;
-  if (view.front === "saved") t.pause = { v: 92, src: "own" };
-  const status = c.status === "quota" ? `<p class="status warn">${T.quotaPause}</p>` : c.status === "off" ? `<p class="status warn">${T.offPaused}</p>` : `<p class="status">${T.normal}${view.front === "noauto" ? ` · ${T.noAuto}` : ""}</p>`;
-  const lim = (which, word, s) => {
-    const label = (which === "pause" ? T.a11yPause : T.a11yAlert)(c.key, s.v, srcText(c, s));
-    const ok = view.front === "saved" && which === "pause" ? `<span class="ok" aria-label="${T.saved}">✓</span>` : "";
-    return `<button class="lim${view.front === "noauto" ? " muted" : ""}" data-open="${which}" aria-label="${label}" aria-expanded="${!!back}">${word} <em>${s.v}%</em>${ok}</button>`;
+  const mode = view.front === "off" ? "off" : c.mode;
+  if (back === "override") t.week = { v: 50, src: "override" };
+  if (back === "profile") t.session = { v: 80, src: "profile" };
+  const edit = { session: t.session.v, week: t.week.v };
+  if (back === "edited" || back === "saving" || back === "failed") edit.session = 92;
+  if (view.front === "saved") t.session = { v: 92, src: "own" };
+  const status = c.status === "quota" ? `<p class="status warn">${T.quotaPause}</p>` : c.status === "off" || mode === "off" ? `<p class="status warn">${T.offPaused.replace("muse", c.key)}</p>` : `<p class="status">${T.normal}${view.front === "noauto" ? ` · ${T.noAuto}` : ""}</p>`;
+  const lim = (which, s) => {
+    const label = (which === "session" ? T.a11ySession : T.a11yWeek)(c.key, s.v, srcText(s));
+    const ok = view.front === "saved" && which === "session" ? `<span class="ok" aria-label="${T.saved}">✓</span>` : "";
+    return `<button class="lim${view.front === "noauto" ? " muted" : ""}" data-open="${which}" aria-label="${label}" aria-expanded="${!!back}">${T[which]} <em>${s.v}%</em>${ok}</button>`;
   };
-  const limits = view.front === "older" ? "" : `<div class="limits">${lim("pause", T.pause, t.pause)}${lim("alert", T.alert, t.alert)}</div>`;
+  const limits = view.front === "older" ? "" : `<div class="limits">${lim("session", t.session)}${lim("week", t.week)}</div>`;
   const run = c.running ? `<div class="run" aria-label="${T.running}"><span class="spin"><i></i></span>1</div>` : "";
+  const sw = `<button class="sw" role="switch" aria-checked="${mode === "auto"}" aria-label="${T.autoA11y(c.key)}"><span class="word" aria-hidden="true">${T.auto}</span><span class="thumb"></span></button>`;
   const front = `<div class="face front"${back ? " inert" : ""}>
-    <div class="head"><div class="name"><span class="mark" style="background:${c.mark}" aria-hidden="true">${c.letter}</span><b>${c.key}</b>${c.plan ? `<span class="plan">${c.plan}</span>` : ""}</div>
-      <div class="seg" role="radiogroup" aria-label="${c.key}"><span class="${c.mode === "auto" ? "on" : ""}">${T.auto}</span><span class="${c.mode === "off" ? "on off" : ""}">${T.off}</span></div></div>
+    <div class="head"><div class="name"><span class="mark" style="background:${c.mark}" aria-hidden="true">${c.letter}</span><b>${c.key}</b>${c.plan ? `<span class="plan">${c.plan}</span>` : ""}</div>${sw}</div>
     <div class="meters">${dial(c)}${gauge(c)}</div>${status}
     <div class="foot">${limits || "<span></span>"}${run}</div></div>`;
   const locked = back === "saving" || back === "legacy";
-  const knob = (which, label, s, value) => {
+  const knob = (which, s, value) => {
+    const id = `${c.key}-${which}`;
     const off = locked || s.src === "override";
-    const changed = value !== s.v;
-    return `<div class="knob"><div class="krow"><span class="kl"><label for="${c.key}-${which}">${label}</label><span class="src${s.src === "override" ? " warn" : ""}" id="${c.key}-${which}-src">${srcText(c, s)}</span></span><output class="${changed ? "changed" : ""}" for="${c.key}-${which}">${value}%</output></div>
-      <input id="${c.key}-${which}" data-k="${which}" type="range" min="1" max="100" step="1" value="${value}" style="--p:${value}%"${off ? " disabled" : ""} aria-valuetext="${value}%" aria-describedby="${c.key}-${which}-src"></div>`;
+    return `<div class="knob"><div class="krow"><label for="${id}">${T[which]}<span class="sr"> ${T[which + "Sr"]}</span></label>${srcMark(`${id}-src`, s)}<output class="${value !== s.v ? "changed" : ""}" for="${id}">${value}%</output></div>
+      <input id="${id}" data-k="${which}" type="range" min="1" max="100" step="1" value="${value}" style="--p:${value}%"${off ? " disabled" : ""} aria-valuetext="${value}%" aria-describedby="${id}-src"></div>`;
   };
-  const changed = edit.pause !== t.pause.v || edit.alert !== t.alert.v;
-  // The line under the sliders keeps its place in every state, so the card does not grow while you edit.
-  const line = back === "failed" ? `<p class="line err" role="alert">${T.failed}</p>` : back === "legacy" ? `<p class="line err">${T.legacy}</p>` : `<p class="line note"${changed ? "" : " hidden"}>${back === "profile" ? T.savesProfile : T.savesTo(c.key)}</p>`;
-  const doneLabel = back === "saving" ? `<span class="wheel" aria-hidden="true"></span>${T.saving}` : back === "failed" ? T.retry : T.done;
+  const flag = back === "failed" ? `<span class="flag" role="alert" aria-label="${T.failed}" title="${T.failed}">!</span>` : back === "legacy" ? `<span class="flag warn" role="img" aria-label="${T.legacy}" title="${T.legacy}">!</span>` : "";
+  const done = back === "saving" ? `<button class="btn main" data-act="done" disabled aria-label="${T.saving}"><span class="wheel" aria-hidden="true"></span></button>`
+    : back === "failed" ? `<button class="btn main retry" data-act="done">${T.retry}</button>`
+    : `<button class="btn main" data-act="done"${locked ? " disabled" : ""}>${T.done}</button>`;
   const backFace = `<div class="face back" role="group" aria-label="${c.key} ${T.thresholds}"${back ? "" : " inert"}>
-    <div class="bhead"><b>${c.key}</b><span>${T.thresholds}</span></div>
-    ${knob("pause", T.pauseAt, t.pause, edit.pause)}${knob("alert", T.alertAt, t.alert, edit.alert)}${line}
-    <div class="acts"><button class="btn quiet" data-act="cancel"${back === "saving" ? " disabled" : ""}>${T.cancel}</button><button class="btn main" data-act="done"${locked ? " disabled" : ""}>${doneLabel}</button></div></div>`;
+    ${knob("session", t.session, edit.session)}${knob("week", t.week, edit.week)}
+    <div class="acts">${flag}<button class="btn quiet" data-act="cancel"${back === "saving" ? " disabled" : ""}>${T.cancel}</button>${done}</div></div>`;
   return `<div class="card${back ? " flipped" : ""}" data-key="${c.key}"><div class="inner">${front}${backFace}</div></div>`;
 }
 
@@ -255,8 +273,8 @@ const app = document.getElementById("app");
 const head = `<h1>${T.machine}</h1><div class="title"><h2>${T.providers}</h2><span class="n">${CARDS.length}</span><a href="#">${T.profile}</a></div>`;
 if (q.get("sheet") === "1") {
   const c = CARDS[0];
-  const views = [["front", {}], ["back", { back: "back" }], ["edited", { back: "edited" }], ["saving", { back: "saving" }], ["failed", { back: "failed" }], ["saved", { front: "saved" }],
-    ["noauto", { front: "noauto" }], ["older", { front: "older" }], ["override", { back: "override" }], ["profile", { back: "profile" }], ["legacy", { back: "legacy" }]];
+  const views = [["front", {}], ["off", { front: "off" }], ["back", { back: "back" }], ["edited", { back: "edited" }], ["saving", { back: "saving" }], ["failed", { back: "failed" }],
+    ["saved", { front: "saved" }], ["noauto", { front: "noauto" }], ["older", { front: "older" }], ["override", { back: "override" }], ["profile", { back: "profile" }], ["legacy", { back: "legacy" }]];
   app.innerHTML = `${head}<div class="sheet">${views.map(([name, v]) => `<div class="cell"><small>${T.states[name]}</small>${card(c, v)}</div>`).join("")}</div>`;
 } else {
   const flip = q.get("flip"), state = q.get("state") || "back", saved = q.get("saved"), at = q.get("at");
@@ -273,17 +291,19 @@ if (q.get("sheet") === "1") {
 }
 
 // Interaction: a threshold press flips only its card and focuses the slider it named. Cancel or Escape flips back without a write.
-// Done with no change flips back. Done with a change saves: Saving, then the front with the new value (fixture: always succeeds,
-// except with ?fail=1, where the back stays open with the error and keeps the slider values).
+// Done with no change flips back. Done with a change saves: a wheel on Done, then the front with the new value (fixture: always
+// succeeds, except with ?fail=1, where the back stays open with the red flag and keeps the slider values).
 const original = new Map();
 app.addEventListener("click", (e) => {
+  const sw = e.target.closest(".sw");
+  if (sw) return sw.setAttribute("aria-checked", String(sw.getAttribute("aria-checked") !== "true"));
   const open = e.target.closest("[data-open]");
   const act = e.target.closest("[data-act]");
   const el = e.target.closest(".card");
   if (!el) return;
   if (open) {
     original.set(el.dataset.key, [...el.querySelectorAll("input[type=range]")].map((i) => i.value));
-    resize(el, () => el.classList.add("flipped"), "--flip-in", "cubic-bezier(.3,.6,.2,1)");
+    el.classList.add("flipped");
     el.querySelector(".front").inert = true; el.querySelector(".back").inert = false;
     el.querySelector(`input[data-k="${open.dataset.open}"]`)?.focus({ preventScroll: true });
   } else if (act?.dataset.act === "cancel") close(el);
@@ -291,13 +311,14 @@ app.addEventListener("click", (e) => {
     const inputs = [...el.querySelectorAll("input[type=range]")];
     const before = original.get(el.dataset.key) ?? inputs.map((i) => i.defaultValue);
     if (inputs.every((i, n) => i.value === before[n])) return close(el);
-    act.disabled = true; act.innerHTML = `<span class="wheel" aria-hidden="true"></span>${T.saving}`;
+    el.querySelector(".flag")?.remove();
+    act.disabled = true; act.classList.remove("retry"); act.setAttribute("aria-label", T.saving); act.innerHTML = `<span class="wheel" aria-hidden="true"></span>`;
     inputs.forEach((i) => (i.disabled = true));
     setTimeout(() => {
       if (q.get("fail") === "1") {
-        act.disabled = false; act.textContent = T.retry; inputs.forEach((i) => (i.disabled = false));
-        const line = el.querySelector(".line");
-        line.className = "line err"; line.hidden = false; line.setAttribute("role", "alert"); line.textContent = T.failed;
+        act.disabled = false; act.removeAttribute("aria-label"); act.classList.add("retry"); act.textContent = T.retry;
+        inputs.forEach((i) => (i.disabled = false));
+        act.parentElement.insertAdjacentHTML("afterbegin", `<span class="flag" role="alert" aria-label="${T.failed}" title="${T.failed}">!</span>`);
         return;
       }
       const c = CARDS.find((x) => x.key === el.dataset.key);
@@ -310,29 +331,8 @@ app.addEventListener("click", (e) => {
     }, 700);
   }
 });
-// Height follows the face that shows: measure before and after the class change, then ease between them on the flip's
-// duration. Reduce motion: the height lands at once.
-function resize(el, change, durVar, easing) {
-  const inner = el.querySelector(".inner");
-  const h0 = inner.offsetHeight;
-  change();
-  const h1 = inner.offsetHeight;
-  if (h0 === h1 || reduce) return;
-  const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue(durVar));
-  inner.animate([{ height: `${h0}px` }, { height: `${h1}px` }], { duration: ms, easing });
-}
 function close(el) {
-  const out = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--flip-out"));
-  // closing keeps the back in the layout while it turns away, then the card returns to the front's height
-  el.classList.add("closing");
-  const inner = el.querySelector(".inner");
-  const h0 = inner.offsetHeight;
   el.classList.remove("flipped");
-  el.classList.remove("closing");
-  const h1 = inner.offsetHeight;
-  el.classList.add("closing");
-  if (h0 !== h1 && !reduce) inner.animate([{ height: `${h0}px` }, { height: `${h1}px` }], { duration: out, easing: "cubic-bezier(.4,0,.2,1)" });
-  setTimeout(() => el.classList.remove("closing"), reduce ? 150 : out);
   el.querySelector(".front").inert = false; el.querySelector(".back").inert = true;
   el.querySelector("[data-open]")?.focus({ preventScroll: true });
 }
@@ -351,15 +351,11 @@ app.addEventListener("keydown", (e) => {
 app.addEventListener("input", (e) => {
   const r = e.target.closest("input[type=range]");
   if (!r) return;
-  const el = r.closest(".card");
   r.style.setProperty("--p", `${r.value}%`);
   r.setAttribute("aria-valuetext", `${r.value}%`);
-  const out = el.querySelector(`output[for="${r.id}"]`);
+  const out = r.closest(".card").querySelector(`output[for="${r.id}"]`);
   out.textContent = `${r.value}%`;
   out.classList.toggle("changed", r.value !== r.defaultValue);
-  const any = [...el.querySelectorAll("input[type=range]")].some((i) => i.value !== i.defaultValue);
-  const note = el.querySelector(".line.note");
-  if (note) note.hidden = !any;
 });
 </script>
 </body>
