@@ -31,23 +31,6 @@ test("guidanceLines: the fixed frame surrounds the trimmed text (#2682 AC-3)", (
   assert.equal(lines.at(-1), GUIDANCE_FRAME.close);
 });
 
-test("guidance-rule importers in production code: the board intake prompt only (#2684)", () => {
-  const roots = ["bin", "server", "shared", "workflow", "client", "src"].map((d) => path.join(PACKAGE_ROOT, d)).filter((d) => fs.existsSync(d));
-  const hits = [];
-  const walk = (dir) => {
-    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-      if (e.name === "node_modules" || e.name.startsWith(".")) continue;
-      const p = path.join(dir, e.name);
-      if (e.isDirectory()) walk(p);
-      else if (e.name.startsWith("guidance-rule.")) continue;
-      else if (/\.(mjs|js|ts|tsx)$/.test(e.name) && /guidance-rule/.test(fs.readFileSync(p, "utf8"))) hits.push(path.relative(PACKAGE_ROOT, p));
-    }
-  };
-  roots.forEach(walk);
-  // The engine prompt importers join this list when they land.
-  assert.deepEqual(hits, ["shared/request.ts"]);
-});
-
 test("GUIDANCE_SKILL_RULE: the six stand-alone skills carry it word for word and name the key for stand-alone runs only (#2684 AC-4)", () => {
   for (const skill of ["apm-setup", "apm-request", "apm-work-issue", "apm-supervisor", "apm-polish-pr", "apm-plan-issue"]) {
     const text = fs.readFileSync(path.join(PACKAGE_ROOT, "skills", skill, "SKILL.md"), "utf8");

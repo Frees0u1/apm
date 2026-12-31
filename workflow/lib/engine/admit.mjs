@@ -67,6 +67,8 @@ export function admissionFact(kind, fields = {}) {
     threshold: fields.threshold ?? null,
     resetsAt: fields.resetsAt ?? null,
     by: fields.by ?? null,
+    // Only the probe kind carries the probe fact: the other facts keep their shape.
+    ...(kind === "probe" && fields.probe ? { probe: fields.probe } : {}),
   };
 }
 
@@ -224,7 +226,7 @@ function namedProvider(job, ctx, { reasons, refuse }) {
   }
   const st = statusOf(job.provider);
   if (!st.available) {
-    refuse(`quota: ${job.provider} unavailable (${st.detail})`, true, admissionFact("quota", { role: job.role, provider: job.provider, window: st.window ?? null, percent: st.percent ?? null, threshold: st.threshold ?? null, resetsAt: st.resetsAt ?? null, by: st.by ?? null }));
+    refuse(`quota: ${job.provider} unavailable (${st.detail})`, true, st.kind === "probe" ? admissionFact("probe", { role: job.role, provider: job.provider, probe: st.probe }) : admissionFact("quota", { role: job.role, provider: job.provider, window: st.window ?? null, percent: st.percent ?? null, threshold: st.threshold ?? null, resetsAt: st.resetsAt ?? null, by: st.by ?? null }));
     if (job.pinned) pinWait = { provider: job.provider };
   }
   return { provider: job.provider, providerReason: null, pinWait };
@@ -286,6 +288,7 @@ function noProviderFact(role, checked) {
   const first = checked[0] ?? null;
   if (!first) return null;
   if (String(first.st.detail ?? "").startsWith("paused (")) return admissionFact("paused", { role, provider: first.t, by: pauseBy(first.st.detail) });
+  if (first.st.kind === "probe") return admissionFact("probe", { role, provider: first.t, probe: first.st.probe });
   if (first.st.window != null || first.st.threshold != null) return admissionFact("quota", { role, provider: first.t, window: first.st.window ?? null, percent: first.st.percent ?? null, threshold: first.st.threshold ?? null, resetsAt: first.st.resetsAt ?? null, by: first.st.by ?? null });
   return null;
 }

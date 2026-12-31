@@ -288,6 +288,14 @@ function headOf(root) {
 
 export async function cleanup(cli) {
   const { flag, fail, usage, kit, print } = cli;
+  if (flag("--session-tmp") && !flag("--orphans")) {
+    // Needs no repository and no engine snapshot.
+    const { findSessionTmp, removeSessionTmp, describeSessionTmp } = await lib("session-tmp");
+    const dryRun = flag("--dry-run");
+    const result = dryRun ? findSessionTmp() : removeSessionTmp();
+    print(describeSessionTmp(result, { dryRun, json: flag("--json") }));
+    return result.probeError ? 1 : 0;
+  }
   const [{ loadRepoConfig, primaryRoot, stateDir }, { defaultProbe }, { cleanupOrphans }] = await Promise.all([kit(), lib("doctor"), lib("orphans")]);
   if (!flag("--orphans")) fail(`apm-flow cleanup: say what to clean\n${await usage("cleanup")}`);
   const config = loadRepoConfig();

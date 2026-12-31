@@ -1,6 +1,7 @@
-// The repository guidance rule: a formatter that frames the `guidance` config value for an engine brief. The value
+// The repository guidance rule: a formatter that frames the `guidance` config value for an agent prompt. The value
 // is repository preference text. The framing is fixed: the value never decides whether the framing is present.
-// Importers: the board intake prompt (shared/request.ts) and the skill text (GUIDANCE_SKILL_RULE below).
+// It lives in shared/ because the board imports it too (the board never imports workflow/). Importers: the board intake
+// prompt (shared/request.ts) and the engine rule (workflow/lib/engine/guidance-rule.mjs).
 
 // The sentence that every stand-alone skill carries word for word (test/guidance-rule.test.mjs). An engine-started run
 // gets the guidance in its prompt, or none: it never reads the key, so no run gets the guidance twice.

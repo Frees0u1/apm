@@ -218,7 +218,7 @@ export const SCHEMA = setHomes(obj({
   identity: oneOf(["human", "app"], { scope: "policy", default: "human" }),
   appSlug: str({ scope: "policy", default: "" }),
   agentPrefix: bool({ scope: "repo", default: true }),
-  guidance: str({ scope: "repo", default: "", max: GUIDANCE_MAX_LENGTH, noControl: true, doc: `repository guidance for agents: preferences only, at most ${GUIDANCE_MAX_LENGTH} characters, no control characters except newline and tab. It grants no authority. The board intake prompt and the stand-alone skills read it. Only the repository file .github/apm/config.yml sets it` }),
+  guidance: str({ scope: "repo", default: "", max: GUIDANCE_MAX_LENGTH, noControl: true, doc: `repository guidance for agents: preferences only, at most ${GUIDANCE_MAX_LENGTH} characters, no control characters except newline and tab. It grants no authority. The engine puts it in the prompts of the implementer, planner, verifier, reviewer, follow-up and supervisor roles. The board intake prompt and the stand-alone skills read it too. Only the repository file .github/apm/config.yml sets it` }),
   handoverPreflight: bool({ scope: "repo", default: true, doc: "Add the advisory handover preflight to implementer implementation and reviewer-findings turns" }),
   skillPreflight: bool({ scope: "repo", default: true, doc: "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)" }),
