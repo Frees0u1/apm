@@ -1,7 +1,7 @@
 // The pure part of the PR image viewer (client/image-viewer.ts): zoom, pan clamp, the move between images, the keys. Pure, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actualZoom, Gesture, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
+import { actualZoom, Gesture, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, shownImage, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
 
 const box = { width: 400, height: 300 };
 const image = { width: 1600, height: 1200 };
@@ -90,6 +90,30 @@ test("a pinch zooms about the centre, and a finger added or lifted starts the ge
   assert.equal(g.move([{ x: 100, y: 100 }], { x: 0, y: 0 }), null);
   g.end();
   assert.equal(g.move([{ x: 5, y: 5 }], { x: 0, y: 0 }), null);
+});
+
+test("a pinch zooms about the point where the fingers came down, not the box centre", () => {
+  const g = new Gesture();
+  g.bind({ fit: 0.25, pixelRatio: 1, image, box }, () => undefined);
+  // At 100% with the picture moved to its top-left corner; the fingers sit near the top-left of the 400 x 300 box, at (10, 10).
+  g.set({ zoom: 1, offset: { x: 600, y: 450 } });
+  assert.equal(g.move([{ x: 0, y: 10 }, { x: 20, y: 10 }], { x: 0, y: 0 }), null);
+  const next = g.move([{ x: -10, y: 10 }, { x: 30, y: 10 }], { x: 0, y: 0 });
+  assert.equal(next?.zoom, 2);
+  // The focal point is (-190, -140) from the centre. The image point under it stays: the offset is -190 - (-190 - 600) * 2 = 1390 and -140 - (-140 - 450) * 2 = 1040.
+  // Around the centre it would be 1200 and 900 (and the corner would slide away).
+  assert.deepEqual(next?.offset, { x: 1390, y: 1040 });
+  // The fingers moving together also move the picture.
+  assert.deepEqual(g.move([{ x: -20, y: 10 }, { x: 20, y: 10 }], { x: 0, y: 0 })?.offset, { x: 1380, y: 1040 });
+});
+
+test("the viewer shows an image only while it is still an asset image of the list", () => {
+  const list = [{ index: 0, kind: "asset" as const }, { index: 1, kind: "link" as const }, { index: 3, kind: "asset" as const }];
+  assert.equal(shownImage(3, list), 3);
+  assert.equal(shownImage(1, list), null);
+  assert.equal(shownImage(2, list), null);
+  assert.equal(shownImage(0, []), null);
+  assert.equal(shownImage(null, list), null);
 });
 
 test("a gesture with no geometry or no touch gives no view", () => {

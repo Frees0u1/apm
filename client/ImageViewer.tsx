@@ -69,7 +69,7 @@ function Viewer(p: { gallery: Gallery; img: PrImage; position: number; count: nu
   const name = imageName(img, p.position + 1, p.count, t);
   return (
     <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: BACKDROP }}>
-      <View accessibilityRole="image" accessibilityLabel={name} style={{ flex: 1 }}>
+      <View style={{ flex: 1 }}>
         {state.kind === "ready" ? <Stage uri={state.uri} name={name} onMove={p.onMove} position={p.position} count={p.count} reduceMotion={reduceMotion} />
           : (
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space[6] }}>
@@ -161,7 +161,7 @@ function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; positi
     onPanResponderTerminationRequest: () => false,
     onPanResponderRelease: () => gesture.end(),
     onPanResponderTerminate: () => gesture.end(),
-    onPanResponderMove: (e, g) => { gesture.move(e.nativeEvent.touches.map((x) => ({ x: x.pageX, y: x.pageY })), { x: g.dx, y: g.dy }); },
+    onPanResponderMove: (e, g) => { gesture.move(e.nativeEvent.touches.map((x) => ({ x: x.locationX, y: x.locationY })), { x: g.dx, y: g.dy }); },
   }));
 
   const ready = box && natural;

@@ -68,7 +68,7 @@ export class Gesture {
   set(view: View) { this.view = view; }
   end() { this.start = null; }
 
-  // `touches` are the touch points now, `drag` the move of the gesture since it began. The next view goes to the sink; it is also returned (null when there is none yet).
+  // `touches` are the touch points now, measured from the top-left corner of the picture area; `drag` the move of the gesture since it began. The next view goes to the sink; it is also returned (null when there is none yet).
   move(touches: readonly Point[], drag: Point): View | null {
     const next = this.next(touches, drag);
     if (next) this.sink?.(next);
@@ -89,7 +89,9 @@ export class Gesture {
     }
     if (second) {
       const zoom = clampZoom(s.view.zoom * (distance(first, second) / (s.dist || 1)), g.fit, g.pixelRatio);
-      const base = zoomAround(s.view.offset, s.view.zoom, zoom, { x: 0, y: 0 });
+      // The image point under the fingers when they came down stays under them: the zoom is about that point, measured from the box centre.
+      const focal = { x: s.mid.x - g.box.width / 2, y: s.mid.y - g.box.height / 2 };
+      const base = zoomAround(s.view.offset, s.view.zoom, zoom, focal);
       return { zoom, offset: clampOffset({ x: base.x + mid.x - s.mid.x, y: base.y + mid.y - s.mid.y }, zoom, g.image, g.box) };
     }
     return { zoom: this.view.zoom, offset: clampOffset({ x: s.view.offset.x + drag.x - s.drag.x, y: s.view.offset.y + drag.y - s.drag.y }, this.view.zoom, g.image, g.box) };
@@ -104,6 +106,10 @@ export function neighbor(position: number, dir: 1 | -1, count: number): number |
 
 // The images the viewer moves over: the `asset` ones only (a `link` image has no bytes to show). Returns their indexes in body order.
 export const viewable = (images: readonly { kind: "asset" | "link" }[]): number[] => images.flatMap((img, i) => (img.kind === "asset" ? [i] : []));
+
+// The image the viewer shows for the wanted index: the same index while it is still an `asset` image of the list, else null.
+export const shownImage = (wanted: number | null, images: readonly { index: number; kind: "asset" | "link" }[]): number | null =>
+  wanted !== null && images.some((img) => img.index === wanted && img.kind === "asset") ? wanted : null;
 
 // What a key does in the viewer: `{ close: true }` for Escape, `{ move: -1 | 1 }` for the arrows, null for any other key.
 // A key that does something is stopped by the caller: Escape must close the viewer only, so the review sheet under it stays open.

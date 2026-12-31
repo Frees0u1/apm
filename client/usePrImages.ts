@@ -3,7 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 import { prImage, type PrImageOutput, type PrSummary } from "../shared/contracts";
 import type { MessageKey } from "./i18n";
-import { shouldLoad } from "./image-viewer";
+import { shouldLoad, shownImage } from "./image-viewer";
 
 export type PrImage = PrSummary["images"][number];
 type ImageFailureReason = Extract<PrImageOutput, { ok: false }>["reason"];
@@ -37,7 +37,11 @@ export const FAILURE_TEXT: Record<ImageFailureReason, MessageKey> = {
 export function usePrImages(repo: string, number: number, headSha: string, images: readonly PrImage[]): Gallery {
   const image = useRpc(prImage);
   const [seen, setSeen] = useState<ReadonlySet<number>>(new Set());
-  const [open, setOpen] = useState<number | null>(null);
+  const [wanted, setOpen] = useState<number | null>(null);
+  // The viewer shows only an `asset` image that is still in the list. A push or an edit of the body can change the list: the viewer is then closed, so the sheet below answers to close and back again.
+  const open = shownImage(wanted, images);
+  // The wanted index is dropped at once, so the viewer does not reopen if the image comes back later (state adjusted during render).
+  if (wanted !== null && open === null) setOpen(null);
   const results = useQueries({
     queries: images.map((img) => ({
       queryKey: ["apm", "prImage", repo, number, headSha, img.index],
