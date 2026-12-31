@@ -104,7 +104,7 @@ export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheri
   };
 }
 
-export type MachineWriteResult = { applied: string[]; errors: { repo: string; error: string }[] };
+type MachineWriteResult = { applied: string[]; errors: { repo: string; error: string }[] };
 
 // Whether the machine profile row opens the picker. The picker lists every profile,
 // so the button shows whenever a profile exists, even with no active default.
