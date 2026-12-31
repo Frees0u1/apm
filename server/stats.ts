@@ -106,8 +106,8 @@ function readKey(checkout: string, window: StatsWindow, bounds: StatsBounds | un
 }
 
 // Day rows for another zone are the wrong days here: they are left out, the other figures stay.
-function sameZoneDays(delivery: DeliveryStats | null, zone: string): DeliveryStats | null {
-  if (!delivery?.days || delivery.days.timeZone === zone) return delivery;
+function sameZoneDays(delivery: DeliveryStats | null, zone: string | undefined): DeliveryStats | null {
+  if (!delivery?.days || !zone || delivery.days.timeZone === zone) return delivery;
   const rest = { ...delivery };
   delete rest.days;
   return rest;
@@ -200,7 +200,9 @@ export function createStats(deps: StatsDeps) {
       const delivery = deliveryStatsSchema.safeParse(out.delivery);
       const read: Read = {
         checkout, computedAt: new Date(deps.now()).toISOString(), since: out.since ?? null, runs: out.runs,
-        permissions: permissions.success ? permissions.data : null, delivery: delivery.success ? delivery.data : null,
+        permissions: permissions.success ? permissions.data : null,
+        // With bounds the CLI reads the zone from the repository config: day rows for another zone than the bounds name are left out.
+        delivery: sameZoneDays(delivery.success ? delivery.data : null, bounds?.timeZone),
       };
       await deps.saved?.save(key, { checkout, window, ...(bounds ? { bounds } : {}), read }).catch((e) => ignore("a read that could not be saved is still shown", e));
       return read;

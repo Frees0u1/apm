@@ -884,3 +884,14 @@ test("stats server: a saved read is served only for the same bounds, and day row
   const plain = await cold(new Map([[KEY, saved(b7, ZONE)]]));
   assert.equal(plain.r.status === "ok" && plain.r.stale, undefined);
 });
+
+test("stats server: a fresh read with bounds drops day rows that the CLI built for another zone", async () => {
+  const mk = (zone: string) => fake({ timeZone: () => ZONE, run: async () => JSON.stringify({ since: SINCE, runs: [run({ issue: 1 })], delivery: { ...delivery, days: days(zone) } }) });
+  const same = mk(ZONE);
+  const a = await same.stats.agentStats(same.api, { repo: "acme/widgets", window: "7d", bounds: b7 });
+  assert.equal(a.status === "ok" && a.delivery?.days?.rows.length, 1);
+  const other = mk("Asia/Tokyo");
+  const b = await other.stats.agentStats(other.api, { repo: "acme/widgets", window: "7d", bounds: b7 });
+  assert.equal(b.status === "ok" && b.delivery?.merged, 2, "the figures stay");
+  assert.equal(b.status === "ok" && b.delivery?.days, undefined);
+});
