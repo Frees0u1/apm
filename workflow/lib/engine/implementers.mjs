@@ -521,16 +521,17 @@ export function freshSession(state, issue, by, now = Date.now()) {
 // on a turn waiting for quota): a turn still waiting on quota gives way and its events go back to the inbox, the binding
 // is re-pinned, and the next turn goes to a session on `target` (carrying the old conversation where the backend can
 // fork it, else reading the issue's state on GitHub). Returns the binding, or null when the issue has none.
-export function moveImplementer(engine, issue, target, { by, why, pr = null, refuseIfActive = false }, now = Date.now()) {
+export function moveImplementer(engine, issue, target, { by, why, pr = null, refuseIfActive = false, model = null, thinking = null }, now = Date.now()) {
   const { state } = engine;
   // Re-pin first under the binding lock (when refuseIfActive is set, the active-turn check runs on the exact
   // binding version being mutated so a concurrent beginTurn cannot be overwritten or produce a second run).
-  const b = repinBinding(state, issue, { provider: target, refuseIfActive }, by, now);
+  const b = repinBinding(state, issue, { provider: target, model, thinking, refuseIfActive }, by, now);
   if (!b) return null;
   // Every suspended run of the issue gives way, not only the current turn: a detached one (a revived run, an old turn)
   // would else keep the issue's target and resume on the provider it was moved from.
-  for (const run of listRuns(engine.dir, { state: "suspended" }).filter((r) => r.role === "implementer" && r.ref?.issue === issue)) {
-    transition(engine.dir, run.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
+  const runsTarget = engine.dir ?? state;
+  for (const run of listRuns(runsTarget, { state: "suspended" }).filter((r) => r.role === "implementer" && r.ref?.issue === issue)) {
+    transition(runsTarget, run.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
     if (b.turn?.run === run.run) requeueTurn(state, run, `moved to ${target} by ${by}`, now, { countRecovery: false });
   }
   approveReplacement(state, issue, by, now);
