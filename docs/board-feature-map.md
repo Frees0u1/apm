@@ -36,13 +36,13 @@ The count at its corner is the open machine items. Zero stays hidden. The button
 
 ## Machine page
 
-Component `MachinePage` in `client/MachinePage.tsx`.
+Component `WarningList` in `client/MachineHostPanel.tsx`.
 
 The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.
 
 | Name | Kind |
 |---|---|
-| Machine page › Back | control |
+| Machine page › Copy the fix | control |
 
 ## Repository title
 

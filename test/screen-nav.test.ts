@@ -114,13 +114,41 @@ test("the clears return the same state when nothing is left to clear", () => {
   assert.equal(run(s, { type: "clearHighlight" }).highlight, null);
 });
 
-test("Machine opens over any view, toggles closed, and a view leaves it", () => {
+test("Machine opens over any view, toggles closed, and any view tab leaves it", () => {
   const open = run(initialNav, { type: "showView", view: "tasks" }, { type: "openMachine" });
   assert.equal(open.panel, "machine");
   assert.equal(open.view, "tasks");
-  assert.equal(run(open, { type: "closePanel" }).panel, null);
-  assert.equal(run(open, { type: "showView", view: "stats" }).panel, null);
+  // Machine button exit: closePanel leaves Machine and returns to the prior view.
+  const toggled = run(open, { type: "closePanel" });
+  assert.equal(toggled.panel, null);
+  assert.equal(toggled.view, "tasks");
+  // View tab exit to a different tab leaves Machine and opens that view.
+  const otherTab = run(open, { type: "showView", view: "stats" });
+  assert.equal(otherTab.panel, null);
+  assert.equal(otherTab.view, "stats");
+  // View tab exit to the prior tab also leaves Machine and opens that view.
+  const sameTab = run(open, { type: "showView", view: "tasks" });
+  assert.equal(sameTab.panel, null);
+  assert.equal(sameTab.view, "tasks");
   assert.equal(run(initialNav, { type: "openPanel", panel: "settings" }, { type: "openMachine" }).panel, "machine");
+});
+
+test("MachinePage has no Back button or onBack prop and keeps the Machine heading", () => {
+  const pageSrc = readFileSync(new URL("../client/MachinePage.tsx", import.meta.url), "utf8");
+  assert.match(pageSrc, /export function MachinePage\(\)/);
+  assert.doesNotMatch(pageSrc, /\bonBack\b/);
+  assert.doesNotMatch(pageSrc, /ChevronLeft|common\.back|backA11y/);
+  assert.match(pageSrc, /accessibilityRole="header"[\s\S]*shell\.machine\.title/);
+  const screenSrc = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(screenSrc, /<MachinePage[^>]*onBack/);
+  assert.match(screenSrc, /\{machineOpen \? <MachinePage \/> : content\}/);
+  assert.match(screenSrc, /machine: \(\) => <MachinePage \/>/);
+});
+
+test("Screen: the reduced toolbar toggles Machine closed with no repository", () => {
+  const src = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
+  assert.match(src, /const toggleMachine = \(\) => guard\(\(\) => dispatch\(machineOpen \? \{ type: "closePanel" \} : \{ type: "openMachine" \}\)\)/);
+  assert.match(src, /const noRepoShell = \(content: ReactNode\) => \([\s\S]*<MachineButton open=\{machineOpen\} onPress=\{toggleMachine\} \/>[\s\S]*\{machineOpen \? <MachinePage \/> : content\}/);
 });
 
 test("switchRepo keeps the Machine page open and still drops the repository requests", () => {
