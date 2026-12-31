@@ -365,7 +365,7 @@ function handoffText(args, code) {
   }
 }
 
-const ACTION_ERRORS = new Set(["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NO_TARGET", "INVALID_ANSWER", "INVALID_DRAFT"]);
+const ACTION_ERRORS = new Set(["NO_RUN", "ENDED", "NOT_PENDING", "NOT_WAITING", "NOT_STUCK", "NO_TARGET", "INVALID_ANSWER", "INVALID_DRAFT"]);
 
 async function executeRunAction({ sub, id, request, answer, by, option, flag, fail, engine, backend, entry }) {
   try {

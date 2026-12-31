@@ -272,25 +272,29 @@ test("a binding made before `browser` existed learns it from the issue plan, and
   assert.equal(decisions.openDecisions(dir)[0].kind, "implementer-handoff");
 });
 
-test("repinBinding clears stale refusal and moveImplementer refuses when an active run holds the turn (#2647)", async (t) => {
+test("repinBinding clears stale refusal, refuseIfActive rejects active turns atomically, and default moveImplementer keeps detached suspended-run handoff working (#2647)", async (t) => {
   const { dir, engine, run } = await suspendedOnAgy(t, { quota: false });
   const st = filesState(dir);
-  // Active run holds b.turn: moveImplementer must refuse with NOT_STUCK and leave binding and inbox untouched.
+  // Active run holds b.turn: moveImplementer with refuseIfActive throws NOT_STUCK atomically inside editBinding and leaves binding and inbox untouched.
   const before = implementers.readBinding(st, 12);
   assert.throws(
-    () => implementers.moveImplementer({ ...engine, state: st }, 12, "claude", { by: "alice", why: "handoff" }, engine.now()),
+    () => implementers.moveImplementer({ ...engine, state: st }, 12, "claude", { by: "alice", why: "handoff", refuseIfActive: true }, engine.now()),
     { code: "NOT_STUCK", message: /already has an active implementer turn/ },
   );
   const after = implementers.readBinding(st, 12);
   assert.equal(after.provider, before.provider);
   assert.equal(after.inbox.length, before.inbox.length);
 
+  // Default moveImplementer (used by suspended-run handOffRun and quota-handoff answers) does not throw NOT_STUCK.
+  const moved = implementers.moveImplementer({ ...engine, state: st }, 12, "claude", { by: "alice", why: "suspended run handoff" }, engine.now());
+  assert.equal(moved.provider, "claude");
+
   // Once the turn is cleared and a refusal is recorded, repinBinding removes the stale refusal immediately.
   runs.transition(dir, run, "cancelled", { note: "done" }, engine.now());
   implementers.editBinding(st, 12, (b) => ({ ...b, turn: null }), engine.now());
   implementers.postEvent(st, 12, { key: "ev1", kind: "revise", source: "maintainer", text: "go" }, engine.now());
-  implementers.setRefusal(st, 12, { kind: "revise", reasons: ["quota: agy:gemini unavailable"], selfClearing: true, pinWait: "agy:gemini" }, engine.now());
+  implementers.setRefusal(st, 12, { kind: "revise", reasons: ["quota: claude unavailable"], selfClearing: true, pinWait: "claude" }, engine.now());
   assert.ok(implementers.readBinding(st, 12).refusal);
-  implementers.repinBinding(st, 12, { provider: "claude" }, "alice", engine.now());
+  implementers.repinBinding(st, 12, { provider: "agy:gemini" }, "alice", engine.now());
   assert.equal(implementers.readBinding(st, 12).refusal, undefined);
 });

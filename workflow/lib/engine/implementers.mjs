@@ -485,10 +485,16 @@ export function settleHandover(state, issue, head, now = Date.now()) {
 // Changes the issue's pinned provider, model and thinking: only on the maintainer's answer to an implementer-handoff
 // decision (recovery step 4, tick.mjs handoffDecision). The next turn goes to a replacement on the new model, carrying
 // the old conversation where the backend can fork it; without a model, the replacement's resolved model is pinned.
-export function repinBinding(state, issue, { provider, model = null, thinking = null }, by, now = Date.now()) {
+export function repinBinding(state, issue, { provider, model = null, thinking = null, refuseIfActive = false }, by, now = Date.now()) {
   if (!provider) throw new Error("a re-pin names the provider");
   const b = editBinding(state, issue, (b, cur) => {
     if (!cur) return null;
+    if (refuseIfActive) {
+      const turn = cur.turn?.run ? readRun(state, cur.turn.run) : null;
+      if (turn && ACTIVE_STATES.includes(turn.state)) {
+        throw Object.assign(new Error(`#${issue} already has an active implementer turn (${turn.run}, ${turn.state}); nothing moved`), { code: "NOT_STUCK" });
+      }
+    }
     remember(b, "repin", now, { by, from: { provider: b.provider, model: b.model }, to: { provider, model } });
     delete b.refusal;
     return Object.assign(b, { provider, model, thinking });
@@ -515,22 +521,18 @@ export function freshSession(state, issue, by, now = Date.now()) {
 // on a turn waiting for quota): a turn still waiting on quota gives way and its events go back to the inbox, the binding
 // is re-pinned, and the next turn goes to a session on `target` (carrying the old conversation where the backend can
 // fork it, else reading the issue's state on GitHub). Returns the binding, or null when the issue has none.
-export function moveImplementer(engine, issue, target, { by, why, pr = null }, now = Date.now()) {
+export function moveImplementer(engine, issue, target, { by, why, pr = null, refuseIfActive = false }, now = Date.now()) {
   const { state } = engine;
-  const b = readBinding(state, issue);
+  // Re-pin first under the binding lock (when refuseIfActive is set, the active-turn check runs on the exact
+  // binding version being mutated so a concurrent beginTurn cannot be overwritten or produce a second run).
+  const b = repinBinding(state, issue, { provider: target, refuseIfActive }, by, now);
   if (!b) return null;
-  // Never re-pin or append a move event if an active run already holds this binding's turn.
-  const turn = b.turn?.run ? readRun(state, b.turn.run) : null;
-  if (turn && ACTIVE_STATES.includes(turn.state)) {
-    throw Object.assign(new Error(`#${issue} already has an active implementer turn (${turn.run}, ${turn.state}); nothing moved`), { code: "NOT_STUCK" });
-  }
   // Every suspended run of the issue gives way, not only the current turn: a detached one (a revived run, an old turn)
   // would else keep the issue's target and resume on the provider it was moved from.
   for (const run of listRuns(engine.dir, { state: "suspended" }).filter((r) => r.role === "implementer" && r.ref?.issue === issue)) {
     transition(engine.dir, run.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
     if (b.turn?.run === run.run) requeueTurn(state, run, `moved to ${target} by ${by}`, now, { countRecovery: false });
   }
-  repinBinding(state, issue, { provider: target }, by, now);
   approveReplacement(state, issue, by, now);
   postEvent(state, issue, {
     key: `move:${issue}@${new Date(now).toISOString()}`, kind: (pr ?? b.pr) ? "revise" : "implement", source: "maintainer", pr: pr ?? b.pr ?? null,

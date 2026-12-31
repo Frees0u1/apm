@@ -423,13 +423,8 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
     try {
       // The resume message of a suspended run may have been delivered: it never gives way (Quota, spec/engine.md).
       if (row.delivering) throw new Error("a resume message of its suspended run may have been delivered; try again once the backend confirms it");
-      const current = readBinding(st, row.issue);
-      const activeTurn = current?.turn?.run ? readRun(st, current.turn.run) : null;
-      if (activeTurn && ACTIVE_STATES.includes(activeTurn.state)) {
-        throw Object.assign(new Error(`#${row.issue} already has an active implementer turn (${activeTurn.run}, ${activeTurn.state}); nothing moved`), { code: "NOT_STUCK" });
-      }
       const pick = pickHandoffTarget(engine, row, to, now);
-      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr }, now);
+      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr, refuseIfActive: true }, now);
       st.events.append({ kind: "implementer.handoff", issue: row.issue, by, from: row.provider, to: pick.target }, now);
       return { issue: row.issue, from: row.provider, to: pick.target, available: pick.available };
     } catch (e) {

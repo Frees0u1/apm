@@ -412,6 +412,8 @@ test("queuedWaitText and handOffTargetLabel format quota, pause, and dropped rea
   const base = { role: "implementer", phase: "revise", issue: 2600, pr: 2621, attempt: 1, at: iso(0), reasons: [] as string[], selfClearing: true, provider: "claude", resetsAt: null as string | null, handoff: [] };
   const quotaJob = { ...base, reasons: ["quota: claude unavailable"], resetsAt: "2026-12-31T00:30:00.000Z" };
   assert.match(queuedWaitText(t, quotaJob, Date.parse("2026-12-31T00:00:00.000Z"), "Asia/Singapore"), /Waiting for claude quota · resets .*08:30/);
+  const pausedAndQuota = { ...base, reasons: ["paused: claude (maintenance)", "quota: claude unavailable (5h 100% >= 90%)"], resetsAt: "2026-12-31T00:30:00.000Z" };
+  assert.match(queuedWaitText(t, pausedAndQuota, Date.parse("2026-12-31T00:00:00.000Z"), "Asia/Singapore"), /Waiting on claude \(paused\) · Waiting for claude quota · resets .*08:30/);
   assert.equal(queuedWaitText(t, { ...base, reasons: ["paused: maintenance"] }, NOW), "Waiting on claude (paused)");
   assert.equal(queuedWaitText(t, { ...base, reasons: ["provider policy: claude is not in the active profile"] }, NOW), "claude is not in the active profile");
   assert.equal(handOffTargetLabel(t, { target: "codex", available: true, detail: null }), "Hand off to codex");
@@ -420,6 +422,7 @@ test("queuedWaitText and handOffTargetLabel format quota, pause, and dropped rea
 
   const i18n = createI18n(CATALOGS);
   i18n.setLanguage("zh-CN");
+  assert.match(queuedWaitText(i18n.t, pausedAndQuota, Date.parse("2026-12-31T00:00:00.000Z"), "Asia/Singapore"), /等待 claude（已暂停） · 等待 claude 额度 · .*08:30重置/);
   assert.equal(queuedWaitText(i18n.t, { ...base, reasons: ["paused: maintenance"] }, NOW), "等待 claude（已暂停）");
   assert.equal(queuedWaitText(i18n.t, { ...base, reasons: ["provider policy: claude is not in the active profile"] }, NOW), "claude 不在当前配置档中");
   assert.equal(handOffTargetLabel(i18n.t, { target: "agy:gemini", available: false, detail: "paused: maintenance" }), "交接给 agy:gemini（已暂停）");

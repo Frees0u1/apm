@@ -500,6 +500,22 @@ test("panel: refused bound implementer carries provider, resetsAt and handoff ta
   assert.equal("handoff" in panelState(input).queued[0], false);
 });
 
+test("panel: capacity-only refusal on a bound implementer whose pinned provider can take work omits handoff and provider (#2647)", (t) => {
+  const { dir, store, config } = setup(t);
+  const multi = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {} } };
+  const state = filesState(dir);
+  postEvent(state, 12, { key: "r1", kind: "revise", head: "a".repeat(40), source: "verifier", pr: 30, text: "fix" }, T0);
+  editBinding(state, 12, (b) => ({ ...b, provider: "claude" }), T0);
+  setRefusal(state, 12, { kind: "revise", reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }, T0);
+  const input = { config: multi, dir, store, now: T0 };
+  for (const [name, q] of [["panelState", panelState(input).queued], ["livePanelState", livePanelState(input).queued], ["liveRunsPart", liveRunsPart(input).queued]]) {
+    assert.equal(q.length, 1, name);
+    assert.equal("handoff" in q[0], false, name);
+    assert.equal("provider" in q[0], false, name);
+    assert.equal("resetsAt" in q[0], false, name);
+  }
+});
+
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {
   const { dir, store, config } = setup(t);
   writeJson(path.join(dir, "snapshot.json"), {

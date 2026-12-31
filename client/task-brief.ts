@@ -290,19 +290,15 @@ export function queuedHandoffOf(
 export function queuedWaitText(t: T, job: QueuedJob, now: number, timeZone?: string): string {
   const provider = job.provider ?? t("brief.handOff.itsProvider");
   const reasons = job.reasons ?? [];
+  const hasDropped = reasons.some((r) => /not in the active profile/i.test(r));
+  const hasPaused = reasons.some((r) => /paused/i.test(r));
   const hasQuota = Boolean(job.resetsAt) || reasons.some((r) => /^quota:|out of quota/i.test(r));
-  if (hasQuota) {
-    return handOffText(t, provider, job.resetsAt ? clock(job.resetsAt, now, t, timeZone) : null);
-  }
-  if (reasons.some((r) => /not in the active profile/i.test(r))) {
-    return t("brief.handOff.waitingDropped", { provider });
-  }
-  if (reasons.some((r) => /paused/i.test(r))) {
-    return t("brief.handOff.waitingPaused", { provider });
-  }
-  if (reasons[0]) {
-    return t("brief.handOff.waitingReason", { provider, reason: reasons[0] });
-  }
+  const parts: string[] = [];
+  if (hasDropped) parts.push(t("brief.handOff.waitingDropped", { provider }));
+  if (hasPaused) parts.push(t("brief.handOff.waitingPaused", { provider }));
+  if (hasQuota) parts.push(handOffText(t, provider, job.resetsAt ? clock(job.resetsAt, now, t, timeZone) : null));
+  if (parts.length) return parts.join(" · ");
+  if (reasons[0]) return t("brief.handOff.waitingReason", { provider, reason: reasons[0] });
   return handOffText(t, provider, null);
 }
 
