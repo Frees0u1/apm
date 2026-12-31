@@ -85,6 +85,27 @@ test("turn text names the current head, what to handle and the previous handover
   assert.match(impl.turnText({ kind: "implement", head: null, previousHandoverHead: null, events: [] }).join("\n"), /Previous handover head: none/);
 });
 
+test("accept turn: the accept event and a sync-main event on one PR tell the implementer to build the design (#2716)", (t) => {
+  const dir = tmp(t);
+  const accept = impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, phase: "implement", cause: "signal:pr-30@2026-12-31T00:00:00Z" });
+  assert.equal(accept.kind, "implement");
+  assert.match(accept.text, /accepted the design on PR #30/);
+  assert.match(accept.text, /Build the accepted design on this same PR/);
+  assert.match(accept.text, /not the build/);
+  assert.match(accept.text, /Design-only reason:/);
+  // Other events keep their old text.
+  assert.match(impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, phase: "revise", cause: "signal:pr-30@x" }).text, /address every open maintainer comment/);
+  assert.match(impl.eventFromJob({ role: "implementer", issue: 12, phase: "implement", cause: "signal:issue-12@x" }).text, /continue with that answer/);
+  assert.doesNotMatch(impl.eventFromJob({ role: "implementer", issue: 12, pr: 30, phase: "implement", cause: "start:alice" }).text, /accepted the design/);
+  impl.postEvent(filesState(dir), 12, { ...accept, head: null, pr: 30 }, T0);
+  impl.postEvent(filesState(dir), 12, { key: "sync", kind: "sync-main", head: H1, source: "engine", text: impl.syncMainText("PR #30 conflicts with main.", "main"), pr: 30 }, T0);
+  const plan = impl.planTurn(impl.readBinding(filesState(dir), 12), H1);
+  assert.equal(plan.kind, "sync-main");
+  const text = impl.turnText({ kind: plan.kind, head: H1, previousHandoverHead: null, events: plan.events }).join("\n");
+  assert.match(text, /Build the accepted design on this same PR/);
+  assert.match(text, /A merge alone does not build an accepted design/);
+});
+
 test("budgets: past a bounded loop the binding stalls; the maintainer's next event lifts it", (t) => {
   const dir = tmp(t);
   const ci = [{ key: "x", kind: "ci-fix", head: H1, source: "ci" }];

@@ -144,8 +144,17 @@ export function syncMainText(cause, base) {
     "- Tests: run the full suite on the merge head. Make the local test record name that head.",
     "- Verification: make the Verification artifacts (for example an engine trace or screenshots) cover that head, or state why they do not apply.",
     "Then push, and hand back awaiting-approval: the new head is verified and approved anew.",
+    "A merge alone does not build an accepted design. If the accepted design of this PR is not built yet, build it in this turn. Or state the reason for design-only: a `Design-only reason:` line in the PR body and the same reason in your report.",
   ].join("\n");
 }
+
+// The text of the event that the accept of a design draft makes (a maintainer signal that starts an implement turn on a PR).
+export const acceptText = (pr) => [
+  `The maintainer accepted the design on PR #${pr}.`,
+  "Build the accepted design on this same PR. This is the default.",
+  "A merge with the default branch, or a fix of a conflict, is not the build.",
+  "Hand back design-only (`Refs #<n>`) only for a stated reason, for example a build too large for one PR that needs a split. Put a `Design-only reason:` line in the PR body and give the same reason in your report.",
+].join("\n");
 
 const remember = (b, what, now, extra = {}) => {
   b.history = [...(b.history || []), { at: new Date(now).toISOString(), what, ...extra }].slice(-HISTORY_MAX);
@@ -251,9 +260,11 @@ export const sourceOf = (job) => {
 export function eventFromJob(job) {
   const kind = TURN_KINDS.includes(job.phase) ? job.phase : job.pr ? "revise" : "implement";
   const source = sourceOf(job);
-  const text = job.text ?? (source === "maintainer"
+  const accepted = kind === "implement" && job.pr && source === "maintainer" && String(job.cause ?? "").startsWith("signal:");
+  const plain = source === "maintainer"
     ? (job.pr ? `The maintainer commented on PR #${job.pr}: address every open maintainer comment.` : `The maintainer answered on issue #${job.issue}: continue with that answer.`)
-    : `${kind} requested by ${job.cause ?? "the engine"}.`);
+    : `${kind} requested by ${job.cause ?? "the engine"}.`;
+  const text = job.text ?? (accepted ? acceptText(job.pr) : plain);
   return { key: job.cause ? `${kind}:${job.cause}` : null, kind, head: job.head ?? null, source, text, pr: job.pr ?? null };
 }
 
