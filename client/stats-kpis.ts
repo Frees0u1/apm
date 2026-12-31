@@ -8,7 +8,7 @@ import type { InfoTipContent } from "./info-tip.ts";
 import type { ViewWindow } from "./stats-bounds.ts";
 
 export type KpiKey = "merged" | "cycleMedianMs" | "firstPassRate" | "findingsPerPr";
-export type Kpi = { key: KpiKey; label: string; value: number | null; text: string; change: string | null; good: boolean | null; trend: (number | null)[] };
+type Kpi = { key: KpiKey; label: string; value: number | null; text: string; change: string | null; good: boolean | null; trend: (number | null)[] };
 
 const num = (n: number) => String(Math.round(n * 10) / 10);
 const hours = (ms: number) => (ms < 36e5 ? `${Math.round(ms / 6e4)}m` : `${num(ms / 36e5)}h`);
@@ -51,7 +51,7 @@ export function kpis(d: DeliveryStats, t: Translate): Kpi[] {
 
 /* ---------- The hero row (docs/design.md 13.2) ---------- */
 
-export type TileKey = "merged" | "cycleMedianMs" | "firstPassRate" | "cost";
+type TileKey = "merged" | "cycleMedianMs" | "firstPassRate" | "cost";
 export type TipId = "merged" | "cycle" | "firstPass" | "cost" | "delivery" | "byAgent" | "permissions" | "costWent";
 // A hero tile: a delivery figure with its denominator line, or the cost tile (value in dollars, `sub` its muted line, no change).
 export type HeroTile = Omit<Kpi, "key"> & { key: TileKey; denom: string; sub: string | null; tip: TipId; unpriced: boolean };
@@ -89,7 +89,7 @@ export function heroTiles(data: AgentStats, window: ViewWindow, t: Translate): H
 /* ---------- Delivery by day (13.3 item 1) ---------- */
 
 export type DayRow = { key: KpiKey; label: string; text: string; change: string | null; good: boolean | null; points: (number | null)[]; chart: "bars" | "line" | null };
-export type DeliveryDays = { rows: DayRow[]; days: string[]; empty: boolean };
+type DeliveryDays = { rows: DayRow[]; days: string[]; empty: boolean };
 
 function chartOf(key: KpiKey, window: ViewWindow): DayRow["chart"] {
   if (window === "yesterday") return null;

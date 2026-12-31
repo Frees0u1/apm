@@ -175,7 +175,7 @@ function IssueRows({ repo, rows }: { repo: string; rows: IssueRow[] }) {
   );
 }
 
-export type MoreIssues = { rows: IssueRow[]; busy: boolean; error: string | null; enabled: boolean; load(): void };
+type MoreIssues = { rows: IssueRow[]; busy: boolean; error: string | null; enabled: boolean; load(): void };
 
 // Where the cost went (13.3 item 9): By role and By issue side by side, one above the other on a phone. Show more adds a page of
 // issues with the bounds of the first page, and is gone when every issue is on the list.
