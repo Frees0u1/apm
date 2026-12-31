@@ -1,0 +1,378 @@
+// Isolation checks of the Eva experiment permission gate (docs/development.md, "Testing Eva isolation").
+// With no grant, a repository shows no experimental activity. With one grant, only one capability of one exact
+// repository is open, and a revoked grant stops at once. Every no-grant check has a control case that shows it can fail.
+// Temporary homes only: no port, no socket, no network, no real gh and no model call.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import test, { mock } from "node:test";
+import { pathToFileURL } from "node:url";
+import { settingsPath } from "../workflow/lib/config/paths.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { evaCounts } from "../workflow/lib/cli/eva.mjs";
+import { deliveryStats } from "../workflow/lib/delivery-stats.mjs";
+import * as decisions from "../workflow/lib/engine/decisions.mjs";
+import { scheduleStep } from "../workflow/lib/engine/follow-ups.mjs";
+import { nonBlockingStep } from "../workflow/lib/engine/non-blocking.mjs";
+import { enqueueJobs } from "../workflow/lib/engine/queue.mjs";
+import { readQueue, tick } from "../workflow/lib/engine/tick.mjs";
+import { EVA_CAPABILITIES, experimentDir, experimentGrant } from "../workflow/lib/eva-gate.mjs";
+import { PACKAGE_ROOT } from "./workflow-cli-helper.mjs";
+import { attachStore, setup } from "./engine-tick-helper.mjs";
+import { REPO, eva, gen, makeState, useEvaTmp } from "./eva-report-helper.mjs";
+import { SLUG, cleanInit, fingerprint, load, loadVariant, machine, snapshot, store, upgrade, writeVariant } from "./scans/scenario-helpers.mjs";
+
+useEvaTmp();
+
+const OTHER = "acme/other";
+const FORK = "fork-owner/gadgets";
+const GRANT = { repos: { [SLUG]: { experiments: { eva: { enabled: true, replay: true } } } } };
+const grantOf = (m, capability, slug = SLUG) => experimentGrant({ env: m.env, slug, capability });
+
+// ---- The import graph ------------------------------------------------------------------------------------------
+
+// A module is an experiment module when a folder of its path, or its own name, says "experiment".
+const EXPERIMENT = /(^|\/)experiments?(\/|[.-][^/]*$|$)/;
+// Entry points that a shipped command or the engine starts. Only static imports count: a lazy `import()` is a
+// call at run time, and no grant has been checked before it.
+const ENTRIES = ["bin/apm-flow.mjs", "bin/cli.mjs", "workflow/lib/engine/tick.mjs", "workflow/lib/eva-gate.mjs"];
+const STATIC_IMPORT = /(?:^|\n)\s*(?:import|export)\s+(?:[^;"']*?\sfrom\s*)?["']([^"']+)["']/g;
+const SUFFIXES = ["", ".mjs", ".js", ".ts", ".mts", "/index.mjs", "/index.js"];
+
+// Walks the static imports from `entries` under `root`. Returns the set of reached files (root-relative).
+function walkImports(root, entries) {
+  const seen = new Set();
+  const visit = (rel) => {
+    if (seen.has(rel)) return;
+    seen.add(rel);
+    const file = path.join(root, rel);
+    if (!/\.(mjs|js|ts|mts)$/.test(rel) || !fs.existsSync(file)) return;
+    for (const [, spec] of fs.readFileSync(file, "utf8").matchAll(STATIC_IMPORT)) {
+      if (!spec.startsWith(".")) continue;
+      const base = path.join(path.dirname(rel), spec);
+      const hit = SUFFIXES.map((s) => base + s).find((p) => fs.existsSync(path.join(root, p)) && fs.statSync(path.join(root, p)).isFile());
+      if (hit) visit(hit);
+    }
+  };
+  for (const e of entries) visit(e);
+  return seen;
+}
+
+test("no grant: no static import path from the engine and CLI entry points reaches an experiment module", () => {
+  const reached = walkImports(PACKAGE_ROOT, ENTRIES);
+  // The walk must see the real program: a wrong entry list or a broken pattern would reach almost nothing.
+  assert.ok(reached.size > 150, `the walk reached ${reached.size} modules`);
+  for (const must of ["workflow/lib/engine/tick.mjs", "workflow/lib/engine/follow-ups.mjs", "workflow/lib/eva-gate.mjs", "workflow/lib/config/settings.mjs"]) assert.ok(reached.has(must), `${must} is reached`);
+  assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), []);
+  // The gate itself imports no module of the engine, of the Eva collectors or of an experiment.
+  const gate = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow/lib/eva-gate.mjs"), "utf8");
+  const gateImports = [...gate.matchAll(STATIC_IMPORT)].map((m) => m[1]);
+  assert.deepEqual(gateImports.sort(), ["./config/paths.mjs", "./config/settings.mjs", "node:path"]);
+});
+
+test("control: the import walk finds an experiment module that an entry imports, directly or by a chain, and skips a lazy import", () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(eva.tmp, "graph-")));
+  const put = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), text);
+  };
+  put("main.mjs", 'import "./a.mjs";\nexport * from "./b/index.mjs";\nconst later = () => import("./experiments/lazy.mjs");\n');
+  put("a.mjs", 'import { x } from "./chain.mjs";\nexport const a = x;\n');
+  put("chain.mjs", 'import { replay } from "./experiments/replay.mjs";\nexport const x = replay;\n');
+  put("b/index.mjs", "export const b = 1;\n");
+  put("experiments/replay.mjs", "export const replay = 1;\n");
+  put("experiments/lazy.mjs", "export const lazy = 1;\n");
+  const reached = walkImports(root, ["main.mjs"]);
+  assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), ["experiments/replay.mjs"]);
+  assert.ok(reached.has("b/index.mjs") && reached.has("chain.mjs"));
+  assert.equal(reached.has("experiments/lazy.mjs"), false, "a lazy import() is not a static edge");
+  // The name pattern: a folder, a file and a prefixed file count. A word that only contains the text does not.
+  for (const p of ["a/experiments/x.mjs", "experiment.mjs", "lib/experiments.mjs", "lib/experiment-replay.mjs"]) assert.ok(EXPERIMENT.test(p), p);
+  for (const p of ["workflow/lib/eva-gate.mjs", "scripts/eva/report.mjs", "workflow/lib/experimental-notes.mjs"]) assert.equal(EXPERIMENT.test(p), false, p);
+});
+
+// ---- No grant: the same product ---------------------------------------------------------------------------------
+
+test("no grant: a fresh install and an upgrade give the prompts, policies, schedule and dispatch of the default config", () => {
+  const stack = "stack-go";
+  const fresh = machine();
+  const old = machine();
+  try {
+    // The upgrade fixture has an old-layout profile with a capacity of 3: the default is built with the same profile.
+    const same = { profile: { dispatch: { capacity: { implementer: 3 } } } };
+    const base = loadVariant(machine(), stack, same);
+    const installed = load(cleanInit(fresh, stack));
+    const upgraded = load(upgrade(old, stack));
+    assert.deepEqual([installed.errors, upgraded.errors], [[], []]);
+    // A fresh install has the kit profile; the upgrade keeps its own capacity. Both agree with the default config on
+    // everything that this check compares once the machine profile is the same.
+    assert.equal(fingerprint(upgraded.config), fingerprint(base), "the upgrade matches the default config");
+    assert.equal(fingerprint(installed.config), fingerprint(loadVariant(machine(), stack)), "the fresh install matches the default config");
+    for (const { config } of [installed, upgraded]) {
+      assert.equal("experiments" in config, false);
+      assert.equal(JSON.stringify(config).includes("experiments"), false);
+      assert.deepEqual(config.schedule.jobs, []);
+      assert.equal(config.dispatch.nonBlocking.enabled, false);
+    }
+    assert.deepEqual(upgraded.config.schedule, base.schedule);
+    assert.deepEqual(upgraded.config.dispatch, base.dispatch);
+    // Neither path wrote a grant. The fresh install may write settings.yml; it holds no experiments.
+    for (const m of [fresh, old]) {
+      const text = fs.existsSync(settingsPath(m.env)) ? fs.readFileSync(settingsPath(m.env), "utf8") : "";
+      assert.equal(/experiments/.test(text), false);
+      for (const c of EVA_CAPABILITIES) assert.equal(grantOf(m, c).allowed, false);
+    }
+    // Control: the comparison can fail. A guidance, a scheduled job and a capacity each change what it compares.
+    const m = machine();
+    assert.notEqual(fingerprint(loadVariant(m, stack, { repo: { guidance: "Keep answers short." }, ...same })), fingerprint(base));
+    assert.notDeepEqual(loadVariant(m, stack, { ...same, settings: { schedule: { jobs: ["report"] } } }).schedule, base.schedule);
+    assert.notDeepEqual(loadVariant(m, stack, { profile: { dispatch: { capacity: { implementer: 4 } } } }).dispatch, base.dispatch);
+  } finally {
+    fresh.cleanup();
+    old.cleanup();
+  }
+});
+
+// ---- No grant: no activity --------------------------------------------------------------------------------------
+
+// A gh that fails the test: a Proxy that logs each call and throws. `refresh` is the one read the tick makes of its
+// own snapshot, so it passes through and is counted apart.
+function strictGh(refresh) {
+  const calls = [];
+  let refreshes = 0;
+  const handler = {
+    get: (_, name) => {
+      if (typeof name !== "string") return undefined;
+      if (name === "refresh" && refresh) return (...a) => (refreshes++, refresh(...a));
+      return () => {
+        calls.push(name);
+        throw new Error(`gh.${name} was called`);
+      };
+    },
+  };
+  return { gh: new Proxy({}, handler), calls, refreshes: () => refreshes };
+}
+const EXPERIMENT_FILE = /(^|\/)(experiments?|eva)(\/|$)/;
+const NOTIFY_FILE = /notif|inbox/;
+
+// What one run of the engine left behind. Each field is empty with no grant.
+// `plant` runs after the steps and stands for the activity that the checks must catch (the control cases).
+async function activityOf(t, plant = () => {}) {
+  const { dir, mem, engine, built } = setup(t, { issues: [] });
+  attachStore(t, engine);
+  const sg = strictGh(engine.github.refresh);
+  engine.github = new Proxy({}, { get: (_, n) => (typeof n === "string" ? sg.gh[n] : undefined) });
+  engine.gh = sg.gh;
+  const before = snapshot(dir);
+  await tick(engine);
+  const steps = [await scheduleStep(engine), await nonBlockingStep(engine)];
+  plant({ dir, engine, built, mem, gh: sg.gh });
+  const after = snapshot(dir);
+  const events = Object.entries(after).filter(([f]) => f.startsWith("events/")).flatMap(([, text]) => text.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+  return {
+    steps,
+    ghCalls: sg.calls,
+    modelStarts: built.length + (await mem.list()).length,
+    queue: readQueue(dir),
+    decisions: decisions.openDecisions(dir),
+    experimentFiles: Object.keys(after).filter((f) => EXPERIMENT_FILE.test(f)),
+    notifyFiles: Object.keys(after).filter((f) => NOTIFY_FILE.test(f)),
+    eventKinds: [...new Set(events.map((e) => e.kind))],
+    added: Object.keys(after).filter((f) => !(f in before)),
+    refreshes: sg.refreshes(),
+  };
+}
+
+test("no grant: one engine tick and the schedule and non-blocking steps start no experiment and add no job, call, decision or notification", async (t) => {
+  const fetchGuard = mock.method(globalThis, "fetch", () => {
+    throw new Error("the isolation checks must open no network connection");
+  });
+  t.after(() => fetchGuard.mock.restore());
+  const a = await activityOf(t);
+  assert.deepEqual(a.steps[0], [], "scheduleStep schedules nothing");
+  assert.deepEqual(a.steps[1], { suspendedRuns: [], suspendedBindings: [], resumedRuns: [], clearedRuns: [], clearedBindings: [] });
+  assert.deepEqual(a.ghCalls, [], "no gh call beyond the tick's own snapshot read");
+  assert.equal(a.refreshes >= 1, true, "the tick ran its own snapshot read");
+  assert.equal(a.modelStarts, 0, "no model call");
+  assert.deepEqual(a.queue, []);
+  assert.deepEqual(a.decisions, []);
+  assert.deepEqual(a.experimentFiles, []);
+  assert.deepEqual(a.notifyFiles, []);
+  assert.deepEqual(a.eventKinds, ["upgrade"], "the only event is the state upgrade of a new folder");
+  assert.equal(fetchGuard.mock.callCount(), 0);
+});
+
+test("control: each no-activity assertion fails when its activity happens", async (t) => {
+  const put = (dir, rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(dir, rel), text);
+  };
+  const clean = await activityOf(t);
+  assert.deepEqual([clean.experimentFiles, clean.notifyFiles, clean.queue, clean.decisions, clean.ghCalls, clean.modelStarts], [[], [], [], [], [], 0], "the baseline is empty");
+  const planted = {
+    "an experiment folder": [({ dir }) => put(dir, "experiments/eva/replay/case.json", "{}\n"), (a) => a.experimentFiles.length === 1],
+    "a notification file": [({ dir }) => put(dir, "notify/inbox.json", "{}\n"), (a) => a.notifyFiles.length === 1],
+    "an experiment event": [({ dir }) => fs.appendFileSync(path.join(dir, "events/2026-12-06.jsonl"), `${JSON.stringify({ at: "2026-12-06T10:00:00.000Z", kind: "experiment.start" })}\n`), (a) => a.eventKinds.includes("experiment.start")],
+    "a new state file": [({ dir }) => put(dir, "timers.json", "{}\n"), (a) => a.added.includes("timers.json")],
+    "a gh call": [({ gh }) => assert.throws(() => gh.issues(), /gh\.issues was called/), (a) => a.ghCalls.length === 1],
+    "a model start": [({ built }) => built.push({ job: "x" }), (a) => a.modelStarts === 1],
+    "a queue entry": [({ dir }) => enqueueJobs(dir, [{ role: "planner", issue: 9 }]), (a) => a.queue.length === 1],
+    "a decision": [({ dir }) => decisions.requestDecision(dir, { kind: "ask", key: "control", question: "control?", options: [{ id: "A", effect: "a" }, { id: "B", effect: "b" }] }, Date.parse("2026-12-06T10:00:00Z")), (a) => a.decisions.length === 1],
+  };
+  for (const [name, [plant, seen]] of Object.entries(planted)) assert.ok(seen(await activityOf(t, plant)), `the check sees ${name}`);
+});
+
+// ---- No grant: Phase 1 still works -----------------------------------------------------------------------------
+
+test("no grant: the Phase 1 counts, the offline report and Stats still work", async () => {
+  const m = machine();
+  try {
+    for (const c of EVA_CAPABILITIES) assert.equal(grantOf(m, c).allowed, false, `${c} is denied`);
+    const empty = makeState({ empty: true });
+    const bounds = { since: "2026-12-10T00:00:00Z", until: "2026-12-12T00:00:00Z", previousSince: "2026-12-08T00:00:00Z" };
+    const before = snapshot(empty);
+    const counts = await evaCounts({ stateDir: empty, repository: REPO, ...bounds, tmp: path.join(eva.tmp, "work") });
+    assert.equal(counts.kind, "eva.counts");
+    assert.equal(counts.complete, true, counts.reason);
+    assert.deepEqual(snapshot(empty), before, "the counts write nothing to the state folder");
+    const filled = makeState();
+    const report = await gen({ stateDir: filled });
+    assert.equal(report.complete, true, report.reason);
+    const stats = deliveryStats([], [], { since: Date.parse(bounds.since), until: Date.parse(bounds.until) });
+    assert.equal(stats.merged, 0);
+    assert.equal(stats.firstPassRate, null);
+    // Control: the counts check can fail. A read limit that cuts a filled state folder gives an incomplete result.
+    const cut = await evaCounts({ stateDir: filled, repository: REPO, ...bounds, limits: { maxRecords: 1 }, tmp: path.join(eva.tmp, "work2") });
+    assert.equal(cut.complete, false);
+  } finally {
+    m.cleanup();
+  }
+});
+
+// ---- One grant ---------------------------------------------------------------------------------------------------
+
+test("one grant opens one capability of one exact repository", () => {
+  const m = machine();
+  try {
+    loadVariant(m, "stack-go", { settings: GRANT });
+    assert.equal(grantOf(m, "replay").allowed, true);
+    for (const other of EVA_CAPABILITIES.filter((c) => c !== "replay")) {
+      assert.equal(grantOf(m, other).allowed, false, other);
+      assert.throws(() => experimentDir({ env: m.env, slug: SLUG, capability: other }), /refused: .*is not true/, other);
+    }
+    for (const slug of [OTHER, FORK, "acme/gadgets-fork", "Acme/gadgets"]) {
+      assert.equal(grantOf(m, "replay", slug).allowed, false, slug);
+      assert.throws(() => experimentDir({ env: m.env, slug, capability: "replay" }), /refused: .*no repos\./, slug);
+    }
+    // The control: the same check sees an open capability when the grant has it.
+    const two = machine();
+    loadVariant(two, "stack-go", { settings: { repos: { [SLUG]: { experiments: { eva: { enabled: true, replay: true, rollout: true } } } } } });
+    assert.equal(grantOf(two, "rollout").allowed, true);
+    two.cleanup();
+  } finally {
+    m.cleanup();
+  }
+});
+
+test("experimentDir gives one folder for each repository and capability, throws with no grant and creates nothing", () => {
+  const m = machine();
+  try {
+    const grants = { repos: {
+      [SLUG]: { experiments: { eva: { enabled: true, replay: true, rollout: true } } },
+      [OTHER]: { experiments: { eva: { enabled: true, replay: true } } },
+    } };
+    loadVariant(m, "stack-go", { settings: grants });
+    const state = path.join(m.env.XDG_STATE_HOME, "apm");
+    const a = experimentDir({ env: m.env, slug: SLUG, capability: "replay" });
+    const b = experimentDir({ env: m.env, slug: SLUG, capability: "rollout" });
+    const c = experimentDir({ env: m.env, slug: OTHER, capability: "replay" });
+    assert.equal(a, path.join(state, "acme-gadgets", "experiments", "eva", "replay"));
+    assert.equal(b, path.join(state, "acme-gadgets", "experiments", "eva", "rollout"));
+    assert.equal(c, path.join(state, "acme-other", "experiments", "eva", "replay"));
+    assert.equal(new Set([a, b, c]).size, 3);
+    assert.equal(fs.existsSync(state), false, "the call made no folder, not even the state base");
+    assert.equal(fs.existsSync(path.dirname(a)), false);
+    // No grant: a throw with the gate's reason, and still no folder.
+    const refused = () => experimentDir({ env: m.env, slug: SLUG, capability: "strategyTrials" });
+    assert.throws(refused, (e) => e.message.includes(grantOf(m, "strategyTrials").reason));
+    assert.throws(() => experimentDir({ env: m.env, slug: SLUG, capability: "deleteEverything" }), /not an Eva capability/);
+    assert.throws(() => experimentDir({ env: m.env, slug: "../x", capability: "replay" }), /refused/);
+    assert.throws(() => experimentDir({ env: m.env, capability: "replay" }), /owner\/repo/);
+    // A state folder that exists stays as it is.
+    fs.mkdirSync(path.join(state, "acme-gadgets"), { recursive: true });
+    const before = snapshot(state);
+    experimentDir({ env: m.env, slug: SLUG, capability: "replay" });
+    assert.deepEqual(snapshot(state), before);
+    assert.equal(fs.existsSync(path.join(state, "acme-gadgets", "experiments")), false);
+    // Control: the paths differ for every capability, so the equality checks above can fail.
+    assert.notEqual(a, b);
+  } finally {
+    m.cleanup();
+  }
+});
+
+// ---- Revocation and conflicting settings -------------------------------------------------------------------------
+
+// The answer of a fresh node process for one capability: the "restart".
+function freshProcess(m, slug, capability) {
+  const gate = pathToFileURL(path.join(PACKAGE_ROOT, "workflow", "lib", "eva-gate.mjs")).href;
+  const code = `import { experimentGrant } from ${JSON.stringify(gate)};\nconsole.log(JSON.stringify(experimentGrant({ slug: ${JSON.stringify(slug)}, capability: ${JSON.stringify(capability)} })));`;
+  const env = { PATH: process.env.PATH, APM_CONFIG_HOME: m.env.APM_CONFIG_HOME, XDG_STATE_HOME: m.env.XDG_STATE_HOME, HOME: "/nonexistent" };
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], { env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  return JSON.parse(r.stdout);
+}
+
+test("revocation: the next check denies, and a fresh process still denies", () => {
+  const m = machine();
+  try {
+    loadVariant(m, "stack-go", { settings: GRANT });
+    assert.equal(grantOf(m, "replay").allowed, true);
+    assert.equal(freshProcess(m, SLUG, "replay").allowed, true, "control: the fresh process sees the grant before the revocation");
+    const dir = experimentDir({ env: m.env, slug: SLUG, capability: "replay" });
+    fs.writeFileSync(settingsPath(m.env), "profiles: {default: default}\n");
+    assert.equal(grantOf(m, "replay").allowed, false);
+    assert.throws(() => experimentDir({ env: m.env, slug: SLUG, capability: "replay" }), /refused/);
+    const restarted = freshProcess(m, SLUG, "replay");
+    assert.equal(restarted.allowed, false);
+    assert.match(restarted.reason, /no repos/);
+    assert.equal(fs.existsSync(dir), false);
+    // Revoking one capability keeps the others as they were.
+    fs.writeFileSync(settingsPath(m.env), `profiles: {default: default}\nrepos:\n  ${SLUG}:\n    experiments:\n      eva: {enabled: true, replay: false, rollout: true}\n`);
+    assert.equal(freshProcess(m, SLUG, "replay").allowed, false);
+    assert.equal(freshProcess(m, SLUG, "rollout").allowed, true);
+  } finally {
+    m.cleanup();
+  }
+});
+
+test("conflicting settings: a profile, the repository file and a runtime override cannot change the settings.yml result", () => {
+  const node = { experiments: { eva: { enabled: false, replay: false, issueIntake: true, strategyTrials: true, rollout: true } } };
+  const results = (m) => EVA_CAPABILITIES.map((c) => grantOf(m, c));
+  const alone = machine();
+  const clash = machine();
+  const open = machine();
+  try {
+    writeVariant(alone, "stack-go", { settings: GRANT });
+    const root = writeVariant(clash, "stack-go", { settings: GRANT, profile: node, repo: node });
+    const s = new ConfigStore({ root, slug: SLUG, env: clash.env });
+    assert.throws(() => s.addRuntime({ kind: "override", key: "experiments.eva.enabled", value: false, reason: "x", by: "alice" }), /experiments/);
+    assert.throws(() => s.addRuntime({ kind: "override", key: "experiments.eva.rollout", value: true, reason: "x", by: "alice" }), /experiments/);
+    assert.deepEqual(results(clash), results(alone), "a profile and a repository file that say no or yes change nothing");
+    assert.equal(results(clash)[0].allowed, true);
+    assert.deepEqual(results(clash).slice(1).map((r) => r.allowed), [false, false, false]);
+    // The other way round: no grant in settings.yml, every other place says yes.
+    const root2 = writeVariant(open, "stack-go", { profile: { experiments: { eva: { enabled: true, replay: true } } }, repo: { experiments: { eva: { enabled: true, replay: true } } } });
+    const s2 = new ConfigStore({ root: root2, slug: SLUG, env: open.env });
+    assert.throws(() => s2.addRuntime({ kind: "override", key: "experiments.eva.enabled", value: true, reason: "x", by: "alice" }), /experiments/);
+    assert.deepEqual(results(open).map((r) => r.allowed), [false, false, false, false]);
+    // Control: loading the config of the clash machine reaches no grant, yet the grant of settings.yml still holds.
+    assert.equal("experiments" in load(store(clash, root)).config, false);
+    assert.equal(grantOf(clash, "replay").allowed, true);
+  } finally {
+    alone.cleanup();
+    clash.cleanup();
+    open.cleanup();
+  }
+});

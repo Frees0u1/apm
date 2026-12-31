@@ -470,8 +470,32 @@ Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRe
 
 ### Testing Eva isolation
 
-[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#eva-experiment-permissions) have a gate. No experiment feature uses it yet.
+[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#eva-experiment-permissions) have a gate, `experimentGrant`, and a storage path, `experimentDir`. No experiment feature uses them yet.
 Do not add them to existing installations. Test each implementation in disposable repositories.
+
+The command for the isolation checks of this repository is:
+
+```sh
+node --experimental-strip-types --import ./test/setup.mjs --test test/eva-isolation.test.mjs
+```
+
+`npm test` and CI run the same file. The file uses temporary homes, a stub `gh` and a blocked `fetch`. It opens no port, no socket and no network connection. Its helpers are in `test/scans/scenario-helpers.mjs`, shared with `test/scans/portability-scenarios.test.mjs`. A `*.test.mjs` file registers its tests when another file imports it, so shared code does not go in a test file.
+
+The checks cover the steps below as follows:
+- Fresh install and upgrade give the prompts, policies, schedule and dispatch of the default config.
+- A static import walk from `bin/apm-flow.mjs`, `bin/cli.mjs` and the engine tick reaches no experiment module. A module is an experiment module when a folder or file name of its path is `experiment` or `experiments`. A lazy `import()` is not a static edge.
+- One engine tick, `scheduleStep` and `nonBlockingStep` add no experiment file, event, state file, GitHub call, model start, queue entry, decision or notification file.
+- The Phase 1 counts, the offline report and Stats work with no grant.
+- One grant for `replay` opens only `replay` for the exact repository. Another capability, another repository and a fork stay denied in `experimentGrant` and in `experimentDir`.
+- A revoked grant denies on the next call, and a fresh `node` process also denies.
+- A grant in `settings.yml` with `experiments` in a profile, the repository file or a runtime override gives the result of `settings.yml` alone.
+- Each no-grant check has a control case that plants the activity and shows that the check sees it.
+
+An experiment feature must keep these rules, and its own tests must prove them:
+- **Supported controls.** The grant in `settings.yml` is the only switch for a capability. Revoke it by editing the file. The gate reads the file again on each call. A stop of the engine also stops new work.
+- **Resource limits.** Each experiment sets finite limits for time, CPU, memory, disk, concurrency and quota before it starts, and it stops at the first limit. The isolation test cannot use real CPU or memory limits, so each experiment test uses a fake clock and a fake resource meter. Experiments use no delivery slot.
+- **Recovery rule.** After a revocation, a limit or a restart, stop new work and retries. Keep every pending recovery record. Never restart a trial. Reconcile pending effects under [supervisor authority](../workflow/spec/supervisor.md#eva-experiment-authority).
+- **Safe cleanup.** Remove only paths that `experimentDir` gives, and only scratch files and expired cases. Keep ordinary history, other repositories' folders and unresolved recovery records. The folder key follows the state directory key (`owner/repo` becomes `owner-repo`), so two names that fold to the same key share a folder. Check the folder before you remove it.
 
 1. Capture ordinary startup, an engine tick, Stats, a manual report and delivery of a user issue. Record imports, file activity, timers, calls and queue use.
 2. Repeat with no grant, a conflicting profile and Autopilot. Assert no additional experiment activity. Compare prompts, checks and scheduling.
