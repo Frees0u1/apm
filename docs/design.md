@@ -2319,7 +2319,7 @@ Status: **design draft**. Each provider card on the Machine page (9.3, **Provide
 
 | Value | Config key | Engine use | Front label | Back label |
 |---|---|---|---|---|
-| Pause | `pausePercent` | The engine pauses the provider when a usage window reaches this percent used (`quotaCheck` in `workflow/lib/engine/quota.mjs`). It checks every window, not only the session window. | `Pause 90%` | `Pause at` |
+| Session pause | `pausePercent` | The engine pauses the provider when a session window reaches this percent used (`syncQuotaPauses` and `quotaCheck` in `workflow/lib/engine/quota.mjs`). A weekly window pauses the provider only at 100%. | `Pause 90%` | `Session pause at` |
 | Weekly alert | `weeklyAskPercent` | The engine asks the maintainer one time when the weekly window reaches this percent used. | `Alert 98%` | `Weekly alert at` |
 
 Each value is the effective value for the card's key, from `quotaSettingsFor`: the pool key, then the base provider key, then the global key, then the kit default (90 and 98). The design does not change this order, the quota rules or the quota gate.
@@ -2328,7 +2328,7 @@ Each value is the effective value for the card's key, from `quotaSettingsFor`: t
 
 - **Place.** The threshold row is the last row of the card, at the left. The running indicator (9.3) stays at the right of the same row. When the row is too narrow for both, the running indicator moves to its own line and stays right-aligned. The thresholds never wrap inside the row.
 - **Look.** Each value is one button: the word in `foregroundMuted` and the figure in `foreground` at weight 600, both at `type.caption` (11 px), tabular. A dotted underline under the figure tells the user that the value can change. The row is 28 px high. The press target of each button is 44 px high (`hitSlop`). Hover (web) shows a `surface2` background.
-- **Distinct from usage.** The dials show what is **left** (`59% left`). The thresholds show a percent **used** that triggers an action. Three things keep them apart: the action word in front of each figure (`Pause`, `Alert`), the place (the bottom row, away from the dials) and the size (caption, not the 12 px figure of a dial). The accessible label says the full rule: `claude: pauses at 98% used (claude). Press to change thresholds` and `claude: alerts you at 98% weekly use (global). Press to change thresholds`. The text in parentheses is the source (14.3).
+- **Distinct from usage.** The dials show what is **left** (`59% left`). The thresholds show a percent **used** that triggers an action. Three things keep them apart: the action word in front of each figure (`Pause`, `Alert`), the place (the bottom row, away from the dials) and the size (caption, not the 12 px figure of a dial). The accessible label says the full rule: `claude: pauses at 98% session use (claude). Press to change thresholds` and `claude: alerts you at 98% weekly use (global). Press to change thresholds`. The text in parentheses is the source (14.3).
 - **Quota guard off** (`enabled: false` for the key). The figures use `foregroundMuted`, and the status line adds `No auto-pause` (`Normal · No auto-pause`). The values stay editable.
 - **Older engine.** A panel without `thresholds` (14.6) shows no threshold row. The card works as before.
 
@@ -2370,7 +2370,7 @@ Each value is the effective value for the card's key, from `quotaSettingsFor`: t
 
 ### 14.6 Data and write path
 
-- **Read.** Each provider block of the engine panel gets an optional `thresholds` map. It has one entry for the base provider and one for each participating target (pool): `{ enabled, pausePercent, weeklyAskPercent, source: { pausePercent, weeklyAskPercent } }`, from `quotaSettingsFor` (`workflow/lib/engine/panel.mjs`, schema in `shared/panel.ts`). `source` is one of `own`, `base`, `global`, `kit`, `profile` or `override`, with the name or the end time where it applies. `providerTiles` passes the entry of the tile key to the card.
+- **Read.** Each provider block of the engine panel gets an optional `thresholds` map. It has one entry for the base provider and one for each participating target (pool): `{ enabled, pausePercent, weeklyAskPercent, source: { pausePercent, weeklyAskPercent } }`, from `quotaSettingsFor` (`workflow/lib/engine/panel.mjs`, schema in `shared/panel.ts`). `source` is one of `own`, `base`, `global`, `kit`, `profile` or `override`, with the name or the end time where it applies. `quotaSettingsFor` reads only the merged config, so the engine takes the layer from the `sources` map of `resolveConfig` (`workflow/lib/config/resolve.mjs`), the map that `apm-flow config explain` reads. `providerTiles` passes the entry of the tile key to the card.
 - **Write.** A new machine RPC `apm.machine.quota.set { provider, pausePercent?, weeklyAskPercent? }` (`shared/machine-rpc.ts`, `server/machine.ts`). It sends only the changed values. It writes `quota.providers.<card key>.<field>` at the top level of `settings.yml` with `editSettings` (`server/settings.mjs`), which holds the settings lock, checks the schema and replaces the file in one step. Then it nudges every repository engine and pushes the machine feed. A pool card writes only its pool key. A base card writes the base key. Pools without a value of their own continue to inherit it (the existing order).
 - **Refusals.** The RPC refuses a provider that the effective config does not know, a name with `.`, a value that is not a whole number from 1 to 100, and the legacy per-repository layout (with a message that names `apm-flow migrate`). It writes nothing when it refuses. Decision 1 (14.8) sets what happens when a profile sets the key.
 
@@ -2378,18 +2378,15 @@ Each value is the effective value for the card's key, from `quotaSettingsFor`: t
 
 - A threshold button has `accessibilityRole="button"`, the label of 14.2 and `aria-expanded` (true while its card shows the back).
 - On the turn to the back, focus moves to the slider of the value that the user pressed. On the turn back, focus returns to the threshold button. The hidden face is out of the accessibility tree (`importantForAccessibility="no-hide-descendants"` on native, `inert` on web).
-- The slider has `accessibilityRole="adjustable"`, the label (`Pause at`), `accessibilityValue` `{ min: 1, max: 100, now, text: "92%" }`, the increment and decrement actions (±1), and the source as its hint.
+- The slider has `accessibilityRole="adjustable"`, the label (`Session pause at`), `accessibilityValue` `{ min: 1, max: 100, now, text: "92%" }`, the increment and decrement actions (±1), and the source as its hint.
 - The back is a group labelled `<key> Thresholds`. The error line uses `role="alert"`.
 - The check mark of a saved value has the label `Saved`.
 
-### 14.8 Design decisions for the maintainer
+### 14.8 Design decision for the maintainer
 
 1. **A profile sets the key.** The layer order is kit, repo, settings, `settings:<owner/repo>`, profile, override (`apm-flow config explain`). A value in the active profile wins over the top level of `settings.yml`, so a write there has no effect.
    - A. Write only the top level of `settings.yml`, as the plan says. When the profile sets the key, that slider is read-only and its source says `profile <name>`.
    - B. Write the layer that sets the effective value when it is the active profile, else the top level of `settings.yml`. The line says `Saves to profile <name>`. An override stays read-only. **Recommended**: the card always changes the value it shows. The profile write is the one that `apm-flow quota set` already makes. The prototype shows B (`state=profile`).
-2. **The word for `pausePercent`.** The issue calls it the session auto-pause threshold.
-   - A. `Session pause`.
-   - B. `Pause`. **Recommended**: the engine checks this value against every window, the weekly window too (14.1). `Session` would tell the user that a weekly window cannot pause the provider. The prototype shows B.
 
 ### 14.9 Rejected
 
