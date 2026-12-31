@@ -686,7 +686,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 ## Replay case store
 
-[`scripts/eva/cases.mjs`](../../scripts/eva/cases.mjs) is the command `npm run eva:cases`. [`scripts/eva/experiments/case-store.mjs`](../../scripts/eva/experiments/case-store.mjs) is the store. They freeze Phase 1 output with `freezeCases` and keep the cases of one repository. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for that repository. The command does not run replays or isolated checks.
+[`scripts/eva/cases.mjs`](../../scripts/eva/cases.mjs) is the command `npm run eva:cases`. [`scripts/eva/experiments/case-store.mjs`](../../scripts/eva/experiments/case-store.mjs) is the store. They freeze Phase 1 output with `freezeCases` and keep the cases of one repository. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for that repository. The command does not run replays or isolated checks. The [Replay command](#replay-command) does that.
 
 **Command.** `npm run eva:cases -- --repo <owner/repo> [flags]`.
 
@@ -722,9 +722,9 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 ## Replay runs
 
-[`scripts/eva/experiments/replay.mjs`](../../scripts/eva/experiments/replay.mjs) replays stored [replay cases](#replay-cases) in disposable local clones. [`scripts/eva/experiments/replay-worker.mjs`](../../scripts/eva/experiments/replay-worker.mjs) runs the detector in a child process. The library has no command. No engine tick, no Stats read and no other command imports it. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for the repository.
+[`scripts/eva/experiments/replay.mjs`](../../scripts/eva/experiments/replay.mjs) replays stored [replay cases](#replay-cases) in disposable local clones. [`scripts/eva/experiments/replay-worker.mjs`](../../scripts/eva/experiments/replay-worker.mjs) runs the detector in a child process. The [Replay command](#replay-command) is the only caller. No engine tick, no Stats read and no other command imports it. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for the repository.
 
-**Contract.** `runReplay({ env, slug, cases, sourceRoot, attempts, spawn, clock, meter, signal, io })` returns `{ result, written }`. The caller gives the process spawn, the clock, the resource meter and the abort signal. `attempts` is an integer from 1 to 10. The default is 2. `cases` are the `case` records of the store. A case that fails validation, or that belongs to another repository, is refused before any clone. The time, CPU, memory, disk and concurrency limits, the yield to user work and the command belong to a later change.
+**Contract.** `runReplay({ env, slug, cases, sourceRoot, attempts, spawn, clock, meter, beforeCase, signal, io })` returns `{ result, written }`. The caller gives the process spawn, the clock, the resource meter and the abort signal. `attempts` is an integer from 1 to 10. The default is 2. `cases` are the `case` records of the store. A case that fails validation, or that belongs to another repository, is refused before any clone. The limits, the yield to engine work and the command are in the [Replay command](#replay-command). The library only offers the hooks below.
 
 **Gate.** The first step is `experimentDir({ slug, capability: "replay" })`. With no grant, the library throws the reason, makes no clone and writes no file. It asks the gate and the signal again before each attempt, before each step of an attempt and just before the rename of the result.
 
@@ -749,7 +749,7 @@ The source repository gets no worktree, ref, hook, config entry or file. The lib
 
 | Outcome | Reason |
 |---|---|
-| `unreplayable` | `detector-not-replayable` (a detector other than `doc-links` or `eslint-suppressions`), `input-not-replayable` (an input kind other than `eva.sample`), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget` |
+| `unreplayable` | `detector-not-replayable` (a detector other than `doc-links` or `eslint-suppressions`), `input-not-replayable` (an input kind other than `eva.sample`), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget`, `yielded` |
 | `unstable` | `detector-error`, `worker-exit`, `clone-failed`, `scan-failed`, `attempts-differ` |
 
 A case that the detector could not check is never `missed`. If the worker reports `rule-unavailable` and does not find the finding, the case is `unreplayable` (`config-unloadable`). An `unreplayable` case stops its attempts.
@@ -758,7 +758,7 @@ A case that the detector could not check is never `missed`. If the worker report
 
 **Class.** The class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is `unknown`.
 
-**Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null` or `"budget"`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`.
+**Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null`, `"budget"` or `"yielded"`. `limit` is the name of the spent limit when `stopped` is `"budget"` and the meter named one. Otherwise it is `null`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`.
 
 - `detectionRate` is `detected / (detected + missed)`. `falseAlarmRate` is `falseAlarm / (falseAlarm + cleanPass)`.
 - A rate with a denominator of 0 is `null`.
@@ -767,9 +767,65 @@ A case that the detector could not check is never `missed`. If the worker report
 
 The library writes the file with an atomic write. The gate and the signal are checked again just before the rename.
 
-**Meter.** The library calls `meter.allow()` before each attempt. If the answer is no, the run stops with `stopped: "budget"`. The case in progress and each later case that needs a clone are `unreplayable` (`budget`). The library writes this partial result.
+**Meter.** The library calls `meter.allow()` before each attempt. The answer is `true`, `false` or the name of a spent limit. Any other answer than `true` stops the run with `stopped: "budget"`. `limit` is the name, or `null` for `false`. The case in progress and each later case that needs a clone are `unreplayable` (`budget`). The library writes this partial result.
+
+**Watch hook.** All hooks are optional. If `meter.watch(child, { scratch, report })` exists, the library calls it after it starts each child. `scratch` is the scratch folder of the attempt. The meter returns a handle with `stop(exit)`. The library calls `stop({ code, signal })` once, when the child has closed. `stop` returns the name of a spent limit, or `null`. The meter can also call `report(limit)` at any time. Then the library stops only that child, as it does on an abort (SIGTERM, SIGKILL after the grace period, on the process group of the child). It removes the scratch folder. The case is `unreplayable` (`budget`) and the run stops with `stopped: "budget"` and that `limit`. The library writes the partial result. An abort outranks a spent limit.
+
+**Yield hook.** If `beforeCase()` exists, the library calls it before each case that needs a clone. A case that is not replayable does not call it. The answer is `true` or `"yielded"`. On `"yielded"` the run stops with `stopped: "yielded"`. This case and each later case are `unreplayable` (`yielded`). The library writes this partial result.
 
 **Abort.** The library tracks each child that it starts. On POSIX each child leads its own process group. On an abort the library sends SIGTERM to the group of each child of the run, and only to those groups. It sends SIGKILL after the grace period (`killGraceMs`, default 2000 ms). It waits until the child has closed, then ends the group once more, so a grandchild that traps SIGTERM does not write in the clone. It gives up on a child that survives SIGKILL for one more grace period. Then it removes the scratch folder of the case, writes no `replay.json` and throws the abort reason. If the removal fails after an abort, the abort reason stays the error.
+
+## Replay command
+
+[`scripts/eva/replay.mjs`](../../scripts/eva/replay.mjs) is the command `npm run eva:replay`. [`scripts/eva/experiments/replay-limits.mjs`](../../scripts/eva/experiments/replay-limits.mjs) holds the limits, the meter, the day ledger, the probe, the run lock and the prune. The command replays the cases of the [Replay case store](#replay-case-store) with the library of [Replay runs](#replay-runs). The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for that repository. The command never runs in the engine tick and uses no delivery slot. It calls no publisher, no `gh` and no model.
+
+**Command.** `npm run eva:replay -- --repo <owner/repo> [flags]`.
+
+| Flag | Meaning |
+|---|---|
+| `--repo` | Required. The command takes no repository name from git, so it does no I/O before the gate. |
+| `--source` | The repository to clone. Default: the current folder. The command reads it only after the gate. |
+| `--max-wall-ms`, `--max-cpu-seconds`, `--max-memory-mib`, `--max-disk-bytes`, `--concurrency`, `--max-runs`, `--max-runs-per-day`, `--yield-wait-ms` | Lower limits. A value must be a positive integer that is not above its default. |
+| `--prune-only` | Remove leftovers. Read no case and start no process. |
+
+**Gate first.** The first step is `experimentGrant({ slug, capability: "replay" })`. The file imports only Node built-ins and the gate. After a yes, it loads the case store, the library and the limits module with `import()`. With no grant, the command writes the reason to stderr and exits 1. It reads no case, loads no experiment module, starts no process and makes no file, also for `--prune-only`. A grant for another repository or another capability gives the same result. After the gate, the command refuses Windows, because the CPU and memory limits use POSIX `ulimit`.
+
+**Limits.** Each limit is finite. A flag can lower a limit and never raise it.
+
+| Limit | Default | Spent when |
+|---|---|---|
+| `wallMs` | 120000 | one child runs longer than this (`wallTime`) |
+| `cpuSeconds` | 60 | one child uses more CPU time (`cpuTime`) |
+| `memoryMiB` | 1024 | one child uses more memory (`memory`) |
+| `diskBytes` | 512 MiB | the scratch folder of a case is larger than this, or `clones/` is larger before an attempt (`disk`) |
+| `concurrency` | 1 | not spendable. The library is sequential, so 1 is the only value. |
+| `maxRunsPerInvocation` | 200 | the invocation has started this many case runs (`runs`) |
+| `maxRunsPerDay` | 1000 | the UTC day has this many case runs in the ledger (`runsPerDay`) |
+| `yieldWaitMs` | 600000 | see Yield |
+
+One case run is one attempt: one clone and one worker. The run stops at the first spent limit. `replay.json` has `stopped: "budget"` and `limit: <name>`. The library stops only the child that spent a limit and removes its scratch folder.
+
+**Enforcement.** The command starts each POSIX child as `sh -c 'ulimit -S -t <cpu>; ulimit -S -v <kb> 2>/dev/null; exec "$@"'`. The shell replaces itself with the child. The node worker also gets `--max-old-space-size=<memoryMiB>`. The kernel and V8 enforce CPU and memory. SIGXCPU gives `cpuTime`. A V8 heap abort (SIGABRT) gives `memory`. `ulimit -v` is not enforced on macOS, so the memory limit is best effort there. The wall time is a timer for each child. The disk limit is a size walk with `lstat` before each child and every second while it runs.
+
+**Day ledger.** `quota.json` in `experimentDir(slug, "replay")` holds `{ v: 1, kind: "eva.replay-quota", repository, day, runs }`. `day` is the UTC date from the clock. The meter counts an attempt and writes the ledger with an atomic write just before it starts, so a crash during the attempt still counts it. The gate and the signal are checked again before the rename. A new UTC day starts at 0. A ledger that is damaged, or that names another repository, refuses the run before any case. The file stays as it is.
+
+**Yield.** Before each case that needs a clone, a read-only probe reads `<state directory>/runs/active.json` (`{run: day}`) and the records `runs/<day>/*.json`. Live work is an indexed record whose `state` is `queued`, `starting` or `running`. The probe imports no engine code, takes no lock and writes nothing. A missing file or a partial JSON file counts as no answer: the next probe reads it again. While live work exists, the command starts no case and probes every 5 seconds. After `yieldWaitMs` it stops with `stopped: "yielded"`. The command writes no run record, queue entry, decision, event or notification.
+
+**Run lock.** `replay.lock` in the replay folder is made with `wx` and holds the pid. The command removes it at the end, also after an error. A lock of a pid that is gone is taken over. A live lock refuses a second run and `--prune-only` with exit 1.
+
+**Exit codes.** 0 when the command writes a result, complete or partial. The output names `stopped` and `limit`. 0 also for an empty store (the command writes no file) and for a prune. 1 for a refusal, an abort, a revoked grant or an error.
+
+**Cleanup.** `--prune-only` removes the folders `clones/<8 hex digits>-<n>`, the scratch files `.replay.json.<8 hex digits>.tmp` and `.quota.json.<8 hex digits>.tmp`, and a stale `replay.lock`. It touches no other name, no symlink and nothing outside the replay folder. It checks the grant again before each removal.
+
+**Cancellation and revocation.** SIGINT aborts the run. The command also checks the grant every second, so a revoked grant stops the run while a child runs. The library then signals only the process groups of the children of the run, removes the scratch folder, keeps the old `replay.json` and throws. The command releases the lock and exits 1.
+
+**Recovery.**
+
+- A damaged or foreign `quota.json`: move the file away and run the command again.
+- A leftover clone, scratch file or stale lock after a crash: run `--prune-only`.
+- `stopped: "budget"`: read `limit`. Lower the work, wait for the next UTC day (`runsPerDay`), or run again (`runs`). A flag cannot raise a limit above its default.
+- `stopped: "yielded"`: run the command again when the engine is idle.
+- To stop at once: remove `replay` from the grant in `settings.yml`. Stored files stay until you delete the folder.
 
 ## Planned Eva experiment data
 

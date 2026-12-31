@@ -56,6 +56,11 @@ function signalChild(child, sig) {
 // grace period) and rejects with the abort reason. The promise settles only after the child has closed, so the caller never
 // removes a folder that the child still writes in. A child that ignores SIGKILL for a second grace period is given up.
 // A child that cannot start resolves with code null.
+//
+// The meter can watch the child (`meter.watch(child, { scratch, report })`). The handle that it returns has `stop(exit)`, which the
+// library calls once, when the child has closed or failed. `stop` returns the name of a spent limit, or null. The meter can also
+// call `report(limit)` at any time. Then the library stops only this child (SIGTERM, then SIGKILL, on its process group) and
+// resolves with `spent: <limit>`. The abort signal outranks a spent limit.
 function runChild(ctx, cmd, args, opts) {
   ctx.signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -70,32 +75,62 @@ function runChild(ctx, cmd, args, opts) {
     let stdout = "";
     let done = false;
     let timer;
+    let spent = null;
+    let stopped = false;
+    let handle = null;
+    // Ends the watch once. Returns the limit that the handle names, or null.
+    const stopWatch = (exit) => {
+      if (stopped) return null;
+      stopped = true;
+      try {
+        return handle?.stop?.(exit) ?? null;
+      } catch {
+        return null;
+      }
+    };
     const finish = (fn, value) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
+      stopWatch({ code: null, signal: null });
       ctx.signal?.removeEventListener("abort", onAbort);
       ctx.children.delete(child);
       fn(value);
     };
-    function onAbort() {
+    // SIGTERM now, SIGKILL after the grace period, and a give-up after one more. `giveUp` settles the promise.
+    const terminate = (giveUp) => {
       signalChild(child, "SIGTERM");
       timer = setTimeout(() => {
         signalChild(child, "SIGKILL");
-        timer = setTimeout(() => finish(reject, ctx.signal.reason), ctx.killGraceMs);
+        timer = setTimeout(giveUp, ctx.killGraceMs);
       }, ctx.killGraceMs);
+    };
+    function onAbort() {
+      clearTimeout(timer);
+      terminate(() => finish(reject, ctx.signal.reason));
     }
+    const onSpent = (limit) => {
+      if (done || spent || ctx.signal?.aborted) return;
+      spent = limit;
+      terminate(() => finish(resolve, { code: null, stdout: "", spent: limit }));
+    };
     ctx.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout?.on("data", (d) => {
       if (stdout.length < MAX_OUTPUT) stdout += String(d);
     });
     child.on("error", () => finish(resolve, { code: null, stdout: "" }));
-    child.on("close", (code) => {
-      if (!ctx.signal?.aborted) return finish(resolve, { code, stdout });
+    child.on("close", (code, signal) => {
+      if (!ctx.signal?.aborted) {
+        const limit = spent ?? stopWatch({ code, signal });
+        // A child that the meter stopped may have left a grandchild: end the group before the clone is removed.
+        if (limit && POSIX && Number.isInteger(child.pid)) signalChild(child, "SIGKILL");
+        return finish(resolve, limit ? { code, stdout, spent: limit } : { code, stdout });
+      }
       // The leader is gone, but a grandchild may have trapped SIGTERM: end the group before the clone is removed.
       if (POSIX && Number.isInteger(child.pid)) signalChild(child, "SIGKILL");
       return finish(reject, ctx.signal.reason);
     });
+    handle = ctx.meter?.watch?.(child, { scratch: ctx.scratch, report: onSpent }) ?? null;
     if (ctx.signal?.aborted) onAbort();
   });
 }
@@ -165,16 +200,22 @@ async function attempt(ctx, c) {
   const hooks = path.join(scratch, "hooks");
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(hooks, { recursive: true });
+  ctx.scratch = scratch;
+  // A child that the meter stopped ends the attempt: the case is unreplayable (budget) and the run stops on that limit.
+  const cut = (r) => (r.spent ? { status: "unreplayable", reason: "budget", limit: r.spent } : null);
   try {
     const env = childEnv(home, ctx.parentEnv);
     const clone = await runChild(ctx, "git", ["-c", `core.hooksPath=${hooks}`, "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--", ctx.sourceRoot, repo], { cwd: scratch, env });
+    if (cut(clone)) return cut(clone);
     if (clone.code !== 0) return { status: "unstable", reason: "clone-failed" };
     allowed(ctx);
     const checkout = await runChild(ctx, "git", ["-c", `core.hooksPath=${hooks}`, "checkout", "--quiet", "--detach", c.base], { cwd: repo, env });
+    if (cut(checkout)) return cut(checkout);
     if (checkout.code !== 0) return { status: "unreplayable", reason: "base-unavailable" };
     allowed(ctx);
     const args = [WORKER, JSON.stringify({ detector: c.environment.detector.id, root: repo, revision: c.base, repository: c.repository })];
     const w = await runChild(ctx, process.execPath, args, { cwd: repo, env });
+    if (cut(w)) return cut(w);
     const parsed = parseWorker(w.stdout);
     if (w.code !== 0 && !(parsed?.ok === false)) return { status: "unstable", reason: "worker-exit" };
     return classifyAttempt({ detector: c.environment.detector.id, ref: c.input.ref }, parsed);
@@ -232,40 +273,54 @@ function checkCases(cases, slug) {
   }).sort((a, b) => Number(a.id > b.id) - Number(a.id < b.id));
 }
 
-// Runs the attempts of one case. { results, budget }: `budget` is true when the meter said no before the attempts were done.
+// Runs the attempts of one case. { results, budget, limit }: `budget` is true when the meter said no before the attempts were
+// done, or stopped a child. `limit` is the name of the spent limit, or null when the meter gave none.
 // An unreplayable attempt stops the others: the answer would not change.
 async function attemptsOf(ctx, c, attempts, meter) {
   const results = [];
   for (let i = 0; i < attempts; i++) {
     allowed(ctx);
-    if (!(await meter.allow())) return { results, budget: true };
+    const ok = await meter.allow();
+    if (ok !== true) return { results, budget: true, limit: typeof ok === "string" ? ok : null };
     results.push(await attempt(ctx, c));
-    if (results.at(-1).status === "unreplayable") break;
+    const last = results.at(-1);
+    if (last.reason === "budget" && last.limit) return { results, budget: true, limit: last.limit };
+    if (last.status === "unreplayable") break;
   }
-  return { results, budget: false };
+  return { results, budget: false, limit: null };
 }
 
 // Replays the cases of one granted repository. `cases` are replay cases (the `case` of each store entry). Returns
 // { result, written }. Throws the gate's reason when there is no grant (nothing is cloned or written) and the abort reason
 // on an abort (the scratch clone is removed and replay.json is not written).
-export async function runReplay({ env = process.env, slug, cases, sourceRoot, attempts = 2, spawn = nodeSpawn, clock = Date.now, meter = { allow: () => true }, signal, io, killGraceMs = DEFAULT_GRACE_MS } = {}) {
+export async function runReplay({ env = process.env, slug, cases, sourceRoot, attempts = 2, spawn = nodeSpawn, clock = Date.now, meter = { allow: () => true }, beforeCase, signal, io, killGraceMs = DEFAULT_GRACE_MS } = {}) {
   allowed({ env, slug, signal });
   checkArgs(attempts, sourceRoot);
   const list = checkCases(cases, slug);
-  const ctx = { env, slug, signal, spawn, sourceRoot: path.resolve(sourceRoot), killGraceMs, children: new Set(), run: crypto.randomBytes(4).toString("hex"), n: 0, parentEnv: process.env };
+  const ctx = { env, slug, signal, spawn, meter, scratch: null, sourceRoot: path.resolve(sourceRoot), killGraceMs, children: new Set(), run: crypto.randomBytes(4).toString("hex"), n: 0, parentEnv: process.env };
   const rows = [];
   const classOf = new Map();
   let stopped = null;
+  let limit = null;
   for (const c of list) {
     const row = { id: c.id, pair: c.pair, split: c.split, detector: c.environment.detector.id, ref: c.input.ref, expected: c.expected };
     const why = replayable(c);
     if (why || stopped) {
-      rows.push({ ...row, outcome: "unreplayable", reason: why ?? "budget" });
+      rows.push({ ...row, outcome: "unreplayable", reason: why ?? (stopped === "yielded" ? "yielded" : "budget") });
       continue;
     }
-    const { results, budget } = await attemptsOf(ctx, c, attempts, meter);
+    // The caller can ask the run to give way before a case that needs a clone.
+    if ((await beforeCase?.()) === "yielded") {
+      stopped = "yielded";
+      rows.push({ ...row, outcome: "unreplayable", reason: "yielded" });
+      continue;
+    }
+    const { results, budget, limit: spent } = await attemptsOf(ctx, c, attempts, meter);
     for (const r of results) if (r.status === "found") classOf.set(row.ref, r.class);
-    if (budget) stopped = "budget";
+    if (budget) {
+      stopped = "budget";
+      limit = spent;
+    }
     rows.push(budget ? { ...row, outcome: "unreplayable", reason: "budget" } : { ...row, ...settle(c.expected, results) });
   }
   const done = rows.map(({ ref, expected, ...r }) => ({ ...r, class: classOf.get(ref) ?? "unknown" }));
@@ -276,6 +331,7 @@ export async function runReplay({ env = process.env, slug, cases, sourceRoot, at
     at: new Date(clock()).toISOString(),
     attempts,
     stopped,
+    limit,
     cases: done.map(({ id, pair, split, detector, class: cls, outcome, reason }) => ({ id, pair, split, detector, class: cls, outcome, ...(reason ? { reason } : {}) })),
     quarantine: done.filter((r) => r.outcome === "unstable").map((r) => r.id),
     counts: summarize(done),
