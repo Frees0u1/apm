@@ -16,7 +16,7 @@ import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 
 // One entry for each provider that makes a temporary folder for each session. Add a provider here when it is seen.
-export const SESSION_TMP_PATTERNS = [{ provider: "muse", pattern: /^muse-[0-9a-f]{12}$/ }];
+const SESSION_TMP_PATTERNS = [{ provider: "muse", pattern: /^muse-[0-9a-f]{12}$/ }];
 export const SESSION_TMP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 const realOf = (p) => {
@@ -56,7 +56,7 @@ function measure(dir) {
 
 // What the processes of `uid` hold: one text with the open files and working folders (lsof) and the environments (ps -E).
 // Returns { ok, text }. ok is false when the reading failed, and then nothing may be removed.
-export function defaultProbe(uid = process.getuid?.()) {
+function defaultProbe(uid = process.getuid?.()) {
   const who = String(uid ?? os.userInfo().username);
   const lsof = spawnSync("lsof", ["-u", who, "-Fn"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 30_000 });
   if (lsof.error || (lsof.status !== 0 && lsof.status !== 1) || !lsof.stdout) return { ok: false, text: "", why: `lsof failed (${lsof.error?.code ?? lsof.status})` };
