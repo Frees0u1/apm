@@ -60,7 +60,8 @@ export function defaultProbe(uid = process.getuid?.()) {
   const who = String(uid ?? os.userInfo().username);
   const lsof = spawnSync("lsof", ["-u", who, "-Fn"], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 30_000 });
   if (lsof.error || (lsof.status !== 0 && lsof.status !== 1) || !lsof.stdout) return { ok: false, text: "", why: `lsof failed (${lsof.error?.code ?? lsof.status})` };
-  const ps = spawnSync("ps", ["-Eww", "-o", "command=", "-U", who], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 30_000 });
+  // `-E` shows the environment on macOS; procps (Linux) takes the BSD word `e` for it.
+  const ps = spawnSync("ps", [process.platform === "darwin" ? "-Eww" : "eww", "-o", "command=", "-U", who], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, timeout: 30_000 });
   if (ps.error || ps.status !== 0) return { ok: false, text: "", why: `ps failed (${ps.error?.code ?? ps.status})` };
   return { ok: true, text: `${lsof.stdout}\n${ps.stdout}` };
 }
