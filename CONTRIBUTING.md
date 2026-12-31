@@ -61,7 +61,7 @@ How each role applies the rule:
 
 | Role | Application |
 |---|---|
-| Intake (`apm-request`) | Write the request as a user need. Put a local preference in the config request, not in the kit. |
+| Intake (`apm-request`) | Write the request as a user need. Ask for a local preference as a repository setting, not as kit behavior. |
 | Planning | Mark each file in the plan as shipped or local. Name a local fact as a config key, not as kit text. |
 | Implementation | Read a repository fact from `apm-flow config`. Do not write it into a shipped file. |
 | Review | Raise a finding only with the evidence named above. |
