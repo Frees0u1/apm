@@ -6,7 +6,7 @@
 // A record that the engine data has caught up with is not forgotten at once: snapshots can arrive out of order (a read that
 // started before the write can finish after a newer one), so it keeps its overlay for SETTLED_GRACE_MS, then goes. When a
 // record settles, the older records of the same item go with it: their result was skipped or overtaken.
-import type { ForYou, Inbox, RuntimeEntry } from "../shared/panel.ts";
+import { isQuotaPause, type ForYou, type Inbox, type RuntimeEntry } from "../shared/panel.ts";
 import { sameName } from "../shared/helpers.mjs";
 import { APPLIED_TTL_MS } from "./applied.ts";
 import { dropNeeds } from "./needs-you.ts";
@@ -26,6 +26,9 @@ type Rec =
   | { id: number; at: number; repo: string; kind: "release"; key: string; settledAt?: number }
   | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string; settledAt?: number };
 type NewRec = Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at" | "settledAt"> : never) : never;
+
+// A person's pause (the board's Off): any active pause that is not the engine's automatic quota pause.
+const personPaused = (e: RuntimeEntry | null | undefined) => !!e && !isQuotaPause(e);
 
 // The keys `inboxItems` gives a card (shared/panel.ts).
 const decisionKey = (id: string) => `d:${id}`;
@@ -148,10 +151,12 @@ export function createAnswered(timer: Timer = defaultTimer, clock: () => number 
     },
     // Whether the provider shows as paused: the pending request wins while the server has not caught up.
     paused,
-    // A provider block showing the pending pause state: a pause not on the server yet is a placeholder entry by "you".
+    // A provider block showing the pending Auto / Off state: Off not on the server yet is a placeholder entry by "you";
+    // Auto shows no pause until the server drops the person's pause (an engine quota pause comes with the next read).
     overlayProvider<T extends { name: string; pause: RuntimeEntry | null }>(repo: string, x: T, now = Date.now()): T {
-      const to = paused(repo, x.name, !!x.pause, now);
-      if (to === !!x.pause) return x;
+      const off = personPaused(x.pause);
+      const to = paused(repo, x.name, off, now);
+      if (to === off) return x;
       return { ...x, pause: to ? ({ id: `pending:${x.name}`, kind: "pause", at: new Date(now).toISOString(), by: "you", provider: x.name } as RuntimeEntry) : null };
     },
     // The runtime entries with a pending Release hidden and a pending +1 h shown.
@@ -172,7 +177,9 @@ export function createAnswered(timer: Timer = defaultTimer, clock: () => number 
       settle((r) => r.kind === "inbox" && sameName(r.repo, repo) && !have.has(r.key), now);
     },
     settlePauses(repo: string, pauses: ReadonlyMap<string, RuntimeEntry>, now = Date.now()) {
-      settle((r) => r.kind === "pause" && sameName(r.repo, repo) && pauses.has(r.key) === r.to, now);
+      // A pause record is the Auto / Off request: Off (`to` true) is caught up when a person's pause holds, Auto when none
+      // does. The engine's own quota pause is neither: it stays or comes back in Auto.
+      settle((r) => r.kind === "pause" && sameName(r.repo, repo) && personPaused(pauses.get(r.key)) === r.to, now);
     },
     settleRuntime(repo: string, entries: RuntimeEntry[], error: string | null = null, now = Date.now()) {
       if (error) return;

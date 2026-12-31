@@ -1,7 +1,8 @@
 // The words and the choices of the engine panel, the engine-control sheet and the provider rows, as pure functions the views draw.
 import type { EngineStatus, ProviderBlock } from "../shared/contracts.ts";
 
-import { isQuotaPause } from "../shared/panel.ts";
+import { isQuotaPause, providerMode } from "../shared/panel.ts";
+import { whenText } from "./follow-ups.ts";
 import { dialReset, quotaDials, resetIn, sameInstant } from "../shared/quota-gauge.ts";
 import type { MessageKey } from "./i18n/catalogs/en.ts";
 
@@ -104,7 +105,40 @@ export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheri
   };
 }
 
-type MachineWriteResult = { applied: string[]; errors: { repo: string; error: string }[] };
+// The status line under a provider's Auto / Off control. Auto reads Normal or Quota pause with the reset time; Off reads Off
+// with the expiry of a timed pause, and a pause with an expiry never reads as Auto. Times show in the board time zone.
+export function providerState(x: ProviderBlock, now: number, t: Translate, opts: { timeZone?: string; locale?: string; inheritedTarget?: string } = {}) {
+  const meta = providerMeta(x, now, t, opts.inheritedTarget);
+  const at = (iso: string) => whenText(iso, opts.timeZone, opts.locale);
+  const scope = opts.inheritedTarget ? `(${opts.inheritedTarget})` : null;
+  if (providerMode(x.pause) === "off") {
+    const until = typeof x.pause?.until === "string" && Date.parse(x.pause.until) > now ? x.pause.until : null;
+    const label = until ? t("engine.provider.stateOffUntil", { time: at(until) }) : t("engine.provider.stateOff");
+    return { mode: "off" as const, text: [label, x.pause?.reason, scope].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
+  }
+  if (x.pause || x.status?.available === false) {
+    const reset = meta.recoveryAt && Date.parse(meta.recoveryAt) > now ? meta.recoveryAt : null;
+    const label = reset ? t("engine.provider.stateQuotaReset", { time: at(reset) }) : t("engine.provider.stateQuotaPause");
+    return { mode: "auto" as const, text: [label, scope].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
+  }
+  return { mode: "auto" as const, text: [t("engine.provider.stateNormal"), meta.text].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
+}
+
+// What the Auto / Off control shows and does for one tile (`key` is the tile's provider). Auto lifts the person's pause, also
+// the one the tile inherits from its base (`target`). Off pauses the tile's own provider. A press on the current mode does nothing.
+export function providerControl(x: ProviderBlock, key: string, t: Translate) {
+  const mode = providerMode(x.pause);
+  const target = mode === "off" ? x.pause?.provider ?? key : key;
+  const inherited = target !== key;
+  return {
+    mode,
+    target,
+    autoLabel: mode === "auto" ? t("engine.providers.autoA11y", { key }) : t(inherited ? "engine.providers.autoSetInheritedA11y" : "engine.providers.autoSetA11y", { key, target }),
+    offLabel: mode === "off" ? t("engine.providers.offA11y", { key }) : t("engine.providers.offSetA11y", { key }),
+  };
+}
+
+type MachineWriteResult ={ applied: string[]; errors: { repo: string; error: string }[] };
 
 // Whether the machine profile row opens the picker. The picker lists every profile,
 // so the button shows whenever a profile exists, even with no active default.

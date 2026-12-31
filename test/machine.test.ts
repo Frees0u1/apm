@@ -313,6 +313,81 @@ test("createMachine.pause pauses and resumes across configured repos and skips r
   assert.deepEqual(calls, ["acme/one:codex:true", "acme/three:codex:true"]);
 });
 
+test("createMachine.pause Off pauses with no expiry, no auto resume and never --now (#2663)", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const calls: unknown[] = [];
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one", "acme/two"],
+    checkoutOf: async (repo) => (repo === "acme/two" ? null : "/src/one"),
+    pause: async (repo, opts) => { calls.push([repo, opts]); return { ok: true, message: "ok" }; },
+  }));
+  const res = await machine.pause({ provider: "codex", pause: true, mode: "off", now: true, noNew: true });
+  assert.deepEqual(res.applied, ["acme/one"]);
+  assert.deepEqual(res.skipped, ["acme/two"]);
+  assert.deepEqual(calls, [["acme/one", { provider: "codex", pause: true, autoResumeOnQuota: false }]]);
+});
+
+test("createMachine.pause Auto removes only a person's active pauses on the provider, in every repository with a checkout (#2663)", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const at = "2026-12-19T09:00:00Z";
+  const runtime = [
+    { id: "manual", kind: "pause", provider: "codex", by: "ann", at },
+    { id: "timed", kind: "pause", provider: "codex", by: "ann", at, until: "2026-12-20T09:00:00Z" },
+    { id: "quota", kind: "pause", provider: "codex", by: "engine", reason: "quota: 5h 95%", at },
+    { id: "expired", kind: "pause", provider: "codex", by: "ann", at, expired: true },
+    { id: "other", kind: "pause", provider: "claude", by: "ann", at },
+    { id: "pool", kind: "pause", provider: "codex:fast", by: "ann", at },
+  ];
+  const released: string[] = [];
+  let paused = 0;
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one", "acme/two", "acme/three"],
+    checkoutOf: async (repo) => (repo === "acme/three" ? null : `/src/${repo}`),
+    readRuntime: async () => ({ checkout: "/src", panel: { runtime } as never, error: null }),
+    release: async (repo, id) => { released.push(`${repo}:${id}`); },
+    pause: async () => { paused++; return { ok: true, message: "ok" }; },
+  }));
+  const res = await machine.pause({ provider: "codex", pause: false, mode: "auto" });
+  assert.deepEqual(res.applied, ["acme/one", "acme/two"]);
+  assert.deepEqual(res.skipped, ["acme/three"]);
+  assert.deepEqual(res.errors, []);
+  assert.deepEqual(released, ["acme/one:manual", "acme/one:timed", "acme/two:manual", "acme/two:timed"]);
+  assert.equal(paused, 0, "Auto never calls resume, which would delete the quota pause and fail over pausePercent");
+});
+
+test("createMachine.pause Auto treats an entry that expired meanwhile as cleared, and reports a real release error (#2663)", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const runtime = [{ id: "timed", kind: "pause", provider: "codex", by: "ann", at: "" }];
+  const failWith = (message: string) => createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one"],
+    checkoutOf: async () => "/src/one",
+    readRuntime: async () => ({ checkout: "/src", panel: { runtime } as never, error: null }),
+    release: async () => { throw new Error(message); },
+  }));
+  const gone = await failWith("no runtime entry timed").pause({ provider: "codex", pause: false, mode: "auto" });
+  assert.deepEqual(gone.applied, ["acme/one"]);
+  assert.deepEqual(gone.errors, []);
+  const locked = await failWith("state lock is held").pause({ provider: "codex", pause: false, mode: "auto" });
+  assert.deepEqual(locked.applied, []);
+  assert.deepEqual(locked.errors, [{ repo: "acme/one", error: "state lock is held" }]);
+});
+
+test("createMachine.pause without a mode keeps the old pause contract (#2663)", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const calls: unknown[] = [];
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one"],
+    checkoutOf: async () => "/src/one",
+    pause: async (_repo, opts) => { calls.push(opts); return { ok: true, message: "ok" }; },
+  }));
+  await machine.pause({ provider: "codex", pause: false, restartStopped: true });
+  assert.deepEqual(calls, [{ provider: "codex", pause: false, restartStopped: true }]);
+});
+
 test("createMachine.profileUse handles zero checkouts, new machine layout, and legacy per-repo layout", async (t) => {
   // 1. Zero checkouts: updates settings.yml directly via server/settings.mjs.
   const envZero = tempConfigHome(t, {

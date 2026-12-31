@@ -1,7 +1,7 @@
 // The words and choices of the engine panel and the engine-control sheet (client/engine-text.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldedRows, menuChoices, pauseIntro, providerMeta, quietRow, rateLimitText, resumeArgs, runningIndicatorLabel, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
+import { foldedRows, menuChoices, pauseIntro, providerControl, providerMeta, providerState, quietRow, rateLimitText, resumeArgs, runningIndicatorLabel, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
 import { getLanguage, setLanguage, t } from "../client/i18n/index.ts";
 import type { ProviderBlock } from "../shared/contracts.ts";
 
@@ -70,6 +70,48 @@ test("the provider caption gives the reason and counts down to recovery", () => 
   assert.equal(providerMeta({ ...paused, pause: { ...paused.pause, by: "ann", reason: "Maintenance" } }, NOW, t).text, "Maintenance · 2h 0m left");
   const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
   assert.equal(providerMeta(gated, NOW, t).text, "Session limit · 2h 0m left");
+});
+
+test("the provider status reads Auto normal, Auto quota pause with the reset time, or Off with its expiry (#2663)", () => {
+  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
+  const zone = { timeZone: "Asia/Singapore", locale: "en" };
+  assert.deepEqual(providerState(base, NOW, t, zone), { mode: "auto", text: "Normal", warning: false, recoveryAt: null });
+  assert.equal(providerState({ ...base, allowed: false }, NOW, t, zone).text, "Normal · not in profile");
+  const until = "2026-12-19T12:00:00Z"; // 20:00 in Singapore
+  const quota = { ...base, pause: { id: "q", kind: "pause" as const, by: "engine", reason: "quota: 5h 95%", at: until, until } };
+  assert.equal(providerState(quota, NOW, t, zone).text, "Quota pause · resets Dec 19, 08:00 PM");
+  assert.equal(providerState(quota, NOW, t, { ...zone, inheritedTarget: "claude" }).text, "Quota pause · resets Dec 19, 08:00 PM · (claude)");
+  const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
+  assert.equal(providerState(gated, NOW, t, zone).text, "Quota pause · resets Dec 19, 08:00 PM");
+  assert.equal(providerState({ ...base, pause: quota.pause }, Date.parse(until), t, zone).text, "Quota pause", "no reset time after the recovery time");
+  const off = { ...base, pause: { id: "p", kind: "pause" as const, by: "ann", at: "" } };
+  assert.deepEqual(providerState(off, NOW, t, zone), { mode: "off", text: "Off", warning: true, recoveryAt: null });
+  const timed = { ...base, pause: { id: "p", kind: "pause" as const, by: "ann", at: "", until } };
+  assert.equal(providerState(timed, NOW, t, zone).mode, "off", "a timed pause by a person is Off, never Auto");
+  assert.equal(providerState(timed, NOW, t, zone).text, "Off · until Dec 19, 08:00 PM");
+  assert.equal(providerState({ ...off, pause: { ...off.pause, reason: "Maintenance" } }, NOW, t, zone).text, "Off · Maintenance");
+});
+
+test("the Auto / Off control names its mode and what a press does, also for a pause inherited from the base (#2663)", () => {
+  const base: ProviderBlock = { name: "agy", running: [], allowed: true, pause: null, quota: null, status: null };
+  const auto = providerControl(base, "agy:gemini", t);
+  assert.deepEqual([auto.mode, auto.target], ["auto", "agy:gemini"]);
+  assert.equal(auto.autoLabel, "Auto, selected. agy:gemini follows its quota");
+  assert.equal(auto.offLabel, "Set agy:gemini to Off. It starts no new work. Live runs continue");
+  const inherited = providerControl({ ...base, pause: { id: "p", kind: "pause", by: "ann", at: "", provider: "agy" } }, "agy:gemini", t);
+  assert.deepEqual([inherited.mode, inherited.target], ["off", "agy"]);
+  assert.equal(inherited.autoLabel, "Set agy:gemini to Auto. Lifts the manual pause on agy. Quota pauses stay");
+  assert.equal(inherited.offLabel, "Off, selected. agy:gemini starts no new work");
+  const quotaPaused = providerControl({ ...base, pause: { id: "q", kind: "pause", by: "engine", reason: "quota: x", at: "", provider: "agy" } }, "agy:gemini", t);
+  assert.deepEqual([quotaPaused.mode, quotaPaused.target], ["auto", "agy:gemini"], "Off on a quota-paused pool pauses the pool itself");
+  const before = getLanguage();
+  setLanguage("zh-CN");
+  try {
+    assert.equal(providerControl(base, "claude", t).autoLabel, "自动，已选中。claude 按额度运行");
+    assert.equal(providerState(base, NOW, t).text, "正常");
+  } finally {
+    setLanguage(before);
+  }
 });
 
 test("the provider caption leaves out the running count and the indicator label names it (#2603)", () => {

@@ -392,7 +392,7 @@ Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
 | Profile picker | view |
 | Machine page › Active profile | control |
 | Machine page › Profile choice | control |
-| Machine page › Providers | control |
+| Machine page › Provider mode (Auto or Off) | control |
 
 ## Supervisor today
 

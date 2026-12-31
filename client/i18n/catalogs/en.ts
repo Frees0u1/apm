@@ -7,6 +7,7 @@ import { permissionEntryMessages } from "../permission-entry-messages.ts";
 import { settingsMessages } from "../settings-messages.ts";
 import { shellMessages } from "../shell-messages.ts";
 import { inFlightMessages } from "../in-flight-messages.ts";
+import { providerModeMessages } from "../provider-mode-messages.ts";
 
 export type { Message };
 const clientMessages = {
@@ -14,6 +15,7 @@ const clientMessages = {
   ...shellMessages,
   ...mergedMessages,
   ...inFlightMessages,
+  ...providerModeMessages,
   ...decisionNoteMessages,
   ...permissionEntryMessages,
   "i18n.sample.title": "Board",
@@ -149,8 +151,6 @@ const clientMessages = {
   "engine.providers.noActiveProfile": "No active profile",
   "engine.providers.profileLinkA11y": "Profile {profile}. Open the machine profile picker",
   "engine.providers.profilePickA11y": "Use profile {name} on this machine",
-  "engine.providers.resumeInheritedA11y": "Resume {target} for {key}",
-  "engine.providers.toggleA11y": "{verb} {key}",
   "engine.providers.pauseFailed": "No repository applied the pause",
   "engine.providers.empty": "No providers to show",
   "engine.providers.exhaustion": "~{time} left",

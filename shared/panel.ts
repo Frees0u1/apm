@@ -209,12 +209,22 @@ export function providerPauses(
     ...(pause ? [pause] : []),
   ]);
   for (const entry of entries) {
-    if (entry.kind === "pause" && !entry.expired && entry.provider && !pauses.has(entry.provider)) {
-      pauses.set(entry.provider, entry);
-    }
+    if (entry.kind !== "pause" || entry.expired || !entry.provider) continue;
+    const held = pauses.get(entry.provider);
+    if (!held || pauseRank(entry) < pauseRank(held)) pauses.set(entry.provider, entry);
   }
   return pauses;
 }
+
+// Which pause shows when one provider holds several: a person's pause with no expiry, then a person's timed pause, then
+// the engine's automatic quota pause. A lower rank wins; the first seen wins a tie.
+export function pauseRank(e: RuntimeEntry): number {
+  if (isQuotaPause(e)) return 2;
+  return typeof e.until === "string" && e.until ? 1 : 0;
+}
+
+// Auto: the engine decides by quota (a quota pause or none). Off: a person's pause holds, with or without an expiry.
+export const providerMode = (pause: RuntimeEntry | null | undefined): "auto" | "off" => (pause && !isQuotaPause(pause) ? "off" : "auto");
 
 export function providerTiles(
   providers: ProviderBlock[],
@@ -242,6 +252,11 @@ export function providerTiles(
     return [...pools].map((pool) => {
       const key = poolName(provider.name, pool);
       let pause = pauseFor(key) ?? (pool ? pauseFor(provider.name) : null);
+      // A person's pause on the base stops its pools too, also when a pool holds only the engine's quota pause.
+      if (pool && pause && isQuotaPause(pause)) {
+        const base = pauseFor(provider.name);
+        if (base && !isQuotaPause(base)) pause = base;
+      }
       // Older engines can report a pool pause without reporting the pool's quota.
       if (!targets?.length && !pause && !pool && pools.size === 1) {
         for (const candidate of pauses.keys()) {

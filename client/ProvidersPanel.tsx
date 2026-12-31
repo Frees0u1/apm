@@ -9,7 +9,7 @@ import { VendorMark } from "./Agents";
 import { answered, MACHINE_SCOPE } from "./answered";
 import { useT } from "./i18n";
 import { PickRow, Press, Sheet, useUi } from "./kit";
-import { machinePauseError, machineProfileError, machineProfileKind, runningIndicatorLabel } from "./engine-text";
+import { machinePauseError, machineProfileError, machineProfileKind, providerControl, runningIndicatorLabel } from "./engine-text";
 import { useAnimatedValue } from "./motion";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
@@ -71,10 +71,8 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
       {tiles.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
           {tiles.map(({ key, block }) => {
-            const target = block.pause?.provider ?? key;
-            const inherited = target !== key;
-            const checked = !block.pause;
-            const verb = t(checked ? "common.pause" : "common.resume");
+            const control = providerControl(block, key, t);
+            const inherited = control.target !== key;
             const vendor = vendorOf(key);
             const plan = block.quota?.plan;
             const runningCount = block.running.length;
@@ -91,24 +89,35 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
                       <Text numberOfLines={1} style={{ ...type.caption, maxWidth: "100%", paddingHorizontal: space[1], paddingVertical: optical, borderRadius: radius.pill, backgroundColor: c.surface2, color: c.foregroundMuted }}>{plan}</Text>
                     ) : null}
                   </View>
-                  <Press accessibilityRole="switch" accessibilityState={{ checked, disabled: !!a.busy }}
-                    accessibilityLabel={inherited ? t("engine.providers.resumeInheritedA11y", { target, key }) : t("engine.providers.toggleA11y", { verb, key })} disabled={!!a.busy}
-                    onPress={() => {
-                      const id = answered.pause(MACHINE_SCOPE, target, checked);
-                      void a.act(`p:${target}`, async () => {
-                        const r = await pause({ provider: target, pause: checked });
-                        const err = machinePauseError(r, t);
-                        if (err) throw err;
-                        return {};
-                      }, undefined, () => answered.drop(id));
-                    }}
-                    style={{ width: 44, height: 44, marginRight: -space[2], paddingRight: space[2], alignItems: "flex-end", justifyContent: "center" }}>
-                    <View style={{ width: 28, height: 16, paddingHorizontal: optical, borderRadius: radius.pill, backgroundColor: checked ? c.accent : c.foregroundMuted, justifyContent: "center", alignItems: checked ? "flex-end" : "flex-start" }}>
-                      <View style={{ width: 12, height: 12, borderRadius: radius.pill, backgroundColor: c.surface1 }} />
-                    </View>
-                  </Press>
+                  <View accessibilityRole="radiogroup" accessibilityLabel={t("engine.providers.modeGroupA11y", { key })} style={{ flexDirection: "row", alignItems: "center", marginRight: -space[1] }}>
+                    {(["auto", "off"] as const).map((mode) => {
+                      const on = control.mode === mode;
+                      // Auto lifts the person's pause (also the base pause a pool tile inherits); Off pauses this tile's own provider.
+                      const target = mode === "off" ? key : control.target;
+                      const fill = { auto: c.accent, off: c.foregroundMuted }[mode];
+                      return (
+                        <Press key={mode} accessibilityRole="radio" accessibilityState={{ checked: on, selected: on, disabled: !!a.busy }}
+                          accessibilityLabel={mode === "auto" ? control.autoLabel : control.offLabel} disabled={!!a.busy} dim={!on}
+                          onPress={() => {
+                            if (on) return;
+                            const id = answered.pause(MACHINE_SCOPE, target, mode === "off");
+                            void a.act(`p:${target}`, async () => {
+                              const r = await pause({ provider: target, pause: mode === "off", mode });
+                              const err = machinePauseError(r, t);
+                              if (err) throw err;
+                              return {};
+                            }, undefined, () => answered.drop(id));
+                          }}
+                          style={{ minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center" }}>
+                          <View style={{ minWidth: 40, paddingHorizontal: space[1], paddingVertical: optical, borderRadius: radius.pill, alignItems: "center", backgroundColor: on ? fill : c.surface2 }}>
+                            <Text numberOfLines={1} style={{ ...type.caption, fontWeight: on ? "600" : "400", color: on ? c.surface1 : c.foregroundMuted }}>{t(mode === "auto" ? "engine.providers.modeAuto" : "engine.providers.modeOff")}</Text>
+                          </View>
+                        </Press>
+                      );
+                    })}
+                  </View>
                 </View>
-                <QuotaMeters provider={block} now={now} inheritedTarget={inherited ? target : undefined} />
+                <QuotaMeters provider={block} now={now} inheritedTarget={inherited ? control.target : undefined} />
                 {runningLabel ? (
                   <View accessible accessibilityLabel={runningLabel} style={{ flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[1] }}>
                     <RunningMark color={c.accent} />

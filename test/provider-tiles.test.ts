@@ -171,3 +171,34 @@ test("providerPauses and providerTiles expose every paused pool and dropped pool
   // Explicit empty runtime array still clears pauses and returns an empty map.
   assert.equal(providerPauses(feed.providers, []).size, 0);
 });
+
+const quota = (provider: string): RuntimeEntry => ({ provider, id: `q-${provider}`, kind: "pause", by: "engine", reason: "quota: 5h 95%", at: "", until: "2026-12-20T00:00:00Z" });
+
+test("a person's pause outranks a timed pause, which outranks a quota pause, whatever the order (#2663)", () => {
+  const timed = { ...pause("claude"), id: "timed", until: "2026-12-20T00:00:00Z" };
+  const open = { ...pause("claude"), id: "open" };
+  for (const order of [[quota("claude"), timed, open], [open, timed, quota("claude")], [timed, quota("claude"), open]]) {
+    assert.equal(providerPauses([claude], order).get("claude")?.id, "open");
+  }
+  assert.equal(providerPauses([claude], [quota("claude"), timed]).get("claude")?.id, "timed");
+  assert.equal(providerPauses([claude], [timed, quota("claude")]).get("claude")?.id, "timed");
+});
+
+test("the machine feed keeps a person's pause when another repository reports the quota pause first (#2663)", () => {
+  const repo = (name: string, entry: RuntimeEntry) => ({ repo: name, host: null, panel: { providers: [{ ...claude, pause: entry }] }, decisions: [], error: null });
+  const state = aggregateMachineState({
+    at: "2026-12-19T10:00:00Z", hostname: "h", versions: { pluginRunning: null, pluginOnDisk: null, cli: null },
+    profile: { default: null, profiles: [], legacy: false },
+    repos: [repo("a/one", quota("claude")), repo("a/two", pause("claude"))],
+  } as never);
+  assert.equal(state.pauses.find((p: RuntimeEntry) => p.provider === "claude")?.by, "me");
+  assert.equal(machineFeedSchema.parse(state).providers[0]?.pause?.by, "me");
+});
+
+test("a person's pause on the base wins over a pool's quota pause, and the pool's own person pause wins over the base (#2663)", () => {
+  const providers = [{ ...agy, targets: ["agy:gemini", "agy:claude-gpt"] }];
+  const view = (list: RuntimeEntry[]) => Object.fromEntries(providerTiles(providers, providerPauses(providers, list)).map((x) => [x.key, x.block.pause?.by ?? null]));
+  assert.deepEqual(view([quota("agy:gemini"), pause("agy")]), { "agy:gemini": "me", "agy:claude-gpt": "me" });
+  assert.deepEqual(view([quota("agy:gemini")]), { "agy:gemini": "engine", "agy:claude-gpt": null });
+  assert.deepEqual(view([{ ...pause("agy:gemini"), by: "ann" }, quota("agy")]), { "agy:gemini": "ann", "agy:claude-gpt": "engine" });
+});
