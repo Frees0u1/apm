@@ -28,12 +28,10 @@ export function engineChips(s: EngineStatus, runtime: readonly RuntimeEntry[] | 
   if (state === "error") return errorChips(s, now, timeZone, tr);
   const lastTick = s.panel?.health?.lastTick;
   const holds = (runtime ?? []).filter((e) => e.kind === "hold" && !e.expired).length;
-  // The fseventsd memory (host-load.mjs hostFseventsd): a signal beside the state, so it shows during a pause too.
-  const fsevents = s.panel?.hostFseventsd;
-  const gb = fsevents ? (fsevents.rssMB / 1024).toFixed(1) : "";
+  // Machine-level host signals live on the Machine page:
+  // the repository APM tab keeps repository chips only. `panelSchema` still carries both fields.
   return [
     ...stateChips(state, s, now, timeZone, tr),
-    ...(fsevents ? [chip("fseventsd", say(tr, "kit.panel.chips.fseventsd", `fseventsd ${gb} GB: run sudo killall fseventsd`, { gb }), "warn", "Gauge")] : []),
     ...(holds ? [chip("holds", say(tr, "kit.panel.chips.holds", `${holds} ${plural(holds, "hold", "holds")}`, { count: holds }), "warn", "CirclePause")] : []),
     ...(live === false ? [chip("live", say(tr, "kit.panel.chips.liveOff", "Live updates off"), "warn", "WifiOff")] : []),
     ...(lastTick ? [chip("tick", say(tr, "kit.panel.chips.tick", `Tick ${ago(lastTick, now)}`, { ago: ago(lastTick, now, tr) }), "muted")] : []),
@@ -70,10 +68,8 @@ function stateChips(state: EngineState, s: EngineStatus, now: number, timeZone: 
   const alert = s.panel?.alerts?.find((a) => a.kind === "slow-tick");
   const slow = alert && (alert.msg ? say(tr, alert.msg.key as KitMessageKey, alert.text, alert.msg.vars as Values | undefined) : alert.text);
   const attention = s.panel?.attention ?? 0;
-  // The host start budget (workflow/lib/engine/host-load.mjs): little CPU headroom, so new work starts slowly.
-  const throttle = s.panel?.hostThrottle;
+  // The host start budget lives on the Machine page.
   return [
-    ...(throttle ? [chip("host", say(tr, "kit.panel.chips.host", `CPU ${throttle.cpuPercent}%: slow starts`, { percent: throttle.cpuPercent }), "warn", "Gauge")] : []),
     ...(slow ? [chip("slow", slow, "warn", "Clock")] : []),
     ...(attention > 0 ? [chip("attention", say(tr, "kit.panel.chips.attention", `${attention} ${plural(attention, "needs", "need")} attention`, { count: attention }), "warn", "TriangleAlert", "attention")] : []),
   ];

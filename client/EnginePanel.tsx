@@ -1,4 +1,4 @@
-// The Engine panel: state pill, key-value rows (detail, host, GitHub, profile) and the state's actions, plus its sheets.
+// The Engine panel: state pill, key-value rows (detail, provider) and the state's actions, plus its sheets.
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon } from "@getpaseo/plugin/client/ui";
 import { useContext, useState, type ReactNode } from "react";
@@ -12,7 +12,7 @@ import { surfaceLocked } from "./kept-locks";
 import { FeedGate } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { EngineControlSheet, useControlForm } from "./EngineControl";
-import { foldedRows, quietRow, rateLimitText, type FoldKey, type StoppedRun } from "./engine-text";
+import { foldedRows, quietRow, type FoldKey, type StoppedRun } from "./engine-text";
 import { useBoardTimeZone } from "./language";
 import { EngineChips } from "./EngineChips";
 import { useT, type MessageKey } from "./i18n";
@@ -105,7 +105,7 @@ function EngineBody(p: Props & { data: EngineStatus }) {
 }
 
 function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engineHeader>; now: number; actions: ReactNode }) {
-  const { c, compact } = useUi();
+  const { compact } = useUi();
   const t = useT();
   const timeZone = useBoardTimeZone();
   const openRuns = useContext(OpenRunsContext);
@@ -115,14 +115,10 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
   const reason = panel?.supervisor?.providerReason;
   const quiet = panel?.supervisor?.quiet;
   const [open, setOpen] = useState(false);
-  const health = panel?.health;
-  const rate = rateLimitText(health, p.now, t, timeZone);
-  const folded = foldedRows(compact, { host: !!health?.host, github: !!rate, profile: !!panel?.profile, provider: !!reason }, !!rate?.limited);
+  // Machine rows (Host, GitHub, Profile) live on the Machine page.
+  const folded = foldedRows(compact, { provider: !!reason });
   const at = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? null : row);
   const inFold = (k: FoldKey, row: ReactNode) => (folded.includes(k) ? row : null);
-  const hostRow = health?.host ? <Row key="host" dense icon="Server" title={t("engine.row.host")} meta={health.host} /> : null;
-  const githubRow = rate ? <Row key="github" dense icon="Github" vendor="github" title={t("common.github")} meta={rate.text} metaColor={rate.limited ? c.statusDanger : undefined} /> : null;
-  const profileRow = panel?.profile ? <ProfileRow key="profile" profile={panel.profile} onPress={p.onSettings} /> : null;
   const headroom = reason ? parseProviderReason(reason) : null;
   const headroomLabel = headroom ? t("engine.headroom", { percent: headroom.headroom }) : null;
   const providerRow = reason ? (
@@ -130,7 +126,7 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
       right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
   const chips = engineChips(p.data, null, null, p.now, { timeZone, tr: t });
-  const names: Record<FoldKey, string> = { host: t("engine.row.host"), github: t("common.github"), profile: t("common.profile"), provider: t("engine.row.supervisorProvider") };
+  const names: Record<FoldKey, string> = { provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
       {chips.length ? <Row first><EngineChips chips={chips} label={p.h.line} onAction={(action) => { if (action === "attention") openRuns(p.repo, undefined, "attention"); }} /></Row> : <Row first icon="Info" title={p.h.line} />}
@@ -156,25 +152,11 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
         return <Row icon="Clock" title={row.title} meta={row.meta}
           right={<EngineChips label={row.a11y} chips={[{ key: "quiet", label: row.chip, tone: "muted" }]} />} />;
       })() : null}
-      {at("host", hostRow)}
-      {at("github", githubRow)}
-      {at("profile", profileRow)}
       {at("provider", providerRow)}
       {folded.length ? (
         <Row dense expanded={open} onPress={() => setOpen((v) => !v)} label={t("engine.row.detailsA11y", { names: folded.map((k) => names[k]).join(", ") })} icon="ChevronDown" title={t("engine.row.details")} />
       ) : null}
-      {open ? <>{inFold("host", hostRow)}{inFold("github", githubRow)}{inFold("profile", profileRow)}{inFold("provider", providerRow)}</> : null}
+      {open ? <>{inFold("provider", providerRow)}</> : null}
     </Group>
-  );
-}
-
-function ProfileRow({ profile, onPress }: { profile: { name?: string | null; overrides: number }; onPress(): void }) {
-  const { c } = useUi();
-  const t = useT();
-  const overridesCount = t("engine.profile.overrides", { count: profile.overrides });
-  const overrides = profile.overrides ? overridesCount : null;
-  return (
-    <Row dense onPress={onPress} label={t("engine.profile.openA11y", { name: profile.name ?? t("engine.profile.none"), overrides: overridesCount })} icon="SlidersHorizontal" title={t("common.profile")}
-      meta={`${profile.name ?? t("engine.profile.noProfile")}${overrides ? ` · ${overrides}` : ""}`} metaColor={overrides ? c.statusWarning : undefined} />
   );
 }

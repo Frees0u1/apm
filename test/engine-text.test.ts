@@ -9,13 +9,12 @@ const NOW = Date.parse("2026-12-19T10:00:00Z");
 const stopped = (run: string) => ({ run }) as StoppedRun;
 const pause = (p: object) => p as AllPause;
 
-test("compact folds host, GitHub, profile and provider; a rate-limited GitHub row stays out; wide folds nothing", () => {
-  const all = { host: true, github: true, profile: true, provider: true };
-  assert.deepEqual(foldedRows(true, all, false), ["host", "github", "profile", "provider"]);
-  assert.deepEqual(foldedRows(true, all, true), ["host", "profile", "provider"]);
-  assert.deepEqual(foldedRows(false, all, false), []);
-  assert.deepEqual(foldedRows(true, { host: false, github: false, profile: false, provider: false }, false), []);
-  assert.deepEqual(foldedRows(true, { host: false, github: true, profile: false, provider: false }, true), []);
+test("compact folds only the supervisor provider; machine rows live on the Machine page (#2634)", () => {
+  assert.deepEqual(foldedRows(true, { provider: true }, false), ["provider"]);
+  assert.deepEqual(foldedRows(true, { provider: true }, true), ["provider"]);
+  assert.deepEqual(foldedRows(false, { provider: true }, false), []);
+  assert.deepEqual(foldedRows(true, { provider: false }, false), []);
+  assert.deepEqual(foldedRows(true, { host: true, github: true, profile: true, provider: true } as never, false), ["provider"]);
 });
 
 test("the GitHub text is empty without a limit, a backoff wins over the quota", () => {
