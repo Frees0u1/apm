@@ -62,6 +62,7 @@ import { evaluateHostHealth, stallCauseOf } from "./host-health.mjs";
 import { syncHostLoadPause } from "./host-load.mjs";
 import { holdReleaseStep, waitPatch, stallRecheck, stallReplies, waitStep } from "./stall-lift.mjs";
 import { briefSupervisor, brokerSupervisor, findSupervisor } from "./supervisor-agent.mjs";
+import { retireStaleCards } from "./supervisor-cards.mjs";
 import { updateWatch } from "./watch.mjs";
 import { INCOMPATIBLE_STATE_VERSION, STATE_VERSION, upgradeState } from "./upgrade.mjs";
 import { dropStep } from "./drop.mjs";
@@ -838,6 +839,7 @@ async function tickOnce(engine, meter) {
     ...(await step("github-signals", () => githubSignals(engine, snap), [])),
   ];
   result.signals = await step("signals", () => sigs.map((s) => enqueue(engineState(engine), s, engine.now())).filter((x) => x.added || x.reopened).map((x) => x.signal.key), []);
+  await step("supervisor-cards", () => retireStaleCards(engine).length, 0);
   await step("signals-settle", () => settleSignals(engine, snap, sigs, started), []);
   // What the standby supervisor watches (watch.mjs), then its brief: every open decision it has not seen, and the watch's
   // facts when they changed (supervisor-agent.mjs).

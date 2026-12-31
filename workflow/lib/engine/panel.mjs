@@ -281,7 +281,7 @@ export function pendingPermissions(runs, lock, bindings = [], filings = []) {
     });
   }
   for (const [request, card] of Object.entries(lock?.asyncCards ?? {})) {
-    if (!card.answer) permissions.push({ run: "supervisor", request, role: "supervisor", model: null, ref: null, agentId: card.agentId, ...card.ask });
+    if (!card.answer && !card.retired) permissions.push({ run: "supervisor", request, role: "supervisor", model: null, ref: null, agentId: card.agentId, ...card.ask });
   }
   for (const f of filings) permissions.push(filingAsk(f));
   // Every row names `held` and `heldWhy` (null when absent): the supervisor reads them before it answers.
