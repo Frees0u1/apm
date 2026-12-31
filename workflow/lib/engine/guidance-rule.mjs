@@ -1,10 +1,10 @@
 // The engine side of the repository guidance rule. The frame and the formatter live in shared/guidance-rule.mjs, which
 // the board imports too. The launcher (every role's prompt) and the supervisor (first prompt and briefs) put the lines
 // in; a reused session gets them again only after the text changed (guidanceDeltaLines).
-import { GUIDANCE_FRAME, guidanceLines } from "../../../shared/guidance-rule.mjs";
+import { guidanceLines } from "../../../shared/guidance-rule.mjs";
 import { hashText } from "../handover-experiment.mjs";
 
-export { GUIDANCE_FRAME, guidanceLines };
+export { guidanceLines };
 
 export const GUIDANCE_CHANGED_LINE = "The repository guidance changed since your last turn.";
 export const GUIDANCE_REMOVED_LINE = "The repository guidance was removed since your last turn. Do not apply the earlier guidance any more.";
