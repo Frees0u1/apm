@@ -5,6 +5,7 @@ import { useT } from "./i18n";
 import { useMachine } from "./MachineContext";
 import { MachineDecisions } from "./MachineDecisions";
 import { Btn, IconButton, Skeleton, useUi } from "./kit";
+import { MachineHostPanel } from "./MachineHostPanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { contentWidth, space, type } from "./tokens";
 
@@ -17,7 +18,7 @@ export function MachineButton({ open, onPress }: { open: boolean; onPress(): voi
 
 // The Machine page (docs/board.md, Machine page): the part of the board that belongs to this machine, not to one repository.
 // A header with Back, the feed's loading and error states, and one slot each for Decisions, Providers and Host.
-// Decisions is filled (client/MachineDecisions.tsx); the other slots are still empty.
+// Decisions is filled (client/MachineDecisions.tsx), Providers is filled (client/ProvidersPanel.tsx), and Host is filled (client/MachineHostPanel.tsx).
 export function MachinePage({ onBack }: { onBack(): void }) {
   const { c, compact } = useUi();
   const t = useT();
@@ -42,6 +43,7 @@ export function MachinePage({ onBack }: { onBack(): void }) {
               <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{s.title}</Text>
               {s.id === "providers" ? <ProvidersPanel feed={feed} /> : null}
               {s.id === "decisions" ? <MachineDecisions /> : null}
+              {s.id === "host" ? <MachineHostPanel /> : null}
             </View>
           )) : null}
         </View>

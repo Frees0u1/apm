@@ -6,12 +6,14 @@ import { wireMessageSchema } from "./wire-message.ts";
 
 const machineHealthItemSchema = z.object({
   id: z.string(),
-  kind: z.enum(["plugin-drift", "host-throttle", "host-fseventsd", "stale-ticks", "preflight", "engine-error"]),
+  kind: z.enum(["plugin-drift", "host-throttle", "host-fseventsd", "stale-ticks", "slow-tick", "preflight", "engine-error"]),
   severity: z.enum(["error", "warn"]),
   actionable: z.boolean(),
   title: z.string(),
   detail: z.string(),
   fix: z.string().nullable(),
+  command: z.string().nullable().optional().default(null),
+  msg: wireMessageSchema.nullable().optional().default(null),
   repos: z.array(z.string()),
 });
 
@@ -80,6 +82,8 @@ export const machineFeedSchema = z.object({
     staleRepos: z.array(z.string()),
     preflight: z.array(machinePreflightItemSchema),
     items: z.array(machineHealthItemSchema),
+    rateLimit: z.object({ limit: z.number(), remaining: z.number(), resetAt: z.string().nullable().optional(), cost: z.number().nullable().optional(), identity: z.string().optional() }).nullable().optional().default(null),
+    rateLimitBackoff: z.object({ attempts: z.number(), until: z.string(), at: z.string().optional() }).nullable().optional().default(null),
   }),
   providers: z.array(machineProviderSchema),
   pauses: z.array(runtimeEntrySchema).default([]),
