@@ -56,10 +56,11 @@ export const HOLDS = {
   "freshness-unknown": { clears: "GitHub answers the compare of the head with the default branch", needsYou: false },
   syncing: { clears: "GitHub merges the default branch into the branch and the checks pass on the new head", needsYou: false },
 };
-// The same two holds for a PR outside APM, where no implementer syncs or fixes the branch.
+// The same three holds for a PR outside APM, where no implementer syncs or fixes the branch.
 const OUTSIDE_HOLDS = {
   conflicting: { why: () => "conflicts with the default branch: outside APM, so nobody syncs it", clears: "you merge the default branch in and push, or close the PR" },
   "checks-red": { why: (pr) => `checks failed on head ${short(pr.headRefOid)}: outside APM, so nobody fixes them`, clears: "you fix the failing checks and push, or close the PR" },
+  "verifier-fail": { why: (pr) => `the verifier failed head ${short(pr.headRefOid)}: outside APM, so nobody fixes it`, clears: "you fix the branch and push, or close the PR" },
 };
 const OUTSIDE_WORKING = { why: () => "Working: outside APM, so no agent hands over", clears: "you remove Working, or close the PR" };
 const MANUAL_WORKING = { why: () => "Working, but Manual: no agent hands over", clears: "you remove Working, or hand the issue back to APM" };
@@ -281,7 +282,7 @@ function linkOf(pr, snap, config) {
 // maintainer removes it.
 const outsideHold = (outside, code, manual) => {
   if (code === "working" && (outside || manual)) return outside ? OUTSIDE_WORKING : MANUAL_WORKING;
-  return outside && (code === "conflicting" || code === "checks-red") ? OUTSIDE_HOLDS[code] : null;
+  return outside && Object.hasOwn(OUTSIDE_HOLDS, code) ? OUTSIDE_HOLDS[code] : null;
 };
 
 const waitsOnEscalation = (stage, code, escalated, pr) => stage === "awaiting-approval" && code === "no-approval" && Boolean(escalated?.(pr));

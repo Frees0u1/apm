@@ -22,7 +22,7 @@ export function verdictFor(items, head, config, since = null) {
 }
 
 // The status, timestamp and run id of the newest trusted verifier report that completed a verification of `head`:
-// { status, at, run } or null when none did.
+// { status, at, run, summary } or null when none did.
 export function verdictInfoFor(items, head, config, since = null) {
   if (!head) return null;
   let last = null;
@@ -31,7 +31,7 @@ export function verdictInfoFor(items, head, config, since = null) {
     const { report } = extractReport(i.body);
     if (report?.role !== "verifier" || !COMPLETED.includes(report.status)) continue;
     if (report.head === head) {
-      last = { status: report.status, at: i.at ?? null, run: report.run ?? null };
+      last = { status: report.status, at: i.at ?? null, run: report.run ?? null, summary: report.summary ?? null };
     }
   }
   return last;

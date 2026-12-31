@@ -172,3 +172,74 @@ test("status scan: an outside PR in PendingReview that conflicts reaches Your re
   const plain = scan(config, { ...gh, openPrs: () => [{ ...raw, labels: [] }] });
   assert.deepEqual(plain.prs, [], "not handed back: left out as before");
 });
+
+const failReport = (head, run = "run-1", at = "2026-12-06T09:30:00Z", summary = "tests missing") => ({
+  body: `<!-- apm:report -->\n\`\`\`apm-report\n${JSON.stringify({ v: 1, role: "verifier", issue: null, pr: 839, status: "fail", next: "implementer", needs: null, summary, head, run })}\n\`\`\``,
+  at, login: "alice", bot: false,
+});
+const failed = (extra = {}) => pr({ comments: [failReport(H)], ...extra });
+
+test("outsideBlock: a verifier fail on the current head is the third cause, after conflict and red checks", () => {
+  const s = (p, issues = []) => outsideBlock(p, snapOf([p], issues), config);
+  assert.equal(s(failed()), "verifier-fail");
+  assert.equal(s(failed({ mergeable: "CONFLICTING" })), "conflict");
+  assert.equal(s(failed({ statusCheckRollup: red })), "ci-red");
+  assert.equal(s(failed({ comments: [failReport(H2)] })), null, "a fail on another head does not count");
+  assert.equal(s(failed({ comments: [failReport(H), { ...failReport(H, "run-2", "2026-12-06T09:40:00Z"), body: failReport(H).body.replace('"fail"', '"pass"').replace('"implementer"', '"maintainer"') }] })), null, "a newer pass wins");
+  assert.equal(s(failed({ labels: [] })), null, "not handed back");
+  assert.equal(s(failed({ labels: [{ name: "PendingReview" }, { name: "Manual" }] })), null);
+  assert.equal(s(failed({ headRefName: "agent/issue-12" })), null, "a PR that APM binds keeps its implementer path");
+  assert.equal(s(failed({ comments: [{ ...failReport(H), login: "mallory" }] })), null, "an untrusted report does not count");
+});
+
+test("outside PR verifier-fail card: one per head, names issue, run, summary and branches; no second card after restart or ack", async (t) => {
+  const { engine, dir } = setup(t);
+  const p = failed({ labels: [], closes: [518] });
+  const snap = snapOf([p], [{ number: 518, labels: [{ name: "PendingReview" }] }]);
+  assert.equal(outsideBlockedStep(engine, snap, NOW).length, 1);
+  assert.deepEqual(outsideBlockedStep(engine, snap, NOW), [], "repeated tick");
+  const restarted = { ...engine, state: filesState(dir) };
+  assert.deepEqual(outsideBlockedStep(restarted, snap, NOW), [], "restart");
+  const [d] = cards(engine);
+  assert.equal(d.key, `ask:outside:pr-839@${H.slice(0, 12)}:verifier-fail`);
+  assert.equal(d.maintainerOnly, true);
+  assert.equal(d.context.cause, "verifier-fail");
+  assert.equal(d.context.run, "run-1");
+  assert.equal(d.ref.issue, 518);
+  for (const part of ["#518", "run-1", "tests missing", "feat/provider-balancer-838", "base main", H.slice(0, 7)]) assert.ok(d.question.includes(part), part);
+  decide(engine.state, d.id, "ack", { by: "alice", now: NOW });
+  await askStep(engine, snap);
+  assert.deepEqual(outsideBlockedStep(engine, snap, NOW), [], "answered: not asked again for this head");
+  // A new head dismisses the card (the old verdict does not count for it).
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([failed({ headRefOid: H2, comments: [failReport(H)] })]), NOW), []);
+});
+
+test("outside PR verifier-fail card: dismissed when the head moves or the PR is held; skipped while another ask is open", (t) => {
+  const { engine } = setup(t);
+  assert.equal(outsideBlockedStep(engine, snapOf([failed()]), NOW).length, 1);
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([failed({ headRefOid: H2 })]), NOW), []);
+  assert.deepEqual(cards(engine), [], "new head: card dismissed");
+  assert.equal(outsideBlockedStep(engine, snapOf([failed()]), NOW).length, 1);
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([failed({ labels: [{ name: "PendingReview" }, { name: "Manual" }] })]), NOW), []);
+  assert.deepEqual(cards(engine), [], "Manual: card dismissed");
+  assert.deepEqual(outsideBlockedStep(engine, snapOf([]), NOW), []);
+  const other = setup(t);
+  requestDecision(other.engine.state, { kind: "ask", key: "ask:merge:pr-839@x", target: "pr-839", ref: { issue: null, pr: 839 }, question: "refused?", options: [{ id: "retry", label: "r", effect: "e" }, { id: "drop", label: "d", effect: "e" }], context: { role: "merge", head: H } }, NOW);
+  assert.deepEqual(outsideBlockedStep(other.engine, snapOf([failed()]), NOW), []);
+});
+
+test("merge queue: a verifier fail on an outside PR needs you; a PR that APM binds keeps the implementer hold", (t) => {
+  const { engine } = setup(t);
+  const entry = (p) => {
+    const q = mergeQueue(engine, snapOf([p]), { now: NOW });
+    return [...q.prs, ...q.holds].find((e) => e.pr === p.number);
+  };
+  outsideBlockedStep(engine, snapOf([failed()]), NOW);
+  const e = entry(failed());
+  assert.deepEqual([e.code, e.needsYou, e.outside], ["verifier-fail", true, true]);
+  assert.equal(e.why, `the verifier failed head ${H.slice(0, 12)}: outside APM, so nobody fixes it`);
+  assert.equal(e.clears, "you fix the branch and push, or close the PR");
+  assert.equal(e.decision, cards(engine)[0].id);
+  const bound = entry(failed({ number: 30, headRefName: "agent/issue-12" }));
+  assert.deepEqual([bound.code, bound.needsYou, bound.clears], ["verifier-fail", false, "the implementer pushes a fix"]);
+});
