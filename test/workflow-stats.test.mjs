@@ -11,7 +11,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { deliveryFrom } from "../workflow/lib/delivery-stats.mjs";
 import { askStats } from "../workflow/lib/engine/asktimeout.mjs";
 import { KIT_VERSION, openStatsCache, STATS_CACHE_SCHEMA, statsCachePath } from "../workflow/lib/stats-cache.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseExplicitBounds, parseSince, parseStatsWindow, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, format as formatStats, group, formatPermissionStats, issueFromDir, parseExplicitBounds, parseSince, parseStatsWindow, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
 
 function withTempCache(fn) {
   const prev = process.env.XDG_CACHE_HOME;
@@ -43,6 +43,15 @@ test("stats: prices come from the built-in list, then stats.prices, by exact id,
   const p = priceFor("claude-opus-5-5");
   // 10*4 + 100*20 + 1000*0.2 + 150*5 + 50*8 = 3390 per million
   assert.equal(costOf({ input: 10, output: 100, cacheRead: 1000, cacheWrite: 150, cacheWrite1h: 50 }, p), 0.00339);
+});
+
+test("stats: built-in OpenAI prices set both cache writes to the input price, and unpriced Codex models stay null", () => {
+  const want = { "gpt-6.2-sol": [2, 10, 0.1], "gpt-6.3-astra": [8, 40, 0.4], "gpt-6.2-astra": [8, 40, 0.4] };
+  for (const [id, [input, output, cacheRead]] of Object.entries(want)) {
+    assert.deepEqual(priceFor(id), { input, output, cacheRead, cacheWrite: input, cacheWrite1h: input });
+  }
+  for (const id of ["gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "codex-auto-review", "codex"]) assert.equal(priceFor(id), null, id);
+  assert.equal(priceFor("gpt-6.2-sol", { "gpt-6.2-sol": { input: 1, output: 1 } }).input, 1);
 });
 
 test("stats: classify reads the role, phase, issue and PR from a prompt", () => {
@@ -117,6 +126,16 @@ test("stats: a model without a price leaves the cost partial, or null when nothi
   const rows = group([...runs, ...none], "role");
   assert.equal(rows[0].runs, 2);
   assert.equal(rows[0].unpriced, true);
+});
+
+test("stats: the partly priced note names the stats.prices key and no config file", () => {
+  const runs = claudeRuns([user("2026-12-04T10:00:00Z", "hi"), assistant("2026-12-04T10:00:01Z", "a", "mystery-1")], { id: "s", role: "other" });
+  const text = formatStats(group(runs, "role"), "role", { runs });
+  assert.match(text, /stats\.prices/);
+  assert.match(text, /apm-flow config explain stats\.prices/);
+  assert.doesNotMatch(text, /\.github\/apm\.yml/);
+  const priced = claudeRuns([user("2026-12-04T10:00:00Z", "hi"), assistant("2026-12-04T10:00:01Z", "a", "claude-sonnet-5-5")], { id: "p", role: "other" });
+  assert.doesNotMatch(formatStats(group(priced, "role"), "role", { runs: priced }), /stats\.prices/);
 });
 
 test("stats: Codex sessions in this repository count once with their last cumulative total", () => {

@@ -19,9 +19,15 @@ import { addCalendarDays, dayStart, localParts, localToInstant, resolveTimeZone 
 
 export { GROUP_BY, group, human, minutes, money, ROLES };
 
-// API list prices in USD per million tokens (Claude API, standard speed). cacheWrite is the 5-minute write, cacheWrite1h
-// the 1-hour write. A subscription is not billed per token: the cost is what the same tokens would cost on the API.
+// API list prices in USD per million tokens (Claude API, standard speed; OpenAI API, Standard tier, up to 272K input
+// tokens). cacheWrite is the 5-minute write, cacheWrite1h the 1-hour write. OpenAI charges nothing extra for a cache
+// write, so each OpenAI entry sets both write prices to its input price. A subscription is not billed per token: the
+// cost is what the same tokens would cost on the API. Add no short OpenAI key (such as "gpt-6"): the prefix match
+// would price models that have no official price.
 export const PRICES = {
+  "gpt-6.3-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8, cacheWrite1h: 8 },
+  "gpt-6.2-astra": { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 8, cacheWrite1h: 8 },
+  "gpt-6.2-sol": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2, cacheWrite1h: 2 },
   "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2 },
   "claude-fable-5-1": { input: 10, output: 50 },
   "claude-fable-5": { input: 10, output: 50 },
@@ -655,7 +661,7 @@ export function format(rows, by, { runs = [], since = 0 } = {}) {
   const notes = [
     `${since ? `Since ${new Date(since).toISOString().slice(0, 16).replace("T", " ")}Z` : "All time"}; ${runs.length} run(s); est. cost ${money(total)} at API list prices (a subscription is not billed per token).`,
     "time: active time, without pauses over 30 minutes. Antigravity (agy) runs are not counted.",
-    ...(rows.some((r) => r.unpriced) ? ["*: some tokens are for a model without a price; add it under stats.prices in .github/apm.yml."] : []),
+    ...(rows.some((r) => r.unpriced) ? ["*: some tokens are for a model without a price; add it under the stats.prices config key (apm-flow config explain stats.prices shows where)."] : []),
   ];
   return rows.length ? [line(head), ...body.map(line), "", ...notes].join("\n") : `No agent runs found for this repository. ${notes[1]}`;
 }
