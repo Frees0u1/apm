@@ -96,18 +96,28 @@ test("the Auto / Off control names its mode and what a press does, also for a pa
   const base: ProviderBlock = { name: "agy", running: [], allowed: true, pause: null, quota: null, status: null };
   const auto = providerControl(base, "agy:gemini", t);
   assert.deepEqual([auto.mode, auto.target], ["auto", "agy:gemini"]);
-  assert.equal(auto.autoLabel, "Auto, selected. agy:gemini follows its quota");
+  assert.equal(auto.autoLabel, "Auto. agy:gemini follows its quota");
+  assert.deepEqual(auto.lift, []);
   assert.equal(auto.offLabel, "Set agy:gemini to Off. It starts no new work. Live runs continue");
   const inherited = providerControl({ ...base, pause: { id: "p", kind: "pause", by: "ann", at: "", provider: "agy" } }, "agy:gemini", t);
   assert.deepEqual([inherited.mode, inherited.target], ["off", "agy"]);
   assert.equal(inherited.autoLabel, "Set agy:gemini to Auto. Lifts the manual pause on agy. Quota pauses stay");
-  assert.equal(inherited.offLabel, "Off, selected. agy:gemini starts no new work");
+  assert.equal(inherited.offLabel, "Off. agy:gemini starts no new work");
+  assert.deepEqual(inherited.lift, ["agy"]);
+  // The pool holds its own pause and the base holds one too: one press of Auto lifts both.
+  const own = { ...base, pause: { id: "p2", kind: "pause" as const, by: "ann", at: "", provider: "agy:gemini" } };
+  const basePause = { id: "p", kind: "pause" as const, by: "ann", at: "", provider: "agy" };
+  const both = providerControl(own, "agy:gemini", t, basePause);
+  assert.deepEqual([both.mode, both.target, both.lift], ["off", "agy:gemini", ["agy:gemini", "agy"]]);
+  assert.equal(both.autoLabel, "Set agy:gemini to Auto. Lifts the manual pauses on agy:gemini and on agy, so the other pools of agy follow their quota too. Quota pauses stay");
+  assert.deepEqual(providerControl(own, "agy:gemini", t, { ...basePause, by: "engine", reason: "quota: x" }).lift, ["agy:gemini"], "a quota pause on the base stays");
+  assert.deepEqual(providerControl(own, "agy:gemini", t, null).lift, ["agy:gemini"]);
   const quotaPaused = providerControl({ ...base, pause: { id: "q", kind: "pause", by: "engine", reason: "quota: x", at: "", provider: "agy" } }, "agy:gemini", t);
   assert.deepEqual([quotaPaused.mode, quotaPaused.target], ["auto", "agy:gemini"], "Off on a quota-paused pool pauses the pool itself");
   const before = getLanguage();
   setLanguage("zh-CN");
   try {
-    assert.equal(providerControl(base, "claude", t).autoLabel, "自动，已选中。claude 按额度运行");
+    assert.equal(providerControl(base, "claude", t).autoLabel, "自动。claude 按额度运行");
     assert.equal(providerState(base, NOW, t).text, "正常");
   } finally {
     setLanguage(before);

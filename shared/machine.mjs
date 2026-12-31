@@ -135,16 +135,22 @@ function baseProviderOf(provider) {
 }
 
 // A person's pause with no expiry (0) outranks a person's timed pause (1), which outranks the engine's quota pause (2).
-// Keep in step with `pauseRank` in panel.ts.
+// Keep in step with `pauseRank` and `pauseOutranks` in provider-pause.ts.
 function pauseRank(e) {
   if (e.by === "engine" && String(e.reason ?? "").startsWith("quota:")) return 2;
   return typeof e.until === "string" && e.until ? 1 : 0;
 }
 
+// Whether `a` replaces the held pause `b`: a lower rank wins, and of two timed pauses of a person the later expiry wins.
+function pauseOutranks(a, b) {
+  const [ra, rb] = [pauseRank(a), pauseRank(b)];
+  return ra < rb || (ra === 1 && rb === 1 && Date.parse(a.until) > Date.parse(b.until));
+}
+
 function addActivePause(map, entry) {
   if (entry?.kind !== "pause" || entry.expired || typeof entry.provider !== "string" || !entry.provider) return;
   const held = map.get(entry.provider);
-  if (!held || pauseRank(entry) < pauseRank(held)) map.set(entry.provider, entry);
+  if (!held || pauseOutranks(entry, held)) map.set(entry.provider, entry);
 }
 
 function repoPausesOf(r) {
@@ -204,7 +210,7 @@ function mergeProvidersAndPauses(repos) {
     const repoPauses = repoPausesOf(r);
     for (const [provider, entry] of repoPauses) {
       const held = allPauses.get(provider);
-      if (!held || pauseRank(entry) < pauseRank(held)) allPauses.set(provider, entry);
+      if (!held || pauseOutranks(entry, held)) allPauses.set(provider, entry);
       const base = baseProviderOf(provider);
       if (base) {
         let list = pausedReposByBase.get(base);

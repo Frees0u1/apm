@@ -184,6 +184,22 @@ test("a person's pause outranks a timed pause, which outranks a quota pause, wha
   assert.equal(providerPauses([claude], [timed, quota("claude")]).get("claude")?.id, "timed");
 });
 
+test("of two timed person pauses the later expiry wins, in the feed and in the tiles (#2663 review)", () => {
+  const timed = (id: string, until: string): RuntimeEntry => ({ ...pause("claude"), id, until });
+  const early = timed("early", "2026-12-20T10:00:00Z");
+  const late = timed("late", "2026-12-20T18:00:00Z");
+  assert.equal(providerPauses([claude], [early, late]).get("claude")?.id, "late");
+  assert.equal(providerPauses([claude], [late, early]).get("claude")?.id, "late");
+  const repo = (name: string, entry: RuntimeEntry) => ({ repo: name, host: null, panel: { providers: [{ ...claude, pause: entry }] }, decisions: [], error: null });
+  const feed = (a: RuntimeEntry, b: RuntimeEntry) => aggregateMachineState({
+    at: "2026-12-19T10:00:00Z", hostname: "h", versions: { pluginRunning: null, pluginOnDisk: null, cli: null },
+    profile: { default: null, profiles: [], legacy: false },
+    repos: [repo("a/one", a), repo("a/two", b)],
+  } as never);
+  assert.equal(feed(early, late).pauses.find((p: RuntimeEntry) => p.provider === "claude")?.id, "late");
+  assert.equal(feed(late, early).pauses.find((p: RuntimeEntry) => p.provider === "claude")?.id, "late");
+});
+
 test("the machine feed keeps a person's pause when another repository reports the quota pause first (#2663)", () => {
   const repo = (name: string, entry: RuntimeEntry) => ({ repo: name, host: null, panel: { providers: [{ ...claude, pause: entry }] }, decisions: [], error: null });
   const state = aggregateMachineState({

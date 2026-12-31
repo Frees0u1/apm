@@ -375,6 +375,33 @@ test("createMachine.pause Auto treats an entry that expired meanwhile as cleared
   assert.deepEqual(locked.errors, [{ repo: "acme/one", error: "state lock is held" }]);
 });
 
+test("createMachine.pause Auto on a pool also lifts the base's person pause, and fails when the runtime store is unreadable (#2663)", async (t) => {
+  const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
+  const at = "2026-12-19T09:00:00Z";
+  const runtime = [
+    { id: "pool", kind: "pause", provider: "agy:gemini", by: "ann", at },
+    { id: "base", kind: "pause", provider: "agy", by: "ann", at },
+    { id: "base-quota", kind: "pause", provider: "agy", by: "engine", reason: "quota: x", at },
+    { id: "sibling", kind: "pause", provider: "agy:claude-gpt", by: "ann", at },
+  ];
+  const released: string[] = [];
+  const make = (panel: object) => createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one"],
+    checkoutOf: async () => "/src/one",
+    readRuntime: async () => ({ checkout: "/src", panel: panel as never, error: null }),
+    release: async (_repo, id) => { released.push(id); },
+  }));
+  const ok = await make({ runtime }).pause({ provider: "agy:gemini", pause: false, mode: "auto" });
+  assert.deepEqual(ok.applied, ["acme/one"]);
+  assert.deepEqual(released, ["pool", "base"]);
+  released.length = 0;
+  const bad = await make({ runtime: [], runtimeError: "cannot read the runtime store" }).pause({ provider: "agy:gemini", pause: false, mode: "auto" });
+  assert.deepEqual(bad.applied, []);
+  assert.deepEqual(bad.errors, [{ repo: "acme/one", error: "cannot read the runtime store" }]);
+  assert.deepEqual(released, []);
+});
+
 test("createMachine.pause without a mode keeps the old pause contract (#2663)", async (t) => {
   const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
   const calls: unknown[] = [];

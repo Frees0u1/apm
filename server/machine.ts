@@ -284,8 +284,12 @@ export function createMachine(deps: MachineDeps) {
     if (!release) throw new Error("This board cannot lift a pause: the release write is missing.");
     const read = deps.readRuntime ? await deps.readRuntime(repo, true) : await deps.readStatus(repo, true);
     if (read.error) throw new Error(read.error);
+    // An unreadable runtime store reads as an empty list: Auto must fail then, not report a pause that stays as lifted.
+    if (read.panel?.runtimeError) throw new Error(read.panel.runtimeError);
     const entries = read.panel?.runtime ?? (read.panel?.providers ?? []).flatMap((p) => (p.pause ? [p.pause] : []));
-    const held = entries.filter((e) => e.kind === "pause" && !e.expired && e.provider === provider && !isQuotaPause(e));
+    // A pool also lifts its base's pause: the base stops every pool of it, so the pool would stay Off otherwise.
+    const names = new Set([provider, provider.split(":")[0]]);
+    const held = entries.filter((e) => e.kind === "pause" && !e.expired && names.has(e.provider ?? "") && !isQuotaPause(e));
     for (const e of held) {
       try {
         await release(repo, e.id);

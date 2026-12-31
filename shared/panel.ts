@@ -8,6 +8,7 @@ import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES } from "./for-you.mjs";
 import { showValue } from "./panel-settings.ts";
 import { supervisorCardStatusSchema } from "./panel-supervisor.ts";
+import { isQuotaPause, pauseOutranks, pauseRank, providerMode } from "./provider-pause.ts";
 import { wireMessageSchema } from "./wire-message.ts";
 import { hhmm, localParts, sameLocalDay } from "./time-zone.mjs";
 import { permissionEntrySchema, ruleListSchema } from "./permission-panel.ts";
@@ -211,20 +212,10 @@ export function providerPauses(
   for (const entry of entries) {
     if (entry.kind !== "pause" || entry.expired || !entry.provider) continue;
     const held = pauses.get(entry.provider);
-    if (!held || pauseRank(entry) < pauseRank(held)) pauses.set(entry.provider, entry);
+    if (!held || pauseOutranks(entry, held)) pauses.set(entry.provider, entry);
   }
   return pauses;
 }
-
-// Which pause shows when one provider holds several: a person's pause with no expiry, then a person's timed pause, then
-// the engine's automatic quota pause. A lower rank wins; the first seen wins a tie.
-export function pauseRank(e: RuntimeEntry): number {
-  if (isQuotaPause(e)) return 2;
-  return typeof e.until === "string" && e.until ? 1 : 0;
-}
-
-// Auto: the engine decides by quota (a quota pause or none). Off: a person's pause holds, with or without an expiry.
-export const providerMode = (pause: RuntimeEntry | null | undefined): "auto" | "off" => (pause && !isQuotaPause(pause) ? "off" : "auto");
 
 export function providerTiles(
   providers: ProviderBlock[],
@@ -795,7 +786,7 @@ export function engineHeader(s: EngineStatus, now: number, tr: Translate = ENGLI
 
 // The provider pause the engine writes and clears from Paseo's usage (workflow/lib/engine/quota.mjs): by engine,
 // reason "quota: …".
-export const isQuotaPause = (e: RuntimeEntry | null | undefined) => !!e && e.by === "engine" && (e.reason ?? "").startsWith("quota:");
+export { isQuotaPause, pauseOutranks, pauseRank, providerMode };
 // Out for quota: the engine's quota pause, or (between ticks) over the gate admission applies.
 export const quotaOut = (x: ProviderBlock) => isQuotaPause(x.pause) || (!x.pause && x.status?.available === false);
 

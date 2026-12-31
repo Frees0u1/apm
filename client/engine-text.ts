@@ -1,7 +1,7 @@
 // The words and the choices of the engine panel, the engine-control sheet and the provider rows, as pure functions the views draw.
 import type { EngineStatus, ProviderBlock } from "../shared/contracts.ts";
 
-import { isQuotaPause, providerMode } from "../shared/panel.ts";
+import { isQuotaPause, providerMode, type RuntimeEntry } from "../shared/panel.ts";
 import { whenText } from "./follow-ups.ts";
 import { dialReset, quotaDials, resetIn, sameInstant } from "../shared/quota-gauge.ts";
 import type { MessageKey } from "./i18n/catalogs/en.ts";
@@ -125,15 +125,21 @@ export function providerState(x: ProviderBlock, now: number, t: Translate, opts:
 }
 
 // What the Auto / Off control shows and does for one tile (`key` is the tile's provider). Auto lifts the person's pause, also
-// the one the tile inherits from its base (`target`). Off pauses the tile's own provider. A press on the current mode does nothing.
-export function providerControl(x: ProviderBlock, key: string, t: Translate) {
+// the one the tile inherits from its base (`target`). When a pool holds its own pause and its base holds one too, Auto lifts
+// both (`lift`), so one press ends Off. Off pauses the tile's own provider. A press on the current mode does nothing.
+export function providerControl(x: ProviderBlock, key: string, t: Translate, basePause?: RuntimeEntry | null) {
   const mode = providerMode(x.pause);
   const target = mode === "off" ? x.pause?.provider ?? key : key;
   const inherited = target !== key;
+  const base = key.split(":")[0];
+  const alsoBase = mode === "off" && target !== base && providerMode(basePause) === "off";
+  const lift = [...(mode === "off" ? [target] : []), ...(alsoBase ? [base] : [])];
+  const autoSet = alsoBase ? t("engine.providers.autoSetPoolA11y", { key, base }) : t(inherited ? "engine.providers.autoSetInheritedA11y" : "engine.providers.autoSetA11y", { key, target });
   return {
     mode,
     target,
-    autoLabel: mode === "auto" ? t("engine.providers.autoA11y", { key }) : t(inherited ? "engine.providers.autoSetInheritedA11y" : "engine.providers.autoSetA11y", { key, target }),
+    lift,
+    autoLabel: mode === "auto" ? t("engine.providers.autoA11y", { key }) : autoSet,
     offLabel: mode === "off" ? t("engine.providers.offA11y", { key }) : t("engine.providers.offSetA11y", { key }),
   };
 }

@@ -71,7 +71,7 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
       {tiles.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
           {tiles.map(({ key, block }) => {
-            const control = providerControl(block, key, t);
+            const control = providerControl(block, key, t, live.get(key.split(":")[0]));
             const inherited = control.target !== key;
             const vendor = vendorOf(key);
             const plan = block.quota?.plan;
@@ -96,17 +96,18 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
                       const target = mode === "off" ? key : control.target;
                       const fill = { auto: c.accent, off: c.foregroundMuted }[mode];
                       return (
-                        <Press key={mode} accessibilityRole="radio" accessibilityState={{ checked: on, selected: on, disabled: !!a.busy }}
+                        <Press key={mode} accessibilityRole="radio" accessibilityState={{ checked: on, disabled: !!a.busy }}
                           accessibilityLabel={mode === "auto" ? control.autoLabel : control.offLabel} disabled={!!a.busy} dim={!on}
                           onPress={() => {
                             if (on) return;
-                            const id = answered.pause(MACHINE_SCOPE, target, mode === "off");
+                            // Auto lifts every pause the tile shows: its own, and the base's when both hold one.
+                            const ids = (mode === "off" ? [target] : control.lift).map((k) => answered.pause(MACHINE_SCOPE, k, mode === "off"));
                             void a.act(`p:${target}`, async () => {
                               const r = await pause({ provider: target, pause: mode === "off", mode });
                               const err = machinePauseError(r, t);
                               if (err) throw err;
                               return {};
-                            }, undefined, () => answered.drop(id));
+                            }, undefined, () => ids.forEach((id) => answered.drop(id)));
                           }}
                           style={{ minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center" }}>
                           <View style={{ minWidth: 40, paddingHorizontal: space[1], paddingVertical: optical, borderRadius: radius.pill, alignItems: "center", backgroundColor: on ? fill : c.surface2 }}>
