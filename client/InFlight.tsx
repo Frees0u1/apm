@@ -117,7 +117,7 @@ function InFlightRowView({ repo, row, first, now, pr, onOpenReview, openAgent }:
   return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} full={full} />;
 }
 
-const TAG_FACTS: ReadonlySet<InFlightFactClass> = new Set(["step", "retry", "waitKind", "queuePosition", "reviewers", "inbox", "capacity", "quota", "paused"]);
+const TAG_FACTS: ReadonlySet<InFlightFactClass> = new Set(["step", "retry", "waitKind", "queuePosition", "reviewers", "inbox", "capacity", "quota", "paused", "probe"]);
 function Row({ first, n, title, stage, target, position, facts = [], full = [] }: {
   first: boolean; n: number; title: string | null; stage: InFlightStage | "planning";
   target: { label: string; go: () => void }; position?: number | null; facts?: InFlightFact[]; full?: string[];
