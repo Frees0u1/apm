@@ -1,0 +1,93 @@
+// The pure part of the PR image viewer (client/image-viewer.ts): zoom, pan clamp, the move between images, the keys. Pure, no network.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { actualZoom, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
+
+const box = { width: 400, height: 300 };
+const image = { width: 1600, height: 1200 };
+
+test("Fit shows the whole image; a box or image with no size gives 1", () => {
+  assert.equal(fitZoom(box, image), 0.25);
+  assert.equal(fitZoom(box, { width: 200, height: 1200 }), 0.25);
+  assert.equal(fitZoom({ width: 0, height: 300 }, image), 1);
+  assert.equal(fitZoom(box, { width: 0, height: 10 }), 1);
+});
+
+test("100% is one image pixel for each screen pixel", () => {
+  assert.equal(actualZoom(1), 1);
+  assert.equal(actualZoom(2), 0.5);
+  assert.equal(actualZoom(0), 1);
+});
+
+test("the zoom stays between Fit and eight times the larger of Fit and 100%", () => {
+  assert.equal(clampZoom(0.01, 0.25, 2), 0.25);
+  assert.equal(maxZoom(0.25, 2), 0.5 * 8);
+  assert.equal(clampZoom(100, 0.25, 2), 4);
+  assert.equal(maxZoom(2, 2), 16);
+});
+
+test("a step in or out is 1.5 times and is clamped", () => {
+  assert.equal(stepZoom(0.25, 1, 0.25, 1), 0.375);
+  assert.equal(stepZoom(0.25, -1, 0.25, 1), 0.25);
+  assert.equal(stepZoom(7, 1, 0.25, 1), 8);
+});
+
+test("a picture smaller than the box stays centred; a larger one leaves no blank edge", () => {
+  assert.deepEqual(clampOffset({ x: 50, y: -50 }, 0.25, image, box), { x: 0, y: 0 });
+  // At 100% the image is 1600 x 1200 in a 400 x 300 box: it may move 600 px and 450 px from the centre.
+  assert.deepEqual(clampOffset({ x: 900, y: -900 }, 1, image, box), { x: 600, y: -450 });
+  assert.deepEqual(clampOffset({ x: 10, y: -20 }, 1, image, box), { x: 10, y: -20 });
+  // Wide only: centred on y, free on x.
+  assert.deepEqual(clampOffset({ x: 900, y: 40 }, 0.3, { width: 2000, height: 600 }, { width: 400, height: 300 }), { x: 100, y: 0 });
+});
+
+test("a zoom around a point keeps the image point under it in place", () => {
+  const focal = { x: 100, y: 50 };
+  const o = zoomAround({ x: 0, y: 0 }, 1, 2, focal);
+  // The point under the focal at zoom 1 was (100, 50) from the centre of the image; at zoom 2 it is at (200, 100) + offset = focal.
+  assert.deepEqual(o, { x: -100, y: -50 });
+  assert.deepEqual(zoomAround({ x: 5, y: 5 }, 1, 1, focal), { x: 5, y: 5 });
+});
+
+test("zoomTo clamps the zoom and then the offset", () => {
+  const g = { fit: 0.25, pixelRatio: 1, image, box };
+  const start = { zoom: 0.25, offset: { x: 0, y: 0 } };
+  const next = zoomTo(start, 100, { x: 0, y: 0 }, g);
+  assert.equal(next.zoom, 8);
+  assert.deepEqual(next.offset, { x: 0, y: 0 });
+  const back = zoomTo({ zoom: 1, offset: { x: 600, y: 450 } }, 0.25, { x: 0, y: 0 }, g);
+  assert.deepEqual(back, { zoom: 0.25, offset: { x: 0, y: 0 } });
+});
+
+test("pinch helpers: the distance and the midpoint of two touches", () => {
+  assert.equal(distance({ x: 0, y: 0 }, { x: 3, y: 4 }), 5);
+  assert.deepEqual(midpoint({ x: 0, y: 0 }, { x: 10, y: 20 }), { x: 5, y: 10 });
+});
+
+test("Previous and Next stop at the ends of the list", () => {
+  assert.equal(neighbor(0, -1, 3), null);
+  assert.equal(neighbor(0, 1, 3), 1);
+  assert.equal(neighbor(2, 1, 3), null);
+  assert.equal(neighbor(2, -1, 3), 1);
+  assert.equal(neighbor(0, 1, 1), null);
+});
+
+test("the viewer moves over the asset images only, in body order", () => {
+  assert.deepEqual(viewable([{ kind: "asset" }, { kind: "link" }, { kind: "asset" }, { kind: "asset" }]), [0, 2, 3]);
+  assert.deepEqual(viewable([{ kind: "link" }]), []);
+});
+
+test("the keys: Escape closes only the viewer, the arrows move, other keys pass", () => {
+  assert.deepEqual(viewerKey("Escape"), { action: "close", handled: true });
+  assert.deepEqual(viewerKey("ArrowLeft"), { action: "previous", handled: true });
+  assert.deepEqual(viewerKey("ArrowRight"), { action: "next", handled: true });
+  assert.equal(viewerKey("Enter"), null);
+  assert.equal(viewerKey("Tab"), null);
+});
+
+test("an image loads only when it was seen or is open in the viewer", () => {
+  const seen = new Set([1]);
+  assert.equal(shouldLoad(0, seen, null), false);
+  assert.equal(shouldLoad(1, seen, null), true);
+  assert.equal(shouldLoad(4, seen, 4), true);
+});

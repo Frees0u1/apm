@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-157 views, 424 sites.
+160 views, 427 sites.
 
 ## Board
 
@@ -435,6 +435,34 @@ The footer has one row with two zones. Take over or hand back and Open PR are qu
 | Review sheet › Revise | control |
 | Review sheet › Send | control |
 | Review sheet › Cancel revise | control |
+
+## Review sheet images
+
+Component `Thumb` in `client/PrImages.tsx`.
+
+The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.
+
+| Name | Kind |
+|---|---|
+| Review sheet images › Image thumbnail | control |
+
+## Review sheet images
+
+Component `LinkImage` in `client/PrImages.tsx`.
+
+| Name | Kind |
+|---|---|
+| Review sheet images › Image link | control |
+
+## Image viewer
+
+Component `Glass` in `client/ImageViewer.tsx`.
+
+The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Close returns focus to the thumbnail and keeps the sheet's scroll position.
+
+| Name | Kind |
+|---|---|
+| Image viewer › Viewer button | control |
 
 ## More link
 

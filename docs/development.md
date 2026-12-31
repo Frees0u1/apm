@@ -314,6 +314,10 @@ Three views show parts of For you that the default `reviews` shot does not show.
 | `in-flight` | `in-flight-<size>-<theme>.png` shows the stage chip of each row. | `In flight`, `In flight row` |
 | `recently-merged` | `recently-merged-<size>-<theme>.png` shows the Follow-up action and the pager. | `Recently merged`, `Recently merged row`, `Recently merged pager` |
 | `review-sheet` | `review-sheet-<size>-<theme>.png` shows the sheet actions Open PR, Revise and Approve. | `Review sheet` |
+| `review-sheet-images` | `review-sheet-images-<size>-<theme>.png` shows the sheet scrolled to its Images thumbnails. | `Review sheet images` |
+| `review-sheet-viewer` | `review-sheet-viewer-<size>-<theme>.png` shows the image viewer open on the first image. | `Image viewer` |
+
+`--frames image-viewer` films the viewer: open, Next, Zoom in, 100% and Escape. It also checks that Escape closes only the viewer, that focus returns to the thumbnail, and that the sheet keeps its scroll position. A failed check fails the run.
 
 Make the three shots with this command. Add `--lang zh-CN` for the Chinese shots and `--ref origin/main --out .apm/tmp/before` for the Before shots:
 
