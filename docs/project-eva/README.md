@@ -20,6 +20,7 @@ Keep each later epic under `Epic:Parked` until the maintainer accepts the previo
 Follow the [parked epic rules](../../workflow/spec/states.md). A P3 item can stay in Backlog while its epic is parked.
 Keep the marked checklist, native sub-issues, GitHub **Blocked by** links and `Depends on` lines in sync.
 Each later epic and its children depend on the preceding epic. [#2673](https://github.com/Frees0u1/apm/issues/2673) is the first Phase 2 task. All subsequent tasks depend on it directly.
+[#2673](https://github.com/Frees0u1/apm/issues/2673) itself depends on [#2680](https://github.com/Frees0u1/apm/issues/2680). That task adds the checks that find repository-specific assumptions in shipped files and ordinary workflows. Do not start #2673 before #2680 is done.
 
 The maintainer uses `apm-flow epic release <number>` to allow development.
 Closing an epic does not release the next one. Releasing an epic grants no runtime permission.
@@ -45,6 +46,9 @@ With experiments off, verify that APM loads no experiment module, starts no expe
 Check for zero extra GitHub or model calls, jobs, decisions, notifications and writes.
 Confirm that prompts, checks, dispatch, quotas and user task priority stay unchanged.
 Repeat with one grant and check that every other capability and repository stays inactive.
+Run these isolation checks in CI for this repository. A change to an experiment needs a passing run before the maintainer approves it.
+Add a check that tries to bypass the permission gate. Each of these must fail to enable an experiment: global settings, a profile, a committed file, a runtime override, an agent, `init`, a migration and every supervisor mode.
+The verifier records the evidence for each check on the PR: the command, the result and the head. A PR without this evidence fails verification.
 See the [development checks](../development.md#testing-eva-isolation) for cleanup and resource limits.
 
 ## What counts as an improvement?
