@@ -21,7 +21,7 @@ export * from "./preferences-rpc.ts";
 export * from "./permission-panel.ts";
 export * from "./follow-up-reports-rpc.ts";
 export * from "./engine-chips.ts";
-export * from "./cards.ts"; export * from "./waiting.ts"; export * from "./machine-rpc.ts";
+export * from "./cards.ts"; export * from "./waiting.ts"; export * from "./machine-rpc.ts"; export * from "./pr-image-rpc.ts";
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
 
@@ -695,19 +695,6 @@ export const acceptDesign = defineRpc({
   input: z.object({ ...ref, headSha: z.string() }),
   output: z.object({ ok: z.literal(true) }),
 });
-export const prSummary = defineRpc({
-  name: "apm.summary",
-  input: z.object(ref),
-  output: z.object({
-    headSha: z.string(),
-    stats: z.object({ additions: z.number().int().nonnegative(), deletions: z.number().int().nonnegative(), changedFiles: z.number().int().nonnegative() }),
-    checks: z.array(z.object({ name: z.string(), state: z.string() })),
-    files: z.array(z.string()),
-    verdict: z.string().nullable(),
-    body: z.string(),
-  }),
-});
-export type PrSummary = z.infer<typeof prSummary.output>;
 
 /* ---------- New request (docs/design.md section 6) ---------- */
 
