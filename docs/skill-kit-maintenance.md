@@ -70,7 +70,7 @@ Shipped text runs in every repository. It must not name a command or path that o
 ### Exemptions
 
 - A YAML comment line in a template.
-- The text from `for example`, `for instance` or `e.g.` to the end of that sentence, and every line in a code fence that starts with `example`. A sentence ends at `.`, `;`, `:`, `!` or `?` followed by white space, at the `)` that closes a `(` opened before the marker, or at the end of the line. The text before the marker and the later sentences stay scanned.
+- The text from `for example`, `for instance` or `e.g.` to the end of that sentence, and every line in a code fence whose info string starts with `example`. A sentence ends at `.`, `;`, `:`, `!` or `?` followed by white space, at the `)` that closes a `(` opened before the marker, or at the end of the line. The text before the marker and the later sentences stay scanned.
 - In a rendered prompt, the values that come from the config (`guidance`, `checks` and `verification`). The test replaces them with placeholders before it renders. It removes nothing from the rendered text.
 - An entry in `ALLOW` in the test file. Each entry names a file or prompt, a token and a reason. An entry that matches nothing fails the test.
 

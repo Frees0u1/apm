@@ -96,13 +96,13 @@ function activeLines(text, { yaml = false } = {}) {
 
 // Each entry: { file (a path, or a prompt name), token, reason }. A real leak needs a filed issue; an entry for text
 // that is no leak says why. An entry that matches nothing fails the test, so the list cannot go stale.
+// Lines that only `selfReview` turns on (PREFLIGHT_LINES) render in the implementer cases below and hold no deny token,
+// so they need no entry. Add one here, with its reason, if such a line ever must name a repository-only token.
 const ALLOW = [
-  // The kit's own spec ships under workflow/ and states.md is a legitimate source for the lifecycle. Its path is also
-  // this repository's state-chart verification path, so the literal match cannot tell the two uses apart.
   // The install source: users install the kit from this repository, so the setup skill must name it.
   { file: "skills/apm-setup/SKILL.md", token: "Frees0u1/apm", reason: "the kit's install source (npm install -g github:<owner>/apm)" },
-  // Lines that only `selfReview` turns on (PREFLIGHT_LINES) render in the implementer case above and hold no deny token,
-  // so they need no entry. Add one here, with its reason, if such a line ever must name a repository-only token.
+  // The kit's own spec ships under workflow/ and states.md is a legitimate source for the lifecycle. Its path is also
+  // this repository's state-chart verification path, so the literal match cannot tell the two uses apart.
   { file: "skills/apm-work-issue/SKILL.md", token: "workflow/spec/states.md", reason: "kit spec file shipped in the package, not an APM-only path" },
   { file: "skills/apm-plan-issue/SKILL.md", token: "workflow/spec/states.md", reason: "kit spec file shipped in the package, not an APM-only path" },
 ];
