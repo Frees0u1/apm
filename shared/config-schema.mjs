@@ -147,9 +147,9 @@ export const notAKey = (key, hint = "") => {
 
 // The longest `guidance` value, in characters. The CLI and the board check it through guidanceErrors.
 export const GUIDANCE_MAX_LENGTH = 4000;
-// C0 controls except tab and newline, DEL and C1 controls. The same set as the JSON Schema `pattern` of a `noControl` string.
 // The length bound counts code points, the unit of JSON Schema `maxLength`: an emoji counts as one character.
 const tooLong = (s, max) => s.length > max && [...s].length > max;
+// C0 controls except tab and newline, DEL and C1 controls. The same set as the JSON Schema `pattern` of a `noControl` string.
 const hasControlChar = (s) => [...s].some((ch) => {
   const c = ch.codePointAt(0);
   return (c < 0x20 && c !== 0x09 && c !== 0x0a) || (c >= 0x7f && c <= 0x9f);
