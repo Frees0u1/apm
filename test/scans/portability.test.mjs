@@ -39,11 +39,35 @@ function denyTokens(config) {
 
 // ---- Exemptions ------------------------------------------------------------------------------------------------
 
-// One rule marks explanatory text: from `for example`, `for instance` or `e.g.` to the end of that sentence (the next
-// `. ` before a capital letter, or the end of the line), and every line inside a code fence whose info string starts
-// with `example`. YAML comment lines (`# ...`) are explanatory too. Skill paragraphs are single long lines, so the
-// exemption stops at the sentence end: the text before the marker and the later sentences stay scanned.
-const EXAMPLE_SPAN = /(?:\b[Ff]or (?:example|instance)\b|\be\.g\.)(?:(?!\.\s+[A-Z])[^\n])*/g;
+// One rule marks explanatory text: from `for example`, `for instance` or `e.g.` to the end of that sentence, and every
+// line inside a code fence whose info string starts with `example`. YAML comment lines (`# ...`) are explanatory too.
+// Skill paragraphs are single long lines, so the exemption stops early: the text before the marker and the later
+// sentences stay scanned. The span ends at the first of: `.`, `;`, `:`, `!` or `?` followed by white space or the end of
+// the line; the `)` that closes a `(` opened before the marker (the `)` is part of the span); the end of the line.
+const EXAMPLE_MARKER = /(?:\b[Ff]or (?:example|instance)\b|\be\.g\.)[,:]?/g;
+
+function stripExamples(line) {
+  let out = "";
+  let from = 0;
+  for (const m of line.matchAll(EXAMPLE_MARKER)) {
+    if (m.index < from) continue;
+    const before = line.slice(0, m.index);
+    const base = Math.max(0, (before.match(/\(/g) ?? []).length - (before.match(/\)/g) ?? []).length);
+    let depth = base;
+    let end = line.length;
+    for (let i = m.index + m[0].length; i < line.length; i++) {
+      const c = line[i];
+      if (c === "(") depth++;
+      else if (c === ")") {
+        depth--;
+        if (depth < base) { end = i + 1; break; }
+      } else if (/[.;:!?]/.test(c) && depth <= base && (i + 1 === line.length || /\s/.test(line[i + 1]))) { end = i; break; }
+    }
+    out += line.slice(from, m.index);
+    from = end;
+  }
+  return out + line.slice(from);
+}
 
 function activeLines(text, { yaml = false } = {}) {
   const out = [];
@@ -63,7 +87,7 @@ function activeLines(text, { yaml = false } = {}) {
     }
     if (example) return;
     if (yaml && /^\s*#/.test(line)) return;
-    out.push({ n: i + 1, line: (yaml ? line.replace(/\s#\s.*$/, "") : line).replace(EXAMPLE_SPAN, "") });
+    out.push({ n: i + 1, line: stripExamples(yaml ? line.replace(/\s#\s.*$/, "") : line) });
   });
   return out;
 }
@@ -145,15 +169,17 @@ function scanShipped(files, tokens, allow) {
 
 // ---- Rendered prompts ------------------------------------------------------------------------------------------
 
-// The values that come from the config: guidance, every check, every verification entry. Removed before the match.
-function configSpans(config) {
-  const spans = [];
-  if (typeof config.guidance === "string") spans.push(config.guidance.trim(), ...config.guidance.split("\n").map((l) => l.trim()));
-  for (const c of Object.values(config.checks ?? {})) spans.push(c);
-  for (const v of config.verification ?? []) spans.push(v.command, v.artifact, ...(v.paths ?? []));
-  return spans.filter((s) => typeof s === "string" && s.trim()).sort((a, b) => b.length - a.length);
+// The values that come from the config (guidance, every check, every verification entry) are replaced with neutral
+// placeholders before a prompt renders. The scan then removes nothing from the rendered text: a hardcoded command in
+// the engine's own lines is found even when the config holds the same command.
+function neutralize(config) {
+  return {
+    ...config,
+    guidance: config.guidance === undefined ? undefined : "CONFIG_GUIDANCE",
+    checks: Object.fromEntries(Object.keys(config.checks ?? {}).map((k, i) => [k, `CONFIG_CHECK_${i + 1}`])),
+    verification: (config.verification ?? []).map((v, i) => ({ ...v, name: `config-verification-${i + 1}`, paths: (v.paths ?? []).map((_, j) => `CONFIG_PATH_${i + 1}_${j + 1}`), command: `CONFIG_COMMAND_${i + 1}`, artifact: `CONFIG_ARTIFACT_${i + 1}` })),
+  };
 }
-const stripSpans = (text, spans) => spans.reduce((t, s) => t.split(s).join(""), text);
 
 const example = parseConfig(read("workflow/templates/apm.example.yml").replace("[octocat]", "[alice]")).config;
 // The prompt config carries the repository's own tokens in guidance, checks and verification.
@@ -165,41 +191,77 @@ const promptConfig = {
   checks: repoConfig.checks,
   verification: repoConfig.verification,
   selfReview: { enabled: true },
+  skillPreflight: true,
+  permissions: { loopbackPorts: [8123] },
   dispatch: { ...example.dispatch, provider: "claude", providers: [], roles: {}, capacity: { implementer: 2 } },
 };
 
-// The smallest job that renders for each role (test/workflow-language-rule.test.mjs uses the same shapes).
+const H = "b".repeat(40);
+const run = (job, config) => rolePrompt({ provider: "claude", ...job }, "run-1", config);
+// Each role renders in every variant that adds hardcoded lines: all optional branches on, then the branches that
+// switch lines off or on the other way. A list per role, so a leak in a conditional line is found too.
 const ROLE_CASES = {
-  implementer: (config) => rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement", provider: "claude", handoverPreflight: true }, "run-1", config),
-  verifier: (config) => rolePrompt({ role: "verifier", issue: 12, pr: 30, provider: "claude", verify: { head: "b".repeat(40) } }, "run-1", config),
-  planner: (config) => rolePrompt({ role: "planner", issue: 12, provider: "claude" }, "run-1", config),
-  reviewer: (config) => rolePrompt({ role: "reviewer", issue: 12, pr: 30, provider: "claude", review: { focus: "x", paths: [], head: "a".repeat(40), slot: 0 } }, "run-1", config),
+  implementer: [
+    // implement turn: skill hints, a kit version change, an open question, a browser plan on a Codex provider, the preflight (with the skills line), a loopback port
+    (config) => run({ role: "implementer", issue: 12, pr: null, phase: "implement", provider: "codex", browser: true, handoverPreflight: true, turn: { kind: "implement", head: null, events: [{ source: "engine", text: "Implement issue #12." }] }, skillHints: { design: "design-skill", docs: { en: "writing-skill" } }, kitVersionChange: { from: "1.0.0", to: "1.0.1" }, openAsks: [{ id: "d-1", role: "verifier", head: H, question: "q?" }] }, config),
+    // review-fix turn: the reviewer-findings preflight and the revise phase
+    (config) => run({ role: "implementer", issue: 12, pr: 30, phase: "revise", handoverPreflight: true, turn: { kind: "review-fix", head: H, previousHandoverHead: H, events: [{ kind: "review-fix", source: "reviewer", head: H, text: "finding" }, { source: "maintainer", relayed: true, relayedBy: "the supervisor", text: "do x" }] } }, config),
+    (config) => run({ role: "implementer", issue: 12, pr: null, phase: "implement", stablePromptPrefix: true }, config),
+  ],
+  verifier: [
+    // engine facts: range, reviewers, skills with reasons, answered decisions, open questions
+    (config) => run({ role: "verifier", issue: 12, pr: 30, verify: { head: H, range: { current: H, previous: "c".repeat(40) }, reviews: { planned: 2, returned: 1, skipped: 1, missing: 1, head: H }, skills: { required: ["a"], loaded: [], missing: ["a"], reasons: { a: "why" } }, decisions: [{ id: "d-2", by: "m", pr: 30, head: H, role: "verifier", question: "q", option: "A", note: "n" }], asks: [{ id: "d-3", role: "implementer", head: H, question: "q?" }] } }, config),
+    (config) => run({ role: "verifier", issue: 12, pr: 30, verify: { head: H, range: {}, reviews: { planned: 0 }, skills: { unavailable: true } } }, { ...config, selfReview: { enabled: false } }),
+    (config) => run({ role: "verifier", issue: 12, pr: 30 }, config),
+  ],
+  planner: [
+    (config) => run({ role: "planner", issue: 12, issueType: "Bug", provider: "codex" }, config),
+    (config) => run({ role: "planner", issue: 12 }, config),
+  ],
+  reviewer: [
+    (config) => run({ role: "reviewer", issue: 12, pr: 30, review: { focus: "x", paths: ["a.txt"], head: "a".repeat(40), slot: 0 } }, config),
+    (config) => run({ role: "reviewer", issue: 12, pr: 30 }, config),
+  ],
+  // The follow-up role is not in ROLES, but taskLines renders a brief for it.
+  "follow-up": [
+    (config) => run({ role: "follow-up", followUp: "fu-1", followUpRecord: { title: "t", question: "q", subject: 5, hints: ["h"], reports: [{ at: "2026-01-01", status: "ok", summary: "s", needsYou: [{ reason: "r" }], action: "a" }] } }, config),
+    (config) => run({ role: "follow-up", followUp: "fu-1" }, config),
+  ],
   // The engine builds no prompt for the setup role: rolePrompt throws, and the setup skill is scanned as a shipped file.
   setup: null,
 };
-// Entry points outside ROLES that also render a prompt for an agent.
+// Entry points outside the roles that also render a prompt for an agent: the supervisor in each mode, and the intake draft.
+const decision = { id: "d-9", kind: "ask", question: "q?", options: [{ id: "A", label: "a", effect: "e" }], ref: { issue: 12 }, context: { role: "verifier" } };
+const supervisor = (mode, authorized, more = {}) => (config) => supervisorPrompt({ repo: "acme/widgets", root: "/repo", rules: [{ id: "r-1", text: "t" }], decisions: [decision], mode, authorized, guidance: config.guidance, pause: { hard: true, at: "t", by: "m" }, facts: [{ key: "k", text: "f" }], events: ["[e-1] x"], ...more });
 const EXTRA_CASES = {
-  supervisor: (config) => supervisorPrompt({ repo: "acme/widgets", root: "/repo", rules: [], decisions: [], mode: "autopilot", guidance: config.guidance }),
-  intake: (config) => draftPrompt({ repo: "acme/widgets", text: "Add dark mode", formats: [], labels: [], intake: { state: "Triage", guidance: "" }, guidance: config.guidance }),
+  supervisor: [supervisor("autopilot", true), supervisor("autopilot", false), supervisor("copilot", true), supervisor("autopilot", true, { pause: null, facts: null, rules: [], decisions: [], events: [] })],
+  intake: [(config) => draftPrompt({ repo: "acme/widgets", text: "Add dark mode", formats: [], labels: [], intake: { state: "Triage", guidance: "" }, guidance: config.guidance, images: 1 })],
 };
 
+// The roles that need a case: ROLES, plus every role that taskLines in launcher.mjs renders a brief for.
+const renderedRoles = () => {
+  const source = read("workflow/lib/engine/launcher.mjs");
+  const body = source.slice(source.indexOf("function taskLines"), source.indexOf("// The loopback line"));
+  return [...new Set([...ROLES, ...[...body.matchAll(/^\s{4}case "([a-z-]+)":/gm)].map((m) => m[1])])];
+};
 // A role with no entry in `cases` is a problem; a null entry is an explicit, commented exclusion.
-function missingRoles(cases, roles = ROLES) {
+function missingRoles(cases, roles = renderedRoles()) {
   return roles.filter((r) => !(r in cases));
 }
 
+// Renders every case with the neutralized config and scans the text as it is.
 function scanPrompts(cases, config, tokens, allow) {
-  const spans = configSpans(config);
+  const neutral = neutralize(config);
   const problems = [];
   const used = new Set();
-  for (const [name, render] of Object.entries(cases)) {
-    if (!render) continue;
-    const text = stripSpans(render(config), spans);
-    for (const hit of scanText(`prompt:${name}`, text, tokens)) {
-      const entry = allowed(hit, allow);
-      if (entry) used.add(entry);
-      else problems.push(`prompt:${name}:${hit.line}: ${hit.token} (${hit.text.slice(0, 100)})`);
-    }
+  for (const [name, renders] of Object.entries(cases)) {
+    [renders ?? []].flat().forEach((render, i) => {
+      for (const hit of scanText(`prompt:${name}#${i + 1}`, render(neutral), tokens)) {
+        const entry = allowed(hit, allow);
+        if (entry) used.add(entry);
+        else problems.push(`${hit.file}:${hit.line}: ${hit.token} (${hit.text.slice(0, 100)})`);
+      }
+    });
   }
   return { problems, used };
 }
@@ -236,19 +298,26 @@ test("portability: every allow-list entry is used and has a reason", () => {
   }
 });
 
-test("portability: role coverage comes from ROLES, and a role with no case fails", () => {
+test("portability: role coverage comes from ROLES and taskLines, and a role with no case fails", () => {
   assert.deepEqual(missingRoles(ROLE_CASES), []);
+  assert.ok(renderedRoles().includes("follow-up") && ROLES.every((r) => renderedRoles().includes(r)));
   const without = { ...ROLE_CASES };
   delete without.implementer;
-  assert.deepEqual(missingRoles(without), ["implementer"]);
+  delete without["follow-up"];
+  assert.deepEqual(missingRoles(without), ["implementer", "follow-up"]);
   assert.deepEqual(missingRoles(ROLE_CASES, [...ROLES, "newrole"]), ["newrole"]);
 });
 
 test("portability: a role with a null case really has no prompt", () => {
-  for (const [role, render] of Object.entries(ROLE_CASES)) {
-    if (render) continue;
+  for (const [role, renders] of Object.entries(ROLE_CASES)) {
+    if (renders) continue;
     assert.throws(() => rolePrompt({ role, issue: 1, provider: "claude" }, "run-1", promptConfig), /no report envelope/, role);
   }
+});
+
+test("portability: each optional branch of the prompts renders in some case", () => {
+  const all = Object.values({ ...ROLE_CASES, ...EXTRA_CASES }).flat().filter(Boolean).map((render) => render(neutralize(promptConfig))).join("\n");
+  for (const line of [/handover preflight|apm-flow skills check/i, /relayed by/, /The kit version changed/, /Open maintainer questions/, /sandbox_permissions/, /loopback port/, /Load each skill by name/, /Bug issue/, /bare JSON report/, /Self-review is disabled/, /Answered maintainer decisions/, /copilot/, /no autopilot rights/, /Engine state: off/]) assert.match(all, line);
 });
 
 // ---- Fixtures --------------------------------------------------------------------------------------------------
@@ -263,14 +332,23 @@ test("portability: a planted command or path in a skill, an agent and a template
   for (const p of ["workflow/lib/engine/launcher.mjs", "shared/contracts.ts", "docs/design/x.html"]) assert.equal(scanText("f", `See ${p} for the rules.`, tokens).length, 1, p);
 });
 
-test("portability: a planted token in a rendered role prompt is reported", () => {
+test("portability: a planted token in a rendered role prompt is reported, a config command too", () => {
   const cases = {
-    reviewer: (config) => rolePrompt({ role: "reviewer", issue: 12, pr: 30, provider: "claude", review: { focus: "check client/App.tsx and workflow/lib/engine/x.mjs", paths: [], head: "a".repeat(40), slot: 0 } }, "run-1", config),
+    reviewer: (config) => run({ role: "reviewer", issue: 12, pr: 30, review: { focus: "check client/App.tsx and workflow/lib/engine/x.mjs, then run npm run typecheck", paths: [], head: H, slot: 0 } }, config),
   };
   const { problems } = scanPrompts(cases, promptConfig, tokens, []);
-  assert.equal(problems.length, 2, problems.join("\n"));
+  assert.equal(problems.length, 3, problems.join("\n"));
   assert.ok(problems.some((p) => /: client\/App\.tsx \(/.test(p)));
   assert.ok(problems.some((p) => /: workflow\/lib\/engine\/ \(/.test(p)));
+  assert.ok(problems.some((p) => /: npm run typecheck \(/.test(p)));
+});
+
+test("portability: a planted token in a conditional line of a prompt is reported", () => {
+  // The text reaches the implementer prompt through a review-fix turn event, a branch the first case does not take.
+  const cases = { implementer: [(config) => run({ role: "implementer", issue: 12, pr: 30, phase: "revise", turn: { kind: "review-fix", head: H, events: [{ source: "reviewer", text: "run npm run lint:skills" }] } }, config)] };
+  assert.equal(scanPrompts(cases, promptConfig, tokens, []).problems.length, 1);
+  const supervisorLeak = { supervisor: [supervisor("copilot", true, { events: ["[e-1] see client/App.tsx"] })] };
+  assert.equal(scanPrompts(supervisorLeak, promptConfig, tokens, []).problems.length, 1);
 });
 
 test("portability: a planted token outside the exempt spans is reported next to exempt ones", () => {
@@ -280,12 +358,28 @@ test("portability: a planted token outside the exempt spans is reported next to 
   assert.equal(scanText("f", "Run npm run lint now.\n```example\nx\n```\nnpm run lint", tokens).length, 2);
 });
 
+test("portability: the example exemption ends at the sentence end in every form", () => {
+  const leak = "npm run lint";
+  const forms = [
+    `(for example docs/x.) Run ${leak}.`,
+    `for example a view. \`${leak}\` must pass.`,
+    `e.g. a view; run ${leak}.`,
+    `Use it (e.g. a view). run ${leak}.`,
+    `For instance: a view! ${leak} too.`,
+    `Do you mean e.g. a view? ${leak} may help.`,
+  ];
+  for (const form of forms) assert.equal(scanText("f", form, tokens).length, 1, form);
+  // Inside the example the token stays exempt, also next to a path with a dot.
+  assert.equal(scanText("f", `Pick one (for example docs/design/x.html or ${leak}), then stop.`, tokens).length, 0);
+  assert.equal(scanText("f", `Pick one, for example ${leak}`, tokens).length, 0);
+});
+
 test("portability: a guidance value, a verification entry, a commented template example and the install source pass", () => {
-  const spans = configSpans(promptConfig);
   const guided = { ...promptConfig, guidance: "Keep client/ code in the repository.\nRun npm run typecheck first.", verification: [{ name: "shots", paths: ["client/**"], command: "npm run screenshots", artifact: "screenshots of client/ views" }] };
-  const cases = { implementer: (config) => rolePrompt({ role: "implementer", issue: 12, phase: "implement", provider: "claude" }, "run-1", config) };
+  const cases = { implementer: ROLE_CASES.implementer, supervisor: EXTRA_CASES.supervisor, intake: EXTRA_CASES.intake };
   assert.deepEqual(scanPrompts(cases, guided, tokens, []).problems, []);
-  assert.ok(stripSpans("a npm run typecheck b", spans).includes("a  b"));
+  // The config values reach the prompt as placeholders, so the real value never gets a match.
+  assert.match(EXTRA_CASES.intake[0](neutralize(guided)), /CONFIG_GUIDANCE/);
   assert.deepEqual(scanText("workflow/templates/x.yml", "# checks:\n#   lint: npm run lint\nname: ok # e.g. client/\n", tokens, { yaml: true }), []);
   // The install source is a deny token, and only an allow-list entry lets the setup skill name it.
   const install = "Run `npm install -g github:Frees0u1/apm`.";
