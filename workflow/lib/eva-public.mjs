@@ -85,12 +85,17 @@ function quality(q) {
   return { ...tally(q), groups, omittedGroups: omitted };
 }
 
+// The outcome buckets of one decision class (a decision card or a permission ask).
+const DECISION_BUCKETS = ["total", "person", "automatic", "dismissed", "open", "unknownActor", "unattributed"];
+
 function intervention(iv) {
   const d = iv?.decisions;
   const rec = iv?.recovery;
   return {
     admittedIssues: num(d?.admittedIssues),
     personRequired: { ...nums(d?.personRequired, ["count", "denominator", "perAdmittedIssue", "outsideAdmitted"]) },
+    decisionCards: nums(d?.decisionCards, DECISION_BUCKETS),
+    permissionAsks: nums(d?.permissionAsks, DECISION_BUCKETS),
     recovery: {
       ...nums(rec, ["failures", "mature", "immature", "unknown", "closedWithoutRecovery"]),
       attempts: rateOf(rec?.attempts),
