@@ -28,6 +28,7 @@ import { shortSha } from "../../../shared/helpers.mjs";
 import { canRunBrowser } from "../providers/index.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
 import { ACTIVE_STATES, listRuns, readRun, transition } from "./runs.mjs";
+import { stateOf } from "./state/index.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
 
 export const TURN_KINDS = ["implement", "review-fix", "revise", "ci-fix", "sync-main"];
@@ -517,23 +518,43 @@ export function freshSession(state, issue, by, now = Date.now()) {
   return b;
 }
 
+// Cancels one suspended run under its run lock. A terminal run is skipped (false). A run that resumed, or with
+// `guardIntent` one that may have its resume message delivered (`suspension.intent`), throws DELIVERING: the old
+// session may still work, so the issue must not move. A caller that has reconciled the delivery already (the quota card)
+// leaves `guardIntent` off.
+function cancelSuspended(runsTarget, runId, patch, now, { guardIntent }) {
+  return stateOf(runsTarget).runLock(runId, () => {
+    const cur = readRun(runsTarget, runId);
+    if (!cur || (cur.state !== "suspended" && !ACTIVE_STATES.includes(cur.state))) return false;
+    if (cur.state !== "suspended" || (guardIntent && cur.suspension?.intent)) {
+      throw Object.assign(new Error("a resume message of its suspended run may have been delivered; try again once the backend confirms it"), { code: "DELIVERING" });
+    }
+    transition(runsTarget, runId, "cancelled", patch, now);
+    return true;
+  });
+}
+
 // Moves the issue's implementer to `target`, on the maintainer's word only (an implementer-handoff answer, or Hand off
 // on a turn waiting for quota): a turn still waiting on quota gives way and its events go back to the inbox, the binding
 // is re-pinned, and the next turn goes to a session on `target` (carrying the old conversation where the backend can
 // fork it, else reading the issue's state on GitHub). Returns the binding, or null when the issue has none.
-export function moveImplementer(engine, issue, target, { by, why, pr = null, refuseIfActive = false, model = null, thinking = null }, now = Date.now()) {
+export function moveImplementer(engine, issue, target, { by, why, pr = null, refuseIfActive = false, guardIntent = false, model = null, thinking = null }, now = Date.now()) {
   const { state } = engine;
-  // Re-pin first under the binding lock (when refuseIfActive is set, the active-turn check runs on the exact
-  // binding version being mutated so a concurrent beginTurn cannot be overwritten or produce a second run).
+  if (!readBinding(state, issue)) return null;
+  // Every suspended run of the issue gives way, not only the current turn: a detached one (a revived run, an old turn)
+  // would else keep the issue's target and resume on the provider it was moved from. The runs go first, each under its
+  // run lock: a run whose resume message may be delivered (or that already resumed) is never cancelled, and the tick
+  // writes that intent under the same lock only while the run is suspended, so one of the two wins. Nothing is
+  // re-pinned after a refusal.
+  const runsTarget = engine.dir ?? state;
+  const moved = listRuns(runsTarget, { state: "suspended" }).filter((r) => r.role === "implementer" && r.ref?.issue === issue)
+    .filter((run) => cancelSuspended(runsTarget, run.run, { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now, { guardIntent }));
+  // Re-pin under the binding lock (when refuseIfActive is set, the active-turn check runs on the exact binding version
+  // being mutated so a concurrent beginTurn cannot be overwritten or produce a second run).
+  const turnRun = readBinding(state, issue)?.turn?.run;
   const b = repinBinding(state, issue, { provider: target, model, thinking, refuseIfActive }, by, now);
   if (!b) return null;
-  // Every suspended run of the issue gives way, not only the current turn: a detached one (a revived run, an old turn)
-  // would else keep the issue's target and resume on the provider it was moved from.
-  const runsTarget = engine.dir ?? state;
-  for (const run of listRuns(runsTarget, { state: "suspended" }).filter((r) => r.role === "implementer" && r.ref?.issue === issue)) {
-    transition(runsTarget, run.run, "cancelled", { note: `moved to ${target}: ${why}`, routed: { at: new Date(now).toISOString(), next: "retry", by } }, now);
-    if (b.turn?.run === run.run) requeueTurn(state, run, `moved to ${target} by ${by}`, now, { countRecovery: false });
-  }
+  for (const run of moved) if (turnRun === run.run) requeueTurn(state, run, `moved to ${target} by ${by}`, now, { countRecovery: false });
   approveReplacement(state, issue, by, now);
   postEvent(state, issue, {
     key: `move:${issue}@${new Date(now).toISOString()}`, kind: (pr ?? b.pr) ? "revise" : "implement", source: "maintainer", pr: pr ?? b.pr ?? null,

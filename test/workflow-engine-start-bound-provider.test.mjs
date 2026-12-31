@@ -6,10 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { boundStart, repinForStart } from "../workflow/lib/engine/control.mjs";
-import { bindAgent, beginTurn, readBinding } from "../workflow/lib/engine/implementers.mjs";
+import { bindAgent, beginTurn, moveImplementer, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { queueStart, startJob } from "../workflow/lib/engine/launcher.mjs";
 import { fill } from "../workflow/lib/engine/queue.mjs";
-import { createRun, newRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readQueue } from "../workflow/lib/engine/store.mjs";
@@ -222,4 +222,26 @@ test("cli (AC-4): admit mirrors the real bound path with and without --provider,
 
   // Verify boundStart leaves split bindings untouched
   assert.equal(boundStart(state, { role: "verifier", pr: 30 }).action, "none");
+});
+
+test("cli (AC-4): admit from an agent session refuses a re-pin like start and names engine handoff", (t) => {
+  const { repo, dir, env } = scratch(t);
+  const state = filesState(dir);
+  bindIssue(state, 12, "codex", { pr: 30 });
+  const admit = (...args) => spawnSync(process.execPath, [CLI, "admit", "--role", "implementer", "--issue", "12", "--pr", "30", "--phase", "revise", ...args], { cwd: repo, encoding: "utf8", env: { ...env, PASEO_AGENT_ID: "paseo-agent-12345678" } });
+  const r = admit("--provider", "claude");
+  assert.equal(r.status, 3, r.stdout + r.stderr);
+  assert.match(r.stdout, /apm-flow engine handoff --issue 12 --to claude/);
+  assert.equal(readBinding(state, 12).provider, "codex");
+});
+
+test("moveImplementer refuses under the run lock when a suspended run holds a resume intent, and re-pins nothing", (t) => {
+  const ctx = setup(t, { launcher: false, issues: [issue(12, ["Working"])], prs: [bare(30, 12)] });
+  const state = filesState(ctx.dir);
+  bindIssue(state, 12, "codex");
+  const susp = makeRun(ctx.dir, "suspended");
+  updateRun(ctx.dir, susp.run, { suspension: { since: new Date().toISOString(), intent: { at: new Date().toISOString() } } });
+  assert.throws(() => moveImplementer({ ...ctx.engine, state }, 12, "claude", { by: "alice", why: "test", pr: 30, guardIntent: true }), { code: "DELIVERING" });
+  assert.equal(readBinding(state, 12).provider, "codex");
+  assert.equal(readRun(ctx.dir, susp.run).state, "suspended");
 });

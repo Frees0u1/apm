@@ -424,7 +424,7 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
       // The resume message of a suspended run may have been delivered: it never gives way (Quota, spec/engine.md).
       if (row.delivering) throw new Error("a resume message of its suspended run may have been delivered; try again once the backend confirms it");
       const pick = pickHandoffTarget(engine, row, to, now);
-      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr, refuseIfActive: true }, now);
+      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr, refuseIfActive: true, guardIntent: true }, now);
       st.events.append({ kind: "implementer.handoff", issue: row.issue, by, from: row.provider, to: pick.target }, now);
       return { issue: row.issue, from: row.provider, to: pick.target, available: pick.available };
     } catch (e) {
@@ -495,7 +495,7 @@ export function repinForStart(engine, issue, target, { by, model = null, effort 
     { ...engine, dir: engine.dir ?? st.dir, state: st },
     issue,
     target,
-    { by, why: `re-pinned by ${by} via start`, pr: pr ?? res.binding?.pr ?? null, refuseIfActive: true, model: model ?? null, thinking: effort ?? null },
+    { by, why: `re-pinned by ${by} via start`, pr: pr ?? res.binding?.pr ?? null, refuseIfActive: true, guardIntent: true, model: model ?? null, thinking: effort ?? null },
     now,
   );
   if (!binding) return null;

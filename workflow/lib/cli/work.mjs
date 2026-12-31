@@ -277,10 +277,13 @@ export async function admit(cli) {
   const store = configStore(config.root);
   const state = filesState(dir);
   const bound = boundStart(state, rawJob, { config, store });
-  if (bound.action === "refuse") {
+  // An agent session's start never re-pins (pinnedStart), so its admit refuses the re-pin the same way.
+  let reason = bound.action === "refuse" ? bound.reason : null;
+  if (bound.action === "repin" && cli.env.PASEO_AGENT_ID) reason = `#${rawJob.issue} is pinned to ${bound.from}; an agent session cannot move it. Ask the maintainer: apm-flow engine handoff --issue ${rawJob.issue} --to ${bound.to}`;
+  if (reason) {
     const d = {
       ok: false, provider: null, model: null, thinking: null, permission: null,
-      reasons: [bound.reason], reasonFacts: [null], selfClearing: false,
+      reasons: [reason], reasonFacts: [null], selfClearing: false,
       notes: [], paseo: null, job: rawJob,
     };
     print(flag("--json") ? JSON.stringify(d, null, 2) : formatAdmit(d));

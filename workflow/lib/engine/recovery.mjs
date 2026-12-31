@@ -682,8 +682,15 @@ async function intentReady({ engine, run, hold, giveUp, now }, backend, agent, i
     if (agent.status === "error" || changed) giveUp("The original agent cannot accept a resume message.");
     return false;
   }
-  updateRun(engineState(engine), run.run, { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } }, now);
-  return true;
+  // Under the run lock, and only while the run is still suspended: a hand-off that cancelled it first wins, and no
+  // resume message goes to the old session.
+  let wrote = false;
+  updateRun(engineState(engine), run.run, (cur) => {
+    if (cur.state !== "suspended") return null;
+    wrote = true;
+    return { providerSessionKey: run.providerSessionKey ?? agent.sessionKey ?? null, suspension: { ...hold, intent } };
+  }, now);
+  return wrote;
 }
 
 // Whether the bound session already holds the report schema: a session APM created got it in its first prompt, so its
