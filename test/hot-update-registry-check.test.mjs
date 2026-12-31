@@ -45,3 +45,58 @@ test("runConfigCheck reads stdout of a failing exit, and treats a timeout or bad
   assert.equal(runConfigCheck(() => "not json", "/x").ok, false);
   assert.equal(runConfigCheck(() => JSON.stringify({ ok: true, errors: [] }), "/x").ok, true);
 });
+
+test("refreshing a second repository updates its stale record before the check", () => {
+  const two = entries.slice(0, 2);
+  const recorded = new Map([["/r/this", "new"], ["/r/other", "stale"]]);
+  const originMain = new Map([["/r/this", "new"], ["/r/other", "new"]]);
+  const order = [];
+  const checkFromRecord = (dir) => {
+    order.push(`check:${dir}`);
+    return recorded.get(dir) === "stale"
+      ? { ok: false, errors: [".github/apm.example.yml: old config location, no longer read. Run apm-flow migrate."] }
+      : { ok: true, errors: [] };
+  };
+
+  // Without refresh, the stale record of the second repository fails the check.
+  const stale = checkRegisteredConfigs({ entries: two, inspect, check: checkFromRecord });
+  assert.deepEqual(stale.failed.map((f) => f.slug), ["o/other"]);
+
+  // With refresh, origin/main is recorded before the check runs, so the second repository passes.
+  order.length = 0;
+  const refreshed = checkRegisteredConfigs({
+    entries: two,
+    inspect,
+    refresh: (dir) => {
+      order.push(`refresh:${dir}`);
+      if (dir === "/r/this") return null;
+      recorded.set(dir, originMain.get(dir));
+      return { branch: "main", sha: "a".repeat(40) };
+    },
+    check: checkFromRecord,
+  });
+  assert.equal(refreshed.failed.length, 0);
+  assert.equal(refreshed.warnings.length, 0);
+  assert.deepEqual(refreshed.checked.map((c) => c.slug), ["o/this", "o/other"]);
+  assert.deepEqual(order, ["refresh:/r/this", "check:/r/this", "refresh:/r/other", "check:/r/other"]);
+});
+
+test("a refresh error prints a warning and still checks the previous record", () => {
+  const two = entries.slice(0, 2);
+  const checkedDirs = [];
+  const result = checkRegisteredConfigs({
+    entries: two,
+    inspect,
+    refresh: (dir) => (dir === "/r/other" ? { error: "fatal: unable to access origin" } : null),
+    check: (dir) => {
+      checkedDirs.push(dir);
+      return { ok: true, errors: [] };
+    },
+  });
+  assert.equal(result.failed.length, 0);
+  assert.deepEqual(checkedDirs, ["/r/this", "/r/other"]);
+  assert.deepEqual(result.warnings, [{ slug: "o/other", path: "/r/other", error: "fatal: unable to access origin" }]);
+  const text = formatRegisteredConfigs(result);
+  assert.match(text, /warning: o\/other \(\/r\/other\): the default branch could not be recorded \(fatal: unable to access origin\); the check uses the previous record/);
+  assert.match(text, /config check passed in 2 registered repositories/);
+});
