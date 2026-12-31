@@ -1,48 +1,70 @@
-// The Last day rules of the Stats view (client/stats-day.ts): which kept entries, fresh answers and placeholders count.
+// The freshness rules of the Stats view (client/stats-day.ts): which keys, kept entries, fresh answers and placeholders count.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "../client/stats-day.ts";
+import { resolveStatsBounds } from "../client/stats-bounds.ts";
+import { dayStartOf, keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "../client/stats-day.ts";
 
 const BASE = ["apm", "stats"];
-const D1 = "2026-12-27T15:00:00.000Z";
-const D2 = "2026-12-28T15:00:00.000Z";
-const kept = (window: "yesterday" | "7d", since: string | null) => ({ window, data: { since } });
+const TOKYO = "Asia/Tokyo";
+const NOW = Date.parse("2026-12-28T05:00:00Z");
+const week = resolveStatsBounds("7d", NOW, TOKYO);
+const laterWeek = resolveStatsBounds("7d", NOW + 60_000, TOKYO);
+const day1 = resolveStatsBounds("yesterday", NOW, TOKYO);
+const day2 = resolveStatsBounds("yesterday", NOW + 864e5, TOKYO);
+const kept = (window: "yesterday" | "7d", since: string | null, bounds = week) => ({ window, data: { since, bounds } });
 
-test("stats day: the key of Last day holds the zone and the day start; other windows keep theirs", () => {
-  assert.deepEqual(statsQueryKey(BASE, "a/b", "7d", "Asia/Tokyo", null), ["apm", "stats", "a/b", "7d"]);
-  assert.deepEqual(statsQueryKey(BASE, "a/b", "yesterday", "Asia/Tokyo", D1), ["apm", "stats", "a/b", "yesterday", "Asia/Tokyo", D1]);
-  assert.deepEqual(statsQueryKey(BASE, "a/b", "yesterday", undefined, D1).slice(4), ["", D1]);
+test("stats day: a read with bounds keys on the zone and the three instants; without bounds Last day keys on the day start", () => {
+  assert.notDeepEqual(statsQueryKey(BASE, "a/b", "7d", week), statsQueryKey(BASE, "a/b", "7d", laterWeek), "another cutoff is another query");
+  assert.deepEqual(statsQueryKey(BASE, "a/b", "7d", week).slice(0, 4), ["apm", "stats", "a/b", "7d"]);
+  assert.notDeepEqual(statsQueryKey(BASE, "a/b", "yesterday", day1), statsQueryKey(BASE, "a/b", "yesterday", day2), "another day");
+  assert.notDeepEqual(statsQueryKey(BASE, "a/b", "7d", week), statsQueryKey(BASE, "a/b", "7d", { ...week, timeZone: "Europe/Berlin" }), "another zone");
+  assert.deepEqual(statsQueryKey(BASE, "a/b", "7d", undefined), ["apm", "stats", "a/b", "7d"]);
+  assert.deepEqual(statsQueryKey(BASE, "a/b", "yesterday", undefined, 5), ["apm", "stats", "a/b", "yesterday", "5"]);
 });
 
-test("stats day: a kept entry with another since, or another window, is refused", () => {
-  const entry = kept("yesterday", D1);
-  assert.equal(picksKept(entry, "yesterday", D1), entry.data);
-  assert.equal(picksKept(entry, "yesterday", D2), null, "an earlier day");
-  assert.equal(picksKept(kept("yesterday", null), "yesterday", D1), null, "no since");
-  assert.equal(picksKept(entry, "7d", null), null, "another window");
-  const week = kept("7d", "2026-12-20T00:00:00.000Z");
-  assert.equal(picksKept(week, "7d", null), week.data, "other windows ignore since");
+test("stats day: Last day counts from the start of its bounds, or the report day without bounds", () => {
+  assert.equal(dayStartOf("yesterday", day1, "legacy"), day1.since);
+  assert.equal(dayStartOf("yesterday", undefined, "legacy"), "legacy");
+  assert.equal(dayStartOf("7d", week, "legacy"), null);
 });
 
-test("stats day: a fresh answer of another day, or a saved read, is not kept", () => {
-  assert.equal(keepsFresh({ status: "ok", since: D1 }, D1), true);
-  assert.equal(keepsFresh({ status: "ok", since: D1 }, D2), false);
-  assert.equal(keepsFresh({ status: "ok", since: null }, D1), false);
-  assert.equal(keepsFresh({ status: "ok", stale: true, since: D1 }, D1), false);
-  assert.equal(keepsFresh({ status: "error" }, D1), false);
-  assert.equal(keepsFresh({ status: "ok", since: "anything" }, null), true, "other windows ignore since");
+test("stats day: a kept entry seeds the view for the same window and zone, and for Last day the same day start", () => {
+  const entry = kept("yesterday", day1.since, day1);
+  assert.equal(picksKept(entry, "yesterday", day1, day1.since), entry.data);
+  assert.equal(picksKept(entry, "yesterday", day2, day2.since), null, "an earlier day");
+  assert.equal(picksKept(kept("yesterday", null, day1), "yesterday", day1, day1.since), null, "no since");
+  assert.equal(picksKept(entry, "7d", week, null), null, "another window");
+  const old = kept("7d", "2026-12-21T05:00:00.000Z", week);
+  assert.equal(picksKept(old, "7d", laterWeek, null), old.data, "a rolling window never meets its own bounds: the same zone stands in");
+  assert.equal(picksKept(old, "7d", { ...laterWeek, timeZone: "Europe/Berlin" }, null), null, "another zone");
+  assert.equal(picksKept({ window: "7d" as const, data: { since: null } }, "7d", week, null)?.since, null, "an entry with no bounds is used");
 });
 
-test("stats day: the placeholder is dropped when the day or the zone changes, and kept across windows", () => {
-  const day = (zone: string, since: string) => statsQueryKey(BASE, "a/b", "yesterday", zone, since);
-  assert.equal(keepsPlaceholder(day("Asia/Tokyo", D1), day("Asia/Tokyo", D2), "a/b"), false, "a new day");
-  assert.equal(keepsPlaceholder(day("Asia/Tokyo", D1), day("Europe/Berlin", D1), "a/b"), false, "a new zone");
-  assert.equal(keepsPlaceholder(day("Asia/Tokyo", D1), day("Asia/Tokyo", D1), "a/b"), true, "the same day");
-  const week = statsQueryKey(BASE, "a/b", "7d", "Asia/Tokyo", null);
-  const month = statsQueryKey(BASE, "a/b", "30d", "Asia/Tokyo", null);
-  assert.equal(keepsPlaceholder(week, month, "a/b"), true, "7d to 30d");
-  assert.equal(keepsPlaceholder(week, day("Asia/Tokyo", D1), "a/b"), true, "7d to Last day");
-  assert.equal(keepsPlaceholder(day("Asia/Tokyo", D1), week, "a/b"), true, "Last day to 7d");
-  assert.equal(keepsPlaceholder(statsQueryKey(BASE, "c/d", "7d", undefined, null), month, "a/b"), false, "another repository");
+test("stats day: a fresh answer is kept when it is no saved read, echoes the bounds and counts from the day asked for", () => {
+  const ok = { status: "ok", bounds: day1, since: day1.since };
+  assert.equal(keepsFresh(ok, day1, day1.since), true);
+  assert.equal(keepsFresh({ ...ok, since: day2.since }, day1, day1.since), false, "another day");
+  assert.equal(keepsFresh({ ...ok, since: null }, day1, day1.since), false, "no since");
+  assert.equal(keepsFresh({ ...ok, stale: true }, day1, day1.since), false, "a saved read");
+  assert.equal(keepsFresh({ ...ok, bounds: day2 }, day1, day1.since), false, "other bounds");
+  assert.equal(keepsFresh({ status: "ok", since: day1.since }, day1, day1.since), true, "an older host echoes none");
+  assert.equal(keepsFresh({ status: "error" }, day1, day1.since), false);
+  assert.equal(keepsFresh({ status: "ok", since: "anything", bounds: week }, week, null), true, "other windows ignore since");
+  assert.equal(keepsFresh({ status: "ok", since: "2026-12-21T05:00:00+00:00", bounds: day1 }, day1, "2026-12-21T05:00:00.000Z"), true, "two spellings of one instant");
+});
+
+test("stats day: a placeholder stays for the same repository, except across Last days", () => {
+  const dayKey = (b: typeof day1) => statsQueryKey(BASE, "a/b", "yesterday", b);
+  assert.equal(keepsPlaceholder(dayKey(day1), dayKey(day2), "a/b"), false, "a new day");
+  assert.equal(keepsPlaceholder(dayKey(day1), dayKey({ ...day1, timeZone: "Europe/Berlin" }), "a/b"), false, "a new zone");
+  assert.equal(keepsPlaceholder(dayKey(day1), dayKey(day1), "a/b"), true, "the same day");
+  const w = statsQueryKey(BASE, "a/b", "7d", week);
+  const w2 = statsQueryKey(BASE, "a/b", "7d", laterWeek);
+  const month = statsQueryKey(BASE, "a/b", "30d", resolveStatsBounds("30d", NOW, TOKYO));
+  assert.equal(keepsPlaceholder(w, w2, "a/b"), true, "a refresh keeps the figures until the new read answers");
+  assert.equal(keepsPlaceholder(w, month, "a/b"), true, "7d to 30d");
+  assert.equal(keepsPlaceholder(w, dayKey(day1), "a/b"), true, "7d to Last day");
+  assert.equal(keepsPlaceholder(dayKey(day1), w, "a/b"), true, "Last day to 7d");
+  assert.equal(keepsPlaceholder(statsQueryKey(BASE, "c/d", "7d", undefined), month, "a/b"), false, "another repository");
   assert.equal(keepsPlaceholder(undefined, month, "a/b"), false, "no previous query");
 });

@@ -4,7 +4,9 @@ import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { deliveryStatsSchema, type AgentStats, type DeliveryStats } from "../shared/stats.ts";
 import { t } from "../client/i18n/index.ts";
-import { checkoutSourceText, kpiScaled, kpis, kpiText, statsState, trendPath, updatedText } from "../client/stats-kpis.ts";
+import { barsText, checkoutSourceText, dayLabel, deliveryDays, heroTiles, issuesShown, kpiScaled, kpis, kpiText, mergeIssueRows, statsState, tipContent, tipText, trendPath, updatedText } from "../client/stats-kpis.ts";
+import type { IssueRow } from "../shared/stats.ts";
+import { setLanguage } from "../client/i18n/index.ts";
 
 const delivery = (o: Partial<DeliveryStats> = {}): DeliveryStats => ({
   window: { since: "2026-12-01T00:00:00Z", until: "2026-12-08T00:00:00Z" },
@@ -103,6 +105,92 @@ test("state: merges without transcript runs are not empty; All time and an older
   assert.equal(statsState(stats({ totals: zero, delivery: null, since: null })), "all-time");
   assert.equal(statsState(stats({ delivery: null })), "no-delivery");
   assert.equal(statsState(stats({})), "ready");
+});
+
+const row = (day: string, merged: number, cycleMedianMs: number | null, firstPassRate: number | null, findingsPerPr: number | null) => ({ day, merged, cycleMedianMs, firstPassRate, findingsPerPr });
+const days = { timeZone: "Asia/Tokyo", rows: [row("2026-12-01", 1, null, null, null), row("2026-12-02", 0, null, null, null), row("2026-12-03", 5, 3_600_000, 0.8, 1)] };
+
+test("tiles: the trend is the zone days; an older CLI (no days) has none, and UTC days are not shown as zone days", () => {
+  assert.deepEqual(kpis(delivery(), t)[0].trend, [], "series (UTC days) is not a trend");
+  const withDays = kpis(delivery({ days }), t);
+  assert.deepEqual(withDays[0].trend, [1, 0, 5]);
+  assert.deepEqual(withDays[1].trend, [null, null, 3_600_000]);
+});
+
+test("hero row: four tiles with the denominator line, and the cost tile in place of the totals strip", () => {
+  const tot = { ...stats({}).totals, runs: 142, costUsd: 33.5, activeMs: 31 * 36e5 + 12 * 6e4, tokens: { input: 1e6, output: 0, cacheRead: 96_900_000, cacheWrite: 0, cacheWrite1h: 0 } };
+  const tiles = heroTiles(stats({ totals: tot }), "7d", t);
+  assert.deepEqual(tiles.map((k) => k.key), ["merged", "cycleMedianMs", "firstPassRate", "cost"]);
+  assert.deepEqual(tiles.map((k) => k.denom), ["in the last 7 days", "of 6 merged PRs", "of 6 merged PRs", "142 runs"]);
+  assert.deepEqual([tiles[3].text, tiles[3].sub, tiles[3].change], ["$33.50", "97.9M tokens · 31h12m active", null]);
+  assert.equal(heroTiles(stats({ totals: tot }), "yesterday", t)[0].denom, "yesterday");
+  assert.equal(heroTiles(stats({ totals: { ...tot, unpriced: true } }), "7d", t)[3].text, "$33.50*");
+});
+
+test("hero row: cycle time names the PRs with a start time when fewer than the merged ones have it", () => {
+  const tiles = heroTiles(stats({ delivery: delivery({ merged: 9, cycleN: 8 }) }), "7d", t);
+  assert.equal(tiles[1].denom, "of 8 PRs with a start time");
+  assert.equal(tiles[2].denom, "of 9 merged PRs");
+  assert.equal(heroTiles(stats({ delivery: delivery({ merged: 1, cycleN: 1 }) }), "7d", t)[1].denom, "of 1 merged PR");
+});
+
+test("hero row: a missing figure is a dash with its reason, never 0", () => {
+  const none = delivery({ merged: 0, cycleMedianMs: null, cycleN: 0, firstPassRate: null, findingsPerPr: null, change: { merged: 0, cycleMedianMs: null, firstPassRate: null, findingsPerPr: null } });
+  const noRuns = { ...stats({}).totals, runs: 0 };
+  const tiles = heroTiles(stats({ delivery: none, totals: noRuns }), "7d", t);
+  assert.deepEqual(tiles.map((k) => k.text), ["0", "–", "–", "–"]);
+  assert.deepEqual(tiles.map((k) => k.value), [0, null, null, null]);
+  assert.deepEqual(tiles.slice(1).map((k) => k.denom), ["No merged PR", "No merged PR", "No transcript runs"]);
+  assert.equal(tiles[3].sub, null);
+});
+
+test("hero row: an older CLI with no delivery figures leaves the cost tile alone", () => {
+  assert.deepEqual(heroTiles(stats({ delivery: null }), "7d", t).map((k) => k.key), ["cost"]);
+});
+
+test("delivery by day: four rows with the zone days, Last day keeps Reviewer findings only, an older CLI has no section", () => {
+  const model = deliveryDays(delivery({ days }), "7d", t)!;
+  assert.deepEqual(model.rows.map((r) => [r.key, r.chart]), [["merged", "bars"], ["cycleMedianMs", "line"], ["firstPassRate", "line"], ["findingsPerPr", "line"]]);
+  assert.deepEqual(model.days, ["2026-12-01", "2026-12-02", "2026-12-03"]);
+  assert.deepEqual(model.rows[0].points, [1, 0, 5]);
+  assert.equal(model.empty, false);
+  const day = deliveryDays(delivery({ days }), "yesterday", t)!;
+  assert.deepEqual(day.rows.map((r) => [r.key, r.chart, r.text, r.change]), [["findingsPerPr", null, "1.5 / PR", "−0.5"]]);
+  assert.equal(deliveryDays(delivery({ days, merged: 0 }), "7d", t)!.empty, true, "no merged PR: one empty line");
+  assert.equal(deliveryDays(delivery(), "7d", t), null, "no days: the section is not shown");
+});
+
+test("delivery by day: the bars read every day, and a day label has no year", () => {
+  assert.equal(dayLabel("2026-12-23", "en"), "Dec 23");
+  assert.equal(barsText(["2026-12-23", "2026-12-24", "2026-12-25"], [1, 0, null], "en"), "Dec 23 1, Dec 24 0, Dec 25 0");
+});
+
+test("trend path: with slots each point sits at the middle of its own slot, so a line meets the bar of its day", () => {
+  assert.equal(trendPath([1, 3], 100, 20, true), "M25 18 L75 2");
+  assert.equal(trendPath([1, null, 3, null], 100, 20, true), "M12.5 18 L62.5 2");
+});
+
+const issue = (n: number | null): IssueRow => ({ key: n === null ? "-" : `#${n}`, issue: n, title: null, runs: 1, activeMs: 0, messages: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0 }, costUsd: 1, unpriced: false });
+
+test("by issue: Show more adds the numbered rows and keeps one No issue row last", () => {
+  const first = [issue(5), issue(4), issue(null)];
+  assert.deepEqual(mergeIssueRows(first, []).map((r) => r.issue), [5, 4, null]);
+  assert.deepEqual(mergeIssueRows(first, [issue(3), issue(2)]).map((r) => r.issue), [5, 4, 3, 2, null]);
+  assert.deepEqual(mergeIssueRows([issue(5)], [issue(4)]).map((r) => r.issue), [5, 4], "no run without an issue: no row");
+  assert.equal(issuesShown(mergeIssueRows(first, [issue(3)])), 3, "the offset of the next page and the count of the header");
+});
+
+test("info tips: the window line follows the selected window; the text holds every part", () => {
+  assert.equal(tipContent("merged", "7d", t).window, "The 7 days up to the read cutoff. Change: against the 7 days before.");
+  assert.equal(tipContent("merged", "yesterday", t).window, "The last calendar day. Change: against the day before.");
+  assert.equal(tipContent("cost", "30d", t).window, "The 30 days up to the read cutoff. Only activity inside it counts. No change figure.");
+  assert.match(tipContent("delivery", "7d", t).window, /first and the last day can be partial/);
+  assert.match(tipContent("cost", "7d", t).counts, /partly priced: add the model under stats\.prices/);
+  const c = tipContent("firstPass", "7d", t);
+  assert.equal(tipText(c, t), `${c.counts} ${c.source} ${c.window} ${c.denominator}`);
+  assert.equal(c.title, "First-pass verifier");
+  setLanguage("zh-CN");
+  try { assert.match(tipContent("merged", "7d", t).window, /前的 7 天|之前的 7 天/); } finally { setLanguage("en"); }
 });
 
 test("an older CLI's by-agent rows (no cost, tokens or unpriced) still parse", () => {

@@ -1,8 +1,11 @@
 // The pure half of the Stats view's KPI tiles (docs/design.md section 8): tile values, change figures, the trend path and
 // which state the view shows. No React, so tests load it directly.
-import type { AgentStats, DeliveryStats } from "../shared/stats.ts";
+import { tokenTotal, type AgentStats, type DeliveryStats, type IssueRow } from "../shared/stats.ts";
+import { human, minutes, money } from "../shared/stats-view.mjs";
 import { age } from "./format.ts";
 import type { MessageKey, Translate } from "./i18n/index.ts";
+import type { InfoTipContent } from "./info-tip.ts";
+import type { ViewWindow } from "./stats-bounds.ts";
 
 export type KpiKey = "merged" | "cycleMedianMs" | "firstPassRate" | "findingsPerPr";
 export type Kpi = { key: KpiKey; label: string; value: number | null; text: string; change: string | null; good: boolean | null; trend: (number | null)[] };
@@ -27,8 +30,9 @@ const SCALE: Record<KpiKey, number> = { merged: 1, cycleMedianMs: 1 / 6e4, first
 export const kpiScaled = (key: KpiKey, value: number) => Math.round(value * SCALE[key]);
 export const kpiText = (key: KpiKey, scaled: number, t: Translate) => SPEC[key].text(scaled / SCALE[key], t);
 
-// The four tiles. A change figure is hidden when the previous window has no merged PR (its runs may be pruned, so every
-// merge would read as growth) and when either side is null. `good` is null for no change or no figure.
+// The four delivery figures. A change figure is hidden when the previous window has no merged PR (its runs may be pruned, so every
+// merge would read as growth) and when either side is null. `good` is null for no change or no figure. The trend is the zone days
+// of `delivery.days`; an older CLI sends none, and UTC days (`series`) are not shown as zone days, so the trend is empty.
 export function kpis(d: DeliveryStats, t: Translate): Kpi[] {
   const showChange = d.previous.merged > 0;
   return KPI_KEYS.map((key) => {
@@ -40,24 +44,128 @@ export function kpis(d: DeliveryStats, t: Translate): Kpi[] {
       key, label: t(s.labelKey), value, text: value === null ? "–" : s.text(value, t),
       change: delta === null ? null : zero ? "±0" : signed(delta, (x) => s.diff(x, t)),
       good: delta === null || zero ? null : s.lowerIsBetter ? delta < 0 : delta > 0,
-      trend: d.series.map((x) => x[key]),
+      trend: d.days?.rows.map((x) => x[key]) ?? [],
     };
   });
 }
+
+/* ---------- The hero row (docs/design.md 13.2) ---------- */
+
+export type TileKey = "merged" | "cycleMedianMs" | "firstPassRate" | "cost";
+export type TipId = "merged" | "cycle" | "firstPass" | "cost" | "delivery" | "byAgent" | "permissions" | "costWent";
+// A hero tile: a delivery figure with its denominator line, or the cost tile (value in dollars, `sub` its muted line, no change).
+export type HeroTile = Omit<Kpi, "key"> & { key: TileKey; denom: string; sub: string | null; tip: TipId; unpriced: boolean };
+
+const TILE_TIP: Record<TileKey, TipId> = { merged: "merged", cycleMedianMs: "cycle", firstPassRate: "firstPass", cost: "cost" };
+
+// The denominator line of a delivery tile: the window for a count; for the others the merged PRs they use, or why there are none.
+function denominator(key: KpiKey, d: DeliveryStats, window: ViewWindow, t: Translate): string {
+  if (key === "merged") return t(`stats.window.last.${window}`);
+  if (d.merged === 0) return t("stats.denom.noMerged");
+  if (key === "cycleMedianMs" && d.cycleN < d.merged) return t("stats.denom.startedPrs", { count: d.cycleN });
+  return t("stats.denom.mergedPrs", { count: d.merged });
+}
+
+// The four tiles: Merged PRs, Median cycle time, First-pass verifier from `delivery` (null with an older CLI: those three are
+// then left out), and Est. cost from `totals`. A missing figure is "–" with its reason in the denominator line, never 0.
+export function heroTiles(data: AgentStats, window: ViewWindow, t: Translate): HeroTile[] {
+  const d = data.delivery;
+  const tiles: HeroTile[] = [];
+  if (d) {
+    for (const k of kpis(d, t).filter((x) => x.key !== "findingsPerPr")) {
+      tiles.push({ ...k, key: k.key as TileKey, denom: denominator(k.key, d, window, t), sub: null, tip: TILE_TIP[k.key as TileKey], unpriced: false });
+    }
+  }
+  const tot = data.totals;
+  const runs = tot.runs > 0;
+  tiles.push({
+    key: "cost", label: t("stats.tile.cost"), value: runs ? tot.costUsd : null, text: runs ? money(tot.costUsd, tot.unpriced) : "–", change: null, good: null, trend: [],
+    denom: runs ? t("stats.runs", { count: tot.runs }) : t("stats.denom.noRuns"),
+    sub: runs ? t("stats.tile.costSub", { tokens: human(tokenTotal(tot)), time: minutes(tot.activeMs) }) : null, tip: "cost", unpriced: tot.unpriced,
+  });
+  return tiles;
+}
+
+/* ---------- Delivery by day (13.3 item 1) ---------- */
+
+export type DayRow = { key: KpiKey; label: string; text: string; change: string | null; good: boolean | null; points: (number | null)[]; chart: "bars" | "line" | null };
+export type DeliveryDays = { rows: DayRow[]; days: string[]; empty: boolean };
+
+function chartOf(key: KpiKey, window: ViewWindow): DayRow["chart"] {
+  if (window === "yesterday") return null;
+  return key === "merged" ? "bars" : "line";
+}
+
+// The rows of Delivery by day, or null with an older CLI (no `days`): the section is then not shown. Last day keeps only the
+// Reviewer findings row, with no chart. `empty`: no merged PR, so the panel shows one line in place of the rows.
+export function deliveryDays(d: DeliveryStats, window: ViewWindow, t: Translate): DeliveryDays | null {
+  if (!d.days) return null;
+  const figures = kpis(d, t);
+  const keys: KpiKey[] = window === "yesterday" ? ["findingsPerPr"] : ["merged", "cycleMedianMs", "firstPassRate", "findingsPerPr"];
+  const rows = keys.map((key): DayRow => {
+    const k = figures.find((x) => x.key === key)!;
+    const chart = chartOf(key, window);
+    return { key, label: k.label, text: k.text, change: k.change, good: k.good, points: k.trend, chart };
+  });
+  return { rows, days: d.days.rows.map((r) => r.day), empty: d.merged === 0 };
+}
+
+// "Dec 23" for the zone day `2026-12-23`. The day is a calendar date, so it is read as UTC and shown as UTC.
+export const dayLabel = (day: string, locale: string): string => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", timeZone: "UTC" }).format(Date.parse(`${day}T00:00:00Z`));
+
+// What a screen reader reads for the bars: every day with its count ("Dec 23 1, Dec 24 0").
+export const barsText = (days: string[], points: (number | null)[], locale: string): string => days.map((day, i) => `${dayLabel(day, locale)} ${points[i] ?? 0}`).join(", ");
+
+/* ---------- Where the cost went: By issue paging (13.3 item 9) ---------- */
+
+// The issue rows of the first page and the rows that Show more added. Every page ends with the "No issue" row when it has runs,
+// so the rows of the numbered issues are joined and "No issue" (the newest one) goes last.
+export function mergeIssueRows(first: IssueRow[], more: IssueRow[]): IssueRow[] {
+  const all = [...first, ...more];
+  const none = [...all].reverse().find((r) => r.issue === null);
+  return [...all.filter((r) => r.issue !== null), ...(none ? [none] : [])];
+}
+// How many numbered issues the list shows: the offset of the next page, and whether Show more has anything left.
+export const issuesShown = (rows: IssueRow[]): number => rows.filter((r) => r.issue !== null).length;
+
+/* ---------- Info tips (13.8) ---------- */
+
+type WindowKind = "change" | "selected" | "activity" | "days";
+const TIP_WINDOW: Record<TipId, WindowKind> = { merged: "change", cycle: "change", firstPass: "change", cost: "activity", delivery: "days", byAgent: "selected", permissions: "selected", costWent: "activity" };
+const TIP_TITLE: Record<TipId, MessageKey> = {
+  merged: "stats.kpi.merged", cycle: "stats.kpi.cycle", firstPass: "stats.kpi.firstPass", cost: "stats.tile.cost", delivery: "stats.delivery", byAgent: "stats.byAgent", permissions: "stats.permissionFlow.heading", costWent: "stats.costWent",
+};
+
+// The info tip of a tile or section. The Window line names the selected window.
+export function tipContent(id: TipId, window: ViewWindow, t: Translate): InfoTipContent {
+  return { title: t(TIP_TITLE[id]), counts: t(`stats.tip.${id}.counts`), source: t(`stats.tip.${id}.source`), window: windowLine(TIP_WINDOW[id], window, t), denominator: t(`stats.tip.${id}.denominator`) };
+}
+
+function windowLine(kind: WindowKind, window: ViewWindow, t: Translate): string {
+  const span = t(`stats.tip.span.${window}`);
+  if (kind === "change") return t("stats.tip.window.change", { span, previous: t(`stats.tip.previous.${window}`) });
+  if (kind === "selected") return t("stats.tip.window.selected", { span });
+  if (kind === "activity") return t("stats.tip.window.activity", { span });
+  return t("stats.tip.window.days");
+}
+
+// The definition as one text, for the accessible label of a figure and the accessible description of a section.
+export const tipText = (c: InfoTipContent, t: Translate): string => t("stats.tip.text", { counts: c.counts, source: c.source, window: c.window, denominator: c.denominator });
 
 // The age line: "Updated just now" under one minute, else "Updated 2m ago".
 export const updatedText = (iso: string, t: Translate, now = Date.now()) => (now - Date.parse(iso) < 60_000 ? t("stats.updated.now") : t("stats.updated.ago", { age: age(iso, now) }));
 
 // The trend as an SVG path in a w×h box. Non-null observations connect at their day x-positions into one continuous
 // line across null gaps without dipping to 0. Fewer than two non-null points return "" so no isolated dot renders.
-export function trendPath(points: (number | null)[], w: number, h: number): string {
+// `slots`: each point sits at the middle of its own slot of w / n, so a line over day bars meets the bar of its day.
+export function trendPath(points: (number | null)[], w: number, h: number, slots = false): string {
   const observed: { i: number; v: number }[] = [];
   points.forEach((v, i) => { if (v !== null) observed.push({ i, v }); });
   if (observed.length < 2) return "";
   const vals = observed.map((p) => p.v);
   const lo = Math.min(...vals), hi = Math.max(...vals);
   const pad = 2;
-  const x = (i: number) => pad + (i * (w - 2 * pad)) / (points.length - 1);
+  const x = (i: number) => (slots ? ((i + 0.5) * w) / points.length : pad + (i * (w - 2 * pad)) / (points.length - 1));
   const y = (v: number) => (hi === lo ? h / 2 : h - pad - ((v - lo) * (h - 2 * pad)) / (hi - lo));
   const f = (n: number) => Number(n.toFixed(2));
   return observed.map((p, idx) => `${idx === 0 ? "M" : "L"}${f(x(p.i))} ${f(y(p.v))}`).join(" ");

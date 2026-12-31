@@ -187,7 +187,7 @@ export function statsView(runs: StatsRun[], page: { offset: number; limit: numbe
   return { totals: sum("total", byRole), byRole, byIssue: { rows, total: numbered.length }, unpriced: byRole.some((r) => r.unpriced) };
 }
 
-// The next longer window, for the "no runs" state's button; null after All. It follows the offered order, so the hidden 24h
+// The next longer window, for the "no runs" state's button; null after 30 days (the view offers no All time). It follows the offered order, so the hidden 24h
 // leads to 7 days, not to Last day.
-const LONGER: Record<StatsWindow, StatsWindow | null> = { yesterday: "7d", "24h": "7d", "7d": "30d", "30d": "all", all: null };
+const LONGER: Record<StatsWindow, StatsWindow | null> = { yesterday: "7d", "24h": "7d", "7d": "30d", "30d": null, all: null };
 export const longerWindow = (w: StatsWindow): StatsWindow | null => LONGER[w];

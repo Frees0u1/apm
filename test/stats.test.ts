@@ -54,7 +54,7 @@ test("stats formats: the CLI's tokens, time and cost, with <$0.01 and the partly
   assert.equal(money(0), "$0.00");
   assert.equal(money(4.96, true), "$4.96*");
   // The hidden 24h and Last day both lead to 7 days; the order is the offered one, not the enum's.
-  assert.deepEqual((["yesterday", "24h", "7d", "30d", "all"] as StatsWindow[]).map(longerWindow), ["7d", "7d", "30d", "all", null]);
+  assert.deepEqual((["yesterday", "24h", "7d", "30d", "all"] as StatsWindow[]).map(longerWindow), ["7d", "7d", "30d", null, null]);
   // Old values still parse, as an apm.stats input and as a kept entry.
   for (const w of ["24h", "7d", "30d", "all", "yesterday"]) {
     assert.equal(agentStats.input.safeParse({ repo: "a/b", window: w }).success, true, w);

@@ -3,6 +3,7 @@
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 import { followUpMessages } from "./follow-up-messages.ts";
+import { statsMessages } from "./stats-messages.ts";
 
 export const shellMessages = {
   "common.feed.saved": "Saved {minutes} min ago",
@@ -48,11 +49,11 @@ export const shellMessages = {
   "stats.allTime.title": "Delivery figures need a time window",
   "stats.noDelivery.title": "Delivery figures are not available",
   "stats.noDelivery.text": "Update apm-flow on this host.",
-  "stats.tile.noData": "{label}: no data",
-  "stats.tile.a11y": "{label} {text}",
-  "stats.tile.a11yChange": "{label} {text}, {change} against the window before",
-  "stats.totals.cost": "Est. cost",
-  "stats.totals.tokens": "Tokens",
+  "stats.tile.noData": "{label}: no data, {denom}",
+  "stats.tile.a11y": "{label} {text}, {denom}",
+  "stats.tile.a11yChange": "{label} {text}, {denom}, {change} against the window before",
+  "stats.a11y.withDefinition": "{text}. {definition}",
+  ...statsMessages,
   "stats.permissionFlow.heading": "Permission requests",
   "stats.permissionFlow.headingCount": "Permission requests · {n}",
   "stats.permissionFlow.empty": "No permission requests in this window.",
@@ -79,8 +80,6 @@ export const shellMessages = {
   "stats.spoken.cost": "estimated cost {cost}",
   "stats.spoken.costPartly": "estimated cost {cost}, partly priced",
   "stats.spoken.row": "{name}: {runs}, {time}, {cost}",
-  "stats.note.cost": "Est. cost at API list prices; agy runs not counted.",
-  "stats.note.partly": "* Partly priced: add the model under {key}.",
   "stats.prAgents.title": "Agents",
   "stats.prAgents.summary": "{cost} est. · {time} · {runs}",
   "stats.prAgents.row": "{runs} · {time}",
