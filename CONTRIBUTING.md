@@ -55,6 +55,7 @@ Rules for a change:
 - Old workflows keep working ([process rule 4](#process-rules)).
 - Experimental storage, computation and publication are off by default.
 - A concern about a violation names concrete evidence: a file and line in a shipped file, or a command that a user would run. A general worry is not evidence.
+- A dev-only test scans shipped text and rendered role prompts for repository-only commands and paths ([Portability checks](docs/skill-kit-maintenance.md#portability-checks)).
 - The rule adds no approval step to ordinary work. Nobody asks for a maintainer decision only because of this rule.
 
 How each role applies the rule:

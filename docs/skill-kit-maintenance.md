@@ -53,3 +53,34 @@ Sources: [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) and
 
 - **Content-hash lock file**: Version stamps plus whole-unit replacement already detect drift without extra state.
 - **Provider plugin publishing**: One npm package serves all providers; a provider plugin would add a second release channel.
+
+## Portability checks
+
+Shipped text runs in every repository. It must not name a command or path that only this repository uses. Two checks enforce this rule.
+
+- `apm-flow lint` reads `REPO_ONLY` in `workflow/lib/lint.mjs`. It covers skills and agents.
+- The dev-only test `test/scans/portability.test.mjs` goes further. It does not ship, because no path in `package.json` `files` holds it.
+
+### Coverage
+
+- **Shipped files.** The test reads `package.json` `files`. It scans `skills/` (including `references/`), `agents/` and `workflow/templates/`. The test fails if one of these three entries leaves `files`.
+- **Rendered prompts.** The test renders the prompt of each role in `ROLES` (`workflow/lib/report.mjs`) with a minimal job. It also renders `supervisorPrompt` and the intake `draftPrompt`. A role in `ROLES` with no case in the test fails the test. A `null` case is an explicit exclusion with a comment. The setup role has one, because the engine builds no prompt for it. Its skill is scanned as a shipped file.
+- **Deny tokens.** They are `REPO_ONLY`, every command in `checks`, every `verification` command, the literal prefix of every `verification` path, and this repository's slug from `package.json`. The test reads them from `.github/apm/config.yml` with `parseConfig`. A new check or verification entry is denied with no test change.
+
+### Exemptions
+
+- A YAML comment line in a template.
+- A line that holds `for example`, `for instance` or `e.g.`, and every line in a code fence that starts with `example`. The rule works per line. Use the marker for real examples only.
+- In a rendered prompt, the text that comes from the config: `guidance`, `checks` and `verification` values. The test removes it before the match.
+- An entry in `ALLOW` in the test file. Each entry names a file or prompt, a token and a reason. An entry that matches nothing fails the test.
+
+### The allow-list rule
+
+An entry is for text that is not a leak. Examples are the kit's install source and a kit file that shares its path with a verification path. A real leak is fixed. If the fix must wait, the entry names a filed issue in its reason.
+
+### Limits
+
+- The match is literal. The test cannot see a stack assumption written in prose, such as "the project uses npm".
+- Tokens come from this repository's config only. Another repository's commands are not known.
+- The example rule is per line, so a leak on a line with `e.g.` is not found.
+- A prompt value that equals a config value is removed, so the test does not see it in a prompt.
