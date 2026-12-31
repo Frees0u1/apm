@@ -492,6 +492,13 @@ export const REPO_SETTINGS_KEYS = [
   "permissions.readable", "permissions.loopbackPorts", "permissions.policies",
 ];
 const REPO_NAME_PATTERN = "^[^/\\s]+/[^/\\s]+$";
+// `experiments` is not a config key. The only grant is repos.<owner/repo>.experiments.eva in settings.yml, edited by hand
+// and read by workflow/lib/eva-gate.mjs. Every layer drops the key before the merge, so the effective config never holds it.
+export const EXPERIMENTS_KEY = "experiments";
+export const EXPERIMENTS_WARNING = "experiments: ignored. The only home of experiment grants is repos.<owner/repo>.experiments in settings.yml. Edit that file by hand: no apm-flow command writes it";
+export const EXPERIMENTS_REFUSAL = "experiment grants are not written by apm-flow. Edit repos.<owner/repo>.experiments in settings.yml by hand";
+// The mapping without its `experiments` key.
+export const withoutExperiments = (raw) => (raw && typeof raw === "object" && !Array.isArray(raw) && EXPERIMENTS_KEY in raw ? Object.fromEntries(Object.entries(raw).filter(([k]) => k !== EXPERIMENTS_KEY)) : raw);
 // The two keys that only settings.yml has (P3, P4); they are not keys of the effective config.
 export const SETTINGS_PROFILES = obj({ default: str({ min: 1 }), repos: map(str({ min: 1 }), { keyPattern: REPO_NAME_PATTERN }) }, { doc: "profile selection: the default profile and one profile for each repository" });
 export const SETTINGS_REPOS = map(obj({}, { open: true }), { keyPattern: REPO_NAME_PATTERN, doc: "repos.<owner/repo>: the keys of REPO_SETTINGS_KEYS, with a value for one repository" });
@@ -580,6 +587,7 @@ const checkObject = (value, n, { errors, warnings, where, at, check }) => {
     if (n.fields[k]) check(v, n.fields[k], [...at, k]);
     else if (n.removed?.includes(k) && STALE_KEYS[joinKey([...at, k])]) errors.push(STALE_KEYS[joinKey([...at, k])]);
     else if (RETIRED_KEYS[joinKey([...at, k])]) warnings.push(RETIRED_KEYS[joinKey([...at, k])]);
+    else if (!at.length && k === EXPERIMENTS_KEY) warnings.push(EXPERIMENTS_WARNING);
     else if (!n.open) {
       const s = suggest(k, Object.keys(n.fields));
       warnings.push(`${joinKey([...at, k])}: unknown key${s ? ` (did you mean ${joinKey([...at, s])}?)` : ""}`);
@@ -724,7 +732,9 @@ export function validateHomeFile(raw, { home, label }) {
     errors.push(...p.errors.map((e) => `${label}: ${e}`));
     warnings.push(...p.warnings.map((w) => `${label}: ${w}`));
     if (isObj(repos))
-      for (const [repo, entry] of Object.entries(repos)) {
+      for (const [repo, whole] of Object.entries(repos)) {
+        // The experiments node is the one key of an entry that the gate checks (workflow/lib/eva-gate.mjs).
+        const entry = withoutExperiments(whole);
         const e = validateValue(entry);
         errors.push(...e.errors.map((m) => `${label}: repos.${repo}: ${m}`));
         warnings.push(...e.warnings.map((m) => `${label}: repos.${repo}: ${m}`));

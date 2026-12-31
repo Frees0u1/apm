@@ -8,7 +8,7 @@ import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue, withoutExperiments } from "../../../shared/config-schema.mjs";
 import { E1, oldLocation, LEGACY_REPO_CONFIG_PATH, pickMigrationConfig, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { pruneEmpty } from "../../../server/settings.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
@@ -252,7 +252,7 @@ function addRepoLayer({ add, warnings, errors }, repo) {
     errors.push(...home.errors);
     warnings.push(...home.warnings);
   }
-  add(renamed.raw, { layer: "repo", file: repo.file });
+  add(withoutExperiments(renamed.raw), { layer: "repo", file: repo.file });
 }
 
 // The old layout (P7): the host layer, with W3, W4 and W6.
@@ -275,8 +275,9 @@ function addSettingsLayers(ctx) {
   errors.push(...st.errors);
   warnings.push(...st.warnings);
   if (!st.raw) return;
-  add(applyRenamedKeys(settingsValues(st.raw)).raw, { layer: "settings", file: st.file });
-  const own = repoSettings(st.raw, store.slug);
+  // `experiments` never enters the effective config: the gate reads it from the raw file (workflow/lib/eva-gate.mjs).
+  add(withoutExperiments(applyRenamedKeys(settingsValues(st.raw)).raw), { layer: "settings", file: st.file });
+  const own = withoutExperiments(repoSettings(st.raw, store.slug));
   if (Object.keys(own).length) add(applyRenamedKeys(own).raw, { layer: "settings", repo: store.slug, file: st.file });
 }
 
@@ -293,7 +294,7 @@ function addProfileLayer({ store, add, warnings, errors }, ref, from, selected =
     if (own && p.kind !== "template") for (const key of misplacedByHome(p.raw, "profile")) warnings.push(`${label}: ${key} has its home in ${homeFile(key)}. The value applies until the next formal release. Run apm-flow migrate to move it.`);
     // selectedBy: the key that selected a profile of the current layout (`active` in the old one); none for a named profile or a template.
     const selectedBy = selected ? store.selection().selectedBy : undefined;
-    add(applyRenamedKeys(p.raw).raw, { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file, ...(selectedBy ? { selectedBy } : {}) });
+    add(withoutExperiments(applyRenamedKeys(p.raw).raw), { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file, ...(selectedBy ? { selectedBy } : {}) });
   } catch (e) {
     errors.push(e.message);
   }
