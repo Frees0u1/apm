@@ -25,7 +25,7 @@ const probing = (probe: object | undefined = fact(), name = "claude") => ({
   name, allowed: true, running: [], pause: null, quota: null,
   status: { available: false, kind: "probe", detail: PROBE_WAIT_DETAIL, pausePercent: null, resetsAt: null, ...(probe ? { probe } : null) },
 });
-const legacy = (name = "claude") => ({ ...probing(undefined, name), status: { available: false, kind: null, detail: PROBE_WAIT_DETAIL, pausePercent: null, resetsAt: null } });
+const legacy = (name = "claude") => ({ ...probing(undefined, name), status: { available: false, kind: "threshold", detail: PROBE_WAIT_DETAIL, pausePercent: null, resetsAt: null } });
 const quotaOnly = (name = "codex") => ({ name, allowed: true, running: [], pause: null, quota: null, status: { available: false, kind: "threshold", detail: "5h 95% >= 90%", pausePercent: 90, resetsAt: null } });
 const manual = (name = "codex") => ({ name, allowed: true, running: [], pause: { id: "p", kind: "pause", at: at(1000), by: "alice", provider: name }, quota: null, status: null });
 
@@ -65,8 +65,11 @@ test("AC-3: an older engine sends only the detail string, and the board still sh
   assert.deepEqual(providerWord(p as never, zh), { text: "额度检查中", tone: "warning" });
   assert.equal(providerMeta(p as never, NOW, t).text, "Quota recovery check");
   assert.equal(providerState(p as never, NOW, t).text, "Recovery check");
-  // The same detail with another kind is not a probe.
-  assert.equal(probeHeld({ ...p, status: { ...p.status, kind: "threshold" } } as never), false);
+  // The shape an older engine sends (kind "threshold") and a kind-less gate both count as a probe. Another detail does not.
+  assert.equal(p.status.kind, "threshold");
+  assert.equal(probeHeld({ ...p, status: { ...p.status, kind: null } } as never), true);
+  assert.equal(quotaOut(p as never), false);
+  assert.equal(probeHeld({ ...p, status: { ...p.status, detail: "5h 95% >= 90%" } } as never), false);
 });
 
 test("provider tile: caption and status line name the probe, the issue and a permission wait", () => {

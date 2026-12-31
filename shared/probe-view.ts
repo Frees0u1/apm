@@ -8,9 +8,9 @@ import type { ProviderBlock } from "./panel.ts";
 export const PROBE_WAIT_DETAIL = "waiting for the quota recovery probe";
 
 // A recovery probe holds this provider: no pause, the gate says unavailable, and the gate names a probe (by `kind`, or by
-// the legacy detail text when an older engine sends no kind).
+// the legacy detail text: an engine from before the probe fact sends it with `kind: "threshold"`).
 export const probeHeld = (x: ProviderBlock): boolean =>
-  !x.pause && x.status?.available === false && (x.status.kind === "probe" || (x.status.kind == null && x.status.detail === PROBE_WAIT_DETAIL));
+  !x.pause && x.status?.available === false && (x.status.kind === "probe" || x.status.detail === PROBE_WAIT_DETAIL);
 export const probeOf = (x: ProviderBlock) => (probeHeld(x) ? x.status?.probe ?? null : null);
 
 // The header line of the recovering state: the provider and the probe issue, a permission wait, the usage state, the live runs.

@@ -695,7 +695,7 @@ if (scenario === "quiet-noend" && quietPanel?.supervisor) quietPanel.supervisor 
 if (scenario === "recovery-probe" || scenario === "recovery-probe-legacy") {
   const status = apmEvents["apm.engine.status"] as { panel: { supervisor: Record<string, unknown>; providers: Record<string, unknown>[] } | null };
   const claude = providers.find(({ name }) => name === "claude")!;
-  const gate = { available: false, kind: scenario === "recovery-probe" ? "probe" : null, detail: "waiting for the quota recovery probe", pausePercent: null, resetsAt: null };
+  const gate = { available: false, kind: scenario === "recovery-probe" ? "probe" : "threshold", detail: "waiting for the quota recovery probe", pausePercent: null, resetsAt: null };
   const probe = { provider: "claude", run: "r1", issue: 98, role: "implementer", awaiting: "permission", usage: "below" };
   if (status.panel) {
     status.panel.providers = [{ ...claude, status: scenario === "recovery-probe" ? { ...gate, probe } : gate }];
