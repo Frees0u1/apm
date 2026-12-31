@@ -207,7 +207,6 @@ export const shellMessages = {
   "shell.machine.title": "Machine",
   "shell.machine.button": "Machine",
   "shell.machine.buttonCount": { one: "Machine, {count} open item", other: "Machine, {count} open items" },
-  "shell.machine.backA11y": "Back from Machine",
   "shell.machine.what": "the machine feed",
   "shell.machine.decisions": "Decisions",
   "shell.machine.decisionsEmpty": "No decision waits on this machine.",
