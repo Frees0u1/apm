@@ -108,6 +108,32 @@ test("config schema: submit.language is a repository default that a profile or a
   assert.ok(validateRuntimeEntry({ ...base, value: "Chinese" }).length);
 });
 
+test("config schema: guidance is a repository string of at most 4000 characters with no control characters but newline and tab (#2682)", () => {
+  assert.deepEqual([scopeOf("guidance"), homeOf("guidance"), kitDefaults().guidance], ["repo", "repo", ""]);
+  assert.deepEqual(validateValue({ guidance: "Prefer small PRs.\n\tKeep tests next to code." }), { errors: [], warnings: [] });
+  assert.deepEqual(validateValue({ guidance: "x".repeat(4000) }).errors, []);
+  assert.deepEqual(validateValue({ guidance: "x".repeat(4001) }).errors, ["guidance: at most 4000 characters"]);
+  assert.match(validateValue({ guidance: 42 }).errors[0], /^guidance: /);
+  for (const bad of ["a\u0000b", "a\u001bb", "a\rb", "a\u007fb", "a\u0085b"]) assert.deepEqual(validateValue({ guidance: bad }).errors, ["guidance: no control characters except newline and tab"], JSON.stringify(bad));
+  // The JSON Schema carries the same bound and refusal.
+  const prop = (toJsonSchema() as { properties: Record<string, { maxLength?: number; pattern?: string }> }).properties.guidance;
+  assert.equal(prop.maxLength, 4000);
+  assert.ok(new RegExp(prop.pattern!).test("a\nb\tc") && !new RegExp(prop.pattern!).test("a\u0000b"));
+  // No other string key gains a bound or a control-character pattern.
+  const other = Object.entries((toJsonSchema() as { properties: Record<string, { type?: string; maxLength?: number }> }).properties).filter(([k, v]) => k !== "guidance" && v.type === "string" && v.maxLength !== undefined);
+  assert.deepEqual(other, []);
+});
+
+test("config schema: guidance from a profile, settings.yml or a runtime override is refused like the other repository keys (#2682)", () => {
+  assert.deepEqual(misplacedKeys({ guidance: "x" }, ["policy"]), ["guidance"]);
+  for (const home of ["profile", "settings"] as const) {
+    assert.deepEqual(validateHomeFile({ guidance: "x" }, { home, label: "machine file" }).errors, ["machine file: guidance has its home in .github/apm/config.yml. Change it there by PR."]);
+  }
+  assert.deepEqual(validateHomeFile({ guidance: "x" }, { home: "repo", label: "r" }), { errors: [], warnings: [] });
+  const entry = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice", kind: "override", key: "guidance", value: "x", until: "2026-12-06T18:00:00Z" };
+  assert.match(validateRuntimeEntry(entry)[0], /guidance.*repository fact/);
+});
+
 test("config schema: runtime entries are typed by kind", () => {
   const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice" };
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "override", key: "dispatch.capacity.implementer", value: 1, until: "2026-12-06T18:00:00Z" }), []);
@@ -242,7 +268,7 @@ const P2: Record<string, Home> = {
   maintainers: "repo", labels: "repo", issueTypes: "repo", commands: "repo", checks: "repo", verification: "repo",
   docSkills: "repo", designSkills: "repo", selfReview: "repo", submit: "repo", intake: "repo",
   branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
-  approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo",
+  approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo", guidance: "repo",
   handoverPreflight: "repo", skillPreflight: "repo", promptLayoutExperiment: "repo",
   "review.domains": "repo", "review.criticalPaths": "repo", "review.providers": "profile", "review.maxReviewers": "profile",
   dispatch: "profile", "dispatch.backlog.exclude": "repo", "dispatch.permissionMode": "settings", "dispatch.nonBlocking": "settings",

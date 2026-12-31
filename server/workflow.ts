@@ -1,6 +1,6 @@
 import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, DUPLICATE_TITLE_MODES, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
-import { applyRenamedKeys } from "../shared/config-schema.mjs";
+import { applyRenamedKeys, guidanceErrors } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
@@ -41,6 +41,12 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
   if (doc.approveCommand !== undefined && !(typeof doc.approveCommand === "string" && /^\S+$/.test(doc.approveCommand))) {
     errors.push("approveCommand: one word, e.g. /approve");
     delete doc.approveCommand;
+  }
+  // The board keeps no guidance value: a bad one shows its error in About, as the CLI reports it.
+  if (doc.guidance !== undefined) {
+    const bad = guidanceErrors(doc.guidance);
+    errors.push(...bad);
+    if (bad.length) delete doc.guidance;
   }
   if (board.blockedTemplate !== undefined && board.blockedTemplate !== "" && !(typeof board.blockedTemplate === "string" && board.blockedTemplate.startsWith("<!-- apm:blocked -->"))) {
     errors.push("board.blockedTemplate: starts with <!-- apm:blocked -->");
