@@ -104,6 +104,18 @@ test("paseo: preserves the structured turn_failed signal until the next successf
   assert.equal(api.timelineHandlers.has(handle.agentId), false);
 });
 
+test("paseo: create passes mcpServers in the config only when the map is not empty (#2737)", async () => {
+  const servers = { docs: { type: "http", url: "https://mcp.example.test/mcp" } };
+  const configOf = async (extra) => {
+    const api = fakeApi();
+    await paseoBackend(api).create({ ...spec(), ...extra });
+    return api.calls.find((c) => c[0] === "create-in" || c[0] === "create").at(-1).config;
+  };
+  assert.deepEqual((await configOf({ mcpServers: servers })).mcpServers, servers);
+  assert.equal("mcpServers" in (await configOf({ mcpServers: {} })), false);
+  assert.equal("mcpServers" in (await configOf({})), false);
+});
+
 test("paseo: recovers provider error text from the durable timeline after missing the live event", async () => {
   const api = fakeApi();
   const b = paseoBackend(api);

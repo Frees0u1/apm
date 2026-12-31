@@ -8,7 +8,7 @@ import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import fs from "node:fs";
 import YAML from "yaml";
 import path from "node:path";
-import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, joinKey, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue, withoutExperiments } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, coherence, HOME_FILES, homeOf, isBelow, isMcpKey, joinKey, MCP_OVERRIDE_MESSAGE, keysOfHome, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, RENAMED_KEYS, splitKey, validateHomeFile, validateValue, withoutExperiments } from "../../../shared/config-schema.mjs";
 import { E1, oldLocation, LEGACY_REPO_CONFIG_PATH, pickMigrationConfig, pickRepoConfig, REPO_CONFIG_PATHS } from "../../../shared/repo-config.mjs";
 import { pruneEmpty } from "../../../server/settings.mjs";
 import { fileStamp, git, immutable, isPrimaryCheckout } from "../git-facts.mjs";
@@ -246,13 +246,16 @@ function addRepoLayer({ add, warnings, errors }, repo) {
   if (repo.legacy) {
     // W7: a key of the old repository file whose home is another file. It still applies, in the position of this layer.
     for (const key of misplacedByHome(renamed.raw, "repo")) warnings.push(`${name}: ${key} has its home in ${homeFile(key)}. The value applies until the next formal release. Run apm-flow migrate to move it, then remove it from the repository file by PR.`);
+    // mcp is new: no old file holds it, and a repository file must never start programs on a machine.
+    if (renamed.raw.mcp !== undefined) errors.push(`${name}: mcp has its home in settings.yml. Set mcp.servers there.`);
   } else {
     // A file of the new layout holds only keys of the home `repo` (section P2). The old file keeps its current checks.
     const home = validateHomeFile(renamed.raw, { home: "repo", label: name });
     errors.push(...home.errors);
     warnings.push(...home.warnings);
   }
-  add(withoutExperiments(renamed.raw), { layer: "repo", file: repo.file });
+  // Whatever the layout, the value of mcp from a repository file never applies: it would start programs on a machine.
+  add(withoutExperiments(Object.fromEntries(Object.entries(renamed.raw).filter(([k]) => k !== "mcp"))), { layer: "repo", file: repo.file });
 }
 
 // The old layout (P7): the host layer, with W3, W4 and W6.
@@ -294,7 +297,13 @@ function addProfileLayer({ store, add, warnings, errors }, ref, from, selected =
     if (own && p.kind !== "template") for (const key of misplacedByHome(p.raw, "profile")) warnings.push(`${label}: ${key} has its home in ${homeFile(key)}. The value applies until the next formal release. Run apm-flow migrate to move it.`);
     // selectedBy: the key that selected a profile of the current layout (`active` in the old one); none for a named profile or a template.
     const selectedBy = selected ? store.selection().selectedBy : undefined;
-    add(withoutExperiments(applyRenamedKeys(p.raw).raw), { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file, ...(selectedBy ? { selectedBy } : {}) });
+    let profileRaw = applyRenamedKeys(p.raw).raw;
+    // A key that no old file holds: also refused in an old-layout profile.
+    if (own && isObj(profileRaw) && profileRaw.mcp !== undefined) {
+      errors.push(`${label}: mcp has its home in settings.yml. Set mcp.servers there.`);
+      profileRaw = Object.fromEntries(Object.entries(profileRaw).filter(([k]) => k !== "mcp"));
+    }
+    add(withoutExperiments(profileRaw), { layer: "profile", profile: p.kind === "template" ? `repo:${p.name}` : p.name, file: p.file, ...(selectedBy ? { selectedBy } : {}) });
   } catch (e) {
     errors.push(e.message);
   }
@@ -412,6 +421,10 @@ export function applyOverrides(store, config, { sources = new Map(), layers = []
     const n = nodeAt(key);
     if (overridesZone(key, e.value)) {
       warnings.push(`runtime ${e.id}: ignored override. Set report.timeZone in settings.yml. Run apm-flow override rm ${e.id} to remove the override.`);
+      continue;
+    }
+    if (isMcpKey(key)) {
+      warnings.push(`runtime ${e.id}: ignored override. ${MCP_OVERRIDE_MESSAGE.replace("runtime override: ", "")} Run apm-flow override rm ${e.id} to remove the override.`);
       continue;
     }
     if (!n) {

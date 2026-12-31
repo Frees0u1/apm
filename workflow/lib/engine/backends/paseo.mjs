@@ -561,7 +561,7 @@ export function paseoBackend(initialApi, { client: initialClient = null, reconne
     const labels = { ...spec.labels, ...(spec.worktreeKey ? { "apm.worktree": spec.worktreeKey } : {}) };
     return {
       idempotencyKey: spec.idempotencyKey,
-      config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.preapproved?.length ? { toolPolicy: { preapproved: spec.preapproved } } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}) },
+      config: { provider: `${spec.provider}/${model}`, ...(modeId ? { modeId } : {}), ...(spec.preapproved?.length ? { toolPolicy: { preapproved: spec.preapproved } } : {}), ...(spec.thinking ? { thinkingOptionId: spec.thinking } : {}), ...(spec.mcpServers && Object.keys(spec.mcpServers).length ? { mcpServers: spec.mcpServers } : {}) },
       prompt: spec.prompt,
       ...(spec.attachments?.length ? { attachments: spec.attachments } : {}),
       title: spec.title,

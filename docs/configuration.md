@@ -253,6 +253,36 @@ engine:
 
 The card tells you to reload the plugin with `paseo plugin reload apm`. Do the reload only when no implementer is active, or after `apm-flow engine quiesce --wait` completes. The engine never reloads the plugin. Answer **Reloaded: retry the held starts** after the reload. Only you can give that answer. The first start that works again clears the fault by itself. Set the keys in a local profile (policy scope).
 
+## MCP servers (`mcp.servers`)
+
+You can give MCP servers to the agents that the engine starts. Declare them in `settings.yml`, for all repositories, or under `repos.<owner/repo>` for one repository. The repository config (`.github/apm/config.yml`), a profile and `apm-flow override add` refuse the key, because a server starts a program or names a secret on your machine.
+
+```yaml
+mcp:
+  servers:
+    docs:
+      type: http
+      url: https://mcp.example.com/mcp
+      headers: { Authorization: DOCS_MCP_AUTHORIZATION }
+      roles: [implementer, planner]
+    tracker:
+      type: stdio
+      command: npx
+      args: ["-y", "example-tracker-mcp"]
+      env: [TRACKER_TOKEN]
+```
+
+- `type` is `stdio`, `http` or `sse`. A `stdio` entry needs `command`. An `http` or `sse` entry needs an `http` or `https` `url`.
+- `env` and `headers` hold the **names** of environment variables of the engine process. For a header, the variable holds the full value, for example `Bearer <token>`. The engine reads the values when it starts an agent and stores them nowhere: not in the config, the run record, the events or the prompts. The values do reach the Paseo daemon, which can store them.
+- `roles` defaults to `implementer`, `planner`, `verifier` and `reviewer`. `enabled: false` keeps an entry and passes it to no agent.
+- If a variable has no value, the engine starts the agent without that server and adds a `run.mcp` event with the server name and the variable names.
+- A change applies to agents that start after it. A running implementer session keeps its servers.
+- Run `apm-flow config explain mcp.servers` to see which layer set each server.
+
+Tell the agents when to use a server. Add a line to `guidance` in `.github/apm/config.yml`, for example: `Use the docs MCP server to look up the public API before you change it. Do not paste its output into GitHub text.`
+
+The reference is [workflow/spec/config.md](../workflow/spec/config.md#mcp-servers-mcpservers).
+
 ## Host load guard (`engine.hostLoad`)
 
 The engine starts no new work while the computer it runs on is overloaded. Work in progress, merges and cleanup go on.
