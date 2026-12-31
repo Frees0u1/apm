@@ -17,8 +17,9 @@ const SCREEN_CAPTURE = /^(?:screencapture|scrot|maim|grim|xwd|import|gnome-scree
 export const NOT_LOCAL = /^(?:sudo|su|doas|ssh|scp|sftp|rsync|curl|wget|nc|ncat|telnet|ftp|open|osascript|launchctl|systemctl|kill|pkill|killall|shutdown|reboot|brew|apt|apt-get|yum|dnf|port|pip|pip3|pipx|uv|gem|cargo|go|npm|npx|pnpm|yarn|bun|bunx|deno|docker|podman|kubectl|git|gh|apm-flow|paseo|security|defaults|crontab|chsh|chmod|chown|dd|mkfs|diskutil|screencapture|scrot|maim|grim|xwd|import|gnome-screenshot|spectacle|xfce4-screenshooter|flameshot|sh|bash|zsh|fish|eval|exec|env|command|nohup|time|timeout|nice|stdbuf|xargs|busybox|toybox|parallel|source|\.|claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)$/;
 const isNotLocal = (name) => NOT_LOCAL.test(name) || SCREEN_CAPTURE.test(name);
 // A provider CLI started from inside code (`os.system('claude -p ...')`, `spawn("codex", ["exec", ...])`): the name, in
-// quotes or after a separator, followed by an option or a run verb.
-export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[,])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
+// quotes or after a separator, followed by an option or a run verb. A comma glued to the name (`none,claude --out x`, a
+// value list) is no separator: `, claude` with a space and a quoted `"x","claude"` still are.
+export const SPAWN_IN_CODE = /(?:^|[\s;&|(`'"[])(?:\S*\/)?(?:claude|codex|agy|antigravity|opencode|gemini|codebuddy|muse)['"]?(?:\s*,\s*\[?\s*['"])?\s*(?:-{1,2}[a-z]|exec\b|run\b|chat\b|agent\b)/;
 
 // A local command (NOT_LOCAL, broker-local.mjs): a writer already runs any code its checks run (`npm test`), so asking the
 // maintainer protects nothing. It is local when every word that names a path and every redirect stays in the worktree, and

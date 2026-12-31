@@ -105,10 +105,11 @@ test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the 
   assert.deepEqual(after.errors, []);
   // `testContainer` selects the test runner of this repository. A runner experiment adds or removes it in the real
   // file, so the comparison leaves it out.
+  // `guidance` is repository text that the old copy never had, so the comparison leaves it out too.
   // `verification[].browser` and `docSkills.zh` were added after the rename: the old copy has neither, so the comparison leaves them out.
   const withoutBrowser = (entry) => Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "browser"));
   const withoutZhDocSkill = (docSkills) => Object.fromEntries(Object.entries(docSkills || {}).filter(([key]) => key !== "zh"));
-  const withoutRunner = (config) => Object.fromEntries(Object.entries({ ...config, docSkills: withoutZhDocSkill(config.docSkills), verification: config.verification.map(withoutBrowser) }).filter(([key]) => key !== "testContainer"));
+  const withoutRunner = (config) => Object.fromEntries(Object.entries({ ...config, docSkills: withoutZhDocSkill(config.docSkills), verification: config.verification.map(withoutBrowser) }).filter(([key]) => key !== "testContainer" && key !== "guidance"));
   assert.deepEqual(withoutRunner(after.config), withoutRunner(before.config), "the whole effective config is the same after the rename");
   assert.match(explain(after, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:\\.github/apm/config\\.yml$`));
 });
