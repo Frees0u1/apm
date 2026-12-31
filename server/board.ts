@@ -13,6 +13,7 @@ import { DISPATCHED_STATES, issueChips } from "../shared/chips.ts";
 import { agentsOf, type CachedSnapshotIssue, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
 import { detailLoader, type Comment } from "./detail-batch.ts";
+import { imagesOf, readPrImage } from "./pr-images.ts";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -539,8 +540,17 @@ export async function summarize(repo: string, number: number) {
     files: d.files.map((f) => f.path),
     verdict: verdictComment(d.comments, d.headRefOid, labelNames(d), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),
+    images: imagesOf(d.body, repo, number),
   };
 }
+
+// The bytes of image `index` of the PR body, read with the user's gh login. See server/pr-images.ts.
+export const prImage = (repo: string, number: number, index: number) =>
+  readPrImage({
+    checkRepo,
+    readBody: async (r, n) => (await ghJson<{ body: string }>(["pr", "view", String(n), "-R", r, "--json", "body"])).body,
+    ghJson,
+  }, { repo, number, index });
 
 // Adds or removes the Manual mode label on an issue or PR. When handing a PR back to APM (manual: false), also
 // removes Manual from any linked issue carrying it so the PR does not remain stuck in manual mode.
