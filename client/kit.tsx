@@ -690,6 +690,7 @@ export function InfoTip({ id, content }: { id?: string; content: InfoTipContent 
   };
   const { c, touch } = inherited;
   const panelC = ui.c;
+  const tipTouchReach = space[2] + optical;
   const label = t("kit.definitionA11y", { title: content.title });
   const rows = [
     [t("kit.tipCounts"), content.counts],
@@ -699,13 +700,17 @@ export function InfoTip({ id, content }: { id?: string; content: InfoTipContent 
   ] as const;
   return (
     <View ref={triggerRef} collapsable={false}>
+      {/* On touch (phone web and native), expand Press to 44 x 44 with -10 margin so layout and the drawn 24 x 24 circle stay unchanged; react-native-web ignores hitSlop. */}
       <Press accessibilityRole="button" accessibilityLabel={label} aria-expanded={isOpen} accessibilityState={{ expanded: isOpen }}
-        onPress={onPress} hover={false} hitSlop={touch ? 10 : undefined}
-        style={(s) => ({
-          width: 24, height: 24, borderRadius: radius.pill, alignItems: "center", justifyContent: "center",
-          backgroundColor: isOpen || s.hovered || s.pressed ? c.surface2 : "transparent",
-        })}>
-        {(s) => <Icon name="Info" size={16} color={isOpen || s.hovered || s.pressed ? c.foreground : c.foregroundMuted} />}
+        onPress={onPress} hover={false}
+        style={touch
+          ? { width: 44, height: 44, margin: -tipTouchReach, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" }
+          : { width: 24, height: 24, borderRadius: radius.pill, alignItems: "center", justifyContent: "center" }}>
+        {(s) => (
+          <View style={{ width: 24, height: 24, borderRadius: radius.pill, alignItems: "center", justifyContent: "center", backgroundColor: isOpen || s.hovered || s.pressed ? c.surface2 : "transparent" }}>
+            <Icon name="Info" size={16} color={isOpen || s.hovered || s.pressed ? c.foreground : c.foregroundMuted} />
+          </View>
+        )}
       </Press>
       {isOpen ? (
         <RNModal transparent visible animationType="none" onRequestClose={close} onDismiss={() => setSize(null)}>

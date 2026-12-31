@@ -112,7 +112,8 @@ test("client/kit.tsx exports InfoTip and IssueLink with the required accessibili
   const tipSrc = src.slice(tipIdx, linkIdx);
   assert.match(tipSrc, /name="Info" size=\{16\}/);
   assert.match(tipSrc, /width: 24, height: 24/);
-  assert.match(tipSrc, /hitSlop=\{touch \? 10 : undefined\}/);
+  assert.match(tipSrc, /width: 44, height: 44, margin: -tipTouchReach/);
+  assert.doesNotMatch(tipSrc, /\bhitSlop\s*=/, "react-native-web ignores hitSlop on Pressable");
   assert.match(tipSrc, /accessibilityRole="button"/);
   assert.match(tipSrc, /aria-expanded=\{isOpen\}/);
   assert.match(tipSrc, /accessibilityState=\{\{ expanded: isOpen \}\}/);
