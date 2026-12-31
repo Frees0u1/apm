@@ -52,7 +52,7 @@ export function imagesOf(body: string, repo: string, number: number): PrImage[] 
   const defs = new Map<string, string>();
   for (const m of text.matchAll(/^ {0,3}\[([^\]]+)\]:[ \t]*<?([^\s>]+)>?/gm)) defs.set(refKey(m[1]), m[2]);
   const found: { caption: string; url: string }[] = [];
-  const re = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|!\[([^\]]*)\]\[([^\]]*)\]|<img\b[^>]*>/gi;
+  const re = /!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?\s*(?:(?:"[^"]*"|'[^']*')\s*)?\)|!\[([^\]]*)\]\[([^\]]*)\]|<img\b[^>]*>/gi;
   for (const m of text.matchAll(re)) {
     if (m[2] !== undefined) found.push({ caption: m[1], url: m[2] });
     else if (m[3] !== undefined) {

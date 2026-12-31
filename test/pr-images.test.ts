@@ -29,6 +29,13 @@ test("imagesOf reads reference-style and <img> images, and skips code", () => {
   ]);
 });
 
+test("imagesOf stays fast on a body of unclosed images and long runs of blanks", () => {
+  const body = `![a](x${" ".repeat(60_000)}\n![b](y\t${"\t ".repeat(20_000)}`;
+  const t = Date.now();
+  assert.deepEqual(imagesOf(body, REPO, 7), []);
+  assert.ok(Date.now() - t < 1000);
+});
+
 test("an image that is not on pr-assets is a link (AC-6)", () => {
   const [i] = imagesOf("![x](https://github.com/user-attachments/assets/1)", REPO, 7);
   assert.equal(i.kind, "link");
