@@ -13,7 +13,7 @@ import { cancelRun, retryRun } from "../workflow/lib/engine/control.mjs";
 import { recommend, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { LIVE_PARTS, liveInboxPart, livePanelState, liveRunsPart, liveRunSet, liveRuntimePart, liveSidebarPart, liveStatusPart, panelState, slimRun } from "../workflow/lib/engine/panel.mjs";
 import { compactRun } from "../workflow/lib/engine/card-facts.mjs";
-import { usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { quotaSettingsFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { answerPermission, brokerRequests } from "../workflow/lib/engine/permissions.mjs";
 import { allSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { createRun, listRuns, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
@@ -268,6 +268,16 @@ test("panel: a provider over its quota gate reports what admission sees, from Pa
   writeJson(path.join(dir, "usage.json"), usage(41));
   assert.equal(panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.available, true);
   assert.equal(panelState({ config, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy").status.detail, "guard off");
+});
+
+test("panel: each provider block carries the thresholds of its base key and of each target, equal to quotaSettingsFor (#2681)", (t) => {
+  const { dir, store, config } = setup(t);
+  const cfg = { ...config, quota: { ...config.quota, enabled: true, pausePercent: 85, weeklyAskPercent: 97, providers: { codebuddy: { pausePercent: 70 } } } };
+  const p = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "codebuddy");
+  const s = quotaSettingsFor(cfg, "codebuddy");
+  assert.deepEqual(p.thresholds.codebuddy, { enabled: true, pausePercent: s.pausePercent, weeklyAskPercent: s.weeklyAskPercent, source: { pausePercent: { kind: "own" }, weeklyAskPercent: { kind: "kit" } } });
+  assert.deepEqual([p.thresholds.codebuddy.pausePercent, p.thresholds.codebuddy.weeklyAskPercent], [70, 97]);
+  assert.doesNotThrow(() => providerSchema.parse(p));
 });
 
 test("panel: each quota window carries its agy pool and whether the gate treats it as unusable (#956)", (t) => {

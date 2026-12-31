@@ -45,6 +45,15 @@ test("stats: prices come from the built-in list, then stats.prices, by exact id,
   assert.equal(costOf({ input: 10, output: 100, cacheRead: 1000, cacheWrite: 150, cacheWrite1h: 50 }, p), 0.00339);
 });
 
+test("stats: built-in OpenAI prices set both cache writes to the input price, and unpriced Codex models stay null", () => {
+  const want = { "gpt-6.2-sol": [2, 10, 0.1], "gpt-6.3-astra": [8, 40, 0.4], "gpt-6.2-astra": [8, 40, 0.4] };
+  for (const [id, [input, output, cacheRead]] of Object.entries(want)) {
+    assert.deepEqual(priceFor(id), { input, output, cacheRead, cacheWrite: input, cacheWrite1h: input });
+  }
+  for (const id of ["gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "codex-auto-review", "codex"]) assert.equal(priceFor(id), null, id);
+  assert.equal(priceFor("gpt-6.2-sol", { "gpt-6.2-sol": { input: 1, output: 1 } }).input, 1);
+});
+
 test("stats: classify reads the role, phase, issue and PR from a prompt", () => {
   assert.deepEqual(classify("Work issue #27 in /repo with the apm-work-issue skill, phase implement."), { role: "implementer", phase: "implement", issue: 27, pr: null });
   assert.deepEqual(classify('Use the apm-work-issue skill and run its "land" phase for PR #14 (issue #6).'), { role: "lander", phase: "land", issue: 6, pr: 14 });

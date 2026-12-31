@@ -6,7 +6,7 @@ import test from "node:test";
 import YAML from "yaml";
 import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
-import { backlogBudget, quotaSettingsFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
+import { backlogBudget, quotaSettingsFor, quotaThresholdsFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
 import { issue, setup } from "./engine-tick-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -26,6 +26,28 @@ test("quotaSettingsFor: pool, then base provider, then the global value; an expl
   assert.deepEqual(pick(quotaSettingsFor(base, "claude")), { startWorkPercent: null, weeklyAskPercent: 98 }, "defaults");
 });
 const pick = (s) => ({ startWorkPercent: s.startWorkPercent, weeklyAskPercent: s.weeklyAskPercent });
+
+// The board's provider card (docs/design.md 14.6): the values of quotaSettingsFor and the layer that gives each one.
+test("quotaThresholdsFor: pool, base, global or kit value, and an override on the key that gives it (#2681)", () => {
+  const cfg = withQuota({ pausePercent: 85, providers: { agy: { pausePercent: 70, weeklyAskPercent: 90 }, "agy:gemini": { pausePercent: 60 }, codex: { weeklyAskPercent: 50 } } });
+  const until = "2026-12-31T18:00:00Z";
+  Object.defineProperty(cfg, "v2", { value: { quotaSources: {
+    "quota.pausePercent": { layer: "settings", until: null },
+    "quota.providers.agy.pausePercent": { layer: "settings", until: null },
+    "quota.providers.agy.weeklyAskPercent": { layer: "settings", until: null },
+    "quota.providers.agy:gemini.pausePercent": { layer: "settings", until: null },
+    "quota.providers.codex.weeklyAskPercent": { layer: "runtime", until },
+  } }, enumerable: false });
+  const of = (t) => { const r = quotaThresholdsFor(cfg, t); return [r.pausePercent, r.source.pausePercent, r.weeklyAskPercent, r.source.weeklyAskPercent]; };
+  assert.deepEqual(of("agy:gemini"), [60, { kind: "own" }, 90, { kind: "base", key: "agy" }], "a pool: its own key, then its base key");
+  assert.deepEqual(of("agy"), [70, { kind: "own" }, 90, { kind: "own" }]);
+  assert.deepEqual(of("claude"), [85, { kind: "global" }, 98, { kind: "kit" }], "no file sets quota.weeklyAskPercent: the kit default");
+  assert.deepEqual(of("codex"), [85, { kind: "global" }, 50, { kind: "override", until }], "a runtime override on the key that gives the value");
+  for (const t of ["agy:gemini", "agy", "claude", "codex"]) {
+    const { enabled, pausePercent, weeklyAskPercent } = quotaSettingsFor(cfg, t);
+    assert.deepEqual(Object.values(quotaThresholdsFor(cfg, t)).slice(0, 3), [enabled, pausePercent, weeklyAskPercent], t);
+  }
+});
 
 const NOW = Date.parse("2026-12-06T12:00:00Z");
 const usage = (provider, used) => ({ v: 1, at: new Date(NOW).toISOString(), providers: { [provider]: { status: "available", fetchedAt: new Date(NOW - 60_000).toISOString(), windows: [{ id: "five_hour", label: "5h", usedPct: used, resetsAt: "2026-12-06T15:00:00Z" }], error: null } } });

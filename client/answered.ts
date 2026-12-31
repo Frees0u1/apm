@@ -18,13 +18,17 @@ export const SETTLED_GRACE_MS = 30_000;
 // holds `owner/name`, so a scope without a slash cannot collide with one.
 export const MACHINE_SCOPE = "machine";
 
+export type ThresholdField = "pausePercent" | "weeklyAskPercent";
+
 type Rec =
   | { id: number; at: number; repo: string; kind: "inbox"; key: string; settledAt?: number }
   | { id: number; at: number; repo: string; kind: "pause"; key: string; to: boolean; settledAt?: number }
   // A machine decision card (docs/board.md, Machine page) belongs to no repository: `repo` is empty and `key` is its machine decision key.
   | { id: number; at: number; repo: string; kind: "machine"; key: string; settledAt?: number }
   | { id: number; at: number; repo: string; kind: "release"; key: string; settledAt?: number }
-  | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string; settledAt?: number };
+  | { id: number; at: number; repo: string; kind: "extend"; key: string; to: string; settledAt?: number }
+  // A saved quota threshold of a provider card: `key` is `<card key>\0<field>`, `to` the saved value.
+  | { id: number; at: number; repo: string; kind: "threshold"; key: string; to: number; settledAt?: number };
 type NewRec = Rec extends infer R ? (R extends Rec ? Omit<R, "id" | "at" | "settledAt"> : never) : never;
 
 // A person's pause (the board's Off): any active pause that is not the engine's automatic quota pause.
@@ -180,6 +184,19 @@ export function createAnswered(timer: Timer = defaultTimer, clock: () => number 
       // A pause record is the Auto / Off request: Off (`to` true) is caught up when a person's pause holds, Auto when none
       // does. The engine's own quota pause is neither: it stays or comes back in Auto.
       settle((r) => r.kind === "pause" && sameName(r.repo, repo) && personPaused(pauses.get(r.key)) === r.to, now);
+    },
+    // A saved threshold (the board's Done): shown over the feed until the feed reports it, and SETTLED_GRACE_MS more. A
+    // feed with another value does not drop it: a read that started before the write still carries the old value.
+    threshold: (repo: string, key: string, field: ThresholdField, to: number, now = Date.now()) => put({ repo, kind: "threshold", key: `${key}\0${field}`, to }, now),
+    thresholdValue(repo: string, key: string, field: ThresholdField, server: number, now = Date.now()): number {
+      return of("threshold", repo, now).filter((r) => r.key === `${key}\0${field}`).at(-1)?.to ?? server;
+    },
+    settleThresholds(repo: string, values: ReadonlyMap<string, Partial<Record<ThresholdField, number>>>, now = Date.now()) {
+      settle((r) => {
+        if (r.kind !== "threshold" || !sameName(r.repo, repo)) return false;
+        const [key, field] = r.key.split("\0") as [string, ThresholdField];
+        return values.get(key)?.[field] === r.to;
+      }, now);
     },
     settleRuntime(repo: string, entries: RuntimeEntry[], error: string | null = null, now = Date.now()) {
       if (error) return;

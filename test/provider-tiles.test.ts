@@ -31,9 +31,36 @@ test("provider tiles keep the original provider name for gauges and show only th
   assert.equal(gemini.block.name, "agy");
   assert.deepEqual(gemini.block.quota?.windows, [window("gemini")]);
   assert.deepEqual(gpt.block.quota?.windows, [window("claude-gpt")]);
-  assert.deepEqual(standalone, { key: "claude", block: claude });
+  assert.deepEqual(standalone, { key: "claude", block: claude, thresholds: null });
   const older = { ...agy, quota: { error: null, windows: [{ ...window("gemini"), pool: undefined }] } };
-  assert.deepEqual(tiles([], [older]), [{ key: "agy", block: older }]);
+  assert.deepEqual(tiles([], [older]), [{ key: "agy", block: older, thresholds: null }]);
+});
+
+const own = { kind: "own" };
+const th = (pausePercent: number, weeklyAskPercent: number) => ({ enabled: true, pausePercent, weeklyAskPercent, source: { pausePercent: own, weeklyAskPercent: own } });
+
+test("each tile gets the thresholds of its own key; an older engine or a key with no entry gets none (docs/design.md 14.2)", () => {
+  const pooled = providerSchema.parse({ ...agy, targets: ["agy:gemini", "agy:claude-gpt"], thresholds: { agy: th(90, 98), "agy:gemini": th(80, 95) } });
+  const [gemini, gpt] = tiles([], [pooled]);
+  assert.deepEqual(gemini.thresholds, th(80, 95));
+  // agy:claude-gpt is a tile, but the map has no entry for it: the card shows no threshold row and opens no back.
+  assert.equal(gpt.key, "agy:claude-gpt");
+  assert.equal(gpt.thresholds, null);
+  const [older] = tiles([], [claude]);
+  assert.equal(older.thresholds, null);
+});
+
+test("the machine feed keeps each card key's thresholds; the first repository that reports a key gives its values", () => {
+  const panel = (thresholds: Record<string, ReturnType<typeof th>>) => ({ providers: [{ ...claude, targets: ["claude"], thresholds }] });
+  const state = aggregateMachineState({
+    at: "2026-12-31T00:00:00Z", hostname: "host", versions: { pluginRunning: null, pluginOnDisk: null, cli: null }, profile: { default: null, profiles: [], legacy: false },
+    repos: [
+      { repo: "o/a", host: null, panel: panel({ claude: th(90, 98) }), decisions: [], error: null },
+      { repo: "o/b", host: null, panel: panel({ claude: th(50, 60), "claude:x": th(70, 80) }), decisions: [], error: null },
+    ],
+  });
+  const feed = machineFeedSchema.parse(state);
+  assert.deepEqual(feed.providers[0].thresholds, { claude: th(90, 98), "claude:x": th(70, 80) });
 });
 
 test("a bare base next to its pools shows only the pool tiles", () => {

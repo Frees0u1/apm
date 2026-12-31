@@ -499,6 +499,57 @@ test("createMachine.quotaHistory resolves provider history without repo", async 
   assert.equal(res.windows[0].history.length, 2);
 });
 
+// Two repositories: acme/one knows claude and its pool claude:fast; acme/two knows only claude (docs/design.md 14.6).
+function quotaMachine(t: test.TestContext, settings: string, over: Partial<MachineDeps> = {}) {
+  const env = tempConfigHome(t, { "settings.yml": settings, "profiles/work.yml": "providers: {}\n" });
+  const nudged: string[] = [];
+  const machine = createMachine(makeDeps({
+    env,
+    repos: async () => ["acme/one", "acme/two"],
+    readStatus: async (repo) => ({
+      checkout: `/src/${repo}`,
+      panel: { providers: [makeProvider("claude", { targets: repo === "acme/one" ? ["claude", "claude:fast"] : ["claude"] })] },
+      error: null,
+    }),
+    nudge: (repo) => { if (repo) nudged.push(repo); },
+    ...over,
+  }));
+  const file = path.join(env.APM_CONFIG_HOME!, "settings.yml");
+  return { machine, env, nudged, file };
+}
+
+test("createMachine.quotaSet writes only the changed values of the card key at the top level of settings.yml (#2681)", async (t) => {
+  const settings = "profiles:\n  default: work\nquota:\n  providers:\n    codex:\n      pausePercent: 75\n";
+  const { machine, env, nudged } = quotaMachine(t, settings);
+  // A pool that only one registered repository knows is accepted, and only the pool key changes.
+  const r = await machine.quotaSet({ provider: "claude:fast", pausePercent: 92 });
+  assert.equal(r.ok, true);
+  const raw = parseSettings(env).raw as { quota: { providers: Record<string, Record<string, number>> }; repos?: unknown };
+  assert.deepEqual(raw.quota.providers, { codex: { pausePercent: 75 }, "claude:fast": { pausePercent: 92 } });
+  assert.equal(raw.repos, undefined);
+  assert.deepEqual(nudged, ["acme/one", "acme/two"]);
+  // A base card writes the base key; the week value alone changes only that field.
+  await machine.quotaSet({ provider: "claude", weeklyAskPercent: 95 });
+  const next = parseSettings(env).raw as { quota: { providers: Record<string, Record<string, number>> } };
+  assert.deepEqual(next.quota.providers, { codex: { pausePercent: 75 }, "claude:fast": { pausePercent: 92 }, claude: { weeklyAskPercent: 95 } });
+});
+
+test("createMachine.quotaSet refuses an unknown provider, a dotted name, a value outside 1 to 100 and the legacy layout, and writes nothing (#2681)", async (t) => {
+  const settings = "profiles:\n  default: work\n";
+  const { machine, file } = quotaMachine(t, settings);
+  await assert.rejects(machine.quotaSet({ provider: "gemini", pausePercent: 80 }), /no registered repository knows the provider gemini/);
+  await assert.rejects(machine.quotaSet({ provider: "claude.pausePercent", pausePercent: 80 }), /is not a provider name/);
+  for (const v of [0, 101, 90.5]) await assert.rejects(machine.quotaSet({ provider: "claude", pausePercent: v }), /pausePercent must be a whole number from 1 to 100/);
+  await assert.rejects(machine.quotaSet({ provider: "claude", weeklyAskPercent: -1 }), /weeklyAskPercent must be a whole number/);
+  await assert.rejects(machine.quotaSet({ provider: "claude" }), /no value to change/);
+  assert.equal(fs.readFileSync(file, "utf8"), settings);
+  // Legacy per-repository layout: no settings.yml and no machine profiles.
+  const legacyEnv = tempConfigHome(t, {});
+  const legacy = createMachine(makeDeps({ env: legacyEnv, repos: async () => ["acme/one"], readStatus: async () => ({ checkout: "/src/one", panel: { providers: [makeProvider("claude")] }, error: null }) }));
+  await assert.rejects(legacy.quotaSet({ provider: "claude", pausePercent: 80 }), /apm-flow migrate/);
+  assert.equal(fs.existsSync(path.join(legacyEnv.APM_CONFIG_HOME!, "settings.yml")), false);
+});
+
 test("isMachinePreflight keeps machine checks and drops repository-only checks (#2634)", () => {
   assert.equal(isMachinePreflight("engine.version"), true);
   assert.equal(isMachinePreflight("paseo.version"), true);

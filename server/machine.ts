@@ -14,7 +14,7 @@ import { isQuotaPause, type HostState, type Panel, type ProviderBlock } from "..
 import { FALLBACK_MS, feedHandler, heartbeat, PUSH_MS } from "./apm.ts";
 import { machineProfilesDir } from "./apm-paths.mjs";
 import { quotaWindowsOf } from "./quota-history.ts";
-import { parseSettings, selectMachineProfile } from "./settings.mjs";
+import { editSettings, parseSettings, selectMachineProfile } from "./settings.mjs";
 
 export type MachinePanelRead = {
   checkout: string | null;
@@ -413,6 +413,45 @@ export function createMachine(deps: MachineDeps) {
     };
   }
 
+  // The provider is known when the panel of at least one registered repository lists it as a provider or a target:
+  // settings.yml is machine-wide, but each repository has its own effective config.
+  async function knownProvider(repoList: string[], provider: string) {
+    for (const repo of repoList) {
+      const snap = await deps.readStatus(repo).catch((e) => {
+        ignore("an unreadable repository panel does not know the provider", e);
+        return null;
+      });
+      if (snap?.panel?.providers?.some((p) => p.name === provider || p.targets?.includes(provider))) return true;
+    }
+    return false;
+  }
+
+  // The board's threshold edit (docs/design.md 14.6): quota.providers.<provider>.<field> at the top level of
+  // settings.yml, with the settings lock and the schema check of editSettings. Writes nothing when it refuses.
+  async function quotaSet({ provider, pausePercent, weeklyAskPercent }: { provider: string; pausePercent?: number; weeklyAskPercent?: number }) {
+    // The board shows each message after "Not saved:".
+    if (!/^[^.\s]+$/.test(provider)) throw new Error(`${JSON.stringify(provider)} is not a provider name.`);
+    const values = { pausePercent, weeklyAskPercent };
+    const changes: Record<string, number> = {};
+    for (const [field, value] of Object.entries(values)) {
+      if (value === undefined) continue;
+      if (!Number.isInteger(value) || value < 1 || value > 100) throw new Error(`${field} must be a whole number from 1 to 100.`);
+      changes[`quota.providers.${provider}.${field}`] = value;
+    }
+    if (!Object.keys(changes).length) throw new Error("no value to change.");
+    if (readProfileState(env).legacy) throw new Error("this machine uses the per-repository config layout. Run apm-flow migrate to change thresholds here.");
+    const repoList = await deps.repos();
+    if (!(await knownProvider(repoList, provider))) throw new Error(`no registered repository knows the provider ${provider}.`);
+    editSettings(changes, { env });
+    for (const repo of repoList) {
+      deps.changed(repo);
+      deps.nudge(repo);
+    }
+    notify();
+    const text = Object.entries(values).filter(([, v]) => v !== undefined).map(([k, v]) => `${k} ${v}%`).join(", ");
+    return { ok: true as const, message: `Saved ${provider}: ${text}.` };
+  }
+
   async function quotaHistory(provider: string) {
     const repoList = await deps.repos();
     for (const repo of repoList) {
@@ -431,6 +470,7 @@ export function createMachine(deps: MachineDeps) {
     decide,
     pause,
     profileUse,
+    quotaSet,
     quotaHistory,
   };
 }
