@@ -50,7 +50,7 @@ function withoutExpired(entries, now, maxAgeDays) {
 // The incoming cases as validated records. Throws before any write when one case is invalid, belongs to another repository,
 // or has a pair that is not in the same freeze: such a case would make the stored file unreadable.
 function checkIncoming(cases, slug) {
-  const ids = new Set(cases.map((c) => c?.id));
+  const pairs = new Map(cases.map((c) => [c?.id, c?.pair]));
   return cases.map((c, i) => {
     let ok;
     try {
@@ -59,7 +59,7 @@ function checkIncoming(cases, slug) {
       throw new Error(`frozen case ${i} is refused: ${e.message}`);
     }
     if (ok.repository !== slug) throw new Error(`frozen case ${i} is refused: it belongs to another repository`);
-    if (!ids.has(ok.pair)) throw new Error(`frozen case ${i} is refused: its pair is not in the freeze`);
+    if (pairs.get(ok.pair) !== ok.id) throw new Error(`frozen case ${i} is refused: its pair is not in the freeze, or does not point back`);
     return ok;
   });
 }
