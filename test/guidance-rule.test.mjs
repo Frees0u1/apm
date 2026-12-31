@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { loadConfig } from "../workflow/lib/config.mjs";
-import { GUIDANCE_FRAME, GUIDANCE_SKILL_RULE, guidanceLines } from "../workflow/lib/engine/guidance-rule.mjs";
+import { GUIDANCE_FRAME, GUIDANCE_SKILL_RULE, guidanceLines } from "../shared/guidance-rule.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { planMigration } from "../workflow/lib/config/migrate.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";

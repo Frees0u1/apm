@@ -9,7 +9,7 @@ import {
 import { loadImages, saveImages } from "../server/images.ts";
 import { fetchFormats, isFormFile, KIT_FORMS, kitFormats, parseForm } from "../server/formats.ts";
 import { remoteRepo } from "../server/logic.ts";
-import { GUIDANCE_FRAME } from "../workflow/lib/engine/guidance-rule.mjs";
+import { GUIDANCE_FRAME } from "../shared/guidance-rule.mjs";
 
 const labels = [
   { name: "Triage", group: "state" as const, description: "" },

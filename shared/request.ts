@@ -3,7 +3,7 @@
 // labels and guidance. Open issues never do.
 import { z } from "zod";
 import { sameName } from "./helpers.mjs";
-import { guidanceLines } from "../workflow/lib/engine/guidance-rule.mjs";
+import { guidanceLines } from "./guidance-rule.mjs";
 import {
   INTAKE_STATES, DUPLICATE_TITLE_MODES, LANGUAGE_TAG, LABEL_GROUPS, SUGGESTED_GROUPS, SINGLE_VALUE_GROUPS,
   requestMarker, stripMarkers, markerOf, normalizeTitle, findDuplicateOpenIssues,
