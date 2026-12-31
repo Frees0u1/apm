@@ -65,6 +65,8 @@ export default {
     "kit.decision.blocked.drop.effect": "停止所有活动工作，关闭其 PR，并将 #{issue} 退回 Triage",
     "kit.decision.outside.conflict.question": "{title}（分支 {branch}）与其基准分支存在合并冲突。它在 APM 管理范围之外，因此不会自动为你更新。",
     "kit.decision.outside.ciRed.question": "{title}（分支 {branch}）在提交 {head} 上存在失败的检查。它在 APM 管理范围之外，因此不会自动为你更新。",
+    "kit.decision.outside.verifierFail.question": "{title}（分支 {branch}，基准分支 {base}）的提交 {head} 未通过验证（验证运行 {run}：{summary}）。它在 APM 管理范围之外，因此没有人会替你修复。",
+    "kit.decision.outside.verifierFailLinked.question": "{title}（分支 {branch}，基准分支 {base}）的提交 {head} 未通过验证（验证运行 {run}：{summary}）。它关闭 #{issue}。它在 APM 管理范围之外，因此没有人会替你修复。",
     "kit.decision.outside.ack.label": "我来更新分支",
     "kit.decision.outside.ack.effect": "GitHub 上不做更改；APM 不再就此提交询问",
     "kit.decision.outside.drop.label": "关闭该 PR",

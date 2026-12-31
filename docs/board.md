@@ -321,6 +321,8 @@ submit:
   language: en    # a repository key: change it by PR in this file
 ```
 
+The drafting prompt also carries the repository `guidance` key of the default branch, in a fixed frame, before `intake.guidance`. An empty key adds nothing.
+
 The drafting agent writes in the effective `submit.language`. The board reads it from the config of the repository checkout. With no checkout, or when the read fails, it uses the value in the repository file.
 
 ### For you rows, placement, and Manual mode

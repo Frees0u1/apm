@@ -401,7 +401,7 @@ function reportedNext(ctx, r, res, rt, bound) {
     else if (res.pr) jobs.push({ role: "verifier", issue: r.ref?.issue ?? res.issue, pr: res.pr, cause: r.run });
     return rt.next;
   }
-  if (rt.next === "implementer" && (r.ref?.pr || res.pr) && (r.ref?.issue ?? res.issue)) { // no issue: outside APM, nobody is bound to the PR
+  if (rt.next === "implementer" && (r.ref?.pr || res.pr) && (r.ref?.issue ?? res.issue)) { // no issue: outside APM, nobody is bound to the PR; outside-blocked.mjs opens the maintainer card
     // A verifier fail: a revise event for the issue's bound implementer, about the head the verifier checked.
     const revise = verifierFailJob(engine, r, res, now); // null: the fails in a row opened a card, no revise turn
     if (!revise) return "decision";

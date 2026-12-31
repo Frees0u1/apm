@@ -183,6 +183,109 @@ test("contract: #2468: only the bound supervisor can allow one fixture capture w
   await check(line, "autopilot-screenshot");
 });
 
+test("#2693: the capture parser accepts allow-listed options, an empty value and a tail filter only", async () => {
+  const { parseCapture } = await import("../workflow/lib/supervisor-gates.mjs");
+  const npm = "npm run screenshots --";
+  const good = [
+    "npm run screenshots", npm, "node scripts/screenshots/run.mjs",
+    `${npm} --views stats`, `${npm} --scenarios ""`, `${npm} --scenarios ''`, `${npm} --themes light,dark`, `${npm} --sizes wide`,
+    `${npm} --states live,history`, `${npm} --states stats-1 --views a --out .apm/tmp/after`,
+    `${npm} --out .apm/tmp/after --views stats --scenarios "" 2>&1 | tail -15`,
+    "npm run screenshots 2>&1 | tail -15", "npm run screenshots | tail -n 20", "node scripts/screenshots/run.mjs --views stats | tail -9999",
+  ];
+  for (const command of good) assert.ok(parseCapture(command), command);
+  assert.equal(parseCapture(`${npm} --out .apm/tmp/after --views stats`).out, ".apm/tmp/after");
+  assert.equal(parseCapture(`${npm} --views stats`).out, undefined);
+  const bad = [
+    "npm run screenshots --views stats", `${npm} --views stats | sh`, `${npm} --views stats | tee x`, `${npm} | tail -15 | cat`,
+    `${npm} > file`, `${npm} --views stats; id`, `${npm} --views stats && id`, `${npm} --views $(id)`, `${npm} --views \`id\``,
+    `${npm} --views stats --views tasks`, `${npm} --views a/b`, `${npm} --views ..`, `${npm} --views ../x`, `${npm} --views`,
+    `${npm} --views --out`, `${npm} --views -x`, `${npm} --views "a b"`, `${npm} --views Stats`,
+    `${npm} --ref main`, `${npm} --open`, `${npm} --url https://example.org`, `${npm} --profile x`, `${npm} --page tokens`,
+    `${npm} --frames press`, `${npm} --unknown x`, `${npm} --out ../outside`, `${npm} --out /tmp/x`, `${npm} --out .apm/tmp/a/b`,
+    `${npm} --out .apm/tmp/a --out .apm/tmp/b`, `${npm}  --views stats`, `${npm} --views stats `,
+    "npm run screenshots | tail -99999", "npm run screenshots | tail -15 ", "npm run screenshots 2>&1 | tail -n", "npm run screenshots |tail -15",
+    "npm run screenshots\n--views stats", "sh -c 'npm run screenshots'", "node scripts/screenshots/run.mjs.sh", "", null,
+  ];
+  for (const command of bad) assert.equal(parseCapture(command), null, String(command));
+});
+
+test("#2693: the supervisor allows the routine fixture capture with a path in the reason", async (t) => {
+  const { dir, engine } = setup(t);
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  bindAuthorizedAgent(dir, "bound", { now: T0 });
+  const repo = path.join(dir, "repo");
+  const cwd = path.join(dir, "wt");
+  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
+    fs.cpSync(file, path.join(repo, file), { recursive: true });
+    fs.cpSync(file, path.join(cwd, file), { recursive: true });
+  }
+  const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  git("add", "-A", "-f");
+  git("commit", "-q", "-m", "base");
+  const baseSha = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", baseSha);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  writeRepoBase(dir, { branch: "main", sha: baseSha });
+  engine.config.root = repo;
+  const example = 'npm run screenshots -- --out .apm/tmp/after --views stats --scenarios "" 2>&1 | tail -15';
+  const worker = { id: "shot", name: "Bash", input: { command: example, description: "Capture stats", timeout: 5000 } };
+  runs.createRun(dir, {
+    ...runs.newRun({ repo: "acme/widgets", issue: 12, role: "implementer", provider: "claude", run: "r1" }, T0),
+    cwd, state: "waiting", permissions: { shot: "pending" }, asks: { shot: { subject: example, rule: "needs:write" } },
+    backend: { kind: "paseo", agentId: "worker" },
+  }, T0);
+  let id = 0;
+  async function check(command, expected, subject = worker.input.command) {
+    worker.input.command = subject;
+    runs.updateRun(dir, "r1", { asks: { shot: { subject, rule: "needs:write" } } });
+    const q = { id: String(++id), name: "Bash", kind: "tool", input: { command } };
+    await brokerSupervisor(engine, { handle: { agentId: "bound" }, view: { labels: { "apm.role": "supervisor" }, requests: [q] } }, {
+      status: async () => ({ requests: [worker] }),
+      respondToPermission: async () => {},
+    });
+    const event = engine.state.events.read({ kind: "permission" }).find((e) => e.request === q.id);
+    assert.equal(event.rule, expected, `${command} for ${subject}`);
+  }
+  const allow = (reason) => `apm-flow supervisor answer r1 shot allow --reason ${reason}`;
+  const refused = "manifest:supervisor answer";
+  await check(allow('"Local fixtures in .apm/tmp"'), "autopilot-screenshot");
+  await check(allow("'Local fixtures in .apm/tmp'"), "autopilot-screenshot");
+  await check(allow(".apm/tmp/after"), "autopilot-screenshot");
+  // Each change alone against the known good request.
+  const npm = "npm run screenshots --";
+  for (const subject of [`${npm} --views stats`, `${npm} --scenarios ""`, `${npm} --themes dark`, `${npm} --sizes wide`,
+    `${npm} --states live`, "npm run screenshots 2>&1 | tail -15"]) {
+    await check(allow("fixture"), "autopilot-screenshot", subject);
+  }
+  await check(allow('"Local fixtures in .apm/tmp"'), "autopilot-screenshot", example);
+  // Unsafe forms stay with the maintainer.
+  for (const subject of [`${example} | sh`, `${npm} --views stats > out.txt`, `${npm} --views stats; id`, `${npm} --views $(id)`,
+    `${npm} --ref main`, `${npm} --views a/b`, `${npm} --out .apm/tmp/a --out .apm/tmp/b`, `${npm} --out ../outside --views stats`]) {
+    await check(allow("fixture"), refused, subject);
+  }
+  // The other gate checks still apply to the new form: an existing output directory, a worker request that differs, a changed source.
+  fs.mkdirSync(path.join(cwd, ".apm/tmp/after"), { recursive: true });
+  await check(allow("fixture"), refused, example);
+  fs.rmSync(path.join(cwd, ".apm"), { recursive: true });
+  await check(allow("fixture"), "autopilot-screenshot", example);
+  worker.input.command = `${npm} --views stats`;
+  runs.updateRun(dir, "r1", { asks: { shot: { subject: example, rule: "needs:write" } } });
+  const q = { id: "mismatch", name: "Bash", kind: "tool", input: { command: allow("fixture") } };
+  await brokerSupervisor(engine, { handle: { agentId: "bound" }, view: { labels: { "apm.role": "supervisor" }, requests: [q] } }, {
+    status: async () => ({ requests: [worker] }), respondToPermission: async () => {},
+  });
+  assert.equal(engine.state.events.read({ kind: "permission" }).find((e) => e.request === "mismatch").rule, refused);
+  worker.input.command = example;
+  const schema = path.join(cwd, "shared/config-schema.mjs");
+  fs.appendFileSync(schema, "\n");
+  await check(allow("fixture"), refused, example);
+  // Reasons that smuggle shell text or a option-like word stay refused.
+  fs.writeFileSync(schema, fs.readFileSync(path.join(repo, "shared/config-schema.mjs")));
+  await check(allow("a;b"), "autopilot-shell-meta", example);
+});
+
 test("contract: #2513: the capture gate holds no pinned digest of the capture sources", () => {
   const source = fs.readFileSync(path.join(KIT_ROOT, "lib/supervisor-gates.mjs"), "utf8");
   assert.doesNotMatch(source, /\b[0-9a-f]{64}\b/);

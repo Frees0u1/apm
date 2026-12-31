@@ -64,6 +64,8 @@ type Messages = {
   readonly "kit.decision.blocked.drop.effect": string;
   readonly "kit.decision.outside.conflict.question": string;
   readonly "kit.decision.outside.ciRed.question": string;
+  readonly "kit.decision.outside.verifierFail.question": string;
+  readonly "kit.decision.outside.verifierFailLinked.question": string;
   readonly "kit.decision.outside.ack.label": string;
   readonly "kit.decision.outside.ack.effect": string;
   readonly "kit.decision.outside.drop.label": string;

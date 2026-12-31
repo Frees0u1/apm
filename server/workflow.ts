@@ -42,7 +42,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     errors.push("approveCommand: one word, e.g. /approve");
     delete doc.approveCommand;
   }
-  // The board keeps no guidance value: a bad one shows its error in About, as the CLI reports it.
+  // A bad guidance value is dropped (the schema then gives ""), and its error shows in About, as the CLI reports it.
   if (doc.guidance !== undefined) {
     const bad = guidanceErrors(doc.guidance);
     errors.push(...bad);
@@ -112,6 +112,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     verdictPattern: board.verdictPattern,
     blocked: { label: BLOCKED_LABEL, template: board.blockedTemplate || BLOCKED_TEMPLATE, unblockTo: board.unblockTo },
     selfApprove: doc.approveCommand,
+    guidance: doc.guidance,
     intake,
     submit,
     issueTypes: doc.issueTypes,

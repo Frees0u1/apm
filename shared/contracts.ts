@@ -379,8 +379,8 @@ export const workflowSchema = z.object({
   blocked: blockedSchema.prefault({}),
   // GitHub forbids approving your own PR; this comment stands in for it.
   selfApprove: z.string().trim().refine((s) => !/[\r\n]/.test(s), "Use a single line").default("/approve"),
-  // New request (6.8): where filed issues start, extra guidance for the drafting agent.
-  intake: intakeSchema.prefault({}),
+  // The repository `guidance` ("" when unset or bad), and New request (6.8): where filed issues start, extra guidance for the drafting agent.
+  guidance: z.string().default(""), intake: intakeSchema.prefault({}),
   // The language of GitHub text and repository documents (submit.language).
   submit: submitSchema.prefault({}),
   // Native GitHub issue types; [] when the repository has none.

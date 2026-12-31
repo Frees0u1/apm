@@ -400,11 +400,41 @@ function reviewedCapture({ worktree, repo, state, defaultBranch }) {
   }
 }
 
-const capture = /^(npm run screenshots(?: --)?|node scripts\/screenshots\/run\.mjs)(?: --out (\.apm\/tmp\/[a-zA-Z0-9_-]+))?$/;
+const CAPTURE_FILTERS = ["--views", "--scenarios", "--themes", "--sizes", "--states"];
+const CAPTURE_TAIL = /^(.*?)(?: (?:2>&1 )?\| tail (?:-\d{1,4}|-n \d{1,4}))?$/;
+
+// Parses one fixture capture command: a script head, then each allow-listed option at most once, then an optional
+// fixed log filter (`2>&1 | tail -15`). Returns { out } (the output directory, or undefined) or null for any other text.
+export function parseCapture(command) {
+  if (typeof command !== "string") return null;
+  const tokens = CAPTURE_TAIL.exec(command)?.[1]?.split(" ");
+  if (!tokens) return null;
+  let rest;
+  let open = true;
+  if (tokens[0] === "node" && tokens[1] === "scripts/screenshots/run.mjs") rest = tokens.slice(2);
+  else if (tokens.slice(0, 3).join(" ") === "npm run screenshots") {
+    open = tokens[3] === "--";
+    rest = tokens.slice(open ? 4 : 3);
+  } else return null;
+  if (rest.length > 0 && !open) return null;
+  const seen = new Set();
+  let out;
+  for (let i = 0; i < rest.length; i += 2) {
+    const [name, value] = [rest[i], rest[i + 1]];
+    if (seen.has(name) || value === undefined) return null;
+    seen.add(name);
+    if (name === "--out") {
+      if (!/^\.apm\/tmp\/[a-zA-Z0-9_-]+$/.test(value)) return null;
+      out = value;
+    } else if (!CAPTURE_FILTERS.includes(name) || !/^(?:[a-z0-9][a-z0-9,-]*|""|'')$/.test(value)) return null;
+  }
+  return { out };
+}
+
 function safeCapture(root, command, host) {
-  const match = capture.exec(command);
-  if (!match || (match[2] && match[1] === "npm run screenshots") || !path.isAbsolute(root) || fs.realpathSync(root) !== path.resolve(root)) return false;
-  const out = path.join(root, match[2] ?? ".apm/tmp/shots");
+  const parsed = parseCapture(command);
+  if (!parsed || !path.isAbsolute(root) || fs.realpathSync(root) !== path.resolve(root)) return false;
+  const out = path.join(root, parsed.out ?? ".apm/tmp/shots");
   for (const file of ["package.json", "scripts", ".apm", ".apm/tmp", "node_modules", ".npmrc"]) {
     const stat = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
     if (stat?.isSymbolicLink() || (file === ".npmrc" && stat)) return false;
@@ -419,7 +449,7 @@ function eligibleCapture(engine, target, listed) {
   const { r, ask } = target;
   if (!r.backend?.agentId || !r.provider || !WORKER_ALLOW_ROLES.includes(r.role) || !captureDecision(ask, ask?.subject)) return false;
   if (ask.provider && ask.provider !== r.provider) return false;
-  if (!capture.test(ask.subject) || (r.state && !["running", "waiting"].includes(r.state))) return false;
+  if (!parseCapture(ask.subject) || (r.state && !["running", "waiting"].includes(r.state))) return false;
   return captureRequest(listed, toolsFor(r.provider).shell, ask.subject) &&
     captureDecision(freshDecision(engine, r, listed), ask.subject) &&
     safeCapture(r.cwd, ask.subject, { repo: engine.config.root, state: engine.dir, defaultBranch: hostContext(engine.config.root).defaultBranch });
@@ -444,7 +474,7 @@ function captureDecision(d, subject) {
 export const answerArgs = (rest) => rest.filter((a, i) => !a.startsWith("--") && rest[i - 1] !== "--reason");
 
 function parseCaptureAnswer(command) {
-  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) allow --reason (?:[\w.,:-]+|"[\w.,: -]+"|'[\w.,: -]+')$/.exec(command);
+  const parts = /^apm-flow supervisor answer ([\w.:-]+) ([\w.:-]+) allow --reason (?:[\w.,:/-]+|"[\w.,:/ -]+"|'[\w.,:/ -]+')$/.exec(command);
   if (!parts || /^(supervisor|overseer)$/.test(parts[1])) return false;
   const reason = command.slice(command.indexOf("--reason ") + 9).replace(/['"]/g, "").trim();
   const args = answerArgs([parts[1], parts[2], "allow", "--reason", reason]);
@@ -468,7 +498,7 @@ export async function screenshotAnswer(engine, command, backend) {
   if (!args) return false;
   try {
     const target = pendingTarget(stateOf(engine.dir), args.run, args.request);
-    if (!target?.r.backend || !capture.test(target.ask?.subject)) return false;
+    if (!target?.r.backend || !parseCapture(target.ask?.subject)) return false;
     const agent = await backend.status(target.r.backend);
     const listed = agent?.requests?.find((q) => q.id === args.request);
     return !agent?.archived && eligibleCapture(engine, target, listed);
