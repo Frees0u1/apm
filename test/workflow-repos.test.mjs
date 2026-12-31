@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { discoverRepos, formatPrune, formatRepos, pruneRegistry, readRegistry, registerRepo, registryPath, scanRepos, tryRegisterRepo, withRegistryLock, writeRegistry } from "../workflow/lib/repos.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { useLocalProfile } from "./profile-helper.mjs";
 
 const CLI = path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs");
 const TEMPLATE = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8");
@@ -531,6 +532,127 @@ test("repos prune: a missing registry is not an error and creates no file", () =
   try {
     assert.deepEqual(pruneRegistry({ env }), { removed: [], kept: 0, dryRun: false });
     assert.ok(!fs.existsSync(path.dirname(registryPath(env))));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("repos: writeRegistry guard blocks writes outside APM_TEST_TMP under NODE_TEST_CONTEXT (#2661)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-guard-"));
+  const reposUrl = new URL("../workflow/lib/repos.mjs", import.meta.url).href;
+  const runChild = (script, extraEnv, unsetKeys = []) => {
+    const env = { ...process.env, ...extraEnv };
+    for (const k of unsetKeys) delete env[k];
+    return spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", env });
+  };
+  try {
+    const repo = makeRepo(path.join(tmp, "repo"), { remote: "https://github.com/acme/widgets.git" });
+    const allowedRoot = path.join(tmp, "allowed");
+    fs.mkdirSync(allowedRoot, { recursive: true });
+    const allowedLink = path.join(tmp, "allowed-link");
+    fs.symlinkSync(allowedRoot, allowedLink);
+
+    // 1. NODE_TEST_CONTEXT set, APM_TEST_TMP unset: writeRegistry, registerRepo and pruneRegistry refuse.
+    const cfgUnset = path.join(tmp, "cfg-unset");
+    const rUnset = runChild(
+      `
+      import assert from "node:assert/strict";
+      const { writeRegistry, registerRepo } = await import(${JSON.stringify(reposUrl)});
+      assert.throws(() => writeRegistry({ version: 1, repos: [] }), /refused to write registry under NODE_TEST_CONTEXT/);
+      assert.throws(() => registerRepo(${JSON.stringify(repo)}), /refused to write registry under NODE_TEST_CONTEXT/);
+      `,
+      { NODE_TEST_CONTEXT: "child-v8", APM_CONFIG_HOME: cfgUnset },
+      ["APM_TEST_TMP"],
+    );
+    assert.equal(rUnset.status, 0, rUnset.stderr);
+    assert.ok(!fs.existsSync(path.join(cfgUnset, "repositories.json")), "no registry file should be created when APM_TEST_TMP is unset");
+
+    // Also verify pruneRegistry refuses to mutate an existing registry when APM_TEST_TMP is unset.
+    const cfgPrune = path.join(tmp, "cfg-prune");
+    const pruneFile = writeRegistry({ version: 1, repos: [{ slug: "acme/gone", path: path.join(tmp, "gone"), lastSeen: "2026-12-06T00:00:00.000Z" }] }, { env: { APM_CONFIG_HOME: cfgPrune } });
+    const beforePrune = fs.readFileSync(pruneFile, "utf8");
+    const rPrune = runChild(
+      `
+      import assert from "node:assert/strict";
+      const { pruneRegistry } = await import(${JSON.stringify(reposUrl)});
+      assert.throws(() => pruneRegistry(), /refused to write registry under NODE_TEST_CONTEXT/);
+      `,
+      { NODE_TEST_CONTEXT: "child-v8", APM_CONFIG_HOME: cfgPrune },
+      ["APM_TEST_TMP"],
+    );
+    assert.equal(rPrune.status, 0, rPrune.stderr);
+    assert.equal(fs.readFileSync(pruneFile, "utf8"), beforePrune, "pruneRegistry must leave the registry untouched when refused");
+
+    // 2. NODE_TEST_CONTEXT set, target outside APM_TEST_TMP: refused.
+    const cfgOutside = path.join(tmp, "cfg-outside");
+    const rOutside = runChild(
+      `
+      import assert from "node:assert/strict";
+      const { writeRegistry, registerRepo } = await import(${JSON.stringify(reposUrl)});
+      assert.throws(() => writeRegistry({ version: 1, repos: [] }), /refused to write registry under NODE_TEST_CONTEXT/);
+      assert.throws(() => registerRepo(${JSON.stringify(repo)}), /refused to write registry under NODE_TEST_CONTEXT/);
+      `,
+      { NODE_TEST_CONTEXT: "child-v8", APM_TEST_TMP: allowedRoot, APM_CONFIG_HOME: cfgOutside },
+    );
+    assert.equal(rOutside.status, 0, rOutside.stderr);
+    assert.ok(!fs.existsSync(path.join(cfgOutside, "repositories.json")), "no registry file should be created outside APM_TEST_TMP");
+
+    // 3. NODE_TEST_CONTEXT set, target inside APM_TEST_TMP (including through a symlinked root): allowed.
+    const cfgInside = path.join(allowedLink, "cfg-inside");
+    const rInside = runChild(
+      `
+      import assert from "node:assert/strict";
+      const { writeRegistry, registerRepo, readRegistry } = await import(${JSON.stringify(reposUrl)});
+      writeRegistry({ version: 1, repos: [] });
+      const entry = registerRepo(${JSON.stringify(repo)});
+      assert.equal(entry.slug, "acme/widgets");
+      assert.equal(readRegistry().repos.length, 1);
+      `,
+      { NODE_TEST_CONTEXT: "child-v8", APM_TEST_TMP: allowedRoot, APM_CONFIG_HOME: cfgInside },
+    );
+    assert.equal(rInside.status, 0, rInside.stderr);
+    assert.ok(fs.existsSync(path.join(allowedRoot, "cfg-inside", "repositories.json")));
+
+    // 4. NODE_TEST_CONTEXT unset: no guard applies.
+    const cfgNoCtx = path.join(tmp, "cfg-no-ctx");
+    const rNoCtx = runChild(
+      `
+      import assert from "node:assert/strict";
+      const { writeRegistry, registerRepo, readRegistry } = await import(${JSON.stringify(reposUrl)});
+      writeRegistry({ version: 1, repos: [] });
+      const entry = registerRepo(${JSON.stringify(repo)});
+      assert.equal(entry.slug, "acme/widgets");
+      assert.equal(readRegistry().repos.length, 1);
+      `,
+      { APM_CONFIG_HOME: cfgNoCtx },
+      ["NODE_TEST_CONTEXT", "APM_TEST_TMP"],
+    );
+    assert.equal(rNoCtx.status, 0, rNoCtx.stderr);
+    assert.ok(fs.existsSync(path.join(cfgNoCtx, "repositories.json")));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("cli: apm-flow stats under NODE_TEST_CONTEXT without APM_TEST_TMP exits 0 and writes no registry (#2661)", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repos-stats-guard-"));
+  try {
+    const repo = makeRepo(path.join(tmp, "repo"), { remote: "https://github.com/acme/widgets.git", config: null });
+    fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), TEMPLATE.replace("[octocat]", "[alice]"));
+    const fakeHome = path.join(tmp, "home");
+    const fakeCfg = path.join(tmp, "cfg");
+    const fakeState = path.join(tmp, "state");
+    fs.mkdirSync(fakeHome, { recursive: true });
+    const childEnv = { ...process.env, HOME: fakeHome, APM_CONFIG_HOME: fakeCfg, XDG_STATE_HOME: fakeState, NODE_TEST_CONTEXT: "child-v8" };
+    delete childEnv.APM_TEST_TMP;
+    useLocalProfile(repo, { env: childEnv });
+
+    const r = spawnSync(process.execPath, [CLI, "stats", "--since", "1d", "--json"], { cwd: repo, encoding: "utf8", env: childEnv });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(JSON.parse(r.stdout), "stats should return valid JSON");
+    assert.ok(!fs.existsSync(path.join(fakeCfg, "repositories.json")), "stats must not create repositories.json in APM_CONFIG_HOME");
+    assert.ok(!fs.existsSync(path.join(fakeHome, ".config", "apm", "repositories.json")), "stats must not create repositories.json in HOME");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

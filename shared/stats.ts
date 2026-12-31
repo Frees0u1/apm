@@ -117,6 +117,104 @@ export const agentStats = defineRpc({
   ]),
 });
 
+// The Eva count datasets of `apm-flow eva --json` (workflow/lib/eva-public.mjs; docs/design.md 13.4). Each schema names every
+// field that may pass, and zod drops the rest, so a field that the CLI adds later does not reach the board. Every figure is
+// a count, a rate, a median or an ID from a fixed list. The result renames four datasets: reviewOutcomes is `reviews`,
+// ciRecovery is `ci`, intervention is `person` and comparison is `change`.
+export const EVA_WINDOWS = ["yesterday", "7d", "30d"] as const;
+export type EvaWindow = (typeof EVA_WINDOWS)[number];
+
+const figure = z.number().nullable();
+const figures = z.record(z.string(), figure);
+const evaRate = z.object({ count: figure, denominator: figure, rate: figure });
+const evaStat = z.object({ count: figure, median: figure, p90: figure });
+const evaTally = z.object({ cohort: figure, outcomes: figures, regressions: figures, rates: figures, denominators: figures });
+const evaSide = z.object({ numerator: figure, denominator: figure, value: figure });
+const evaRows = z.array(z.object({ measure: z.string(), previous: evaSide, current: evaSide, change: figure }));
+const evaPart = z.object({ read: figure, cut: figure });
+const evaCoverageSide = z.object({ runs: evaPart, events: evaPart, decisions: evaPart, recordsCut: z.number() }).nullable();
+
+const evaReviews = z.object({
+  runs: figure, samples: figure, excluded: figure, unclassifiable: figure, noRevision: figure, duplicates: figure, outsideWindow: figure, byClass: figures,
+});
+const evaCi = z.object({
+  affectedIssues: figure, affectedPrs: figure, chains: figure, repairs: figure, repeatedChains: figure,
+  outcomes: figures, events: figures, attempts: figures, elapsedMs: evaStat, ambiguous: figure,
+});
+const evaPerson = z.object({
+  admittedIssues: figure,
+  personRequired: figures,
+  // The count buckets by outcome (person, automatic, dismissed, open). Absent until the CLI prints them.
+  decisionCards: figures.optional(),
+  permissionAsks: figures.optional(),
+  recovery: z.object({
+    failures: figure, mature: figure, immature: figure, unknown: figure, closedWithoutRecovery: figure,
+    attempts: evaRate, manualAttempts: evaRate, recovered: evaRate, unrecovered: evaRate, durationMs: evaStat,
+    repeatedFailures: evaRate.extend({ immature: figure }),
+  }),
+});
+const evaFailures = z.object({
+  affectedIssues: figure,
+  candidates: z.array(z.object({
+    class: z.string(), tier: z.string(), cause: z.string(), affected: figure, exposed: figure, rate: evaRate, recurring: z.boolean(), issues: z.array(z.number().int().positive()),
+  })),
+});
+const evaQuality = evaTally.extend({ groups: z.record(z.string(), z.record(z.string(), evaTally)), omittedGroups: z.number() });
+const evaChange = z.object({
+  quality: z.object({ rows: evaRows, groups: z.record(z.string(), z.record(z.string(), evaRows)) }),
+  intervention: evaRows, ciRecovery: evaRows, failures: evaRows,
+});
+const evaWindowPair = z.object({ since: z.string().nullable(), until: z.string().nullable() });
+
+// The JSON of `apm-flow eva --json` as far as the board reads it. The datasets are absent when `complete` is false.
+export const evaDocSchema = z.object({
+  v: z.literal(1),
+  kind: z.literal("eva.counts"),
+  complete: z.boolean(),
+  reason: z.string().optional(),
+  windows: z.object({ current: evaWindowPair, previous: evaWindowPair }),
+  coverage: z.object({ current: evaCoverageSide, previous: evaCoverageSide }),
+  reviewOutcomes: evaReviews.optional(),
+  ciRecovery: evaCi.optional(),
+  quality: evaQuality.optional(),
+  intervention: evaPerson.optional(),
+  failures: evaFailures.optional(),
+  comparison: evaChange.optional(),
+});
+
+// complete false: `reason` names the limit that stopped the read, and the datasets are null. `titles` maps the issue numbers of
+// the Failure ranking to their titles (the server adds it); an issue with no title is absent. stale: the last saved complete
+// read, shown while a fresh one is read.
+export const evaStatsOk = z.object({
+  status: z.literal("ok"),
+  computedAt: z.string(),
+  bounds: statsBoundsSchema,
+  complete: z.boolean(),
+  reason: z.string().optional(),
+  coverage: z.object({ current: evaCoverageSide, previous: evaCoverageSide }),
+  quality: evaQuality.nullable(),
+  reviews: evaReviews.nullable(),
+  ci: evaCi.nullable(),
+  person: evaPerson.nullable(),
+  failures: evaFailures.nullable(),
+  change: evaChange.nullable(),
+  titles: z.record(z.string(), z.string()),
+  stale: z.boolean().optional(),
+});
+export type EvaStats = z.infer<typeof evaStatsOk>;
+
+// Eva figures of one repository for the window and bounds of `apm.stats`. `unavailable`: no checkout on this host (`checkout`),
+// or an apm-flow with no `eva` command (`cli`). Every error message is fixed text: no exception, command output or path.
+export const agentEva = defineRpc({
+  name: "apm.eva",
+  input: z.object({ repo: z.string(), window: z.enum(EVA_WINDOWS), bounds: statsBoundsSchema, refresh: z.boolean().optional() }),
+  output: z.discriminatedUnion("status", [
+    evaStatsOk,
+    z.object({ status: z.literal("error"), message: z.string() }),
+    z.object({ status: z.literal("unavailable"), reason: z.enum(["checkout", "cli"]) }),
+  ]),
+});
+
 // The kept answer of `apm.stats` (client/kept-read.ts): one window per repository, stored with its figures. An entry whose
 // window is not one of STATS_WINDOWS is a miss.
 export const keptStatsSchema = z.object({ window: z.enum(STATS_WINDOWS), data: agentStatsOk });

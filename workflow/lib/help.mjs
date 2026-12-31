@@ -313,13 +313,17 @@ Work
                                             ask the engine to start a run: queues the job, which the engine admits
                                             and starts on its next tick (it starts no process itself). <n> is the
                                             issue for implementer and planner, the PR for verifier;
-                                            an implementer with --pr is a revise
+                                            an implementer with --pr is a revise. A bound implementer keeps its
+                                            pinned provider. A maintainer's --provider that differs re-pins the
+                                            issue first, or refuses with exit 1. An agent's --provider that
+                                            differs queues nothing and names engine handoff
   admit --role <role> [--issue <n>] [--pr <n>] [--phase <p>] [--provider <p>] [--model <m>] [--effort <level>]
         [--force] [--continue] [--json] [--dry-run]
                                             every gate a run would pass before it starts (runtime pauses, holds and
                                             deferrals, one run per target, capacity per role, dependencies, the
                                             plan gate for a new implementer, provider policy), in one place, and the provider, model, thinking and permission
-                                            it would get; starts nothing. Exit 0 admitted, 3 refused
+                                            it would get; starts nothing. For a bound implementer it judges the job
+                                            that start queues (the pin, or a re-pin). Exit 0 admitted, 3 refused
   decide <id> <option> [--note <text>] [--by <login>] [--on <signal>[:<n>]] [--pattern <pattern>]
                                             answer an engine decision request (stalled: the supervisor or the
                                             maintainer; implementer-handoff, quota-handoff: the maintainer only);
