@@ -74,6 +74,25 @@ const CLASSIFIERS = [
 // (`--open Open details`), each word relative: none starts with `/` or `-` or holds `..`, so `--out /etc` and
 // `--out ../x` stay questions.
 const verificationRe = (command) => new RegExp(`^${command.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: --(?: --[a-z]+(?: (?![\\w,./-]*\\.\\.)[\\w,.][\\w,./-]*)*)*)?$`);
+// The same match on the parsed words, which keeps an empty value (`--scenarios ""`) and a quoted free-text value
+// (`--steps "flip: click .card[data-key=x] .lim"`) as the one word each. A value word is empty or plain text: each
+// space-separated token starts with `[\w,.]`, holds no `..` and no expansion or operator character, and has no `=/`,
+// `=~` (a path hidden behind a key) or `:/` (a URL).
+const VERIFICATION_FLAG = /^--[a-z]+$/;
+const VERIFICATION_TOKEN = /^(?!.*\.\.)(?!.*=[/~])(?!.*:\/)[\w,.][\w,.:=[\]@+%/-]*$/;
+function verificationWords(command, words) {
+  const head = command.split(" ");
+  if (words.length < head.length || head.some((h, i) => words[i] !== h)) return false;
+  const rest = words.slice(head.length);
+  if (!rest.length) return true;
+  if (rest[0] !== "--") return false;
+  let flagged = false;
+  for (const w of rest.slice(1)) {
+    if (VERIFICATION_FLAG.test(w)) flagged = true;
+    else if (!flagged || (w !== "" && !w.split(" ").every((t) => VERIFICATION_TOKEN.test(t)))) return false;
+  }
+  return true;
+}
 // A line that joins commands (`&&`, `||`, `;`, `|`), hides one (`$(..)`, backticks) or writes a file is judged part by
 // part (parse-cmd.mjs); quotes protect an operator, so `rg "a|b"` is one command.
 // What the verifier does to pin the PR head before reading its diff.
@@ -653,12 +672,12 @@ function byProgram(words, literal, ctx) {
 
 // commands.test, commands.setup, every configured check (config `checks`) and every verification command: the command
 // itself or with arguments.
-function isConfiguredTest(cmd, ctx) {
+function isConfiguredTest(cmd, ctx, words = null) {
   const checks = checkEntries(ctx.checks).map((c) => c.command);
   const configured = [ctx.commands?.test, ctx.commands?.setup, ...checks];
   if (configured.some((c) => typeof c === "string" && c && (cmd === c || cmd.startsWith(`${c} `)))) return true;
   const verification = Array.isArray(ctx.verification) ? ctx.verification : [];
-  return verification.some((v) => typeof v?.command === "string" && v.command && verificationRe(v.command).test(cmd));
+  return verification.some((v) => typeof v?.command === "string" && v.command && (words ? verificationWords(v.command, words) : verificationRe(v.command).test(cmd)));
 }
 
 // Whether a command of a known class is still refused for what its words ask: a browser or an environment dump of gh, a
@@ -694,7 +713,7 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   const program = byProgram(words, literal, ctx);
   if (program !== undefined) return program;
-  if (isConfiguredTest(cmd, ctx)) return { cap: "test" };
+  if (isConfiguredTest(cmd, ctx, words)) return { cap: "test" };
   const npmRun = npmRunScript(words, ctx);
   if (npmRun) return npmRun;
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;

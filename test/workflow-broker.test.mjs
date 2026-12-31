@@ -637,6 +637,38 @@ test("broker: a help or version lookup is a read for every role (#1709)", () => 
   assert.notEqual(askc("reviewer", "codex exec --help"), "approve");
 });
 
+test("broker: a capture is judged by its words: a provider name in a value list, an empty value and a free-text value are no spawn or escape (#2708)", () => {
+  const shoot = (states) => `node .apm/tmp/shoot.mjs docs/design/x.html --states ${states} --out .apm/tmp/shots/x`;
+  for (const states of ["none,claude", "none,codex", "none,claude,agy"]) {
+    const d = ask("implementer", bash(shoot(states)));
+    assert.equal(d.decision, "approve", states);
+    assert.notEqual(d.held, "agent-spawn", states);
+  }
+  const ok = [
+    'npm run screenshots -- --views stats --scenarios "" 2>&1 | tail -15',
+    'npm run screenshots -- --views stats --steps "flip: click .card[data-key=claude] .lim"',
+    'npm run screenshots -- --scenarios "" --open "Open details" --out .apm/tmp/after',
+  ];
+  for (const cmd of ok) assert.equal(ask("implementer", bash(cmd)).decision, "approve", cmd);
+  assert.equal(classify({ kind: "command", command: "npm run screenshots -- --scenarios x" }, ctx).cap, "test");
+  // A spawn stays a spawn: a quoted or spaced provider name, an option after it, a code call.
+  for (const cmd of [
+    `node .apm/tmp/x.mjs 'os.system("claude -p x")'`, `python3 -c 'import os; os.system("claude -p x")'`, `node .apm/tmp/x.mjs 'spawn("codex", ["exec"])'`,
+    `python3 -c 'import subprocess; subprocess.run(["claude","-p"])'`, "node .apm/tmp/x.mjs none, claude -p x", "claude -p x",
+  ]) {
+    const d = ask("implementer", bash(cmd));
+    assert.notEqual(d.decision, "approve", cmd);
+  }
+  assert.equal(ask("implementer", bash(shoot("none, claude"))).held, "agent-spawn");
+  // The value rules still refuse a path outside the worktree, a second command, a substitution and an external page.
+  for (const cmd of [
+    'npm run screenshots -- --scenarios "" --out /tmp/x', 'npm run screenshots -- --scenarios "" --out ../x', 'npm run screenshots -- --out ""/etc',
+    'npm run screenshots -- --scenarios "" && rm -rf /etc', 'npm run screenshots -- --scenarios "$(id)"', 'npm run screenshots -- --steps "a: b=/etc/x"',
+    'npm run screenshots -- --steps "a: b=~/x"', 'npm run screenshots -- --page https://example.com/x', 'npm run screenshots -- --steps "a; rm -rf /etc"',
+    'npm run screenshots -- --steps "a ../b"', 'npm run screenshots -- ""', 'npm run screenshots -- --scenarios "" -y',
+  ]) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
+});
+
 test("broker: commands the maintainer was asked about and the broker can read (#356)", () => {
   const ok = [
     // A search pattern is text: its slashes, brackets and `$` are not paths.
