@@ -378,10 +378,23 @@ function rejectYesterdayMix(sinceArg, flag, fail) {
   }
 }
 
-// The stats window for a `--since` value: { since, until, previous }. Only yesterday has an upper bound
-// (the previous full calendar day); every other input is an open window with a null `until`.
-function statsWindow(runStats, sinceArg, now, timeZone, fail) {
+// Explicit bounds (--until, --previous-since) name one fixed window, so the views that read their own window cannot join it.
+function rejectBoundsMix(sinceArg, flag, option, fail) {
+  const named = ["--until", "--previous-since"].filter((name) => option(name) !== undefined);
+  if (!named.length) return;
+  if (sinceArg === "yesterday") fail(`apm-flow stats: ${named[0]} cannot be used with --since yesterday`);
+  for (const name of ["--flow", "--tabs", "--slow-rpc", "--quality"]) {
+    if (flag(name)) fail(`apm-flow stats: ${named[0]} cannot be used with ${name}`);
+  }
+}
+
+// The stats window for a `--since` value: { since, until, previous }. Explicit bounds (--until, --previous-since) name
+// the whole window. Without them only yesterday has an upper bound (the previous full calendar day); every other input
+// is an open window with a null `until`.
+function statsWindow(runStats, { sinceArg, until, previousSince, now, timeZone }, fail) {
   try {
+    const bounds = runStats.parseExplicitBounds({ since: sinceArg, until, previousSince }, now);
+    if (bounds) return bounds;
     const window = runStats.parseStatsWindow(sinceArg, now, timeZone);
     return { since: window.since, until: window.until, previous: window.previous ?? null };
   } catch (e) {
@@ -406,13 +419,15 @@ export async function stats(cli) {
   const { flag, option, fail, kit, print } = cli;
   const sinceArg = option("--since", "30d");
   rejectYesterdayMix(sinceArg, flag, fail);
+  rejectBoundsMix(sinceArg, flag, option, fail);
   // --slow-rpc reads Paseo's daemon.log in-process (no GitHub, no write, no repo config); the default window is 7 days.
   if (flag("--slow-rpc")) return statsSlowRpc(cli);
   const [{ loadRepoConfig, primaryRoot, stateDir, statePath, makeGh }, runStats, { flowReport }, { listRuns: listEngineRuns }, { deliveryFrom, formatDelivery }, { formatQuality, qualityStats, readQualityInputs }, { formatAskStats }] = await Promise.all([kit(), lib("stats"), lib("flow-stats"), lib("engine/runs"), lib("delivery-stats"), lib("quality"), lib("engine/asktimeout")]);
   const config = loadRepoConfig();
   const by = option("--by", "role");
   if (!runStats.GROUP_BY.includes(by)) fail(`apm-flow stats: --by is one of ${runStats.GROUP_BY.join(", ")}`);
-  const { since, until, previous } = statsWindow(runStats, sinceArg, Date.now(), config.report?.timeZone, fail);
+  const { since, until, previous } = statsWindow(runStats, { sinceArg, until: option("--until"), previousSince: option("--previous-since"), now: Date.now(), timeZone: config.report?.timeZone }, fail);
+  const timeZone = runStats.statsTimeZone(config.report?.timeZone);
   // --tabs reads only the board's tab open log in the state directory (no GitHub, no write); the default window is 14 days.
   if (flag("--tabs")) {
     let tabsSince;
@@ -428,7 +443,7 @@ export async function stats(cli) {
   const rows = runStats.group(runs, by);
   const quality = await statsQuality(cli, { makeGh, qualityStats, readQualityInputs }, config, since);
   // Delivery: registry and event log only, no GitHub; null without a bounded window (--since all).
-  const delivery = since ? deliveryFrom(runRecords, merged, since, until ?? Date.now(), { transcripts: runs, previous }) : null;
+  const delivery = since ? deliveryFrom(runRecords, merged, since, until ?? Date.now(), { transcripts: runs, previous, timeZone }) : null;
   if (flag("--json")) return print(JSON.stringify({ since: since ? new Date(since).toISOString() : null, until: until ? new Date(until).toISOString() : null, by, groups: rows, runs, asks, permissions, delivery, ...(quality ? { quality } : {}) }, null, 2));
   return print(runStats.format(rows, by, { runs, since }) + formatAskStats(asks) + runStats.formatPermissionStats(permissions) + (delivery ? formatDelivery(delivery) : "") + (quality ? formatQuality(quality) : ""));
 }

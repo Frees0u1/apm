@@ -239,7 +239,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
         <View style={{ flex: 1 }} />
         <MachineButton open={machineOpen} onPress={toggleMachine} />
       </View>
-      {machineOpen ? <MachinePage onBack={() => dispatch({ type: "closePanel" })} /> : content}
+      {machineOpen ? <MachinePage /> : content}
     </>
   );
   let body: ReactNode;
@@ -266,7 +266,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     const panelPages: Record<NonNullable<typeof panel>, () => ReactNode> = {
       settings: () => <SettingsView onPermissions={(selected) => guard(() => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config", focus: "permissions", repo: selected }); })} data={data} onRetry={retry} repo={repo} onStats={() => showView("stats")} onNotifications={() => openNotifications()} />,
       notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => dispatch({ type: "openPanel", panel: "settings" })} onShowIssue={showIssue} onShowMachine={() => guard(() => dispatch({ type: "openMachine" }))} />,
-      machine: () => <MachinePage onBack={() => guard(() => dispatch({ type: "closePanel" }))} />,
+      machine: () => <MachinePage />,
       "apm-config": () => <ApmConfigPage key={nav.configRepo ?? repo} repo={nav.configRepo ?? repo} focus={configFocus} onBack={() => guard(() => dispatch({ type: "closePanel" }))} onDirty={reportDirty} />,
     };
     // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.

@@ -4,7 +4,7 @@ import { FeedGate } from "./FeedGate";
 import { useT } from "./i18n";
 import { useMachine } from "./MachineContext";
 import { MachineDecisions } from "./MachineDecisions";
-import { Btn, IconButton, Skeleton, useUi } from "./kit";
+import { IconButton, Skeleton, useUi } from "./kit";
 import { MachineHostPanel } from "./MachineHostPanel";
 import { ProvidersPanel } from "./ProvidersPanel";
 import { contentWidth, space, type } from "./tokens";
@@ -17,9 +17,9 @@ export function MachineButton({ open, onPress }: { open: boolean; onPress(): voi
 }
 
 // The Machine page (docs/board.md, Machine page): the part of the board that belongs to this machine, not to one repository.
-// A header with Back, the feed's loading and error states, and one slot each for Decisions, Providers and Host.
+// The Machine heading, the feed's loading and error states, and one slot each for Decisions, Providers and Host.
 // Decisions is filled (client/MachineDecisions.tsx), Providers is filled (client/ProvidersPanel.tsx), and Host is filled (client/MachineHostPanel.tsx).
-export function MachinePage({ onBack }: { onBack(): void }) {
+export function MachinePage() {
   const { c, compact } = useUi();
   const t = useT();
   const { feed, gate } = useMachine();
@@ -31,12 +31,9 @@ export function MachinePage({ onBack }: { onBack(): void }) {
   ];
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[7] }}>
         <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-            <Btn kind="quiet" icon="ChevronLeft" label={t("common.back")} a11y={t("shell.machine.backA11y")} onPress={onBack} />
-            <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{t("shell.machine.title")}</Text>
-          </View>
+          <Text accessibilityRole="header" style={{ fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{t("shell.machine.title")}</Text>
           <FeedGate gate={gate} what={t("shell.machine.what")} skeleton={feed ? null : <Skeleton h={52} />} />
           {feed ? sections.map((s) => (
             <View key={s.id} testID={`machine-${s.id}`} style={{ gap: space[2] }}>

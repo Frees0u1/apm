@@ -146,12 +146,26 @@ The read-only merge query folds legacy event lines in memory to match the result
 
 The current window starts at `--since` (default `30d`) and ends at the current time. The previous window has the same length and ends at `--since`. Both are half-open `[start, end)`. A PR belongs to the window of its `merged` event. Runs match by `ref.pr`, or `ref.issue` before a PR exists. `--since yesterday` reports the previous full calendar day in `config.report.timeZone` (host zone when unset) as `[since, until)`; its previous window is the calendar day before yesterday in the same zone, whose length can differ across a clock change. `--since yesterday` rejects `--flow`, `--tabs`, `--slow-rpc` and `--quality` with exit 2.
 
+**Explicit bounds.** The flags `--since <ISO> --until <ISO> --previous-since <ISO>` set the window directly:
+- Each value is an ISO instant with a zone. The window is `[since, until)`. The comparison window is `[previousSince, since)`.
+- `--until` defaults to the current time. `--previous-since` defaults to `since - (until - since)`. The command reads the clock once.
+- Transcript activity, permission requests, asks and merges all use these bounds. No part reads the clock again.
+- The command exits 2 when `until <= since`, when `previousSince >= since`, when `--since` is not an ISO instant (`7d`, `yesterday`, `all` or a bare date), or when `--flow`, `--tabs`, `--slow-rpc` or `--quality` is also given.
+- The `apm.stats` RPC accepts the optional input `bounds = { timeZone, previousSince, since, until }` and echoes it in the result. The host runs the command with the three flags only after these checks:
+  - `timeZone` is a valid IANA name and equals the effective report zone.
+  - The window is `yesterday`, `7d` or `30d`.
+  - For `yesterday`, the three instants are consecutive midnights of the zone.
+  - For `7d` or `30d`, `until - since` is exactly 7 or 30 days, and `previousSince = since - (until - since)`.
+
+  If a check fails, the RPC returns `status: "error"` with the reason. The bounds and the zone are part of the memory cache key and the saved-read key. A saved read whose `delivery.days.timeZone` is another zone keeps its figures and loses `days`.
+- **`delivery.days`** is `{ timeZone, rows }`. It has one row per calendar day of `timeZone` (`config.report.timeZone`, host zone when unset), from the day that holds `since` to the last day that starts before `until`. A day of 23 or 25 hours is one row. Each row has `day` (`YYYY-MM-DD`), `merged`, `cycleMedianMs`, `firstPassRate` and `findingsPerPr`. The first row counts only merges at or after `since`. `days` replaces the UTC `series`. `series` stays for older readers, and a new reader uses `days`. An older CLI prints no `days`.
+
 - **Merged PRs**: `merged` events in the window.
 - **Median cycle time** (mean of two middle values for an even count): from first implementer start (`times.started`, else `times.admitted`) to `merged`, for merged PRs with a start (`cycleN` counts them).
 - **First-pass verifier rate**: merged PRs with no verifier `fail`, divided by merged PRs.
 - **Reviewer findings per PR**: sum of `result.findings` across reviewer runs, divided by merged PRs.
 - **By agent**: one row per profile (the profile of a PR's first implementer run): `prs`, `merged`, `reviseRounds`, `medianMs`, and `costUsd`, `tokens` (all five kinds) and `unpriced`, summed from the transcript runs (`stats.collect`) whose issue, or else PR, that profile owns. A run with no owner is left out, so the rows can add up to less than the totals. The three fields are `null` for a profile with no transcript run, and absent from an older CLI.
-- Each metric includes a UTC daily series (zero/`null` days kept) and `change` (absolute difference vs. previous window). An empty denominator yields `null`, never `0` or `NaN`.
+- Each metric includes a UTC daily series (`series`, zero/`null` days kept; replaced by `days`, see above) and `change` (absolute difference vs. previous window). An empty denominator yields `null`, never `0` or `NaN`.
 - **By agent**: grouped by the `profile` of each issue's first implementer run, tracking merges, cycle time, and `revise` rounds. Total PRs includes issues whose first implementer run started in the window plus those merged in it, so merged never exceeds PRs.
 - A `--since` timestamp in the future yields an empty window (`delivery: null`).
 

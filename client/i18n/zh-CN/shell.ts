@@ -207,7 +207,6 @@ const shell: Partial<Record<MessageKey, Message>> = {
   "shell.machine.title": "本机",
   "shell.machine.button": "本机",
   "shell.machine.buttonCount": { other: "本机，{count} 项待处理" },
-  "shell.machine.backA11y": "从本机返回",
   "shell.machine.what": "本机数据",
   "shell.machine.decisions": "决策",
   "shell.machine.decisionsEmpty": "本机没有待决策的事项。",

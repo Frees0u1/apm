@@ -464,7 +464,7 @@ Work
                                             additions; print the file to pass as agy --settings <file>
   state                                     print this repository's state directory
   state export                              print every state record kind and the runtime entries as one JSON document
-  stats [--since <7d|12h|date|yesterday|all>] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--slow-rpc [--method <prefix>]] [--json]
+  stats [--since <7d|12h|date|yesterday|all|ISO> [--until <ISO>] [--previous-since <ISO>]] [--by role|issue|provider|model|run] [--quality [--limit <n>]] [--flow] [--tabs] [--slow-rpc [--method <prefix>]] [--json]
                                             runs, active time, tokens and an API-equivalent cost per agent role
                                             (default --since 30d --by role), read from the Claude Code and Codex
                                             transcripts on this machine; nothing is recorded. --json lists every run.
@@ -483,6 +483,14 @@ Work
                                             config.report.timeZone (host zone when unset) as [since, until).
                                             --json adds until (ISO for yesterday, else null). --flow, --tabs,
                                             --slow-rpc and --quality reject --since yesterday with exit 2
+                                            --since <ISO> --until <ISO> [--previous-since <ISO>] set explicit bounds:
+                                            [since, until) is the window, [previous-since, since) the comparison
+                                            window. Each value is an ISO instant with a zone. --until defaults to
+                                            now, --previous-since to since - (until - since). --json adds
+                                            delivery.days, one row per calendar day of config.report.timeZone.
+                                            Exit 2 when until <= since, previous-since >= since, since is not an
+                                            ISO instant, or --flow, --tabs, --slow-rpc, --quality or
+                                            --since yesterday is also given
 
 Maintenance
   lint                                      lint the kit's own skills and agents
