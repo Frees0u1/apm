@@ -98,17 +98,18 @@ test("no grant: a fresh install and an upgrade give the prompts, policies, sched
   const stack = "stack-go";
   const fresh = machine();
   const old = machine();
+  const ref = machine();
   try {
     // The upgrade fixture has an old-layout profile with a capacity of 3: the default is built with the same profile.
     const same = { profile: { dispatch: { capacity: { implementer: 3 } } } };
-    const base = loadVariant(machine(), stack, same);
+    const base = loadVariant(ref, stack, same);
     const installed = load(cleanInit(fresh, stack));
     const upgraded = load(upgrade(old, stack));
     assert.deepEqual([installed.errors, upgraded.errors], [[], []]);
     // A fresh install has the kit profile; the upgrade keeps its own capacity. Both agree with the default config on
     // everything that this check compares once the machine profile is the same.
     assert.equal(fingerprint(upgraded.config), fingerprint(base), "the upgrade matches the default config");
-    assert.equal(fingerprint(installed.config), fingerprint(loadVariant(machine(), stack)), "the fresh install matches the default config");
+    assert.equal(fingerprint(installed.config), fingerprint(loadVariant(ref, stack)), "the fresh install matches the default config");
     for (const { config } of [installed, upgraded]) {
       assert.equal("experiments" in config, false);
       assert.equal(JSON.stringify(config).includes("experiments"), false);
@@ -124,13 +125,13 @@ test("no grant: a fresh install and an upgrade give the prompts, policies, sched
       for (const c of EVA_CAPABILITIES) assert.equal(grantOf(m, c).allowed, false);
     }
     // Control: the comparison can fail. A guidance, a scheduled job and a capacity each change what it compares.
-    const m = machine();
-    assert.notEqual(fingerprint(loadVariant(m, stack, { repo: { guidance: "Keep answers short." }, ...same })), fingerprint(base));
-    assert.notDeepEqual(loadVariant(m, stack, { ...same, settings: { schedule: { jobs: ["report"] } } }).schedule, base.schedule);
-    assert.notDeepEqual(loadVariant(m, stack, { profile: { dispatch: { capacity: { implementer: 4 } } } }).dispatch, base.dispatch);
+    assert.notEqual(fingerprint(loadVariant(ref, stack, { repo: { guidance: "Keep answers short." }, ...same })), fingerprint(base));
+    assert.notDeepEqual(loadVariant(ref, stack, { ...same, settings: { schedule: { jobs: ["report"] } } }).schedule, base.schedule);
+    assert.notDeepEqual(loadVariant(ref, stack, { profile: { dispatch: { capacity: { implementer: 4 } } } }).dispatch, base.dispatch);
   } finally {
     fresh.cleanup();
     old.cleanup();
+    ref.cleanup();
   }
 });
 
