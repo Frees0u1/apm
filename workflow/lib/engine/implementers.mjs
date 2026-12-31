@@ -409,6 +409,7 @@ export function boundHandle(b, backend) {
   delete handle.provider;
   delete handle.model;
   delete handle.kitVersion;
+  delete handle.guidance;
   return handle.agentId && handle.kind === backend.kind ? handle : null;
 }
 
@@ -441,6 +442,18 @@ export function recordSessionKitVersion(state, issue, kitVersion, now = Date.now
   return editBinding(state, issue, (b, cur) => {
     if (!cur?.agent || cur.agent.kitVersion === kitVersion) return null;
     b.agent = { ...b.agent, kitVersion };
+    return b;
+  }, now);
+}
+
+// A continuation turn reached the bound session: it now holds the repository guidance of that prompt. `hash` is the hash
+// the prompt carried, or null when the guidance is empty (the record is then dropped, so a removal is said once). Called
+// only after the send succeeded, like recordSessionKitVersion. A binding with no record and no guidance stays unchanged.
+export function recordSessionGuidance(state, issue, hash, now = Date.now()) {
+  return editBinding(state, issue, (b, cur) => {
+    if (!cur?.agent || (cur.agent.guidance ?? null) === (hash ?? null)) return null;
+    const { guidance, ...agent } = b.agent;
+    b.agent = hash ? { ...agent, guidance: hash } : agent;
     return b;
   }, now);
 }
