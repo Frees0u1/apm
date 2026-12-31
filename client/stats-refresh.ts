@@ -3,7 +3,7 @@ let force = false;
 // True while a refresh runs: the read of each active statistics query asks the server past its 2-minute cache.
 export const forcing = (): boolean => force;
 
-export type RefreshSteps = {
+type RefreshSteps = {
   // Every open Stats view takes a new cutoff instant (it re-renders on it).
   bump(): void;
   // Lets that render finish, so the active query is already on its new key.
