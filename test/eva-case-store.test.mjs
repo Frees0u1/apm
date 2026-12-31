@@ -5,6 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
+import { main as casesCommand } from "../scripts/eva/cases.mjs";
 import { settingsPath } from "../workflow/lib/config/paths.mjs";
 import { experimentDir } from "../workflow/lib/eva-gate.mjs";
 import { DEFAULT_CASE_LIMITS, STORE_FILE, addCases, pruneStore, readStore, resolveLimits } from "../scripts/eva/experiments/case-store.mjs";
@@ -231,4 +232,21 @@ test("a store file of another repository, or a damaged one, is refused and left 
   // A frozen result of another repository is refused too.
   fs.writeFileSync(file, JSON.stringify(rec));
   assert.throws(() => addCases({ env, slug: SLUG, frozen: { ...freeze(), repository: OTHER }, now: T0 }), /another repository/);
+});
+
+test("AC-3: the command refuses a bad limit flag and writes nothing", async () => {
+  const run = async (argv) => {
+    let err = "";
+    const code = await casesCommand(argv, { env, now: T0, readInput: ({ kind }) => (kind === "history" ? [] : JSON.stringify({ collectors: [] })), out: { write() {} }, err: { write: (s) => (err += s) } });
+    return { code, err };
+  };
+  for (const bad of ["0", "-1", "1.5", "abc", String(DEFAULT_CASE_LIMITS.maxCases + 1)]) {
+    const r = await run(["--repo", SLUG, "--max-cases", bad]);
+    assert.equal(r.code, 1, bad);
+    assert.match(r.err, /maxCases/, bad);
+  }
+  assert.equal(fs.existsSync(dirOf()), false, "nothing was written");
+  // Control: a valid lower value runs.
+  assert.equal((await run(["--repo", SLUG, "--max-cases", "10"])).code, 0);
+  assert.equal(fs.existsSync(path.join(dirOf(), STORE_FILE)), true);
 });
