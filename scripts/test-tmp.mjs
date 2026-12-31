@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ignore } from "../shared/ignore.mjs";
+import { hostTmp } from "../workflow/lib/session-tmp.mjs";
 
 export const OWNER = "owner.json";
 // The owner pids stay alive from the moment of mkdtemp, so this covers only the gap before the owner record is whole.
@@ -23,17 +24,31 @@ export const REPO_PATTERN = /^test-[A-Za-z0-9]{6}$/;
 // each new checkout path adds a full set of entries: pruneCompileCache removes the entries that are older than
 // COMPILE_CACHE_MAX_AGE_MS, at most once in each COMPILE_CACHE_PRUNE_INTERVAL_MS.
 // Returns null when the folder cannot be used (the run then has no cache). `base` and `uid` are parameters for the tests.
+// The default base is the host temporary folder, outside a provider session folder (session-tmp.mjs); a base that
+// cannot be used (a sandbox refuses it) falls back to the temporary folder of the process.
 export function compileCacheDir({ base, uid = process.getuid?.() } = {}) {
+  const who = uid ?? os.userInfo().username;
+  const bases = base ? [base] : [...new Set([hostTmp(), realOf(os.tmpdir())])];
+  for (const b of bases) {
+    try {
+      const dir = path.join(b, `apm-test-compile-cache-${who}`);
+      fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+      const st = fs.lstatSync(dir);
+      if (!st.isDirectory()) return null; // a link or a file: never follow it
+      if (uid !== undefined && st.uid !== uid) return null; // another user's folder
+      return dir;
+    } catch (e) {
+      ignore("this base cannot be used: try the next one", e);
+    }
+  }
+  return null;
+}
+
+function realOf(p) {
   try {
-    const who = uid ?? os.userInfo().username;
-    const dir = path.join(base ?? fs.realpathSync(os.tmpdir()), `apm-test-compile-cache-${who}`);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const st = fs.lstatSync(dir);
-    if (!st.isDirectory()) return null; // a link or a file: never follow it
-    if (uid !== undefined && st.uid !== uid) return null; // another user's folder
-    return dir;
+    return fs.realpathSync(p);
   } catch {
-    return null;
+    return path.resolve(p);
   }
 }
 
