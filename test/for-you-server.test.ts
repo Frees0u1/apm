@@ -70,7 +70,7 @@ const ask = (id: string): Decision => ({
 // the read timers (a heartbeat timer is never armed: test/board-heartbeat.test.ts covers it). A PR list read takes the
 // list (or the error) when it starts, like a read of the snapshot of that time, and waits for `hold` before it answers.
 function fakes(over: Partial<ApmDeps> = {}) {
-  const state = { decisions: [] as Decision[], runs: [] as RunRow[], prs: [pr()] as Pr[], prsError: null as string | null, clock: Date.parse(AT), hold: null as Promise<void> | null };
+  const state = { decisions: [] as Decision[], runs: [] as RunRow[], prs: [pr()] as Pr[], prsError: null as string | null, clock: Date.parse(AT), hold: null as Promise<void> | null, mergeQueue: null as unknown };
   let prsCalls = 0;
   const timers: (() => void)[] = [];
   const deps = {
@@ -78,7 +78,7 @@ function fakes(over: Partial<ApmDeps> = {}) {
     host: () => null,
     cli: async () => "done",
     read: async (_checkout: string, op: string) => {
-      if (op === "panel-inbox") return { at: AT, decisions: state.decisions, permissions: [], noVerdict: [], mergeQueue: null };
+      if (op === "panel-inbox") return { at: AT, decisions: state.decisions, permissions: [], noVerdict: [], mergeQueue: state.mergeQueue };
       if (op === "panel-runs") return { at: AT, runs: state.runs, runsTotal: state.runs.length, runsMore: 0, runsCursor: null, queued: [] };
       throw new Error(`unexpected read ${op}`);
     },
@@ -219,6 +219,26 @@ test("for-you server: an approved PR with a live ci-fix run is In flight, then g
   assert.deepEqual(pushed.at(-1)!.forYou.inFlight.map((r) => [r.pr, r.stage]), [[10, "approved"]]);
   assert.equal(pushed.at(-1)!.forYou.needsYou.total, 0);
   assert.equal(f.prsCalls(), 1, "no new PR list read");
+  ctl.abort();
+});
+
+test("for-you server: a PendingReview PR with a null verdict and no head-matched queue entry is not in Needs you (#2729)", async () => {
+  const f = fakes();
+  f.state.prs = [pr({ column: "review", verdict: null, checks: "pass" })];
+  // The engine's merge-queue record exists but holds no entry for the head of this PR.
+  f.state.mergeQueue = { snapshotAt: null, prs: [], merged: [], holds: [] };
+  const { pushed, ctl } = await subscribe(f);
+  assert.equal(pushed[0].forYou.needsYou.total, 0);
+  assert.deepEqual(pushed[0].forYou.inFlight.map((r) => r.pr), [10]);
+  ctl.abort();
+});
+
+test("for-you server: a verdicts-off repository with no engine records keeps a green PendingReview PR in Needs you", async () => {
+  const f = fakes();
+  f.state.prs = [pr({ column: "review", verdict: null, checks: "pass" })];
+  const { pushed, ctl } = await subscribe(f);
+  assert.deepEqual(pushed[0].forYou.needsYou.items.map((i) => i.key), ["pr:10"]);
+  assert.deepEqual(pushed[0].forYou.inFlight, []);
   ctl.abort();
 });
 

@@ -291,19 +291,35 @@ In the review sheet, **Revise** (not shown on your own PRs) submits a GitHub **R
 
 ### PR images in the review sheet
 
-The review sheet shows the first 1,500 characters of the PR body. The description
-starts at a maximum height of 240 pixels. Expand it to read more of the excerpt.
-The local preview gives you links to GitHub.
+The review sheet shows the first 1,500 characters of the PR body as the
+description. The description has a maximum height of 240 pixels. The local
+preview gives you links to GitHub.
 
-**Viewer proposal for #2226.** On a phone or desktop, show thumbnails in body
-order below the description. Read the full body to find images beyond the excerpt.
-Select a thumbnail to open the image. Use **Fit**, **100%**, zoom and **Next**
-to inspect details. On a phone, pinch to zoom and drag to pan. Keep the controls
-within reach. Close the viewer to return to the same place in the sheet.
+The **Images** section is below the description, outside the 240-pixel limit.
+It shows every image of the full PR body as a thumbnail, in body order. This
+includes the images after character 1,500. The section also shows when the
+description is empty. A thumbnail loads its image only while it is on the screen.
+An image that is not on a thumbnail yet does not load when you open the sheet.
+An image on a link that is not in the `pr-assets` files of the PR shows as a link.
+Select the link to open it on GitHub.
 
-The proposed server would use your GitHub login to read images from the PR's
-own folder on `pr-assets`. For attachments, open the GitHub link. If a load
-fails, offer **Retry** for that image and keep the other images available.
+Select a thumbnail to open the viewer over the sheet. The server reads the image
+with your GitHub login from the PR's own folder on `pr-assets`.
+
+- The viewer starts at **Fit**, which shows the whole image. **100%** shows one
+  image pixel for each screen pixel. **Zoom in** and **Zoom out** change the
+  zoom in steps. **Previous** and **Next** move between the images. **Close**
+  closes the viewer.
+- On a desktop, **Left arrow** and **Right arrow** move between the images.
+  **Escape** closes the viewer only. The review sheet stays open.
+- On a phone, the image fills the screen. Pinch to zoom. Drag to pan an image
+  that is zoomed in. The buttons are at the bottom of the screen.
+- **Close** returns focus to the thumbnail that opened the viewer. The sheet
+  keeps its scroll position.
+- If an image fails to load, the thumbnail or the viewer shows an error and
+  **Retry** for that image only. The other images stay available. When the
+  reason is access, the error asks you to check your GitHub login.
+- Reduce Motion: the viewer opens and zooms with no animation.
 
 ### New request
 
@@ -382,7 +398,7 @@ One shared rule (`shared/review-placement.mjs`), keyed by repository, PR number,
 
 - The revise and working columns win whenever automated work is active or queued, CI failed, a merge conflict exists, verification failed, or a managed PR has pending CI or no verdict outside the merge queue. Such a PR is an **In flight** row.
 - The merge column applies when the PR is in `mergeQueue.prs` for its current head (without engine queue data, an approved non-failing PR falls back to it). A queued merge shows in **In flight** with its queue stage. An unqueued merge shows in **In flight** as **Approved**.
-- **To review** applies when maintainer approval or design acceptance is the next action (green checks, no conflict, passing verdict when enabled, no active/queued work). Such a PR is a PR item of **Needs you**.
+- **To review** applies when maintainer approval or design acceptance is the next action (green checks, no conflict, passing verdict when enabled, no active/queued work). Such a PR is a PR item of **Needs you**. When the engine has written a merge-queue record, a missing verdict counts as no pass: the PR shows as **Awaiting verification** in **In flight** until the verifier passes the head. Without a merge-queue record, a PR in a repository with verdicts off is listed when its checks are green.
 - Drafts, `Blocked`, and accepted designs keep their columns. A design draft with active or queued agent work (a live run, a turn, a queued job or a queued item) shows in **In flight**, not in **To review**, whatever its state label is. A verifier alone does not move it. A PR whose branch or `Closes #n` links to a `Blocked` issue stays in **Working** with a **Waiting on maintainer** chip.
 
 **Verifier chips and No-verdict confirmation.** Code reviews show **Verifier** (**Pass**, **Fail**, **None**) and checks (**Passed**, **Failed**, **Running**) with icon and word. Approving a code PR with **No verdict** shows a warning confirmation ("No verifier verdict for this commit", short SHA, **Cancel**, **Approve anyway**).

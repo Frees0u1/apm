@@ -59,7 +59,7 @@ Sources: [Claude Code subagents](https://code.claude.com/docs/en/sub-agents) and
 Shipped text runs in every repository. It must not name a command or path that only this repository uses. Two checks enforce this rule.
 
 - `apm-flow lint` reads `REPO_ONLY` in `workflow/lib/lint.mjs`. It covers skills and agents.
-- The dev-only test `test/scans/portability.test.mjs` goes further. It does not ship, because no path in `package.json` `files` holds it.
+- The dev-only test `test/scans/portability.test.mjs` goes further. It does not ship, because no path in `package.json` `files` holds it. Its helpers are in `test/scans/portability-scan.mjs`, which does not ship either. `test/scans/portability-scenarios.test.mjs` uses the same helpers (see "Scenarios").
 
 ### Coverage
 
@@ -84,3 +84,42 @@ An entry is for text that is not a leak. Examples are the kit's install source a
 - Tokens come from this repository's config only. Another repository's commands are not known.
 - A leak inside a sentence that holds an example marker is not found. Keep the marker for real examples only.
 - A prompt line that only appears with a job or config shape that no case builds is not scanned. Add a case when a new optional branch appears.
+
+### Scenarios
+
+`test/scans/portability-scenarios.test.mjs` shows that the kit works for repositories that are not this one. It uses three stacks. Each stack has a fixture in `test/fixtures/` (`stack-go`, `stack-java` and `stack-python`). A fixture holds files only. No test runs a Go, Java or Python toolchain.
+
+Each stack runs three scenarios in a temporary repository, with a temporary config home and state home:
+
+1. **Clean init.** `apm-flow init` runs in a new repository. The test then sets the commands and checks of the stack.
+2. **Upgrade.** The v0.7.3 template (`test/fixtures/apm.example.v0.7.3.yml`) gets the commands and checks of the stack. `apm-flow migrate --apply` converts it to the current layout.
+3. **Existing custom config.** The repository file already holds its own checks, one `verification` entry and `guidance`. `apm-flow init` and `migrate` leave the file byte-identical. The resolved config keeps the three values.
+
+In each scenario, the test checks these points:
+
+- The resolved config loads with no error.
+- The compiled policy of every role on every compiled provider has no `npm` token and no `client/` path. The same holds for the groups that the agy kit gives to a role, and for the example profile. The agy kit also has groups that no role uses (a global `npm` install is one). The test does not read them.
+- Every prompt case of the portability scan renders with the resolved config and passes the scan. A planted leak in the same prompts is reported, so the scan reads real text.
+
+Experiments stay off by default. The test starts from the resolved default config of one stack. Each key below, written in its off form, gives the same rendered prompts and the same compiled policies as the key left out:
+
+- `promptLayoutExperiment: false`
+- `guidance: ""`
+- no `testContainer` (the key is off when it is absent)
+- `schedule.jobs: []`
+- `followUps.schedule: true`
+- `dispatch.backlog` at its default
+- `dispatch.nonBlocking.enabled: false`
+
+A control shows that the comparison can fail: a non-empty `guidance` changes the prompts. The test also loads each off value and checks that the resolved config holds it. Most off values equal the default, so a second control loads a non-default value from `settings.yml` and from the machine profile. It shows that each file reaches the resolved config.
+
+With the default config, `schedule.jobs` is empty. `scheduleStep` and `nonBlockingStep` queue and suspend nothing, and the state folder holds the same files before and after. A stub `gh` records every call.
+
+The scenarios open no real port, socket or network connection. They import no network module (the lint rule bans it in tests), and `fetch` throws in the test process. The spawned `apm-flow init` gets a stub `gh` first in `PATH`. The test fails if the stub logs a call. Each scenario removes its temporary folder in `finally`.
+
+Limits:
+
+- The state-folder check covers the two engine steps. It does not run a full engine tick. The stub `gh` is passed to the steps, but these two steps do not use it. The filing of an issue is a CLI command, and no scenario runs it.
+- `testContainer` is checked only in its off form (absent). The test does not run a container.
+- No prompt or compiled policy reads `schedule.jobs`, `followUps`, `dispatch.backlog`, `dispatch.nonBlocking`, `promptLayoutExperiment` or `testContainer`. For these keys, the byte-identical comparison only records that they still have no effect.
+- A policy or prompt difference that only appears with a key that is on is outside the scope. Other tests cover each experiment.
