@@ -606,6 +606,29 @@ export function parseStatsWindow(value, now = Date.now(), timeZoneValue) {
   return { since, until, previous: { since: prevSince, until: since }, yesterday: true };
 }
 
+// The zone of a stats read: config.report.timeZone, the host zone when it is unset or invalid.
+export const statsTimeZone = (timeZoneValue) => resolveTimeZone(timeZoneValue).timeZone;
+
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+// Explicit bounds from `--since <ISO> [--until <ISO>] [--previous-since <ISO>]`: { since, until, previous }, or null
+// when `--until` and `--previous-since` are both absent (the window then comes from parseStatsWindow). Every value is an
+// ISO instant with a zone. `until` defaults to `now` (one clock reading), `previousSince` to since - (until - since).
+// The window is [since, until), the comparison window [previousSince, since). Throws an Error with the reason.
+export function parseExplicitBounds({ since, until, previousSince }, now = Date.now()) {
+  if (until == null && previousSince == null) return null;
+  const at = (flag, value) => {
+    if (typeof value !== "string" || !INSTANT.test(value) || !Number.isFinite(Date.parse(value))) throw new Error(`${flag}: an ISO instant with a zone, such as 2026-12-01T00:00:00Z (got "${value}")`);
+    return Date.parse(value);
+  };
+  const from = at("--since", since);
+  const to = until == null ? now : at("--until", until);
+  if (!(to > from)) throw new Error("--until must be after --since");
+  const prev = previousSince == null ? from - (to - from) : at("--previous-since", previousSince);
+  if (!(prev < from)) throw new Error("--previous-since must be before --since");
+  return { since: from, until: to, previous: { since: prev, until: from } };
+}
+
 // root: the primary checkout. Run from a linked worktree, config.root is that worktree, whose transcripts are a subset.
 // Each run counts only its activity in [since, until) (until is null for an open window).
 // runRecords: the engine's run records, which name the Paseo worktrees and sessions of this repository's runs.

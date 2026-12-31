@@ -53,13 +53,17 @@ export type PermissionRate = z.infer<typeof permissionRate>;
 const deliveryFigures = z.object({
   merged: z.number(), cycleMedianMs: z.number().nullable(), cycleN: z.number(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable(),
 });
+const deliveryDay = z.object({ day: z.string(), merged: z.number(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() });
 const deliveryWindow = z.object({ since: z.string(), until: z.string() });
 export const deliveryStatsSchema = z.object({
   window: deliveryWindow,
   previous: deliveryWindow.extend(deliveryFigures.shape),
   ...deliveryFigures.shape,
   change: z.object({ merged: z.number().nullable(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() }),
-  series: z.array(z.object({ day: z.string(), merged: z.number(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() })),
+  series: z.array(deliveryDay),
+  // One row per calendar day of `timeZone` (report.timeZone), from the day that holds the window start. Replaces `series`
+  // (UTC days), which stays for an older board. Absent from an older CLI.
+  days: z.object({ timeZone: z.string(), rows: z.array(deliveryDay) }).optional(),
   // costUsd, tokens (all five kinds) and unpriced are null for an agent with no transcript run, and absent from an older CLI.
   byAgent: z.array(z.object({
     agent: z.string(), prs: z.number(), merged: z.number(), reviseRounds: z.number(), medianMs: z.number().nullable(),
@@ -67,6 +71,11 @@ export const deliveryStatsSchema = z.object({
   })),
 });
 export type DeliveryStats = z.infer<typeof deliveryStatsSchema>;
+
+// Explicit bounds of one read (ISO instants): [since, until) is the window, [previousSince, since) the comparison window.
+// The host checks them against the window and the report zone (server/stats.ts) and runs the CLI with them.
+export const statsBoundsSchema = z.object({ timeZone: z.string(), previousSince: z.string(), since: z.string(), until: z.string() });
+export type StatsBounds = z.infer<typeof statsBoundsSchema>;
 
 export const agentStatsOk = z.object({
   status: z.literal("ok"),
@@ -84,6 +93,8 @@ export const agentStatsOk = z.object({
   delivery: deliveryStatsSchema.nullable(),
   // true: the last saved read, shown while a fresh one is read (the board server has just started). computedAt is the saved read's time.
   stale: z.boolean().optional(),
+  // The bounds of the request, echoed.
+  bounds: statsBoundsSchema.optional(),
 });
 export type AgentStats = z.infer<typeof agentStatsOk>;
 
@@ -96,6 +107,8 @@ export const agentStats = defineRpc({
     pr: z.number().int().positive().optional(),
     issues: z.object({ offset: z.number().int().min(0), limit: z.number().int().min(0).max(10_000) }).optional(),
     refresh: z.boolean().optional(),
+    // Only with window yesterday, 7d or 30d; any other use is an error result.
+    bounds: statsBoundsSchema.optional(),
   }),
   output: z.discriminatedUnion("status", [
     agentStatsOk,

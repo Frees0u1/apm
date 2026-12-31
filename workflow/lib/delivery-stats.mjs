@@ -2,6 +2,7 @@
 // reviewer findings per PR, for a window and the window before it. Pure: it takes the engine's run records and `merged`
 // events, reads no file and no GitHub. Definitions: workflow/spec/report.md, "Delivery metrics".
 import { utcDay as dayOf } from "../../shared/helpers.mjs";
+import { addCalendarDays, dayStart, localParts, localToInstant } from "../../shared/time-zone.mjs";
 
 const DAY = 864e5;
 const ms = (iso) => (iso ? Date.parse(iso) : NaN);
@@ -15,8 +16,16 @@ const ratio = (a, b) => (b ? Number((a / b).toFixed(3)) : null);
 // The PR's runs: matched by ref.pr, or by ref.issue for a run that has no PR yet (as askStats does).
 const runsOf = (runs, e) => runs.filter((r) => (e.pr != null && r.ref?.pr === e.pr) || (e.issue && r.ref?.issue === e.issue && r.ref?.pr == null));
 
+const pad = (n) => String(n).padStart(2, "0");
+// YYYY-MM-DD of an instant (epoch ms) in the zone.
+const zoneDay = (t, timeZone) => {
+  const p = localParts(t, timeZone);
+  return `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+};
+
 // One merged PR as numbers. cycleMs is null when no implementer run has a start time (it is left out of the median).
-export function prFacts(runs, e) {
+// With a timeZone, zoneDay is the calendar day of the merge in that zone.
+export function prFacts(runs, e, timeZone) {
   const mine = runsOf(runs, e);
   const impl = mine.filter((r) => r.role === "implementer");
   const at = ms(e.at);
@@ -26,7 +35,7 @@ export function prFacts(runs, e) {
   const findings = mine.filter((r) => r.role === "reviewer").reduce((n, r) => n + (r.result?.findings?.length || 0), 0);
   const first = [...impl].sort((x, y) => ms(x.times?.started ?? x.times?.admitted) - ms(y.times?.started ?? y.times?.admitted))[0];
   const profile = first?.profile ?? "(none)";
-  return { key: e.issue ?? e.pr, at, day: dayOf(at), cycleMs, firstPass, findings, profile, revise: impl.filter((r) => r.phase === "revise").length };
+  return { key: e.issue ?? e.pr, at, day: dayOf(at), ...(timeZone && Number.isFinite(at) ? { zoneDay: zoneDay(at, timeZone) } : {}), cycleMs, firstPass, findings, profile, revise: impl.filter((r) => r.phase === "revise").length };
 }
 
 // First pass for Eva (scripts/eva/quality.mjs): no verifier fail and no revise round.
@@ -55,18 +64,35 @@ function series(facts, since, until) {
   return out;
 }
 
+// One row per calendar day of the zone, from the day that holds `since` to the last day that starts before `until`. The
+// days step on calendar parts, so a 23-hour or 25-hour day is one row. A merge counts in the day it falls in; the first row
+// holds only what is at or after `since` (facts are already cut to the window).
+function zoneDays(facts, since, until, timeZone) {
+  const first = localParts(dayStart(since, timeZone), timeZone);
+  const rows = [];
+  for (let n = 0; ; n++) {
+    const p = addCalendarDays(first, n);
+    if (localToInstant({ year: p.year, month: p.month, day: p.day }, timeZone) >= until) break;
+    const day = `${p.year}-${pad(p.month)}-${pad(p.day)}`;
+    const s = summarize(facts.filter((f) => f.zoneDay === day));
+    rows.push({ day, merged: s.merged, cycleMedianMs: s.cycleMedianMs, firstPassRate: s.firstPassRate, findingsPerPr: s.findingsPerPr });
+  }
+  return { timeZone, rows };
+}
+
 const delta = (a, b) => (a == null || b == null ? null : Number((a - b).toFixed(3)));
 
 // since, until: epoch ms. The window is [since, until); the previous one defaults to
 // [since - (until - since), since), so an event on a boundary lands in exactly one window. A caller may pass an
 // explicit `previous: { since, until }` instead (the calendar day before yesterday, whose length can differ across
 // a clock change). transcripts: the runs read from the agent transcripts (stats.collect), for the cost and tokens.
-export function deliveryStats(runs, mergedEvents, { since, until, previous, prevSince, prevUntil }, transcripts = []) {
+// timeZone (an IANA name) adds `days`: one row per calendar day of that zone. `series` keeps its UTC days.
+export function deliveryStats(runs, mergedEvents, { since, until, previous, prevSince, prevUntil, timeZone }, transcripts = []) {
   if (!(until > since)) return null;
   const prev = previous ?? (prevSince != null ? { since: prevSince, until: prevUntil ?? since } : null);
   const prevStart = prev ? prev.since : since - (until - since);
   const prevEnd = prev ? (prev.until ?? since) : since;
-  const all = mergedEvents.map((e) => ({ e, f: prFacts(runs, e) })).filter(({ f }) => Number.isFinite(f.at));
+  const all = mergedEvents.map((e) => ({ e, f: prFacts(runs, e, timeZone) })).filter(({ f }) => Number.isFinite(f.at));
   const inWin = (lo, hi) => all.filter(({ f }) => f.at >= lo && f.at < hi).map(({ f }) => f);
   const cur = inWin(since, until);
   const prevFacts = inWin(prevStart, prevEnd);
@@ -108,6 +134,7 @@ export function deliveryStats(runs, mergedEvents, { since, until, previous, prev
     ...a,
     change: { merged: delta(a.merged, b.merged), cycleMedianMs: delta(a.cycleMedianMs, b.cycleMedianMs), firstPassRate: delta(a.firstPassRate, b.firstPassRate), findingsPerPr: delta(a.findingsPerPr, b.findingsPerPr) },
     series: series(cur, since, until),
+    ...(timeZone ? { days: zoneDays(cur, since, until, timeZone) } : {}),
     byAgent: [...agents.values()].map(({ prs, cycles, ...r }) => ({ ...r, prs: prs.size, reviseRounds: [...prs].reduce((n, k) => n + (owner.get(k)?.revise ?? 0), 0), medianMs: median(cycles) })).sort((x, y) => y.merged - x.merged || x.agent.localeCompare(y.agent)),
   };
 }
@@ -133,8 +160,8 @@ export function formatDelivery(d) {
 // The CLI gets runs and `readMerged(sinceIso)` from the read-only delivery source in engine/state/files.mjs.
 // The previous window is read too, so events start at its start. Null without a bounded window (--since all).
 // A caller may pass an explicit previous window whose length can differ (the calendar day before yesterday).
-export function deliveryFrom(runs, readMerged, since, until = Date.now(), { transcripts = [], previous = null } = {}) {
+export function deliveryFrom(runs, readMerged, since, until = Date.now(), { transcripts = [], previous = null, timeZone } = {}) {
   if (!since) return null;
   const prev = previous ?? { since: since - (until - since), until: since };
-  return deliveryStats(runs, readMerged(new Date(prev.since).toISOString()), { since, until, previous: prev }, transcripts);
+  return deliveryStats(runs, readMerged(new Date(prev.since).toISOString()), { since, until, previous: prev, timeZone }, transcripts);
 }

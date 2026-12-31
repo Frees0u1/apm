@@ -151,6 +151,10 @@ Plain `apm-flow stats` prints a **Delivery** section (`delivery` in `--json`). S
 
 Delivery reports merged PRs, median cycle time, first-pass verifier rate, and reviewer findings per PR. Cycle time runs from the first implementer start to the merge. Stats compares the `--since` window with the preceding window of equal length and shows daily values and changes between windows. The per-agent table shows PRs, merges, revise rounds, and median cycle time.
 
+To fix the window, add `--since <ISO> --until <ISO> --previous-since <ISO>`. Each value is an ISO instant with a zone, for example `2026-12-10T00:00:00Z`. The window is `[since, until)`. The comparison window is `[previous-since, since)`. All parts of the read use these bounds, and the command reads the clock once. The command exits 2 when `until` is not after `since`, when `previous-since` is not before `since`, or when you add `--flow`, `--tabs`, `--slow-rpc`, `--quality` or `--since yesterday`.
+
+The JSON field `delivery.days` has one row per calendar day of `config.report.timeZone`. Each row gives `merged`, `cycleMedianMs`, `firstPassRate` and `findingsPerPr`. `days` replaces `delivery.series`, which still shows UTC days for older readers.
+
 The JSON includes `costUsd`, `tokens`, and `unpriced` from transcript runs for the profile's issues and PRs. These fields are `null` for an agent with no transcript runs. See [Delivery metrics](../workflow/spec/report.md#delivery-metrics).
 
 ### Quality metrics
