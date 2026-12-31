@@ -13,6 +13,7 @@ import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 import { atomicWrite } from "./atomic-write.mjs";
 import { parseCommand } from "./parse-cmd.mjs";
+import { hostTmp } from "./session-tmp.mjs";
 import { withFileLock } from "./mutex.mjs";
 
 // Cores given to one full test run: it keeps about 3.6 busy on average, with peaks above, and the rest of the host
@@ -36,10 +37,11 @@ export function slotCount(testSlots, env, cores) {
   return Math.max(1, Math.floor(cores / CORES_PER_RUN));
 }
 
-function slotDir(env) {
+export function slotDir(env) {
   if (env.APM_TEST_SLOT_DIR) return env.APM_TEST_SLOT_DIR;
   const who = typeof process.getuid === "function" ? process.getuid() : os.userInfo().username;
-  return path.join(os.tmpdir(), `apm-test-slots-${who}`);
+  // The host temporary folder, not a provider session folder: the slots count runs of every session.
+  return path.join(hostTmp(), `apm-test-slots-${who}`);
 }
 
 // Makes the folder (only the user can enter it) and refuses one that is a link or belongs to another user.

@@ -145,6 +145,9 @@ Setup
                                             live request claims (worktrees, branches, agents, Paseo workspaces and
                                             projects, run checkouts, request folders); keeps anything with
                                             uncommitted or unpushed work or a running agent, and exits 1 when it kept
+  cleanup --session-tmp [--dry-run] [--json]  list and remove the temporary folders of ended provider sessions
+                                            (muse-<12 hex> in the host temporary folder) that no live process uses and
+                                            nothing changed in for 24 hours; --dry-run removes nothing
                                             something; --force removes those too. Never touches a worktree APM did
                                             not create. Needs the engine's snapshot
   permissions init <agy|claude|codex|codebuddy|muse> [--example]

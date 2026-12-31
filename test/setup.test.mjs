@@ -91,6 +91,20 @@ test("test setup: a given APM_TEST_TMP is used as it is: no sweep, no cleanup, a
   assert.ok(!fs.existsSync(dead), "a direct run sweeps the folders of dead runs");
 });
 
+test("test setup: in a provider session folder, the sweep also lists the host temporary folder above it (#2664)", () => {
+  const host = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "host-")));
+  const session = path.join(host, "muse-0123456789ab");
+  const dead = path.join(host, "apm-test-dead00");
+  fs.mkdirSync(session);
+  fs.mkdirSync(dead);
+  fs.writeFileSync(path.join(dead, "owner.json"), JSON.stringify({ pid: 2_000_000_000, child: null, startedAt: 0 })); // no such process
+  const env = { ...process.env, APM_TEST_REPO_TMP: path.join(session, "repo-tmp"), TMPDIR: session };
+  for (const v of ["APM_TEST_TMP", "TMP", "TEMP", "APM_CONFIG_HOME", "XDG_STATE_HOME", "NODE_COMPILE_CACHE"]) delete env[v];
+  const r = spawnSync(process.execPath, ["--import", path.join(ROOT, "test", "setup.mjs"), "-e", "0"], { cwd: ROOT, env, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!fs.existsSync(dead), "the dead run folder of an earlier session is swept");
+});
+
 const cacheName = `apm-test-compile-cache-${process.getuid?.() ?? os.userInfo().username}`;
 const cacheRun = (extra) => {
   const sys = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "cache-sys-")));

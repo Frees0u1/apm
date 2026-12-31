@@ -22,6 +22,7 @@ import { skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { identityScopeCheck } from "./doctor-identity-scope.mjs";
+import { findSessionTmp } from "./session-tmp.mjs";
 import { ACTIVE_STATES, listRuns } from "./engine/runs.mjs";
 import { unexplainedBlocked } from "./engine/blocked.mjs";
 import { trackerProblems } from "./engine/trackers.mjs";
@@ -42,7 +43,7 @@ import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
 export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
@@ -337,7 +338,7 @@ export function fseventsdCheck(config, p) {
 }
 
 // The probe doctor and the preflight use on this machine.
-export const defaultProbe = (cwd = process.cwd()) => ({ fseventsdRss: readFseventsdRss, run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, resolves: resolvesName, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
+export const defaultProbe = (cwd = process.cwd()) => ({ sessionTmp: () => findSessionTmp(), fseventsdRss: readFseventsdRss, run: (c, a) => probeRun(c, a, cwd), which: (c) => firstLine(probeRun("sh", ["-c", 'command -v "$1"', "_", c]).out), exists: fs.existsSync, mtime: statMtime, resolves: resolvesName, whichAll: (c) => (spawnSync("sh", ["-c", 'which -a "$1"', "_", c], { encoding: "utf8" }).stdout || "").split("\n") });
 
 // runDoctor runs the groups below in this order. Each group returns its check results; a null result is dropped.
 // A failed config load stops doctor after the tool checks and the config check.
@@ -659,6 +660,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   const results = [];
   const add = (r) => r && results.push(r);
   add(fseventsdCheck(config, p));
+  add(sessionTmpCheck(p));
   add(commandsTestCheck(config));
   add(verificationUiCheck(config, root));
   add(toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }));
