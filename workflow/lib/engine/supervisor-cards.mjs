@@ -27,6 +27,9 @@ export const cardClosed = (engine, card) => !card || Boolean(card.answer) || Boo
 export function retireStaleCards(engine) {
   const retired = [];
   const now = engine.now();
+  // Most ticks have no such card: skip the session lock then.
+  const open = Object.values(readSession(engine.dir)?.asyncCards ?? {}).some((card) => !card.answer && !card.retired && answerLineTarget(card.command));
+  if (!open) return retired;
   editSession(engine.dir, (cur) => {
     const cards = cur?.asyncCards;
     if (!cards) return;
