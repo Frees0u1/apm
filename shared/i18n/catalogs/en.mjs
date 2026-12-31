@@ -66,6 +66,8 @@ export default {
     "kit.decision.blocked.drop.effect": "stops any active work, closes its PR, and returns #{issue} to Triage",
     "kit.decision.outside.conflict.question": "{title} (branch {branch}) has a merge conflict with its base branch. It is outside APM, so nobody updates it for you.",
     "kit.decision.outside.ciRed.question": "{title} (branch {branch}) has failing checks on head {head}. It is outside APM, so nobody updates it for you.",
+    "kit.decision.outside.verifierFail.question": "{title} (branch {branch}, base {base}) failed verification on head {head} (verifier run {run}: {summary}). It is outside APM, so nobody fixes it for you.",
+    "kit.decision.outside.verifierFailLinked.question": "{title} (branch {branch}, base {base}) failed verification on head {head} (verifier run {run}: {summary}). It closes #{issue}. It is outside APM, so nobody fixes it for you.",
     "kit.decision.outside.ack.label": "I'll update the branch",
     "kit.decision.outside.ack.effect": "nothing changes on GitHub; APM stops asking about this head",
     "kit.decision.outside.drop.label": "Close the PR",

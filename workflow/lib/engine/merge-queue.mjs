@@ -56,10 +56,11 @@ export const HOLDS = {
   "freshness-unknown": { clears: "GitHub answers the compare of the head with the default branch", needsYou: false },
   syncing: { clears: "GitHub merges the default branch into the branch and the checks pass on the new head", needsYou: false },
 };
-// The same two holds for a PR outside APM, where no implementer syncs or fixes the branch.
+// The same three holds for a PR outside APM, where no implementer syncs or fixes the branch.
 const OUTSIDE_HOLDS = {
   conflicting: { why: () => "conflicts with the default branch: outside APM, so nobody syncs it", clears: "you merge the default branch in and push, or close the PR" },
   "checks-red": { why: (pr) => `checks failed on head ${short(pr.headRefOid)}: outside APM, so nobody fixes them`, clears: "you fix the failing checks and push, or close the PR" },
+  "verifier-fail": { why: (pr) => `the verifier failed head ${short(pr.headRefOid)}: outside APM, so nobody fixes it`, clears: "you fix the branch and push, or close the PR" },
 };
 const OUTSIDE_WORKING = { why: () => "Working: outside APM, so no agent hands over", clears: "you remove Working, or close the PR" };
 const MANUAL_WORKING = { why: () => "Working, but Manual: no agent hands over", clears: "you remove Working, or hand the issue back to APM" };
@@ -115,7 +116,11 @@ function unapprovedHold(engine, pr, { gate, items, now, askSettled = null, askOp
   if (implementer) return implementer;
   const reviewers = reviewGate(engine.state, pr.number, n);
   if (reviewers) return { code: "reviewers", why: reviewers };
-  if (verdict === "fail") return { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
+  if (verdict === "fail") {
+    // A PR outside APM has one card per cause, and a conflict or red checks come first there (outside-blocked.mjs).
+    const first = n ? null : conflictHold(engine, pr, gate.code) ?? (ciState(pr) === "red" ? { code: "checks-red", why: `checks failed on head ${short(pr.headRefOid)}` } : null);
+    return first ?? { code: "verifier-fail", why: `the verifier failed head ${short(pr.headRefOid)}` };
+  }
   const verifier = verdict ? null : runningVerifier(engine, pr);
   if (verifier) return { code: "verifier-running", why: `the verifier is still checking head ${short(pr.headRefOid)}` };
   const mismatch = !verdict && engine.state ? readStalls(engine.state).find((s) => s.key === verifierMismatchStallKey(pr.number)) : null;
@@ -281,7 +286,7 @@ function linkOf(pr, snap, config) {
 // maintainer removes it.
 const outsideHold = (outside, code, manual) => {
   if (code === "working" && (outside || manual)) return outside ? OUTSIDE_WORKING : MANUAL_WORKING;
-  return outside && (code === "conflicting" || code === "checks-red") ? OUTSIDE_HOLDS[code] : null;
+  return outside && Object.hasOwn(OUTSIDE_HOLDS, code) ? OUTSIDE_HOLDS[code] : null;
 };
 
 const waitsOnEscalation = (stage, code, escalated, pr) => stage === "awaiting-approval" && code === "no-approval" && Boolean(escalated?.(pr));
