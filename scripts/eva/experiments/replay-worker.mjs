@@ -1,0 +1,37 @@
+// Replay detector worker (workflow/spec/report.md, "Replay runs"). replay.mjs starts it as a child process, with the clone
+// as `root`, because ESLint loads the config of the repository at `base`, and that config is repository code.
+// argv[2] is JSON: { detector, root, revision, repository }. It prints one JSON line on stdout:
+// { ok, ids, classes, failed, error? }. `ids` are the sample ids found, `classes` maps each id to its class and `failed`
+// lists the failure reasons that the detector reported (no path, no message).
+const out = (rec) => process.stdout.write(`${JSON.stringify(rec)}\n`);
+
+async function scan({ detector, root, revision, repository }) {
+  if (detector === "doc-links") {
+    const { scanLinks } = await import("../doc-links.mjs");
+    const r = scanLinks({ root, revision, repository });
+    if (r.revision === null) return { ok: false, error: "stale-revision" };
+    if (!r.complete) return { ok: false, error: r.reason ?? "incomplete" };
+    return { ok: true, samples: r.samples, failed: [] };
+  }
+  if (detector === "eslint-suppressions") {
+    const { scanSuppressions } = await import("../eslint-suppressions.mjs");
+    const r = await scanSuppressions({ root, revision, repository });
+    if (r.revision === null) return { ok: false, error: "stale-revision" };
+    if (r.coverage?.truncated > 0) return { ok: false, error: "incomplete" };
+    return { ok: true, samples: r.samples, failed: [...new Set(r.failed.map((f) => String(f.reason)))].sort() };
+  }
+  return { ok: false, error: "unknown-detector" };
+}
+
+try {
+  const r = await scan(JSON.parse(process.argv[2]));
+  if (!r.ok) {
+    out({ ok: false, ids: [], classes: {}, failed: [], error: r.error });
+    process.exitCode = 1;
+  } else {
+    out({ ok: true, ids: r.samples.map((s) => s.id), classes: Object.fromEntries(r.samples.map((s) => [s.id, s.class])), failed: r.failed });
+  }
+} catch {
+  out({ ok: false, ids: [], classes: {}, failed: [], error: "detector-error" });
+  process.exitCode = 1;
+}
