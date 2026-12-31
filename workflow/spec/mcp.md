@@ -59,6 +59,24 @@ Each server records per-provider states in `providerStates[provider]` and comput
 
 If one provider is `valid` and another is `unknown`, the rollup is `unknown` so the summary never claims all providers are valid when one cannot be verified.
 
+## Machine servers
+
+The key `mcp.servers` in `settings.yml` declares servers that the engine gives to each agent at start ([config](config.md#mcp-servers-mcpservers)). The inventory reports them in the top-level field `machineServers`, apart from `servers`, because no provider owns them: their variables live in the environment of the engine, and they have no provider login. `mcp auth` does not change and does not act on them.
+
+- **Scope.** Each entry has the scope `machine`. `repo` is `null` for an entry of the top-level `mcp.servers`. It is the slug for an entry of `repos.<owner/repo>.mcp.servers`.
+- **Fields.** An entry holds `name`, `scope`, `repo`, `transport` (`stdio`, `http` or `sse`) and `url`. `url` goes through `sanitizeUrl()` and is `null` for `stdio`. The projection is an allowlist. A command, `args`, `env`, a header name or a variable name never appears.
+- **Without `--repo`.** The list holds the top-level entries and each `repos.*` entry.
+- **With `--repo`.** The list shows the merged view of each selected repository. An entry of `repos.<slug>` replaces the top-level entry with the same name.
+- **Filters.** `--provider` does not filter these entries. An entry with `enabled: false` is not listed, as the doctor check ignores it. A disabled entry of `repos.<slug>` still replaces the top-level entry of the same name, so `--repo <slug>` does not list that server. An entry whose `type` is not `stdio`, `http` or `sse` is not listed.
+- **Errors.** A `settings.yml` that cannot be read or parsed adds one `warnings` entry with `provider` `settings`, `file` `settings.yml` and the fixed reason `unreadable settings.yml`. The command does not fail.
+- **Text.** The section `machine servers (settings.yml):` has the columns SERVER, TRANSPORT, URL and REPOSITORY. `INVENTORY_VERSION` stays 1, because the field is additive.
+
+### Provider support and the doctor check
+
+Each provider adapter declares `capabilities.sessionMcp`: `supported`, `unsupported` or `unknown`. The value says whether Paseo applies the create option `mcpServers` for that provider. `unknown` is the value when no evidence shows what Paseo does. `capabilityGaps()` leaves `sessionMcp` out, so `provider.capabilities` does not change.
+
+The doctor check `mcp.sessionServers` reads the resolved `config.mcp.servers` (the top-level entries merged with `repos.<owner/repo>`) and the providers of `dispatch.providers`. For each provider whose `sessionMcp` is not `supported`, it gives one `warn` line. The line names the provider, its value and each enabled server name. The check never has the level `error`. With no enabled server, doctor adds no line.
+
 ## Secret handling
 
 Header values, environment variable values, `oauth.client_secret`, stdio `args` (hashed in `id`, never emitted raw), URL userinfo, URL fragments, and sensitive query parameters are never included in JSON or formatted output. Unparseable URLs emit `null`, and parse-error warnings report a fixed reason (with line number for TOML) without echoing config text. Only missing environment variable *names* (`missingEnv`) are reported. Query-parameter scrubbing is best-effort based on parameter names; tokens embedded in URL path segments cannot be detected automatically.
@@ -122,6 +140,15 @@ Implemented in `workflow/lib/mcp-auth.mjs` on top of the inventory above (the fi
           "file": "/Users/alice/.claude.json"
         }
       ]
+    }
+  ],
+  "machineServers": [
+    {
+      "name": "docs",
+      "scope": "machine",
+      "repo": null,
+      "transport": "http",
+      "url": "https://mcp.example.com/mcp"
     }
   ],
   "warnings": [

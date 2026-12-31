@@ -21,7 +21,7 @@ export default {
   // An installed agent .md keeps its `model:` frontmatter (the kit writes Claude aliases there).
   keepsModelFrontmatter: true,
   observableSkills: true,
-  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", browser: "supported" },
+  capabilities: { sessionMcp: "unknown", rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", browser: "supported" },
   // The provider's auto-memory directory for a run whose working directory is `root`: the slug is the one of the run's project directory.
   memoryDir: (root, home) => (root && home ? path.join(home, ".claude", "projects", root.replace(/[/.]/g, "-"), "memory") : null),
   protectedPaths: () => [localProfile.worktreeFile],

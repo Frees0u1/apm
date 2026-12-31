@@ -37,7 +37,7 @@ import { hostLoadConfig, readFseventsdRss } from "./engine/host-load.mjs";
 import { quiesced } from "./engine/quiesce.mjs";
 import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
-import { hotUpdateNote, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
+import { hotUpdateNote, mcpSessionServersCheck, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
@@ -672,6 +672,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   const pre = preflight({ config, root, dir, probe: p, now, force: true });
   for (const r of pre.results) if (r.id !== "preflight.identity") add(r);
   add(providerCapabilitiesCheck(config));
+  add(mcpSessionServersCheck(config));
   return results;
 }
 

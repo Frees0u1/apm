@@ -19,7 +19,7 @@ import { engineAlerts, engineStale, readHealth } from "./engine/tick.mjs";
 import { quiesced } from "./engine/quiesce.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
 import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
-import { capabilityGaps, providerFor, SETTINGS_PROVIDERS } from "./providers/index.mjs";
+import { capabilityGaps, providerFor, SETTINGS_PROVIDERS, sessionMcpSupport } from "./providers/index.mjs";
 import { describeOrphan, findOrphans, mergeKeptOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
 import { compat, stampStatus } from "./devversion.mjs";
@@ -110,6 +110,20 @@ export function providerCapabilitiesCheck(config) {
     return g.length ? [`${p}: ${g.map(([k, v]) => `${k} ${v}`).join(", ")}${providerFor(p).capabilities.rules === "supported" ? "" : " (no compiled profile)"}`] : [];
   });
   return check("provider.capabilities", !gaps.length, gaps.length ? gaps.join("; ") : `${providers.join(", ") || "no provider"}: no capability gaps`, "the broker alone enforces each gap named (workflow/spec/permissions.md, Providers); browser escalate: the run asks to run a browser command outside the sandbox, and the broker decides; nothing to fix unless you need provider-side rules there", "warn");
+}
+
+// mcp.sessionServers: a warning for each participating provider where Paseo is not known to apply `mcpServers`, with the
+// enabled server names of mcp.servers. null without an enabled server, so a machine without the key sees no line.
+export function mcpSessionServersCheck(config) {
+  const servers = config?.mcp?.servers;
+  const names = servers && typeof servers === "object" ? Object.entries(servers).filter(([, e]) => e && typeof e === "object" && e.enabled !== false).map(([n]) => n) : [];
+  if (!names.length) return null;
+  const providers = allParticipatingProviders(config);
+  const lines = providers.flatMap((p) => {
+    const v = sessionMcpSupport(p);
+    return v === "supported" ? [] : [`${p}: sessionMcp ${v}; servers not applied: ${names.join(", ")}`];
+  });
+  return check("mcp.sessionServers", !lines.length, lines.length ? lines.join("; ") : `${providers.join(", ") || "no provider"}: Paseo applies mcp.servers (${names.join(", ")})`, "the engine still passes the servers to Paseo, but a provider that does not apply them starts its agents without them (workflow/spec/mcp.md, Machine servers)", "warn");
 }
 
 export const GITHUB_RATE_LIMIT_WARN = 500;
