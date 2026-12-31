@@ -52,7 +52,7 @@ export function kpis(d: DeliveryStats, t: Translate): Kpi[] {
 /* ---------- The hero row (docs/design.md 13.2) ---------- */
 
 type TileKey = "merged" | "cycleMedianMs" | "firstPassRate" | "cost";
-export type TipId = "merged" | "cycle" | "firstPass" | "cost" | "delivery" | "byAgent" | "permissions" | "costWent";
+export type TipId = "merged" | "cycle" | "firstPass" | "cost" | "delivery" | "eva" | "quality" | "reviews" | "ci" | "person" | "failures" | "byAgent" | "permissions" | "costWent";
 // A hero tile: a delivery figure with its denominator line, or the cost tile (value in dollars, `sub` its muted line, no change).
 export type HeroTile = Omit<Kpi, "key"> & { key: TileKey; denom: string; sub: string | null; tip: TipId; unpriced: boolean };
 
@@ -131,14 +131,19 @@ export const issuesShown = (rows: IssueRow[]): number => rows.filter((r) => r.is
 /* ---------- Info tips (13.8) ---------- */
 
 type WindowKind = "change" | "selected" | "activity" | "days";
-const TIP_WINDOW: Record<TipId, WindowKind> = { merged: "change", cycle: "change", firstPass: "change", cost: "activity", delivery: "days", byAgent: "selected", permissions: "selected", costWent: "activity" };
+const TIP_WINDOW: Record<TipId, WindowKind> = {
+  merged: "change", cycle: "change", firstPass: "change", cost: "activity", delivery: "days", eva: "change", quality: "change", reviews: "selected", ci: "change", person: "change", failures: "selected",
+  byAgent: "selected", permissions: "selected", costWent: "activity",
+};
 const TIP_TITLE: Record<TipId, MessageKey> = {
-  merged: "stats.kpi.merged", cycle: "stats.kpi.cycle", firstPass: "stats.kpi.firstPass", cost: "stats.tile.cost", delivery: "stats.delivery", byAgent: "stats.byAgent", permissions: "stats.permissionFlow.heading", costWent: "stats.costWent",
+  merged: "stats.kpi.merged", cycle: "stats.kpi.cycle", firstPass: "stats.kpi.firstPass", cost: "stats.tile.cost", delivery: "stats.delivery", eva: "stats.eva", quality: "stats.eva.quality", reviews: "stats.eva.reviews",
+  ci: "stats.eva.ci", person: "stats.eva.person", failures: "stats.eva.failures", byAgent: "stats.byAgent", permissions: "stats.permissionFlow.heading", costWent: "stats.costWent",
 };
 
-// The info tip of a tile or section. The Window line names the selected window.
-export function tipContent(id: TipId, window: ViewWindow, t: Translate): InfoTipContent {
-  return { title: t(TIP_TITLE[id]), counts: t(`stats.tip.${id}.counts`), source: t(`stats.tip.${id}.source`), window: windowLine(TIP_WINDOW[id], window, t), denominator: t(`stats.tip.${id}.denominator`) };
+// The info tip of a tile or section. The Window line names the selected window. `coverage` is the line of the Eva group tip: the
+// records the read took and cut (stats-eva.ts coverageText).
+export function tipContent(id: TipId, window: ViewWindow, t: Translate, coverage = ""): InfoTipContent {
+  return { title: t(TIP_TITLE[id]), counts: t(`stats.tip.${id}.counts`), source: t(`stats.tip.${id}.source`, { coverage }), window: windowLine(TIP_WINDOW[id], window, t), denominator: t(`stats.tip.${id}.denominator`) };
 }
 
 function windowLine(kind: WindowKind, window: ViewWindow, t: Translate): string {

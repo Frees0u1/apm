@@ -10,7 +10,7 @@ import * as placement from "../../shared/review-placement.mjs";
 const GH_ACCOUNTS = "apm.gh.accounts";
 import { lineBriefSchema } from "../../shared/agents-line.ts";
 import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts";
-import { statsAnswer, statsFixture } from "./stats-fixtures.ts";
+import { evaAnswer, statsAnswer, statsFixture } from "./stats-fixtures.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
 import { failedRow } from "./failed-row-fixture.ts";
@@ -868,6 +868,8 @@ out["apm.supervisor.summary"] = supervisorSummaryNow();
 let supervisorReads = 0;
 
 export const fixtureFor = (method: string, input?: unknown): unknown => {
+  // The method name is a string, so a --ref run still builds against a base that has no apm.eva.
+  if (method === "apm.eva") return evaAnswer(scenario, input as Parameters<typeof evaAnswer>[1]);
   if (method === agentStats.name && !(input as { pr?: number } | undefined)?.pr && scenario !== "kept" && scenario !== "pr-agents-stale") return statsAnswer(scenario, statsFixture(scenario), input as Parameters<typeof statsAnswer>[2]);
   if (method === "apm.supervisor.summary" && scenario === "supervisor-error" && supervisorReads++ === 0) throw new Error("apm-flow supervisor summary exited 1");
   if (method === "apm.supervisor.summary" && scenario !== "loading" && scenario !== "kept") return supervisorSummaryNow();
