@@ -50,6 +50,8 @@ test("config: the CLI and the board accept and reject the same guidance", () => 
     ["guidance: \"a\\u0085b\"", true],
     [`guidance: "${"x".repeat(4000)}"`, false],
     [`guidance: "${"x".repeat(4001)}"`, true],
+    [`guidance: "${"😀".repeat(3000)}"`, false],
+    [`guidance: "${"😀".repeat(4001)}"`, true],
   ];
   for (const [yaml, bad] of cases) {
     const text = withKeys(yaml);

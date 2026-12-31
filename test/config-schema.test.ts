@@ -113,6 +113,10 @@ test("config schema: guidance is a repository string of at most 4000 characters 
   assert.deepEqual(validateValue({ guidance: "Prefer small PRs.\n\tKeep tests next to code." }), { errors: [], warnings: [] });
   assert.deepEqual(validateValue({ guidance: "x".repeat(4000) }).errors, []);
   assert.deepEqual(validateValue({ guidance: "x".repeat(4001) }).errors, ["guidance: at most 4000 characters"]);
+  // The bound counts code points, as the JSON Schema maxLength does: 3000 emoji are 6000 UTF-16 units and pass.
+  assert.deepEqual(validateValue({ guidance: "😀".repeat(3000) }).errors, []);
+  assert.deepEqual(validateValue({ guidance: "😀".repeat(4000) }).errors, []);
+  assert.deepEqual(validateValue({ guidance: "😀".repeat(4001) }).errors, ["guidance: at most 4000 characters"]);
   assert.match(validateValue({ guidance: 42 }).errors[0], /^guidance: /);
   for (const bad of ["a\u0000b", "a\u001bb", "a\rb", "a\u007fb", "a\u0085b"]) assert.deepEqual(validateValue({ guidance: bad }).errors, ["guidance: no control characters except newline and tab"], JSON.stringify(bad));
   // The JSON Schema carries the same bound and refusal.

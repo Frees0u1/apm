@@ -148,6 +148,8 @@ export const notAKey = (key, hint = "") => {
 // The longest `guidance` value, in characters. The CLI and the board check it through guidanceErrors.
 export const GUIDANCE_MAX_LENGTH = 4000;
 // C0 controls except tab and newline, DEL and C1 controls. The same set as the JSON Schema `pattern` of a `noControl` string.
+// The length bound counts code points, the unit of JSON Schema `maxLength`: an emoji counts as one character.
+const tooLong = (s, max) => s.length > max && [...s].length > max;
 const hasControlChar = (s) => [...s].some((ch) => {
   const c = ch.codePointAt(0);
   return (c < 0x20 && c !== 0x09 && c !== 0x0a) || (c >= 0x7f && c <= 0x9f);
@@ -157,7 +159,7 @@ const NO_CONTROL_MESSAGE = "no control characters except newline and tab";
 // The error of a `guidance` value, or null. The hand-written CLI and board validators call it, so they agree with the schema check.
 export function guidanceErrors(value) {
   if (typeof value !== "string") return [`guidance: a string, not ${JSON.stringify(value)}`];
-  if (value.length > GUIDANCE_MAX_LENGTH) return [`guidance: at most ${GUIDANCE_MAX_LENGTH} characters`];
+  if (tooLong(value, GUIDANCE_MAX_LENGTH)) return [`guidance: at most ${GUIDANCE_MAX_LENGTH} characters`];
   if (hasControlChar(value)) return [`guidance: ${NO_CONTROL_MESSAGE}`];
   return [];
 }
@@ -555,7 +557,7 @@ export function validateValue(value, n = SCHEMA, at = []) {
 const checkString = (value, n, { errors, where }) => {
   if (typeof value !== "string") errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
   else if (n.min && value.length < n.min) errors.push(`${where}: must not be empty`);
-  else if (n.max !== undefined && value.length > n.max) errors.push(`${where}: at most ${n.max} characters`);
+  else if (n.max !== undefined && tooLong(value, n.max)) errors.push(`${where}: at most ${n.max} characters`);
   else if (n.noControl && hasControlChar(value)) errors.push(`${where}: ${NO_CONTROL_MESSAGE}`);
   else if (n.pattern && !new RegExp(n.pattern).test(value)) errors.push(`${where}: "${value}" does not match ${n.pattern}`);
 };
