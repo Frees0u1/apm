@@ -40,3 +40,13 @@ test("HELP names the flags that FLAGS accepts but had no help", () => {
   assert.match(HELP, /\n {2}engine permission <run\|supervisor> <request> deny\|once\|always\|answer [^\n]*--note <text>[^\n]*--answers[^\n]*--draft[^\n]*--shown/);
   assert.match(HELP, /\n {2}decide <id> <option> [^\n]*--on <signal>\[:<n>\]/);
 });
+
+test("HELP keeps the cleanup entries whole: each continuation stays with its own entry", () => {
+  const at = (s) => LINES.findIndex((l) => l.startsWith(s));
+  const orphans = at("  cleanup --orphans");
+  const session = at("  cleanup --session-tmp");
+  assert.ok(orphans >= 0 && session > orphans);
+  assert.match(LINES[orphans + 4], /something; --force removes those too/);
+  assert.match(LINES[orphans + 5], /Needs the engine's snapshot/);
+  assert.equal(session, orphans + 6);
+});
