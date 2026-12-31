@@ -666,6 +666,8 @@ test("broker: a capture is judged by its words: a provider name in a value list,
     'npm run screenshots -- --scenarios "" && rm -rf /etc', 'npm run screenshots -- --scenarios "$(id)"', 'npm run screenshots -- --steps "a: b=/etc/x"',
     'npm run screenshots -- --steps "a: b=~/x"', 'npm run screenshots -- --page https://example.com/x', 'npm run screenshots -- --steps "a; rm -rf /etc"',
     'npm run screenshots -- --steps "a ../b"', 'npm run screenshots -- ""', 'npm run screenshots -- --scenarios "" -y',
+    // An unquoted bracket is a glob: `.[.]/.[.]/x` matches `../../x` in bash before 5.2.
+    "npm run screenshots -- --out .[.]/.[.]/x", "npm run screenshots -- --steps a[b]", "npm run screenshots -- --out x[.][.]/y",
   ]) assert.notEqual(ask("implementer", bash(cmd)).decision, "approve", cmd);
 });
 
