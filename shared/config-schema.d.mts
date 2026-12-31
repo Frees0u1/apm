@@ -74,6 +74,11 @@ export interface Grant {
 
 export const KNOWN_PROVIDERS: string[];
 export const DISPATCH_ROLES: string[];
+export const MCP_SERVER_TYPES: string[];
+export const MCP_DEFAULT_ROLES: string[];
+export const MCP_OVERRIDE_MESSAGE: string;
+export function isMcpKey(key: string | string[]): boolean;
+export function mcpServerErrors(servers: unknown): string[];
 export const MODEL_ROLES: string[];
 export const EFFORT_LEVELS: string[];
 export const PERMISSION_MODES: string[];

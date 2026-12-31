@@ -21,6 +21,7 @@ import { kitStamp, kitVersionLines } from "./launcher.mjs";
 import { isRateLimitError } from "./snapshot.mjs";
 import { engineState } from "./state/index.mjs";
 import { stopAgent } from "./stop.mjs";
+import { sessionMcpServers } from "./mcp-servers.mjs";
 import { isTransportError } from "../../../shared/transport.mjs";
 import { noteGoodStart, noteTransportStartFailure } from "./host-health.mjs";
 
@@ -208,6 +209,9 @@ export async function createAgent(engine, run, backend, built) {
   const agentTitle = runTitle(withPr(run, job.pr), built.title);
   let launch = null; // the create options the session starts with, recorded in the binding
   const preConfine = (targetDir) => (launch = prepareWorktree(engine, run, built, targetDir));
+  // The values come from the engine's environment for this one call: never recorded in the run, the binding or an event.
+  const mcp = sessionMcpServers(engine.config, job.role, process.env);
+  for (const s of mcp.skipped) engineState(engine).events.append({ kind: "run.mcp", run: run.run, server: s.server, variables: s.variables }, engine.now());
   let handle;
   try {
     if (!built.worktree && built.cwd) preConfine(built.cwd);
@@ -216,6 +220,7 @@ export async function createAgent(engine, run, backend, built) {
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, preapproved: preapprovedTools(roleRules(engine.config, job.role, engine.now?.()), { blocks: (server, tool) => localLayer(engine).some((l) => l.decision && l.decision !== "allow" && grantCovers(l, job.role, `mcp ${server}/${tool}`)) }), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,
+      ...(Object.keys(mcp.servers).length ? { mcpServers: mcp.servers } : {}),
       preConfine,
     });
   } catch (error) {

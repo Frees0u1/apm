@@ -46,6 +46,24 @@
 # Linux: [notify-send, "{title}", "{message}"]
 # notify: []
 
+# MCP servers that the engine gives to agents when it starts them. Only this file sets them, never the repository
+# config or a profile. `env` and `headers` hold the NAMES of environment variables of the engine process, never
+# values. The engine reads each value when it starts an agent and stores it nowhere. A missing variable skips that
+# server for the start and adds a run.mcp event. `roles` default: implementer, planner, verifier, reviewer.
+# A repository can add or replace a server under repos.<owner/repo>.mcp.servers.
+# mcp:
+#   servers:
+#     docs:
+#       type: http
+#       url: https://mcp.example.com/mcp
+#       headers: { Authorization: DOCS_MCP_AUTHORIZATION }   # the variable holds the full value, for example "Bearer <token>"
+#       roles: [implementer, planner]
+#     tracker:
+#       type: stdio
+#       command: npx
+#       args: ["-y", "example-tracker-mcp"]
+#       env: [TRACKER_TOKEN]
+
 # Model tiers and commands of each provider adapter. The models, efforts and roles of a provider are in the machine
 # profile. The codex adapter has no built-in tiers: name the model ids that your account offers.
 # `command` lines are an opt-in, at your own risk: headless agents act on issue and PR text, which anyone who can

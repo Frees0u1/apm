@@ -51,6 +51,12 @@ export function reservedLoopbackPorts(env = process.env) {
   return [...ports];
 }
 
+export const MCP_SERVER_TYPES = ["stdio", "http", "sse"];
+export const MCP_DEFAULT_ROLES = ["implementer", "planner", "verifier", "reviewer"];
+// A server name fits the permission entry `mcp <server>/<tool>`: no slash, space or dot.
+const MCP_SERVER_NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9_-]*$";
+const ENV_NAME_PATTERN = "^[A-Z_][A-Z0-9_]*$";
+const HEADER_NAME_PATTERN = "^[A-Za-z0-9][A-Za-z0-9-]*$";
 const NOTIFY_CHANNELS = ["push", "inbox", "off"];
 const SUPERVISOR_MODE_NAMES = ["idle", "copilot", "autopilot"];
 const DURATION_PATTERN = "^\\d+(\\.\\d+)?(s|m|h|d)$";
@@ -199,7 +205,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 const HOME_OF_TOP = {
   repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
-  settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier"],
+  settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier", "mcp"],
 };
 const HOME_OF_CHILD = {
   review: { domains: "repo", criticalPaths: "repo", providers: "profile", maxReviewers: "profile" },
@@ -396,6 +402,18 @@ export const SCHEMA = setHomes(obj({
     },
     { scope: "policy" },
   ),
+  mcp: obj({
+    servers: map(obj({
+      type: oneOf(MCP_SERVER_TYPES, { doc: "stdio starts `command`; http and sse connect to `url`" }),
+      command: str({ min: 1, doc: "stdio only: the program to start" }),
+      args: list(str(), { doc: "stdio only: its arguments" }),
+      url: str({ min: 1, doc: "http and sse only: an http or https URL" }),
+      env: list(str({ pattern: ENV_NAME_PATTERN }), { doc: "stdio only: names of environment variables of the engine process. The engine reads each value at agent start and never stores it" }),
+      headers: map(str({ pattern: ENV_NAME_PATTERN }), { keyPattern: HEADER_NAME_PATTERN, doc: "http and sse only: header name to the name of an environment variable of the engine process that holds the full header value" }),
+      roles: list(oneOf(DISPATCH_ROLES), { min: 1, doc: `the roles that get the server (default: ${MCP_DEFAULT_ROLES.join(", ")})` }),
+      enabled: bool({ default: true, doc: "false keeps the entry and passes it to no agent" }),
+    }, { required: ["type"] }), { default: {}, keyPattern: MCP_SERVER_NAME_PATTERN, doc: "server name to entry. The engine passes the enabled servers of a role to Paseo as mcpServers when it starts an agent. Values of secrets stay in the engine environment: the config holds variable names only. Only settings.yml (and repos.<owner/repo> there) sets it" }),
+  }, { scope: "policy", doc: "MCP servers that the engine gives to agents at start (workflow/spec/config.md)" }),
   labels: list(
     obj({ name: str({ min: 1 }), group: oneOf(LABEL_GROUPS), color: str({ pattern: "^[0-9a-fA-F]{6}$" }), description: str(), aliases: list(str()) }, { required: ["name"] }),
     { scope: "repo", default: [] },
@@ -489,7 +507,7 @@ export const REPO_SETTINGS_KEYS = [
   "identity", "appSlug", "notifications",
   "engine.intervalSeconds", "engine.minTickGapSeconds", "engine.slowTickSeconds", "engine.cleanupArchivesPerTick", "engine.startRetry", "engine.transportFault",
   "verifier", "schedule", "followUps", "state.keepDays", "dispatch.nonBlocking",
-  "permissions.readable", "permissions.loopbackPorts", "permissions.policies",
+  "permissions.readable", "permissions.loopbackPorts", "permissions.policies", "mcp.servers",
 ];
 const REPO_NAME_PATTERN = "^[^/\\s]+/[^/\\s]+$";
 // The two keys that only settings.yml has (P3, P4); they are not keys of the effective config.
@@ -734,6 +752,32 @@ export function validateHomeFile(raw, { home, label }) {
   return { errors, warnings };
 }
 
+// The rules of each mcp.servers entry that need two fields at once: the fields that a type needs and refuses, and an
+// http(s) URL. The field types, names and roles are checked by the schema.
+export function mcpServerErrors(servers) {
+  const errors = [];
+  if (!isObj(servers)) return errors;
+  for (const [name, e] of Object.entries(servers)) {
+    if (!isObj(e) || !MCP_SERVER_TYPES.includes(e.type)) continue;
+    const at = `mcp.servers.${name}`;
+    const own = e.type === "stdio" ? ["command", "args", "env"] : ["url", "headers"];
+    const other = e.type === "stdio" ? ["url", "headers"] : ["command", "args", "env"];
+    if (e.type === "stdio" && e.command === undefined) errors.push(`${at}: type stdio needs command`);
+    if (e.type !== "stdio" && e.url === undefined) errors.push(`${at}: type ${e.type} needs url`);
+    for (const k of other) if (e[k] !== undefined) errors.push(`${at}.${k}: not valid with type ${e.type} (${own.join(", ")} apply)`);
+    if (e.type !== "stdio" && typeof e.url === "string") {
+      let ok = false;
+      try {
+        ok = ["http:", "https:"].includes(new URL(e.url).protocol);
+      } catch {
+        ok = false;
+      }
+      if (!ok) errors.push(`${at}.url: must be an http or https URL`);
+    }
+  }
+  return errors;
+}
+
 // Run-policy coherence (4.3): a role's provider is allowed; review providers are allowed; parseOnly providers never
 // receive work. `config` is the merged config (defaults filled or not). Returns error strings.
 export function coherence(config, env = process.env) {
@@ -811,6 +855,7 @@ export function coherence(config, env = process.env) {
       }
     });
   }
+  errors.push(...mcpServerErrors(config?.mcp?.servers));
   const rp = config?.review?.providers;
   if (Array.isArray(rp))
     for (const t of rp) {
@@ -909,6 +954,9 @@ export const RUNTIME_REQUIRED = { override: ["key", "value"], pause: [], hold: [
 
 // repoFile (a new entry): the repository file of the checkout, in the order of P6. With it, an override of a key whose
 // home is `repo` is refused too (P7). An entry that is already recorded passes without it, so it can still be extended.
+// mcp.servers start programs and name secrets, so a runtime override never sets it: only settings.yml does.
+export const MCP_OVERRIDE_MESSAGE = "runtime override: mcp.* has its home in settings.yml (it starts programs and names secrets). Set it there: apm-flow settings set mcp.servers.<name> <value>.";
+export const isMcpKey = (key) => splitKey(key)[0] === "mcp";
 export function overridesZone(key, value) {
   return key === "report.timeZone" || (key === "report" && value?.timeZone !== undefined);
 }
@@ -930,6 +978,7 @@ export function validateRuntimeEntry(e, { repoFile } = {}) {
     const n = nodeAt(e.key);
     if (STALE_KEYS[joinKey(splitKey(e.key))]) errors.push(`runtime override: ${STALE_KEYS[joinKey(splitKey(e.key))]}`);
     else if (overridesZone(e.key, e.value)) errors.push("Set report.timeZone in settings.yml without --repo.");
+    else if (isMcpKey(e.key)) errors.push(MCP_OVERRIDE_MESSAGE);
     else if (!n) errors.push(`runtime override: "${e.key}" is not a config key`);
     else if (n.scope === "repo") errors.push(`runtime override: "${e.key}" is a repository fact; change it in ${repoFile ?? ".github/apm/config.yml"} by PR`);
     // A value that reaches a key of the home `repo` counts too, also when the key named is a parent (`dispatch.backlog`).

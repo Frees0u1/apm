@@ -1,0 +1,37 @@
+// The MCP servers that the engine gives to an agent at start (config key mcp.servers; workflow/spec/config.md).
+// The config holds environment variable names only. This module reads their values from the engine's own environment,
+// for one backend.create call. It stores nothing: the caller must not record the returned values.
+
+import { MCP_DEFAULT_ROLES } from "../../../shared/config-schema.mjs";
+
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+const selected = (e, role) => isObj(e) && e.enabled !== false && (Array.isArray(e.roles) && e.roles.length ? e.roles : MCP_DEFAULT_ROLES).includes(role);
+// The names of the variables that an entry reads.
+const variablesOf = (e) => (e.type === "stdio" ? (e.env ?? []) : Object.values(e.headers ?? {}));
+const valuesOf = (names, env) => Object.fromEntries(names.map((n) => [n, env[n]]));
+
+// One entry in the shape of Paseo's McpServerConfig; every variable has a value.
+function resolveEntry(e, env) {
+  if (e.type === "stdio") {
+    return { type: "stdio", command: e.command, ...(e.args?.length ? { args: [...e.args] } : {}), ...(e.env?.length ? { env: valuesOf(e.env, env) } : {}) };
+  }
+  const headers = Object.entries(e.headers ?? {});
+  return { type: e.type, url: e.url, ...(headers.length ? { headers: Object.fromEntries(headers.map(([h, n]) => [h, env[n]])) } : {}) };
+}
+
+// The servers of `role` as Paseo `mcpServers` ({ <name>: { type, ... } }), and the servers left out because an
+// environment variable has no value: [{ server, variables }] with names only.
+export function sessionMcpServers(config, role, env = process.env) {
+  const servers = {};
+  const skipped = [];
+  const declared = config?.mcp?.servers;
+  if (!isObj(declared)) return { servers, skipped };
+  for (const [name, e] of Object.entries(declared)) {
+    if (!selected(e, role)) continue;
+    const variables = [...new Set(variablesOf(e).filter((n) => typeof env?.[n] !== "string" || env[n] === ""))];
+    if (variables.length) skipped.push({ server: name, variables });
+    else servers[name] = resolveEntry(e, env);
+  }
+  return { servers, skipped };
+}
