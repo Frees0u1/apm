@@ -483,7 +483,7 @@ node --experimental-strip-types --import ./test/setup.mjs --test test/eva-isolat
 
 The checks cover the steps below as follows:
 - Fresh install and upgrade give the prompts, policies, schedule and dispatch of the default config.
-- A static import walk from `bin/apm-flow.mjs`, `bin/cli.mjs` and the engine tick reaches no experiment module. A module is an experiment module when a folder or file name of its path is `experiment` or `experiments`. A lazy `import()` is not a static edge.
+- A static import walk from `bin/apm-flow.mjs`, `bin/cli.mjs`, every `lib("cli/<name>")` command module that `bin/cli.mjs` loads, the engine tick and `server/engine-host.ts` reaches no experiment module. A module is an experiment module when a folder or file name of its path is `experiment` or `experiments`. A lazy `import()` is not a static edge.
 - One engine tick, `scheduleStep` and `nonBlockingStep` add no experiment file, event, state file, GitHub call, model start, queue entry, decision or notification file.
 - The Phase 1 counts, the offline report and Stats work with no grant.
 - One grant for `replay` opens only `replay` for the exact repository. Another capability, another repository and a fork stay denied in `experimentGrant` and in `experimentDir`.

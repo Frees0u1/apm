@@ -169,7 +169,7 @@ const CLEAN_TICK_FILES = [
   "line/activity.json", "line/hot.json", "line/shards/<shard>.json", "line/writer.lock", "merge-queue.json", "queue.json", "retention.json",
   "runs/active.json", "stage-seen.json", "state.json", "supervisor.json", "usage-history.json", "usage.json", "watch.json",
 ].map((f) => `state/${f}`);
-const EXPERIMENT_FILE =/(^|\/)(experiments?|eva)(\/|$)/;
+const EXPERIMENT_FILE = /(^|\/)(experiments?|eva)(\/|$)/;
 const NOTIFY_FILE = /notif|inbox/;
 const shardless = (f) => f.replace(/shards\/.*\.json$/, "shards/<shard>.json");
 const unexpectedFiles = (a) => a.added.filter((f) => !CLEAN_TICK_FILES.includes(shardless(f)));
