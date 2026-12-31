@@ -43,6 +43,37 @@ Rules 1 to 3 come from the host overload incident of 2026-12-23 ([report](docs/r
 
 The verifier and the reviewers check rules 1, 2 and 4 on the PRs they apply to ([apm-verifier](agents/apm-verifier.md)).
 
+## Kit for All
+
+Users install the kit into their own repositories. This repository is only one of them. Keep two kinds of text apart:
+
+- **General user need**: behavior that users of any repository need. It belongs in the kit (`skills/`, `agents/`, `workflow/`, shipped docs).
+- **APM development preference**: a path, a stack assumption or a command that only this repository uses. It stays local: in [`.github/apm/config.yml`](.github/apm/config.yml), in `docs/` or in the contributor files.
+
+Rules for a change:
+
+- Old workflows keep working ([process rule 4](#process-rules)).
+- Experimental storage, computation and publication are off by default.
+- A concern about a violation names concrete evidence: a file and line in a shipped file, or a command that a user would run. A general worry is not evidence.
+- The rule adds no approval step to ordinary work. Nobody asks for a maintainer decision only because of this rule.
+
+How each role applies the rule:
+
+| Role | Application |
+|---|---|
+| Intake (`apm-request`) | Write the request as a user need. Put a local preference in the config request, not in the kit. |
+| Planning | Mark each file in the plan as shipped or local. Name a local fact as a config key, not as kit text. |
+| Implementation | Read a repository fact from `apm-flow config`. Do not write it into a shipped file. |
+| Review | Raise a finding only with the evidence named above. |
+| Verification | Check the diff of shipped files for APM-only paths, stack assumptions and commands. Fail only with evidence. |
+| Supervision | Treat a breach as a gap to file. Do not stop ordinary work for it. |
+| Follow-up | Report a breach with its file and line. |
+| Setup | Put machine and repository choices in the config files. Do not add them to the kit. |
+
+**General change.** A shipped skill needs the check commands of a repository. The change reads `checks` from `apm-flow config`. It does not write a fixed `npm` command into the skill.
+
+**Local exception.** The `client/**` screenshot capture stays in the `verification` entry of [`.github/apm/config.yml`](.github/apm/config.yml). Only this repository has that board client. The shipped lint ([`workflow/lib/lint.mjs`](workflow/lib/lint.mjs), `REPO_ONLY`) refuses such repository facts in shipped files.
+
 ## Changing a skill safely
 
 Skills and the verifier agent are installed into other people's agents. Users pick up changes with `apm-flow skills update`, and doctor tells them when they need to.
