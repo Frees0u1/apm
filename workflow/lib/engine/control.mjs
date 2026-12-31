@@ -353,7 +353,7 @@ export function pinnedTo(dir, dropped) {
 }
 
 // Why a provider cannot take work: the profile dropped it, a pause names it, or its quota is out. Empty when it can.
-function cannotTakeWork(engine, gates, status, provider) {
+export function cannotTakeWork(engine, gates, status, provider) {
   const reasons = [];
   if (providerDropped(engine.config, { draining: gates.draining }, provider)) reasons.push("not in the active profile");
   const paused = pausesOn(gates, provider);
@@ -388,14 +388,20 @@ export function pinnedHandoffs(engine, { issue = null, from = null }, now = engi
   return rows;
 }
 
+// Handoff targets with provider pauses marked unavailable, keeping NO_BROWSER intact so callers can filter it out.
+export function pausedHandoffTargets(engine, r, gates, now = engine.now()) {
+  return handoffTargets(engine, r, now).map((t) => {
+    if (t.detail === NO_BROWSER) return t;
+    const paused = pausesOn(gates, t.target);
+    return paused ? { ...t, available: false, detail: `paused: ${paused}` } : t;
+  });
+}
+
 // The target for a stuck issue: `to`, or the first other provider of the profile with quota that no pause names. A
 // target nobody can take throws NO_TARGET.
 export function pickHandoffTarget(engine, row, to = null, now = engine.now()) {
   const gates = runtimeGates(engine.store ?? null);
-  const targets = handoffTargets(engine, { provider: row.provider, role: row.role ?? "implementer", ref: { issue: row.issue ?? null } }, now).map((t) => {
-    const paused = pausesOn(gates, t.target);
-    return paused ? { ...t, available: false, detail: `paused: ${paused}` } : t;
-  });
+  const targets = pausedHandoffTargets(engine, { provider: row.provider, role: row.role ?? "implementer", ref: { issue: row.issue ?? null } }, gates, now);
   const pick = to ? targets.find((t) => t.target === to) : targets.find((t) => t.available);
   if (!pick) {
     const list = targets.map((t) => `${t.target}${t.available ? "" : ` (${t.detail})`}`).join(", ");
@@ -418,10 +424,11 @@ export function handOffIssues(engine, { issue = null, from = null, to = null, by
       // The resume message of a suspended run may have been delivered: it never gives way (Quota, spec/engine.md).
       if (row.delivering) throw new Error("a resume message of its suspended run may have been delivered; try again once the backend confirms it");
       const pick = pickHandoffTarget(engine, row, to, now);
-      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr }, now);
+      moveImplementer({ ...engine, state: st }, row.issue, pick.target, { by, why: `handed off by ${by}`, pr: row.pr, refuseIfActive: true }, now);
       st.events.append({ kind: "implementer.handoff", issue: row.issue, by, from: row.provider, to: pick.target }, now);
       return { issue: row.issue, from: row.provider, to: pick.target, available: pick.available };
     } catch (e) {
+      if (issue && e.code === "NOT_STUCK") throw e;
       return { issue: row.issue, from: row.provider, error: e.message };
     }
   });

@@ -11,8 +11,8 @@ import { pausedWork } from "../config/runtime.mjs";
 import { VERDICT_LABELS, issueFromBranch } from "../protocol.mjs";
 import { BLOCKED_STATE, DESIGN_STATE, placePrReview, REVIEW_STATE, WORKING_STATE } from "../../../shared/review-placement.mjs";
 import { allParticipatingTargets, parseTarget } from "../providers.mjs";
-import { capacityFor } from "./admit.mjs";
-import { configWarningsOf, handoffTargets, NO_BROWSER } from "./control.mjs";
+import { capacityFor, runtimeGates } from "./admit.mjs";
+import { cannotTakeWork, configWarningsOf, handoffTargets, NO_BROWSER, pausedHandoffTargets } from "./control.mjs";
 
 // The config warnings (a renamed key) as one preflight warn entry, read live from the config the panel was built with,
 // so they show before the first doctor run too. A cached doctor result with the same id already shows them.
@@ -33,7 +33,7 @@ import { readNarrative, readOutbox, readWatch, reportRates } from "./watch.mjs";
 import { pendingReviewJobs } from "./delivery.mjs";
 import { recoveryProviderStatus } from "./recovery.mjs";
 import { activeByRole, holdsSlot, isActive, listRuns, ownsTarget } from "./runs.mjs";
-import { listBindings } from "./implementers.mjs";
+import { listBindings, refusalOf, refusedEntries } from "./implementers.mjs";
 import { pendingAsks } from "./permissions.mjs";
 import { filingAsk, heldFilings } from "./filings.mjs";
 import { usageProviderId } from "./models.mjs";
@@ -48,7 +48,7 @@ import { engineAlerts, engineStale, readHealth, readQueue } from "./tick.mjs";
 import { engineVersionCheck, stateWarningCheck } from "../preflight.mjs";
 import { nonBlockingState } from "./non-blocking.mjs";
 import { hostFseventsd, hostThrottle } from "./host-load.mjs";
-import { attentionRuns, queuedList, recentPromotions } from "./cli.mjs";
+import { attentionRuns, normalizeQueued, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
 import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
@@ -89,6 +89,55 @@ export const slimRun = (r, engine, snap = null) => ({
   // Work that needs a browser is not offered a target that cannot run one: the board's button would move it there.
   handoff: r.state === "suspended" && engine ? handoffTargets(engine, r, engine.now()).filter((t) => t.detail !== NO_BROWSER) : null,
 });
+
+// Formats a reset timestamp (epoch ms or ISO string) as an ISO string, or null.
+function isoReset(v) {
+  if (typeof v === "number" && Number.isFinite(v)) return new Date(v).toISOString();
+  if (typeof v === "string" && v) return v;
+  return null;
+}
+
+function verdictOf(p, labels, config) {
+  if (p.complete !== false) return verifiedFor(p.comments || [], p.headRefOid, config) ?? "none";
+  if (labels.includes(VERDICT_LABELS.pass)) return "pass";
+  if (labels.includes(VERDICT_LABELS.fail)) return "fail";
+  return "none";
+}
+
+function preflightOf(preflight, cachedFailed, liveFailed, now) {
+  if (preflight) return { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] };
+  if (liveFailed.length) return { at: new Date(now).toISOString(), failed: liveFailed };
+  return null;
+}
+
+// Queued entries for the panel: queue.json jobs plus refused bound-implementer entries. A refused bound implementer
+// whose pinned provider cannot take work (and is not held by a dispatch-wide pause or an owning run) carries its
+// provider, reset time, and eligible handoff targets so the board's Task brief can offer Hand off before any card opens.
+function queuedForPanel({ config, dir, state, store = null, runs, bindings, now }) {
+  const jobs = normalizeQueued(readQueue(dir));
+  const refused = refusedEntries(bindings);
+  if (!refused.length) return jobs;
+  const gates = runtimeGates(store ?? null);
+  const engine = { config, dir, state, store, now: () => now };
+  const status = gates.paused.all ? null : recoveryProviderStatus(engine, now);
+  const byIssue = new Map(bindings.map((b) => [b.issue, b]));
+  const owningIssues = new Set(runs.filter((r) => r.role === "implementer" && r.ref?.issue != null && ownsTarget(r)).map((r) => r.ref.issue));
+  const enriched = refused.map((entry) => {
+    if (gates.paused.all || entry.issue == null || owningIssues.has(entry.issue)) return entry;
+    const b = byIssue.get(entry.issue);
+    if (!b || b.split || !b.provider || !refusalOf(b)) return entry;
+    const reasons = cannotTakeWork(engine, gates, status, b.provider);
+    if (!reasons.length) return entry;
+    const q = status(b.provider, { startWork: false });
+    const rawReset = q && !q.available ? q.resetsAt : null;
+    const factReset = b.refusal?.reasonFacts?.find((f) => f && typeof f === "object" && "resetsAt" in f && f.resetsAt)?.resetsAt ?? null;
+    const resetsAt = isoReset(rawReset ?? factReset);
+    const handoff = pausedHandoffTargets(engine, { role: "implementer", provider: b.provider, ref: { issue: b.issue } }, gates, now)
+      .filter((t) => t.detail !== NO_BROWSER);
+    return { ...entry, provider: b.provider, resetsAt, handoff };
+  });
+  return [...jobs, ...enriched];
+}
 
 // The runs of the "All · 24 h" window, newest admitted first: live ones, ones that need attention, and those updated
 // within RECENT_MS. The first two kinds are pinned: the panel never leaves them out.
@@ -257,7 +306,9 @@ export function supervisorStale({ lock, supMode, quiet, now = Date.now() }) {
   const oldest = Math.min(...times);
   if (now - oldest <= SUPERVISOR_STALE_MS) return null;
   const stored = lock?.lastDeliveredAt ?? null;
-  const delivered = typeof stored === "number" ? stored : typeof stored === "string" ? Date.parse(stored) : NaN;
+  let delivered = NaN;
+  if (typeof stored === "number") delivered = stored;
+  else if (typeof stored === "string") delivered = Date.parse(stored);
   if (stored != null && Number.isFinite(delivered) && now - delivered <= SUPERVISOR_STALE_MS) return null;
   return { pending: queue.length, oldestAt: new Date(oldest).toISOString(), lastDeliveredAt: Number.isFinite(delivered) ? new Date(delivered).toISOString() : null };
 }
@@ -343,9 +394,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       const labels = labelNames(p);
       if (p.isDraft || labels.includes("Working")) return false;
       const issue = issueFromBranch(config.branchPrefix, p.headRefName || "");
-      const verdict = p.complete === false
-        ? (labels.includes(VERDICT_LABELS.pass) ? "pass" : labels.includes(VERDICT_LABELS.fail) ? "fail" : "none")
-        : (verifiedFor(p.comments || [], p.headRefOid, config) ?? "none");
+      const verdict = verdictOf(p, labels, config);
       // The engine's own approval rule (a maintainer's newest review or approve command on the head): an approved PR
       // leaves toApprove even while its hold still says awaiting-approval (shared/review-placement.mjs).
       const approved = Boolean(approvalOf(p, config));
@@ -385,11 +434,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const liveFailed = [versionCheck, stateWarningCheck(health)].filter((c) => c && !c.ok)
     .map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
   liveFailed.push(...configWarnEntry(config, cachedFailed));
-  const panelPreflight = preflight
-    ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
-    : liveFailed.length
-      ? { at: new Date(now).toISOString(), failed: liveFailed }
-      : null;
+  const panelPreflight = preflightOf(preflight, cachedFailed, liveFailed, now);
   const staleBrief = supervisorStale({ lock, supMode, quiet, now });
 
   return {
@@ -455,7 +500,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
     queue: queued.length,
     // Each job waiting in queue.json, with admission's refusal reasons: the board words them on the issue's card and the PR's row.
-    queued: queuedList(dir),
+    queued: queuedForPanel({ config, dir, state, store, runs, bindings, now }),
     signals: pendingSignals(stateOf(dir)).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
     relays: recentRelays(dir, now, RECENT_MS),
@@ -627,9 +672,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       const labels = labelNames(p);
       if (p.isDraft || labels.includes("Working")) return false;
       const issue = issueFromBranch(config.branchPrefix, p.headRefName || "");
-      const verdict = p.complete === false
-        ? (labels.includes(VERDICT_LABELS.pass) ? "pass" : labels.includes(VERDICT_LABELS.fail) ? "fail" : "none")
-        : (verifiedFor(p.comments || [], p.headRefOid, config) ?? "none");
+      const verdict = verdictOf(p, labels, config);
       const approved = Boolean(approvalOf(p, config));
       const stateLabels = labels.filter((l) => l === REVIEW_STATE || l === DESIGN_STATE || l === WORKING_STATE || l === BLOCKED_STATE);
       const placed = placePrReview({
@@ -665,11 +708,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
     const liveFailed = [versionCheck, stateWarningCheck(c.health())].filter((x) => x && !x.ok)
       .map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
     liveFailed.push(...configWarnEntry(config, cachedFailed));
-    return preflight
-      ? { at: preflight.at ?? null, failed: [...cachedFailed, ...liveFailed] }
-      : liveFailed.length
-        ? { at: new Date(now).toISOString(), failed: liveFailed }
-        : null;
+    return preflightOf(preflight, cachedFailed, liveFailed, now);
   });
   c.profile = once(() => ({ name: store?.selection().name ?? null, overrides: c.live().filter((e) => e.kind === "override").length }));
   c.providers = once(() => providers(config, dir, c.runs(), c.live().filter((e) => e.kind === "pause"), now));
@@ -688,6 +727,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
   c.nonBlocking = once(() => nonBlockingState(st, config));
   c.hostThrottle = once(() => hostThrottle(st, now));
   c.hostFseventsd = once(() => hostFseventsd(st, now));
+  c.queuedList = once(() => queuedForPanel({ config, dir, state: st, store, runs: c.runs(), bindings: c.bindings(), now }));
   c.attention = once(() => attentionRuns(c.runs()).length);
   c.models = once(() => reportRates(c.runs(), now));
   c.alerts = once(() => engineAlerts(c.health(), now));
@@ -747,7 +787,7 @@ export function liveRunsPart(input) {
     runsTotal: shownRuns.length,
     runsMore: 0,
     runsCursor: null,
-    queued: queuedList(input.dir),
+    queued: c.queuedList(),
   };
 }
 
@@ -836,7 +876,7 @@ export function livePanelState(input) {
     capacity: c.capacity(),
     providers: c.providers(),
     queue: c.queued().length,
-    queued: queuedList(dir),
+    queued: c.queuedList(),
     signals: pendingSignals(c.st).length,
     promotions: [],
     relays: [],

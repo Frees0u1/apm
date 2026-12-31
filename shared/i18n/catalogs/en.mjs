@@ -416,5 +416,7 @@ export default {
     "kit.server.override-value": "An override needs a value.",
     "kit.server.specify-enabled": "Specify enabled or wait.",
     "kit.server.before-not-time": "before is not a time.",
+    "kit.server.handoff.already-started": "Implementer for #{issue} already started. Board refreshed.",
+    "kit.server.handoff.not-waiting": "#{issue} is no longer waiting for handoff. Board refreshed.",
   },
 };

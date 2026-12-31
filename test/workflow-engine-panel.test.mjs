@@ -23,7 +23,7 @@ import { formatPromotion, recentPromotions } from "../workflow/lib/engine/cli.mj
 import { appendEvent, readEvents, writeJson } from "../workflow/lib/engine/store.mjs";
 import { readQueue } from "../workflow/lib/engine/tick.mjs";
 import { queueView } from "../workflow/lib/engine/merge-queue.mjs";
-import { postEvent, setRefusal, stallBinding } from "../workflow/lib/engine/implementers.mjs";
+import { editBinding, postEvent, setRefusal, stallBinding } from "../workflow/lib/engine/implementers.mjs";
 import { filesState, memoryState } from "../workflow/lib/engine/state/index.mjs";
 import { setMode } from "../workflow/lib/supervisor-mode.mjs";
 
@@ -456,6 +456,64 @@ test("panel: queued also lists a bound implementer whose waiting events were ref
   assert.deepEqual(p.queued, [{ role: "implementer", phase: "revise", issue: 12, pr: 30, attempt: 1, at: new Date(T0).toISOString(), reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }]);
   stallBinding(state, 12, "needs a decision", T0);
   assert.deepEqual(panelState({ config, dir, store, now: T0 }).queued, []);
+});
+
+test("panel: refused bound implementer carries provider, resetsAt and handoff targets when its pinned provider cannot take work (#2647)", (t) => {
+  const { dir, store, config } = setup(t);
+  const multi = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex", "agy:gemini"], roles: {} } };
+  const state = filesState(dir);
+  const resetAt = T0 + 45 * 60_000;
+  // Bind issue 12 to claude with a queued revise event refused for quota (reset < 60m away, before any quota-handoff card).
+  postEvent(state, 12, { key: "r1", kind: "revise", head: "a".repeat(40), source: "verifier", pr: 30, text: "fix" }, T0);
+  editBinding(state, 12, (b) => ({ ...b, provider: "claude" }), T0);
+  setRefusal(state, 12, { kind: "revise", reasons: ["quota: claude unavailable"], selfClearing: true, pinWait: "claude" }, T0);
+  state.doc("quota-rejections").set({ claude: { retryAt: resetAt, observedAt: new Date(T0).toISOString() } });
+  // Pause agy:gemini so it is marked unavailable while codex stays available.
+  const agyPause = store.addRuntime({ kind: "pause", provider: "agy:gemini", reason: "maintenance", by: "alice", until: new Date(T0 + 3600_000).toISOString() });
+
+  const input = { config: multi, dir, store, now: T0 };
+  const full = panelState(input);
+  const live = livePanelState(input);
+  const runsPart = liveRunsPart(input);
+  for (const [name, q] of [["panelState", full.queued], ["livePanelState", live.queued], ["liveRunsPart", runsPart.queued]]) {
+    assert.equal(q.length, 1, name);
+    assert.equal(q[0].provider, "claude", name);
+    assert.equal(q[0].resetsAt, new Date(resetAt).toISOString(), name);
+    assert.deepEqual(q[0].handoff, [
+      { target: "codex", available: true, detail: null },
+      { target: "agy:gemini", available: false, detail: `paused: maintenance until ${new Date(T0 + 3600_000).toISOString()}, by alice` },
+    ], name);
+  }
+
+  // Dispatch-wide pause omits handoff.
+  const allPause = store.addRuntime({ kind: "pause", reason: "freeze", by: "alice", until: new Date(T0 + 3600_000).toISOString() });
+  assert.equal("handoff" in panelState(input).queued[0], false);
+  store.removeRuntime((e) => e.id === allPause.id, { by: "alice", reason: "done" });
+  store.removeRuntime((e) => e.id === agyPause.id, { by: "alice", reason: "done" });
+
+  // A suspended implementer run for the same issue omits queued handoff (the run row owns Hand off).
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", phase: "revise", issue: 12, pr: 30, provider: "claude", run: "run-s1", backend: { kind: "memory", agentId: "a1" } }, T0), T0);
+  transition(dir, "run-s1", "starting", {}, T0);
+  transition(dir, "run-s1", "running", {}, T0);
+  transition(dir, "run-s1", "ended", {}, T0);
+  transition(dir, "run-s1", "suspended", {}, T0);
+  assert.equal("handoff" in panelState(input).queued[0], false);
+});
+
+test("panel: capacity-only refusal on a bound implementer whose pinned provider can take work omits handoff and provider (#2647)", (t) => {
+  const { dir, store, config } = setup(t);
+  const multi = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {} } };
+  const state = filesState(dir);
+  postEvent(state, 12, { key: "r1", kind: "revise", head: "a".repeat(40), source: "verifier", pr: 30, text: "fix" }, T0);
+  editBinding(state, 12, (b) => ({ ...b, provider: "claude" }), T0);
+  setRefusal(state, 12, { kind: "revise", reasons: ["capacity: 2 of 2 implementer slots busy"], selfClearing: false }, T0);
+  const input = { config: multi, dir, store, now: T0 };
+  for (const [name, q] of [["panelState", panelState(input).queued], ["livePanelState", livePanelState(input).queued], ["liveRunsPart", liveRunsPart(input).queued]]) {
+    assert.equal(q.length, 1, name);
+    assert.equal("handoff" in q[0], false, name);
+    assert.equal("provider" in q[0], false, name);
+    assert.equal("resetsAt" in q[0], false, name);
+  }
 });
 
 test("panel: a PR whose verifier job is queued stays listed with the queue reason", (t) => {

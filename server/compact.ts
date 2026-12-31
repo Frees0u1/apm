@@ -68,8 +68,14 @@ export function compactRun(r: RunRow): Obj {
 const dropped = (r: RunRow) => FINISHED_STATES.includes(r.state) && !r.slot && !needsAttention(r) && !r.userWaitSuspended;
 
 function compactJob(j: QueuedJob): Obj {
-  const { attempt, selfClearing, reasons, ...rest } = j;
-  return { ...dropEmpty(rest, ["role"]), ...(attempt === 1 ? {} : { attempt }), ...(selfClearing ? { selfClearing } : {}), ...(reasons.length ? { reasons } : {}) };
+  const { attempt, selfClearing, reasons, handoff, ...rest } = j;
+  return {
+    ...dropEmpty(rest, ["role"]),
+    ...(attempt === 1 ? {} : { attempt }),
+    ...(selfClearing ? { selfClearing } : {}),
+    ...(reasons.length ? { reasons } : {}),
+    ...(Array.isArray(handoff) ? { handoff } : {}),
+  };
 }
 
 type RunsEvent = { repo: string; runs: RunRow[]; runsTotal: number; runsMore: number; runsCursor: string | null; queued: QueuedJob[]; error: string | null };

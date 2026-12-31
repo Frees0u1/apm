@@ -129,6 +129,22 @@ test("compact runs drop finished slotless rows, strip diagnostics and null field
   assert.deepEqual(parsed.runs.map((r) => r.run), ["r1", "r2", "r4", "r6", "r7"]);
   assert.deepEqual(compact.queued, [{ role: "verifier", pr: 10 }]);
   assert.equal(parsed.queued[0].attempt, 1);
+
+  // Queued implementer handoff metadata stays intact through compactRuns, including empty handoff arrays.
+  const handoffEvent = {
+    repo: REPO, runs: [], runsTotal: 0, runsMore: 0, runsCursor: null, error: null,
+    queued: [
+      { role: "implementer", phase: "revise", issue: 2600, pr: 2621, attempt: 1, at: AT, reasons: ["quota: claude unavailable"], selfClearing: true, provider: "claude", resetsAt: AT, handoff: [{ target: "codex", available: true, detail: null }] },
+      { role: "implementer", phase: "implement", issue: 2601, pr: null, attempt: 1, at: AT, reasons: ["quota: claude unavailable"], selfClearing: true, provider: "claude", resetsAt: null, handoff: [] },
+    ],
+  };
+  const compactHandoff = compactRuns(handoffEvent);
+  assert.deepEqual((compactHandoff.queued as Record<string, unknown>[])[0].handoff, [{ target: "codex", available: true, detail: null }]);
+  assert.deepEqual((compactHandoff.queued as Record<string, unknown>[])[1].handoff, []);
+  const parsedHandoff = runsFeedSchema.parse(compactHandoff);
+  assert.equal(parsedHandoff.queued[0].provider, "claude");
+  assert.equal(parsedHandoff.queued[0].resetsAt, AT);
+  assert.deepEqual(parsedHandoff.queued[1].handoff, []);
   for (const key of ["runsMore", "runsCursor", "error"]) assert.equal(key in compact, false, key);
   assert.equal(parsed.runsTotal, 7);
   // The row: no diagnostics, no null fields; the schema fills them back.

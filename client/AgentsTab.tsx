@@ -126,6 +126,6 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const inboxError = inboxGate?.state === "failed" ? { error: snap.inboxError ?? inboxGate.error, retry: inboxGate.retry } : null;
   return (
     <AgentsLine keptAt={keptSince(lineKey, line)} data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} inboxError={inboxError} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
-      brief={{ repo, runs: snap.runs, runtime: snap.runtime, me, a, toast }} />
+      brief={{ repo, runs: snap.runs, queued: snap.queued, runtime: snap.runtime, me, a, toast }} />
   );
 }
