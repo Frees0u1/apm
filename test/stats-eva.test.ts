@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { t } from "../client/i18n/index.ts";
 import { resolveStatsBounds } from "../client/stats-bounds.ts";
 import {
-  allEmpty, ciModel, classLabel, coverageText, emptySections, evaKeepsFresh, evaKnownFigures, evaSelection, evaView, failuresModel, FAILURE_CLASSES, FAILURE_TIERS, personModel,
+  allEmpty, ciModel, classLabel, coverageText, emptySections, evaKeepsFresh, evaKnownFigures, evaSelection, evaTopError, evaView, partialText, failuresModel, FAILURE_CLASSES, FAILURE_TIERS, personModel,
   picksKeptEva, qualityModel, reviewModel, tierLabel, type EvaResult,
 } from "../client/stats-eva.ts";
 import { evaStatsOk, type EvaStats } from "../shared/stats.ts";
@@ -193,7 +193,23 @@ test("state: failure isolation, kept figures under a failed read, partial, unava
   assert.equal(evaView({ bounds: week, data: ok, last: null, error: null }).kind, "figures");
 });
 
-test("isolation: a failed stats read keeps the Eva figures the board has, and a failed Eva read leaves the state of the stats alone", () => {
+test("a partial read that a later read failed shows one row with one Retry: the top error row is left out and the partial row holds the error", () => {
+  const ok = eva();
+  const stopped = { ...ok, complete: false, reason: "maxRecords", quality: null, reviews: null, ci: null, person: null, failures: null, change: null };
+  const both = evaView({ bounds: week, data: undefined, last: stopped, error: "boom" });
+  assert.equal(both.kind, "partial");
+  assert.equal(evaTopError(both), null, "no second error row, so no second Retry");
+  if (both.kind !== "partial") return;
+  const text = partialText(both, t);
+  assert.match(text, /boom/, "the partial row names the failed read");
+  assert.match(text, /maxRecords/, "and the limit");
+  const clean = evaView({ bounds: week, data: stopped, last: null, error: null });
+  assert.equal(clean.kind === "partial" ? partialText(clean, t) : "", t("stats.eva.partial", { reason: "maxRecords" }), "no error, only the limit notice");
+  assert.equal(evaTopError(evaView({ bounds: week, data: undefined, last: ok, error: "boom" })), "boom", "a whole read keeps its error row");
+  assert.equal(evaTopError(evaView({ bounds: week, data: undefined, last: null, error: "boom" })), "boom");
+});
+
+test("isolation:a failed stats read keeps the Eva figures the board has, and a failed Eva read leaves the state of the stats alone", () => {
   const ok = eva();
   // The stats read failed: the view asks only evaView, which never reads the stats state.
   assert.equal(evaKnownFigures(evaView({ bounds: week, data: ok, last: null, error: null })), true, "figures show beside a failed stats read");

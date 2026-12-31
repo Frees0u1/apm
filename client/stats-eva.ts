@@ -295,6 +295,16 @@ export function evaView(i: { bounds: StatsBounds | undefined; data: EvaResult | 
 // Whether the group shows beside a failed stats read: only when the board already has figures (or a partial notice) to show.
 export const evaKnownFigures = (view: EvaView): boolean => view.kind === "figures" || view.kind === "partial";
 
+// The error row above the figures. A partial view has its own row with its own Retry (`partialText`), so it gets none here.
+export const evaTopError = (view: EvaView): string | null =>
+  (view.kind === "failed" || view.kind === "figures") ? view.error : null;
+
+// The row of a read that stopped at its limit. A later failed read puts its error in the same row, so the group has one Retry.
+export function partialText(view: Extract<EvaView, { kind: "partial" }>, t: Translate): string {
+  const stop = t("stats.eva.partial", { reason: view.reason });
+  return view.error ? `${t("stats.eva.failed", { error: view.error })} ${stop}` : stop;
+}
+
 // The "Eva · updated 3h ago" of the group heading: from `computedAt`, with the same wording as the view's own age line.
 export const evaUpdated = (computedAt: string, t: Translate, now = Date.now()): string =>
   now - Date.parse(computedAt) < 60_000 ? t("stats.eva.updated.now") : t("stats.eva.updated.ago", { age: age(computedAt, now) });

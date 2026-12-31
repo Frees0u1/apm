@@ -8,7 +8,7 @@ import { useT, type MessageKey, type Translate } from "./i18n/index.ts";
 import { Btn, InlineError, IssueLink, Skeleton, TABULAR, useUi } from "./kit";
 import type { ViewWindow } from "./stats-bounds.ts";
 import {
-  ciModel, coverageText, emptySections, evaUpdated, failuresModel, personModel, qualityModel, reviewModel,
+  ciModel, coverageText, emptySections, evaTopError, evaUpdated, failuresModel, partialText, personModel, qualityModel, reviewModel,
   type EvaFigure, type EvaSection, type EvaView, type FailureRow, type PersonRow, type QualityModel, type ReviewCell,
 } from "./stats-eva.ts";
 import { labelWithDefinition, type TipId } from "./stats-kpis.ts";
@@ -223,7 +223,7 @@ export function EvaGroup({ view, window, repo, keptAt, onRetry }: EvaGroupProps)
   const t = useT();
   if (view.kind === "hidden") return null;
   const eva = view.kind === "figures" ? view.eva : null;
-  const error = view.kind === "failed" || view.kind === "figures" || view.kind === "partial" ? view.error : null;
+  const error = evaTopError(view);
   // Kept figures say they are old where "updated" would say when they were computed (a saved server read has its own computedAt).
   const updated = eva && keptAt === null ? evaUpdated(eva.computedAt, t) : null;
   let body: ReactNode;
@@ -243,9 +243,7 @@ export function EvaGroup({ view, window, repo, keptAt, onRetry }: EvaGroupProps)
   } else if (view.kind === "failed") {
     body = null;
   } else if (view.kind === "partial") {
-    // One Retry: a later failed read shows its error in the same row as the limit notice.
-    const stop = t("stats.eva.partial", { reason: view.reason });
-    body = <EvaRetry text={view.error ? `${t("stats.eva.failed", { error: view.error })} ${stop}` : stop} onRetry={onRetry} />;
+    body = <EvaRetry text={partialText(view, t)} onRetry={onRetry} />;
   } else {
     body = view.empty ? <Panel><EmptyLine text={t("stats.eva.empty")} /></Panel> : <Sections eva={view.eva} window={window} repo={repo} />;
   }
@@ -258,7 +256,7 @@ export function EvaGroup({ view, window, repo, keptAt, onRetry }: EvaGroupProps)
         {keptAt !== null ? <Text accessibilityRole="text" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("stats.eva.kept", { age: age(new Date(keptAt).toISOString()) })}</Text> : null}
         {updated ? <Text aria-live="polite" style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{updated}</Text> : null}
       </View>
-      {error && view.kind !== "partial" ? <EvaRetry text={t("stats.eva.failed", { error })} onRetry={onRetry} /> : null}
+      {error ?<EvaRetry text={t("stats.eva.failed", { error })} onRetry={onRetry} /> : null}
       {body}
     </View>
   );
