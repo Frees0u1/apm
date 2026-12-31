@@ -31,7 +31,7 @@ Before acceptance, record evidence for all children and the isolation checks bel
 Keep the Phase 1 board, CLI counts, manual report and local proposals available without experiment settings.
 Opening Stats or running a report must never start an experiment.
 Use the [local permissions](../../workflow/spec/config.md#eva-experiment-permissions) for every repository, including APM itself.
-The gate `experimentGrant` and the storage path `experimentDir` are available. The [isolation checks](../development.md#testing-eva-isolation) exist and run in CI.
+The gate `experimentGrant` and the storage path `experimentDir` are available. The command `npm run eva:cases` uses them for the `replay` capability. It stores frozen replay cases with finite limits for count, size and age. See [Replay case store](../../workflow/spec/report.md#replay-case-store) for the limits, cleanup and recovery steps. The [isolation checks](../development.md#testing-eva-isolation) exist and run in CI.
 Only a hand edit of `repos.<owner/repo>.experiments.eva` in `settings.yml` can grant. No apm-flow command writes it.
 
 | Capability | Scope of one grant |

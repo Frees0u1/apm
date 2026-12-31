@@ -470,7 +470,7 @@ Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRe
 
 ### Testing Eva isolation
 
-[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#eva-experiment-permissions) have a gate, `experimentGrant`, and a storage path, `experimentDir`. No experiment feature uses them yet.
+[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#eva-experiment-permissions) have a gate, `experimentGrant`, and a storage path, `experimentDir`. One experiment feature uses them: `npm run eva:cases -- --repo <owner/repo>` stores replay cases and needs the `replay` capability. Its limits, cleanup and recovery steps are in [Replay case store](../workflow/spec/report.md#replay-case-store).
 Do not add them to existing installations. Test each implementation in disposable repositories.
 
 The command for the isolation checks of this repository is:
