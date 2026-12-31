@@ -8,6 +8,7 @@ import test from "node:test";
 import { boundStart, repinForStart } from "../workflow/lib/engine/control.mjs";
 import { bindAgent, beginTurn, moveImplementer, readBinding } from "../workflow/lib/engine/implementers.mjs";
 import { queueStart, startJob } from "../workflow/lib/engine/launcher.mjs";
+import { intentReady } from "../workflow/lib/engine/recovery.mjs";
 import { fill } from "../workflow/lib/engine/queue.mjs";
 import { createRun, newRun, readRun, transition, updateRun } from "../workflow/lib/engine/runs.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -244,4 +245,37 @@ test("moveImplementer refuses under the run lock when a suspended run holds a re
   assert.throws(() => moveImplementer({ ...ctx.engine, state }, 12, "claude", { by: "alice", why: "test", pr: 30, guardIntent: true }), { code: "DELIVERING" });
   assert.equal(readBinding(state, 12).provider, "codex");
   assert.equal(readRun(ctx.dir, susp.run).state, "suspended");
+});
+
+test("intentReady writes the resume intent only while the run is suspended, so a cancelled run gets no resume message", async (t) => {
+  const ctx = setup(t, { launcher: false, issues: [issue(12, ["Working"])], prs: [bare(30, 12)] });
+  const agent = { status: "idle", sessionKey: "s-old" };
+  const intent = { id: "msg-1", at: new Date().toISOString() };
+  const ready = (r) => intentReady({ engine: ctx.engine, run: r, hold: r.suspension ?? {}, giveUp: () => {}, now: Date.now() }, {}, agent, intent);
+
+  // The hand-off cancelled the run after the tick read it: nothing is written and nothing is sent.
+  const cancelled = makeRun(ctx.dir, "suspended");
+  const stale = readRun(ctx.dir, cancelled.run);
+  transition(ctx.dir, cancelled.run, "cancelled");
+  assert.equal(await ready(stale), false);
+  assert.equal(readRun(ctx.dir, cancelled.run).suspension?.intent, undefined);
+
+  // The run is still suspended: the intent is written and the message may go.
+  const live = makeRun(ctx.dir, "suspended");
+  assert.equal(await ready(readRun(ctx.dir, live.run)), true);
+  assert.deepEqual(readRun(ctx.dir, live.run).suspension.intent, intent);
+});
+
+test("regression control (AC-6): without the re-pin, which is the behavior of the base, fill() refuses the start job on the paused pinned provider", async (t) => {
+  const ctx = setup(t, { launcher: false, issues: [issue(12, ["Working"])], prs: [bare(30, 12)] });
+  profile(ctx.engine, ["claude", "codex"]);
+  const store = attachStore(t, ctx.engine);
+  const state = filesState(ctx.dir);
+  bindIssue(state, 12, "codex");
+  store.addRuntime({ kind: "pause", provider: "codex", reason: "maintenance", by: "alice", until: new Date(ctx.engine.now() + 3600_000).toISOString() });
+  queueStart(ctx.dir, startJob({ role: "implementer", target: "12", pr: 30, phase: "revise", provider: "claude", by: "alice" }));
+
+  const out = await fill(ctx.engine, [], snap(ctx.engine));
+  assert.equal(out.admitted.length, 0);
+  assert.match(JSON.stringify(out.refused), /paused: codex/);
 });
