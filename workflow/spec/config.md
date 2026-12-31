@@ -37,17 +37,30 @@ The personal template includes the commented [single Claude subscription example
 
 After a GitHub repository rename, update the checkout's `origin` and the repository entry in the APM board's Settings. The CLI derives the runtime state directory (`${XDG_STATE_HOME:-~/.local/state}/apm/<owner>-<repo>/`) and GitHub App key directory (`${XDG_CONFIG_HOME:-~/.config}/apm/app/<owner>-<repo>/`) from the remote. With the supervisor and workers stopped, move those directories or give the new name a symlink to the existing directory. Local provider permission profiles are keyed by the checkout's Git common directory. Update any rules that explicitly name the old repository, then run `apm-flow doctor` from the checkout.
 
-## Planned Eva permissions
+## Eva experiment permissions
 
-[Project Eva](../../docs/project-eva/README.md#experimental-scope) defines a future contract. These keys are not available yet.
-Only a local maintainer can opt in through `repos.<owner/repo>.experiments.eva` in `settings.yml`.
-Require both `enabled: true` and an explicit true value for the requested capability.
-The proposed keys are `replay`, `issueIntake`, `strategyTrials` and `rollout`. Each defaults to false.
-Deny missing, invalid or unknown grants. Match the exact repository. A fork needs its own grant.
+[Project Eva](../../docs/project-eva/README.md#experimental-scope) defines the contract. The permission gate is available. No experiment feature uses it yet.
+Only a local maintainer can opt in through `repos.<owner/repo>.experiments.eva` in `settings.yml`. Edit the file by hand.
+The node is closed. Its keys are `enabled` and the capabilities `replay`, `issueIntake`, `strategyTrials` and `rollout`.
+Each value is `true` or `false`. Each key defaults to false.
 
-Check the source of the grant before loading experimental modules or accessing experimental state.
-Global settings, profiles, repository files, runtime overrides and agents cannot grant access.
-Initialization, migration and upgrade must preserve the disabled default. No repository gets an exception.
+`experimentGrant({ env, slug, capability })` in `workflow/lib/eva-gate.mjs` returns `{ allowed, reason }`.
+It allows a capability only when `enabled: true` and that capability is `true` for the exact repository. A fork needs its own grant.
+It denies, with a reason, a missing `settings.yml` (old layout), a file that cannot be read, a missing entry, an unknown or non-boolean key, an unknown capability and a missing grant.
+The gate reads the raw `settings.yml` again on each call. It never reads the effective config, keeps no cache and imports no experiment code.
+
+Each capability is unavailable until it passes the isolation checks of [#2736](https://github.com/Frees0u1/apm/issues/2736). A grant has no effect before then.
+
+`experiments` is not a config key. These rules keep every other source from granting:
+- The effective config never holds `experiments`. Every layer drops the key before the merge.
+- The key in the top-level `settings.yml`, a profile, the repository config or the old repository file gives a warning. The warning names `repos.<owner/repo>.experiments` in `settings.yml` as the only home.
+- `apm-flow settings set`, `unset` and `edit`, with or without `--repo`, refuse `experiments` and `repos.<owner/repo>.experiments`. So does the board writer. Nothing is written.
+- A runtime override cannot set the key, because it is not a schema key.
+- `init`, `migrate` and an upgrade never create a grant. They keep a node that a maintainer wrote by hand.
+- No supervisor mode, including Autopilot, can grant ([supervisor](supervisor.md#eva-experiment-authority)).
+
+Check the grant before loading experimental modules or accessing experimental state.
+No repository gets an exception.
 
 ## Layers, profiles and the runtime layer (config v2)
 

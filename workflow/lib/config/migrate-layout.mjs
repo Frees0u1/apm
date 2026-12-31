@@ -4,7 +4,7 @@
 // note. It writes nothing: it imports no write helper. A later change wires it into `migrate` and does the writes.
 import fs from "node:fs";
 import path from "node:path";
-import { applyRenamedKeys, HOME_FILES, homeOf, joinKey, keysOfHome, kitDefaults, misplacedByHome, nodeAt, REPO_SETTINGS_KEYS, splitKey, validateHomeFile } from "../../../shared/config-schema.mjs";
+import { applyRenamedKeys, EXPERIMENTS_KEY, HOME_FILES, homeOf, joinKey, keysOfHome, kitDefaults, misplacedByHome, nodeAt, REPO_SETTINGS_KEYS, splitKey, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { readPreferencesFile } from "../../../server/preferences.mjs";
@@ -264,7 +264,8 @@ function dropInactive(ctx) {
       }
     }
     for (const [key, value] of leaves(repoSettings(ctx.settingsRaw, r.slug))) {
-      if (openConflict(ctx, key)) continue;
+      // A grant is kept by settingsTarget, so it is not dropped.
+      if (key === EXPERIMENTS_KEY || key.startsWith(`${EXPERIMENTS_KEY}.`) || openConflict(ctx, key)) continue;
       if (!same(value, plannedValue(ctx, r.slug, key))) ctx.dropped.push({ repo: r.slug, profile: null, key, value, why: "repos entry of settings.yml for a repository in the old layout; the old loader did not read it" });
     }
   }
@@ -420,7 +421,12 @@ function settingsTarget(ctx) {
   }
   const repos = structuredClone(isObj(ctx.settingsRaw.repos) ? ctx.settingsRaw.repos : {});
   // An entry of a repository in the old layout was never read. The values it holds that differ from the plan are in `dropped`.
-  for (const slug of ctx.repos.keys()) delete repos[slug];
+  // The gate reads the raw file (workflow/lib/eva-gate.mjs), so a grant that a maintainer wrote by hand is kept (workflow/spec/config.md).
+  for (const slug of ctx.repos.keys()) {
+    const grant = isObj(repos[slug]) ? repos[slug][EXPERIMENTS_KEY] : undefined;
+    delete repos[slug];
+    if (grant !== undefined) repos[slug] = { [EXPERIMENTS_KEY]: grant };
+  }
   for (const [slug, entries] of ctx.perRepoEntries) {
     repos[slug] = isObj(repos[slug]) ? repos[slug] : {};
     for (const [key, value] of entries) setIn(repos[slug], key, structuredClone(value));

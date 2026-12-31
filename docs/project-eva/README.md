@@ -30,9 +30,11 @@ Before acceptance, record evidence for all children and the isolation checks bel
 
 Keep the Phase 1 board, CLI counts, manual report and local proposals available without experiment settings.
 Opening Stats or running a report must never start an experiment.
-Use the [proposed local permissions](../../workflow/spec/config.md#planned-eva-permissions) for every repository, including APM itself.
+Use the [local permissions](../../workflow/spec/config.md#eva-experiment-permissions) for every repository, including APM itself.
+The gate `experimentGrant` is available. Each capability stays unavailable until it passes the isolation checks below.
+Only a hand edit of `repos.<owner/repo>.experiments.eva` in `settings.yml` can grant. No apm-flow command writes it.
 
-| Planned capability | Scope of one grant |
+| Capability | Scope of one grant |
 | --- | --- |
 | `replay` | Collect bounded cases and run isolated checks. |
 | `issueIntake` | Publish eligible proposals after replay passes and publication checks succeed. |

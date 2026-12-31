@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
-import { HOME_FILES, homeOf, notAKey, REPO_SETTINGS_KEYS, splitKey, validateHomeFile, writableKey } from "../shared/config-schema.mjs";
+import { EXPERIMENTS_KEY, EXPERIMENTS_REFUSAL, HOME_FILES, homeOf, notAKey, REPO_SETTINGS_KEYS, splitKey, validateHomeFile, writableKey } from "../shared/config-schema.mjs";
 import { firstLine } from "../shared/helpers.mjs";
 import { configHome, settingsPath } from "./apm-paths.mjs";
 import { atomicWrite } from "./atomic-write.mjs";
@@ -71,6 +71,8 @@ const repoKeyAllowed = (key) => REPO_SETTINGS_KEYS.some((a) => key === a || key.
 function settingsPathOf(key, value, repo) {
   const parts = splitKey(key);
   if (!parts.length) throw new Error("settings: a key is needed");
+  // A grant is a hand edit of settings.yml only (workflow/lib/eva-gate.mjs): every form of the key is refused.
+  if (parts[0] === EXPERIMENTS_KEY || (parts[0] === "repos" && parts.includes(EXPERIMENTS_KEY))) throw new Error(`${key}: ${EXPERIMENTS_REFUSAL}.`);
   if (!repo && ["profiles", "repos"].includes(parts[0])) {
     throw new Error(`${key}: ${parts[0] === "profiles" ? "the profile selection is not a settings value. Use apm-flow profile use <name>" : "set a value for one repository with --repo <owner/repo>"}.`);
   }
