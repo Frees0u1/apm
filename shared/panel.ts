@@ -71,6 +71,9 @@ export const denialSchema = z.object({ shape: z.string(), rule: z.string() });
 export type Denial = z.infer<typeof denialSchema>;
 
 // A compact `apm.runs` row leaves out each null field (`compactRun` in server/compact.ts), so each one defaults to null here.
+const handoffTargetSchema = z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() });
+export type HandoffTarget = z.infer<typeof handoffTargetSchema>;
+
 export const runRowSchema = z.object({
   run: z.string(), role: z.string(), phase: z.string().nullable().optional(), ref: ref.default(null), state: z.string(), attempt: z.number(),
   provider: z.string().nullable().default(null), model: z.string().nullable().default(null),
@@ -88,7 +91,7 @@ export const runRowSchema = z.object({
   routed: z.object({ at: z.string().optional(), next: z.string().optional(), by: z.string().optional() }).passthrough().nullable().default(null),
   queueReason: queueReasonSchema.nullable().optional(),
   // A run waiting for quota: the other providers of the profile it can be handed off to, with their quota now.
-  handoff: z.array(z.object({ target: z.string(), available: z.boolean(), detail: z.string().nullable() })).nullable().optional(),
+  handoff: z.array(handoffTargetSchema).nullable().optional(),
   // Non-blocking mode: a run suspended while waiting on user judgment (slot released), or answered and queued to resume.
   userWaitSuspended: userWaitSuspendedSchema.nullable().optional(),
 });
@@ -328,6 +331,10 @@ export const queuedJobSchema = z.object({
   // The follow-up a `follow-up` job reports on; null for other jobs and in a panel from an older engine.
   followUp: z.string().nullable().optional(),
   attempt: z.number().default(1), at: z.string().nullable().default(null), reasons: z.array(z.string()).default([]), reasonFacts: z.array(z.unknown().nullable()).optional(), selfClearing: z.boolean().default(false),
+  // A refused bound implementer whose pinned provider cannot take work: its pinned provider, quota reset time, and eligible handoff targets.
+  provider: z.string().nullable().optional(),
+  resetsAt: z.string().nullable().optional(),
+  handoff: z.array(handoffTargetSchema).nullable().optional(),
 });
 export type QueuedJob = z.infer<typeof queuedJobSchema>;
 

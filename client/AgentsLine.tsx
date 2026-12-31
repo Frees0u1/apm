@@ -9,7 +9,7 @@ import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, Text, View } from "react-native";
 import { agentWho, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
-import { boothChips, type EngineChipAction, type RunRow, type RuntimeEntry } from "../shared/contracts";
+import { boothChips, type EngineChipAction, type QueuedJob, type RunRow, type RuntimeEntry } from "../shared/contracts";
 import { EngineChips } from "./EngineChips";
 import { OpenRunsContext } from "./RepoEngines";
 import { FeedRetry } from "./FeedGate";
@@ -63,7 +63,7 @@ const REST = { restDisplacementThreshold: 0.5, restSpeedThreshold: 0.5 };
 
 // What the task brief a robot or a crate opens needs: the repository, the runs feed (the rows its actions act on), the
 // runtime, who the maintainer is, and the action runner.
-export type BriefEnv = { repo: string; runs: RunRow[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
+export type BriefEnv = { repo: string; runs: RunRow[] | null; queued?: QueuedJob[] | null; runtime: RuntimeEntry[] | null; me: string | null; a: Act; toast: ToastApi };
 // `push`: the line's push feed (apm.line.changed) failed or stalled, so the line no longer follows the engine until Retry.
 // `inboxError`: the shell's inbox feed failed or stalled before its first event; Retry retries the shell subscription.
 // `keptAt`: the save time while the line on screen is kept data (client/kept-read.ts).
@@ -101,7 +101,7 @@ export function AgentsLine(p: LineProps) {
       <UiContext.Provider value={factory}>
         <Line {...p} onRobot={onRobot} onCrate={onCrate} onShip={onShip} onIssue={onIssue} profile={profile} onProfile={setProfile} />
       </UiContext.Provider>
-      <TaskBrief repo={p.brief.repo} target={target} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={p.openAgent} onClose={() => setTarget(null)} />
+      <TaskBrief repo={p.brief.repo} target={target} runs={p.brief.runs} queued={p.brief.queued ?? null} runtime={p.brief.runtime} me={p.brief.me} a={p.brief.a} toast={p.brief.toast} openAgent={p.openAgent} onClose={() => setTarget(null)} />
     </>
   );
 }

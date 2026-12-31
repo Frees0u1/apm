@@ -1777,6 +1777,8 @@ The headline of the selected run has two lines. Line 1 gives who and when: `Star
 
 A run that waits for quota shows one line: `Waiting for <pool> quota · resets <time>`. The reset part is left out when the time is unknown. The Hand off buttons follow this line.
 
+A queued implementer turn whose pinned provider cannot take work (out of quota, paused, or dropped from the active profile) shows its wait reason and **Hand off** buttons in the task brief even when no run row exists or the selected run has ended, as long as no active or suspended implementer run owns the issue. Quota waits show the reset time in the report zone. Paused targets are labeled `(paused)`. Selecting a target calls `apm.work.handoff` to move only that issue, disables buttons while busy, and closes the sheet on completion or refresh when the turn has already started. Existing `quota-handoff` decision card timing and suspended-run **Hand off** controls stay unchanged.
+
 Cancel asks once. The first press shows **Yes, cancel** and a quiet **Keep**. **Yes, cancel** cancels the run and archives its agent. **Keep** goes back to **Cancel run** and does not close the sheet.
 
 A payload from an older engine has none of the fold fields (`slotWait`, `cause`, `stale`, `actor`, `reason`, `count`). The sheet draws it with the words and icons above, and without the rows that need those fields.

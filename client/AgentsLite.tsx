@@ -66,7 +66,7 @@ export function AgentsLite(p: Props) {
             attention={{ ...attention, onRetry: retry }} history={{ rows: historyRows, loading: historyLoading, error: more.error, kept: historyKeptAt !== null, onRetry: retry }}
             onOpen={setSheet} openAgent={p.openAgent} onSettings={p.onSettings ?? (() => {})} />
         </View>
-        <TaskBrief repo={p.repo} target={sheet ? rowBrief(sheet, runTitle(sheet)) : null} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
+        <TaskBrief repo={p.repo} target={sheet ? rowBrief(sheet, runTitle(sheet)) : null} runs={feed.data?.runs ?? null} queued={feed.data?.queued ?? null} runtime={runtime.data?.entries ?? null} me={me} a={a} toast={toast} openAgent={p.openAgent} onClose={() => setSheet(null)} />
       </ScrollView>
     </View>
   );

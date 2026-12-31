@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "brief-stale", "history", "history-invalid", "lite", "planned", "planned-shut"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "brief-stale", "brief-queued", "history", "history-invalid", "lite", "planned", "planned-shut"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -120,10 +120,23 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   // brief-stale: the robot's run is suspended as stale credentials, so its task brief shows the Hand off line with the reason and the command.
   const staleReason = { substate: "queued: stale credentials", kind: "stale-credentials", pool: "claude", provider: "claude", retryAt: null };
   const staleRuns = [run("implementer", "suspended", { run: "run-i219", agentId: "run-i219", provider: "claude", queueReason: staleReason, handoff: [{ target: "codex", available: true, detail: null }] })];
-  const lineRuns = state === "live" ? [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running")]
-    : state.startsWith("brief") ? [run("implementer", "running", { run: "run-i219", agentId: "run-i219", provider: "codex", model: "gpt-5" })]
-    : [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running"), run("planner", "running")];
-  const runs = state === "brief-stale" ? staleRuns : lineRuns;
+  let lineRuns = [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running"), run("planner", "running")];
+  if (state === "live") lineRuns = [run("implementer", "suspended", { queueReason: quotaReason }), run("verifier", "running")];
+  else if (state.startsWith("brief")) lineRuns = [run("implementer", "running", { run: "run-i219", agentId: "run-i219", provider: "codex", model: "gpt-5" })];
+  let runs = lineRuns;
+  if (state === "brief-stale") runs = staleRuns;
+  else if (state === "brief-queued") runs = [];
+  let queuedJobs: Record<string, unknown>[] = [];
+  if (state === "live") {
+    queuedJobs = [{ role: "planner", phase: null, issue: 214, pr: null, attempt: 1, at: null, reasons: [], selfClearing: false }];
+  } else if (state === "brief-queued") {
+    queuedJobs = [{
+      role: "implementer", phase: "revise", issue: 219, pr: 241, attempt: 1, at: iso(now - 10 * min),
+      reasons: ["quota: claude unavailable (5h 100% >= 90%)"], selfClearing: true,
+      provider: "claude", resetsAt: iso(now + 45 * min),
+      handoff: [{ target: "codex", available: true, detail: null }, { target: "agy:gemini", available: false, detail: "paused: maintenance" }],
+    }];
+  }
   // An empty line: nothing runs, waits or queues.
   if (state === "empty") {
     return {
@@ -136,7 +149,7 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
   return {
     "apm.engine.status": status,
     "apm.inbox": { repo: "acme/widgets", decisions: [], permissions: [permission], noVerdict: [], mergeQueue, error: null },
-    "apm.runs": { repo: "acme/widgets", runs, runsTotal: runs.length, runsMore: 0, runsCursor: null, queued: state === "live" ? [{ role: "planner", phase: null, issue: 214, pr: null, attempt: 1, at: null, reasons: [], selfClearing: false }] : [], error: null },
+    "apm.runs": { repo: "acme/widgets", runs, runsTotal: runs.length, runsMore: 0, runsCursor: null, queued: queuedJobs, error: null },
     "apm.runtime": { repo: "acme/widgets", entries: [{ id: "h1", kind: "hold", at: iso(now - 40 * min), by: "maintainer", reason: "release freeze", issue: 47 }, ...(quota ? [{ id: "h2", kind: "hold", at: iso(now - 30 * min), by: "supervisor", pr: 930 }] : [])], error: null },
   };
 }
@@ -145,6 +158,10 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
 // under the error banner.
 export function agentsFixture(state: AgentsState): { data: LineData | null; loading: boolean; error: string | null } {
   switch (state) {
+    case "brief-queued": return {
+      data: { ...live, crates: live.crates.map((c) => c.issue !== 219 ? c : { ...c, agents: [], idle: { status: "Queued", reason: "Waiting for claude quota", tone: "warn", queued: true } }) },
+      loading: false, error: null,
+    };
     case "crowded": return {
       data: { ...live, crates: live.crates.map((c) => c.issue !== 212 ? c : { ...c, agents: [
         agent("run-r212", "reviewer", "codex", "attention", "gpt-5"), agent("run-r212b", "reviewer", "claude", "running", "opus"),
@@ -183,8 +200,12 @@ export function agentsFixture(state: AgentsState): { data: LineData | null; load
     case "many": {
       // 26 backlog items nobody works on yet: they fold into the queue lane.
       const extra = Array.from({ length: 26 }, (_, n) => {
-        const station: Station = n < 12 ? "plan" : n < 22 ? "implement" : "verify";
-        const trail = station === "plan" ? [] : station === "implement" ? [ok("plan", t(9, n))] : [ok("plan", t(9, n)), ok("implement", t(11, n), 400 + n)];
+        let station: Station = "verify";
+        if (n < 12) station = "plan";
+        else if (n < 22) station = "implement";
+        let trail: Stamp[] = [ok("plan", t(9, n)), ok("implement", t(11, n), 400 + n)];
+        if (station === "plan") trail = [];
+        else if (station === "implement") trail = [ok("plan", t(9, n))];
         return crate(300 + n, `Backlog item ${n + 1}`, station, t(11, 59 - n), [], station === "verify" ? [400 + n] : [], trail);
       });
       return { data: { ...live, crates: [...live.crates, ...extra] }, loading: false, error: null };

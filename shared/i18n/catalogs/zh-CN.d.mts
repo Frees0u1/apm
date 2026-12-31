@@ -414,6 +414,8 @@ type Messages = {
   readonly "kit.server.override-value": string;
   readonly "kit.server.specify-enabled": string;
   readonly "kit.server.before-not-time": string;
+  readonly "kit.server.handoff.already-started": string;
+  readonly "kit.server.handoff.not-waiting": string;
 };
 
 declare const catalog: {

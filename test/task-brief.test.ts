@@ -6,7 +6,7 @@ import { FACTORY } from "../client/agents-line.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { createI18n, t } from "../client/i18n/index.ts";
 import { rowOfRecord, type RunRow } from "../shared/contracts.ts";
-import { badgeOf, OTHER, handOffText, staleCredentialsText, headlineAge, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, carriesDiagnostics, withDiagnostics, type BriefRow } from "../client/task-brief.ts";
+import { badgeOf, OTHER, handOffTargetLabel, handOffText, queuedHandoffOf, queuedWaitText, staleCredentialsText, headlineAge, headlineText, briefActions, briefIssue, briefView, crateBrief, issueBrief, robotBrief, rowBrief, selectedRun, span, carriesDiagnostics, withDiagnostics, type BriefRow } from "../client/task-brief.ts";
 
 const T = Date.parse("2026-12-18T10:00:00.000Z");
 const iso = (min: number) => new Date(T + min * 60_000).toISOString();
@@ -392,4 +392,38 @@ test("a row from a run record or a page carries its diagnostics, so the brief re
   const noEvidence = rowOfRecord({ run: "r2", role: "implementer", ref: { issue: 7, pr: null }, state: "failed", times: {}, delivery: { source: "report" } })!;
   assert.equal(carriesDiagnostics(noEvidence), true);
   assert.equal(carriesDiagnostics(rowOfRecord({ run: "r2", role: "implementer", ref: null, state: "failed", times: {} })!), false);
+});
+
+test("queuedHandoffOf selects a refused queued implementer only when no active or suspended run owns the issue (#2647)", () => {
+  const job = {
+    role: "implementer", phase: "revise", issue: 2600, pr: 2621, attempt: 1, at: iso(0),
+    reasons: ["quota: claude unavailable"], selfClearing: true, provider: "claude", resetsAt: iso(45),
+    handoff: [{ target: "codex", available: true, detail: null }],
+  };
+  const noHandoff = { ...job, issue: 2601, handoff: undefined };
+  assert.equal(queuedHandoffOf(2600, [job, noHandoff], []), job, "no run row: selects queued implementer");
+  assert.equal(queuedHandoffOf(2600, [job], [row("ended", { ref: { issue: 2600, pr: 2621 } })]), job, "ended run: still selects queued implementer");
+  assert.equal(queuedHandoffOf(2600, [job], [row("running", { ref: { issue: 2600, pr: 2621 } })]), null, "active run hides queued handoff");
+  assert.equal(queuedHandoffOf(2600, [job], [row("suspended", { ref: { issue: 2600, pr: 2621 } })]), null, "suspended run keeps its own Hand off");
+  assert.equal(queuedHandoffOf(2601, [job, noHandoff], []), null, "entry without handoff is ignored");
+});
+
+test("queuedWaitText and handOffTargetLabel format quota, pause, and dropped reasons in English and zh-CN (#2647)", () => {
+  const base = { role: "implementer", phase: "revise", issue: 2600, pr: 2621, attempt: 1, at: iso(0), reasons: [] as string[], selfClearing: true, provider: "claude", resetsAt: null as string | null, handoff: [] };
+  const quotaJob = { ...base, reasons: ["quota: claude unavailable"], resetsAt: "2026-12-31T00:30:00.000Z" };
+  assert.match(queuedWaitText(t, quotaJob, Date.parse("2026-12-31T00:00:00.000Z"), "Asia/Singapore"), /Waiting for claude quota · resets .*08:30/);
+  const pausedAndQuota = { ...base, reasons: ["paused: claude (maintenance)", "quota: claude unavailable (5h 100% >= 90%)"], resetsAt: "2026-12-31T00:30:00.000Z" };
+  assert.match(queuedWaitText(t, pausedAndQuota, Date.parse("2026-12-31T00:00:00.000Z"), "Asia/Singapore"), /Waiting on claude \(paused\) · Waiting for claude quota · resets .*08:30/);
+  assert.equal(queuedWaitText(t, { ...base, reasons: ["paused: maintenance"] }, NOW), "Waiting on claude (paused)");
+  assert.equal(queuedWaitText(t, { ...base, reasons: ["provider policy: claude is not in the active profile"] }, NOW), "claude is not in the active profile");
+  assert.equal(handOffTargetLabel(t, { target: "codex", available: true, detail: null }), "Hand off to codex");
+  assert.equal(handOffTargetLabel(t, { target: "agy:gemini", available: false, detail: "paused: maintenance" }), "Hand off to agy:gemini (paused)");
+  assert.equal(handOffTargetLabel(t, { target: "muse", available: false, detail: "no quota" }), "Hand off to muse (no quota)");
+
+  const i18n = createI18n(CATALOGS);
+  i18n.setLanguage("zh-CN");
+  assert.match(queuedWaitText(i18n.t, pausedAndQuota, Date.parse("2026-12-31T00:00:00.000Z"), "Asia/Singapore"), /等待 claude（已暂停） · 等待 claude 额度 · .*08:30重置/);
+  assert.equal(queuedWaitText(i18n.t, { ...base, reasons: ["paused: maintenance"] }, NOW), "等待 claude（已暂停）");
+  assert.equal(queuedWaitText(i18n.t, { ...base, reasons: ["provider policy: claude is not in the active profile"] }, NOW), "claude 不在当前配置档中");
+  assert.equal(handOffTargetLabel(i18n.t, { target: "agy:gemini", available: false, detail: "paused: maintenance" }), "交接给 agy:gemini（已暂停）");
 });
