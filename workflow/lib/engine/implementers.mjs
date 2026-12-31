@@ -143,14 +143,15 @@ export function syncMainText(cause, base) {
     "- Self-review: add an entry whose range ends at the merge head. Run `git show --remerge-diff <merge commit>` and state its result. Count only the conflict resolution of the merge, not the code it brings in.",
     "- Tests: run the full suite on the merge head. Make the local test record name that head.",
     "- Verification: make the Verification artifacts (for example an engine trace or screenshots) cover that head, or state why they do not apply.",
-    "Then push, and hand back awaiting-approval: the new head is verified and approved anew.",
     "A merge alone does not build an accepted design. If the accepted design of this PR is not built yet, build it in this turn. Or state the reason for design-only: a `Design-only reason:` line in the PR body and the same reason in your report.",
+    "Then push, and hand back awaiting-approval only after that: the new head is verified and approved anew.",
   ].join("\n");
 }
 
 // The text of the event that the accept of a design draft makes (a maintainer signal that starts an implement turn on a PR).
 export const acceptText = (pr) => [
   `The maintainer accepted the design on PR #${pr}.`,
+  `Also address every open maintainer comment on PR #${pr}.`,
   "Build the accepted design on this same PR. This is the default.",
   "A merge with the default branch, or a fix of a conflict, is not the build.",
   "Hand back design-only (`Refs #<n>`) only for a stated reason, for example a build too large for one PR that needs a split. Put a `Design-only reason:` line in the PR body and give the same reason in your report.",

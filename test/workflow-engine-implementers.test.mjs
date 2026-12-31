@@ -91,6 +91,7 @@ test("accept turn: the accept event and a sync-main event on one PR tell the imp
   assert.equal(accept.kind, "implement");
   assert.match(accept.text, /accepted the design on PR #30/);
   assert.match(accept.text, /Build the accepted design on this same PR/);
+  assert.match(accept.text, /address every open maintainer comment on PR #30/);
   assert.match(accept.text, /not the build/);
   assert.match(accept.text, /Design-only reason:/);
   // Other events keep their old text.
@@ -104,6 +105,7 @@ test("accept turn: the accept event and a sync-main event on one PR tell the imp
   const text = impl.turnText({ kind: plan.kind, head: H1, previousHandoverHead: null, events: plan.events }).join("\n");
   assert.match(text, /Build the accepted design on this same PR/);
   assert.match(text, /A merge alone does not build an accepted design/);
+  assert.ok(text.indexOf("A merge alone does not build") < text.indexOf("Then push, and hand back"), "the build line comes before the hand-back instruction");
 });
 
 test("budgets: past a bounded loop the binding stalls; the maintainer's next event lifts it", (t) => {
