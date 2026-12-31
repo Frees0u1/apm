@@ -1,4 +1,4 @@
-// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,history --themes light,dark --sizes wide,phone --ref origin/main --lang zh-CN --motion reduce --frames press,view,sheet,move,follow-up-report,count,settings,agents,day-change --to Stats --from "For you"]
+// npm run screenshots [-- --out <dir> --views tasks,reviews,agents,sidebar --states live,history --themes light,dark --sizes wide,phone --ref origin/main --lang zh-CN --motion reduce --frames press,view,sheet,move,follow-up-report,count,settings,agents,day-change,flip --to Stats --from "For you"]
 // Renders client/ (the real ApmScreen on react-native-web, fixture data, no Paseo) in the installed Chrome and writes one
 // PNG per view, size and theme to <dir> (default .apm/tmp/shots), named <view>-<size>-<theme>.png. With --ref <git ref> the
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
@@ -71,7 +71,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change", "flip"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -359,6 +359,14 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await shoot(1); // the card footer
     await click(moveRe); await page.waitForTimeout(700);
     await shoot(1); // the open sheet with its action rows
+  } else if (name === "flip") {
+    // The claude card of the Machine page turns to its sliders, then Escape turns it back (English labels only).
+    await page.getByRole("button", { name: /^Machine/ }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(800);
+    const session = page.getByRole("button", { name: /^claude: pauses at/ }).first();
+    await session.scrollIntoViewIfNeeded({ timeout: 3000 });
+    await shoot(1); await session.click({ timeout: 3000 }); await shoot(16);
+    await page.keyboard.press("Escape"); await shoot(12);
   } else if (name === "exit-ship" || name === "exit-plan") {
     // The line moves one step (harness ?then=): crate 223 ships, or crate 214 finishes Plan. The frames film the exit.
     await shoot(1); await page.evaluate("window.__next()"); await shoot(60);

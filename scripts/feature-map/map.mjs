@@ -119,7 +119,10 @@ export const GROUPS = [
     controls: [["Cancel", '{t("common.cancel")}'], ["Save", '{t("followUp.editSchedule.saveA11y")}']],
   },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
-  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProvidersPanel", sheets: [["Profile picker", '{t("engine.providers.title")}']], controls: [["Active profile", '{t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name })}'], ["Provider mode (Auto or Off)", '{mode === "auto" ? control.autoLabel : control.offLabel}']] },
+  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProvidersPanel", sheets: [["Profile picker", '{t("engine.providers.title")}']], controls: [["Active profile", '{t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name })}']] },
+  { view: "Machine page", file: "QuotaThresholds.tsx", component: "AutoSwitch", controls: [["Auto switch", "{label}"]] },
+  { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdButtons", controls: [["Threshold (Session or Week)", '{t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, timeOf) })}']] },
+  { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdBack", controls: [["Threshold slider (Session or Week)", "{t(SLIDER_A11Y[field])}"], ["Cancel threshold edit", '{t("engine.thresholds.cancel")}'], ["Save thresholds", "{t(doneWord(saving, failed))}"]] },
   { view: "Supervisor today", file: "SupervisorDay.tsx", component: "SupervisorDay", controls: [["Open defect list", '{t("supervisor.day.summary", { figures: supervisorFigures(day).map((f) => `${f.value} ${t(f.labelKey).toLowerCase()}`).join(", ") })}']] },
   { view: "Supervisor defects", file: "SupervisorDay.tsx", component: "DefectsSheet", sheets: [["Defects sheet", '{t("supervisor.day.defectsTitle")}']], controls: [["Open defect issue", '{t("supervisor.day.openIssue", { n: d.issue, title: d.title })}']] },
   { view: "Machine page", file: "QuotaMeters.tsx", component: "QuotaMeters", controls: [["Speed gauge", "{label}"]] },
@@ -458,7 +461,6 @@ export const GROUPS = [
 // name is in both.
 export const PROPOSED = [
   { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry supervisor day"] },
-  { title: "Machine page thresholds", design: 2681, implement: 2681, prototype: "design/provider-thresholds.html", names: ["Machine page › Session threshold", "Machine page › Week threshold", "Machine page › Session threshold slider", "Machine page › Week threshold slider", "Machine page › Save thresholds", "Machine page › Cancel threshold edit", "Machine page › Auto switch"] },
 ];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.

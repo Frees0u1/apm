@@ -11,6 +11,7 @@ import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
 import { issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipContent } from "./info-tip";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
+import { clampPercent, PERCENT_ACTION_STEP, PERCENT_MAX, PERCENT_MIN, percentAt, percentStep, SLIDER_THUMB, thumbCenter } from "./thresholds";
 import { hoverStep, linkColor } from "./tint";
 import { TABULAR, lift, menuPlacement, optical, radius, space, tabStep, type } from "./tokens";
 
@@ -81,6 +82,8 @@ const IDLE: PressLook = { pressed: false, hovered: false, focused: false, disabl
 // The outer Pressable gets no browser outline: the inner ring is the one focus indicator. `title` is react-native-web's hover tooltip. `style` is one ViewStyle (or a function of the state); `dim={false}` keeps an inert control at full opacity; `hover={false}` drops the hover step.
 export function Press({ style, disabled, dim = true, hover = true, children, onPressIn, onPressOut, onFocus, onBlur, ...rest }: Omit<PressableProps, "style" | "children"> & {
   style?: ViewStyle | ((s: PressLook) => ViewStyle); title?: string; dim?: boolean; hover?: boolean; children?: ReactNode | ((s: PressLook) => ReactNode);
+  // React 19 passes a ref as a prop; `...rest` gives it to the Pressable (focus moves, docs/design.md 14.7).
+  ref?: (el: unknown) => void;
 }) {
   const { c, reduceMotion } = useUi();
   const scale = usePressScale(reduceMotion);
@@ -592,6 +595,46 @@ export function Switch({ value, onValueChange, label, disabled }: { value: boole
         <Animated.View style={{ width: 16, height: 16, borderRadius: radius.card, backgroundColor: c.surface0, transform: [{ translateX: x }] }} />
       </View>
     </Press>
+  );
+}
+
+// A percent slider, 1 to 100, step 1 (docs/design.md 14.3). A drag or a press on the track moves only this value.
+// Keyboard (web): arrows ±1, PageUp and PageDown ±10, Home 1, End 100. A screen reader's increment and decrement move ±5.
+// The press target is 44 px high. `focusRef` lets the parent move focus to the slider.
+export function PercentSlider({ value, onChange, label, hint, disabled, focusRef }: {
+  value: number; onChange(v: number): void; label: string; hint?: string; disabled?: boolean; focusRef?: (el: unknown) => void;
+}) {
+  const { c, compact } = useUi();
+  const [width, setWidth] = useState(0);
+  const height = compact ? 32 : 28;
+  const fill = disabled ? c.foregroundMuted : c.accent;
+  const setAt = (x: number) => { if (!disabled && width) onChange(percentAt(x, width)); };
+  const onKeyDown = (e: { key: string; preventDefault(): void }) => {
+    const to = disabled ? null : percentStep(value, e.key);
+    if (to === null) return;
+    e.preventDefault();
+    onChange(to);
+  };
+  const webProps = Platform.OS === "web" ? ({ onKeyDown, tabIndex: disabled ? -1 : 0 } as object) : {};
+  const slop = (44 - height) / 2;
+  return (
+    <View ref={focusRef as never} accessible accessibilityRole="adjustable" accessibilityLabel={label} accessibilityHint={hint}
+      accessibilityValue={{ min: PERCENT_MIN, max: PERCENT_MAX, now: value, text: `${value}%` }} accessibilityState={{ disabled: !!disabled }}
+      accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+      onAccessibilityAction={(e) => {
+        if (disabled) return;
+        onChange(clampPercent(value + (e.nativeEvent.actionName === "increment" ? PERCENT_ACTION_STEP : -PERCENT_ACTION_STEP)));
+      }}
+      hitSlop={{ top: slop, bottom: slop }}
+      onStartShouldSetResponder={() => !disabled} onMoveShouldSetResponder={() => !disabled} onResponderTerminationRequest={() => false}
+      onResponderGrant={(e) => setAt(e.nativeEvent.locationX)} onResponderMove={(e) => setAt(e.nativeEvent.locationX)}
+      onLayout={(e) => setWidth(e.nativeEvent.layout.width)} {...webProps}
+      style={{ height, justifyContent: "center" }}>
+      <View pointerEvents="none" style={{ height: 4, marginHorizontal: SLIDER_THUMB / 2, borderRadius: radius.pill, backgroundColor: c.surface2, overflow: "hidden" }}>
+        <View style={{ width: `${((value - PERCENT_MIN) / (PERCENT_MAX - PERCENT_MIN)) * 100}%`, height: 4, backgroundColor: fill }} />
+      </View>
+      <View pointerEvents="none" style={{ position: "absolute", left: thumbCenter(value, width) - SLIDER_THUMB / 2, width: SLIDER_THUMB, height: SLIDER_THUMB, borderRadius: radius.pill, backgroundColor: c.surface0, borderWidth: 2, borderColor: fill }} />
+    </View>
   );
 }
 

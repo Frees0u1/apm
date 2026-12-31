@@ -900,6 +900,8 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
     return { runs: waiting, more: 0, cursor: waiting.at(-1)?.run ?? null };
   }
   if (method === "apm.runs.page") return historyPage((input as { before?: string } | undefined)?.before);
+  // A threshold save on the Machine page fails, so the back shows its failed state (docs/design.md 14.5).
+  if (method === "apm.machine.quota.set") throw new Error("settings.yml is locked by another apm-flow; try again");
   if (!(method in out)) throw new Error(`No screenshot fixture for ${method}`);
   if ((scenario === "loading" || scenario === "kept") && (board(method) || (scenario === "kept" && keptMethods.has(method)))) return new Promise(() => {});
   if (scenario === "error" && board(method)) throw new Error("GitHub returned 502");

@@ -204,6 +204,10 @@ test("quota set: the new layout writes quota.* to settings.yml and the backlog s
   // A per-provider pause is a settings value too.
   ok(cli(root, "quota", "set", "--provider", "codex", "--pause", "70"));
   assert.match(read(SETTINGS), /codex:\n {6}pausePercent: 70/);
+  // loadConfig names the layer of each quota key that a file sets: the board's threshold source.
+  const sources = loadConfig(root).v2.quotaSources;
+  assert.equal(sources["quota.providers.codex.pausePercent"].layer, "settings");
+  assert.equal(sources["quota.weeklyAskPercent"], undefined, "no file sets it: the kit default");
 });
 
 test("quota set refuses an old selection before writing", () => {

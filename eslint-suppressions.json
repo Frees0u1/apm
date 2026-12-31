@@ -635,10 +635,15 @@
   },
   "shared/panel.ts": {
     "complexity": {
-      "count": 3
+      "count": 2
     },
     "no-nested-ternary": {
       "count": 10
+    }
+  },
+  "shared/provider-tiles.ts": {
+    "complexity": {
+      "count": 1
     }
   },
   "shared/progress.ts": {

@@ -25,6 +25,15 @@ export const exitMs = (feel: Feel) => Math.round(FEELS[feel].ms * EXIT_RATIO);
 // A pressed control shrinks to this and springs back.
 export const PRESS_SCALE = 0.97;
 
+// The provider card flip (docs/design.md 14.4): a timing turn, not a spring, so the turn reads as a turn. The turn back
+// is about 65% of the turn in. Reduced motion: a crossfade of FLIP_FADE_MS in place. The saved check mark holds, then fades.
+export const FLIP_IN = { ms: 480, bezier: [0.3, 0.6, 0.2, 1] } as const;
+export const FLIP_OUT = { ms: 320, bezier: [0.4, 0, 0.2, 1] } as const;
+export const FLIP_FADE_MS = 150;
+export const FLIP_PERSPECTIVE = 900;
+export const SAVED_HOLD_MS = 1600;
+export const SAVED_FADE_MS = 200;
+
 // Under reduce motion translate and scale land at once; only opacity still fades.
 export type Channel = "opacity" | "translate" | "scale";
 export const reduced = (channel: Channel, reduceMotion: boolean) => reduceMotion && channel !== "opacity";
