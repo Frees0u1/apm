@@ -1507,3 +1507,14 @@ These names apply to the [prototype](design/stats.html) only. Move them to the l
 - Stats › Show more issues
 - Stats › Retry Eva figures
 - Stats › Retry supervisor day
+
+## Proposed controls for Machine page thresholds (#2681)
+
+These names apply to the [prototype](design/provider-thresholds.html) only. Move them to the live map in #2681.
+
+- Machine page › Pause threshold
+- Machine page › Weekly alert threshold
+- Machine page › Pause threshold slider
+- Machine page › Weekly alert threshold slider
+- Machine page › Save thresholds
+- Machine page › Cancel threshold edit
