@@ -470,14 +470,14 @@ Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRe
 
 ### Testing Eva isolation
 
-[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#planned-eva-permissions) are proposals.
+[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#eva-experiment-permissions) have a gate. No experiment feature uses it yet.
 Do not add them to existing installations. Test each implementation in disposable repositories.
 
 1. Capture ordinary startup, an engine tick, Stats, a manual report and delivery of a user issue. Record imports, file activity, timers, calls and queue use.
 2. Repeat with no grant, a conflicting profile and Autopilot. Assert no additional experiment activity. Compare prompts, checks and scheduling.
 3. Enable only the capability under test for one repository. Use a fake publisher. Check that another repository on the same machine stays unchanged.
 4. Run outside the engine tick. Set finite time, CPU, memory, disk, concurrency and quota limits. Exhaust each budget and introduce user work. Verify that experiments yield and use no delivery slots.
-5. Revoke permission during a run and restart. Verify that workers stop and no publication repeats. Reconcile pending effects under [supervisor authority](../workflow/spec/supervisor.md#planned-eva-authority).
+5. Revoke permission during a run and restart. Verify that workers stop and no publication repeats. Reconcile pending effects under [supervisor authority](../workflow/spec/supervisor.md#eva-experiment-authority).
 6. Remove only owned scratch files and expired cases. Check that ordinary history and unresolved recovery records survive. Document the supported controls, limits and cleanup procedure with each implementation.
 7. Run steps 1 and 2 as a CI job. The job must fail when an experiment module loads, or when a file, timer, call or queue entry appears with no grant.
 8. Add bypass tests for the permission gate. Try each source that must not grant: global settings, a profile, a committed file, a runtime override, an agent, `init`, a migration and each supervisor mode, Autopilot too. Assert that each attempt is refused.

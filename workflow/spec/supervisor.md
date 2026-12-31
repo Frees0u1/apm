@@ -4,9 +4,10 @@ The supervisor is the repository-level advisor and unattended operator. It repla
 
 Section 9 lists the few places that still read the legacy name `overseer`. All other names, in code and in emitted data, say `supervisor`.
 
-## Planned Eva authority
+## Eva experiment authority
 
-For [Eva experiments](../../docs/project-eva/README.md#who-can-act), supervisor mode only restricts an existing [local grant](config.md#planned-eva-permissions).
+For [Eva experiments](../../docs/project-eva/README.md#who-can-act), supervisor mode only restricts an existing [local grant](config.md#eva-experiment-permissions).
+No mode can write or change the grant. `experimentGrant` reads only the hand-edited `settings.yml`, never the supervisor mode.
 Even Autopilot cannot opt in. Recheck the grant, mode, scope and current authority before each side effect.
 On revocation, stop new work, publication retries and expansion. Reconcile only recorded effects within remaining recovery authority.
 Never restart a trial during recovery. If authority is insufficient, preserve the record and request one maintainer decision for the unresolved effect.
