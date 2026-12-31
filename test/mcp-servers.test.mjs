@@ -170,6 +170,16 @@ test("AC-3, AC-4, AC-5: a start passes the servers to create(), records only nam
   assert.ok(!JSON.stringify(agent.metadata).includes(SECRET) && !JSON.stringify(agent.labels).includes(SECRET));
 }));
 
+test("AC-5: a create error that echoes a value is redacted before the run records it", withEnv(ENV, async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.config = { ...engine.config, mcp: { servers: SERVERS } };
+  mem.create = (spec) => {
+    throw new Error(`bad option ${JSON.stringify(spec.mcpServers)}`);
+  };
+  await tick(engine);
+  for (const f of files(dir)) assert.ok(!fs.readFileSync(f, "utf8").includes(SECRET), `${f} holds the secret`);
+}));
+
 test("AC-5: apm-flow config and config explain print variable names, never a value", withEnv(ENV, () => {
   const m = machine();
   m.settings(`mcp:\n  servers:\n    docs: {type: http, url: "https://mcp.example.test/mcp", headers: {Authorization: APM_TEST_DOCS_AUTH}}\n`);

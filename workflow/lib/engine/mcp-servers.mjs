@@ -20,6 +20,12 @@ function resolveEntry(e, env) {
   return { type: e.type, url: e.url, ...(headers.length ? { headers: Object.fromEntries(headers.map(([h, n]) => [h, env[n]])) } : {}) };
 }
 
+// The text with every value of `servers` replaced, for an error message that a backend may build from its create options.
+export function redactMcpValues(text, servers) {
+  const values = Object.values(servers ?? {}).flatMap((s) => [...Object.values(s.env ?? {}), ...Object.values(s.headers ?? {})]);
+  return values.reduce((t, v) => (v ? t.split(v).join("[redacted]") : t), String(text ?? ""));
+}
+
 // The servers of `role` as Paseo `mcpServers` ({ <name>: { type, ... } }), and the servers left out because an
 // environment variable has no value: [{ server, variables }] with names only.
 export function sessionMcpServers(config, role, env = process.env) {

@@ -21,7 +21,7 @@ import { kitStamp, kitVersionLines } from "./launcher.mjs";
 import { isRateLimitError } from "./snapshot.mjs";
 import { engineState } from "./state/index.mjs";
 import { stopAgent } from "./stop.mjs";
-import { sessionMcpServers } from "./mcp-servers.mjs";
+import { redactMcpValues, sessionMcpServers } from "./mcp-servers.mjs";
 import { isTransportError } from "../../../shared/transport.mjs";
 import { noteGoodStart, noteTransportStartFailure } from "./host-health.mjs";
 
@@ -224,6 +224,8 @@ export async function createAgent(engine, run, backend, built) {
       preConfine,
     });
   } catch (error) {
+    // A backend can build its message from the create options: no MCP value goes into the run note.
+    if (error instanceof Error && Object.keys(mcp.servers).length) error.message = redactMcpValues(error.message, mcp.servers);
     const at = engine.now();
     const quota = quotaRejection(run.provider, error?.message, at, at, run.quotaRecoveries);
     if (quota) return suspendRun(engine, run, quota, null);
