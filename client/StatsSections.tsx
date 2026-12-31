@@ -1,7 +1,7 @@
 // The sections of the Stats view that docs/design.md 13.3 adds or changes: the section heading with its info tip, Delivery by day and
 // Where the cost went. Figures come from the pure models in client/stats-kpis.ts.
 import { Icon } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import type { AgentStats, DeliveryStats, IssueRow } from "../shared/stats.ts";
 import { minutes, money } from "../shared/stats-view.mjs";
@@ -23,8 +23,13 @@ export function StatsTip({ tip, window }: { tip: TipId; window: ViewWindow }) {
 export function Section({ tip, window, title, children }: { tip: TipId; window: ViewWindow; title: string; children: ReactNode }) {
   const { c } = useUi();
   const t = useT();
+  // react-native-web maps `nativeID` to the element id and reads `aria-describedby` (its types do not list it), while a hint on a
+  // plain container is not read. So the definition is a hidden Text that the section points to.
+  const id = `section-${useId()}`;
+  const describedBy = { "aria-describedby": id } as object;
   return (
-    <View accessibilityHint={tipText(tipContent(tip, window, t), t)} style={{ gap: space[2] }}>
+    <View {...describedBy} style={{ gap: space[2] }}>
+      <Text nativeID={id} style={{ display: "none" }}>{tipText(tipContent(tip, window, t), t)}</Text>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
         <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{title}</Text>
         <StatsTip tip={tip} window={window} />

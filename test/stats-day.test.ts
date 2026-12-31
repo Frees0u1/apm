@@ -53,7 +53,7 @@ test("stats day: a fresh answer is kept when it is no saved read, echoes the bou
   assert.equal(keepsFresh({ status: "ok", since: "2026-12-21T05:00:00+00:00", bounds: day1 }, day1, "2026-12-21T05:00:00.000Z"), true, "two spellings of one instant");
 });
 
-test("stats day: a placeholder stays for the same repository, except across Last days", () => {
+test("stats day: a placeholder stays only for the same repository, window and zone, and for Last day the same day", () => {
   const dayKey = (b: typeof day1) => statsQueryKey(BASE, "a/b", "yesterday", b);
   assert.equal(keepsPlaceholder(dayKey(day1), dayKey(day2), "a/b"), false, "a new day");
   assert.equal(keepsPlaceholder(dayKey(day1), dayKey({ ...day1, timeZone: "Europe/Berlin" }), "a/b"), false, "a new zone");
@@ -62,9 +62,12 @@ test("stats day: a placeholder stays for the same repository, except across Last
   const w2 = statsQueryKey(BASE, "a/b", "7d", laterWeek);
   const month = statsQueryKey(BASE, "a/b", "30d", resolveStatsBounds("30d", NOW, TOKYO));
   assert.equal(keepsPlaceholder(w, w2, "a/b"), true, "a refresh keeps the figures until the new read answers");
-  assert.equal(keepsPlaceholder(w, month, "a/b"), true, "7d to 30d");
-  assert.equal(keepsPlaceholder(w, dayKey(day1), "a/b"), true, "7d to Last day");
-  assert.equal(keepsPlaceholder(dayKey(day1), w, "a/b"), true, "Last day to 7d");
+  assert.equal(keepsPlaceholder(w, month, "a/b"), false, "7d to 30d: the 7-day figures must not stand under the 30-day text");
+  assert.equal(keepsPlaceholder(w, dayKey(day1), "a/b"), false, "7d to Last day");
+  assert.equal(keepsPlaceholder(dayKey(day1), w, "a/b"), false, "Last day to 7d");
+  const berlin = statsQueryKey(BASE, "a/b", "7d", { ...laterWeek, timeZone: "Europe/Berlin" });
+  assert.equal(keepsPlaceholder(w, berlin, "a/b"), false, "a rolling window of another zone");
+  assert.equal(keepsPlaceholder(statsQueryKey(BASE, "a/b", "7d", undefined), statsQueryKey(BASE, "a/b", "7d", undefined), "a/b"), true, "no bounds, same window");
   assert.equal(keepsPlaceholder(statsQueryKey(BASE, "c/d", "7d", undefined), month, "a/b"), false, "another repository");
   assert.equal(keepsPlaceholder(undefined, month, "a/b"), false, "no previous query");
 });

@@ -25,7 +25,8 @@ import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { keptOptions, keptSince, readKept } from "./kept-read";
 import { reportDayStart } from "./report-day.ts";
 import { dayStartOf, keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "./stats-day.ts";
-import { resolveStatsBounds, takesReply, viewWindow, type ViewWindow } from "./stats-bounds.ts";
+import { resolveStatsBounds, sameBounds, takesReply, viewWindow, type ViewWindow } from "./stats-bounds.ts";
+import { nowMs } from "./useNow.ts";
 import { bumpStatsCutoff, STATS_REUSE_MS, useStatsCutoff } from "./useStatsCutoff.ts";
 import { CostBreakdown, DeliveryByDay, EmptyLine, Panel, Section, StatsTip } from "./StatsSections";
 import { useReportDay } from "./useReportDay.ts";
@@ -40,11 +41,19 @@ type Result = AgentStats | { status: "no-checkout" } | { status: "error"; messag
 
 // Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one. Each open Stats
 // view also takes a new cutoff instant, so its bounds are those of the refresh.
+// The view re-renders on the new instant first. A rolling window then has a new key, whose first read is the forced one; invalidating
+// at once would read the old bounds too. After the render, the active query is read once: a read that already runs is kept
+// (cancelRefetch: false), and Last day, whose bounds and key do not change within the day, is read again.
 let forceNext = false;
-export function refreshStats(qc: QueryClient) {
+export async function refreshStats(qc: QueryClient) {
   forceNext = true;
-  bumpStatsCutoff();
-  return qc.invalidateQueries({ queryKey: STATS_KEY }).finally(() => { forceNext = false; });
+  try {
+    bumpStatsCutoff();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await qc.invalidateQueries({ queryKey: STATS_KEY }, { cancelRefetch: false });
+  } finally {
+    forceNext = false;
+  }
 }
 
 const roleName = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
@@ -95,27 +104,32 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     // sent while it reads fresh figures (`stale`) is no good answer to keep.
     queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => keepsFresh(r, bounds, since), store: (r) => ({ window: win, data: r }) },
       async () => {
-        const r = await fetch({ repo, window: win, bounds, issues: { offset: 0, limit: STATS_FIRST }, refresh: forceNext || cut.takeForced() || undefined });
+        // takeForced first, so a refresh that forceNext covers also spends the forced instant.
+        const forced = cut.takeForced();
+        const r = await fetch({ repo, window: win, bounds, issues: { offset: 0, limit: STATS_FIRST }, refresh: forceNext || forced || undefined });
         if (r.status === "ok" && !takesReply(bounds, r.bounds)) throw new Error(t0);
         return r;
       }),
     ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => picksKept(s, win, bounds, since) }),
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
-    // While a new window or cutoff loads the previous figures stay; another repository's never stand in, nor those of an earlier
-    // Last day (the day or the zone changed).
+    // While a new cutoff of the same window loads the previous figures stay. Those of another repository, window or zone never
+    // stand in, nor those of an earlier Last day (keepsPlaceholder).
     placeholderData: (prev, prevQuery) => (keepsPlaceholder(prevQuery?.queryKey, key, repo) ? prev : undefined),
   });
   const data = q.data;
   const keptAt = keptSince(key, q);
-  // Show more: the rows of later issue pages, kept with the selection that asked for them. A reply for another selection is dropped.
-  const [more, setMore] = useState<{ keyId: string; rows: IssueRow[]; busy: boolean; error: string | null }>({ keyId, rows: [], busy: false, error: null });
-  const current = useRef(keyId);
-  useEffect(() => { current.current = keyId; }, [keyId]);
-  const extra = more.keyId === keyId ? more : { keyId, rows: [] as IssueRow[], busy: false, error: null };
+  // Show more: the rows of later issue pages, kept with the read that they follow (the selection and its `computedAt`). A new read of
+  // the same selection (Refresh, Retry, the poll of a stale read) replaces the first page, so the later rows are dropped with it, and
+  // a reply for an older read is dropped. A saved read (`stale`) has no Show more: its later pages would not follow its first page.
+  const moreId = `${keyId} ${data?.status === "ok" ? data.computedAt : ""}`;
+  const [more, setMore] = useState<{ keyId: string; rows: IssueRow[]; busy: boolean; error: string | null }>({ keyId: moreId, rows: [], busy: false, error: null });
+  const current = useRef(moreId);
+  useEffect(() => { current.current = moreId; }, [moreId]);
+  const extra = more.keyId === moreId ? more : { keyId: moreId, rows: [] as IssueRow[], busy: false, error: null };
   const loadMore = () => {
     if (data?.status !== "ok") return;
-    const asked = keyId;
+    const asked = moreId;
     const offset = extra.rows.filter((r) => r.issue !== null).length + data.byIssue.rows.filter((r) => r.issue !== null).length;
     setMore({ ...extra, busy: true, error: null });
     fetch({ repo, window: win, bounds, issues: { offset, limit: STATS_PAGE } }).then((r) => {
@@ -147,7 +161,11 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   useEffect(() => {
     if (!q.isFetching) { settle.current?.(); settle.current = null; }
   }, [q.isFetching, keyId]);
-  const pull = useUserRefresh(() => (bounds ? new Promise<void>((resolve) => { settle.current = resolve; cut.recapture(); }) : refreshStatsQuery(q.refetch)));
+  // Last day keeps its bounds within the day, so its pull reads the same query again; only a changed bounds object is another read.
+  const pull = useUserRefresh(() => {
+    if (!bounds || !day.zone || sameBounds(bounds, resolveStatsBounds(win, nowMs(), day.zone))) return refreshStatsQuery(q.refetch);
+    return new Promise<void>((resolve) => { settle.current = resolve; cut.recapture(); });
+  });
   const updating = pull.refreshing && !loading;
 
   let content: ReactNode;
@@ -183,7 +201,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
             {delivery ? <DeliveryByDay delivery={delivery} window={win} /> : skeleton}
             {delivery ? <AgentTable rows={delivery.byAgent} window={win} /> : skeleton}
             {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} window={win} /> : skeleton}
-            {shown ? <CostBreakdown data={shown} repo={repo} window={win} more={{ rows: extra.rows, busy: extra.busy, error: extra.error, enabled: !q.isPlaceholderData && keptAt === null && shown === data, load: loadMore }} /> : skeleton}
+            {shown ? <CostBreakdown data={shown} repo={repo} window={win} more={{ rows: extra.rows, busy: extra.busy, error: extra.error, enabled: !q.isPlaceholderData && keptAt === null && shown === data && !(data?.status === "ok" && data.stale), load: loadMore }} /> : skeleton}
           </View>
         )}
       </>
@@ -350,7 +368,7 @@ function PermissionFlowChart({ flow, window }: { flow: PermissionFlow; window: V
         {flow.requests === 0 ? (
           <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("stats.permissionFlow.empty")}</Text>
         ) : (
-          <View accessible accessibilityLabel={flowSummary(flow, t)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
+          <View accessible accessibilityLabel={t("stats.a11y.withDefinition", { text: flowSummary(flow, t), definition: tipText(tipContent("permissions", window, t), t) })} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
             {layout ? (
               <>
                 <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "flex-start", justifyContent: "flex-start" }}>
@@ -412,6 +430,7 @@ function agentLabel(r: AgentRow, t: Translate): string {
 function AgentTable({ rows, window }: { rows: AgentRow[]; window: ViewWindow }) {
   const { c, compact } = useUi();
   const t = useT();
+  const definition = tipText(tipContent("byAgent", window, t), t);
   if (!rows.length) return <Section tip="byAgent" window={window} title={t("stats.byAgent")}><Panel><EmptyLine text={t("stats.byAgent.empty")} /></Panel></Section>;
   return (
     <Section tip="byAgent" window={window} title={t("stats.byAgent")}>
@@ -423,7 +442,7 @@ function AgentTable({ rows, window }: { rows: AgentRow[]; window: ViewWindow }) 
           </View>
         )}
         {rows.map((r, i) => {
-          const label = agentLabel(r, t);
+          const label = t("stats.a11y.withDefinition", { text: agentLabel(r, t), definition });
           const style = { minHeight: compact ? 56 : 44, paddingHorizontal: space[3], justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
           return (
             <View key={r.agent} accessible accessibilityLabel={label} style={style}>

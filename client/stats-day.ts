@@ -28,12 +28,14 @@ export const picksKept = <S extends { window: StatsWindow; data: { since: string
   return bounds && zone !== undefined && zone !== bounds.timeZone ? null : kept.data;
 };
 
-// While a new query loads, the previous figures stay when they are of the same repository, except those of an earlier Last day
-// (another day or zone), which must not stand in for the new day. `prevKey` and `key` come from statsQueryKey with `base` of 2 entries.
+// While a new query loads, the previous figures stay only when they answer the same question: the same repository and window, and
+// the same zone (and for Last day the same day, which the rest of the key holds). A new cutoff of one rolling window keeps them. Another
+// window never does: its figures would stand under the new window's denominator and tips. `prevKey` and `key` come from statsQueryKey
+// with `base` of 2 entries; the part after the window starts with the zone of the bounds.
 export const keepsPlaceholder = (prevKey: readonly unknown[] | undefined, key: readonly unknown[], repo: string): boolean => {
-  if (!prevKey || prevKey[2] !== repo) return false;
-  const bothDay = prevKey[3] === "yesterday" && key[3] === "yesterday";
-  return !(bothDay && prevKey.slice(4).join() !== key.slice(4).join());
+  if (!prevKey || prevKey[2] !== repo || prevKey[3] !== key[3]) return false;
+  if (key[3] === "yesterday") return prevKey.slice(4).join() === key.slice(4).join();
+  return String(prevKey[4] ?? "").split("|")[0] === String(key[4] ?? "").split("|")[0];
 };
 
 // The first Last day instant that the figures must count from, or null for a rolling window: the start of the bounds, or the
