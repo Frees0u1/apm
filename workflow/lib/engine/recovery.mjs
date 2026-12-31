@@ -275,10 +275,14 @@ export function recoveryProviderStatus(engine, now = engine.now?.() ?? Date.now(
       return parseTarget(pool).provider === provider && (target === provider || pool === target);
     });
     if (probe) {
-      // `usage` is "below" only when fresh usage for the target is under its threshold; a guard that is off or a usage
-      // that is unknown stays "unknown". The read has no side effect (startWork: false).
+      // `usage` is "below" only when a measured window is under the threshold and the reading is newer than the probe's
+      // start (a reading from before the rejection proves nothing). A guard that is off, an unknown usage and "no
+      // windows" stay "unknown". The read has no side effect (startWork: false).
       const u = usage(target, { startWork: false });
-      const below = Boolean(u?.available) && u.detail !== "usage unknown" && u.detail !== "guard off";
+      const probeSince = Date.parse(probe.delivery?.dispatchedAt ?? probe.suspension?.intent?.at ?? "");
+      const fetchedAt = Date.parse(providerFetchedAt(usageData, target) ?? "");
+      const fresh = Number.isFinite(probeSince) && Number.isFinite(fetchedAt) && fetchedAt > probeSince;
+      const below = fresh && Boolean(u?.available) && !["usage unknown", "guard off", "no windows"].includes(u.detail);
       return {
         available: false,
         hard: true,
