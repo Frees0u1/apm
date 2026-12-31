@@ -10,7 +10,7 @@ import { CONFIG_PATH } from "./config.mjs";
 import { REPO_CONFIG_PATHS } from "../../shared/repo-config.mjs";
 import { withFileLock } from "./mutex.mjs";
 import { registryPath } from "../../server/apm-paths.mjs";
-import { realPath } from "./paths.mjs";
+import { isInside, realPath } from "./paths.mjs";
 import { originSlug } from "./state.mjs";
 
 const SKIP_DIRS = new Set([
@@ -148,8 +148,19 @@ export function readRegistry({ file, env = process.env } = {}) {
   return { version: 1, repos };
 }
 
+function assertRegistryWritable(target) {
+  if (!process.env.NODE_TEST_CONTEXT) return;
+  const testTmp = process.env.APM_TEST_TMP?.trim();
+  if (testTmp && isInside(target, testTmp, { strict: true, real: true })) return;
+  const reason = testTmp
+    ? `target ${target} is outside APM_TEST_TMP (${testTmp})`
+    : "APM_TEST_TMP is unset (run tests with --import ./test/setup.mjs)";
+  throw new Error(`refused to write registry under NODE_TEST_CONTEXT: ${reason}`);
+}
+
 export function writeRegistry(data, { file, env = process.env } = {}) {
   const target = file || registryPath(env);
+  assertRegistryWritable(target);
   const payload = { version: 1, repos: Array.isArray(data?.repos) ? data.repos : [] };
   atomicWrite(target, `${JSON.stringify(payload, null, 2)}\n`, { mode: 0o600, dirMode: 0o700 });
   return target;
@@ -163,6 +174,7 @@ export function registerRepo(root, { file, env = process.env, now = new Date() }
   const slug = cleanRepoSlug(primary);
   const lastSeen = (now instanceof Date ? now : new Date(now)).toISOString();
   const target = file || registryPath(env);
+  assertRegistryWritable(target);
   return withRegistryLock(target, () => {
     const reg = readRegistry({ file: target, env });
     const key = slug.toLowerCase();
@@ -199,6 +211,7 @@ export function pruneRegistry({ file, env = process.env, dryRun = false } = {}) 
   };
   // A missing registry has nothing to prune and needs no lock folder.
   if (!fs.existsSync(target)) return { removed: [], kept: 0, dryRun };
+  if (!dryRun) assertRegistryWritable(target);
   return withRegistryLock(target, run);
 }
 
