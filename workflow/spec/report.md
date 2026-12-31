@@ -720,6 +720,57 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 - A leftover scratch file after a crash: run `--prune-only`.
 - To stop at once: remove `replay` from the grant in `settings.yml`. The next call is refused. Stored files stay until you delete the folder.
 
+## Replay runs
+
+[`scripts/eva/experiments/replay.mjs`](../../scripts/eva/experiments/replay.mjs) replays stored [replay cases](#replay-cases) in disposable local clones. [`scripts/eva/experiments/replay-worker.mjs`](../../scripts/eva/experiments/replay-worker.mjs) runs the detector in a child process. The library has no command. No engine tick, no Stats read and no other command imports it. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for the repository.
+
+**Contract.** `runReplay({ env, slug, cases, sourceRoot, attempts, spawn, clock, meter, signal, io })` returns `{ result, written }`. The caller gives the process spawn, the clock, the resource meter and the abort signal. `attempts` is an integer from 1 to 10. The default is 2. `cases` are the `case` records of the store. A case that fails validation, or that belongs to another repository, is refused before any clone. The time, CPU, memory, disk and concurrency limits, the yield to user work and the command belong to a later change.
+
+**Gate.** The first step is `experimentDir({ slug, capability: "replay" })`. With no grant, the library throws the reason, makes no clone and writes no file. It asks the gate and the signal again before each attempt, before each step of an attempt and just before the rename of the result.
+
+**Clone and hooks.** Each attempt uses a new scratch folder `<experimentDir>/clones/<run>-<n>`. The library runs these steps through `spawn`:
+
+1. `git -c core.hooksPath=<empty folder> clone --no-hardlinks --no-checkout -- <sourceRoot> <scratch>/repo`.
+2. `git -c core.hooksPath=<empty folder> checkout --detach <base>` in the clone.
+3. The worker, with the clone as `root` and `base` as `revision`.
+
+The source repository gets no worktree, ref, hook, config entry or file. The library removes the scratch folder in a `finally` block, also after an error or an abort. A clone that fails gives `unstable` (`clone-failed`). A `base` that the clone cannot check out gives `unreplayable` (`base-unavailable`).
+
+**Child environment.** The library builds the environment of every child from an allowlist: `PATH`, `LANG`, `TZ`, `HOME` (the scratch folder), `GIT_CONFIG_NOSYSTEM=1` and `GIT_TERMINAL_PROMPT=0`. It never copies `process.env`. A credential key, such as `GH_TOKEN`, `GITHUB_TOKEN`, a `*_TOKEN`, `*_SECRET` or `*_KEY` variable or an SSH agent variable, never reaches a child.
+
+**Detector adapters.** The worker runs `scanLinks` for `doc-links` and `scanSuppressions` for `eslint-suppressions`. It prints one JSON line: `{ ok, ids, classes, failed, error? }`. `ids` are the sample ids found and `classes` maps each id to its class. A sample id holds no time, so `input.ref` matches across revisions. The worker runs as a child process because ESLint loads the config at `base`, and that config is repository code. The clone has no `node_modules`.
+
+**Outcomes.**
+
+| Case | Found | Not found |
+|---|---|---|
+| `detect` | `detected` | `missed` |
+| `clean` | `falseAlarm` | `cleanPass` |
+
+| Outcome | Reason |
+|---|---|
+| `unreplayable` | `detector-not-replayable` (a detector other than `doc-links` or `eslint-suppressions`), `input-not-replayable` (an input kind other than `eva.sample`), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget` |
+| `unstable` | `detector-error`, `worker-exit`, `clone-failed`, `scan-failed`, `attempts-differ` |
+
+A case that the detector could not check is never `missed`. If the worker reports `rule-unavailable` and does not find the finding, the case is `unreplayable` (`config-unloadable`). An `unreplayable` case stops its attempts.
+
+**Attempts and quarantine.** Each case runs `attempts` times, each in a new clone. Equal answers give the outcome of the table. Answers that differ, a detector error or a non-zero worker exit give `unstable`. `quarantine` lists the ids of the `unstable` cases.
+
+**Class.** The class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is `unknown`.
+
+**Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null` or `"budget"`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`.
+
+- `detectionRate` is `detected / (detected + missed)`. `falseAlarmRate` is `falseAlarm / (falseAlarm + cleanPass)`.
+- A rate with a denominator of 0 is `null`.
+- `unstable` and `unreplayable` cases are counted, and are in no rate.
+- `bySplit` uses the stored `split` of each case. The `train` and `holdout` counts are never merged.
+
+The library writes the file with an atomic write. The gate and the signal are checked again just before the rename.
+
+**Meter.** The library calls `meter.allow()` before each attempt. If the answer is no, the run stops with `stopped: "budget"`. The case in progress and each later case that needs a clone are `unreplayable` (`budget`). The library writes this partial result.
+
+**Abort.** The library tracks each child that it starts. On POSIX each child leads its own process group. On an abort the library sends SIGTERM to the group of each child of the run, and only to those groups. It sends SIGKILL after the grace period (`killGraceMs`, default 2000 ms). It waits until the child has closed, then ends the group once more, so a grandchild that traps SIGTERM does not write in the clone. It gives up on a child that survives SIGKILL for one more grace period. Then it removes the scratch folder of the case, writes no `replay.json` and throws the abort reason. If the removal fails after an abort, the abort reason stays the error.
+
 ## Planned Eva experiment data
 
 The [experimental phases](../../docs/project-eva/README.md#experimental-scope) must leave Phase 1 reads and manual reports independent.
