@@ -719,7 +719,7 @@ function classifyWords(cmd, ctx, words = null, literal = null) {
   if (apm) return { apm: lookup(apm[0], apm[1]), name: apm.filter(Boolean).join(" ") };
   const program = byProgram(words, literal, ctx);
   if (program !== undefined) return program;
-  if (isConfiguredTest(cmd, ctx, words, literal))return { cap: "test" };
+  if (isConfiguredTest(cmd, ctx, words, literal)) return { cap: "test" };
   const npmRun = npmRunScript(words, ctx);
   if (npmRun) return npmRun;
   if (sedPrint(words || cmd.split(/\s+/))) return pathWords(cmd, words).every((w) => readable(w, ctx)) ? { cap: "read" } : null;
