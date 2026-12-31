@@ -222,6 +222,15 @@ test("for-you server: an approved PR with a live ci-fix run is In flight, then g
   ctl.abort();
 });
 
+test("for-you server: a PendingReview PR with a null verdict and no head-matched queue entry is not in Needs you (#2729)", async () => {
+  const f = fakes();
+  f.state.prs = [pr({ column: "review", verdict: null, checks: "pass" })];
+  const { pushed, ctl } = await subscribe(f);
+  assert.equal(pushed[0].forYou.needsYou.total, 0);
+  assert.deepEqual(pushed[0].forYou.inFlight.map((r) => r.pr), [10]);
+  ctl.abort();
+});
+
 test("for-you server: the placement input takes the approval from the PR's fact, not from its column (AC-3)", () => {
   assert.equal(forYouPr(pr({ column: "merge", approved: false })).approved, false);
   assert.equal(forYouPr(pr({ column: "revise", approved: true })).approved, true);

@@ -272,6 +272,24 @@ test("AC-3 lifecycle transition: red CI -> repair -> verify -> Pass -> approve -
   assert.equal(badge(actionableInbox), 1);
 });
 
+test("#2729: with engine data a null verdict is no pass; a head-matched hold or a pass lists the PR", () => {
+  const base = { pr: 2729, headSha: H2, states: ["PendingReview"], checks: "pass" as const, verdict: null };
+  const noEntry = { mergeQueue: { prs: [{ pr: 2729, head: H1, stage: "next" }], holds: [] } };
+  const w = placePrReview({ ...base, engine: noEntry });
+  assert.equal(w.readyForReview, false);
+  assert.equal(w.code, "awaiting-verification");
+  assert.equal(placePrReview({ ...base, verdict: "none", engine: noEntry }).readyForReview, false);
+  // A hold for an older head does not list the PR on the new head.
+  const old = placePrReview({ ...base, engine: { mergeQueue: { prs: [], holds: [{ pr: 2729, head: H1, stage: "awaiting-approval" }] } } });
+  assert.equal(old.readyForReview, false);
+  // A head-matched hold or a verifier pass lists it.
+  const hold = placePrReview({ ...base, engine: { mergeQueue: { prs: [], holds: [{ pr: 2729, head: H2, stage: "awaiting-approval" }] } } });
+  assert.equal(hold.readyForReview, true);
+  assert.equal(placePrReview({ ...base, verdict: "pass", engine: noEntry }).readyForReview, true);
+  // No engine data: verdicts off keeps the old placement.
+  assert.equal(placePrReview({ ...base }).readyForReview, true);
+});
+
 test("AC-4 fallbacks: mixed repos, missing engine data, Manual, standalone, verdicts off, stale client snapshot", () => {
   // Manual PR stays in To review when unapproved and non-failing.
   assert.equal(placePrReview({ pr: 30, headSha: H1, manual: true, checks: "pending", verdict: "none" }).section, "waits");

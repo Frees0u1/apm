@@ -114,6 +114,8 @@ A PR without an approval of its head is `awaiting-approval` (or `stale-approval`
 - a verifier `needs-user` on its head
 - a verifier pass on its head with green checks, no conflict and no approval of that head yet
 
+While the engine data is present, a managed PR with no verdict label counts as having no pass. It stays out of this list and shows as waiting on the verifier. Only the head-matched `awaiting-approval` or `stale-approval` entry, or a verifier pass, lists it. The old placement holds only when no engine data is present (verdicts off, no engine): green checks then list the PR.
+
 What may merge does not change.
 
 An entry whose hold is `verifier-needs-user` or `refused` and that has an open `ask` decision on the PR carries `decision: <id>` (else `null`). An `implementer-needs-user` hold carries the open `ask` decision id for `issue-<n>`. A verifier's `needs-user` report opens that card. Answering it posts the decision on the PR and queues one verifier run (cause `decision:<id>`), whose new verdict on the head replaces the old one. Until that verdict exists, the entry holds with `verifier-running` (`needsYou` false), not with `verifier-needs-user`.

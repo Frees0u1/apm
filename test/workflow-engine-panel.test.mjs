@@ -1152,6 +1152,23 @@ test("panel: toApprove excludes approved red CI, queued ci-fix, and fresh-pass P
   assert.deepEqual(p.toApprove.map((x) => x.pr), [720]);
 });
 
+test("panel: toApprove omits a PendingReview PR with no verdict label and no head-matched merge-queue entry (#2729)", (t) => {
+  const { dir, store, config } = setup(t);
+  const H1 = "bdb9585d00000000000000000000000000000001";
+  const H2 = "10bd02ea00000000000000000000000000000002";
+  writeJson(path.join(dir, "snapshot.json"), {
+    v: 1, at: new Date(T0).toISOString(), issues: [],
+    prs: [
+      { number: 730, title: "Handover window", isDraft: false, headRefName: "agent/issue-729", headRefOid: H2, labels: [{ name: "PendingReview" }], reviewItems: [], comments: [], complete: false, checkState: "SUCCESS" },
+    ],
+  });
+  writeJson(path.join(dir, "merge-queue.json"), {
+    v: 2, at: new Date(T0).toISOString(), prs: [{ pr: 730, head: H1, stage: "next" }], holds: [],
+  });
+  const p = panelState({ config, dir, store, now: T0 + 200 });
+  assert.deepEqual(p.toApprove.map((x) => x.pr), []);
+});
+
 test("slimRun: slot is true for the runs the capacity count counts, and title comes from the snapshot", () => {
   const live = { backend: { kind: "memory", agentId: "a1" } };
   const rows = {
