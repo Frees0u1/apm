@@ -1236,6 +1236,8 @@ The two Stats frames (wide, compact) show the view of issue #725: they are rende
 
 A single scrolling column, max width 960 (`contentWidth.panel`), centred, padding 16 top and 24 sides, 24 between blocks. Frames: `stats-wide-light.png`, `stats-wide-dark.png`.
 
+Section 13 (#2600) proposes the next layout of this view: hero numbers first, then the repository data sections. This section describes the view as built until #2601 builds section 13.
+
 1. **Filter row.** The window is the kit `Segmented` (a tablist named "Window"): `Last day | 7 days | 30 days | All time`, default `7d` (decision 3), kept while the screen is open, like the board's column choice. **Last day** (`yesterday`, issue #2588) is the previous full calendar day in the report time zone. Its query key holds the zone and the start of that day (`useReportDay`), so a new day or a new zone is a new query. A kept entry seeds the view only when its `since` equals that start. The view does not offer 24h; the RPC and the CLI keep it. Then the repository, as a `pickf` field (`acme/widgets ⌄`, opens a `PickRow` list), shown only when the board has more than one repository; the first one is the default and the choice is kept while the screen is open. There is no sum over all repositories: each has its own checkout, and issue numbers would collide. On the right, `Updated 2m ago` 12 muted, the age of the server's figures (`Updated just now` under one minute); while the user's own pull refresh runs it reads `Updating…` (a polite live region), and the figures below stay as they are.
 2. **KPI tiles.** Four tiles in one row (2×2 on compact), each a `surface1` panel (1px `border`, radius 12, padding 16): the label (12/500 muted), the value in the `display` role with tabular numerals, then the change figure (12/500) and an 80×28 trend line. The tiles are **Merged PRs**, **Median cycle time**, **First-pass verifier** and **Reviewer findings** (findings per PR, `1.5 / PR`), from the `delivery` figures of `apm-flow stats --json`. The change figure is against the window before and always shows its sign (`+2`, `−1h`, `+25 pts`, `±0`); an improvement is `statusSuccess` (more merged PRs and a higher first-pass rate, less time and fewer findings), any other change is muted. A change too small for the tile to show (under a minute, a point or a tenth) reads `±0` and is muted. It is hidden when the window before has no merged PR (its runs may be pruned, so every merge would read as growth) and when either side is `–`. The trend line is inline SVG through the host `Icon`, clipped like `ApmLockup`. Non-null observations connect at their day x-positions into one continuous line across null gaps without dipping to 0. Fewer than two non-null points render empty so no isolated dot shows. A window change interpolates the values (`useAnimatedNumber` on a scaled integer: PRs, minutes, tenths, percent; instant under reduce motion). The eased integer is held between 0 and its limit (100 for the first-pass rate), because the spring overshoots. A figure that becomes or stops being `–` shows at once. A tile with no figure is named "<label>: no data" to assistive tech. Pure helpers: `client/stats-kpis.ts`.
 3. **Totals.** One **Est. cost** and one **Tokens** figure for the window (all five token kinds summed) sit in a secondary `surface1` summary container with a 1px `border` and `radius.panel` corners that match the KPI tiles. Each item shows its muted 12/500 label beside a 15/600 tabular figure, smaller than the `display` tile figures. The values ease on a window change like the tiles (cents and tokens as integers). They come from the transcripts, so they cover every run of the window, not only merged PRs.
@@ -1308,6 +1310,8 @@ A path is stored as `statsCheckouts: { "<owner/name>": "<path>" }` (not `stats`,
 ### 8.7 States
 
 Frame: `stats-states-wide-light.png`.
+
+These states stay in section 13. Section 13.7 adds the loading, empty, stale and failed state of each new section.
 
 | State | Treatment |
 | --- | --- |
@@ -2003,3 +2007,287 @@ Keep the last report and its time during a run or a skip. Show the skip time, th
 | Press a button | Scale to 0.97 | No scale |
 | Open a form or report sheet | Rise 12 px and fade in | Fade only |
 | Select Remove | Show confirmation in place | Fade only |
+
+## 13. Stats tab with hero numbers (issue #2600)
+
+Status: **accepted** (revision 3, PR #2621), part of epic #2598. Issue #2601 builds the design. This section uses the inventory of [stats-data-inventory.md](reports/stats-data-inventory.md) (#2599). Where it differs from section 8, this section is the reference for #2601.
+
+The design has one read path for Eva figures with a privacy pass (13.4), five Eva sections (13.5), one window rule for each figure (13.6), and one definition for each hero tile and section behind an info tip (13.8). Every day boundary uses `report.timeZone` (13.6). Every issue number shows its title and opens the issue on GitHub (13.8).
+
+Open the [prototype](design/stats.html) at 1280 × 800 or 390 × 844. The query selects the frame:
+
+- `window`: `yesterday` (Last day), `7d` (default) or `30d`.
+- `state`: `ready` (default), `loading`, `stale`, `failed`, `failed-first`, `empty`, `none` or `older`. It sets the state of the `apm.stats` read.
+- `eva`: `ready` (default), `loading`, `stale`, `failed`, `partial`, `empty`, `sections` (individual empty panels), `recovery` (one episode only) or `older`. It sets the state of the `apm.eva` read only.
+- `tip`: the id of one open info tip, for example `merged` or `quality` (13.8).
+- `cost=0` hides **Where the cost went** (decision 1, option B). `supervisor=1` shows **Supervisor today** (decision 3, option A).
+- `theme=dark` and `lang=zh` (简体中文).
+- `frame=<size>-<en|zh>-<name>` sets one whole frame of the screenshot set (`FRAMES` in the prototype). The size part names the file only.
+
+All figures and issue titles in the prototype are fixture data. The prototype draws a stand-in bar for the permission flow. The board keeps the Sankey chart of 8.2 item 3a.
+
+### 13.1 Direction
+
+- **Reader and task.** The maintainer opens Stats on the wide board (1280 wide, the main viewport) or on a phone. The questions are: what did the agents deliver in this window, how fast, how clean, how much work it needed from a person, what failed most, and at what cost?
+- **Lead and action.** The hero row is the lead. The only main action is the window choice (`Last day | 7 days | 30 days`). The figures are read-only. The other controls are small: an info tip at each hero label and section heading, an issue link on each issue number, **Show more** in By issue and **Retry** in a failed section.
+- **Labels on the page, definitions in the tip.** The page shows labels, values and one short denominator line. What a figure counts, its source, its window and its denominator are in the info tip and in the accessible label of the figure (13.8). The page has no explanatory sentence.
+- **Baseline.** A dashboard puts a row of headline numbers first and the detail below. The view keeps that order. One change: the cost moves from the separate totals strip into the hero row. The inventory names cost as a hero candidate, and the strip was a second row of headline numbers with less weight.
+- **Repository data.** Under the delivery figures, the **Eva group** shows the quality and recovery figures that Eva collects from the engine records (13.5). These are the repository data of epic #2598. They follow the selected window like the other figures.
+- **Order of the sections.** Each section answers the next question that a hero number raises, in the order the maintainer asks it (13.3).
+- **Look.** The view uses the existing tokens and kit parts of section 1 and section 8: `surface1` panels, the `display` role for hero values, `statusSuccess` for an improvement, `statusWarning` and `statusDanger` for outcomes that need work. It adds no colour. Day bars and neutral outcome bars use the muted foreground. A colour never carries a meaning alone: each bar segment and each mark has a word or a count next to it.
+- **Motion.** No new motion. Hero values ease on a window change as in 8.2 item 2 (instant under reduce motion). Bars and lines are static.
+
+### 13.2 Hero numbers
+
+Four tiles in one row on wide screens, a 2 × 2 grid on a phone. Each tile is a `surface1` panel (1px `border`, radius 12, padding 16) with these lines, from the top: the label (12/500 muted) with its info tip (13.8), the value (`display`, tabular), the denominator line (12 muted), then the change figure and the 80 × 28 trend line. The tile layout, the change rule and the trend rule are those of 8.2 item 2. The denominator line is new.
+
+| Tile | Label | Value rule | Source field | Window | Denominator line | Comparison |
+|---|---|---|---|---|---|---|
+| 1 | **Merged PRs** | Count of `merged` events with a time in [`since`, `until`) | `delivery.merged` | Selected window | "in the last 7 days", or "yesterday" for Last day (the window itself. A count has no other denominator) | `delivery.change.merged` against `delivery.previous` (the preceding window in 13.6). Trend: `delivery.days.rows[].merged` |
+| 2 | **Median cycle time** | Median time from the earliest implementer start to merge. Use admission if the start is missing. Exclude PRs with neither time | `delivery.cycleMedianMs`, `delivery.cycleN` | Selected window | "of 9 merged PRs", or "of 8 PRs with a start time" when `cycleN` < `merged` | `delivery.change.cycleMedianMs` (lower is better). Trend: `days.rows[].cycleMedianMs` |
+| 3 | **First-pass verifier** | Share of merged PRs with no verifier run whose result is `fail` | `delivery.firstPassRate` | Selected window | "of 9 merged PRs" (`delivery.merged`) | `delivery.change.firstPassRate`, in points. Trend: `days.rows[].firstPassRate` |
+| 4 | **Est. cost** | Sum of the list-price estimates of every transcript run with activity in the window. The value ends in `*` when a run is partly priced | `totals.costUsd`, `totals.unpriced` | Selected window | "142 runs" (`totals.runs`) | None: the stats read has no previous window for transcript totals. In place of the change figure, one muted line: "97.9M tokens · 31h12m active" |
+
+- **Tokens and active time** are the two other hero candidates of the inventory. They sit in tile 4 as its secondary line: the sum of all five token kinds (`tokenTotal(totals)`) and `totals.activeMs` (the sum of the gaps between transcript entries, without gaps over 30 minutes, `IDLE_MS`). They come from the same read and the same window as the cost, and they have no comparison either. One tile for the three keeps the row at four tiles, so the phone grid stays 2 × 2.
+- **The first-pass rule is the board rule.** A PR with revise rounds but no verifier fail counts as first pass. Eva's quality measure (`isFirstPass` in `workflow/lib/delivery-stats.mjs`) also needs zero revise rounds. The label stays "First-pass verifier" so that it names the board rule.
+- **A missing figure is `–`, never 0.** Tile 2 and tile 3 show `–` with "No merged PR" when `merged` is 0. Tile 4 shows `–` with "No transcript runs" when `totals.runs` is 0. Agy runs have no transcripts, so merges can show while the cost is `–`.
+- **The change figure follows 8.2 item 2.** It is hidden when `previous.merged` is 0 or when either side is null. A change that is too small to show reads `±0` and is muted.
+- **Reviewer findings** (`delivery.findingsPerPr`) is no longer a tile. It moves to **Delivery by day** (13.3), with its value and change. Decision 2 asks whether that is right.
+- **No Eva figure in the hero row.** Eva figures come from a second read (`apm.eva`, 13.4). That read can take longer than the stats read, and it can fail alone. A hero tile that waits for it would hold back the row, so the Eva figures start under Delivery by day.
+
+### 13.3 Sections, in order
+
+| # | Section | Read and source | Why it is here |
+|---|---|---|---|
+| 1 | **Delivery by day** | `apm.stats`: `delivery.days`, plus `findingsPerPr` and the `change` figures | It explains the change figures of tiles 1 to 3: which days moved them. It comes first because it uses the same figures as the hero row. |
+| 2 | **Quality** | `apm.eva`: quality | It answers "how clean" for the issues that started in the window: first pass, rework, blocked and abandoned. |
+| 3 | **Review outcomes** | `apm.eva`: review-outcomes | It shows the reviewer and verifier verdicts behind the quality outcomes. |
+| 4 | **CI recovery** | `apm.eva`: ci-recovery | It shows how the agents repaired CI failures, and how long that took. |
+| 5 | **Person work** | `apm.eva`: intervention | It shows how many decisions needed a person, and how often agents recovered from stalls and failed runs. |
+| 6 | **Failure ranking** | `apm.eva`: failures | It ranks the failure classes by the issues they affected. It is last in the Eva group because it ranks the classes of sections 2 to 5. |
+| 7 | **By agent** | `apm.stats`: `delivery.byAgent` | It splits the delivery by agent profile. After "what got delivered, and how well" the next question is "who delivered it". |
+| 8 | **Permission requests** | `apm.stats`: `permissions.flow` | It shows how often a person had to answer a permission request. That is the cost in maintainer time, after the delivery. |
+| 9 | **Where the cost went** (decision 1) | `apm.stats`: `byRole`, `byIssue` | It explains tile 4. It comes after the delivery sections because cost is the second question of the tab. |
+| 10 | **Supervisor today** (decision 3) | `apm.supervisor.summary` | The only figure with a fixed window, so it comes last, under its own window label. |
+
+Each section heading (13/600 muted) has its info tip (13.8) right after the heading text.
+
+Sections 2 to 6 are the **Eva group**. The group has one heading row: "Quality and recovery" (15/600, foreground) with its info tip and, on the right, "Eva · updated just now" (12 muted). The group heading is larger than the section headings under it, so the five sections read as one group. The five sections come from one read, so the group has one loading, stale and failed state (13.7). The coverage of the read (runs, events and decisions read, records cut) is in the group tip, not on the page.
+
+**1. Delivery by day.** One `surface1` panel with a grid of four rows. Each row has the label (150 wide), the day chart, the window value (13/600, right-aligned) and the change figure (12/500). The day chart of each row shares one column, so a point of a line sits over the bar of its day.
+
+- Row 1, **Merged PRs**: one bar per calendar day of `report.timeZone` (`days.rows[].merged`), 72 high, muted foreground. A day with no merge has no bar. Under the bars: the first day and the last day (11 muted). The bars have one accessible label that reads every day, then the definition ("Merged PRs per day: Dec 23 1, Dec 24 0, …").
+- Rows 2 to 4, **Median cycle time**, **First-pass verifier**, **Reviewer findings**: a 28-high line of `days.rows[].cycleMedianMs`, `firstPassRate` and `findingsPerPr`. The line joins the non-null days across the null days, like the trend line of 8.2 item 2. It is `statusSuccess` when the window change is an improvement, else muted. The value is `cycleMedianMs`, `firstPassRate` and `findingsPerPr` (`1.1 / PR`), with the change of 8.2 item 2.
+- The rows are the calendar days of `report.timeZone` (13.6). The first row starts at the start of the day that contains `since`, so a 7-day window usually has 8 rows (the first and the last day are partial) and a 30-day window usually has 31. The tip says that the first and the last day can be partial. The page has no label for the zone.
+- On a phone each row has two lines: the label, the value and the change on line 1, and the chart over the full width on line 2.
+- With **Last day**, hide the charts and the first three rows. The tiles already show those totals. Keep **Reviewer findings** with findings per merged PR and the change from the preceding calendar day.
+
+**2 to 6. The Eva group.** 13.5 gives the layout of each Eva section with its dataset.
+
+**7. By agent.** As 8.2 item 4 and 8.3, with one change: with no rows, the section shows an empty line (13.7) where today it is left out.
+
+**8. Permission requests.** As 8.2 item 3a and 8.3, with no change. The section does not show `permissionStats.top` (13.9).
+
+**9. Where the cost went.** Two `surface1` lists side by side on wide screens, one above the other on a phone.
+
+- **By role**: one row per role in `byRole`, in the kit's role order. Line 1: the role and the cost (13/600, right-aligned). Line 2 (12 muted): "61 runs · 18h40m" (`runs`, `activeMs`).
+- **By issue**: the header gives the count ("5 of 23 issues", `byIssue.total`). One row per issue in `byIssue.rows`, as an issue link (13.8): `#2563` in the link colour, the title cut with an ellipsis, the cost on the right. A press on the row opens the issue on GitHub. "No issue" is the last row when it has runs (the command's `-` key). **Show more** adds `STATS_PAGE` (25) rows. It is not shown when every issue is on the list.
+- The list order and the paging are those of the removed By issue list of section 8 (`STATS_FIRST` 5, `STATS_PAGE` 25).
+
+**10. Supervisor today.** Only with decision 3, option A. Heading "Supervisor today" with a muted right-hand label "Today · Asia/Singapore" (the `report.timeZone` zone). The tip says that the section does not follow the window. One `surface1` panel with the six counts of For you › Supervisor today (`client/SupervisorDay.tsx`): swaps, permissions approved, permissions escalated, code approved, code escalated, defects. Defects use `statusWarning` when the count is above 0. The panel is not pressable. The defect list stays in For you.
+
+**No note line.** The cost note of 8.2 item 6 ("at API list prices", agy runs not counted) moves into the tip of **Est. cost**. The view ends with the last section.
+
+### 13.4 Eva read path
+
+The board reads Eva figures through one new RPC, `apm.eva`. The RPC runs one new CLI command, `apm-flow eva --json`. The board does not read the offline `report.json`. That file holds one fixed window, it can be days old, and it holds file paths and symbols.
+
+1. **Command.** `apm-flow eva --json --since <ISO> --until <ISO> --previous-since <ISO>` runs in the checkout, as `apm-flow stats` does (8.5 step 2). It reads the engine state directory with `readSnapshot` (`scripts/eva/snapshot.mjs`) two times: for [`since`, `until`) and for the preceding window (13.6). The previous window ends at `since`. On the current snapshot it runs the five count collectors (review-outcomes, ci-recovery, quality, intervention and failures) through `runCollectors` with `write: false`. On the previous snapshot it runs the four collectors that `compareWindows` (`scripts/eva/compare.mjs`) compares: ci-recovery, quality, intervention and failures. The offline report also compares permissions, which the board reads separately. Then it compares the two windows with `compareWindows`. Then it applies the privacy pass (item 4) and prints the JSON.
+   - It writes no `report.json`, no `summary.md`, no sample history and no checkpoint. A board read does not change the result of a later `npm run eva:report`.
+   - It does not run the tree scans (eslint-suppressions, doc-links and coverage-gaps), the proposals or the Eva permissions collector. 13.5 gives the reasons.
+   - It reads no regression evidence file. Quality regressions therefore stay `missing`, and the tab shows no regression rate.
+2. **RPC.** `apm.eva({ repo, window, bounds, refresh? })` finds the checkout as `apm.stats` does (8.5 step 1). It validates the shared bounds (13.6) and runs the command as a child process (`execFile`, no shell). It returns one of these results:
+   - `{ status: "ok", computedAt, bounds, complete, coverage, quality, reviews, ci, person, failures, change, titles }`. `titles` maps each displayed issue number of `failures` to its title (13.8). The server adds it after the command returns. It is not output of the command.
+   - `{ status: "error", message }`. The server maps failures to fixed messages. Raw exceptions and command output stay on the host.
+   - `{ status: "unavailable", reason }`, with the reason `checkout` (no checkout) or `cli` (an older CLI with no `eva` command).
+
+   The RPC takes the windows `yesterday`, `7d` and `30d`. It refuses any other window with an error. The view offers no other window.
+3. **Read cost.** Each read reads the state directory two times, under one shared Eva budget. The board keeps the default byte and record limits of `scripts/eva/budget.mjs` (`maxBytes` 256 MiB and `maxRecords` 500,000) and passes `--max-elapsed-ms 50000`. The child process has the timeout of the stats read (60 s). The budget is 10 s shorter than the timeout, so a slow read stops at the budget and returns a partial result before the server stops the process. The five collectors are pure functions over the snapshot, and they open no network connection. A read that reaches a limit returns `complete: false` and names the limit. The board shows that read as partial (13.7) and never shows its figures as whole figures. #2601 measures one 30-day read on the host that ran this repository's agents and records the time and the output size in 8.5.
+4. **Privacy pass.** The command builds its output from an allowlist. A field that is not on the list does not pass. The list has three kinds of value:
+   - Counts, rates, numerators, denominators, and medians and p90 values in milliseconds.
+   - Class, tier, outcome and cause names from the fixed lists of the collectors.
+   - Issue numbers and PR numbers. A target `issues/<n>` or `prs/<n>` passes as the number only.
+
+   All other fields stay on the host. Examples: file paths (`merged[].files` and sample targets), function and rule symbols, run IDs and evidence IDs, heads and revisions, CI failure hashes, rule keys, command shapes and command examples, and `subCauses`. #2601 adds a test that gives the command a snapshot with a path, a symbol, a run ID and a command example, and checks that the output holds none of them.
+5. **Freshness.** Match each result to the checkout, window, resolved zone, `previousSince`, `since` and `until`. This applies to memory, saved reads and replies still in flight for both RPCs. Keep only the latest pair per checkout and window. Reuse bounds for up to 2 minutes (`STATS_TTL`). Keep them for issue pagination. A new read after expiry or a pull refresh starts both requests with fresh bounds. A retry skips the failed cache entry and keeps the current bounds. On a cold start, show saved figures together only for the same bounds, marked stale. Replace them as a group when the first new reply arrives. Show a skeleton for any missing result. Discard stale Last day data at local midnight. The shorter reuse period can increase Eva reads. Do not poll Eva on a timer.
+
+### 13.5 Eva datasets in the tab
+
+Five Eva datasets enter the tab. Each one is one section of the Eva group. Use the previous window in 13.6 for `compareWindows`. Quality, CI recovery and Person work have change figures. Review outcomes has none, because `compareWindows` does not compare review-outcomes. Failure ranking shows none: it ranks the classes of one window, and a rank has no change figure. A change figure follows the change rule of 8.2 item 2: it is hidden when the previous denominator is 0 or when either side is unknown.
+
+| Dataset | Source | Shown | Window rule | Denominator |
+|---|---|---|---|---|
+| quality | `measureQuality` (`scripts/eva/quality.mjs`) | Section 2: the cohort, the six outcome counts (`firstPass`, `rework`, `blocked`, `abandoned`, `open`, `unknown`) and four rates | Take the first visible implementer admission per issue. Include it only if its phase is `implement` and its admission falls in [`since`, `until`). Ignore earlier planner runs. A first visible `revise` excludes the issue. Each outcome is the state of the issue at `until` | Merged first pass and rework: the merged cohort issues. Blocked and abandoned: the cohort issues |
+| review-outcomes | `extractReviewOutcomes` (`scripts/eva/review-outcomes.mjs`) | Section 3: the count of each of the 8 classes, reviewer and verifier apart | A verdict counts when its report time is in [`since`, `until`). One verdict counts once per target, role, class and head | Distinct outcomes by target, role, class and head (`counts.samples`). The excluded and unclassifiable runs show as one muted count |
+| ci-recovery | `traceCiRecovery` (`scripts/eva/ci-recovery.mjs`) | Section 4: the failure chains, the affected PRs, the outcomes (`subsequent-success`, `unresolved`), the repairs, the reruns, the repeated chains, and the median and p90 time from the first failure to the merge | A chain counts when its first CI failure is in [`since`, `until`), or when it started up to one window earlier and merged in the window | Outcome counts use all chains. Median and p90 use only chains with a merge time (`summary.elapsedMs.count`) |
+| intervention | `measureIntervention` (`scripts/eva/intervention.mjs`) | Section 5: the decisions that needed a person per admitted issue, the decision cards and permission asks by outcome (person, automatic, dismissed, open), and the recovery and recurrence of failures, with the median recovery time | All cards, permission asks and failure episodes (stalls, retries and failed runs) in [`since`, `until`). An admitted issue has at least one run admitted in the window, in any role. Recovery waits 24 hours (`DEFAULT_HORIZON_MS`) | Only the ratio restricts decisions to the distinct admitted issues. Recovered and not recovered: episodes with a known, mature outcome. Failed again: the recoveries with a full 24-hour check |
+| failures | `failuresCollector` (`scripts/eva/failures.mjs`) | Section 6: the five top classes with their tier, affected issues, exposed issues, rate, recurring mark (3 issues or more), and up to 5 issue numbers | The same window. The collector ranks the results of the four datasets above | The exposed issues of each class (`rate.denominator`) |
+
+**Not in the tab.** These Eva datasets stay out of the tab:
+
+- **Eva permissions.** Permission requests (section 8) already counts the broker requests of the window from the stats read. A second permission figure from another read would differ at the window edges. The tab keeps one.
+- **coverage-gaps, eslint-suppressions, doc-links and proposals.** These are scans of the source tree at one revision, with no window. Each sample is a file path or a symbol. After the privacy pass only a count with no target is left, and that count does not follow the window.
+- **The snapshot inputs.** They are the input of the five collectors, not figures. The group tip shows their coverage only.
+
+**2. Quality.** One `surface1` panel.
+
+- Line 1: "23 issues started" (13/600). The tip says which issues the cohort holds.
+- Line 2: one stacked bar, 12 high, of the six outcomes in this order: first pass (`statusSuccess`), rework (`statusWarning`), blocked and abandoned (`statusDanger`), open and unknown (muted). Under the bar, each outcome with a count above 0 shows its label and its count. The bar has one accessible label that reads every outcome.
+- Line 3: four figures in a row (two per line on a phone): **Merged first pass** "78%" "of 9 merged", **Rework** "22%" "of 9 merged", **Blocked** "4%" "of 23", **Abandoned** "0%" "of 23". Each figure has its change in points.
+- **Merged first pass** is the Eva rule: a merged issue with no verifier fail and no revise round. It is stricter than tile 3, and it uses the first implementer admission rule in the table above. The two labels differ so that the maintainer does not read the two figures as one.
+
+**3. Review outcomes.** One `surface1` panel with two rows. Row **Reviewer**: findings, clean, failed. Row **Verifier**: pass, fail, needs a person, failed. Each cell has the count (13/600) over its label (12 muted). Fail and findings use `statusWarning` when the count is above 0. A third line shows **Report missing** when its count is above 0. The denominator line is "41 distinct outcomes · 3 excluded". Two clean reviewer reports for the same target and head count once. A verifier pass on that head adds a separate outcome.
+
+**4. CI recovery.** One `surface1` panel. Four figures in a row (two per line on a phone): **Failure chains** "6" "on 5 PRs", **Merged after the failure** "5" "of 6", **Unresolved** "1" "of 6" (`statusWarning` above 0), **Time to merge** "38m" "median of 5 · p90 2h10m". Under them, one muted line of counts: "7 repairs · 1 rerun · 1 repeated chain". The tip says that a repeated chain needed more than one repair. When the previous window has chains, show changes in the first three counts and the median time. For outcomes subtract the two `numerator` values in `compareWindows`. Its `change` field compares rates. For example, 3 of 4 to 5 of 6 gives +2 merges. Use `summary.elapsedMs.count` for both times. Hide the median change if either time sample is empty.
+
+**5. Person work.** One `surface1` panel.
+
+- Line 1: **Person decisions per issue** "0.43" (`display` role at 22) and "10 decisions · 23 admitted issues", with the change.
+- Line 2: a small table with the rows **Decision cards** and **Permission asks** and the columns person, automatic, dismissed and open. Use `decisionCards` and `permissionAsks` for these counts. Only the ratio on line 1 restricts person decisions to admitted issues. Include cards and asks even for issues with no admission in the window.
+- Line 3: four figures in a row, as in Quality (two per line on a phone): **Failure episodes** "9" "1 in the 24-hour check", **Recovered** "7" "of 8 with an outcome", **Median recovery** "12m", **Failed again** "1" "of 6 checked" (`statusWarning` above 0). Count stalls, retries and failed runs. Show a dash for recovery with no mature outcomes, for median time with no recoveries and for recurrence with no eligible recoveries. Omit the denominator line in each such case.
+
+**6. Failure ranking.** One `surface1` list. The header gives the count ("5 of 9 classes"). One row per class, in the collector order (tier, then recurring, then affected issues): the class label (13/500), the tier (12 muted: quality, person or delay, for the collector tiers `quality`, `intervention` and `delay`), "7 of 20 issues" with a 4-high rate bar, and the mark **Recurring** in `statusWarning` text when the class affects 3 issues or more. Under the label: up to 3 of the issues of the class, one issue link per line (13.8), then the affected count minus the number of links actually shown ("+4 more", 12 muted). The command takes up to 5 issue numbers from the collector's sorted `issues` list. 3 lines keep a row short on a phone. A class with an unknown cause shows "cause unknown" (12 muted). The row itself is not pressable. Its issue links are. The board maps each class name to a label in the i18n catalogs (`rework` → "Rework", `verify-fail` → "Verifier fail", `ci-unresolved` → "CI unresolved"). An unknown class shows its name.
+
+### 13.6 Windows
+
+The view offers three windows: `Last day | 7 days | 30 days`.
+
+| Figure | Window | Last day | 7 days, 30 days |
+|---|---|---|---|
+| Tiles 1 to 3, Delivery by day, By agent | Selected | The previous calendar day of `report.timeZone`, [day start, next day start). Keep the Reviewer findings value and change without a chart | [`since`, `until`) with `since` = `until` − 7 or 30 days. Delivery by day has one row per calendar day of `report.timeZone` |
+| Tile 4, Permission requests, Where the cost went | Selected | The same day | Activity inside the window only |
+| Eva group (sections 2 to 6) | Selected | The same `since` and `until` as the stats read | The same `since` and `until` as the stats read |
+| Supervisor today | **Fixed** | The calendar day of `report.timeZone`, from its first instant (`day.since`). The window toggle does not change it | The same |
+
+**One cutoff per selection.** When the board opens a window or refreshes it, capture one instant before starting either RPC. Resolve `bounds = { timeZone, previousSince, since, until }` once from that instant and the checkout’s report zone. Use ISO instants with a zone. Pass the same bounds to `apm.stats` and `apm.eva` in parallel. Validate the zone, window length and calendar boundaries on the host. Both replies echo the bounds. Ignore a late reply for any other selection. The timestamps of the two reads measure freshness only.
+
+For rolling reads set `until` to the captured instant. Today the Stats CLI leaves it open until the delivery step. Add optional explicit bounds to `apm.stats` and pass `--since <ISO> --until <ISO> --previous-since <ISO>` to both commands. Use [`since`, `until`) for transcript activity in `collect`, permission requests and asks in `readStatsState`, and merges in `deliveryFrom`. Keep earlier run history for start times and [`previousSince`, `since`) for comparison. Never substitute a later clock reading. Callers without bounds keep the current Stats behavior. Test a merge, transcript entry and permission request exactly at `until`, a delayed Eva reply and a cached result for different bounds.
+
+**One day boundary for every day.** Every day in the tab is a calendar day of `report.timeZone`: the Last day window, the rows of Delivery by day, and Supervisor today. The Eva group shows no figure per day. With Last day it reads the same zone day as the stats read, because the RPC passes the same `since` and `until`. An invalid zone name falls back to the host zone, as `parseStatsWindow` does (`resolveTimeZone`).
+
+**The server change for zone days.** Today `delivery.series` has one row per UTC day (`series` and `prFacts` in `workflow/lib/delivery-stats.mjs` use `utcDay`). The build changes the stats read:
+
+1. `deliveryFrom` and `deliveryStats` take the resolved zone. `apm-flow stats` passes the zone of `report.timeZone`, as it does for `parseStatsWindow`.
+2. A new field `delivery.days` = `{ timeZone, rows }` has one row per calendar day of the zone, from the start of the day that contains `since` to `until`. Each row has the shape of a `series` row: `day` (`YYYY-MM-DD` in the zone), `merged`, `cycleMedianMs`, `firstPassRate` and `findingsPerPr`. `prFacts` adds the zone day of each merge. The day steps use `dayStart`, `localParts`, `addCalendarDays` and `localToInstant` of `shared/time-zone.mjs`, so a day with a clock change has its true length.
+3. `delivery.series` stays as it is, with UTC days, for the scripts that read it. The spec of `apm-flow stats --json` marks it as replaced by `days`. The view reads only `days`.
+4. With an older CLI (no `days`), the view does not show Delivery by day and the hero tiles show no trend line. It does not show UTC days as zone days.
+
+Cost: one zone conversion per merge and per day row, with one `Intl.DateTimeFormat` per zone. The read opens no extra file and makes no extra request. The JSON grows by one array of day rows. Include the resolved zone in the stats cache key. Ignore saved day rows from a different zone.
+
+**Comparison windows.** For Last day, use `parseStatsWindow("yesterday", now, zone)` for both reads, including its `previous` bounds. The two days can differ in length. For example, in America/New_York, 8 March 2026 has 23 hours and 7 March has 24. Test both clock changes and a request at local midnight. For 7 and 30 days, compare with the preceding interval of equal duration. Use the same `previousSince` for delivery and Eva, even when the preceding calendar day is longer or shorter.
+
+Two Eva rules depend on the end of the window. The tips and the figure labels state both:
+
+- The quality cohort is the issues whose first visible implementer admission is in the window with phase `implement`. Its outcomes are the state at `until`, so an issue can still be **open**. The section shows the open count and does not count it as a failure.
+- Recovery waits 24 hours. A failure in the last 24 hours of the window shows as **in the 24-hour check**, not as recovered or not recovered.
+
+**No All time window.** The view does not offer All time. `delivery` and the Eva figures need a bounded window, so an All time view could not show most of its figures. The window choice keeps one key per window (`yesterday`, `7d`, `30d`). A window state of `all` (for example a kept read of an earlier board build) opens on `7d`. `apm-flow stats --since all`, the `all` window of `apm.stats` and `24h` keep working for other callers. The view does not use them.
+
+### 13.7 Layouts and states
+
+**Wide (1280 × 800).** One column, max width 960 (`contentWidth.panel`), centred, 24 between blocks: the filter row, the checkout row (8.6), the hero row, then the sections of 13.3. The Eva group has 12 between its sections. Where the cost went has two columns.
+
+**Compact (390 × 844).** Padding 12. The window `Segmented` fills the first line. The hero row is 2 × 2. Delivery by day uses two lines per row. The figure rows of Quality and CI recovery have two figures per line. By agent uses the list rows of 8.3. Permission requests uses the compact chart of 8.3. Where the cost went has one column. Supervisor today has three counts per line. Pull to refresh, as today. It refreshes all reads.
+
+The view has three reads, and each read has its own states:
+
+- `apm.stats` gives the hero row, Delivery by day, By agent, Permission requests and Where the cost went. These share the loading, stale and failed states of the view.
+- `apm.eva` gives the Eva group. The rest of the view shows as soon as `apm.stats` returns. A failed Eva read does not change the other sections, and a failed stats read does not hide Eva figures that the board has.
+- `apm.supervisor.summary` gives Supervisor today.
+
+| Section | Loading | Empty | Stale | Failed |
+|---|---|---|---|---|
+| Stats sections | Four tile skeletons and one skeleton per section (`Skeleton`, no shimmer). The content is marked busy, "Loading agent statistics" | No transcript runs and no delivery activity: "No agent runs in the last 7 days", "Try a longer window." and **Show 30 days** (**Show 7 days** for Last day). For 30 days: the title only, with no button | A kept read (`keptSince`): `KeptMark` "Old data from 3m ago" in the filter row in place of "Updated …". A saved server read (`stale: true`): "Updated 3m ago" from its `computedAt`, and a silent read again every 2 s (8.5). The figures show as normal | The error banner with **Retry** above the earlier figures. With no earlier figures: the banner replaces only the Stats sections (8.7) |
+| Hero row | Tile skeletons | Per tile, 13.2: `0` for Merged PRs, `–` for the others | As the view | As the view |
+| Delivery by day | Skeleton | `merged` is 0: "No merged PRs in this window." in the panel. Older CLI (no `delivery.days`): not shown | As the view | As the view |
+| Eva group | One skeleton per Eva section under the group heading, and "Reading Eva figures" for assistive technology | All five sections have no data: one line, "No Eva records in this window." Check Eva independently of Stats. Check the cohort, review outcomes, CI chains, admissions, cards, asks, recovery episodes and failure classes. Even one episode keeps Person work visible | A saved read (`stale: true`): "Eva · updated 3h ago" from its `computedAt`, and a silent read again. A kept read: `KeptMark` "Eva · old data from 3h ago" in the group heading. The figures show as normal | `InlineError` in the group only, "Couldn't read Eva figures: <error>", with **Retry**. Earlier figures stay under it. **Partial** (`complete: false`): no figures, and "The Eva read stopped at its limit (maxRecords). Try a shorter window." with **Retry** |
+| Each Eva section | In the group skeleton | Quality: "No issue started in this window." Review outcomes: "No reviewer or verifier verdict in this window." CI recovery: "No CI failure in this window." Person work: "No decision or failure in this window." Failure ranking: "No failure class in this window." | As the group | As the group |
+| By agent | Skeleton | `byAgent` is empty (no PR started or merged in the window): "No agent PRs in this window." in the panel. Older CLI: not shown | As the view | As the view |
+| Permission requests | Skeleton | "No permission requests in this window." An older CLI with no `flow`: not shown | As the view | As the view |
+| Where the cost went | Skeleton | `totals.runs` is 0: "No transcript runs in this window." | As the view | As the view |
+| Supervisor today | Skeleton, 72 high | All counts 0 and no defects: "No supervisor activity today." No checkout: not shown | Its own `KeptMark` under the heading | `InlineError` with **Retry** in the section only, "Couldn't read the supervisor summary: <error>". The other sections are not affected |
+
+**Older CLI.** `delivery` is `null` for a bounded window: tiles 1 to 3 show "Delivery figures are not available" and "Update apm-flow on this host." Tile 4 and the sections that do not need `delivery` stay. `apm.eva` returns `unavailable` with the reason `cli`: the group shows "Eva figures are not available" and "Update apm-flow on this host." With no checkout the group is not shown, as the rest of the view.
+
+The `empty` frame combines `state=empty` with `eva=sections` to show each empty panel. The `none` frame combines `state=none` with `eva=recovery`. One failure episode on a returning issue keeps Person work visible even with no Stats activity.
+
+### 13.8 Info tips and issue links
+
+**Info tip.** A new kit part, `InfoTip` (`client/kit.tsx`). The kit has no tooltip or popover part. `InfoTip` uses the placement and the closing rules of `AnchoredMenu`.
+
+- **Trigger.** A 16 px circled `i` icon in the muted foreground, right after the label of each hero tile, the Eva group heading and each section heading. The press target is 24 × 24 on wide screens. On a phone a `hitSlop` makes it 44 × 44. Hover and the open state show the foreground colour on a `surface2` circle. Role button, label "Definition: Merged PRs", with the expanded state.
+- **Panel.** A press opens one panel, anchored under the icon by `menuPlacement`, or above it when there is no room under it. Width 280, at most the window width − 24. A `surface2` background, a 1px `border`, radius 8, padding 12, the shadow of `AnchoredMenu`. Content: the title (13/600), then four rows of a term (12 muted, 84 wide) and its text (12, line height 18): **Counts**, **Source**, **Window** and **Denominator**.
+- **Closing.** A press outside the panel, Escape, or a second press on the icon closes it. One tip is open at a time.
+- **Motion.** The `snap` spring of `AnchoredMenu` (scale and opacity). Instant under reduce motion.
+- **Accessible label.** The accessible label of each figure holds the definition of its tile or section: label, value, denominator line and change, then the four lines of the tip in one text. For a hero tile it is the label of the tile. For a figure in a section (an Eva figure, a By agent row, the day bars, the permission flow) it is the label of that figure. The section itself has the definition as its accessible description. A screen reader therefore gets the definition without the tip.
+- **Window text.** The Window line names the selected window ("The 7 days up to the read cutoff. Change: against the 7 days before.") and changes with the window.
+
+**Definitions.** The tip text of each tip, for the 7-day window. The i18n catalogs hold the English and `zh-CN` text. The prototype holds both.
+
+| Tip | Counts | Source | Window | Denominator |
+|---|---|---|---|---|
+| **Merged PRs** | PRs that merged in the window. | Engine merge events | Selected. Change against the window before | None. It is a count. |
+| **Median cycle time** | Median time from the first implementer run of a PR to its merge. | Engine run records | Selected. Change against the window before | Merged PRs with a start time. |
+| **First-pass verifier** | Merged PRs with no verifier fail. A revise round does not count against it. | Engine run records | Selected. Change against the window before | Merged PRs in the window. |
+| **Est. cost** | Cost at API list prices of the agent runs, with their tokens and active time. A value with `*` is partly priced. agy runs have no transcript and are not counted. | Agent transcripts | Activity in the window. No change figure | Transcript runs with activity in the window. |
+| **Delivery by day** | Daily delivery and reviewer findings per merged PR. | Engine run records and merge events | Calendar days of `report.timeZone`. The first and the last day can be partial | Each day: the PRs that merged that day. |
+| **Quality and recovery** | Eva figures from the engine records of this checkout. Regressions are not measured here. | Eva, with the coverage: "1,204 runs, 311 events, 88 decisions. 0 truncated." | Selected. Change against the window before | Each section has its own. |
+| **Quality** | Issue outcomes at the end of the window. The first visible implementer admission must occur in this window during the `implement` phase. Merged first pass: no verifier fail and no revise round. | Eva quality | Selected. Change against the window before | Merged first pass and rework: the merged issues. Blocked and abandoned: all started issues. |
+| **Review outcomes** | Count each verdict once per target, role, class and head. | Eva review outcomes | Verdicts reported in the window. No change figure | Distinct outcomes, excluding unclassified and excluded runs. |
+| **CI recovery** | CI failure chains: from the first failed check to a merge, or to the end of the window. Repeated chains need multiple repairs. | Eva CI recovery | Chains that started in the window, or merged in it | All chains. Time to merge uses merged chains only. |
+| **Person work** | All cards and permission asks. Failure episodes include stalls, retries and failed runs. | Eva intervention | Selected. Recovery waits 24 hours | Only the ratio uses decisions for issues with any admission in the window. Count each issue once. Recovery uses failures with a known outcome. Check for repeats for 24 hours after recovery. |
+| **Failure ranking** | Failure classes by the issues they affected. Recurring: 3 issues or more. | Eva failures | Selected. No change figure | The issues exposed to each class. |
+| **By agent** | PRs per agent profile: started, merged, revise rounds, median cycle time, cost and tokens. | Engine run records and agent transcripts | Selected | A PR counts for the profile of its first implementer run. |
+| **Permission requests** | Every permission request, and the rule or person that settled it. | Permission broker log | Selected | All permission requests in the window. |
+| **Where the cost went** | Estimated cost by role and by issue. | Agent transcripts | Activity in the window | Transcript runs with activity in the window. |
+| **Supervisor today** | What the supervisor did today. | Supervisor summary | Today in `report.timeZone`. It does not follow the window | None. They are counts. |
+
+**Issue link.** Every issue or PR number in the view shows its title and opens it on GitHub. This covers the By issue rows and the issues of the Failure ranking. No other section of the tab shows an issue or PR number: Review outcomes, CI recovery and Person work show counts only, and the defect list of Supervisor today stays in For you.
+
+- **Look.** `#2563` (12 or 13/500, in the link colour), then the title in the foreground, cut with an ellipsis. Hover underlines the title. The link colour has a contrast of 4.5:1 or more on `surface1`.
+- **Press.** `open()` of `client/kit.tsx` with `https://github.com/<owner>/<repo>/issues/<n>` (GitHub sends an issue URL of a PR to the PR), as In flight does. Role link, label "#2563 Board: keep the kept read when the window changes", hint "Opens on GitHub".
+- **Titles.** The By issue titles come from `apm.stats` (rule 2). The Failure ranking titles come from `apm.eva` (`titles`, 13.4 item 2). For both, the server uses the same title cache (`deps.titles`, one GraphQL request for the missing titles, cached for one hour). The Failure ranking shows at most 15 issues (5 classes × 3), so one read asks for at most 15 titles, and most are in the cache. A title that GitHub does not return shows "Title not loaded" (muted). The number stays a link.
+
+### 13.9 Rules
+
+1. **Every figure comes from one of three reads.** These reads are `apm.stats` (`totals`, `byRole`, `byIssue`, `permissions.flow`, `delivery`), `apm.eva` (13.4) and `apm.supervisor.summary`. `apm.eva` is the only new RPC. It adds one CLI command that runs existing Eva collectors. It adds no Eva collector.
+2. **The issue titles are a new request cost.** Where the cost went asks `apm.stats` for 5 issue rows (`issues: { offset: 0, limit: 5 }`) in place of 0. The server then reads the issue titles in one GraphQL request for the issues shown, cached for one hour (8.5 step 3). **Show more** asks for the next 25. With decision 1, option B, the view keeps `limit: 0` and this cost goes away. The Failure ranking uses the same cache for at most 15 titles per Eva read (13.8).
+3. **No figure has an invented denominator.** A count names its window. A rate names its count of merged PRs. A median names the PRs it uses (`cycleN`). A share in the permission flow uses `flow.requests`. Each Eva figure uses the denominator of its collector (13.5). The view never divides two figures that the read does not relate.
+4. **One window per figure, and the tip says which.** Every figure follows the selected window, the Eva figures too (13.6). Supervisor today is the only fixed window. Its heading label says "Today", and its tip says that it does not follow the window. Every day is a calendar day of `report.timeZone`. Two figures with different rules have different labels: **First-pass verifier** (tile 3: PRs merged in the window, no verifier fail) and **Merged first pass** (Eva: issues started in the window, no verifier fail and no revise round).
+5. **No private text.** The tab does not show `permissionStats.top` (each entry holds a raw command example). Eva figures pass the privacy pass of 13.4 item 4 on the host, before they reach the board. Only counts, rates, class names, and issue and PR numbers pass. Issue titles come from the same repository on GitHub and stay in the board.
+6. **The cost is an estimate.** The label is "Est. cost" and its tip says "at API list prices". A partly priced value ends in `*`.
+7. **No explanatory text on the page.** A figure has a label, a value and at most one short denominator line. A definition goes into the tip (13.8). A state message (empty, failed, partial, older CLI) stays on the page, because it tells the maintainer what to do.
+
+### 13.10 Design options and recommendations
+
+The accepted frames use 1A, 2B and 3B. Decision 4 describes two ways to schedule the build. Acceptance alone does not create a separate issue.
+
+1. **By role and By issue.** The maintainer removed both from the view on #725 (8.2 item 5) to give the space to delivery figures.
+   - A. Show them again as one section, **Where the cost went**, after the delivery, Eva and permission sections (13.3). **Recommended**: tile 4 shows the cost of the window, and this section is the only place in the board that splits the cost of a whole window (the PR summary's Agents section, 8.4, splits the cost of one PR). The delivery figures keep the top of the view.
+   - B. Keep them out. The view then asks for no issue rows, as today.
+2. **Reviewer findings.** The current tile is not in the inventory's hero candidates.
+   - A. Keep it as a fifth tile (or in place of Est. cost).
+   - B. Move it to **Delivery by day**, with its value, change and day line. **Recommended**: the inventory puts cost in the hero row, and findings per PR reads best next to first-pass rate and cycle time over the same days.
+   - C. Remove it from the view.
+3. **Supervisor today in Stats.** It already shows in For you.
+   - A. Show it last in Stats, under its fixed-window label (13.3 item 10).
+   - B. Keep it in For you only. **Recommended**: every other figure in Stats follows the window, and one fixed-window block in that list is easy to misread. For you is one tab away, and it has the defect list too.
+4. **Who builds the Eva read path.**
+   - A. #2601 builds the command, the RPC, the privacy test, shared bounds, zone days and the view in one PR.
+   - B. A new issue builds `apm-flow eva --json`, `apm.eva` with its titles, the privacy test of 13.4, shared bounds and `delivery.days` of 13.6 first. #2601 depends on it and builds the view. **Recommended**: the read path is CLI and server work with its own privacy test (follow-up slice 2 of the inventory, size M). Two PRs keep each review on one subject, and the view work of #2601 keeps its size.
+
+### 13.11 Controls and build
+
+New controls, with proposed names in `PROPOSED` (`scripts/feature-map/map.mjs`): **Stats › Definition** (the info tip of each hero tile and section), **Stats › Open issue** (each issue link), **Stats › Show more issues** (decision 1, option A), **Stats › Retry Eva figures** (the failed and partial Eva group) and **Stats › Retry supervisor day** (decision 3, option A). The window toggle, **Show 30 days**, the checkout row and the error banner keep their live names. The window toggle loses its All time segment.
+
+Issue #2601 depends on #2600 and builds the accepted design: `client/Stats.tsx` and `client/stats-kpis.ts` (hero row, Delivery by day, the Eva group, Where the cost went), `InfoTip` in `client/kit.tsx`, the i18n catalogs (English and `zh-CN`, with the definitions of 13.8), the screenshot fixtures, and section 8 of this document. With decision 4, option A, it also builds 13.4, shared bounds and `delivery.days` of 13.6. With option B, a new issue builds them first. Apart from these, the build changes no server read, except the issue page of rule 2. The screenshot scenarios `loading`, `empty` and `error` render the normal Stats view today, so #2601 also adds Stats fixtures for the states of 13.7 (`scripts/screenshots/`).
