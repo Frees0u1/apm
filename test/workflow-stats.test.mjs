@@ -8,9 +8,10 @@ import test from "node:test";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { deliveryFrom } from "../workflow/lib/delivery-stats.mjs";
 import { askStats } from "../workflow/lib/engine/asktimeout.mjs";
 import { KIT_VERSION, openStatsCache, STATS_CACHE_SCHEMA, statsCachePath } from "../workflow/lib/stats-cache.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseSince, parseStatsWindow, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseExplicitBounds, parseSince, parseStatsWindow, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
 
 function withTempCache(fn) {
   const prev = process.env.XDG_CACHE_HOME;
@@ -855,4 +856,91 @@ test("stats CLI: --json carries until, and --since yesterday rejects the incompa
     assert.equal(r.status, 2, `${flag}: ${r.stderr}`);
     assert.match(r.stderr + r.stdout, new RegExp(flag));
   }
+});
+
+test("parseExplicitBounds: reads [since, until) and the previous window, with the defaults and every refusal", () => {
+  const now = Date.parse("2026-12-20T00:00:00Z");
+  assert.equal(parseExplicitBounds({ since: "7d" }, now), null, "no new flag: the old window rules");
+  const full = parseExplicitBounds({ since: "2026-12-10T00:00:00Z", until: "2026-12-17T00:00:00Z", previousSince: "2026-12-01T00:00:00Z" }, now);
+  assert.deepEqual(full, { since: Date.parse("2026-12-10T00:00:00Z"), until: Date.parse("2026-12-17T00:00:00Z"), previous: { since: Date.parse("2026-12-01T00:00:00Z"), until: Date.parse("2026-12-10T00:00:00Z") } });
+  // until defaults to the one clock reading, previousSince to an equal span.
+  const open = parseExplicitBounds({ since: "2026-12-10T00:00:00+08:00", previousSince: "2026-12-01T00:00:00Z" }, now);
+  assert.equal(open.until, now);
+  const dflt = parseExplicitBounds({ since: "2026-12-10T00:00:00Z", until: "2026-12-12T00:00:00Z" }, now);
+  assert.equal(dflt.previous.since, Date.parse("2026-12-08T00:00:00Z"));
+  const bad = (o, re) => assert.throws(() => parseExplicitBounds(o, now), re);
+  bad({ since: "2026-12-10T00:00:00Z", until: "2026-12-10T00:00:00Z" }, /--until must be after --since/);
+  bad({ since: "2026-12-10T00:00:00Z", until: "2026-12-09T00:00:00Z" }, /--until must be after/);
+  bad({ since: "2026-12-10T00:00:00Z", until: "2026-12-12T00:00:00Z", previousSince: "2026-12-10T00:00:00Z" }, /--previous-since must be before/);
+  bad({ since: "7d", until: "2026-12-12T00:00:00Z" }, /--since: an ISO instant/);
+  bad({ since: "yesterday", previousSince: "2026-12-12T00:00:00Z" }, /--since: an ISO instant/);
+  bad({ since: "2026-12-10", until: "2026-12-12T00:00:00Z" }, /--since: an ISO instant/);
+  bad({ since: "2026-12-10T00:00:00Z", until: "2026-12-12" }, /--until: an ISO instant/);
+});
+
+test("stats CLI: explicit bounds fix the window, refuse bad bounds with exit 2, and leave the old windows as they were", (t) => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), "apm-quality-"));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "apm-repo-"));
+  t.after(() => {
+    fs.rmSync(bin, { recursive: true, force: true });
+    fs.rmSync(repo, { recursive: true, force: true });
+  });
+  fs.writeFileSync(path.join(bin, "gh"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+  spawnSync("git", ["init", "-q"], { cwd: repo });
+  spawnSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: repo });
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), fs.readFileSync(path.join(PACKAGE_ROOT, "workflow", "templates", "apm.example.yml"), "utf8").replace("[octocat]", "[alice]"));
+  useLocalProfile(repo);
+  const stats = (...args) =>
+    spawnSync(process.execPath, [path.join(PACKAGE_ROOT, "bin", "apm-flow.mjs"), "stats", ...args], { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  const bounded = stats("--since", "2026-12-10T00:00:00Z", "--until", "2026-12-17T00:00:00Z", "--previous-since", "2026-12-01T00:00:00Z", "--json");
+  assert.equal(bounded.status, 0, bounded.stderr);
+  const out = JSON.parse(bounded.stdout);
+  assert.equal(out.since, "2026-12-10T00:00:00.000Z");
+  assert.equal(out.until, "2026-12-17T00:00:00.000Z");
+  assert.deepEqual([out.delivery.window.since, out.delivery.window.until, out.delivery.previous.since, out.delivery.previous.until], ["2026-12-10T00:00:00.000Z", "2026-12-17T00:00:00.000Z", "2026-12-01T00:00:00.000Z", "2026-12-10T00:00:00.000Z"]);
+  assert.ok(out.delivery.days.timeZone);
+  // The zone is the host zone here: 7 calendar days, or 8 when the zone's midnight does not fall on the window start.
+  assert.ok([7, 8].includes(out.delivery.days.rows.length), String(out.delivery.days.rows.length));
+  // The old windows keep their output shape: an open window for 30d and no delivery for all.
+  const plain = JSON.parse(stats("--since", "30d", "--json").stdout);
+  assert.equal(plain.until, null);
+  assert.ok(plain.delivery.days.rows.length >= 30);
+  assert.equal(JSON.parse(stats("--since", "all", "--json").stdout).delivery, null);
+  const refused = [
+    ["--since", "2026-12-10T00:00:00Z", "--until", "2026-12-10T00:00:00Z"],
+    ["--since", "2026-12-10T00:00:00Z", "--previous-since", "2026-12-10T00:00:00Z"],
+    ["--since", "7d", "--until", "2026-12-17T00:00:00Z"],
+    ["--until", "2026-12-17T00:00:00Z"],
+    ["--since", "yesterday", "--until", "2026-12-17T00:00:00Z"],
+    ...["--flow", "--tabs", "--slow-rpc", "--quality"].map((f) => ["--since", "2026-12-10T00:00:00Z", "--until", "2026-12-17T00:00:00Z", f]),
+  ];
+  for (const args of refused) {
+    const r = stats(...args);
+    assert.equal(r.status, 2, `${args.join(" ")}: ${r.stderr}`);
+    assert.match(r.stderr, /apm-flow stats:/);
+  }
+});
+
+test("stats bounds: permissions, asks and merges use [since, until), and deliveryFrom reads no clock for until", () => {
+  const b = parseExplicitBounds({ since: "2026-12-10T00:00:00Z", until: "2026-12-12T00:00:00Z", previousSince: "2026-12-08T00:00:00Z" }, Date.parse("2030-01-01T00:00:00Z"));
+  const at = (t) => new Date(t).toISOString();
+  const ev = (kind, t, extra = {}) => ({ kind, at: at(t), ...extra });
+  const all = [
+    perm(at(b.since), "r1", "q1", "pending", "no-rule", "npm view a"),
+    ev("merged", b.since, { pr: 1, issue: 1 }),
+    perm(at(b.until - 1), "r2", "q2", "pending", "no-rule", "npm view b"),
+    perm(at(b.until), "r3", "q3", "pending", "no-rule", "npm view c"),
+    ev("merged", b.until, { pr: 2, issue: 2 }),
+    ev("merged", b.previous.since, { pr: 3, issue: 3 }),
+  ];
+  const read = ({ since = null, kinds } = {}) => all.filter((e) => (!kinds || kinds.has(e.kind)) && (since == null || Date.parse(e.at) >= (typeof since === "string" ? Date.parse(since) : since)));
+  const source = { runs: () => [], events: read, merged: (s) => read({ since: s, kinds: new Set(["merged"]) }) };
+  const state = readStatsState("/unused", b.since, b.until, source);
+  assert.equal(state.permissions.total.requests, 2, "the request at until is out");
+  const d = deliveryFrom([], state.merged, b.since, b.until, { previous: b.previous, timeZone: "UTC" });
+  assert.equal(d.window.until, at(b.until));
+  assert.equal(d.merged, 1, "the merge at until is out");
+  assert.equal(d.previous.merged, 1);
+  assert.equal(d.days.rows.length, 2);
 });

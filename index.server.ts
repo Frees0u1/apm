@@ -119,7 +119,7 @@ export default function contribute(server: PluginServerContext) {
     remoteOf,
     primaryOf,
     registry: () => readRepoRegistry(),
-    run: (cwd, window) => runBundled(cwd, window),
+    run: (cwd, window, bounds) => runBundled(cwd, window, undefined, bounds),
     supervisor: (cwd, sinceIso) => worker.read(cwd, "supervisor-summary", { since: sinceIso }),
     titles: issueTitles,
     closingIssues: async (repo, pr) => {

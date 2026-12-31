@@ -10,11 +10,11 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import type { PaseoApi } from "@getpaseo/client";
-import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { deliveryStatsSchema, permissionStatsSchema, prRuns, STATS_FIRST, supervisorDaySchema, type SupervisorDay, type DeliveryStats, type PermissionStats, statsView, type AgentStats, type StatsBounds, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import type { Settings } from "../shared/contracts.ts";
 import { sameName } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
-import { dayStart } from "../shared/time-zone.mjs";
+import { dayStart, hostTimeZone } from "../shared/time-zone.mjs";
 import { registryPath, stateBase } from "./apm-paths.mjs";
 import { readTextOrNull } from "./read-text.ts";
 import { ttlCache } from "./ttl-cache.ts";
@@ -28,8 +28,9 @@ export type StatsDeps = {
   primaryOf(dir: string): Promise<string | null>;
   // The machine's repository registry (lower-cased owner/name -> checkout path); empty when there is none.
   registry(): Promise<Record<string, string>>;
-  // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show.
-  run(cwd: string, window: StatsWindow): Promise<string>;
+  // stdout of `apm-flow stats --json --since <window>` run in cwd; rejects with the message to show. With bounds, the
+  // flags are `--since <since> --until <until> --previous-since <previousSince>` instead of the window name.
+  run(cwd: string, window: StatsWindow, bounds?: StatsBounds): Promise<string>;
   // Parsed JSON (warm worker) or stdout string of `apm-flow supervisor summary --json --since <iso>` run in cwd; rejects with the message to show.
   supervisor(cwd: string, sinceIso: string): Promise<unknown>;
   titles(repo: string, numbers: number[]): Promise<Record<number, string>>;
@@ -67,6 +68,49 @@ export function yesterdayStart(now: number, zone: string | undefined): string {
   if (zone) return new Date(dayStart(dayStart(now, zone) - 1, zone)).toISOString();
   const today = new Date(now).setHours(0, 0, 0, 0);
   return new Date(new Date(today - 1).setHours(0, 0, 0, 0)).toISOString();
+}
+
+// The reason explicit bounds are refused, or null when the host accepts them. The host checks what the CLI cannot: the zone
+// must be a valid IANA name equal to the effective report zone (the host zone without a reader), the window must be
+// yesterday, 7d or 30d, and the instants must fit it. Last day: consecutive midnights of the zone. 7d and 30d: a span of
+// exactly 7 or 30 days, with a comparison window of the same length before it.
+export function boundsProblem(window: StatsWindow, bounds: StatsBounds, effectiveZone: string | undefined): string | null {
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: bounds.timeZone });
+  } catch {
+    return `bounds.timeZone "${bounds.timeZone}" is not an IANA time zone.`;
+  }
+  const zone = effectiveZone ?? hostTimeZone();
+  if (bounds.timeZone !== zone) return `bounds.timeZone ${bounds.timeZone} is not the report time zone ${zone}.`;
+  if (window !== "yesterday" && window !== "7d" && window !== "30d") return `bounds need the window yesterday, 7d or 30d, not ${window}.`;
+  const at = (iso: string) => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(iso) ? Date.parse(iso) : NaN);
+  const [previousSince, since, until] = [at(bounds.previousSince), at(bounds.since), at(bounds.until)];
+  if (![previousSince, since, until].every(Number.isFinite)) return "bounds.previousSince, since and until are ISO instants with a zone.";
+  if (window === "yesterday") {
+    const ok = dayStart(until, zone) === until && dayStart(until - 1, zone) === since && dayStart(since - 1, zone) === previousSince;
+    return ok ? null : `bounds for yesterday are three consecutive midnights of ${zone}.`;
+  }
+  const length = (window === "7d" ? 7 : 30) * 864e5;
+  if (until - since !== length) return `bounds for ${window} span exactly ${window === "7d" ? 7 : 30} days.`;
+  if (previousSince !== since - length) return `bounds.previousSince is ${window === "7d" ? 7 : 30} days before bounds.since.`;
+  return null;
+}
+
+// The bounds as the CLI prints them back (ISO instants of the same epoch), so the keys and the saved since agree.
+const normal = (b: StatsBounds): StatsBounds => ({ timeZone: b.timeZone, previousSince: new Date(b.previousSince).toISOString(), since: new Date(b.since).toISOString(), until: new Date(b.until).toISOString() });
+
+// The memory and saved-read key of one read: bounds put all four values in it, Last day its start, any other read the window only.
+function readKey(checkout: string, window: StatsWindow, bounds: StatsBounds | undefined, since: string | null): string {
+  if (bounds) return [checkout, window, bounds.timeZone, bounds.previousSince, bounds.since, bounds.until].join("\0");
+  return since === null ? `${checkout}\0${window}` : `${checkout}\0${window}\0${since}`;
+}
+
+// Day rows for another zone are the wrong days here: they are left out, the other figures stay.
+function sameZoneDays(delivery: DeliveryStats | null, zone: string): DeliveryStats | null {
+  if (!delivery?.days || delivery.days.timeZone === zone) return delivery;
+  const rest = { ...delivery };
+  delete rest.days;
+  return rest;
 }
 
 export function createStats(deps: StatsDeps) {
@@ -116,33 +160,40 @@ export function createStats(deps: StatsDeps) {
 
   // The saved read of a checkout and window, or null when there is none, it is damaged, or it is not for this checkout
   // and window. Nothing unchecked is served.
-  async function savedRead(key: string, checkout: string, window: StatsWindow, since: string | null): Promise<Read | null> {
+  async function savedRead(key: string, checkout: string, window: StatsWindow, expect: { since: string | null; bounds?: StatsBounds; zone: string }): Promise<Read | null> {
+    const { since, bounds } = expect;
     if (!deps.saved) return null;
-    const file = await deps.saved.load(key).catch((e) => { ignore("saved read unreadable; the stats are read again", e); return null; }) as { checkout?: unknown; window?: unknown; read?: Partial<Read> | null } | null;
+    const file = await deps.saved.load(key).catch((e) => { ignore("saved read unreadable; the stats are read again", e); return null; }) as { checkout?: unknown; window?: unknown; bounds?: unknown; read?: Partial<Read> | null } | null;
     const r = file?.read;
     if (!file || file.checkout !== checkout || file.window !== window || !r || r.checkout !== checkout) return null;
+    // A read for bounds is served only for the same bounds, and a read without bounds never for bounds.
+    if (JSON.stringify(file.bounds ?? null) !== JSON.stringify(bounds ?? null)) return null;
     // Last day: a saved read counts only when it starts at the day start of now (a read of an earlier day is never served).
     if (since !== null && r.since !== since) return null;
     if (typeof r.computedAt !== "string" || !Array.isArray(r.runs) || !(r.since === null || typeof r.since === "string")) return null;
     const permissions = r.permissions === null ? null : permissionStatsSchema.safeParse(r.permissions);
     const delivery = r.delivery === null ? null : deliveryStatsSchema.safeParse(r.delivery);
     if ((permissions && !permissions.success) || (delivery && !delivery.success)) return null;
-    return { checkout, computedAt: r.computedAt, since: r.since, runs: r.runs, permissions: permissions?.success ? permissions.data : null, delivery: delivery?.success ? delivery.data : null };
+    // Day rows for another zone are the wrong days here: they are left out, the other figures stay.
+    return { checkout, computedAt: r.computedAt, since: r.since, runs: r.runs, permissions: permissions?.success ? permissions.data : null, delivery: sameZoneDays(delivery?.success ? delivery.data : null, expect.zone) };
   }
 
   // A refresh always waits for a fresh read. Any other request that finds no fresh read in memory gets the saved read
   // at once (stale), while the fresh read runs in the background and replaces it, so a server that has just started
   // answers before the CLI finishes. With no usable saved read, the request waits for the fresh read.
   // A PR's Agents section is such a request too: it shows the old-data mark and asks again while `stale` is set.
-  async function readStats(checkout: string, window: StatsWindow, refresh: boolean): Promise<{ read: Read; stale: boolean }> {
+  async function readStats(checkout: string, window: StatsWindow, refresh: boolean, given?: StatsBounds): Promise<{ read: Read; stale: boolean }> {
+    // Explicit bounds fix the read: all four values are part of both keys, so another span or zone is another read.
+    const bounds = given ? normal(given) : undefined;
+    const zone = bounds?.timeZone ?? deps.timeZone?.() ?? hostTimeZone();
     // Last day is a fixed day, not a span back from now: its start (in the report zone, the host zone when none is read) is part of
     // both keys, so the first read after midnight or after a zone change is another read, also as a saved one.
-    const since = window === "yesterday" ? yesterdayStart(deps.now(), deps.timeZone?.()) : null;
-    const key = since === null ? `${checkout}\0${window}` : `${checkout}\0${window}\0${since}`;
+    const since = bounds?.since ?? (window === "yesterday" ? yesterdayStart(deps.now(), deps.timeZone?.()) : null);
+    const key = readKey(checkout, window, bounds, since);
     const load = async (): Promise<Read> => {
       // A new read replaces an earlier failure that nobody has been told about yet.
       backgroundFailed.delete(key);
-      const out = JSON.parse(await deps.run(checkout, window)) as { since?: string | null; runs?: StatsRun[]; permissions?: unknown; delivery?: unknown };
+      const out = JSON.parse(await (bounds ? deps.run(checkout, window, bounds) : deps.run(checkout, window))) as { since?: string | null; runs?: StatsRun[]; permissions?: unknown; delivery?: unknown };
       if (!Array.isArray(out.runs)) throw new Error("apm-flow stats printed no runs");
       // A shape the schema would refuse (or none, from an older CLI) is left out rather than failing the whole view.
       const permissions = permissionStatsSchema.safeParse(out.permissions);
@@ -151,7 +202,7 @@ export function createStats(deps: StatsDeps) {
         checkout, computedAt: new Date(deps.now()).toISOString(), since: out.since ?? null, runs: out.runs,
         permissions: permissions.success ? permissions.data : null, delivery: delivery.success ? delivery.data : null,
       };
-      await deps.saved?.save(key, { checkout, window, read }).catch((e) => ignore("a read that could not be saved is still shown", e));
+      await deps.saved?.save(key, { checkout, window, ...(bounds ? { bounds } : {}), read }).catch((e) => ignore("a read that could not be saved is still shown", e));
       return read;
     };
     if (!refresh && reads.state(key) !== "fresh") {
@@ -162,7 +213,7 @@ export function createStats(deps: StatsDeps) {
         backgroundFailed.delete(key);
         throw failure;
       }
-      const old = await savedRead(key, checkout, window, since);
+      const old = await savedRead(key, checkout, window, { since, bounds, zone });
       if (old) {
         // Only the call that starts the read keeps its failure: a poll that joins a read that a refresh started must not
         // report the refresh's error a second time. The cache drops a failed read, so the request after the error tries again.
@@ -198,10 +249,14 @@ export function createStats(deps: StatsDeps) {
     async checkout(api: Api, repo: string): Promise<string | null> {
       return (await resolve(api, repo, false))?.path ?? null;
     },
-    async agentStats(api: Api, input: { repo: string; window: StatsWindow; pr?: number; issues?: { offset: number; limit: number }; refresh?: boolean }): Promise<Result> {
+    async agentStats(api: Api, input: { repo: string; window: StatsWindow; pr?: number; issues?: { offset: number; limit: number }; refresh?: boolean; bounds?: StatsBounds }): Promise<Result> {
       const { repos } = await deps.settings();
       if (!repos.includes(input.repo)) throw new Error(`${input.repo} is not one of the configured repositories.`);
       const refresh = !!input.refresh;
+      if (input.bounds) {
+        const problem = boundsProblem(input.window, input.bounds, deps.timeZone?.());
+        if (problem) return { status: "error", message: problem };
+      }
       let found: Found;
       try {
         found = await resolve(api, input.repo, refresh);
@@ -219,7 +274,7 @@ export function createStats(deps: StatsDeps) {
       let read: Read;
       let stale: boolean;
       try {
-        ({ read, stale } = await readStats(found.path, window, refresh));
+        ({ read, stale } = await readStats(found.path, window, refresh, input.pr ? undefined : input.bounds));
       } catch (e) {
         return { status: "error", message: (e as Error).message };
       }
@@ -234,7 +289,7 @@ export function createStats(deps: StatsDeps) {
       const view = statsView(read.runs, input.issues ?? { offset: 0, limit: STATS_FIRST });
       const names = await titles(input.repo, view.byIssue.rows.flatMap((r) => (r.issue === null ? [] : [r.issue])));
       const rows = view.byIssue.rows.map((r) => ({ ...r, title: r.issue === null ? null : names[r.issue] ?? null }));
-      return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery, ...(stale ? { stale } : {}) };
+      return { status: "ok", checkout: read.checkout, computedAt: read.computedAt, since: read.since, ...view, byIssue: { ...view.byIssue, rows }, permissions: read.permissions, delivery: read.delivery, ...(stale ? { stale } : {}), ...(input.bounds ? { bounds: input.bounds } : {}) };
     },
 
     // The supervisor's day: from the midnight of the report time zone. The cache key holds that instant, so a new day or a new zone misses it.
@@ -409,8 +464,8 @@ export async function locateEngineCli(opts: { npmRoot?: () => Promise<string | n
 
 // Runs the bundled CLI with this process's runtime. Paseo's plugin process may be its Electron helper rather than Node;
 // ELECTRON_RUN_AS_NODE makes it act as Node (Node ignores it). If that runtime cannot start, `node` from PATH is tried.
-export const runBundled = (cwd: string, window: StatsWindow, given?: string | null) =>
-  runCli(cwd, ["stats", "--json", "--since", window], "stats", statsTimeout(window), given, "Try a shorter window.");
+export const runBundled = (cwd: string, window: StatsWindow, given?: string | null, bounds?: StatsBounds) =>
+  runCli(cwd, ["stats", "--json", ...(bounds ? ["--since", bounds.since, "--until", bounds.until, "--previous-since", bounds.previousSince] : ["--since", window])], "stats", statsTimeout(window), given, "Try a shorter window.");
 
 // `apm-flow supervisor summary --json --since <iso>`: the supervisor's day, read from the event log.
 export const runSupervisorSummary = (cwd: string, sinceIso: string, given?: string | null) =>

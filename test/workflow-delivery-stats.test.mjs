@@ -130,3 +130,41 @@ test("yesterday compares the calendar day with the calendar day before it, also 
   const fallback = deliveryStats(runs, events, { since, until });
   assert.equal(fallback.previous.since, new Date(since - (until - since)).toISOString());
 });
+
+test("days: one row per calendar day of the zone, across the 23-hour and the 25-hour day of New_York in 2026", () => {
+  const NY = "America/New_York";
+  // 2026-03-08 has 23 hours: midnight 05:00Z to 2026-03-09 04:00Z. A window over three days gives three rows.
+  const since = Date.parse("2026-03-07T05:00:00.000Z");
+  const until = Date.parse("2026-03-10T04:00:00.000Z");
+  const events = [merged(1, Date.parse("2026-03-08T05:00:00.000Z")), merged(2, Date.parse("2026-03-09T03:59:00.000Z")), merged(3, Date.parse("2026-03-09T04:00:00.000Z"))];
+  const d = deliveryStats([], events, { since, until, timeZone: NY });
+  assert.equal(d.days.timeZone, NY);
+  assert.deepEqual(d.days.rows.map((r) => [r.day, r.merged]), [["2026-03-07", 0], ["2026-03-08", 2], ["2026-03-09", 1]], "a merge at local midnight starts the new day");
+  // 2026-11-01 has 25 hours: midnight 04:00Z to 2026-11-02 05:00Z.
+  const fall = deliveryStats([], [merged(4, Date.parse("2026-11-02T04:59:00.000Z")), merged(5, Date.parse("2026-11-02T05:00:00.000Z"))], { since: Date.parse("2026-11-01T04:00:00.000Z"), until: Date.parse("2026-11-03T05:00:00.000Z"), timeZone: NY });
+  assert.deepEqual(fall.days.rows.map((r) => [r.day, r.merged]), [["2026-11-01", 1], ["2026-11-02", 1]]);
+});
+
+test("days: the first row is the day that holds since and counts only merges at or after since; until is excluded", () => {
+  const Z = "Asia/Singapore";
+  const since = Date.parse("2026-12-10T10:00:00.000Z"); // 18:00 on the 10th in Singapore
+  const until = Date.parse("2026-12-12T16:00:00.000Z"); // exactly 00:00 on the 13th
+  const events = [merged(1, since - 1), merged(2, since), merged(3, until - 1), merged(4, until)];
+  const d = deliveryStats([], events, { since, until, timeZone: Z });
+  assert.deepEqual(d.days.rows.map((r) => [r.day, r.merged]), [["2026-12-10", 1], ["2026-12-11", 0], ["2026-12-12", 1]]);
+  assert.equal(d.merged, 2);
+});
+
+test("days: absent without a timeZone, and series keeps its UTC days", () => {
+  const d = deliveryStats([], [merged(1, T0 + 3600_000)], win);
+  assert.equal(d.days, undefined);
+  assert.equal(d.series.length, 10);
+  const z = deliveryStats([], [merged(1, T0 + 3600_000)], { ...win, timeZone: "Asia/Singapore" });
+  assert.deepEqual(z.series, d.series);
+});
+
+test("days: cycle time, first-pass rate and findings fill the day row", () => {
+  const runs = [impl(1, T0 + 1000), { role: "verifier", ref: { pr: 1, issue: 1 }, result: { status: "fail" } }];
+  const d = deliveryStats(runs, [merged(1, T0 + 3600_000)], { ...win, timeZone: "UTC" });
+  assert.deepEqual(d.days.rows[0], { day: "2026-12-01", merged: 1, cycleMedianMs: 3599_000, firstPassRate: 0, findingsPerPr: 0 });
+});
