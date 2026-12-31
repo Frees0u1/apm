@@ -31,7 +31,7 @@ Before acceptance, record evidence for all children and the isolation checks bel
 Keep the Phase 1 board, CLI counts, manual report and local proposals available without experiment settings.
 Opening Stats or running a report must never start an experiment.
 Use the [local permissions](../../workflow/spec/config.md#eva-experiment-permissions) for every repository, including APM itself.
-The gate `experimentGrant` is available. Each capability stays unavailable until it passes the isolation checks below.
+The gate `experimentGrant` and the storage path `experimentDir` are available. The [isolation checks](../development.md#testing-eva-isolation) exist and run in CI.
 Only a hand edit of `repos.<owner/repo>.experiments.eva` in `settings.yml` can grant. No apm-flow command writes it.
 
 | Capability | Scope of one grant |
@@ -48,7 +48,9 @@ With experiments off, verify that APM loads no experiment module, starts no expe
 Check for zero extra GitHub or model calls, jobs, decisions, notifications and writes.
 Confirm that prompts, checks, dispatch, quotas and user task priority stay unchanged.
 Repeat with one grant and check that every other capability and repository stays inactive.
-Run these isolation checks in CI for this repository. A change to an experiment needs a passing run before the maintainer approves it.
+The isolation checks run in CI for this repository (`test/eva-isolation.test.mjs`). A change to an experiment needs a passing run before the maintainer approves it.
+Each experiment gets storage only from `experimentDir`. Cleanup removes only paths that this function gives.
+Supported controls: the grant in `settings.yml` (revoke it at once by editing the file) and a stop of the engine. The resource limits, the recovery rule and the cleanup rule are in the [development checks](../development.md#testing-eva-isolation).
 Add a check that tries to bypass the permission gate. Each of these must fail to enable an experiment: global settings, a profile, a committed file, a runtime override, an agent, `init`, a migration and every supervisor mode.
 The verifier records the evidence for each check on the PR: the command, the result and the head. A PR without this evidence fails verification.
 See the [development checks](../development.md#testing-eva-isolation) for cleanup and resource limits.
