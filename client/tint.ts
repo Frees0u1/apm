@@ -123,6 +123,16 @@ export function edgeOn(border: string, toward: string, bgs: string[], ratio = 3)
   return e && t && b.every((x): x is Rgb => !!x) ? hex(readable(e, t, b, ratio)) : border;
 }
 
+// A link color readable at 4.5:1 on `surface1` in light and dark themes (never raw `accent`, docs/design.md 1.1).
+// Falls back to `foreground` when a token does not parse.
+export function linkColor(c: { surface1: string; foreground: string }): string {
+  const s1 = parse(c.surface1), fg = parse(c.foreground);
+  if (!s1 || !fg) return c.foreground;
+  const dark = luminance(s1) < 0.4;
+  const base = hsl(222, dark ? 0.85 : 0.72, dark ? 0.72 : 0.48);
+  return hex(readable(base, fg, [s1]));
+}
+
 // The muted color moved towards the foreground until it reads at `ratio` (4.5:1 for text) on every given background.
 function readable(muted: Rgb, fg: Rgb, bgs: Rgb[], ratio = 4.5): Rgb {
   for (let i = 0; i <= 20; i++) {

@@ -2,15 +2,16 @@
 import type { PluginScreenProps } from "@getpaseo/plugin/client";
 import { openExternalUrl } from "@getpaseo/plugin/client";
 import { copyText, Icon, Modal, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { createContext, createElement, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Modal as RNModal, Platform, Pressable, Text, useWindowDimensions, View, type PressableProps, type ReturnKeyTypeOptions, type ViewStyle } from "react-native";
 import { GH_SIGNED_OUT } from "../shared/contracts";
 import { ignore } from "../shared/ignore.mjs";
 import { bannerRoles, MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-actions";
 import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
+import { issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipContent } from "./info-tip";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
-import { hoverStep } from "./tint";
+import { hoverStep, linkColor } from "./tint";
 import { TABULAR, lift, menuPlacement, optical, radius, space, tabStep, type } from "./tokens";
 
 export type C = PluginScreenProps["theme"]["colors"];
@@ -54,7 +55,12 @@ export type PressState = { pressed: boolean; hovered?: boolean; focused?: boolea
 // Keyboard focus shows a ring; a mouse click that focuses does not. One module flag: a key press sets it, a pointer press clears it.
 let keyboardFocus = false;
 // The client is typed without the DOM lib, so the web document is reached through globalThis.
-const webDoc = (globalThis as { document?: { addEventListener(type: string, fn: () => void, capture: boolean): void } }).document;
+const webDoc = (globalThis as {
+  document?: {
+    addEventListener(type: string, fn: (e: { key?: string }) => void, capture?: boolean): void;
+    removeEventListener(type: string, fn: (e: { key?: string }) => void, capture?: boolean): void;
+  };
+}).document;
 if (Platform.OS === "web" && webDoc) {
   webDoc.addEventListener("keydown", () => { keyboardFocus = true; }, true);
   webDoc.addEventListener("pointerdown", () => { keyboardFocus = false; }, true);
@@ -636,5 +642,117 @@ export function AnchoredMenu({ anchor, onClose, label, children }: { anchor: { x
         </View>
       </UiContext.Provider>
     </RNModal>
+  );
+}
+
+// A circled "i" trigger that opens one anchored definition panel (docs/design.md 13.8).
+// Uses menuPlacement and the snap spring of AnchoredMenu (instant under reduce motion).
+// Closes on an outside press, Escape, a second press, another InfoTip opening, or unmount.
+export function InfoTip({ id, content }: { id?: string; content: InfoTipContent }) {
+  const inherited = useUi();
+  const ui = useMemo(() => (inherited.c === inherited.base ? inherited : { ...inherited, c: inherited.base }), [inherited]);
+  const win = useWindowDimensions();
+  const t = useT();
+  const autoId = useId();
+  const tipId = id ?? autoId;
+  const activeId = useSyncExternalStore(tipStore.subscribe, tipStore.current, tipStore.current);
+  const triggerRef = useRef<View | null>(null);
+  const [anchor, setAnchor] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const isOpen = activeId === tipId && anchor !== null;
+  const close = useCallback(() => {
+    tipStore.close(tipId);
+    setAnchor(null);
+    setSize(null);
+  }, [tipId]);
+  useEffect(() => () => { tipStore.close(tipId); }, [tipId]);
+  useEffect(() => {
+    if (!isOpen || Platform.OS !== "web" || !webDoc) return;
+    const onKeyDown = (e: { key?: string }) => { if (e.key === "Escape") close(); };
+    webDoc.addEventListener("keydown", onKeyDown);
+    return () => webDoc.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, close]);
+  const k = useAnimatedValue(0);
+  const panelWidth = tipPanelWidth(win.width);
+  const place = isOpen && anchor && size ? menuPlacement(anchor, size, win, 4, TIP_MARGIN) : null;
+  const placed = !!place;
+  useEffect(() => {
+    if (!placed) { k.setValue(0); return; }
+    if (reduced("scale", ui.reduceMotion)) k.setValue(1);
+    else springTo(k, 1, "snap");
+  }, [k, placed, ui.reduceMotion]);
+  const onPress = () => {
+    if (isOpen) { close(); return; }
+    triggerRef.current?.measureInWindow((x, y, width, height) => {
+      setAnchor({ x, y, width, height });
+      tipStore.open(tipId);
+    });
+  };
+  const { c, touch } = inherited;
+  const panelC = ui.c;
+  const label = t("kit.definitionA11y", { title: content.title });
+  const rows = [
+    [t("kit.tipCounts"), content.counts],
+    [t("kit.tipSource"), content.source],
+    [t("kit.tipWindow"), content.window],
+    [t("kit.tipDenominator"), content.denominator],
+  ] as const;
+  return (
+    <View ref={triggerRef} collapsable={false}>
+      <Press accessibilityRole="button" accessibilityLabel={label} aria-expanded={isOpen} accessibilityState={{ expanded: isOpen }}
+        onPress={onPress} hover={false} hitSlop={touch ? 10 : undefined}
+        style={(s) => ({
+          width: 24, height: 24, borderRadius: radius.pill, alignItems: "center", justifyContent: "center",
+          backgroundColor: isOpen || s.hovered || s.pressed ? c.surface2 : "transparent",
+        })}>
+        {(s) => <Icon name="Info" size={16} color={isOpen || s.hovered || s.pressed ? c.foreground : c.foregroundMuted} />}
+      </Press>
+      {isOpen ? (
+        <RNModal transparent visible animationType="none" onRequestClose={close} onDismiss={() => setSize(null)}>
+          <UiContext.Provider value={ui}>
+            <View style={{ flex: 1 }}>
+              <Pressable accessibilityLabel={t("kit.closeA11y", { label: content.title })} onPress={close} style={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }} />
+              <Animated.View accessibilityLabel={label} onLayout={(e) => setSize({ width: e.nativeEvent.layout.width, height: e.nativeEvent.layout.height })}
+                style={[{ position: "absolute", left: place?.left ?? 0, top: place?.top ?? 0, width: panelWidth, padding: space[3], gap: space[2], borderRadius: radius.card, borderWidth: HAIRLINE, borderColor: panelC.border, backgroundColor: panelC.surface2, ...lift(panelC.surface0), opacity: place ? k : 0, transformOrigin: place?.from === "bottom" ? "100% 100%" : "100% 0%", transform: [{ scale: k.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>
+                <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: panelC.foreground }}>{content.title}</Text>
+                <View style={{ gap: space[1] + optical }}>
+                  {rows.map(([term, value]) => (
+                    <View key={term} style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+                      <Text style={{ width: 84, flexShrink: 0, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: panelC.foregroundMuted }}>{term}</Text>
+                      <Text style={{ flex: 1, minWidth: 0, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: panelC.foreground }}>{value}</Text>
+                    </View>
+                  ))}
+                </View>
+              </Animated.View>
+            </View>
+          </UiContext.Provider>
+        </RNModal>
+      ) : null}
+    </View>
+  );
+}
+
+// A link to one GitHub issue or PR: `#<n>` in linkColor (contrast >= 4.5:1 on surface1) and the single-line title
+// (or muted "Title not loaded"), opening the issue on GitHub through open() (docs/design.md 13.8).
+export function IssueLink({ repo, number, title, size = "body" }: { repo: string; number: number; title?: string | null; size?: "meta" | "body" }) {
+  const { c, touch } = useUi();
+  const t = useT();
+  const trimmed = title?.trim();
+  const hasTitle = Boolean(trimmed);
+  const text = hasTitle ? trimmed! : t("kit.titleNotLoaded");
+  const hint = t("kit.opensOnGithub");
+  const sz = type[size];
+  const color = linkColor(c);
+  return (
+    <Press hover={false} accessibilityRole="link" accessibilityLabel={issueLinkLabel(number, title, t)} accessibilityHint={hint} title={hint}
+      onPress={() => open(issueUrl(repo, number))}
+      style={{ flexDirection: "row", alignItems: touch ? "center" : "baseline", gap: space[1] + optical, minWidth: 0, flexShrink: 1, ...(touch ? { minHeight: 44 } : null) }}>
+      {(s) => (
+        <>
+          <Text style={{ fontSize: sz.fontSize, lineHeight: sz.lineHeight, fontWeight: "500", color, fontVariant: TABULAR, flexShrink: 0 }}>{`#${number}`}</Text>
+          <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: sz.fontSize, lineHeight: sz.lineHeight, color: hasTitle ? c.foreground : c.foregroundMuted, textDecorationLine: s.hovered ? "underline" : "none" }}>{text}</Text>
+        </>
+      )}
+    </Press>
   );
 }

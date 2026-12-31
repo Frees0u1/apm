@@ -145,6 +145,14 @@ export const shellMessages = {
   "kit.copyCommand": "Copy command",
   "kit.loadFailed": "Couldn't load {what}",
   "kit.closeA11y": "Close {label}",
+  "kit.definitionA11y": "Definition: {title}",
+  "kit.tipCounts": "Counts",
+  "kit.tipSource": "Source",
+  "kit.tipWindow": "Window",
+  "kit.tipDenominator": "Denominator",
+  "kit.titleNotLoaded": "Title not loaded",
+  "kit.issueLinkA11y": "#{number} {title}",
+  "kit.opensOnGithub": "Opens on GitHub",
 
   // The stage chip and the approval confirmation of a PR (client/format.ts).
   "review.stage.designReview": "Design review",
