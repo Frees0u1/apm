@@ -38,6 +38,14 @@ export const keepsPlaceholder = (prevKey: readonly unknown[] | undefined, key: r
   return String(prevKey[4] ?? "").split("|")[0] === String(key[4] ?? "").split("|")[0];
 };
 
+// The key of the extra By issue rows: the selection and the read whose first page they follow. A new read of the same selection
+// (Refresh, Retry, the poll of a stale read) has another `computedAt`, so the rows added to the old first page are dropped.
+export const moreKey = (keyId: string, r: { status: string; computedAt?: string } | undefined): string => `${keyId} ${r?.status === "ok" ? r.computedAt : ""}`;
+
+// Show more is offered on figures that this selection read fresh: not a placeholder of another read, not a kept entry, and not a
+// saved read (`stale`), whose later pages would not follow its first page.
+export const offersMore = (s: { placeholder: boolean; kept: boolean; current: boolean; stale: boolean }): boolean => !s.placeholder && !s.kept && s.current && !s.stale;
+
 // The first Last day instant that the figures must count from, or null for a rolling window: the start of the bounds, or the
 // day start of the report day when there are no bounds.
 export function dayStartOf(window: StatsWindow, bounds: StatsBounds | undefined, legacyDay: string | null): string | null {

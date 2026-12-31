@@ -18,16 +18,17 @@ import { human, minutes, money } from "../shared/stats-view.mjs";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowLabelLines, flowSummary, flowSvg, layoutFlow } from "./permission-flow";
-import { checkoutSourceText, heroTiles, kpiScaled, kpiText, statsState, tipContent, tipText, trendPath, updatedText, type HeroTile, type StatsState } from "./stats-kpis";
+import { checkoutSourceText, heroTiles, kpiScaled, kpiText, labelWithDefinition, statsState, tipContent, tipText, trendPath, updatedText, type HeroTile, type StatsState } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { keptOptions, keptSince, readKept } from "./kept-read";
 import { reportDayStart } from "./report-day.ts";
-import { dayStartOf, keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "./stats-day.ts";
-import { resolveStatsBounds, sameBounds, takesReply, viewWindow, type ViewWindow } from "./stats-bounds.ts";
+import { dayStartOf, keepsFresh, keepsPlaceholder, moreKey, offersMore, picksKept, statsQueryKey } from "./stats-day.ts";
+import { pullRereads, resolveStatsBounds, STATS_REUSE_MS, takesReply, viewWindow, type ViewWindow } from "./stats-bounds.ts";
 import { nowMs } from "./useNow.ts";
-import { bumpStatsCutoff, STATS_REUSE_MS, useStatsCutoff } from "./useStatsCutoff.ts";
+import { forcing, refetchForced, refreshWith } from "./stats-refresh.ts";
+import { bumpStatsCutoff, useStatsCutoff } from "./useStatsCutoff.ts";
 import { CostBreakdown, DeliveryByDay, EmptyLine, Panel, Section, StatsTip } from "./StatsSections";
 import { useReportDay } from "./useReportDay.ts";
 import { KeptMark } from "./KeptMark";
@@ -41,20 +42,12 @@ type Result = AgentStats | { status: "no-checkout" } | { status: "error"; messag
 
 // Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one. Each open Stats
 // view also takes a new cutoff instant, so its bounds are those of the refresh.
-// The view re-renders on the new instant first. A rolling window then has a new key, whose first read is the forced one; invalidating
-// at once would read the old bounds too. After the render, the active query is read once: a read that already runs is kept
-// (cancelRefetch: false), and Last day, whose bounds and key do not change within the day, is read again.
-let forceNext = false;
-export async function refreshStats(qc: QueryClient) {
-  forceNext = true;
-  try {
-    bumpStatsCutoff();
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    await qc.invalidateQueries({ queryKey: STATS_KEY }, { cancelRefetch: false });
-  } finally {
-    forceNext = false;
-  }
-}
+// The order of the steps is in client/stats-refresh.ts.
+export const refreshStats = (qc: QueryClient) => refreshWith({
+  bump: bumpStatsCutoff,
+  tick: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+  invalidate: () => qc.invalidateQueries({ queryKey: STATS_KEY }, { cancelRefetch: false }),
+});
 
 const roleName = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
 const spokenTime = (ms: number, t: Translate) => {
@@ -104,9 +97,9 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     // sent while it reads fresh figures (`stale`) is no good answer to keep.
     queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => keepsFresh(r, bounds, since), store: (r) => ({ window: win, data: r }) },
       async () => {
-        // takeForced first, so a refresh that forceNext covers also spends the forced instant.
+        // takeForced first, so a refresh that forcing() covers also spends the forced instant.
         const forced = cut.takeForced();
-        const r = await fetch({ repo, window: win, bounds, issues: { offset: 0, limit: STATS_FIRST }, refresh: forceNext || forced || undefined });
+        const r = await fetch({ repo, window: win, bounds, issues: { offset: 0, limit: STATS_FIRST }, refresh: forcing() || forced || undefined });
         if (r.status === "ok" && !takesReply(bounds, r.bounds)) throw new Error(t0);
         return r;
       }),
@@ -122,7 +115,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   // Show more: the rows of later issue pages, kept with the read that they follow (the selection and its `computedAt`). A new read of
   // the same selection (Refresh, Retry, the poll of a stale read) replaces the first page, so the later rows are dropped with it, and
   // a reply for an older read is dropped. A saved read (`stale`) has no Show more: its later pages would not follow its first page.
-  const moreId = `${keyId} ${data?.status === "ok" ? data.computedAt : ""}`;
+  const moreId = moreKey(keyId, data);
   const [more, setMore] = useState<{ keyId: string; rows: IssueRow[]; busy: boolean; error: string | null }>({ keyId: moreId, rows: [], busy: false, error: null });
   const current = useRef(moreId);
   useEffect(() => { current.current = moreId; }, [moreId]);
@@ -163,7 +156,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   }, [q.isFetching, keyId]);
   // Last day keeps its bounds within the day, so its pull reads the same query again; only a changed bounds object is another read.
   const pull = useUserRefresh(() => {
-    if (!bounds || !day.zone || sameBounds(bounds, resolveStatsBounds(win, nowMs(), day.zone))) return refreshStatsQuery(q.refetch);
+    if (pullRereads(bounds, win, nowMs(), day.zone)) return refetchForced(q.refetch);
     return new Promise<void>((resolve) => { settle.current = resolve; cut.recapture(); });
   });
   const updating = pull.refreshing && !loading;
@@ -201,7 +194,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
             {delivery ? <DeliveryByDay delivery={delivery} window={win} /> : skeleton}
             {delivery ? <AgentTable rows={delivery.byAgent} window={win} /> : skeleton}
             {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} window={win} /> : skeleton}
-            {shown ? <CostBreakdown data={shown} repo={repo} window={win} more={{ rows: extra.rows, busy: extra.busy, error: extra.error, enabled: !q.isPlaceholderData && keptAt === null && shown === data && !(data?.status === "ok" && data.stale), load: loadMore }} /> : skeleton}
+            {shown ? <CostBreakdown data={shown} repo={repo} window={win} more={{ rows: extra.rows, busy: extra.busy, error: extra.error, enabled: offersMore({ placeholder: q.isPlaceholderData, kept: keptAt !== null, current: shown === data, stale: data?.status === "ok" && !!data.stale }), load: loadMore }} /> : skeleton}
           </View>
         )}
       </>
@@ -233,11 +226,6 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   );
 }
 
-// Pull to refresh asks the server for a fresh read too.
-const refreshStatsQuery = async (refetch: () => Promise<unknown>) => {
-  forceNext = true;
-  try { await refetch(); } finally { forceNext = false; }
-};
 
 /* ---------- KPI tiles ---------- */
 
@@ -368,7 +356,7 @@ function PermissionFlowChart({ flow, window }: { flow: PermissionFlow; window: V
         {flow.requests === 0 ? (
           <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("stats.permissionFlow.empty")}</Text>
         ) : (
-          <View accessible accessibilityLabel={t("stats.a11y.withDefinition", { text: flowSummary(flow, t), definition: tipText(tipContent("permissions", window, t), t) })} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
+          <View accessible accessibilityLabel={labelWithDefinition(flowSummary(flow, t), "permissions", window, t)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
             {layout ? (
               <>
                 <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "flex-start", justifyContent: "flex-start" }}>
@@ -430,7 +418,6 @@ function agentLabel(r: AgentRow, t: Translate): string {
 function AgentTable({ rows, window }: { rows: AgentRow[]; window: ViewWindow }) {
   const { c, compact } = useUi();
   const t = useT();
-  const definition = tipText(tipContent("byAgent", window, t), t);
   if (!rows.length) return <Section tip="byAgent" window={window} title={t("stats.byAgent")}><Panel><EmptyLine text={t("stats.byAgent.empty")} /></Panel></Section>;
   return (
     <Section tip="byAgent" window={window} title={t("stats.byAgent")}>
@@ -442,7 +429,7 @@ function AgentTable({ rows, window }: { rows: AgentRow[]; window: ViewWindow }) 
           </View>
         )}
         {rows.map((r, i) => {
-          const label = t("stats.a11y.withDefinition", { text: agentLabel(r, t), definition });
+          const label = labelWithDefinition(agentLabel(r, t), "byAgent", window, t);
           const style = { minHeight: compact ? 56 : 44, paddingHorizontal: space[3], justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
           return (
             <View key={r.agent} accessible accessibilityLabel={label} style={style}>
@@ -478,7 +465,7 @@ function AgentTable({ rows, window }: { rows: AgentRow[]; window: ViewWindow }) 
 export function usePrAgents(repo: string, pr: number, enabled: boolean) {
   const fetch = useRpc(agentStats);
   return useQuery({
-    queryKey: [...STATS_KEY, "pr", repo, pr], queryFn: () => fetch({ repo, window: "all", pr, refresh: forceNext || undefined }), enabled, retry: false,
+    queryKey: [...STATS_KEY, "pr", repo, pr], queryFn: () => fetch({ repo, window: "all", pr, refresh: forcing() || undefined }), enabled, retry: false,
     // The server answered with its saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
   });

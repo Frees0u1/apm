@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveStatsBounds } from "../client/stats-bounds.ts";
-import { dayStartOf, keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "../client/stats-day.ts";
+import { dayStartOf, keepsFresh, keepsPlaceholder, moreKey, offersMore, picksKept, statsQueryKey } from "../client/stats-day.ts";
 
 const BASE = ["apm", "stats"];
 const TOKYO = "Asia/Tokyo";
@@ -70,4 +70,19 @@ test("stats day: a placeholder stays only for the same repository, window and zo
   assert.equal(keepsPlaceholder(statsQueryKey(BASE, "a/b", "7d", undefined), statsQueryKey(BASE, "a/b", "7d", undefined), "a/b"), true, "no bounds, same window");
   assert.equal(keepsPlaceholder(statsQueryKey(BASE, "c/d", "7d", undefined), month, "a/b"), false, "another repository");
   assert.equal(keepsPlaceholder(undefined, month, "a/b"), false, "no previous query");
+});
+
+test("stats day: Show more rows follow one read, and a saved read has no Show more", () => {
+  const key = JSON.stringify(statsQueryKey(BASE, "a/b", "yesterday", day1));
+  const a = moreKey(key, { status: "ok", computedAt: "2026-12-28T05:00:00Z" });
+  assert.notEqual(a, moreKey(key, { status: "ok", computedAt: "2026-12-28T05:00:05Z" }), "a refresh, retry or poll of the same selection is another read");
+  assert.equal(a, moreKey(key, { status: "ok", computedAt: "2026-12-28T05:00:00Z" }));
+  assert.notEqual(a, moreKey(JSON.stringify(statsQueryKey(BASE, "a/b", "7d", week)), { status: "ok", computedAt: "2026-12-28T05:00:00Z" }));
+  assert.equal(moreKey(key, undefined), `${key} `, "no figures yet");
+  const fresh = { placeholder: false, kept: false, current: true, stale: false };
+  assert.equal(offersMore(fresh), true);
+  assert.equal(offersMore({ ...fresh, stale: true }), false, "a saved read");
+  assert.equal(offersMore({ ...fresh, placeholder: true }), false);
+  assert.equal(offersMore({ ...fresh, kept: true }), false);
+  assert.equal(offersMore({ ...fresh, current: false }), false, "the shown figures are the last good ones, not this read");
 });

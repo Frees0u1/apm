@@ -26,7 +26,7 @@ export function Section({ tip, window, title, children }: { tip: TipId; window: 
   // react-native-web maps `nativeID` to the element id and reads `aria-describedby` (its types do not list it), while a hint on a
   // plain container is not read. So the definition is a hidden Text that the section points to.
   const id = `section-${useId()}`;
-  const describedBy = { "aria-describedby": id } as object;
+  const describedBy: Record<string, string> = { "aria-describedby": id };
   return (
     <View {...describedBy} style={{ gap: space[2] }}>
       <Text nativeID={id} style={{ display: "none" }}>{tipText(tipContent(tip, window, t), t)}</Text>

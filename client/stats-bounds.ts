@@ -33,5 +33,26 @@ export const sameBounds = (a: StatsBounds | undefined, b: StatsBounds | undefine
 // reply to a read that sent none.
 export const takesReply = (asked: StatsBounds | undefined, echoed: StatsBounds | undefined): boolean => asked === undefined || echoed === undefined || sameBounds(asked, echoed);
 
+// A cutoff is reused this long; the server caches a read for as long (server/stats.ts STATS_TTL).
+export const STATS_REUSE_MS = 2 * 60_000;
+
+export type Cut = { sel: string; epoch: number; at: number; forced: boolean };
+
+// The instant of the selection `sel` at refresh count `epoch`. `seen` holds the last instant of each selection. The remembered
+// instant is taken again while it is at most STATS_REUSE_MS old and no refresh came since (the same epoch); a forced instant, an
+// older one or another epoch captures `now`. Entries past the reuse period are dropped on a capture.
+export function takeCutoff(seen: Map<string, { at: number; epoch: number }>, sel: string, epoch: number, forced: boolean, now: number): Cut {
+  const m = seen.get(sel);
+  if (!forced && m && m.epoch === epoch && now - m.at <= STATS_REUSE_MS) return { sel, epoch, at: m.at, forced: false };
+  for (const [k, v] of seen) if (now - v.at > STATS_REUSE_MS) seen.delete(k);
+  seen.set(sel, { at: now, epoch });
+  return { sel, epoch, at: now, forced };
+}
+
+// A pull reads the same query again (with a fresh server read) when the bounds of a new instant equal the current ones, as they do
+// for Last day within the day, or when there are no bounds. Otherwise it takes a new instant, which is another query.
+export const pullRereads = (bounds: StatsBounds | undefined, window: ViewWindow, now: number, zone: string | undefined): boolean =>
+  !bounds || !zone || sameBounds(bounds, resolveStatsBounds(window, now, zone));
+
 // One bounds object as a key part: the zone and the three instants.
 export const boundsKey = (b: StatsBounds): string => [b.timeZone, b.previousSince, b.since, b.until].join("|");

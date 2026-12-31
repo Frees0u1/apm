@@ -2,7 +2,7 @@
 // are those of `boundsProblem` in server/stats.ts, so the host accepts what the client sends.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { boundsKey, resolveStatsBounds, sameBounds, takesReply, viewWindow } from "../client/stats-bounds.ts";
+import { boundsKey, pullRereads, resolveStatsBounds, sameBounds, STATS_REUSE_MS, takeCutoff, takesReply, viewWindow } from "../client/stats-bounds.ts";
 import { dayStart } from "../shared/time-zone.mjs";
 
 const NY = "America/New_York";
@@ -68,4 +68,36 @@ test("bounds: a reply for other bounds is not taken; two spellings of one instan
   assert.equal(takesReply(undefined, asked), true, "a read with no bounds");
   assert.equal(sameBounds(asked, { ...asked, until: asked.until.replace("Z", "+00:00") }), true);
   assert.notEqual(boundsKey(asked), boundsKey(resolveStatsBounds("7d", now + 1, "Asia/Tokyo")));
+});
+
+test("cutoff: a selection opened again within 2 minutes keeps its instant; a refresh, a forced capture or age takes a new one", () => {
+  const seen = new Map<string, { at: number; epoch: number }>();
+  const t0 = ms("2026-12-28T05:00:00Z");
+  const first = takeCutoff(seen, "a/b 7d Tokyo", 0, false, t0);
+  assert.deepEqual(first, { sel: "a/b 7d Tokyo", epoch: 0, at: t0, forced: false });
+  // Stats, Tasks, Stats: the view mounts again within the reuse period.
+  assert.equal(takeCutoff(seen, "a/b 7d Tokyo", 0, false, t0 + STATS_REUSE_MS).at, t0, "at the edge of the period");
+  assert.equal(takeCutoff(seen, "a/b 7d Tokyo", 0, false, t0 + STATS_REUSE_MS + 1).at, t0 + STATS_REUSE_MS + 1, "past the period");
+  // 7 days, 30 days, 7 days: each selection keeps its own instant.
+  const t1 = t0 + 10 * STATS_REUSE_MS;
+  const week = takeCutoff(seen, "w", 0, false, t1);
+  takeCutoff(seen, "m", 0, false, t1 + 1000);
+  assert.equal(takeCutoff(seen, "w", 0, false, t1 + 2000).at, week.at, "toggled back to the first selection");
+  assert.equal(takeCutoff(seen, "w", 1, false, t1 + 3000).at, t1 + 3000, "a refresh came since: another epoch");
+  const forced = takeCutoff(seen, "w", 1, true, t1 + 4000);
+  assert.deepEqual([forced.at, forced.forced], [t1 + 4000, true], "a forced capture is new and forced");
+  assert.equal(takeCutoff(seen, "w", 1, false, t1 + 5000).at, t1 + 4000, "the forced instant is then remembered, not forced again");
+  assert.equal(takeCutoff(seen, "w", 1, false, t1 + 5000).forced, false);
+  assert.equal(seen.has(first.sel), false, "an entry past the period is dropped on a capture");
+});
+
+test("pull: Last day and a read with no bounds read the same query again; a rolling window takes a new instant", () => {
+  const now = ms("2026-12-28T05:00:00Z");
+  const day = resolveStatsBounds("yesterday", now, "Asia/Tokyo");
+  assert.equal(pullRereads(day, "yesterday", now + 60_000, "Asia/Tokyo"), true, "Last day: the same midnights within the day");
+  assert.equal(pullRereads(day, "yesterday", now + 864e5, "Asia/Tokyo"), false, "Last day: after the next midnight the bounds differ");
+  const week = resolveStatsBounds("7d", now, "Asia/Tokyo");
+  assert.equal(pullRereads(week, "7d", now + 60_000, "Asia/Tokyo"), false, "7 days: until moves with the instant");
+  assert.equal(pullRereads(undefined, "7d", now, "Asia/Tokyo"), true, "no bounds");
+  assert.equal(pullRereads(week, "7d", now, undefined), true, "no zone");
 });

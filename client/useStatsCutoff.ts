@@ -3,10 +3,9 @@
 // Refresh, and a refocus after the reuse period. A retry keeps the instant, so it keeps the bounds. A selection that is opened again
 // within the reuse period (a tab switch, a window toggle back) takes the instant it had, so it meets its own query and its kept figures.
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { STATS_REUSE_MS, takeCutoff, type Cut } from "./stats-bounds.ts";
 import { nowMs } from "./useNow.ts";
 
-// A cutoff is reused this long; the server caches a read for as long (server/stats.ts STATS_TTL).
-export const STATS_REUSE_MS = 2 * 60_000;
 
 let epoch = 0;
 const listeners = new Set<() => void>();
@@ -21,21 +20,9 @@ const subscribe = (l: () => void) => {
 };
 const current = () => epoch;
 
-type Cut = { sel: string; epoch: number; at: number; forced: boolean };
-
-// The last instant of each selection, so a view that mounts again finds it. Entries older than the reuse period are dropped on write.
+// The last instant of each selection, so a view that mounts again finds it (takeCutoff in client/stats-bounds.ts has the rules).
 const seen = new Map<string, { at: number; epoch: number }>();
-
-// The instant of `sel`: the remembered one while it is young and no refresh came since, otherwise a new one. `forced` is a refresh
-// the user asked for, which always takes a new instant.
-function take(sel: string, e: number, forced: boolean): Cut {
-  const now = nowMs();
-  const m = seen.get(sel);
-  if (!forced && m && m.epoch === e && now - m.at <= STATS_REUSE_MS) return { sel, epoch: e, at: m.at, forced: false };
-  for (const [k, v] of seen) if (now - v.at > STATS_REUSE_MS) seen.delete(k);
-  seen.set(sel, { at: now, epoch: e });
-  return { sel, epoch: e, at: now, forced };
-}
+const take = (sel: string, e: number, forced: boolean): Cut => takeCutoff(seen, sel, e, forced, nowMs());
 
 // `sel` names the selection; another `sel` is a new open. Returns the instant (epoch ms), whether the read must bypass the server
 // cache (a refresh the user asked for), and `recapture` for the pull.

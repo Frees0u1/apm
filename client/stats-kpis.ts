@@ -152,6 +152,11 @@ function windowLine(kind: WindowKind, window: ViewWindow, t: Translate): string 
 // The definition as one text, for the accessible label of a figure and the accessible description of a section.
 export const tipText = (c: InfoTipContent, t: Translate): string => t("stats.tip.text", { counts: c.counts, source: c.source, window: c.window, denominator: c.denominator });
 
+// The accessible label of one figure (docs/design.md 13.8): its own text, then the definition of its tip. A By agent row and the
+// permission flow use it, as the tiles and day rows do.
+export const labelWithDefinition = (text: string, tip: TipId, window: ViewWindow, t: Translate): string =>
+  t("stats.a11y.withDefinition", { text, definition: tipText(tipContent(tip, window, t), t) });
+
 // The age line: "Updated just now" under one minute, else "Updated 2m ago".
 export const updatedText = (iso: string, t: Translate, now = Date.now()) => (now - Date.parse(iso) < 60_000 ? t("stats.updated.now") : t("stats.updated.ago", { age: age(iso, now) }));
 

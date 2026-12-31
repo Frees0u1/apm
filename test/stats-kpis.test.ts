@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { findSvgIconProblem } from "@getpaseo/plugin";
 import { deliveryStatsSchema, type AgentStats, type DeliveryStats } from "../shared/stats.ts";
 import { t } from "../client/i18n/index.ts";
-import { barsText, checkoutSourceText, dayLabel, deliveryDays, heroTiles, issuesShown, kpiScaled, kpis, kpiText, mergeIssueRows, statsState, tipContent, tipText, trendPath, updatedText } from "../client/stats-kpis.ts";
+import { barsText, checkoutSourceText, dayLabel, deliveryDays, heroTiles, issuesShown, kpiScaled, kpis, kpiText, labelWithDefinition, mergeIssueRows, statsState, tipContent, tipText, trendPath, updatedText } from "../client/stats-kpis.ts";
 import type { IssueRow } from "../shared/stats.ts";
 import { setLanguage } from "../client/i18n/index.ts";
 
@@ -191,6 +191,15 @@ test("info tips: the window line follows the selected window; the text holds eve
   assert.equal(c.title, "First-pass verifier");
   setLanguage("zh-CN");
   try { assert.match(tipContent("merged", "7d", t).window, /前的 7 天|之前的 7 天/); } finally { setLanguage("en"); }
+});
+
+test("accessible labels: a By agent row and the permission flow hold the definition of their tip", () => {
+  for (const tip of ["byAgent", "permissions"] as const) {
+    const label = labelWithDefinition("figure text", tip, "7d", t);
+    assert.ok(label.startsWith("figure text"), "the figure first");
+    assert.ok(label.includes(tipText(tipContent(tip, "7d", t), t)), `${tip}: the definition follows`);
+  }
+  assert.notEqual(labelWithDefinition("x", "byAgent", "7d", t), labelWithDefinition("x", "byAgent", "30d", t), "the window line follows the window");
 });
 
 test("an older CLI's by-agent rows (no cost, tokens or unpriced) still parse", () => {
