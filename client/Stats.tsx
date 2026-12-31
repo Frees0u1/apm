@@ -33,7 +33,7 @@ import { CostBreakdown, DeliveryByDay, EmptyLine, Panel, Section, StatsTip } fro
 import { useReportDay } from "./useReportDay.ts";
 import { KeptMark } from "./KeptMark";
 import { EvaGroup } from "./StatsEva";
-import { evaKeepsFresh, evaSelection, evaView, keptEvaSchema as keptEva, picksKeptEva } from "./stats-eva.ts";
+import { evaKeepsFresh, evaKnownFigures, evaSelection, evaView, keptEvaSchema as keptEva, picksKeptEva } from "./stats-eva.ts";
 
 export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
@@ -193,7 +193,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
 
   let content: ReactNode;
   // A failed stats read does not hide Eva figures that the board already has, and the other way round (docs/design.md 13.7).
-  const evaKnown = eva.kind === "figures" || eva.kind === "partial" ? evaGroup : null;
+  const evaKnown = evaKnownFigures(eva) ? evaGroup : null;
   if (q.error && !data) {
     content = (
       <>

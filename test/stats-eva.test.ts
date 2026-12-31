@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { t } from "../client/i18n/index.ts";
 import { resolveStatsBounds } from "../client/stats-bounds.ts";
 import {
-  allEmpty, ciModel, classLabel, coverageText, emptySections, evaKeepsFresh, evaSelection, evaView, failuresModel, FAILURE_CLASSES, FAILURE_TIERS, personModel,
+  allEmpty, ciModel, classLabel, coverageText, emptySections, evaKeepsFresh, evaKnownFigures, evaSelection, evaView, failuresModel, FAILURE_CLASSES, FAILURE_TIERS, personModel,
   picksKeptEva, qualityModel, reviewModel, tierLabel, type EvaResult,
 } from "../client/stats-eva.ts";
 import { evaStatsOk, type EvaStats } from "../shared/stats.ts";
@@ -191,6 +191,17 @@ test("state: failure isolation, kept figures under a failed read, partial, unava
   const partial = evaView({ bounds: week, data: { ...ok, complete: false, reason: "maxRecords", quality: null, reviews: null, ci: null, person: null, failures: null, change: null }, last: null, error: null });
   assert.deepEqual(partial, { kind: "partial", reason: "maxRecords", error: null });
   assert.equal(evaView({ bounds: week, data: ok, last: null, error: null }).kind, "figures");
+});
+
+test("isolation: a failed stats read keeps the Eva figures the board has, and a failed Eva read leaves the state of the stats alone", () => {
+  const ok = eva();
+  // The stats read failed: the view asks only evaView, which never reads the stats state.
+  assert.equal(evaKnownFigures(evaView({ bounds: week, data: ok, last: null, error: null })), true, "figures show beside a failed stats read");
+  assert.equal(evaKnownFigures(evaView({ bounds: week, data: undefined, last: ok, error: "boom" })), true, "kept figures show too");
+  assert.equal(evaKnownFigures(evaView({ bounds: week, data: { ...ok, complete: false, reason: "maxRecords", quality: null, reviews: null, ci: null, person: null, failures: null, change: null }, last: null, error: null })), true);
+  assert.equal(evaKnownFigures(evaView({ bounds: week, data: undefined, last: null, error: null })), false, "nothing known: no group beside the Banner");
+  assert.equal(evaKnownFigures(evaView({ bounds: week, data: undefined, last: null, error: "boom" })), false);
+  assert.equal(evaKnownFigures(evaView({ bounds: week, data: { status: "unavailable", reason: "cli" }, last: null, error: null })), false);
 });
 
 test("freshness: a reply that echoes other bounds is not kept, a saved read is not kept, and a kept entry needs the same window and zone", () => {

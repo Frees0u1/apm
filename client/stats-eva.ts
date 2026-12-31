@@ -292,6 +292,9 @@ export function evaView(i: { bounds: StatsBounds | undefined; data: EvaResult | 
   return { kind: "loading" };
 }
 
+// Whether the group shows beside a failed stats read: only when the board already has figures (or a partial notice) to show.
+export const evaKnownFigures = (view: EvaView): boolean => view.kind === "figures" || view.kind === "partial";
+
 // The "Eva · updated 3h ago" of the group heading: from `computedAt`, with the same wording as the view's own age line.
 export const evaUpdated = (computedAt: string, t: Translate, now = Date.now()): string =>
   now - Date.parse(computedAt) < 60_000 ? t("stats.eva.updated.now") : t("stats.eva.updated.ago", { age: age(computedAt, now) });
