@@ -222,7 +222,8 @@ export function pidAlive(pid) {
 }
 
 // Takes the run lock of the replay folder: replay.lock, made with `wx`, holding the pid. A lock of a pid that is gone is taken
-// over. A live lock throws. Returns { release, tookOver }. `release` removes the file only when it still holds this pid.
+// over. A live lock throws. shortcut: two invocations that take over the same stale lock at the same moment can both win; a
+// replay is a manual command and the library is sequential, so the pid check is the whole protection. Returns { release, tookOver }. `release` removes the file only when it still holds this pid.
 export function acquireLock({ env = process.env, slug, pid = process.pid, alive = pidAlive } = {}) {
   const dir = experimentDir({ env, slug, capability: "replay" });
   fs.mkdirSync(dir, { recursive: true });
