@@ -124,7 +124,7 @@ export default {
   // engineRules: Paseo's Antigravity provider takes no rules, settings or arguments at create, and no worktree file of agy
   // is known to be read, so only the broker confines an engine run (headless runs get `--settings`).
   // askChannel: Paseo runs `agy acp`, which sends permission requests to Paseo so the broker answers them.
-  capabilities: { rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
+  capabilities: { sessionMcp: "unknown", rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
   // The rules of every capability, whatever a role's policy lists (the groups of the kit's rule file).
   allRules: AGY_RULES,
   // Quota: pooled (a bare "agy" target covers every pool), banner (the text of a rejection) and pool(match).

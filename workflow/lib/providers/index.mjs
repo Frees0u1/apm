@@ -40,6 +40,9 @@
 //   settingsBinary the command name that takes the kit's `--settings` rule file (agy)
 //   capabilities  what APM can do at the provider: "supported", "broker-only" (only the broker enforces it),
 //                 "escalate" (only outside the provider sandbox, after the broker approves; codex browser) or "none"
+//                 sessionMcp is the exception: "supported", "unsupported" or "unknown" (does Paseo apply the create option
+//                 `mcpServers` for this provider). It is not a gap of the rules and stays out of capabilityGaps();
+//                 the doctor check mcp.sessionServers reads it, and only when mcp.servers is set.
 import agy from "./agy.mjs";
 import claude from "./claude.mjs";
 import codebuddy from "./codebuddy.mjs";
@@ -81,8 +84,12 @@ export const TOOL_UNION = Object.fromEntries(CATEGORIES.map((k) => [k, [...new S
 // The tool names of a provider's requests; id may be a target ("agy:pool").
 export const toolsFor = (id) => providerFor(String(id ?? "").split(":")[0])?.tools ?? TOOL_UNION;
 
-// The capabilities of a provider that are not "supported": { rules: "broker-only", ... }, {} when none.
-export const capabilityGaps = (id) => Object.fromEntries(Object.entries(providerFor(id)?.capabilities ?? {}).filter(([, v]) => v !== "supported"));
+// The capabilities of a provider that are not "supported": { rules: "broker-only", ... }, {} when none. sessionMcp is not
+// listed: it matters only to a machine with mcp.servers, so provider.capabilities must not warn on every machine.
+export const capabilityGaps = (id) => Object.fromEntries(Object.entries(providerFor(id)?.capabilities ?? {}).filter(([k, v]) => k !== "sessionMcp" && v !== "supported"));
+
+// Whether Paseo applies `mcpServers` for a provider target: "supported", "unsupported" or "unknown" (no adapter, no evidence).
+export const sessionMcpSupport = (id) => providerFor(String(id ?? "").split(":")[0])?.capabilities?.sessionMcp ?? "unknown";
 
 // Whether a provider (an id or a target such as "agy:pool") can run a browser: "supported", or "escalate" (only outside
 // its sandbox, after the broker approves the request; codex). Only "none" cannot. A provider with no adapter, or one that
