@@ -55,6 +55,24 @@ export function quotaSettingsFor(config, target) {
   };
 }
 
+// The two thresholds of the board's provider card for one target, with the layer that gives each value: own (the
+// target key), base (a pool that uses its base key), global (quota.<field>), kit (the default) or override (a runtime
+// override on the key that gives the value). config.v2.quotaSources (loadConfig) names the layer of each quota key.
+export function quotaThresholdsFor(config, target) {
+  const s = quotaSettingsFor(config, target);
+  const { provider: base } = parseTarget(target);
+  const layers = config.v2?.quotaSources ?? {};
+  const sourceOf = (field) => {
+    const levels = target === base ? [[target, "own"]] : [[target, "own"], [base, "base"]];
+    const level = levels.find(([k]) => config.quota?.providers?.[k]?.[field] !== undefined);
+    const layer = layers[level ? `quota.providers.${level[0]}.${field}` : `quota.${field}`];
+    if (layer?.layer === "runtime") return { kind: "override", until: iso(layer.until) };
+    if (level) return level[1] === "base" ? { kind: "base", key: base } : { kind: "own" };
+    return { kind: layer ? "global" : "kit" };
+  };
+  return { enabled: s.enabled, pausePercent: s.pausePercent, weeklyAskPercent: s.weeklyAskPercent, source: { pausePercent: sourceOf("pausePercent"), weeklyAskPercent: sourceOf("weeklyAskPercent") } };
+}
+
 const iso = (t) => (t ? new Date(t).toISOString().replace(/\.\d+Z$/, "Z") : null);
 
 // Paseo's listUsage payload -> { v, at, providers: { <paseo id>: { status, fetchedAt, windows: [{ id, label, usedPct,

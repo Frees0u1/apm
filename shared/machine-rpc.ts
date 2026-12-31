@@ -134,6 +134,21 @@ export const machineProviderPause = defineRpc({
   }),
 });
 
+// The board's threshold edit on one provider card: writes quota.providers.<provider>.<field> at the top level of
+// settings.yml. The client sends only the changed values. The server refuses values that are not whole numbers from 1 to 100.
+export const machineQuotaSet = defineRpc({
+  name: "apm.machine.quota.set",
+  input: z.object({
+    provider: z.string().min(1),
+    pausePercent: z.number().optional(),
+    weeklyAskPercent: z.number().optional(),
+  }),
+  output: z.object({
+    ok: z.literal(true),
+    message: z.string(),
+  }),
+});
+
 export const machineProfileUse = defineRpc({
   name: "apm.machine.profile.use",
   input: z.object({

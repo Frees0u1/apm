@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-157 views, 424 sites.
+160 views, 428 sites.
 
 ## Board
 
@@ -392,7 +392,32 @@ Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
 | Profile picker | view |
 | Machine page › Active profile | control |
 | Machine page › Profile choice | control |
-| Machine page › Provider mode (Auto or Off) | control |
+
+## Machine page
+
+Component `AutoSwitch` in `client/QuotaThresholds.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Auto switch | control |
+
+## Machine page
+
+Component `ThresholdButtons` in `client/QuotaThresholds.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Threshold (Session or Week) | control |
+
+## Machine page
+
+Component `ThresholdBack` in `client/QuotaThresholds.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Threshold slider (Session or Week) | control |
+| Machine page › Cancel threshold edit | control |
+| Machine page › Save thresholds | control |
 
 ## Supervisor today
 

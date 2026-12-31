@@ -2,7 +2,6 @@
 // `apm-flow engine panel --json` and `apm-flow config --sources --json`, and the pure steps the panel draws from them.
 // No Node imports: the client loads it. The RPC contracts are in contracts.ts.
 import { z } from "zod";
-import { poolName } from "./burn-rate.ts";
 import { followUpRefSchema, followUpReportSchema, type FollowUpRef } from "./follow-up-report.ts";
 import { shortSha as rawShortSha } from "./helpers.mjs";
 import { FOR_YOU_CATEGORIES } from "./for-you.mjs";
@@ -189,6 +188,14 @@ export const usageSampleSchema = z.object({ at: z.number(), usedPercent: z.numbe
 export const windowSpeedSchema = z.object({ perMinute: z.number(), at: z.number() });
 // pool: the agy pool the window bills to (null when none); blocked: the quota gate treats it as unusable. Both optional for an older engine.
 const windowSchema = z.object({ id: z.string().nullish(), name: z.string(), usedPercent: z.number().nullable(), resetsAt: z.string().nullable(), pool: z.string().nullish(), blocked: z.boolean().nullish(), history: z.array(usageSampleSchema).optional(), speed: windowSpeedSchema.nullable().optional() });
+// kind: own, base, global, kit or override (docs/design.md 14.6). key: the base key of `base`; until: the end of `override`.
+const thresholdSourceSchema = z.object({ kind: z.string(), key: z.string().nullish(), until: z.string().nullish() });
+export const thresholdsSchema = z.object({
+  enabled: z.boolean(), pausePercent: z.number(), weeklyAskPercent: z.number(),
+  source: z.object({ pausePercent: thresholdSourceSchema, weeklyAskPercent: thresholdSourceSchema }),
+});
+export type Thresholds = z.infer<typeof thresholdsSchema>;
+export type ThresholdSource = z.infer<typeof thresholdSourceSchema>;
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref, provider: z.string().nullable().optional() })),
   targets: z.array(z.string()).optional(),
@@ -198,84 +205,13 @@ export const providerSchema = z.object({
   }).nullable(),
   // The quota gate admission applies on Paseo's usage (kind: threshold when not available); null: no target names it.
   status: z.object({ available: z.boolean(), kind: z.string().nullable(), detail: z.string().nullable(), pausePercent: z.number().nullable(), resetsAt: z.string().nullable(), probe: probeFactSchema.optional() }).nullable().optional(),
+  // The quota thresholds of each card key (the base provider and each participating target). An older engine sends none.
+  thresholds: z.record(z.string(), thresholdsSchema).optional(),
 });
 export type ProviderBlock = z.infer<typeof providerSchema>;
 
-export function providerPauses(
-  providers: readonly (ProviderBlock & { pauses?: readonly RuntimeEntry[] })[],
-  runtime: readonly RuntimeEntry[] | null,
-) {
-  const pauses = new Map<string, RuntimeEntry>();
-  const entries = runtime ?? providers.flatMap(({ pause, pauses: list }) => [
-    ...(list ?? []),
-    ...(pause ? [pause] : []),
-  ]);
-  for (const entry of entries) {
-    if (entry.kind !== "pause" || entry.expired || !entry.provider) continue;
-    const held = pauses.get(entry.provider);
-    if (!held || pauseOutranks(entry, held)) pauses.set(entry.provider, entry);
-  }
-  return pauses;
-}
+export { providerPauses, providerTiles } from "./provider-tiles.ts";
 
-export function providerTiles(
-  providers: ProviderBlock[],
-  pauses: ReadonlyMap<string, RuntimeEntry>,
-  pauseFor = (key: string) => pauses.get(key) ?? null,
-) {
-  return providers.flatMap((provider) => {
-    const targets = provider.targets;
-    const quota = provider.quota;
-    const prefix = `${provider.name}:`;
-    const pools = new Set(targets?.length
-      ? targets.map((target) => target === provider.name ? "" : target.slice(prefix.length))
-      : quota?.windows.map((w) => w.pool ?? ""));
-    // A bare base tile is redundant next to the same base's pool tiles (the engine normalizes its own `targets`
-    // the same way, but an older engine can still send the mix): the pools already track the base separately.
-    // A bare-only profile keeps its single tile, and a pool tile inherits a base-wide pause below.
-    if (targets?.length && pools.has("") && [...pools].some((p) => p !== "")) pools.delete("");
-    if (!pools.size) pools.add("");
-    if (targets?.length) {
-      // Keep an exact Resume control for pools dropped by the profile.
-      for (const key of pauses.keys()) {
-        if (key.startsWith(prefix) && pauseFor(key)) pools.add(key.slice(prefix.length));
-      }
-    }
-    return [...pools].map((pool) => {
-      const key = poolName(provider.name, pool);
-      let pause = pauseFor(key) ?? (pool ? pauseFor(provider.name) : null);
-      // A person's pause on the base stops its pools too, also when a pool holds only the engine's quota pause.
-      if (pool && pause && isQuotaPause(pause)) {
-        const base = pauseFor(provider.name);
-        if (base && !isQuotaPause(base)) pause = base;
-      }
-      // Older engines can report a pool pause without reporting the pool's quota.
-      if (!targets?.length && !pause && !pool && pools.size === 1) {
-        for (const candidate of pauses.keys()) {
-          if (!candidate.startsWith(prefix)) continue;
-          pause = pauseFor(candidate);
-          if (pause) break;
-        }
-      }
-      let tileQuota = quota;
-      if (quota && (targets?.length || pool || pools.size > 1)) {
-        let windows = quota.poolWindows?.[key];
-        if (!windows) {
-          windows = quota.windows.filter((w) => (w.pool ?? "") === pool);
-          if (!windows.length && pool && targets?.includes(key)) windows = quota.windows.filter((w) => !w.pool);
-        }
-        tileQuota = { ...quota, windows };
-      }
-      // Each tile shows its own pool's runs: an exact target match, plus runs with no recorded provider (older
-      // engines) and bare-base runs, which bill the shared account behind every pool of the base.
-      const runs = provider.running.filter((r) => r.provider == null || r.provider === key || r.provider === provider.name);
-      return {
-        key,
-        block: { ...provider, pause, quota: tileQuota, running: runs },
-      };
-    });
-  });
-}
 
 export const promotionSchema = z.object({
   at: z.string(),
