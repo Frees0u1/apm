@@ -111,7 +111,7 @@ Experiments stay off by default. The test starts from the resolved default confi
 - `dispatch.backlog` at its default
 - `dispatch.nonBlocking.enabled: false`
 
-A control shows that the comparison can fail: a non-empty `guidance` changes the prompts. The test also loads each off value and checks that the resolved config holds it.
+A control shows that the comparison can fail: a non-empty `guidance` changes the prompts. The test also loads each off value and checks that the resolved config holds it. Most off values equal the default, so a second control loads a non-default value from `settings.yml` and from the machine profile. It shows that each file reaches the resolved config.
 
 With the default config, `schedule.jobs` is empty. `scheduleStep` and `nonBlockingStep` queue and suspend nothing, and the state folder holds the same files before and after. A stub `gh` records every call.
 
@@ -121,4 +121,5 @@ Limits:
 
 - The state-folder check covers the two engine steps. It does not run a full engine tick. The stub `gh` is passed to the steps, but these two steps do not use it. The filing of an issue is a CLI command, and no scenario runs it.
 - `testContainer` is checked only in its off form (absent). The test does not run a container.
+- No prompt or compiled policy reads `schedule.jobs`, `followUps`, `dispatch.backlog`, `dispatch.nonBlocking`, `promptLayoutExperiment` or `testContainer`. For these keys, the byte-identical comparison only records that they still have no effect.
 - A policy or prompt difference that only appears with a key that is on is outside the scope. Other tests cover each experiment.

@@ -243,8 +243,10 @@ for (const stack of STACKS) {
 // ---- Experiments off -------------------------------------------------------------------------------------------
 
 // Each experiment key with its off form, split by the file that holds the key. `expect` is the value that the resolved
-// config must show, so a variant cannot pass by being dropped. `testContainer` is off when it is absent: its base file
-// is the variant, and the test checks that the key is absent there.
+// config must show. Most off values equal the schema default, so this check alone cannot tell a loaded variant from a
+// dropped one: the load controls in the test (a non-default value for each file) do that. No prompt or policy reads
+// these keys, so the byte-identical comparison records that they still have no effect. `testContainer` is off when it
+// is absent: its base file is the variant, and the test checks that the key is absent there.
 const OFF = [
   { key: "promptLayoutExperiment", repo: { promptLayoutExperiment: false }, expect: ["promptLayoutExperiment", false] },
   { key: "guidance", repo: { guidance: "" }, expect: ["guidance", ""] },
@@ -292,6 +294,20 @@ test("experiments off: each key, absent or off, gives the prompts and policies o
     const want = fingerprint(base);
     assert.ok(want.length > 10_000, "the fingerprint holds real prompt and policy text");
     assert.equal(base.testContainer, undefined, "testContainer is off when it is absent");
+    // Load controls: a non-default value in each file reaches the resolved config. The off values below equal the
+    // defaults, so without these controls a wrong file or key in `loadVariant` would go unnoticed.
+    const set = loadVariant(m, stack, {
+      settings: { schedule: { jobs: ["report"] }, followUps: { schedule: false }, dispatch: { nonBlocking: { enabled: true } } },
+      profile: { dispatch: { backlog: { quotaPercent: 50 } } },
+    });
+    assert.deepEqual(set.schedule.jobs, ["report"], "settings.yml is loaded: schedule.jobs");
+    assert.equal(set.followUps.schedule, false, "settings.yml is loaded: followUps.schedule");
+    assert.equal(set.dispatch.nonBlocking.enabled, true, "settings.yml is loaded: dispatch.nonBlocking.enabled");
+    assert.equal(set.dispatch.backlog.quotaPercent, 50, "the machine profile is loaded: dispatch.backlog.quotaPercent");
+    for (const { key, repo: r, settings, profile, expect } of OFF) {
+      const unset = dig(set, expect[0]);
+      if (r === undefined && (settings || profile)) assert.notDeepEqual(unset, expect[1], `${key}: the control differs from the off value`);
+    }
     for (const { key, repo: r, settings, profile, expect } of OFF) {
       const config = loadVariant(m, stack, { repo: r, settings, profile });
       assert.deepEqual(dig(config, expect[0]), expect[1], `${key}: the explicit off value is loaded`);
