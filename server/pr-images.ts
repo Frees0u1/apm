@@ -4,9 +4,9 @@ import { base64Bytes, IMAGE_TYPES, imageTypeOf, type ImageType } from "../shared
 import { GH_SIGNED_OUT } from "../shared/contracts.ts";
 import { sameName } from "../shared/helpers.mjs";
 
-export type PrImage = { index: number; caption: string; kind: "asset" | "link"; url: string };
-export type PrImageReason = "missing" | "access" | "too-large" | "not-image" | "failed";
-export type PrImageResult = { ok: true; mimeType: ImageType; data: string } | { ok: false; reason: PrImageReason };
+type PrImage = { index: number; caption: string; kind: "asset" | "link"; url: string };
+type PrImageReason = "missing" | "access" | "too-large" | "not-image" | "failed";
+type PrImageResult = { ok: true; mimeType: ImageType; data: string } | { ok: false; reason: PrImageReason };
 
 // 5 MiB of bytes is about 6.7 MiB of base64, under the 8 MiB maxBuffer of gh() in server/gh.ts.
 export const PR_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
