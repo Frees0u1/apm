@@ -6,7 +6,7 @@ import type { ZodType } from "zod";
 import { hasCredential } from "../shared/credential.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import {
-  agentStats, attentionPage, boardIssuePreview, boardIssues, boardPrPreview, boardPrs, docsList, engineStatus, forYouFeed, inbox,
+  agentEva, agentStats, attentionPage, boardIssuePreview, boardIssues, boardPrPreview, boardPrs, docsList, engineStatus, forYouFeed, inbox,
   lineAt, runsFeed, runsPage, runtimeFeed, supervisorSummary, whoami,
 } from "../shared/contracts.ts";
 
@@ -21,7 +21,7 @@ const KEPT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 // a renamed contract is a type error here and cannot drift from this list.
 export const KEPT_CONTRACTS = {
   engineStatus, inbox, runsFeed, runtimeFeed, forYouFeed,
-  boardIssues, boardPrs, boardIssuePreview, boardPrPreview, lineAt, attentionPage, runsPage, docsList, agentStats, supervisorSummary, whoami,
+  boardIssues, boardPrs, boardIssuePreview, boardPrPreview, lineAt, attentionPage, runsPage, docsList, agentStats, agentEva, supervisorSummary, whoami,
 } as const;
 const isKeptName = (name: string): name is keyof typeof KEPT_CONTRACTS => Object.hasOwn(KEPT_CONTRACTS, name);
 

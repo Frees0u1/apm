@@ -101,3 +101,82 @@ export function statsAnswer(scenario: string, base: ReturnType<typeof statsFixtu
   const saved = scenario === "stale" ? { stale: true, computedAt: new Date(Date.now() - 3 * 60_000).toISOString() } : null;
   return { ...base, ...bounds, byIssue, ...saved };
 }
+
+/* ---------- The Eva group (docs/design.md 13.5, 13.7) ---------- */
+
+const nil = null;
+const rate0 = { count: nil, denominator: nil, rate: nil };
+const side = { runs: { read: 1204, cut: 0 }, events: { read: 311, cut: 0 }, decisions: { read: 88, cut: 0 }, recordsCut: 0 };
+type Trio = [number | null, number | null, number | null];
+const pair = (measure: string, previous: Trio, current: Trio, change: number | null) => ({
+  measure, previous: { numerator: previous[0], denominator: previous[1], value: previous[2] }, current: { numerator: current[0], denominator: current[1], value: current[2] }, change,
+});
+const candidate = (cls: string, tier: string, n: { affected: number; exposed: number; recurring?: boolean; issues: number[]; cause?: string }) =>
+  ({ class: cls, tier, cause: n.cause ?? "attributed", affected: n.affected, exposed: n.exposed, rate: { count: n.affected, denominator: n.exposed, rate: n.affected / n.exposed }, recurring: n.recurring ?? false, issues: n.issues });
+
+// The Eva read for the bounds of the request: the five datasets with their change rows and the titles of the ranked issues.
+function evaFigures(bounds: unknown, computedAt: string) {
+  return {
+    status: "ok", computedAt, bounds, complete: true, coverage: { current: side, previous: side },
+    quality: { cohort: 23, outcomes: { firstPass: 7, rework: 2, blocked: 1, abandoned: 0, open: 12, unknown: 1 }, regressions: {}, rates: { firstPass: 7 / 9, rework: 2 / 9, blocked: 1 / 23, abandoned: 0 }, denominators: { firstPass: 9, rework: 9, blocked: 23, abandoned: 23 }, groups: {}, omittedGroups: 0 },
+    reviews: { runs: 52, samples: 41, excluded: 2, unclassifiable: 1, noRevision: 0, duplicates: 0, outsideWindow: 0, byClass: { "review-findings": 9, "review-clean": 12, "review-failed": 0, "verify-pass": 14, "verify-fail": 3, "verify-needs-user": 1, "verify-failed": 0, "report-missing": 2 } },
+    ci: { affectedIssues: 5, affectedPrs: 5, chains: 6, repairs: 7, repeatedChains: 1, outcomes: { "subsequent-success": 5, unresolved: 1 }, events: { "initial-failure": 6, rerun: 1 }, attempts: {}, elapsedMs: { count: 5, median: 38 * 60_000, p90: 130 * 60_000 }, ambiguous: 0 },
+    person: {
+      admittedIssues: 23, personRequired: { count: 10, denominator: 23, perAdmittedIssue: 10 / 23, outsideAdmitted: 0 },
+      decisionCards: { total: 6, person: 3, automatic: 1, dismissed: 1, open: 1 }, permissionAsks: { total: 18, person: 4, automatic: 12, dismissed: 1, open: 1 },
+      recovery: {
+        failures: 9, mature: 8, immature: 1, unknown: 0, closedWithoutRecovery: 0, attempts: rate0, manualAttempts: rate0, recovered: { count: 7, denominator: 8, rate: 0.875 }, unrecovered: rate0,
+        durationMs: { count: 7, median: 12 * 60_000, p90: nil }, repeatedFailures: { count: 1, denominator: 6, rate: 1 / 6, immature: 0 },
+      },
+    },
+    failures: {
+      affectedIssues: 9,
+      candidates: [
+        candidate("rework", "quality", { affected: 7, exposed: 20, recurring: true, issues: [203, 214, 198, 207, 225] }), candidate("verify-fail", "quality", { affected: 3, exposed: 20, recurring: true, issues: [190, 188, 203] }),
+        candidate("ci-unresolved", "delay", { affected: 1, exposed: 6, issues: [225] }), candidate("stall-delay", "delay", { affected: 2, exposed: 23, issues: [214, 207], cause: "unknown" }),
+        candidate("human-intervention", "intervention", { affected: 2, exposed: 23, issues: [198, 190] }),
+      ],
+    },
+    change: {
+      quality: { rows: [pair("firstPass", [3, 6, 0.5], [7, 9, 7 / 9], 7 / 9 - 0.5), pair("rework", [3, 6, 0.5], [2, 9, 2 / 9], 2 / 9 - 0.5), pair("blocked", [2, 20, 0.1], [1, 23, 1 / 23], 1 / 23 - 0.1), pair("abandoned", [0, 20, 0], [0, 23, 0], 0)], groups: {} },
+      intervention: [pair("personRequired", [6, 20, 0.3], [10, 23, 10 / 23], 10 / 23 - 0.3)],
+      ciRecovery: [pair("chains", [4, nil, 4], [6, nil, 6], 2), pair("outcome:subsequent-success", [3, 4, 0.75], [5, 6, 5 / 6], 0.08), pair("outcome:unresolved", [1, 4, 0.25], [1, 6, 1 / 6], -0.08), pair("elapsedMs.median", [nil, 3, 3_600_000], [nil, 5, 38 * 60_000], -1_320_000)],
+      failures: [],
+    },
+    titles: { 203: "Board: show merge queue rows", 214: "Board: notifications page with history", 198: "Which provider should take the retry?", 207: "Settings: one place for the Live updates flow", 190: "Stats: keep the kept read when the window changes" },
+  };
+}
+
+// A read with no records. `recovery`: one failure episode, so Person work stays visible.
+function evaEmpty(bounds: unknown, computedAt: string, recovery: boolean) {
+  const b = evaFigures(bounds, computedAt);
+  return {
+    ...b,
+    quality: { ...b.quality, cohort: 0, outcomes: {}, rates: {}, denominators: {} }, reviews: { ...b.reviews, samples: 0, byClass: {} },
+    ci: { ...b.ci, chains: 0, repairs: 0, repeatedChains: 0, outcomes: {}, events: {}, elapsedMs: { count: 0, median: nil, p90: nil } },
+    person: {
+      ...b.person, admittedIssues: 0, personRequired: { count: 0, denominator: 0, perAdmittedIssue: nil, outsideAdmitted: 0 }, decisionCards: undefined, permissionAsks: undefined,
+      recovery: { ...b.person.recovery, failures: recovery ? 1 : 0, mature: 0, immature: recovery ? 1 : 0, recovered: rate0, durationMs: { count: 0, median: nil, p90: nil }, repeatedFailures: { ...rate0, immature: 0 } },
+    },
+    failures: { affectedIssues: 0, candidates: [] }, change: nil, titles: {},
+  };
+}
+
+// The Eva read follows the request and echoes its bounds. The scenarios of the stats read reach the group too: loading never answers,
+// error fails, empty has no records, stale is a saved read. The others give an Eva state while the stats read answers as usual:
+// eva-error (only Eva fails), eva-partial (stopped at its limit), eva-sections (only Quality has records), eva-recovery (one failure
+// episode and nothing else), eva-cli (an older apm-flow) and eva-checkout (no checkout).
+export function evaAnswer(scenario: string, input: { bounds?: unknown } | undefined): unknown {
+  const bounds = input?.bounds;
+  if (!bounds || scenario === "eva-cli") return { status: "unavailable", reason: "cli" };
+  const now = new Date().toISOString();
+  if (scenario === "loading") return new Promise(() => {});
+  if (scenario === "eva-error" || scenario === "error") throw new Error("The Eva read failed.");
+  if (scenario === "eva-checkout") return { status: "unavailable", reason: "checkout" };
+  if (scenario === "eva-partial") return { status: "ok", computedAt: now, bounds, complete: false, reason: "maxRecords", coverage: { current: side, previous: side }, quality: nil, reviews: nil, ci: nil, person: nil, failures: nil, change: nil, titles: {} };
+  if (scenario === "empty") return evaEmpty(bounds, now, false);
+  if (scenario === "eva-recovery") return evaEmpty(bounds, now, true);
+  if (scenario === "eva-sections") return { ...evaEmpty(bounds, now, false), quality: evaFigures(bounds, now).quality };
+  if (scenario === "stale") return { ...evaFigures(bounds, new Date(Date.now() - 3 * 3_600_000).toISOString()), stale: true };
+  return evaFigures(bounds, now);
+}

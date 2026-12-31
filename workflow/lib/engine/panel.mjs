@@ -187,7 +187,20 @@ function gate(config, usage, targets, now, recoveryStatus) {
   const open = st.find((s) => s.available);
   const blocked = st.filter((s) => !s.available).sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
   const s = open ?? blocked;
-  return { available: Boolean(open), kind: open ? null : "threshold", detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null };
+  const probed = !open && s.kind === "probe";
+  const probe = probed ? { probe: s.probe } : {};
+  const kind = probed ? "probe" : "threshold";
+  return { available: Boolean(open), kind: open ? null : kind, detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null, ...probe };
+}
+
+// The quiet block of the supervisor for the panel. When every supervisor candidate is held by a recovery probe only,
+// it adds `cause: "probe"` and the first candidate's probe fact. Other quiet blocks keep their shape.
+function quietBlock(quiet, config, dir, now) {
+  const block = { until: quiet.until ?? null, reason: quiet.reason, provider: quiet.provider ?? null };
+  if (quiet.reason !== "exhausted") return block;
+  const status = recoveryProviderStatus({ config, dir }, now);
+  const held = supervisorCandidates(config).map((t) => status(t, { startWork: false }));
+  return held.length && held.every((s) => s?.kind === "probe") ? { ...block, cause: "probe", probe: held[0].probe } : block;
 }
 
 // The windows the quota gate refuses: for each participating target with the guard on, the windows that target sees
@@ -455,7 +468,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
       ...(authorizePending ? { authorizePending: true } : {}),
       ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
-      ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason, provider: quiet.provider ?? null } } : {}),
+      ...(quiet ? { quiet: quietBlock(quiet, config, dir, now) } : {}),
       ...(staleBrief ? { stale: staleBrief } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
       ...claimField(dir, online),
@@ -591,7 +604,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
       ...(authorizePending ? { authorizePending: true } : {}),
       ...(needsAuthorization ? { needsAuthorization: true } : {}),
       ...(supWaiting ? { waiting: supWaiting } : {}),
-      ...(quiet ? { quiet: { until: quiet.until ?? null, reason: quiet.reason, provider: quiet.provider ?? null } } : {}),
+      ...(quiet ? { quiet: quietBlock(quiet, config, dir, now) } : {}),
       ...(staleBrief ? { stale: staleBrief } : {}),
       ...(previousAgentId ? { previousAgentId } : {}),
       ...claimField(dir, online),

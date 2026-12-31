@@ -6,8 +6,8 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
-  agentStats, apmSettings, checkCheckouts, checkoutPatch, keptStatsSchema as keptStats, longerWindow, STATS_FIRST, STATS_PAGE, statsCheckouts,
-  type AgentStats, type DeliveryStats, type IssueRow, type PermissionFlow, type StatsRow, type StatsWindow,
+  agentEva, agentStats, apmSettings, checkCheckouts, checkoutPatch, keptStatsSchema as keptStats, longerWindow, STATS_FIRST, STATS_PAGE, statsCheckouts,
+  type AgentStats, type DeliveryStats, type EvaStats, type IssueRow, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useT, type MessageKey, type Translate } from "./i18n/index.ts";
 import { useUserRefresh } from "./refresh";
@@ -32,6 +32,8 @@ import { bumpStatsCutoff, useStatsCutoff } from "./useStatsCutoff.ts";
 import { CostBreakdown, DeliveryByDay, EmptyLine, Panel, Section, StatsTip } from "./StatsSections";
 import { useReportDay } from "./useReportDay.ts";
 import { KeptMark } from "./KeptMark";
+import { EvaGroup } from "./StatsEva";
+import { evaKeepsFresh, evaKnownFigures, evaSelection, evaView, keptEvaSchema as keptEva, picksKeptEva } from "./stats-eva.ts";
 
 export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
@@ -67,6 +69,8 @@ const WINDOW_OPTIONS: { value: ViewWindow; labelKey: MessageKey }[] = [
 
 // The views that wait for these reads (client/tab-timings.ts).
 const STATS_VIEW: readonly string[] = ["stats"];
+// The Eva group draws on its own when its read arrives, so no tab open waits for it.
+const EVA_VIEWS: readonly string[] = [];
 
 // The repository comes from the Board title (docs/design.md 2.1): this view has no picker of its own.
 export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: StatsWindow): void }) {
@@ -112,6 +116,32 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   });
   const data = q.data;
   const keptAt = keptSince(key, q);
+  // The Eva read (docs/design.md 13.3, 13.4): the same selection and bounds, read beside the stats read with its own state. Its key is
+  // the stats key with "eva" last, so a refresh of STATS_KEY covers it. A reply that echoes other bounds is no answer, and the
+  // read is not timed: the Eva group draws on its own when it arrives. Only a whole, fresh answer is kept.
+  const fetchEva = useRpc(agentEva);
+  const evaKey = [...key, "eva"];
+  const ev = useQuery({
+    queryKey: evaKey,
+    enabled: !day.waiting && !!bounds,
+    queryFn: (ctx) => readKept(ctx, { repo, contract: agentEva, views: EVA_VIEWS, good: (r) => evaKeepsFresh(r, bounds), store: (r) => ({ window: win, data: r }) },
+      async () => {
+        const forced = cut.takeForced("eva");
+        const r = await fetchEva({ repo, window: win, bounds: bounds!, refresh: forcing() || forced || undefined });
+        if (r.status === "ok" && !takesReply(bounds, r.bounds)) throw new Error(t0);
+        return r;
+      }),
+    ...keptOptions({ key: evaKey, repo, name: agentEva.name, schema: keptEva, staleMs: STATS_STALE_MS, pick: (s) => picksKeptEva(s, win, bounds) }),
+    refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
+    placeholderData: (prev, prevQuery) => (keepsPlaceholder(prevQuery?.queryKey, evaKey, repo) ? prev : undefined),
+  });
+  const evaKeptAt = keptSince(evaKey, ev);
+  // The last figures read for this selection stay under a failed Eva read. They never stand in for another selection.
+  const evaSel = evaSelection(repo, win, bounds);
+  const [evaLast, setEvaLast] = useState<{ sel: string; data: EvaStats } | null>(null);
+  if (ev.data?.status === "ok" && !ev.isPlaceholderData && (evaLast?.data !== ev.data || evaLast.sel !== evaSel)) setEvaLast({ sel: evaSel, data: ev.data });
+  const eva = evaView({ bounds, data: ev.data, last: evaLast?.sel === evaSel ? evaLast.data : null, error: ev.error ? msg(ev.error) : null });
+  const evaGroup = <EvaGroup view={eva} window={win} repo={repo} keptAt={evaKeptAt} onRetry={() => void ev.refetch()} />;
   // Show more: the rows of later issue pages, kept with the read that they follow (the selection and its `computedAt`). A new read of
   // the same selection (Refresh, Retry, the poll of a stale read) replaces the first page, so the later rows are dropped with it, and
   // a reply for an older read is dropped. A saved read (`stale`) has no Show more: its later pages would not follow its first page.
@@ -156,14 +186,22 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   }, [q.isFetching, keyId]);
   // Last day keeps its bounds within the day, so its pull reads the same query again; only a changed bounds object is another read.
   const pull = useUserRefresh(() => {
-    if (pullRereads(bounds, win, nowMs(), day.zone)) return refetchForced(q.refetch);
+    if (pullRereads(bounds, win, nowMs(), day.zone)) return refetchForced(() => Promise.all([q.refetch(), bounds ? ev.refetch() : undefined]));
     return new Promise<void>((resolve) => { settle.current = resolve; cut.recapture(); });
   });
   const updating = pull.refreshing && !loading;
 
   let content: ReactNode;
-  if (q.error && !data) content = <Banner text={t("stats.readFailed", { error: msg(q.error) })} onRetry={() => void q.refetch()} />;
-  else if (data?.status === "no-checkout") {
+  // A failed stats read does not hide Eva figures that the board already has, and the other way round (docs/design.md 13.7).
+  const evaKnown = evaKnownFigures(eva) ? evaGroup : null;
+  if (q.error && !data) {
+    content = (
+      <>
+        <Banner text={t("stats.readFailed", { error: msg(q.error) })} onRetry={() => void q.refetch()} />
+        {evaKnown}
+      </>
+    );
+  } else if (data?.status === "no-checkout") {
     content = (
       <Empty title={t("stats.noCheckout.title", { repo })}
         text={t("stats.noCheckout.text")}>
@@ -182,16 +220,21 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
     content = (
       <>
         {failed ? <Banner text={t("stats.readFailed", { error: failed })} onRetry={() => void q.refetch()} /> : null}
-        {failed && !shown ? null : pending ? (
-          <View aria-busy accessibilityLabel={t("stats.loadingA11y")} style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
+        {failed && !shown ? evaKnown : pending ? (
+          <View aria-busy accessibilityLabel={t("stats.loadingA11y")} style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} />{evaKnown}</View>
         ) : state === "empty" ? (
-          <Empty title={t("stats.empty.title", { window: t(`stats.window.last.${win}`) })} text={next ? t("stats.empty.text") : undefined}>
-            {next ? <Btn kind="secondary" label={t(`stats.window.show.${next}`)} a11y={t(`stats.window.show.${next}`)} onPress={() => p.onWindow(next)} /> : null}
-          </Empty>
+          <View style={{ gap: space[6] }}>
+            <Empty title={t("stats.empty.title", { window: t(`stats.window.last.${win}`) })} text={next ? t("stats.empty.text") : undefined}>
+              {next ? <Btn kind="secondary" label={t(`stats.window.show.${next}`)} a11y={t(`stats.window.show.${next}`)} onPress={() => p.onWindow(next)} /> : null}
+            </Empty>
+            {/* No stats activity can still leave Eva records (one failure episode keeps Person work visible). */}
+            {eva.kind === "figures" && eva.empty ? null : evaGroup}
+          </View>
         ) : (
           <View aria-busy={loading} accessibilityLabel={loading ? t("stats.loadingA11y") : undefined} style={{ gap: space[6] }}>
             {shown ? <Tiles data={shown} window={win} state={state} onWindow={p.onWindow} /> : <TileSkeletons />}
             {delivery ? <DeliveryByDay delivery={delivery} window={win} /> : skeleton}
+            {evaGroup}
             {delivery ? <AgentTable rows={delivery.byAgent} window={win} /> : skeleton}
             {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} window={win} /> : skeleton}
             {shown ? <CostBreakdown data={shown} repo={repo} window={win} more={{ rows: extra.rows, busy: extra.busy, error: extra.error, enabled: offersMore({ placeholder: q.isPlaceholderData, kept: keptAt !== null, current: shown === data, stale: data?.status === "ok" && !!data.stale }), load: loadMore }} /> : skeleton}
