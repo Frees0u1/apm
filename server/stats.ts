@@ -74,7 +74,7 @@ export function yesterdayStart(now: number, zone: string | undefined): string {
 // must be a valid IANA name equal to the effective report zone (the host zone without a reader), the window must be
 // yesterday, 7d or 30d, and the instants must fit it. Last day: consecutive midnights of the zone. 7d and 30d: a span of
 // exactly 7 or 30 days, with a comparison window of the same length before it.
-export function boundsProblem(window: StatsWindow, bounds: StatsBounds, effectiveZone: string | undefined): string | null {
+function boundsProblem(window: StatsWindow, bounds: StatsBounds, effectiveZone: string | undefined): string | null {
   try {
     new Intl.DateTimeFormat("en", { timeZone: bounds.timeZone });
   } catch {
