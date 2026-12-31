@@ -63,16 +63,14 @@ export function ImageViewer({ gallery }: { gallery: Gallery }) {
 
 function Viewer(p: { gallery: Gallery; img: PrImage; position: number; count: number; onMove(dir: 1 | -1): void; onClose(): void }) {
   const t = useT();
-  const { c, reduceMotion, touch } = useUi();
+  const { c, reduceMotion } = useUi();
   const { gallery, img } = p;
   const state = gallery.load(img.index);
-  const { see } = gallery;
-  useEffect(() => { see(img.index); }, [see, img.index]);
   const name = imageName(img, p.position + 1, p.count, t);
   return (
     <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: BACKDROP }}>
       <View accessibilityRole="image" accessibilityLabel={name} style={{ flex: 1 }}>
-        {state.kind === "ready" ? <Stage uri={state.uri} name={name} onMove={p.onMove} position={p.position} count={p.count} reduceMotion={reduceMotion} touch={touch} />
+        {state.kind === "ready" ? <Stage uri={state.uri} name={name} onMove={p.onMove} position={p.position} count={p.count} reduceMotion={reduceMotion} />
           : (
             <View style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: space[6] }}>
               {state.kind === "error" ? (
@@ -121,7 +119,7 @@ function Glass(p: { icon?: string; text?: string; label: string; onPress(): void
 type View2 = { zoom: number; offset: Point };
 
 // The picture with its zoom and pan. It is laid out at its natural size and moved by transform, so a zoom needs no new layout.
-function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; position: number; count: number; reduceMotion: boolean; touch: boolean }) {
+function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; position: number; count: number; reduceMotion: boolean }) {
   const t = useT();
   const [box, setBox] = useState<Size | null>(null);
   const [natural, setNatural] = useState<Size | null>(null);
