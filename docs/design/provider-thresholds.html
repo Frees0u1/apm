@@ -131,7 +131,8 @@
   .btn { min-height:32px; min-width:32px; padding:6px 12px; border-radius:8px; font-weight:600; font-size:13px; line-height:18px; display:inline-flex; align-items:center; justify-content:center; gap:6px }
   .btn.quiet { color:var(--muted) }
   .btn.quiet:hover { background:var(--sub) }
-  .btn.main { background:var(--accent); color:var(--contrast) }
+  /* Done keeps one width in every state (Done, the saving wheel, Retry), so Cancel does not move. */
+  .btn.main { min-width:72px; background:var(--accent); color:var(--contrast) }
   .btn.main.retry { background:var(--bad) }
   .btn.main:disabled { opacity:.7 }
   .btn .wheel { width:14px; height:14px; border-radius:50%; border:2px solid currentColor; border-left-color:transparent; animation:turn .8s linear infinite }
