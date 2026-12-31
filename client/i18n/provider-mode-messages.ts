@@ -4,7 +4,6 @@ import type { Message } from "../../shared/i18n/catalogs/en.mjs";
 
 export const providerModeMessages = {
   "engine.providers.modeGroupA11y": "{key} mode",
-  "engine.providers.modeAuto": "Auto",
   "engine.providers.modeOff": "Off",
   "engine.providers.autoA11y": "Auto. {key} follows its quota",
   "engine.providers.autoSetA11y": "Set {key} to Auto. Lifts the manual pause. Quota pauses stay",
@@ -12,6 +11,9 @@ export const providerModeMessages = {
   "engine.providers.autoSetPoolA11y": "Set {key} to Auto. Lifts the manual pauses on {key} and on {base}, so the pools of {base} that inherit it follow their quota too. Quota pauses stay",
   "engine.providers.offA11y": "Off. {key} starts no new work",
   "engine.providers.offSetA11y": "Set {key} to Off. It starts no new work. Live runs continue",
+  "engine.provider.dialWeekLeft": "week left",
+  "engine.provider.dialSessionLeft": "session left",
+  "engine.provider.noSpeed": "no speed",
   "engine.provider.stateNormal": "Normal",
   "engine.provider.stateQuotaPause": "Quota pause",
   "engine.provider.stateProbe": "Recovery check",
@@ -24,6 +26,7 @@ export const providerModeMessages = {
   "engine.provider.stateOffUntil": "Off · until {time}",
   "engine.providers.autoSwitchA11y": "{key} Auto",
   // The quota thresholds of a provider card (docs/design.md 14).
+  "engine.thresholds.title": "Thresholds:",
   "engine.thresholds.session": "Session",
   "engine.thresholds.week": "Week",
   "engine.thresholds.sessionA11y": "{key}: pauses at {value}% session use ({source}). Press to change",

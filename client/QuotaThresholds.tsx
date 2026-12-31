@@ -7,7 +7,7 @@ import type { Thresholds } from "../shared/panel";
 import type { ThresholdField } from "./answered";
 import { useT } from "./i18n";
 import { useBoardTimeZone } from "./language";
-import { PercentSlider, Press, Spinner, useUi } from "./kit";
+import { HAIRLINE, PercentSlider, Press, Spinner, useUi } from "./kit";
 import { FLIP_FADE_MS, FLIP_IN, FLIP_OUT, FLIP_PERSPECTIVE, reduced, SAVED_FADE_MS, SAVED_HOLD_MS, springTo, useAnimatedValue } from "./motion";
 import { autoSwitchColors, sourceMark, sourceText, THRESHOLD_FIELDS } from "./thresholds";
 import { TABULAR, optical, radius, space, type } from "./tokens";
@@ -77,14 +77,16 @@ export function ThresholdButtons({ cardKey, th, values, expanded, hidden, saved,
   const t = useT();
   const zone = useBoardTimeZone();
   return (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1], minHeight: 28 }}>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", maxWidth: "100%", alignItems: "center", columnGap: space[1], rowGap: space[1], minHeight: 28 }}>
+      {/* The title only names the row: each chip label already carries the meaning, so a screen reader skips it. */}
+      <Text accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ ...type.caption, color: c.foregroundMuted }}>{t("engine.thresholds.title")}</Text>
       {THRESHOLD_FIELDS.map((field) => (
         <Press key={field} ref={(el: unknown) => { buttonRefs[field] = el; }} focusable={!hidden} accessibilityRole="button"
           accessibilityLabel={t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, zone) })}
           aria-expanded={expanded} accessibilityState={{ expanded }} hitSlop={{ top: 12, bottom: 12 }} onPress={() => onOpen(field)}
-          style={{ height: 20, paddingHorizontal: space[1], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: optical }}>
+          style={{ height: 20, paddingHorizontal: space[1], borderRadius: radius.pill, backgroundColor: c.surface2, flexDirection: "row", alignItems: "center", gap: optical }}>
           <Text style={{ ...type.caption, color: c.foregroundMuted }}>{t(WORD[field])}</Text>
-          <Text style={{ ...type.caption, fontWeight: "600", fontVariant: TABULAR, color: th.enabled ? c.foreground : c.foregroundMuted, textDecorationLine: "underline", textDecorationStyle: "dotted" }}>{values[field]}%</Text>
+          <Text style={{ ...type.caption, fontWeight: "600", fontVariant: TABULAR, color: th.enabled ? c.foreground : c.foregroundMuted }}>{values[field]}%</Text>
           {saved.includes(field) ? <SavedMark onGone={onSavedGone} /> : null}
         </Press>
       ))}
@@ -199,17 +201,16 @@ export function FlipCard({ flipped, front, back, onTurned, style }: { flipped: b
   );
 }
 
-// The Auto switch of a provider card (docs/design.md 14.2): on runs Auto, off runs Off. On: the green track with the
-// word `Auto` inside it; off: a grey track with no word. The thumb slides on `snap`, at once with reduced motion.
+// The Auto switch of a provider card (docs/design.md 14.2): on runs Auto, off runs Off. The size of the board `Switch`
+// (a 36 by 20 track, a 16 thumb): on is the green track, off a grey one. The thumb slides on `snap`, at once with reduced motion.
 export function AutoSwitch({ on, label, hint, disabled, onPress }: { on: boolean; label: string; hint: string; disabled: boolean; onPress(): void }) {
   const { c, reduceMotion } = useUi();
-  const t = useT();
   const colors = autoSwitchColors(c);
-  const x = useAnimatedValue(on ? 36 : 0);
+  const x = useAnimatedValue(on ? 16 : 0);
   const k = useAnimatedValue(on ? 1 : 0);
   const mounted = useRef(false);
   useEffect(() => {
-    const to = on ? 36 : 0;
+    const to = on ? 16 : 0;
     if (!mounted.current || reduced("translate", reduceMotion)) x.setValue(to);
     else springTo(x, to, "snap");
     if (!mounted.current) k.setValue(on ? 1 : 0);
@@ -218,11 +219,10 @@ export function AutoSwitch({ on, label, hint, disabled, onPress }: { on: boolean
   }, [on, reduceMotion, x, k]);
   return (
     <Press accessibilityRole="switch" accessibilityLabel={label} accessibilityHint={hint} aria-checked={on} accessibilityState={{ checked: on }}
-      disabled={disabled} hover={false} hitSlop={{ top: 10, bottom: 10 }} onPress={onPress}
+      disabled={disabled} hover={false} hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }} onPress={onPress}
       style={{ minHeight: 24, justifyContent: "center", marginRight: -space[1] / 2 }}>
-      <Animated.View style={{ width: 60, height: 24, borderRadius: radius.pill, padding: optical, justifyContent: "center", backgroundColor: k.interpolate({ inputRange: [0, 1], outputRange: [colors.off, colors.on] }) }}>
-        <Animated.Text numberOfLines={1} style={{ position: "absolute", left: 8, ...type.caption, fontWeight: "600", color: colors.onInk, opacity: k }}>{t("engine.providers.modeAuto")}</Animated.Text>
-        <Animated.View style={{ width: 20, height: 20, borderRadius: radius.pill, backgroundColor: on ? colors.onInk : colors.offThumb, transform: [{ translateX: x }] }} />
+      <Animated.View style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE * 2, justifyContent: "center", backgroundColor: k.interpolate({ inputRange: [0, 1], outputRange: [colors.off, colors.on] }) }}>
+        <Animated.View style={{ width: 16, height: 16, borderRadius: radius.pill, backgroundColor: on ? colors.onInk : colors.offThumb, transform: [{ translateX: x }] }} />
       </Animated.View>
     </Press>
   );
