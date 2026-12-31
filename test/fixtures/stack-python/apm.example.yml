@@ -1,0 +1,7 @@
+maintainers: [octocat]
+commands:
+  test: pytest
+  setup: pip install -e .
+checks:
+  typecheck: mypy .
+  lint: ruff check .

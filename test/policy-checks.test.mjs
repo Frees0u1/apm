@@ -112,8 +112,8 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
   assert.deepEqual(Object.keys(kit.roles).filter((r) => !(r in golden.agy.roles)).sort(), ["follow-up", "setup", "supervisor"]);
 });
 
-test("checks: Go and Java repositories compile every role on every provider, with no npm in the policies a role gets", () => {
-  for (const stack of ["stack-go", "stack-java"]) {
+test("checks: Go, Java and Python repositories compile every role on every provider, with no npm in the policies a role gets", () => {
+  for (const stack of ["stack-go", "stack-java", "stack-python"]) {
     const config = YAML.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", stack, "apm.example.yml"), "utf8"));
     const v = { ...vars, test: config.commands.test, setup: config.commands.setup };
     assert.deepEqual(policyProblems(config, COMPILED_PROVIDERS, v), [], stack);
