@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test, { mock } from "node:test";
 import { pathToFileURL } from "node:url";
-import { settingsPath } from "../workflow/lib/config/paths.mjs";
+import { settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { evaCounts } from "../workflow/lib/cli/eva.mjs";
 import { deliveryStats } from "../workflow/lib/delivery-stats.mjs";
@@ -35,8 +35,11 @@ const grantOf = (m, capability, slug = SLUG) => experimentGrant({ env: m.env, sl
 // A module is an experiment module when a folder of its path, or its own name, says "experiment".
 const EXPERIMENT = /(^|\/)experiments?(\/|[.-][^/]*$|$)/;
 // Entry points that a shipped command or the engine starts. Only static imports count: a lazy `import()` is a
-// call at run time, and no grant has been checked before it.
-const ENTRIES = ["bin/apm-flow.mjs", "bin/cli.mjs", "workflow/lib/engine/tick.mjs", "workflow/lib/eva-gate.mjs"];
+// call at run time, and no grant has been checked before it. bin/cli.mjs loads each command module with a literal
+// lib("cli/<name>") call, so each of those modules is an entry of its own. The server host runs the engine in the board.
+const CLI_SOURCE = fs.readFileSync(path.join(PACKAGE_ROOT, "bin", "cli.mjs"), "utf8");
+const COMMAND_MODULES = [...new Set([...CLI_SOURCE.matchAll(/lib\("(cli\/[\w-]+)"\)/g)].map((m) => `workflow/lib/${m[1]}.mjs`))];
+const ENTRIES = ["bin/apm-flow.mjs", "bin/cli.mjs", "workflow/lib/engine/tick.mjs", "workflow/lib/eva-gate.mjs", "server/engine-host.ts", ...COMMAND_MODULES];
 const STATIC_IMPORT = /(?:^|\n)\s*(?:import|export)\s+(?:[^;"']*?\sfrom\s*)?["']([^"']+)["']/g;
 const SUFFIXES = ["", ".mjs", ".js", ".ts", ".mts", "/index.mjs", "/index.js"];
 
@@ -63,7 +66,8 @@ test("no grant: no static import path from the engine and CLI entry points reach
   const reached = walkImports(PACKAGE_ROOT, ENTRIES);
   // The walk must see the real program: a wrong entry list or a broken pattern would reach almost nothing.
   assert.ok(reached.size > 150, `the walk reached ${reached.size} modules`);
-  for (const must of ["workflow/lib/engine/tick.mjs", "workflow/lib/engine/follow-ups.mjs", "workflow/lib/eva-gate.mjs", "workflow/lib/config/settings.mjs"]) assert.ok(reached.has(must), `${must} is reached`);
+  assert.ok(COMMAND_MODULES.length >= 5 && COMMAND_MODULES.includes("workflow/lib/cli/engine.mjs"), `the command modules are found: ${COMMAND_MODULES.join(", ")}`);
+  for (const must of ["workflow/lib/cli/engine.mjs", "workflow/lib/cli/work.mjs", "server/engine-host.ts", "workflow/lib/engine/tick.mjs", "workflow/lib/engine/follow-ups.mjs", "workflow/lib/eva-gate.mjs", "workflow/lib/config/settings.mjs"]) assert.ok(reached.has(must), `${must} is reached`);
   assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), []);
   // The gate itself imports no module of the engine, of the Eva collectors or of an experiment.
   const gate = fs.readFileSync(path.join(PACKAGE_ROOT, "workflow/lib/eva-gate.mjs"), "utf8");
@@ -86,6 +90,9 @@ test("control: the import walk finds an experiment module that an entry imports,
   const reached = walkImports(root, ["main.mjs"]);
   assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), ["experiments/replay.mjs"]);
   assert.ok(reached.has("b/index.mjs") && reached.has("chain.mjs"));
+  // A command module that the main file loads only lazily is an entry of its own, and its static import is found.
+  put("cmd/run.mjs", 'import { later } from "../experiments/lazy.mjs";\nexport const run = later;\n');
+  assert.deepEqual([...walkImports(root, ["main.mjs", "cmd/run.mjs"])].filter((f) => EXPERIMENT.test(f)).sort(), ["experiments/lazy.mjs", "experiments/replay.mjs"]);
   assert.equal(reached.has("experiments/lazy.mjs"), false, "a lazy import() is not a static edge");
   // The name pattern: a folder, a file and a prefixed file count. A word that only contains the text does not.
   for (const p of ["a/experiments/x.mjs", "experiment.mjs", "lib/experiments.mjs", "lib/experiment-replay.mjs"]) assert.ok(EXPERIMENT.test(p), p);
@@ -154,23 +161,40 @@ function strictGh(refresh) {
   };
   return { gh: new Proxy({}, handler), calls, refreshes: () => refreshes };
 }
-const EXPERIMENT_FILE = /(^|\/)(experiments?|eva)(\/|$)/;
+// The files that a clean tick writes in a new state folder (recorded from the engine; a shard name holds a hash). A
+// new file that is not in this list, whatever its name, fails the no-grant test. A change to the engine's own
+// bookkeeping changes this list in the same PR.
+const CLEAN_TICK_FILES = [
+  "blocked-seen.json", "card-facts.json", "dispatch-order.json", "engine.json", "events/2026-12-06.jsonl", "hand-blocked-seen.json",
+  "line/activity.json", "line/hot.json", "line/shards/<shard>.json", "line/writer.lock", "merge-queue.json", "queue.json", "retention.json",
+  "runs/active.json", "stage-seen.json", "state.json", "supervisor.json", "usage-history.json", "usage.json", "watch.json",
+].map((f) => `state/${f}`);
+const EXPERIMENT_FILE =/(^|\/)(experiments?|eva)(\/|$)/;
 const NOTIFY_FILE = /notif|inbox/;
+const shardless = (f) => f.replace(/shards\/.*\.json$/, "shards/<shard>.json");
+const unexpectedFiles = (a) => a.added.filter((f) => !CLEAN_TICK_FILES.includes(shardless(f)));
 
 // What one run of the engine left behind. Each field is empty with no grant.
 // `plant` runs after the steps and stands for the activity that the checks must catch (the control cases).
 async function activityOf(t, plant = () => {}) {
   const { dir, mem, engine, built } = setup(t, { issues: [] });
-  attachStore(t, engine);
+  const store = attachStore(t, engine);
   const sg = strictGh(engine.github.refresh);
   engine.github = new Proxy({}, { get: (_, n) => (typeof n === "string" ? sg.gh[n] : undefined) });
   engine.gh = sg.gh;
-  const before = snapshot(dir);
+  // Two folders: the engine state folder (`state/`) and the whole config and state home of the store (`home/`). The
+  // path that experimentDir gives is under the second one, so a write to the real storage path shows up there.
+  const home = store.env.APM_CONFIG_HOME;
+  const both = () => ({
+    ...Object.fromEntries(Object.entries(snapshot(dir)).map(([f, text]) => [`state/${f}`, text])),
+    ...Object.fromEntries(Object.entries(snapshot(home)).map(([f, text]) => [`home/${f}`, text])),
+  });
+  const before = both();
   await tick(engine);
   const steps = [await scheduleStep(engine), await nonBlockingStep(engine)];
   plant({ dir, engine, built, mem, gh: sg.gh });
-  const after = snapshot(dir);
-  const events = Object.entries(after).filter(([f]) => f.startsWith("events/")).flatMap(([, text]) => text.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)));
+  const after = both();
+  const events = Object.entries(after).filter(([f]) => f.startsWith("state/events/")).flatMap(([, text]) => text.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)));
   return {
     steps,
     ghCalls: sg.calls,
@@ -193,6 +217,8 @@ test("no grant: one engine tick and the schedule and non-blocking steps start no
   const a = await activityOf(t);
   assert.deepEqual(a.steps[0], [], "scheduleStep schedules nothing");
   assert.deepEqual(a.steps[1], { suspendedRuns: [], suspendedBindings: [], resumedRuns: [], clearedRuns: [], clearedBindings: [] });
+  assert.deepEqual(unexpectedFiles(a), [], "a tick writes only its own bookkeeping files");
+  assert.deepEqual(a.added.map(shardless).sort(), CLEAN_TICK_FILES, "and it writes all of them");
   assert.deepEqual(a.ghCalls, [], "no gh call beyond the tick's own snapshot read");
   assert.equal(a.refreshes >= 1, true, "the tick ran its own snapshot read");
   assert.equal(a.modelStarts, 0, "no model call");
@@ -212,10 +238,12 @@ test("control: each no-activity assertion fails when its activity happens", asyn
   const clean = await activityOf(t);
   assert.deepEqual([clean.experimentFiles, clean.notifyFiles, clean.queue, clean.decisions, clean.ghCalls, clean.modelStarts], [[], [], [], [], [], 0], "the baseline is empty");
   const planted = {
-    "an experiment folder": [({ dir }) => put(dir, "experiments/eva/replay/case.json", "{}\n"), (a) => a.experimentFiles.length === 1],
+    "an experiment folder in the engine state folder": [({ dir }) => put(dir, "experiments/eva/replay/case.json", "{}\n"), (a) => a.experimentFiles.length === 1],
+    // The path that experimentDir gives: under the state directory of the repository, below the state home.
+    "a file in the storage path of experimentDir": [({ engine }) => put(stateDirOf(engine.repo, engine.store.env), "experiments/eva/replay/case.json", "{}\n"), (a) => a.experimentFiles.length === 1],
     "a notification file": [({ dir }) => put(dir, "notify/inbox.json", "{}\n"), (a) => a.notifyFiles.length === 1],
     "an experiment event": [({ dir }) => fs.appendFileSync(path.join(dir, "events/2026-12-06.jsonl"), `${JSON.stringify({ at: "2026-12-06T10:00:00.000Z", kind: "experiment.start" })}\n`), (a) => a.eventKinds.includes("experiment.start")],
-    "a new state file": [({ dir }) => put(dir, "timers.json", "{}\n"), (a) => a.added.includes("timers.json")],
+    "a new state file with an ordinary name": [({ dir }) => put(dir, "replay-cache.json", "{}\n"), (a) => unexpectedFiles(a).includes("state/replay-cache.json") && a.experimentFiles.length === 0 && a.notifyFiles.length === 0],
     "a gh call": [({ gh }) => assert.throws(() => gh.issues(), /gh\.issues was called/), (a) => a.ghCalls.length === 1],
     "a model start": [({ built }) => built.push({ job: "x" }), (a) => a.modelStarts === 1],
     "a queue entry": [({ dir }) => enqueueJobs(dir, [{ role: "planner", issue: 9 }]), (a) => a.queue.length === 1],
