@@ -316,6 +316,7 @@ export default function contribute(server: PluginServerContext) {
     readRuntime: (repo, fresh) => apm.read(repo, "runtime", fresh),
     decide: (repo, id, option, note, pattern) => apm.decide(repo, id, option, note, pattern),
     pause: (repo, opts) => apm.pause(repo, opts),
+    release: (repo, id) => apm.release(repo, id),
     cli: async (checkout, args) => (await runCli(checkout, args)).stdout,
     login: ghWhoami,
     changed: (repo) => apm.changed(repo),

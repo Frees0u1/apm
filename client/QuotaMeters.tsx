@@ -9,8 +9,9 @@ import { Text, View } from "react-native";
 import { quotaHistory } from "../shared/contracts";
 import { FeedRetry } from "./FeedGate";
 import { errorText } from "./format";
-import { providerMeta } from "./engine-text";
-import { useT } from "./i18n";
+import { providerState } from "./engine-text";
+import { getLanguage, useT } from "./i18n";
+import { useBoardTimeZone } from "./language";
 import { Press, TABULAR, useUi } from "./kit";
 import { heatColor, mutedOn } from "./tint";
 import { space, type } from "./tokens";
@@ -58,7 +59,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
   const shownError = needsHistory && historyError?.key === requestKey ? historyError.text : null;
   const colors: DialColors = { track: c.surface2, success: c.statusSuccess, warning: c.statusWarning, danger: c.statusDanger, unknown: c.foregroundMuted };
   const dials = quotaDials(provider);
-  const caption = providerMeta(provider, now, t, inheritedTarget);
+  const caption = providerState(provider, now, t, { timeZone: useBoardTimeZone(), locale: getLanguage(), inheritedTarget });
   const face = (label: string, svg: string, centre: string, color: string, top: string, sub: string | null, extra: { text: string; color: string } | null = null, press: { pressed: boolean; onPress(): void } | null = null) => {
     const inner = (
       <>

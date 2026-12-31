@@ -10,7 +10,7 @@ import { firstLine } from "../shared/helpers.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { aggregateMachineState, isMachineDecision, machineDecisionKey } from "../shared/machine.mjs";
 import { machineFeedSchema, type MachineFeed } from "../shared/machine-rpc.ts";
-import type { HostState, Panel, ProviderBlock } from "../shared/panel.ts";
+import { isQuotaPause, type HostState, type Panel, type ProviderBlock } from "../shared/panel.ts";
 import { FALLBACK_MS, feedHandler, heartbeat, PUSH_MS } from "./apm.ts";
 import { machineProfilesDir } from "./apm-paths.mjs";
 import { quotaWindowsOf } from "./quota-history.ts";
@@ -30,6 +30,8 @@ export type MachineDeps = {
   readInbox(repo: string, fresh?: boolean): Promise<MachinePanelRead>;
   readRuntime?: (repo: string, fresh?: boolean) => Promise<MachinePanelRead>;
   decide(repo: string, id: string, option: string, note?: string, pattern?: string): Promise<{ ok: true; message: string }>;
+  // Removes one runtime entry (`apm-flow runtime rm <id>`). The board's Auto mode uses it to lift a person's pause only.
+  release?: (repo: string, id: string) => Promise<unknown>;
   pause(repo: string, opts: { provider?: string; pause: boolean; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }): Promise<{ ok: true; message: string }>;
   cli(checkout: string, args: string[]): Promise<string>;
   login(): Promise<string>;
@@ -275,7 +277,31 @@ export function createMachine(deps: MachineDeps) {
     return { ok: true as const, matched: matchedCount > 0, settled, ...(paused.length ? { paused } : {}), errors };
   }
 
-  async function pause(opts: { provider: string; pause: boolean; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) {
+  // Auto: remove the active pauses a person set on the provider. The engine's quota pauses stay: `resume` would delete them
+  // too, and it fails while usage is over `pausePercent`.
+  async function releaseManualPauses(repo: string, provider: string) {
+    const release = deps.release;
+    if (!release) throw new Error("This board cannot lift a pause: the release write is missing.");
+    const read = deps.readRuntime ? await deps.readRuntime(repo, true) : await deps.readStatus(repo, true);
+    if (read.error) throw new Error(read.error);
+    // An unreadable runtime store reads as an empty list: Auto must fail then, not report a pause that stays as lifted.
+    if (read.panel?.runtimeError) throw new Error(read.panel.runtimeError);
+    const entries = read.panel?.runtime ?? (read.panel?.providers ?? []).flatMap((p) => (p.pause ? [p.pause] : []));
+    // A pool also lifts its base's pause: the base stops every pool of it, so the pool would stay Off otherwise.
+    const names = new Set([provider, provider.split(":")[0]]);
+    const held = entries.filter((e) => e.kind === "pause" && !e.expired && names.has(e.provider ?? "") && !isQuotaPause(e));
+    for (const e of held) {
+      try {
+        await release(repo, e.id);
+      } catch (err) {
+        // A timed pause can expire between the read and the removal: it is gone, which is what Auto asks for.
+        if (!/no runtime entry/i.test(firstLine(err))) throw err;
+      }
+    }
+  }
+
+  async function pause(input: { provider: string; pause: boolean; mode?: "auto" | "off"; now?: boolean; noNew?: boolean; autoResumeOnQuota?: boolean; reason?: string; restartStopped?: boolean; dropRuns?: string[] }) {
+    const { mode, ...opts } = input;
     const repoList = await deps.repos();
     const applied: string[] = [];
     const skipped: string[] = [];
@@ -294,7 +320,10 @@ export function createMachine(deps: MachineDeps) {
         continue;
       }
       try {
-        await deps.pause(repo, opts);
+        // Off never drains or stops live runs (no `--now`): it only holds new work, with no expiry and no automatic resume.
+        if (mode === "off") await deps.pause(repo, { provider: opts.provider, pause: true, autoResumeOnQuota: false });
+        else if (mode === "auto") await releaseManualPauses(repo, opts.provider);
+        else await deps.pause(repo, opts);
         applied.push(repo);
       } catch (e) {
         errors.push({ repo, error: firstLine(e) });
