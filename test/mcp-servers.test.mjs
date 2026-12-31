@@ -10,6 +10,7 @@ import { machineProfilesDir, settingsPath } from "../workflow/lib/config/paths.m
 import { applyOverrides, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { sessionMcpServers } from "../workflow/lib/engine/mcp-servers.mjs";
+import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
@@ -170,14 +171,38 @@ test("AC-3, AC-4, AC-5: a start passes the servers to create(), records only nam
   assert.ok(!JSON.stringify(agent.metadata).includes(SECRET) && !JSON.stringify(agent.labels).includes(SECRET));
 }));
 
-test("AC-5: a create error that echoes a value is redacted before the run records it", withEnv(ENV, async (t) => {
+// Each kind of thrown value that echoes the create options: an Error, a DOMException (getter-only message), a plain object.
+const THROWN = {
+  error: (text) => new Error(text),
+  domException: (text) => new DOMException(text, "NetworkError"),
+  plainObject: (text) => ({ message: text, code: "E_CLIENT" }),
+  string: (text) => text,
+};
+for (const [kind, make] of Object.entries(THROWN)) {
+  test(`AC-5: a create error that echoes a value is redacted before the run records it (${kind})`, withEnv(ENV, async (t) => {
+    const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+    engine.config = { ...engine.config, mcp: { servers: SERVERS } };
+    mem.create = (spec) => {
+      throw make(`bad option ${JSON.stringify(spec.mcpServers)}`);
+    };
+    await tick(engine);
+    const note = runs.readRun(dir, [...runs.listRuns(dir)][0].run).note;
+    assert.match(note, /^start failed: bad option .*\[redacted\]/);
+    for (const f of files(dir)) assert.ok(!fs.readFileSync(f, "utf8").includes(SECRET), `${f} holds the secret`);
+  }));
+}
+
+test("AC-5: the redacted copy keeps what the start handling reads: a connection error is retried", withEnv(ENV, async (t) => {
   const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
   engine.config = { ...engine.config, mcp: { servers: SERVERS } };
   mem.create = (spec) => {
-    throw new Error(`bad option ${JSON.stringify(spec.mcpServers)}`);
+    throw new DOMException(`websocket disconnect while sending ${JSON.stringify(spec.mcpServers)}`, "NetworkError");
   };
   await tick(engine);
-  for (const f of files(dir)) assert.ok(!fs.readFileSync(f, "utf8").includes(SECRET), `${f} holds the secret`);
+  const run = runs.readRun(dir, [...runs.listRuns(dir)][0].run);
+  assert.equal(run.state, "starting");
+  assert.match(run.note, /^waiting: start retry 1 of 2 after: .*\[redacted\]/);
+  assert.ok(!JSON.stringify(run).includes(SECRET));
 }));
 
 test("AC-5: apm-flow config and config explain print variable names, never a value", withEnv(ENV, () => {

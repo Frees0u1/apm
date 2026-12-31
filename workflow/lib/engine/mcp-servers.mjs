@@ -21,9 +21,21 @@ function resolveEntry(e, env) {
 }
 
 // The text with every value of `servers` replaced, for an error message that a backend may build from its create options.
-export function redactMcpValues(text, servers) {
+function redactMcpValues(text, servers) {
   const values = Object.values(servers ?? {}).flatMap((s) => [...Object.values(s.env ?? {}), ...Object.values(s.headers ?? {})]);
   return values.reduce((t, v) => (v ? t.split(v).join("[redacted]") : t), String(text ?? ""));
+}
+
+// A copy of a thrown value with the MCP values removed from its text. The thrown value stays as it was: a DOMException
+// has a getter-only message, and a client can reject with a plain object. The copy keeps what the start handling reads
+// (name, code, status, stderr). With no server selected, the value itself comes back.
+export function redactedError(error, servers) {
+  if (!Object.keys(servers ?? {}).length) return error;
+  const text = typeof error?.message === "string" && error.message ? error.message : String(error ?? "");
+  const copy = new Error(redactMcpValues(text, servers));
+  for (const k of ["name", "code", "status"]) if (error?.[k] !== undefined) copy[k] = error[k];
+  if (typeof error?.stderr === "string") copy.stderr = redactMcpValues(error.stderr, servers);
+  return copy;
 }
 
 // The servers of `role` as Paseo `mcpServers` ({ <name>: { type, ... } }), and the servers left out because an
