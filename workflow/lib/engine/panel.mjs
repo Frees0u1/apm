@@ -51,7 +51,7 @@ import { hostFseventsd, hostThrottle } from "./host-load.mjs";
 import { attentionRuns, normalizeQueued, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
-import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
+import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, quotaThresholdsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
@@ -255,6 +255,8 @@ function providers(config, dir, runs, pauses, now) {
         ...(poolUsage.length ? { poolWindows } : {}),
       } : null,
       status,
+      // The board's provider card thresholds: one entry for the base provider and one for each participating target.
+      thresholds: Object.fromEntries([...new Set([name, ...mine])].map((t) => [t, quotaThresholdsFor(config, t)])),
     };
   });
 }

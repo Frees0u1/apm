@@ -581,7 +581,10 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   const { config, errors, warnings: own } = validateConfig(r.config);
   if (errors.length) throw invalid(errors);
   const out = { ...config, maintainers: resolveMaintainers(config.maintainers, repoSlug(root)), root, files };
-  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, timeZoneSource: r.sources.get("report.timeZone").at(-1).layer, warnings: [...r.warnings, ...own] }, enumerable: false });
+  // The winning layer of each quota leaf that a file or an override sets (the board's threshold source, quotaThresholdsFor).
+  const quotaSources = Object.fromEntries([...r.sources].filter(([k, chain]) => k.startsWith("quota.") && !chain.at(-1).replaced)
+    .map(([k, chain]) => [k, { layer: chain.at(-1).layer, until: chain.at(-1).until ?? null }]));
+  Object.defineProperty(out, "v2", { value: { profile: r.profile, revision: r.revision, timeZoneSource: r.sources.get("report.timeZone").at(-1).layer, quotaSources, warnings: [...r.warnings, ...own] }, enumerable: false });
   return out;
 }
 

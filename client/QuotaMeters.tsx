@@ -27,7 +27,8 @@ const FABLE_METER_WIDTH = 108; // a dial with a Fable row is wider, so "fable: 1
 
 type QuotaHistoryWindow = { id?: string | null; name: string; pool?: string | null; history: UsageSample[] };
 
-export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: string; provider: ProviderBlock; now: number; inheritedTarget?: string }) {
+// note: a word after the status line (`No auto-pause` on a provider card with the quota guard off).
+export function QuotaMeters({ repo, provider, now, inheritedTarget, note }: { repo?: string; provider: ProviderBlock; now: number; inheritedTarget?: string; note?: string }) {
   const { c } = useUi();
   const t = useT();
   const fetchHistory = useLatest(useRpc(quotaHistory));
@@ -132,7 +133,7 @@ export function QuotaMeters({ repo, provider, now, inheritedTarget }: { repo?: s
       ) : null}
       {caption.text ? (
         <Text style={{ ...type.caption, textAlign: "center", color: caption.warning ? c.statusWarning : c.foregroundMuted, fontVariant: TABULAR }}>
-          {caption.text}
+          {note ? `${caption.text} · ${note}` : caption.text}
         </Text>
       ) : null}
     </View>

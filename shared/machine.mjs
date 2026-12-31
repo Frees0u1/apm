@@ -200,6 +200,8 @@ function mergeProviderInto(acc, p, repo) {
   if (p.status && (!acc.status || (acc.status.available && !p.status.available))) {
     acc.status = p.status;
   }
+  // settings.yml is machine-wide: the first repository that reports a card key gives its thresholds.
+  if (p.thresholds) acc.thresholds = { ...p.thresholds, ...acc.thresholds };
 }
 
 function mergeProvidersAndPauses(repos) {
@@ -235,6 +237,7 @@ function mergeProvidersAndPauses(repos) {
           runningSet: new Set(),
           quota: null,
           status: null,
+          thresholds: null,
           repos: [],
         };
         byName.set(p.name, acc);
@@ -256,6 +259,7 @@ function mergeProvidersAndPauses(repos) {
       pauses: providerPauses,
       quota: acc.quota,
       status: acc.status,
+      ...(acc.thresholds ? { thresholds: acc.thresholds } : {}),
       repos: acc.repos,
       pausedRepos,
       allPaused: acc.repos.length > 0 && acc.repos.every((repo) => pausedRepos.includes(repo)),

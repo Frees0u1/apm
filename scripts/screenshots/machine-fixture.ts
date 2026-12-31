@@ -43,9 +43,11 @@ export function machineFixture(repo: string, profile: string) {
           ],
         },
         status: { available: true, kind: null, detail: null, pausePercent: 90, resetsAt: null },
+        thresholds: { claude: { enabled: true, pausePercent: 98, weeklyAskPercent: 98, source: { pausePercent: { kind: "own" }, weeklyAskPercent: { kind: "global" } } } },
       },
       {
         name: "codex", allowed: true, running: [], repos: [repo], pausedRepos: [repo], allPaused: true,
+        thresholds: { codex: { enabled: true, pausePercent: 90, weeklyAskPercent: 30, source: { pausePercent: { kind: "global" }, weeklyAskPercent: { kind: "own" } } } },
         pause: { id: "quota-codex", kind: "pause", provider: "codex", at: ago(minute), by: "engine", reason: "quota: session limit", until: ago(-26 * 60 * minute) },
         quota: {
           error: null, plan: "plus", windows: [
@@ -58,6 +60,7 @@ export function machineFixture(repo: string, profile: string) {
       {
         // Off: a person's pause with no expiry
         name: "muse", allowed: true, running: [], repos: [repo], pausedRepos: [repo], allPaused: true,
+        thresholds: { muse: { enabled: false, pausePercent: 90, weeklyAskPercent: 98, source: { pausePercent: { kind: "kit" }, weeklyAskPercent: { kind: "kit" } } } },
         pause: { id: "off-muse", kind: "pause", provider: "muse", at: ago(40 * minute), by: "ann", reason: "paused muse" },
         quota: {
           error: null, plan: null, windows: [
