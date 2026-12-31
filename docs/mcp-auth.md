@@ -73,6 +73,44 @@ Behavior:
 - The command prints planned logins, then what succeeded, failed, was left to do by hand, and was skipped (with reasons). Provider logins run attached to your terminal; `apm-flow` never reads, stores, or prints tokens.
 - A failed or unsupported login does not stop the batch. Exit code is `1` if anything failed or needs manual login, otherwise `0`. `--dry-run` runs nothing and exits `0`.
 
+## Machine servers (from `settings.yml`)
+
+The key `mcp.servers` in `settings.yml` declares servers for every agent that the engine starts on this machine. Put a server for one repository under `repos.<owner/repo>.mcp.servers`. A repository entry replaces the top-level entry with the same name. Details of the key are in [Configuration](../workflow/spec/config.md#mcp-servers-mcpservers).
+
+`apm-flow mcp list` shows these servers in a separate section, with the scope `machine`:
+
+```text
+machine servers (settings.yml):
+SERVER   TRANSPORT  URL                          REPOSITORY
+docs     http       https://mcp.example.com/mcp  (all repositories)
+tracker  stdio      -                            owner/repo
+```
+
+- Without `--repo`, the list shows the top-level servers and each repository server. With `--repo`, it shows the merged view of that repository.
+- The list shows the name, the transport and the URL with secrets removed. It never shows a command, arguments, header names or variable names. With `--json`, the same entries are in `machineServers`.
+- `--provider` does not filter this section. A server with `enabled: false` is not listed.
+- If `settings.yml` cannot be read, the list shows one warning and still works.
+
+### Doctor warning
+
+Paseo must apply the servers for each provider. `apm-flow doctor` checks this (`mcp.sessionServers`). For each provider in `dispatch.providers` that is not known to apply them, it gives one warning. The warning names the provider and each enabled server. The check never fails. Doctor shows nothing when `mcp.servers` is not set.
+
+If you see the warning, the agents of that provider can start without the servers. Use a provider that is not named, or declare the server in the provider's own config. `apm-flow mcp list` shows those provider servers.
+
+### Permissions
+
+An agent must ask before it calls a tool of an MCP server. To allow a tool, add a permission entry in the form `mcp <server>/<tool>`. A glob is allowed in the tool part, for example `mcp docs/search_*`. `<server>` is the name under `mcp.servers`.
+
+### Guidance example
+
+A server helps only when the agents know when to use it. Add a line to `guidance` in `.github/apm/config.yml`:
+
+```yaml
+guidance: |
+  Use the docs MCP server to look up the public API before you change it.
+  Do not paste its output into GitHub text.
+```
+
 ## Related documents
 
 - [MCP inventory specification](../workflow/spec/mcp.md)

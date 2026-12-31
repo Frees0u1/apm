@@ -13,8 +13,8 @@ import { paseoBackend } from "../workflow/lib/engine/backends/test-support.mjs";
 import { COMPILED_PROVIDERS } from "../workflow/lib/policy.mjs";
 import { applyPermissionMode, PROVIDERS, settingsFiles } from "../workflow/lib/providers.mjs";
 import { pathEnvFile } from "../workflow/lib/identity.mjs";
-import { acceptsOutputSchema, BYPASS_MODES, canRunBrowser, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
-import { policiesCheck, providerCapabilitiesCheck } from "../workflow/lib/preflight.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, canRunBrowser, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, sessionMcpSupport, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
+import { mcpSessionServersCheck, policiesCheck, providerCapabilitiesCheck } from "../workflow/lib/preflight.mjs";
 import { supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -120,6 +120,25 @@ test("capabilities: a provider with no compiler is named broker-only, in doctor'
 
   const policies = policiesCheck(withProviders(["claude", "opencode"]), "/r", "/h");
   assert.match(policies.detail, /every role compiles for claude; no compiler, broker-only: opencode/);
+});
+
+test("sessionMcp: every adapter declares it, capabilityGaps leaves it out, and mcp.sessionServers warns only with enabled servers", () => {
+  for (const id of ["claude", "codex", "codebuddy", "agy", "muse", "opencode"]) {
+    assert.ok(["supported", "unsupported", "unknown"].includes(providerFor(id).capabilities.sessionMcp), `${id} declares sessionMcp`);
+    assert.equal(capabilityGaps(id).sessionMcp, undefined, `${id}: sessionMcp is no capability gap`);
+  }
+  assert.equal(sessionMcpSupport("my-custom-agent"), "unknown");
+  assert.equal(sessionMcpSupport("agy:pool"), providerFor("agy").capabilities.sessionMcp, "a target reads its base provider");
+
+  const base = withProviders(["claude", "opencode"]);
+  assert.equal(mcpSessionServersCheck(base), null, "no mcp.servers: no line");
+  assert.equal(mcpSessionServersCheck({ ...base, mcp: { servers: { off: { type: "http", url: "https://x.example/mcp", enabled: false } } } }), null, "a disabled server counts for nothing");
+  assert.deepEqual(providerCapabilitiesCheck(base).detail, providerCapabilitiesCheck({ ...base, mcp: { servers: { a: { type: "stdio", command: "x" } } } }).detail, "provider.capabilities does not change with mcp.servers");
+
+  const warn = mcpSessionServersCheck({ ...base, mcp: { servers: { tracker: { type: "http", url: "https://x.example/mcp" }, local: { type: "stdio", command: "x" } } } });
+  assert.deepEqual([warn.id, warn.ok, warn.level], ["mcp.sessionServers", false, "warn"]);
+  assert.match(warn.detail, /claude: sessionMcp \w+; servers not applied: tracker, local/);
+  assert.match(warn.detail, /opencode: sessionMcp \w+; servers not applied: tracker, local/);
 });
 
 test("adapter facts replace the provider-name branches", () => {

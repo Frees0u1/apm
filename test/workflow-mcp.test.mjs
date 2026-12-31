@@ -479,3 +479,48 @@ test("cli: apm-flow mcp list --json --no-probe works from outside any git repo u
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+const MACHINE_SETTINGS = {
+  raw: {
+    mcp: {
+      servers: {
+        tracker: { type: "http", url: "https://user:pw@mcp.example.com/mcp?token=SECRETQ&v=1", headers: { Authorization: "SECRET_HEADER_VAR" } },
+        local: { type: "stdio", command: "secret-cmd", args: ["--password", "SECRETARG"], env: ["SECRET_ENV_VAR"] },
+        off: { type: "http", url: "https://off.example.com/mcp", enabled: false },
+      },
+    },
+    repos: { "o/r": { mcp: { servers: { tracker: { type: "sse", url: "https://repo.example.com/sse" }, extra: { type: "stdio", command: "x" } } } } },
+  },
+  errors: [],
+};
+const repoList = [{ slug: "o/r", path: "/nowhere", source: "registry" }, { slug: "o/other", path: "/nowhere2", source: "registry" }];
+
+test("mcp list: machine servers show scope, transport and sanitized URL only, never a secret", () => {
+  const all = inventoryMcpServers({ repos: repoList, env: {}, probe: false, settings: MACHINE_SETTINGS });
+  assert.equal(all.version, 1);
+  assert.deepEqual(all.machineServers.map((s) => [s.name, s.scope, s.repo, s.transport, s.url]), [
+    ["extra", "machine", "o/r", "stdio", null],
+    ["local", "machine", null, "stdio", null],
+    ["tracker", "machine", null, "http", "https://mcp.example.com/mcp?v=1"],
+    ["tracker", "machine", "o/r", "sse", "https://repo.example.com/sse"],
+  ]);
+  for (const s of all.machineServers) assert.deepEqual(Object.keys(s).sort(), ["name", "repo", "scope", "transport", "url"]);
+  const text = formatMcpInventory(all);
+  assert.match(text, /machine servers \(settings\.yml\):/);
+  assert.match(text, /SERVER\s+TRANSPORT\s+URL\s+REPOSITORY/);
+  for (const out of [JSON.stringify(all), text]) {
+    for (const secret of ["SECRET", "secret-cmd", "user:pw", "off.example.com"]) assert.ok(!out.includes(secret), `${secret} must not appear`);
+  }
+});
+
+test("mcp list: --repo gives the merged view, and a settings error is a fixed warning", () => {
+  const merged = inventoryMcpServers({ repos: repoList, repo: "o/r", env: {}, probe: false, settings: MACHINE_SETTINGS });
+  assert.deepEqual(merged.machineServers.map((s) => [s.name, s.repo, s.transport]), [["extra", "o/r", "stdio"], ["local", null, "stdio"], ["tracker", "o/r", "sse"]]);
+  const other = inventoryMcpServers({ repos: repoList, repo: "o/other", env: {}, probe: false, settings: MACHINE_SETTINGS });
+  assert.deepEqual(other.machineServers.map((s) => [s.name, s.repo]), [["local", null], ["tracker", null]]);
+
+  const bad = inventoryMcpServers({ repos: repoList, env: {}, probe: false, settings: { raw: null, errors: ["bad yaml SECRETLINE"] } });
+  assert.deepEqual(bad.machineServers, []);
+  assert.deepEqual(bad.warnings, [{ provider: "settings", file: "settings.yml", repo: null, reason: "unreadable settings.yml" }]);
+  assert.ok(!JSON.stringify(bad).includes("SECRETLINE"));
+});

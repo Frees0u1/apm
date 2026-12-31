@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseJsonc, parseToml } from "./config-formats.mjs";
 import { PROVIDER_IDS, providerFor } from "./providers/index.mjs";
+import { readSettings, repoSettings } from "./config/settings.mjs";
 import { discoverRepos, inspectCheckout } from "./repos.mjs";
 
 export const MCP_PROVIDERS = PROVIDER_IDS.filter((id) => providerFor(id).mcp);
@@ -504,6 +505,41 @@ function filterRepositories(discovered, repoFilter, env) {
   throw new Error(`repository not found: ${raw}`);
 }
 
+const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+// The mcp.servers entries of one settings mapping, enabled ones only (the doctor check reads the same set).
+const declaredServers = (section) => (isObj(section?.mcp?.servers) ? Object.entries(section.mcp.servers).filter(([, e]) => isObj(e) && e.enabled !== false) : []);
+
+// One machine server as the list shows it: an allowlist of name, scope, repo, transport and sanitized URL.
+// A command, args, env names, header names and variable names never leave settings.yml.
+// The schema requires `type` (stdio, http or sse), so an entry with another value is not read as a server.
+const machineEntry = (name, e, repo) => ({ name, scope: "machine", repo, transport: e.type, url: e.type === "stdio" ? null : sanitizeUrl(e.url) });
+
+// The mcp.servers of settings.yml (spec: workflow/spec/mcp.md, Machine servers). With `slugs` (the repositories of --repo)
+// the merged view of each: an entry of repos.<slug> replaces the top-level entry of the same name. Without: the
+// top-level entries and each repos.<slug> entry. A read or parse error is a warning with a fixed reason.
+function machineServers({ settings, env, slugs }) {
+  const st = settings ?? readSettings(env);
+  const warnings = [];
+  if (st.errors?.length) warnings.push({ provider: "settings", file: "settings.yml", repo: null, reason: "unreadable settings.yml" });
+  const raw = st.raw;
+  if (!isObj(raw)) return { servers: [], warnings };
+  const top = declaredServers(raw);
+  const repoSection = (slug) => declaredServers(repoSettings(raw, slug));
+  const out = [];
+  if (slugs) {
+    const owns = slugs.map((slug) => [slug, repoSection(slug)]);
+    // A top-level entry stays in the view while one selected repository does not replace it.
+    for (const [n, e] of top) if (owns.some(([, own]) => !own.some(([m]) => m === n))) out.push(machineEntry(n, e, null));
+    for (const [slug, own] of owns) for (const [n, e] of own) out.push(machineEntry(n, e, slug));
+  } else {
+    for (const [n, e] of top) out.push(machineEntry(n, e, null));
+    if (isObj(raw.repos)) for (const slug of Object.keys(raw.repos)) for (const [n, e] of repoSection(slug)) out.push(machineEntry(n, e, slug));
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name) || String(a.repo).localeCompare(String(b.repo)));
+  return { servers: out, warnings };
+}
+
 export function inventoryMcpServers({
   providers,
   repo,
@@ -513,6 +549,7 @@ export function inventoryMcpServers({
   env = process.env,
   probe = true,
   probes = {},
+  settings,
 } = {}) {
   const activeProviders = resolveProviderFilter(providers);
   let targetRepos;
@@ -660,11 +697,15 @@ export function inventoryMcpServers({
     serverCount: repoServerCounts.get(r.slug) || 0,
   }));
 
+  const machine = machineServers({ settings, env, slugs: repo ? targetRepos.map((r) => r.slug) : null });
+  warnings.push(...machine.warnings);
+
   return {
     version: INVENTORY_VERSION,
     providers: activeProviders,
     repositories,
     servers,
+    machineServers: machine.servers,
     warnings,
     skipped,
   };
@@ -672,7 +713,7 @@ export function inventoryMcpServers({
 
 export function formatMcpInventory(result) {
   const lines = [];
-  const { servers = [], repositories = [], warnings = [], skipped = [] } = result;
+  const { servers = [], machineServers = [], repositories = [], warnings = [], skipped = [] } = result;
 
   if (servers.length) {
     const rows = servers.map((s) => ({
@@ -713,6 +754,14 @@ export function formatMcpInventory(result) {
       ? ` across ${repositories.length} ${repositories.length === 1 ? "repository" : "repositories"}`
       : "";
     lines.push(`no MCP servers found${repoNote}`);
+  }
+
+  if (machineServers.length) {
+    const rows = machineServers.map((s) => [s.name, s.transport, s.url ?? "-", s.repo ?? "(all repositories)"]);
+    const head = ["SERVER", "TRANSPORT", "URL", "REPOSITORY"];
+    const w = head.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)));
+    const fmt = (r) => r.map((c, i) => c.padEnd(w[i])).join("  ").trimEnd();
+    lines.push("", "machine servers (settings.yml):", fmt(head), ...rows.map(fmt));
   }
 
   const emptyRepos = repositories.filter((r) => r.serverCount === 0);

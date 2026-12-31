@@ -327,7 +327,7 @@ The board checks `maintainers` (when set; unset is an `apm-flow` error but not a
 - **Start.** When `createAgent` creates an agent, `sessionMcpServers(config, role, env)` (`workflow/lib/engine/mcp-servers.mjs`) selects the enabled servers of the role. It reads each variable from the environment of the engine process and gives `backend.create` the map `mcpServers`. The Paseo backend puts the map in the create options only when it is not empty. The values live only in that call. The run record, the start intent, the binding and its `launch`, events, prompts and `apm-flow config` output never hold them. Paseo itself can store the options that it receives: that is outside the control of the engine.
 - **Missing variable.** The engine starts the agent without that server. It appends the event `run.mcp` `{ run, server, variables }`, with the server name and the variable names only.
 - **Bound sessions.** A changed declaration applies only to agents that start after the change. It does not replace a bound session, because `launchChanged` compares only the `launch` record, and `launch` holds no MCP data.
-- **Not in this section.** Provider support facts, the doctor warning, `mcp list` and the MCP guide are tracked in #2738.
+- **See also.** Provider support, the doctor warning and `mcp list` are in [MCP server inventory: Machine servers](mcp.md#machine-servers). The user guide is [MCP servers: machine scope](../../docs/mcp-auth.md#machine-servers-from-settingsyml).
 
 Example `settings.yml`:
 

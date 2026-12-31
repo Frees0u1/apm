@@ -11,6 +11,6 @@ export default {
   paseoId: "opencode",
   modes: { cli: undefined, flag: null, paseo: { "accept-edits": "build" }, bypass: [] },
   localProfile: { init: false, binary: null, worktreeFile: null, settingsDir: null },
-  capabilities: { rules: "broker-only", paths: "broker-only", sandbox: "broker-only", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
+  capabilities: { sessionMcp: "unknown", rules: "broker-only", paths: "broker-only", sandbox: "broker-only", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
   protectedPaths: () => [],
 };
