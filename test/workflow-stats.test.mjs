@@ -11,7 +11,7 @@ import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { deliveryFrom } from "../workflow/lib/delivery-stats.mjs";
 import { askStats } from "../workflow/lib/engine/asktimeout.mjs";
 import { KIT_VERSION, openStatsCache, STATS_CACHE_SCHEMA, statsCachePath } from "../workflow/lib/stats-cache.mjs";
-import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, group, formatPermissionStats, issueFromDir, parseExplicitBounds, parseSince, parseStatsWindow, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
+import { claudeDirs, claudeRuns, claudeSlug, classify, codexRun, collect, costOf, format as formatStats, group, formatPermissionStats, issueFromDir, parseExplicitBounds, parseSince, parseStatsWindow, permissionStats as permStats, priceFor, readClaude, readPermissionStats, readStatsState, registryOf } from "../workflow/lib/stats.mjs";
 
 function withTempCache(fn) {
   const prev = process.env.XDG_CACHE_HOME;
@@ -126,6 +126,16 @@ test("stats: a model without a price leaves the cost partial, or null when nothi
   const rows = group([...runs, ...none], "role");
   assert.equal(rows[0].runs, 2);
   assert.equal(rows[0].unpriced, true);
+});
+
+test("stats: the partly priced note names the stats.prices key and no config file", () => {
+  const runs = claudeRuns([user("2026-12-04T10:00:00Z", "hi"), assistant("2026-12-04T10:00:01Z", "a", "mystery-1")], { id: "s", role: "other" });
+  const text = formatStats(group(runs, "role"), "role", { runs });
+  assert.match(text, /stats\.prices/);
+  assert.match(text, /apm-flow config explain stats\.prices/);
+  assert.doesNotMatch(text, /\.github\/apm\.yml/);
+  const priced = claudeRuns([user("2026-12-04T10:00:00Z", "hi"), assistant("2026-12-04T10:00:01Z", "a", "claude-sonnet-5-5")], { id: "p", role: "other" });
+  assert.doesNotMatch(formatStats(group(priced, "role"), "role", { runs: priced }), /stats\.prices/);
 });
 
 test("stats: Codex sessions in this repository count once with their last cumulative total", () => {
