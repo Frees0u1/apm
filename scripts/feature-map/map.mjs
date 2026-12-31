@@ -433,9 +433,14 @@ export const GROUPS = [
   {
     view: "Stats", file: "Stats.tsx", component: "StatsView",
     controls: [
-      ["Choose checkout", '{t("stats.chooseCheckout")}'], ["Window", '{t("stats.windowA11y")}'], ["Window toggle", "{t(`stats.window.show.${next}`)}"], ["Show 30 days", '{t("stats.window.show.30d")}'],
+      ["Choose checkout", '{t("stats.chooseCheckout")}'], ["Window", '{t("stats.windowA11y")}'], ["Window toggle", "{t(`stats.window.show.${next}`)}"],
     ],
   },
+  // The info tip of each hero tile and section heading (docs/design.md 13.8), the issue link of By issue, and Show more in By issue.
+  { view: "Stats", file: "StatsSections.tsx", component: "StatsTip", controls: [["Definition", "(no label)"]] },
+  { view: "Stats", file: "StatsSections.tsx", component: "IssueRows", controls: [["Open issue", "{r.title}"]] },
+  { view: "Stats", file: "StatsSections.tsx", component: "CostBreakdown", controls: [["Show more issues", '{t("stats.byIssue.moreA11y")}']] },
+  { view: "Stats", file: "Stats.tsx", component: "NoDelivery", controls: [["Show 30 days", '{t("stats.window.show.30d")}']] },
   // ── Docs ─────────────────────────────────────────────────────
   { view: "Docs", file: "Docs.tsx", component: "DocsView", controls: [["Back to files", '{t("docs.backToList")}']] },
   { view: "Docs file list", file: "Docs.tsx", component: "FileList", controls: [["Open file", '{t("docs.openFile", { path: f.path })}']] },
@@ -449,7 +454,7 @@ export const GROUPS = [
 // out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
 // name is in both.
 export const PROPOSED = [
-  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Definition", "Stats › Open issue", "Stats › Show more issues", "Stats › Retry Eva figures", "Stats › Retry supervisor day"] },
+  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry Eva figures", "Stats › Retry supervisor day"] },
   { title: "Machine page thresholds", design: 2681, implement: 2681, prototype: "design/provider-thresholds.html", names: ["Machine page › Pause threshold", "Machine page › Weekly alert threshold", "Machine page › Pause threshold slider", "Machine page › Weekly alert threshold slider", "Machine page › Save thresholds", "Machine page › Cancel threshold edit"] },
 ];
 

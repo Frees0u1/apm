@@ -135,7 +135,7 @@
       "count": 2
     },
     "no-nested-ternary": {
-      "count": 8
+      "count": 5
     }
   },
   "client/TaskBoard.tsx": {

@@ -145,6 +145,25 @@ export const notAKey = (key, hint = "") => {
   return STALE_KEYS[k] ?? RETIRED_KEYS[k] ?? `${key}: not a config key${hint}`;
 };
 
+// The longest `guidance` value, in characters. The CLI and the board check it through guidanceErrors.
+export const GUIDANCE_MAX_LENGTH = 4000;
+// The length bound counts code points, the unit of JSON Schema `maxLength`: an emoji counts as one character.
+const tooLong = (s, max) => s.length > max && [...s].length > max;
+// C0 controls except tab and newline, DEL and C1 controls. The same set as the JSON Schema `pattern` of a `noControl` string.
+const hasControlChar = (s) => [...s].some((ch) => {
+  const c = ch.codePointAt(0);
+  return (c < 0x20 && c !== 0x09 && c !== 0x0a) || (c >= 0x7f && c <= 0x9f);
+});
+const NO_CONTROL_PATTERN = "^[^\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F]*$";
+const NO_CONTROL_MESSAGE = "no control characters except newline and tab";
+// The error of a `guidance` value, or null. The hand-written CLI and board validators call it, so they agree with the schema check.
+export function guidanceErrors(value) {
+  if (typeof value !== "string") return [`guidance: a string, not ${JSON.stringify(value)}`];
+  if (tooLong(value, GUIDANCE_MAX_LENGTH)) return [`guidance: at most ${GUIDANCE_MAX_LENGTH} characters`];
+  if (hasControlChar(value)) return [`guidance: ${NO_CONTROL_MESSAGE}`];
+  return [];
+}
+
 const node = (t, o = {}) => ({ t, ...o });
 const str = (o) => node("string", o);
 const bool = (o) => node("boolean", o);
@@ -178,7 +197,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 // `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
 // the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
 const HOME_OF_TOP = {
-  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "testContainer"],
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
   settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier"],
 };
@@ -199,6 +218,7 @@ export const SCHEMA = setHomes(obj({
   identity: oneOf(["human", "app"], { scope: "policy", default: "human" }),
   appSlug: str({ scope: "policy", default: "" }),
   agentPrefix: bool({ scope: "repo", default: true }),
+  guidance: str({ scope: "repo", default: "", max: GUIDANCE_MAX_LENGTH, noControl: true, doc: `repository guidance for agents: preferences only, at most ${GUIDANCE_MAX_LENGTH} characters, no control characters except newline and tab. It grants no authority. The engine puts it in the prompts of the implementer, planner, verifier, reviewer, follow-up and supervisor roles. Only the repository file .github/apm/config.yml sets it` }),
   handoverPreflight: bool({ scope: "repo", default: true, doc: "Add the advisory handover preflight to implementer implementation and reviewer-findings turns" }),
   skillPreflight: bool({ scope: "repo", default: true, doc: "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)" }),
@@ -537,6 +557,8 @@ export function validateValue(value, n = SCHEMA, at = []) {
 const checkString = (value, n, { errors, where }) => {
   if (typeof value !== "string") errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
   else if (n.min && value.length < n.min) errors.push(`${where}: must not be empty`);
+  else if (n.max !== undefined && tooLong(value, n.max)) errors.push(`${where}: at most ${n.max} characters`);
+  else if (n.noControl && hasControlChar(value)) errors.push(`${where}: ${NO_CONTROL_MESSAGE}`);
   else if (n.pattern && !new RegExp(n.pattern).test(value)) errors.push(`${where}: "${value}" does not match ${n.pattern}`);
 };
 const checkNumber = (value, n, { errors, where }) => {
@@ -820,7 +842,10 @@ const propertyNames = (n) => {
 const JSON_SCHEMAS = {
   any: () => ({}),
   null: () => ({ type: "null" }),
-  string: (n) => ({ type: "string", ...(n.min ? { minLength: n.min } : {}), ...(n.pattern ? { pattern: n.pattern } : {}) }),
+  string: (n) => {
+    const pattern = n.pattern ?? (n.noControl ? NO_CONTROL_PATTERN : undefined);
+    return { type: "string", ...(n.min ? { minLength: n.min } : {}), ...(n.max !== undefined ? { maxLength: n.max } : {}), ...(pattern ? { pattern } : {}) };
+  },
   boolean: () => ({ type: "boolean" }),
   integer: numberSchema,
   number: numberSchema,

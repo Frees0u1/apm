@@ -6,8 +6,8 @@ import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, RefreshControl, Text, View, type TextStyle } from "react-native";
 import {
-  agentStats, apmSettings, checkCheckouts, checkoutPatch, keptStatsSchema as keptStats, longerWindow, statsCheckouts, tokenTotal,
-  type AgentStats, type DeliveryStats, type PermissionFlow, type StatsRow, type StatsWindow,
+  agentStats, apmSettings, checkCheckouts, checkoutPatch, keptStatsSchema as keptStats, longerWindow, STATS_FIRST, STATS_PAGE, statsCheckouts,
+  type AgentStats, type DeliveryStats, type IssueRow, type PermissionFlow, type StatsRow, type StatsWindow,
 } from "../shared/contracts";
 import { useT, type MessageKey, type Translate } from "./i18n/index.ts";
 import { useUserRefresh } from "./refresh";
@@ -18,29 +18,36 @@ import { human, minutes, money } from "../shared/stats-view.mjs";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowLabelLines, flowSummary, flowSvg, layoutFlow } from "./permission-flow";
-import { checkoutSourceText, kpiScaled, kpis, kpiText, statsState, trendPath, updatedText, type Kpi } from "./stats-kpis";
+import { checkoutSourceText, heroTiles, kpiScaled, kpiText, labelWithDefinition, statsState, tipContent, tipText, trendPath, updatedText, type HeroTile, type StatsState } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
 import { keptOptions, keptSince, readKept } from "./kept-read";
 import { reportDayStart } from "./report-day.ts";
-import { keepsFresh, keepsPlaceholder, picksKept, statsQueryKey } from "./stats-day.ts";
+import { dayStartOf, keepsFresh, keepsPlaceholder, moreKey, offersMore, picksKept, statsQueryKey } from "./stats-day.ts";
+import { pullRereads, resolveStatsBounds, STATS_REUSE_MS, takesReply, viewWindow, type ViewWindow } from "./stats-bounds.ts";
+import { nowMs } from "./useNow.ts";
+import { forcing, refetchForced, refreshWith } from "./stats-refresh.ts";
+import { bumpStatsCutoff, useStatsCutoff } from "./useStatsCutoff.ts";
+import { CostBreakdown, DeliveryByDay, EmptyLine, Panel, Section, StatsTip } from "./StatsSections";
 import { useReportDay } from "./useReportDay.ts";
 import { KeptMark } from "./KeptMark";
 
 export const STATS_KEY = ["apm", "stats"];
 const CHECKOUTS_KEY = ["apm", "stats-checkouts"];
 // The server caches statistics for 2 minutes, so a fresher client copy gains nothing: refocus and remount reuse it.
-const STATS_STALE_MS = 2 * 60_000;
+const STATS_STALE_MS = STATS_REUSE_MS;
 const STALE_POLL_MS = 2_000;
 type Result = AgentStats | { status: "no-checkout" } | { status: "error"; message: string };
 
-// Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one.
-let forceNext = false;
-export function refreshStats(qc: QueryClient) {
-  forceNext = true;
-  return qc.invalidateQueries({ queryKey: STATS_KEY }).finally(() => { forceNext = false; });
-}
+// Refresh bypasses the server's 2-minute cache: the next read of each active statistics query asks for a fresh one. Each open Stats
+// view also takes a new cutoff instant, so its bounds are those of the refresh.
+// The order of the steps is in client/stats-refresh.ts.
+export const refreshStats = (qc: QueryClient) => refreshWith({
+  bump: bumpStatsCutoff,
+  tick: () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+  invalidate: () => qc.invalidateQueries({ queryKey: STATS_KEY }, { cancelRefetch: false }),
+});
 
 const roleName = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
 const spokenTime = (ms: number, t: Translate) => {
@@ -51,8 +58,9 @@ const spokenTime = (ms: number, t: Translate) => {
 const spokenCost = (r: Pick<StatsRow, "costUsd" | "unpriced">, t: Translate) => t(r.unpriced ? "stats.spoken.costPartly" : "stats.spoken.cost", { cost: money(r.costUsd).replace("*", "") });
 const rowLabel = (name: string, r: StatsRow, t: Translate) => t("stats.spoken.row", { name, runs: t("stats.runs", { count: r.runs }), time: spokenTime(r.activeMs, t), cost: spokenCost(r, t) });
 
-const WINDOW_OPTIONS: { value: StatsWindow; labelKey: MessageKey }[] = [
-  { value: "yesterday", labelKey: "stats.window.yesterday" }, { value: "7d", labelKey: "stats.window.7d" }, { value: "30d", labelKey: "stats.window.30d" }, { value: "all", labelKey: "stats.window.all" },
+// The view offers no All time (docs/design.md 13.6): its figures need a bounded window.
+const WINDOW_OPTIONS: { value: ViewWindow; labelKey: MessageKey }[] = [
+  { value: "yesterday", labelKey: "stats.window.yesterday" }, { value: "7d", labelKey: "stats.window.7d" }, { value: "30d", labelKey: "stats.window.30d" },
 ];
 
 /* ---------- The Stats view ---------- */
@@ -69,30 +77,63 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   const remember = useFocusReturn(choosing);
   const fetch = useRpc(agentStats);
   const repo = p.repo;
-  // Last day is a fixed day: its key holds the zone and the day start, so a new day or a changed zone is another query and the
-  // figures of the old day never stand in. Other windows keep their key.
+  const win = viewWindow(p.window);
+  // One instant for each open or refresh of a selection (client/useStatsCutoff.ts); it resolves one bounds object that the read
+  // sends and the reply echoes. The report zone is part of the selection, and for Last day so is the report day, so a new day or a
+  // changed zone is another query and the figures of the old day never stand in. A host that sends no zone gets a read with no bounds.
   const day = useReportDay();
-  const yesterday = p.window === "yesterday";
-  // The first instant of the previous report day: the day that holds the instant just before today's start.
-  const since = yesterday ? new Date(reportDayStart(day.start - 1, day.zone)).toISOString() : null;
-  const key = statsQueryKey(STATS_KEY, repo, p.window, day.zone, since);
+  const cut = useStatsCutoff(`${repo} ${win} ${day.zone ?? ""} ${win === "yesterday" ? day.start : ""}`);
+  const bounds = day.zone ? resolveStatsBounds(win, cut.at, day.zone) : undefined;
+  // The first instant that Last day counts from: the start of the bounds, or without bounds the previous report day.
+  const since = dayStartOf(win, bounds, win === "yesterday" ? new Date(reportDayStart(day.start - 1, day.zone)).toISOString() : null);
+  const key = statsQueryKey(STATS_KEY, repo, win, bounds, day.start);
+  const keyId = JSON.stringify(key);
+  const t0 = t("stats.boundsMismatch");
   const q = useQuery({
     queryKey: key,
-    enabled: !(yesterday && day.waiting),
-    // The view shows no issue rows, so it asks for none and the server reads no issue titles.
+    enabled: !day.waiting,
+    // The first page of By issue (5 rows, with their titles). A reply that echoes other bounds is no answer to this selection.
     // The kept entry holds one window per repository with its figures: another window is a miss. A saved read the server
     // sent while it reads fresh figures (`stale`) is no good answer to keep.
-    queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => keepsFresh(r, since), store: (r) => ({ window: p.window, data: r }) },
-      () => fetch({ repo, window: p.window, issues: { offset: 0, limit: 0 }, refresh: forceNext || undefined })),
-    ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => picksKept(s, p.window, since) }),
+    queryFn: (ctx) => readKept(ctx, { repo, contract: agentStats, views: STATS_VIEW, good: (r) => keepsFresh(r, bounds, since), store: (r) => ({ window: win, data: r }) },
+      async () => {
+        // takeForced first, so a refresh that forcing() covers also spends the forced instant.
+        const forced = cut.takeForced();
+        const r = await fetch({ repo, window: win, bounds, issues: { offset: 0, limit: STATS_FIRST }, refresh: forcing() || forced || undefined });
+        if (r.status === "ok" && !takesReply(bounds, r.bounds)) throw new Error(t0);
+        return r;
+      }),
+    ...keptOptions({ key, repo, name: agentStats.name, schema: keptStats, staleMs: STATS_STALE_MS, pick: (s) => picksKept(s, win, bounds, since) }),
     // The server answered with its last saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
-    // While a new window loads the previous figures stay; another repository's never stand in, nor those of an earlier Last day
-    // (the day or the zone changed).
+    // While a new cutoff of the same window loads the previous figures stay. Those of another repository, window or zone never
+    // stand in, nor those of an earlier Last day (keepsPlaceholder).
     placeholderData: (prev, prevQuery) => (keepsPlaceholder(prevQuery?.queryKey, key, repo) ? prev : undefined),
   });
   const data = q.data;
   const keptAt = keptSince(key, q);
+  // Show more: the rows of later issue pages, kept with the read that they follow (the selection and its `computedAt`). A new read of
+  // the same selection (Refresh, Retry, the poll of a stale read) replaces the first page, so the later rows are dropped with it, and
+  // a reply for an older read is dropped. A saved read (`stale`) has no Show more: its later pages would not follow its first page.
+  const moreId = moreKey(keyId, data);
+  const [more, setMore] = useState<{ keyId: string; rows: IssueRow[]; busy: boolean; error: string | null }>({ keyId: moreId, rows: [], busy: false, error: null });
+  const current = useRef(moreId);
+  useEffect(() => { current.current = moreId; }, [moreId]);
+  const extra = more.keyId === moreId ? more : { keyId: moreId, rows: [] as IssueRow[], busy: false, error: null };
+  const loadMore = () => {
+    if (data?.status !== "ok") return;
+    const asked = moreId;
+    const offset = extra.rows.filter((r) => r.issue !== null).length + data.byIssue.rows.filter((r) => r.issue !== null).length;
+    setMore({ ...extra, busy: true, error: null });
+    fetch({ repo, window: win, bounds, issues: { offset, limit: STATS_PAGE } }).then((r) => {
+      if (current.current !== asked) return;
+      if (r.status !== "ok") throw new Error(r.status === "error" ? r.message : t0);
+      if (!takesReply(bounds, r.bounds)) throw new Error(t0);
+      setMore({ keyId: asked, rows: [...extra.rows, ...r.byIssue.rows.filter((x) => x.issue !== null)], busy: false, error: null });
+    }).catch((e: unknown) => {
+      if (current.current === asked) setMore({ keyId: asked, rows: extra.rows, busy: false, error: msg(e) });
+    });
+  };
   // A save from the empty state unmounts that Choose checkout button once figures arrive: focus then goes to Change checkout on the row (web only).
   const wasEmpty = useRef(false);
   const isEmpty = data?.status === "no-checkout";
@@ -102,13 +143,22 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   }, [isEmpty, t]);
   // The last figures read for this repository: they stay under the error banner when a later read fails (8.7).
   const [last, setLast] = useState<{ key: string; data: AgentStats } | null>(null);
-  const lastKey = `${repo} ${p.window} ${since ?? ""}`;
+  const lastKey = `${repo} ${win} ${since ?? ""}`;
   if (data?.status === "ok" && !q.isPlaceholderData && (last?.data !== data || last.key !== lastKey)) setLast({ key: lastKey, data });
   const shown = data?.status === "ok" ? data : data?.status === "error" && last?.key === lastKey ? last.data : null;
   const loading = !data && q.isLoading;
   useTabFirstContent(!loading && !q.isPlaceholderData, { label: TAB.stats });
-  // Only the user's own pull shows "Updating…" and the spinner; polls and refocus refetches stay silent.
-  const pull = useUserRefresh(() => refreshStatsQuery(q.refetch));
+  // Only the user's own pull shows "Updating…" and the spinner; polls and refocus refetches stay silent. A pull takes a new cutoff
+  // instant (another key, so another read) and ends when that read ends; with no bounds the key stays, so the read runs again.
+  const settle = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (!q.isFetching) { settle.current?.(); settle.current = null; }
+  }, [q.isFetching, keyId]);
+  // Last day keeps its bounds within the day, so its pull reads the same query again; only a changed bounds object is another read.
+  const pull = useUserRefresh(() => {
+    if (pullRereads(bounds, win, nowMs(), day.zone)) return refetchForced(q.refetch);
+    return new Promise<void>((resolve) => { settle.current = resolve; cut.recapture(); });
+  });
   const updating = pull.refreshing && !loading;
 
   let content: ReactNode;
@@ -123,8 +173,10 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   } else {
     const failed = data?.status === "error" ? data.message : q.error ? msg(q.error) : null;
     const state = shown ? statsState(shown) : null;
-    const next = longerWindow(p.window);
+    const next = longerWindow(win);
     const delivery = shown?.delivery ?? null;
+    // A section with nothing to show yet is a skeleton while the first read runs, and left out otherwise.
+    const skeleton = loading ? <Skeleton h={132} r={radius.panel} /> : null;
     // The previous window's empty or no-delivery state must not stand in, with this window's text, for one still loading.
     const pending = q.isPlaceholderData && state !== null && state !== "ready";
     content = (
@@ -133,24 +185,16 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
         {failed && !shown ? null : pending ? (
           <View aria-busy accessibilityLabel={t("stats.loadingA11y")} style={{ gap: space[6] }}><TileSkeletons /><Skeleton h={132} r={radius.panel} /></View>
         ) : state === "empty" ? (
-          <Empty title={t("stats.empty.title", { window: t(`stats.window.last.${p.window}`) })} text={next ? t("stats.empty.text") : undefined}>
+          <Empty title={t("stats.empty.title", { window: t(`stats.window.last.${win}`) })} text={next ? t("stats.empty.text") : undefined}>
             {next ? <Btn kind="secondary" label={t(`stats.window.show.${next}`)} a11y={t(`stats.window.show.${next}`)} onPress={() => p.onWindow(next)} /> : null}
           </Empty>
         ) : (
           <View aria-busy={loading} accessibilityLabel={loading ? t("stats.loadingA11y") : undefined} style={{ gap: space[6] }}>
-            <View style={{ gap: space[3] }}>
-              {delivery ? <Tiles delivery={delivery} /> : state === "all-time" ? (
-                <Empty title={t("stats.allTime.title")}>
-                  <Btn kind="secondary" label={t("stats.window.show.30d")} a11y={t("stats.window.show.30d")} onPress={() => p.onWindow("30d")} />
-                </Empty>
-              ) : state === "no-delivery" ? (
-                <Empty title={t("stats.noDelivery.title")} text={t("stats.noDelivery.text")} />
-              ) : <TileSkeletons />}
-              {shown ? <Totals data={shown} /> : null}
-            </View>
-            {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} /> : null}
-            {delivery ? <AgentTable rows={delivery.byAgent} /> : loading ? <Skeleton h={132} r={radius.panel} /> : null}
-            {shown ? <Note unpriced={shown.unpriced} /> : null}
+            {shown ? <Tiles data={shown} window={win} state={state} onWindow={p.onWindow} /> : <TileSkeletons />}
+            {delivery ? <DeliveryByDay delivery={delivery} window={win} /> : skeleton}
+            {delivery ? <AgentTable rows={delivery.byAgent} window={win} /> : skeleton}
+            {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} window={win} /> : skeleton}
+            {shown ? <CostBreakdown data={shown} repo={repo} window={win} more={{ rows: extra.rows, busy: extra.busy, error: extra.error, enabled: offersMore({ placeholder: q.isPlaceholderData, kept: keptAt !== null, current: shown === data, stale: data?.status === "ok" && !!data.stale }), load: loadMore }} /> : skeleton}
           </View>
         )}
       </>
@@ -165,7 +209,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
         <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>
           <View style={{ flexDirection: "row", alignItems: "center", gap: space[3], flexWrap: "wrap" }}>
             <View style={{ width: compact ? "100%" : 264 }}>
-              <Segmented options={WINDOW_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))} value={p.window} onChange={p.onWindow} a11y={t("stats.windowA11y")} />
+              <Segmented options={WINDOW_OPTIONS.map((o) => ({ value: o.value, label: t(o.labelKey) }))} value={win} onChange={p.onWindow} a11y={t("stats.windowA11y")} />
             </View>
             <View style={{ flex: 1 }} />
             {/* Kept figures say they are old where "Updated" would say when they were computed. */}
@@ -182,11 +226,6 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
   );
 }
 
-// Pull to refresh asks the server for a fresh read too.
-const refreshStatsQuery = async (refetch: () => Promise<unknown>) => {
-  forceNext = true;
-  try { await refetch(); } finally { forceNext = false; }
-};
 
 /* ---------- KPI tiles ---------- */
 
@@ -214,66 +253,78 @@ function AnimText({ value, max, text, style }: { value: number; max?: number; te
   return <Text numberOfLines={1} style={style}>{text(Math.min(max ?? Infinity, Math.max(0, shown)))}</Text>;
 }
 
-function tileLabel(k: Kpi, t: Translate): string {
-  if (k.value === null) return t("stats.tile.noData", { label: k.label });
-  if (!k.change) return t("stats.tile.a11y", { label: k.label, text: k.text });
-  return t("stats.tile.a11yChange", { label: k.label, text: k.text, change: k.change });
+// What a screen reader reads for a tile: label, value, denominator line and change, then the definition of its info tip.
+function tileLabel(k: HeroTile, definition: string, t: Translate): string {
+  const text = (() => {
+    if (k.value === null) return t("stats.tile.noData", { label: k.label, denom: k.denom });
+    if (k.change) return t("stats.tile.a11yChange", { label: k.label, text: k.text, denom: k.denom, change: k.change });
+    return t("stats.tile.a11y", { label: k.label, text: k.text, denom: k.denom });
+  })();
+  return t("stats.a11y.withDefinition", { text, definition });
 }
 
-function Tile({ k }: { k: Kpi }) {
+// The value of a tile, easing on a window change. The cost eases as cents; the others as their scaled integers.
+function TileValue({ k, style }: { k: HeroTile; style: TextStyle }) {
+  const t = useT();
+  const key = k.key;
+  if (k.value === null) return <Text numberOfLines={1} style={style}>–</Text>;
+  if (key === "cost") return <AnimText value={Math.round(k.value * 100)} text={(n) => money(n / 100, k.unpriced)} style={style} />;
+  return <AnimText value={kpiScaled(key, k.value)} max={key === "firstPassRate" ? 100 : undefined} text={(n) => kpiText(key, n, t)} style={style} />;
+}
+
+function Tile({ k, window }: { k: HeroTile; window: ViewWindow }) {
   const { c, compact } = useUi();
   const t = useT();
   const tone = k.good === null ? c.foregroundMuted : k.good ? c.statusSuccess : c.foregroundMuted;
   const big = { fontSize: type.display.fontSize, lineHeight: type.display.lineHeight, fontWeight: type.display.fontWeight, color: c.foreground, fontVariant: TABULAR } as const;
+  const tip = tipContent(k.tip, window, t);
+  const muted = { fontSize: type.meta.fontSize, color: c.foregroundMuted } as const;
   return (
-    <View accessible accessibilityLabel={tileLabel(k, t)}
-      style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180, gap: space[1], padding: space[4], backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel }}>
-      <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{k.label}</Text>
-      {k.value === null ? <Text numberOfLines={1} style={big}>–</Text>
-        : <AnimText value={kpiScaled(k.key, k.value)} max={k.key === "firstPassRate" ? 100 : undefined} text={(n) => kpiText(k.key, n, t)} style={big} />}
-      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
-        <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: type.meta.fontSize, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
-        <Trend points={k.trend} color={k.good ? c.statusSuccess : c.foregroundMuted} />
+    <View style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180, gap: space[1], padding: space[4], backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel }}>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+        <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{k.label}</Text>
+        <StatsTip tip={k.tip} window={window} />
+      </View>
+      <View accessible accessibilityLabel={tileLabel(k, tipText(tip, t), t)} style={{ gap: space[1] }}>
+        <TileValue k={k} style={big} />
+        <Text style={muted}>{k.denom}</Text>
+        {k.key === "cost" ? <Text style={{ ...muted, fontVariant: TABULAR }}>{k.sub ?? " "}</Text> : (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: space[2] }}>
+            <Text numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: type.meta.fontSize, fontWeight: "500", color: tone, fontVariant: TABULAR }}>{k.change ?? " "}</Text>
+            <Trend points={k.trend} color={k.good ? c.statusSuccess : c.foregroundMuted} />
+          </View>
+        )}
       </View>
     </View>
   );
 }
 
 const TILE_ROW = { flexDirection: "row", flexWrap: "wrap", gap: space[3] } as const;
-function Tiles({ delivery }: { delivery: DeliveryStats }) {
+// Why the three delivery tiles are missing: the read has no time window (All time), or the host's apm-flow is older.
+function NoDelivery({ allTime, onWindow }: { allTime: boolean; onWindow?(w: StatsWindow): void }) {
   const t = useT();
-  return <View style={TILE_ROW}>{kpis(delivery, t).map((k) => <Tile key={k.key} k={k} />)}</View>;
+  if (!allTime) return <Empty title={t("stats.noDelivery.title")} text={t("stats.noDelivery.text")} />;
+  return (
+    <Empty title={t("stats.allTime.title")}>
+      <Btn kind="secondary" label={t("stats.window.show.30d")} a11y={t("stats.window.show.30d")} onPress={() => onWindow?.("30d")} />
+    </Empty>
+  );
+}
+// The hero row (docs/design.md 13.2). With an older CLI (no delivery figures) the three delivery tiles give way to one notice; the
+// cost tile stays.
+function Tiles({ data, window, state, onWindow }: { data: AgentStats; window: ViewWindow; state: StatsState | null; onWindow?(w: StatsWindow): void }) {
+  const t = useT();
+  const tiles = heroTiles(data, window, t);
+  return (
+    <View style={{ gap: space[3] }}>
+      {data.delivery ? null : <NoDelivery allTime={state === "all-time"} onWindow={onWindow} />}
+      <View style={TILE_ROW}>{tiles.map((k) => <Tile key={k.key} k={k} window={window} />)}</View>
+    </View>
+  );
 }
 function TileSkeletons() {
   const { compact } = useUi();
   return <View style={TILE_ROW}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ flexGrow: 1, flexBasis: compact ? "45%" : "22%", minWidth: compact ? 140 : 180 }}><Skeleton h={112} r={radius.panel} /></View>)}</View>;
-}
-
-// One cost and one token figure for the window in a secondary summary strip matching the KPI tile framing.
-function Totals({ data }: { data: AgentStats }) {
-  const { c } = useUi();
-  const t = useT();
-  const tot = data.totals;
-  const style = { fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: "600", color: c.foreground, fontVariant: TABULAR } as const;
-  // The values ease on a window change like the tiles: cents and tokens, as integers.
-  const items: [string, string, number, (n: number) => string][] = [
-    [t("stats.totals.cost"), money(tot.costUsd, tot.unpriced), Math.round(tot.costUsd * 100), (n) => money(n / 100, tot.unpriced)],
-    [t("stats.totals.tokens"), human(tokenTotal(tot)), tokenTotal(tot), human],
-  ];
-  return (
-    <View style={{
-      flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[6], rowGap: space[2],
-      paddingHorizontal: space[4], paddingVertical: space[3],
-      backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel,
-    }}>
-      {items.map(([label, value, n, fmt]) => (
-        <View key={label} accessible accessibilityLabel={`${label} ${value}`} style={{ flexDirection: "row", alignItems: "baseline", gap: space[2] }}>
-          <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{label}</Text>
-          <AnimText value={n} text={fmt} style={style} />
-        </View>
-      ))}
-    </View>
-  );
 }
 
 /* ---------- Permission flow ---------- */
@@ -285,7 +336,7 @@ const FLOW_LINE = type.meta.lineHeight;
 
 // Where permission requests ended: a Sankey of the window's requests (docs/design.md 8.3). Ribbons are inline SVG through
 // the host Icon, clipped to their box like Trend; the labels are Text beside each node, the last column's right of the chart.
-function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
+function PermissionFlowChart({ flow, window }: { flow: PermissionFlow; window: ViewWindow }) {
   const { c, compact } = useUi();
   const t = useT();
   const [width, setWidth] = useState(0);
@@ -300,13 +351,12 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
   const at = new Map((layout?.nodes ?? []).map((n) => [n.id, n]));
   const chart = layout ? flowSvg(layout, w, FLOW_NODE_W, tone) : null;
   return (
-    <View style={{ gap: space[2] }}>
-      <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{compact ? t("stats.permissionFlow.headingCount", { n: flow.requests }) : t("stats.permissionFlow.heading")}</Text>
+    <Section tip="permissions" window={window} title={compact ? t("stats.permissionFlow.headingCount", { n: flow.requests }) : t("stats.permissionFlow.heading")}>
       <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel, padding: compact ? space[3] : space[4] }}>
         {flow.requests === 0 ? (
           <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("stats.permissionFlow.empty")}</Text>
         ) : (
-          <View accessible accessibilityLabel={flowSummary(flow, t)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
+          <View accessible accessibilityLabel={labelWithDefinition(flowSummary(flow, t), "permissions", window, t)} onLayout={(e) => setWidth(Math.floor(e.nativeEvent.layout.width))} style={{ width: "100%", height: H || undefined, minHeight: 1 }}>
             {layout ? (
               <>
                 <View style={{ position: "absolute", left: 0, top: 0, width: w, height: H, overflow: "hidden", alignItems: "flex-start", justifyContent: "flex-start" }}>
@@ -334,7 +384,7 @@ function PermissionFlowChart({ flow }: { flow: PermissionFlow }) {
           </View>
         )}
       </View>
-    </View>
+    </Section>
   );
 }
 
@@ -365,13 +415,12 @@ function agentLabel(r: AgentRow, t: Translate): string {
   return t("stats.agent.a11y", { agent: r.agent, parts: parts.join(", ") });
 }
 
-function AgentTable({ rows }: { rows: AgentRow[] }) {
+function AgentTable({ rows, window }: { rows: AgentRow[]; window: ViewWindow }) {
   const { c, compact } = useUi();
   const t = useT();
-  if (!rows.length) return null;
+  if (!rows.length) return <Section tip="byAgent" window={window} title={t("stats.byAgent")}><Panel><EmptyLine text={t("stats.byAgent.empty")} /></Panel></Section>;
   return (
-    <View style={{ gap: space[2] }}>
-      <Text accessibilityRole="header" style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foregroundMuted }}>{t("stats.byAgent")}</Text>
+    <Section tip="byAgent" window={window} title={t("stats.byAgent")}>
       <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel, overflow: "hidden" }}>
         {compact ? null : (
           <View style={{ height: 32, paddingHorizontal: space[3], flexDirection: "row", alignItems: "center" }}>
@@ -380,7 +429,7 @@ function AgentTable({ rows }: { rows: AgentRow[] }) {
           </View>
         )}
         {rows.map((r, i) => {
-          const label = agentLabel(r, t);
+          const label = labelWithDefinition(agentLabel(r, t), "byAgent", window, t);
           const style = { minHeight: compact ? 56 : 44, paddingHorizontal: space[3], justifyContent: "center" as const, borderTopWidth: i || !compact ? 1 : 0, borderColor: c.border };
           return (
             <View key={r.agent} accessible accessibilityLabel={label} style={style}>
@@ -406,22 +455,7 @@ function AgentTable({ rows }: { rows: AgentRow[] }) {
           );
         })}
       </View>
-    </View>
-  );
-}
-
-const PRICES_KEY = "stats.prices";
-function Note({ unpriced }: { unpriced: boolean }) {
-  const { c } = useUi();
-  const t = useT();
-  const line = (content: ReactNode) => <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{content}</Text>;
-  // The settings key stays monospace inside the sentence: the sentence is cut where {key} stands.
-  const [before, after] = t("stats.note.partly", { key: PRICES_KEY }).split(PRICES_KEY);
-  return (
-    <View style={{ gap: space[1] }}>
-      {line(t("stats.note.cost"))}
-      {unpriced ? line(<>{before}<Text style={{ fontFamily: MONO }}>{PRICES_KEY}</Text>{after}</>) : null}
-    </View>
+    </Section>
   );
 }
 
@@ -431,7 +465,7 @@ function Note({ unpriced }: { unpriced: boolean }) {
 export function usePrAgents(repo: string, pr: number, enabled: boolean) {
   const fetch = useRpc(agentStats);
   return useQuery({
-    queryKey: [...STATS_KEY, "pr", repo, pr], queryFn: () => fetch({ repo, window: "all", pr, refresh: forceNext || undefined }), enabled, retry: false,
+    queryKey: [...STATS_KEY, "pr", repo, pr], queryFn: () => fetch({ repo, window: "all", pr, refresh: forcing() || undefined }), enabled, retry: false,
     // The server answered with its saved read while it reads fresh figures: ask again, silently, until they arrive.
     refetchInterval: (query) => (query.state.data?.status === "ok" && query.state.data.stale ? STALE_POLL_MS : false),
   });

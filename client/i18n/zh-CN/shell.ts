@@ -2,6 +2,7 @@
 // AI, Agent, PR and Rebase stay in English. A plural value has one form, `other`.
 import type { MessageKey } from "../index.ts";
 import type { Message } from "../catalogs/en.ts";
+import statsZh from "./stats.ts";
 
 const shell: Partial<Record<MessageKey, Message>> = {
   "kept.mark": "旧数据，{age}前",
@@ -40,11 +41,11 @@ const shell: Partial<Record<MessageKey, Message>> = {
   "stats.allTime.title": "交付数据需要一个时间范围",
   "stats.noDelivery.title": "交付数据不可用",
   "stats.noDelivery.text": "请在这台主机上更新 apm-flow。",
-  "stats.tile.noData": "{label}：无数据",
-  "stats.tile.a11y": "{label} {text}",
-  "stats.tile.a11yChange": "{label} {text}，与前一个时间范围相比 {change}",
-  "stats.totals.cost": "预估成本",
-  "stats.totals.tokens": "Token",
+  "stats.tile.noData": "{label}：无数据，{denom}",
+  "stats.tile.a11y": "{label} {text}，{denom}",
+  "stats.tile.a11yChange": "{label} {text}，{denom}，与前一个时间范围相比 {change}",
+  "stats.a11y.withDefinition": "{text}。{definition}",
+  ...statsZh,
   "stats.permissionFlow.heading": "权限请求",
   "stats.permissionFlow.headingCount": "权限请求 · {n}",
   "stats.permissionFlow.empty": "此时间范围内没有权限请求。",
@@ -100,8 +101,6 @@ const shell: Partial<Record<MessageKey, Message>> = {
   "stats.spoken.cost": "预估成本 {cost}",
   "stats.spoken.costPartly": "预估成本 {cost}，部分已定价",
   "stats.spoken.row": "{name}：{runs}，{time}，{cost}",
-  "stats.note.cost": "预估成本按 API 标价计算；不含 agy 的运行。",
-  "stats.note.partly": "* 部分已定价：请在 {key} 下添加该模型。",
   "stats.prAgents.title": "Agent",
   "stats.prAgents.summary": "预估 {cost} · {time} · {runs}",
   "stats.prAgents.row": "{runs} · {time}",

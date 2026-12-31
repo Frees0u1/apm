@@ -36,6 +36,15 @@
       "x-apm-home": "repo",
       "default": true
     },
+    "guidance": {
+      "type": "string",
+      "maxLength": 4000,
+      "pattern": "^[^\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F]*$",
+      "description": "repository guidance for agents: preferences only, at most 4000 characters, no control characters except newline and tab. It grants no authority. The engine puts it in the prompts of the implementer, planner, verifier, reviewer, follow-up and supervisor roles. Only the repository file .github/apm/config.yml sets it",
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo",
+      "default": ""
+    },
     "handoverPreflight": {
       "type": "boolean",
       "x-apm-scope": "repo",
