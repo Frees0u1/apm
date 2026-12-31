@@ -288,6 +288,8 @@ test("#2729: with engine data a null verdict is no pass; a head-matched hold or 
   assert.equal(placePrReview({ ...base, verdict: "pass", engine: noEntry }).readyForReview, true);
   // No engine data: verdicts off keeps the old placement.
   assert.equal(placePrReview({ ...base }).readyForReview, true);
+  // An engine object with no merge-queue record (what the board passes when no engine state exists) is no engine data.
+  assert.equal(placePrReview({ ...base, engine: { mergeQueue: null, runs: [], queued: [] } }).readyForReview, true);
 });
 
 test("AC-4 fallbacks: mixed repos, missing engine data, Manual, standalone, verdicts off, stale client snapshot", () => {

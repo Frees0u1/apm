@@ -114,7 +114,7 @@ A PR without an approval of its head is `awaiting-approval` (or `stale-approval`
 - a verifier `needs-user` on its head
 - a verifier pass on its head with green checks, no conflict and no approval of that head yet
 
-While the engine data is present, a managed PR with no verdict label counts as having no pass. It stays out of this list and shows as waiting on the verifier. Only the head-matched `awaiting-approval` or `stale-approval` entry, or a verifier pass, lists it. The old placement holds only when no engine data is present (verdicts off, no engine): green checks then list the PR.
+While the engine writes a merge-queue record, a managed PR with no verdict label counts as having no pass. It stays out of this list and shows as waiting on the verifier. Only the head-matched `awaiting-approval` or `stale-approval` entry, or a verifier pass, lists it. The old placement holds only when no merge-queue record exists (verdicts off, no engine): green checks then list the PR.
 
 What may merge does not change.
 

@@ -275,9 +275,10 @@ export function placePrReview(input) {
 
   // 6. Pending CI or missing verdict outside the merge queue stays with automated work.
   if (checks === "pending") return result("working", "Pending CI", "pending-ci");
-  // With engine data, a missing verdict (null) is no pass: only a head-matched hold or a verifier pass lists the PR.
-  // Without engine data, null means verdicts are off and the PR falls through to step 7.
-  if (verdict === "none" || (verdict === null && engine != null)) return result("working", "Awaiting verification", "awaiting-verification");
+  // With an engine merge-queue record, a missing verdict (null) is no pass: only a head-matched hold or a verifier pass
+  // lists the PR. Without a record, null means verdicts are off and the PR falls through to step 7. Callers pass an
+  // engine object even when no engine state exists, so the record, not the object, marks engine data.
+  if (verdict === "none" || (verdict === null && engine?.mergeQueue != null)) return result("working", "Awaiting verification", "awaiting-verification");
 
   // Changes requested on current head (when not re-submitted with PendingReview).
   if (changesRequested && !states.includes(REVIEW_STATE)) {

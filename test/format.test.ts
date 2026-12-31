@@ -195,8 +195,7 @@ test("Reviews places routine verification in Working and keeps completed verdict
   const noVerdictsRepo = { ...pr(6), verdict: null };
   const prs = [pr(1), pr(2), pr(3), passed, manual, noVerdictsRepo];
   const reconciled = reviewsWhileVerifying(prs, new Map([["o/r", { inbox, runs, queued }]]));
-  assert.deepEqual(reconciled.map((p) => [p.number, p.column]), [[1, "working"], [2, "working"], [3, "working"], [4, "review"], [5, "review"], [6, "working"]]);
-  // With engine data, a missing verdict (null) is no pass, so PR 6 waits on the verifier until a head-matched hold lists it.
+  assert.deepEqual(reconciled.map((p) => [p.number, p.column]), [[1, "working"], [2, "working"], [3, "working"], [4, "review"], [5, "review"], [6, "review"]]);
 });
 
 test("AC-6 regression: a merge-column PR with only an awaiting-approval hold for its head stays in the merge column", () => {
