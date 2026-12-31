@@ -359,7 +359,7 @@ export function cannotTakeWork(engine, gates, status, provider) {
   const paused = pausesOn(gates, provider);
   if (paused) reasons.push(`paused: ${paused}`);
   const q = status(provider, { startWork: false });
-  if (q && !q.available && q.detail !== "waiting for the quota recovery probe") reasons.push(`out of quota: ${q.detail ?? "no quota"}`);
+  if (q && !q.available && q.kind !== "probe") reasons.push(`out of quota: ${q.detail ?? "no quota"}`);
   return reasons;
 }
 
