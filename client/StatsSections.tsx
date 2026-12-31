@@ -14,9 +14,9 @@ import { optical, radius, space, type } from "./tokens";
 const roleName = (k: string) => k.charAt(0).toUpperCase() + k.slice(1);
 
 // The info tip of a hero tile or a section heading (docs/design.md 13.8): the one site of Stats › Definition.
-export function StatsTip({ tip, window }: { tip: TipId; window: ViewWindow }) {
+export function StatsTip({ tip, window, coverage }: { tip: TipId; window: ViewWindow; coverage?: string }) {
   const t = useT();
-  return <InfoTip id={`tip-${tip}`} content={tipContent(tip, window, t)} />;
+  return <InfoTip id={`tip-${tip}`} content={tipContent(tip, window, t, coverage)} />;
 }
 
 // A section: its heading with the info tip right after the text, and the definition as the accessible description of the whole.

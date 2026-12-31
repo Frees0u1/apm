@@ -510,6 +510,7 @@ The view has these parts, from the top:
 
 - **Hero row.** Four tiles: **Merged PRs**, **Median cycle time**, **First-pass verifier** and **Est. cost**. The row has four tiles on a wide screen and 2 × 2 on a phone. Each tile has its value, a denominator line (for example "of 9 merged PRs", or "142 runs" for the cost), and an info tip. The first three tiles show the change against the window before, and a trend line over the zone days. The cost tile shows its tokens and active time in place of a change. A missing figure shows `–` with its reason ("No merged PR", "No transcript runs"), never 0.
 - **Delivery by day.** Four rows: **Merged PRs** as one bar for each zone day, then **Median cycle time**, **First-pass verifier** and **Reviewer findings** as lines. Each row has its value and change. **Last day** keeps **Reviewer findings** only, with no chart. An older CLI with no `delivery.days` shows no section and no trend lines.
+- **Quality and recovery.** The Eva group, under **Delivery by day**. Its heading row has an info tip (with the coverage of the read) and "Eva · updated …". It has five sections: **Quality** (issues started, a bar of the six outcomes, and four rates with their change in points), **Review outcomes** (reviewer and verifier verdicts, and the number of distinct outcomes), **CI recovery** (failure chains, merges after a failure, unresolved chains, time to merge, and a counts line), **Person work** (person decisions per issue, a table of decision cards and permission asks, and four recovery figures) and **Failure ranking** (up to five classes with tier, a rate bar, **Recurring**, and up to 3 issue links with "+N more"). The view reads `apm.eva` with the same bounds as `apm.stats`, and ignores a reply that echoes other bounds. A failure stays in the group: an error line with **Retry** (**Stats › Retry Eva figures**) over the earlier figures, and the other sections do not change. A read that stopped at its limit shows the reason and **Retry** with no figures. When a later read then fails, the same row also shows the error, with one **Retry**. With no records, the group shows one line. An older apm-flow shows "Eva figures are not available". With no checkout the group is not shown. A saved read shows "Eva · updated 3h ago". A kept read shows "Eva · old data from 3h ago". The group has no timer poll.
 - **By agent.** PRs, merged, revise rounds, median time, cost and tokens per agent profile. With no rows it shows "No agent PRs in this window."
 - **Permission requests.** A flow chart: how many requests the rules allowed or denied, and how the escalated ones ended (autopilot, you, or a later rule).
 - **Where the cost went.** **By role** (runs and active time) and **By issue** (an issue link on each row, and a "No issue" row). The view asks for 5 issues, and **Show more** adds 25 each time with the same bounds. **Show more** is gone when every issue is on the list, and it is off while the figures are a saved read. A new read of the same window drops the added rows.
@@ -598,7 +599,7 @@ The board keeps the last good answer of some feeds and reads on the device. A ta
 The store keeps these contracts and no others:
 
 - Feeds: `engineStatus`, `inbox`, `runsFeed`, `runtimeFeed` and `forYouFeed`.
-- Reads: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, `attentionPage`, `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`.
+- Reads: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, `attentionPage`, `runsPage`, `docsList`, `agentStats`, `agentEva`, `supervisorSummary` and `whoami`.
 
 The board uses the lower-case repository name for feeds. The key of an entry is `apm.kept.v1:<repository>:<contract>`, so each repository has its own entry for each contract. A new answer replaces the old entry. The store gives an entry back only when its value matches the schema of the contract. The store deletes an entry that is older than 7 days, that does not match the schema, or that is not valid JSON.
 
@@ -619,7 +620,7 @@ When you switch repositories, the board checks the repository name in each saved
 
 ### Kept reads
 
-These reads of the tabs start from the kept answer: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, the first page of `attentionPage` and of `runsPage`, `docsList`, `agentStats`, `supervisorSummary` and `whoami`. The code is `client/kept-read.ts`. Each read works in this order:
+These reads of the tabs start from the kept answer: `boardIssues`, `boardPrs`, `boardIssuePreview`, `boardPrPreview`, `lineAt`, the first page of `attentionPage` and of `runsPage`, `docsList`, `agentStats`, `agentEva`, `supervisorSummary` and `whoami`. The code is `client/kept-read.ts`. Each read works in this order:
 
 1. The tab shows the kept answer at once. The answer must match the schema of its contract. A miss uses the normal loading path. **Supervisor today** has one more test: the answer seeds the view only when its `day.since` equals the start of the current report day (see [Report day](#report-day)).
 2. The read starts at once, also when the kept answer is younger than the stale time of the read.
@@ -627,6 +628,8 @@ These reads of the tabs start from the kept answer: `boardIssues`, `boardPrs`, `
 4. A failed fresh read keeps the kept answer on screen. The view shows the error with **Retry**. A successful **Retry** removes the error and the mark.
 
 The kept state ends with the first fresh answer of that read. It also ends when the fresh answer equals the kept answer.
+
+`agentEva` keeps one entry for each repository in the same way: the window with the figures of a whole read. A partial read, a saved read (`stale`) and a reply that echoes other bounds are not stored. The Eva group shows the entry with "Eva · old data from …".
 
 `agentStats` keeps one entry for each repository. The entry holds the window with the figures. Stats uses the entry only when the window is the one on screen and the report time zone is the same. For **Last day** the entry must also count from the same day start. A rolling window (7 or 30 days) never meets its own bounds again, so an entry of the same window stands in and shows the old-data mark until the new answer replaces it. An entry with the window `all` or an unknown window is a miss, and the view opens on 7 days. The store does not keep a saved read that the server marks `stale`. The first page of a Runs section is kept in the same way. A later page is never stored and never replaces the first page. Kept history rows show no **Show more** button, because their cursor comes from an earlier read.
 

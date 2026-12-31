@@ -1236,6 +1236,8 @@ The two Stats frames (wide, compact) show the view of issue #725: they are rende
 - The toolbar is otherwise unchanged: the repo link, Refresh (refetches the statistics, bypassing the server cache, 8.5) and Settings. On compact the three segments fit 390 wide at 36 high.
 - From a PR: the **Agents** section in its expanded summary (8.4). From an issue: its row in **By issue** (decision 2).
 
+**Eva group (built).** The Stats view has a group "Quality and recovery" under Delivery by day. It reads `apm.eva` beside `apm.stats` with the same bounds object, and ignores a reply that echoes other bounds. The group has five sections: Quality, Review outcomes, CI recovery, Person work and Failure ranking. Section 13.5 gives their figures. Section 13.7 gives the states. The group has its own loading, empty, stale, failed, partial and unavailable states. A failed Eva read does not change the other sections. A failed stats read does not hide Eva figures that the board already has. The code is `client/StatsEva.tsx` (view) and `client/stats-eva.ts` (figures and states).
+
 ### 8.2 Stats view (wide)
 
 A single scrolling column, max width 960 (`contentWidth.panel`), centred, padding 16 top and 24 sides, 24 between blocks. Frames: `stats-wide-light.png`, `stats-wide-dark.png`.
