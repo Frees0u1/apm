@@ -25,7 +25,7 @@ const literalPrefix = (glob) => glob.slice(0, glob.search(/[*?[{]/) === -1 ? und
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // The deny list: REPO_ONLY plus every `checks` command and every `verification` command and path of the repository config.
-export function denyTokens(config) {
+function denyTokens(config) {
   const tokens = [...REPO_ONLY.map(({ re, label }) => ({ re: new RegExp(re.source, "g"), label, token: re.source }))];
   const commands = [...Object.values(config.checks ?? {}), ...(config.verification ?? []).map((v) => v.command)].filter(Boolean);
   for (const command of new Set(commands)) tokens.push({ re: new RegExp(`(?<![\\w./:-])${escape(command)}(?![\\w:-])`, "g"), label: "command", token: command });
@@ -39,12 +39,13 @@ export function denyTokens(config) {
 
 // ---- Exemptions ------------------------------------------------------------------------------------------------
 
-// One rule marks explanatory text: a line that holds `for example`, `for instance` or `e.g.`, and every line inside a
-// code fence whose info string starts with `example`. YAML comment lines (`# ...`) are explanatory too. The rule is
-// line based, so a leak on the same line as the marker is exempt: keep the marker for real examples only.
-const EXAMPLE_LINE = /\b(?:for example|for instance)\b|\be\.g\./i;
+// One rule marks explanatory text: from `for example`, `for instance` or `e.g.` to the end of that sentence (the next
+// `. ` before a capital letter, or the end of the line), and every line inside a code fence whose info string starts
+// with `example`. YAML comment lines (`# ...`) are explanatory too. Skill paragraphs are single long lines, so the
+// exemption stops at the sentence end: the text before the marker and the later sentences stay scanned.
+const EXAMPLE_SPAN = /(?:\b[Ff]or (?:example|instance)\b|\be\.g\.)(?:(?!\.\s+[A-Z])[^\n])*/g;
 
-export function activeLines(text, { yaml = false } = {}) {
+function activeLines(text, { yaml = false } = {}) {
   const out = [];
   let example = false;
   let fence = null;
@@ -60,9 +61,9 @@ export function activeLines(text, { yaml = false } = {}) {
       example = false;
       return;
     }
-    if (example || EXAMPLE_LINE.test(line)) return;
+    if (example) return;
     if (yaml && /^\s*#/.test(line)) return;
-    out.push({ n: i + 1, line: yaml ? line.replace(/\s#\s.*$/, "") : line });
+    out.push({ n: i + 1, line: (yaml ? line.replace(/\s#\s.*$/, "") : line).replace(EXAMPLE_SPAN, "") });
   });
   return out;
 }
@@ -71,7 +72,7 @@ export function activeLines(text, { yaml = false } = {}) {
 
 // Each entry: { file (a path, or a prompt name), token, reason }. A real leak needs a filed issue; an entry for text
 // that is no leak says why. An entry that matches nothing fails the test, so the list cannot go stale.
-export const ALLOW = [
+const ALLOW = [
   // The kit's own spec ships under workflow/ and states.md is a legitimate source for the lifecycle. Its path is also
   // this repository's state-chart verification path, so the literal match cannot tell the two uses apart.
   // The install source: users install the kit from this repository, so the setup skill must name it.
@@ -85,7 +86,7 @@ export const ALLOW = [
 // ---- Scanner ---------------------------------------------------------------------------------------------------
 
 // Scans active lines of one text; returns [{ file, line, token, text }].
-export function scanText(file, text, tokens, opts) {
+function scanText(file, text, tokens, opts) {
   const hits = [];
   for (const { n, line } of activeLines(text, opts)) {
     const seen = new Set();
@@ -107,7 +108,7 @@ const allowed = (hit, allow) => allow.find((a) => a.file === hit.file && hit.tok
 // Each of the three must stay in `files` and on disk, so the set cannot drift without notice. Other entries are code or
 // optional plugin files and are not scanned.
 const SCANNED = ["skills", "agents", "workflow"];
-export function shippedFiles(files = pkg.files) {
+function shippedFiles(files = pkg.files) {
   for (const s of SCANNED) if (!files.includes(`${s}/`)) throw new Error(`package.json files no longer lists ${s}/, which this scan reads`);
   const out = [];
   const walk = (dir, accept) => {
@@ -145,14 +146,14 @@ function scanShipped(files, tokens, allow) {
 // ---- Rendered prompts ------------------------------------------------------------------------------------------
 
 // The values that come from the config: guidance, every check, every verification entry. Removed before the match.
-export function configSpans(config) {
+function configSpans(config) {
   const spans = [];
   if (typeof config.guidance === "string") spans.push(config.guidance.trim(), ...config.guidance.split("\n").map((l) => l.trim()));
   for (const c of Object.values(config.checks ?? {})) spans.push(c);
-  for (const v of config.verification ?? []) spans.push(v.name, v.command, v.artifact, ...(v.paths ?? []));
+  for (const v of config.verification ?? []) spans.push(v.command, v.artifact, ...(v.paths ?? []));
   return spans.filter((s) => typeof s === "string" && s.trim()).sort((a, b) => b.length - a.length);
 }
-export const stripSpans = (text, spans) => spans.reduce((t, s) => t.split(s).join(""), text);
+const stripSpans = (text, spans) => spans.reduce((t, s) => t.split(s).join(""), text);
 
 const example = parseConfig(read("workflow/templates/apm.example.yml").replace("[octocat]", "[alice]")).config;
 // The prompt config carries the repository's own tokens in guidance, checks and verification.
@@ -168,7 +169,7 @@ const promptConfig = {
 };
 
 // The smallest job that renders for each role (test/workflow-language-rule.test.mjs uses the same shapes).
-export const ROLE_CASES = {
+const ROLE_CASES = {
   implementer: (config) => rolePrompt({ role: "implementer", issue: 12, pr: null, phase: "implement", provider: "claude", handoverPreflight: true }, "run-1", config),
   verifier: (config) => rolePrompt({ role: "verifier", issue: 12, pr: 30, provider: "claude", verify: { head: "b".repeat(40) } }, "run-1", config),
   planner: (config) => rolePrompt({ role: "planner", issue: 12, provider: "claude" }, "run-1", config),
@@ -177,13 +178,13 @@ export const ROLE_CASES = {
   setup: null,
 };
 // Entry points outside ROLES that also render a prompt for an agent.
-export const EXTRA_CASES = {
+const EXTRA_CASES = {
   supervisor: (config) => supervisorPrompt({ repo: "acme/widgets", root: "/repo", rules: [], decisions: [], mode: "autopilot", guidance: config.guidance }),
   intake: (config) => draftPrompt({ repo: "acme/widgets", text: "Add dark mode", formats: [], labels: [], intake: { state: "Triage", guidance: "" }, guidance: config.guidance }),
 };
 
 // A role with no entry in `cases` is a problem; a null entry is an explicit, commented exclusion.
-export function missingRoles(cases, roles = ROLES) {
+function missingRoles(cases, roles = ROLES) {
   return roles.filter((r) => !(r in cases));
 }
 
@@ -252,19 +253,10 @@ test("portability: a role with a null case really has no prompt", () => {
 
 // ---- Fixtures --------------------------------------------------------------------------------------------------
 
-const dir = path.join(REPO, ".apm", "tmp", `portability-${process.pid}`);
-const plant = (rel, text) => {
-  const file = path.join(dir, rel);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, text);
-  return fs.readFileSync(file, "utf8");
-};
-test.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-
 test("portability: a planted command or path in a skill, an agent and a template is reported", () => {
-  const skill = plant("skills/x/SKILL.md", "---\nname: x\n---\nRun `npm run lint:skills` before you push.\n");
-  const agent = plant("agents/x.md", "---\nname: x\n---\nRead client/App.tsx first.\n");
-  const template = plant("workflow/templates/x.yml", "checks:\n  lint: npm run typecheck\n");
+  const skill = "---\nname: x\n---\nRun `npm run lint:skills` before you push.\n";
+  const agent = "---\nname: x\n---\nRead client/App.tsx first.\n";
+  const template = "checks:\n  lint: npm run typecheck\n";
   assert.equal(scanText("skills/x/SKILL.md", skill, tokens).length, 1);
   assert.equal(scanText("agents/x.md", agent, tokens).length, 1);
   assert.equal(scanText("workflow/templates/x.yml", template, tokens, { yaml: true }).length, 1);
@@ -282,9 +274,9 @@ test("portability: a planted token in a rendered role prompt is reported", () =>
 });
 
 test("portability: a planted token outside the exempt spans is reported next to exempt ones", () => {
-  const text = ["See `client/x` for example.", "```example", "npm run lint", "```", "Run npm run lint now.", "# client/y in a comment"].join("\n");
+  const text = ["Pick a view (for example client/x). Then edit client/z.", "```example", "npm run lint", "```", "Run npm run lint now.", "# client/y in a comment"].join("\n");
   const hits = scanText("f", text, tokens, { yaml: true });
-  assert.deepEqual(hits.map((h) => h.line), [5]);
+  assert.deepEqual(hits.map((h) => `${h.line}:${h.token}`), ["1:client/z.", "5:npm run lint"]);
   assert.equal(scanText("f", "Run npm run lint now.\n```example\nx\n```\nnpm run lint", tokens).length, 2);
 });
 

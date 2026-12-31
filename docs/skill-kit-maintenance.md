@@ -70,7 +70,7 @@ Shipped text runs in every repository. It must not name a command or path that o
 ### Exemptions
 
 - A YAML comment line in a template.
-- A line that holds `for example`, `for instance` or `e.g.`, and every line in a code fence that starts with `example`. The rule works per line. Use the marker for real examples only.
+- The text from `for example`, `for instance` or `e.g.` to the end of that sentence, and every line in a code fence that starts with `example`. The text before the marker and the later sentences stay scanned.
 - In a rendered prompt, the text that comes from the config: `guidance`, `checks` and `verification` values. The test removes it before the match.
 - An entry in `ALLOW` in the test file. Each entry names a file or prompt, a token and a reason. An entry that matches nothing fails the test.
 
@@ -82,5 +82,5 @@ An entry is for text that is not a leak. Examples are the kit's install source a
 
 - The match is literal. The test cannot see a stack assumption written in prose, such as "the project uses npm".
 - Tokens come from this repository's config only. Another repository's commands are not known.
-- The example rule is per line, so a leak on a line with `e.g.` is not found.
+- A leak inside a sentence that holds an example marker is not found. Keep the marker for real examples only.
 - A prompt value that equals a config value is removed, so the test does not see it in a prompt.
