@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Settings · Proposal</title>
+<style>
+:root{--paper:#fdfdfd;--ink:#191a1e;--muted:#626672;--line:#dcdde2;--soft:#f2f3f6;--blue:#245ac6;--selected:#eaf1ff}
+:root[data-dark]{color-scheme:dark;--paper:#191a1e;--ink:#fafafa;--muted:#b4b7c1;--line:#393b43;--soft:#24262d;--blue:#99baff;--selected:#243553}
+html,main,header,article,article div,strong,code,small,h1,h2,h3,label,summary{background:var(--paper)}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 system-ui;overflow-wrap:anywhere}
+main{max-width:960px;margin:auto;padding:20px}
+header,nav,footer,.filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{padding:14px 20px;border-bottom:1px solid var(--line);justify-content:space-between}
+h1{font-size:21px;margin:0 auto 0 0}
+h2{font-size:18px;margin:26px 0 12px}
+h3{font-size:15px;margin:26px 0 6px}
+nav{margin:18px 0;border-bottom:1px solid var(--line)}
+button,select,a{font:inherit;color:inherit;padding:8px 12px;border:0;border-radius:8px;background:var(--soft);cursor:pointer;text-decoration:none}
+select{max-width:100%;border:1px solid var(--line)}
+a{background:none;color:var(--muted);border-radius:0;border-bottom:2px solid transparent;transition:color 130ms ease-out,border-color 130ms ease-out}
+a[aria-current]{color:var(--blue);border-color:var(--blue);font-weight:600}
+button:active{transform:scale(.97)}
+button{transition:transform 120ms ease-out}
+article{display:grid;grid-template-columns:1fr 1.65fr 1fr;gap:16px;padding:17px 0;border-top:1px solid var(--line);align-items:start}
+small,code{display:block;color:var(--muted);font-size:14px}
+code{font-family:ui-monospace,monospace}
+article>div:last-child{text-align:right}
+strong{display:block;font-weight:600}
+em{font-style:normal;color:var(--blue)}
+summary{cursor:pointer;color:var(--blue);padding:10px 0}
+footer{justify-content:flex-end;margin:24px 0}
+output{margin-right:auto}
+#save{background:var(--blue);color:var(--paper)}
+button:disabled{color:var(--muted);background:var(--soft);cursor:default}
+@media(max-width:650px){
+ main{padding:16px}nav{gap:0}a{padding:9px}
+ article{grid-template-columns:1fr auto;gap:8px}
+ article>div:nth-child(2){grid-column:1/-1;grid-row:2}
+ header{padding:12px 16px}select{font-size:16px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}}
+</style>
+<header><b id="project">acme/widgets</b><span>Proposal</span></header>
+<main>
+<header style="padding:0;border:0">
+<h1>Settings</h1>
+<label>Repository <select id="repo"><option>acme/widgets</option><option>acme/tools</option></select></label>
+</header>
+<nav aria-label="Source">
+<a href="#kit">Kit</a><a href="#repository">Repository</a><a href="#machine">This machine</a>
+</nav>
+<section id="content"></section>
+<details id="permissions">
+<summary>Permissions</summary>
+<div class="filters">
+<label>Role <select id="role"><option>implementer</option><option>reviewer</option><option>verifier</option><option>planner</option><option>follow-up</option><option>supervisor</option></select></label>
+<label>Decision <select id="decision"><option>All</option><option>Allow</option><option>Ask</option><option>Deny</option></select></label>
+</div>
+<div id="rules"></div>
+</details>
+<footer><output></output><button id="discard" disabled>Discard</button><button id="save" disabled>Review and save</button></footer>
+</main>
+<script>
+const get = id => document.getElementById(id)
+const file = '.github/apm/config.yml'
+const settings = 'settings.yml'
+const profile = 'profiles/claude-only.yml'
+const kit = 'shared/config-schema.mjs'
+const row = (name,value,source,key,action='Read only',target='') => `
+<article><div><strong>${name}</strong>${value}</div>
+<div><small>${source}</small><code>${key}</code></div>
+<div>${target ? '<button data-key="'+key+'">Edit</button><small>Save to '+target+'</small>' : action}</div></article>`
+const routes = {settings:'machine','apm-config':'runs','settings-about':'repository','settings-permissions':'permissions'}
+const state = new URLSearchParams(location.search).get('state') || ''
+document.documentElement.toggleAttribute('data-dark',state.endsWith('-dark'))
+const changes = new Map()
+document.addEventListener('click',event=>{
+ const key = event.target.dataset.key
+ if(!key) return
+ const target = event.target.nextElementSibling.textContent
+ const value = prompt(key+' — '+target,changes.get(key)||'')
+ if(value?.trim()) changes.set(key,value)
+ get('save').disabled = get('discard').disabled = !changes.size
+ get('save').textContent = 'Review and save ('+changes.size+')'
+})
+get('discard').onclick = ()=>{
+ changes.clear()
+ get('save').disabled = get('discard').disabled = true
+ get('save').textContent = 'Review and save'
+}
+get('save').onclick = ()=>alert([...changes].map(([key,value])=>key+' → '+value).join('\n')+'\nPreview only')
+function render(){
+ const focus = location.hash.slice(1) || routes[state.replace(/-(light|dark)$/,'')] || 'machine'
+ const level = ['kit','repository'].includes(focus) ? focus : 'machine'
+ const repo = get('repo').value
+ get('project').textContent = repo
+ const dir = 'repos/'+repo+'/'
+ const scope = 'repos.'+repo+'.'
+ const heading = '<h2>Repository values</h2>'
+ for(const link of document.querySelectorAll('nav a')){
+   link.toggleAttribute('aria-current',link.hash === '#'+level)
+ }
+ const board = '<h2>Board preferences</h2>'+
+   row('Rich sidebar','Off','Paseo · Board','sidebar','','Paseo')+
+   row('Board language','English',settings,'report.language','','settings.yml')+
+   row('Report time zone','Asia/Tokyo',settings,'report.timeZone','','settings.yml')+
+   row('Web board','Off','Paseo · Board','web.enabled','','Paseo')+
+   row('Webhook secret','Not set','Paseo · Board','webhook.secret')
+ const runs = '<h2>Run settings</h2>'+
+   row('Profile','claude-only',settings,'profiles.repos.'+repo,'','settings.yml')+
+   row('Implementers','2 <small>Override until 18:00 · Profile 5</small>',dir+'runtime.json','dispatch.capacity.implementer','',profile)+
+   row('Planner','1',profile,'dispatch.capacity.planner','',profile)+
+   row('Quota pause','90%',settings,'quota.pausePercent','',settings)+
+   row('Eva','Off',settings,scope+'experiments.eva','Edit by hand')
+ get('content').innerHTML = level==='kit' ? '<h2>Kit defaults</h2>'+
+   row('Implementers','5',kit,'dispatch.capacity.implementer')+
+   row('Engine interval','30 seconds',kit,'engine.intervalSeconds') :
+   level==='repository' ? heading+row('Maintainers','maintainer',file,'maintainers','Change by PR')+
+   row('Checks','npm run lint',file,'checks','Change by PR') :
+   focus==='runs'||focus==='profile' ? runs+board : board+runs
+ get('permissions').open = focus==='permissions'
+ if(focus==='permissions') get('content').innerHTML = ''
+ get('permissions').querySelector('summary').textContent = focus==='permissions' ? 'Rules for '+repo : 'Permissions'
+ get('rules').innerHTML = ['Allow','Ask','Deny'].map((decision,index)=>{
+   if(get('decision').value!=='All' && get('decision').value!==decision) return ''
+   const role = get('role').value
+   const local = dir+'permissions.yml'
+   const entries = [
+     row('Repository','command npm test',file,'permissions.rules.*','Change by PR')+
+     row('This machine','npm test',local,'grants · '+role,'Revoke in permissions.yml')+
+     row('Temporary','unattended-allow',dir+'runtime.json','Allow until 21:00'),
+     row('This machine','curl *',local,'entries · '+role,'',local),
+     row('This machine','npm publish *',local,'entries · All roles','',local)+
+     row('Kit','invariant:credentials','workflow/lib/rules.mjs','tier0')
+   ]
+   return '<h3>'+decision+'</h3>'+entries[index]
+ }).join('')
+}
+window.onhashchange = render
+for(const id of ['role','decision','repo']) get(id).onchange = render
+get('repo').onchange = ()=>{
+ if(changes.size && !confirm('Discard changes?')){
+   get('repo').value = get('project').textContent
+   return
+ }
+ get('discard').click()
+ render()
+}
+render()
+</script>
+</html>
