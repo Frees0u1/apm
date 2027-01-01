@@ -130,7 +130,7 @@ Each guardrail shows a numerator and a denominator for each arm. "In the window"
 |---|---|---|---|
 | `reverts` | merged PRs reverted within 7 days / merged PRs at least 7 days old | `git log`: a commit whose body says `This reverts commit <merged sha>`, or whose subject is `Revert "… (#<pr>)"` | treatment rate above control |
 | `findings` | merged PRs with a reviewer finding open at merge / merged PRs with a reviewer run | a reviewer run with findings, and no implementer turn after it before the merge (a local proxy) | one case in the treatment arm |
-| `decisions` | decision records for the issue or its PR in the window / mature issues | decision records | treatment mean above control |
+| `decisions` | decision records for the issue or its PR in the window / mature issues | decision records | treatment rate above control |
 | `turns` | implementer turns / mature issues | run records | rise above 20% |
 | `cost` | implementer cost / merged PRs with complete usage | usage rows | rise above 20% |
 | `hours` | hours to merge / merged PRs | run records and `merged` events | rise above 20% |
