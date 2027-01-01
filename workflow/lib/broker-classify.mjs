@@ -114,13 +114,14 @@ const GH_TEMPLATE = /\s(-[qt]\S*|--jq\b|--template\b)/;
 const GH_ENV = /\benv\b|\$ENV|getenv/i;
 // The kit's own apm-flow script (workflow/lib/ -> ../../bin).
 const KIT_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "bin", "apm-flow.mjs");
-// The `node <script> …` form counts as apm-flow only when the script is the kit script or `bin/apm-flow.mjs` at the root of the
-// worktree, by real path: any other script is a plain `node <script>` line. A relative word is taken from the line's directory
-// (ctx.cwd, after a `cd`) or the worktree. A word that expands, holds `~` or has a `..` segment is never trusted.
-// The whole script argument must be the script (`bin/apm-flow.mjs.bak` and `'bin/apm-flow.mjs version'` are other files), and
-// `npx node <script>` is judged the same way. Fail closed: a script word that a variable, a substitution or a brace expanded
-// (ctx.apmScript.rewritten), and a relative one when the directory is not known (after `env -C`, or after a `cd` the broker
-// cannot follow: ctx.apmScript.dirUnknown), are not trusted.
+// The `node <script> …` form counts as apm-flow only when the script is the kit script, by real path: any other script is a
+// plain `node <script>` line. A `bin/apm-flow.mjs` in the worktree is never trusted: a worker can write that file (and, in
+// the kit repository, the branch copy of the kit code it imports), so it is not reviewed code. A relative word is taken from
+// the line's directory (ctx.cwd, after a `cd`) or the worktree. A word that expands, holds `~` or has a `..` segment is never
+// trusted. The whole script argument must be the script (`bin/apm-flow.mjs.bak` and `'bin/apm-flow.mjs version'` are other
+// files), and `npx node <script>` is judged the same way. Fail closed: a script word that a variable, a substitution or a
+// brace expanded (ctx.apmScript.rewritten), and a relative one when the directory is not known (after `env -C`, or after a
+// `cd` the broker cannot follow: ctx.apmScript.dirUnknown), are not trusted.
 // Other forms (`apm-flow`, `npx apm-flow`) are not a script path and pass.
 function trustedApmScript(cmd, ctx, words) {
   const w = words || cmd.split(/\s+/);
@@ -135,15 +136,13 @@ function trustedApmScript(cmd, ctx, words) {
   const tree = ctx.worktree || ctx.repo;
   const base = "cwd" in ctx ? ctx.cwd : tree;
   if (relative && !base) return false;
-  return sameScript(path.resolve(base || "/", word), tree, ctx);
+  return kitScript(path.resolve(base || "/", word), ctx);
 }
-function sameScript(script, tree, ctx) {
-  const own = tree ? path.join(tree, "bin", "apm-flow.mjs") : null;
+function kitScript(script, ctx) {
   // A script that exists counts by its real path: a symlink to another file does not. One that does not exist cannot run.
   const real = ctx.realpath?.(script) ?? null;
-  if (real === null) return script === KIT_SCRIPT || script === own;
-  const realTree = tree ? ctx.realpath(tree) : null;
-  return real === (ctx.realpath(KIT_SCRIPT) ?? KIT_SCRIPT) || (!!realTree && real === path.join(realTree, "bin", "apm-flow.mjs"));
+  if (real === null) return script === KIT_SCRIPT;
+  return real === (ctx.realpath(KIT_SCRIPT) ?? KIT_SCRIPT);
 }
 // `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null. It matches a node script path
 // of any directory on purpose: the callers that deny or ask use it, where a broad match is safer. `classifyWords` approves
@@ -159,7 +158,7 @@ export function apmFlowCommand(cmd, words = null) {
   }
   return m ? [m[1] || "help", m[2] || null] : null;
 }
-const APM_VERSION = /^(?:apm-flow|node (?:\.\/)?bin\/apm-flow\.mjs) --version$/;
+const APM_VERSION = /^(?:apm-flow|node (?:\S*\/)?bin\/apm-flow\.mjs) --version$/;
 const APM_HELP = /^(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?: [a-z][\w-]*){0,2} (?:--help|-h)$/;
 // The capability a normalized request needs, or null when the broker cannot tell. ctx: { worktree, repo, checks (config `checks`), verification (config `verification`), commands:
 // { test, setup } }. A command naming an apm-flow command answers { apm: entry } instead.
