@@ -52,7 +52,8 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
-  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub. A PR row shows each repeated fact class as one outlined tag and the reason, clears, attempt and queue pause as short fields." },
+  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit." },
+  { view: "In flight row", file: "InFlight.tsx", component: "ExpandControl", controls: [["Show or hide details", "{label}"]], note: "A 44 px column at the right edge of a PR row that has facts. It opens the details: one line for each tag group, with the full texts and the clearing condition." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
   { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}", 2], ["Follow-up", "{followUpA11y}", 2]] },

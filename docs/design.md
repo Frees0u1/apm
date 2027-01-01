@@ -452,16 +452,16 @@ After the PR rows, In flight shows one row per issue with a live planner or impl
 
 Each issue row shows `#n title` on line 1 and one stage chip on line 2. Press the row to open the agent. If the agent is unavailable, the row opens the issue on GitHub. The header and sidebar count both kinds of row.
 
-An In flight PR row (`InFlightRowView`) has two lines at every width, at least 44 high, with a hairline divider. Line 1 holds the title across the full row width. Line 2 holds the stage chip, the queue position on a **Next** row, and the facts:
+An In flight PR row (`InFlightRowView`) has two lines at every width, at least 44 high, with a hairline divider. Line 1 holds the title. Line 2 holds the tag line. A row with facts has the expand control at its right edge. 2.3.0a gives the tag groups, the primary rule, the short terms and the details:
 
 | Line | Element | Spec |
 | --- | --- | --- |
 | 1 | Title | `#231` in muted tabular text, then the title, 14/600, truncated to a single line. |
-| 2 | Stage chip | Outlined in the stage tone, a 12 icon and the stage word at 12/600. Keeps its size when facts shrink. Success: **Merging**, **Syncing**, **Next**, **Approved**. Warning: **Backing off**, **Held**, **Conflict**, **Changes requested**. Danger: **CI failed**, **Verify failed**, **Blocked**. Muted: **Verifying**, **CI running**, **Queued**, **Reviewing**, **Coding**, **Designing**. |
-| 2 | Position | On a **Next** row only, after the stage chip: the queue position in a small outlined box, 12/600 muted, tabular. |
-| 2 | Facts | 12 muted, tabular, wrapping onto more lines when needed. Each repeated fact class shows as one outlined tag with one term per fact: the merge step (`1/3`, `2/3 waiting for CI`, `3/3`) or the retry time (`retry in 4 m`), the wait kind (`CI fix`, `Sync with main`, `Review`, `Review fix`, `Fix`), the queue place (`#n in queue`, or `waits for the agent's next turn`), the reviewer wait (`Review 1/1 · running`), the inbox (`2 waiting: review-fix, sync-main`), the capacity (`capacity 5/5 implementer`), the quota with its reset time (`codex 5-hour 91% · resets Dec 30, 16:50 · paused by engine`), or the pause (`paused codex by engine`). The reason of a hold or a wait, `clears when <what ends it>`, the attempt count (`attempt 2 of 5`) and the queue pause (`paused: <reason>`) show as short fields in the same muted text, joined by ` · `. A **Conflict** row without a record `clears` shows `clears when the branch merges main without conflicts`. A moving stage (**Merging**, **Syncing**, **Next**) shows its step, not a reason. The step never repeats the stage word. A row without facts still shows the stage chip on line 2. A row from an older engine without structured facts shows the current joined line. |
+| 2 | Stage chip | Outlined in the stage tone, a 12 icon and the stage word at 12/600. Success: **Merging**, **Syncing**, **Next**, **Approved**. Warning: **Backing off**, **Held**, **Conflict**, **Changes requested**. Danger: **CI failed**, **Verify failed**, **Blocked**. Muted: **Verifying**, **CI running**, **Queued**, **Reviewing**, **Coding**, **Designing**. When the row has a primary fact, a 1 px divider in the stage tone and the primary term (12/600 `foreground`) follow the word. The stage word keeps its size. The term truncates, and at least 48 px of it stays. |
+| 2 | Secondary tags | After the chip, one line with no wrap: each other fact with a term as a quiet outlined tag (12/500 muted, tabular, 24 high), in group order. Tags that do not fit collapse into a `+N` count tag. A row without facts shows the stage chip only. |
+| 1–2 | Expand control | A 44 wide column at the right edge, the full height of lines 1 and 2, with a chevron. It shows when the row has a fact. It opens the details under line 2, outside the row press target, and line 2 then wraps to show every tag. |
 
-Pressing a row opens the live agent of the PR. Without a live agent, it opens the review sheet (2.3.2). When the PR list does not have the PR, it opens the PR on GitHub. The accessible label names the action, the PR, the stage word, the position and the full joined text. Line 2 wraps so the full stall reason and clearing condition stay readable on a phone. Rows are not draggable. Each fact shows once: the copy follows the rule in Design direction (no repeated stage word).
+Pressing a row opens the live agent of the PR. Without a live agent, it opens the review sheet (2.3.2). When the PR list does not have the PR, it opens the PR on GitHub. The expand control is a sibling of the row press target, so a press on it never opens the agent. The accessible label names the action, the PR, the stage word, the position and the full joined text. Rows are not draggable. Each fact shows once: the copy follows the rule in Design direction (no repeated stage word).
 
 #### 2.3.0 In flight fact inventory
 
@@ -493,6 +493,205 @@ Repeats in card 2:
 - One reset time shows in two formats. The short `resets ...Z` form is the fact. The long `until ...000Z` form adds no second time tag.
 
 The wire keeps `why`, `clears`, `paused` and each `reasons` string unchanged. Each new field is optional. A compact row leaves out each null fact. A row from an older engine still parses.
+
+#### 2.3.0a Grouped tags in two lines (#2796)
+
+Status: built. The maintainer accepted the design, and `client/InFlight.tsx` and `client/in-flight.ts` build it. 2.3 describes the row. Prototype: [in-flight-tags.html](design/in-flight-tags.html).
+
+**Problem.** Line 2 of a row wraps. It holds tags and long engine sentences (the reason, `clears when …`, the attempt and the queue pause). Each reason kind has its own sentence length. On a 390 px phone, a queued row with a capacity fact takes 3 lines, and a backing-off row takes 4 lines (the Before screenshots of the design PR). Rows of the same stage have different heights, and the maintainer must read the sentences to find the state.
+
+**Direction.** Each row reads in one look: the stage, then the one fact that the row waits on, then quiet context. The sentences move into an expanded view of the row. Nothing leaves the row: the collapsed row shows each fact as a short term, a count or the stage chip itself, and the expanded row and the accessible label keep the full texts.
+
+##### Text inventory
+
+This inventory lists each explanation text that line 2 showed, now or in the past. The stage words of the chip (2.3, row table) are not explanation texts. The **Group** column names the tag group of the next section. Engine reasons come with a hold code (`merge.code`, the `HOLDS` key). The blocker table below lists each code with its reason text and its clears text.
+
+| Text (en) | zh-CN | Source | Group |
+| --- | --- | --- | --- |
+| `{n}/{of}`, `{n}/{of} waiting for CI` (merge step) | `{n}/{of}`, `{n}/{of} 等待 CI` | `client/i18n/in-flight-messages.ts` `inFlight.fact.step1`–`step3`, `workflow/lib/engine/merge-queue.mjs:148`, `:164` | Merge |
+| `1/3 syncing with main`, `2/3 waiting for CI on <sha>`, `3/3 merging` (step with the engine's `doing` word) | none (English only) | #1854 `client/in-flight.ts` `inFlightFacts`, removed by #2435 (no repeated stage word) | Merge |
+| `retry in {minutes} m` | `{minutes} 分钟后重试` | `inFlight.fact.retryIn`, `merge.until` | Merge |
+| `attempt {n} of {max}` | `第 {n} 次，共 {max} 次` | `inFlight.fact.attempt`, `merge.attempts` | Merge |
+| Queue position box `2` and its label `position {n}` | `第 {n} 位` | `client/InFlight.tsx` `Position`, `inFlight.row.position` | Merge |
+| Reason of a hold or a wait (free engine text, `merge.why`) | the same English text | `workflow/lib/engine/merge.mjs:130`–`164` `mergeGate`, `workflow/lib/engine/merge-queue.mjs:96`–`223`, `workflow/lib/engine/reviews.mjs:217`–`236`; each code in the blocker table | Blocker |
+| Reason of a queued job (`wait.why`): `held: PR #n (<reason>)`, `capacity: B of C <role> slots busy`, `paused: <provider> (…)`, `quota: <provider> unavailable (…)`, `paused: <all>` | the same English text | `workflow/lib/engine/admit.mjs:126`, `:180`, `:224`, `:229`, `:382`; `shared/for-you.mjs:175` | Blocker when no tag covers it (`held:`), else the group of the tag that covers it |
+| `clears when {clears}` | `解除条件：{clears}` | `inFlight.fact.clearsWhen`, `merge.clears` (`HOLDS` in `workflow/lib/engine/merge-queue.mjs:28`–`57`, `OUTSIDE_HOLDS` `:60`–`66`) | Blocker |
+| `clears when the branch merges main without conflicts` | `合并无冲突的主分支时解除` | `inFlight.fact.conflictClears` (#2550) | Blocker |
+| `paused: {reason}` (the merge queue is paused) | `已暂停：{reason}` | `inFlight.fact.paused`, `merge.paused` | Limits |
+| `CI fix`, `Sync with main`, `Review`, `Review fix`, `Fix` (wait kind) | `CI 修复`, `同步主分支`, `评审`, `评审返工`, `修复` | `inFlight.fact.wait.*`, `shared/for-you.mjs` `waitForQueued`, `waitKindForInboxItem` (#2550) | Agent |
+| `#{n} in queue`, `waits for the agent's next turn` | `队列第 {n} 位`, `等待 Agent 下一轮处理` | `inFlight.fact.wait.position`, `inFlight.fact.wait.inbox` (#2550) | Agent |
+| `{count} waiting: {kinds}` and the engine text `the implementer has N event(s) waiting (…)` | `等待中 {count} 项：{kinds}` | `inFlight.fact.tag.inbox`, `workflow/lib/engine/merge.mjs:805` (#2638) | Agent |
+| `Review {open}/{planned} · {statuses}` and `waiting for N of M reviewer(s) (…); a maintainer approval of the current head skips them` | `评审 {open}/{planned} · {statuses}` | `inFlight.fact.tag.reviewers`, `workflow/lib/engine/reviews.mjs:229` (#2638) | Review |
+| `capacity {busy}/{cap} {role}` | `容量 {busy}/{cap} {role}` | `inFlight.fact.tag.capacity`, `admit.mjs:180` (#2638) | Limits |
+| `{provider} {window} {percent}% · resets {time}` and the form without a time | `{provider} {window} {percent}% · {time} 恢复` | `inFlight.fact.tag.quota`, `quotaNoTime`, `workflow/lib/engine/quota.mjs:256` (#2638) | Limits |
+| `paused {provider} by {by}`, `paused {provider}` | `已暂停 {provider}，操作者 {by}`, `已暂停 {provider}` | `inFlight.fact.tag.paused`, `pausedNoBy` (#2638) | Limits |
+| `{provider} {window} {percent}% · resets {time} · paused by {by}` and its 3 shorter forms | `… · {time} 恢复 · {by} 暂停` and its 3 shorter forms | `inFlight.fact.tag.pausedQuota*` (#2638) | Limits |
+| `{provider} recovery check`, `… · #{issue}`, `waiting for permission` | `{provider} 恢复检查`, `… · #{issue}`, `等待授权` | `inFlight.fact.tag.probe*` (#2707) | Limits |
+| One joined line `a · b · c` for a row with no structured fact (`legacy`) | the same parts | `client/in-flight.ts` `inFlightFullText` (#1854, #1954, #2638) | Each part takes the group of the wire field it comes from (see Older engines) |
+| Fixture texts: `the last merge attempt failed: base branch moved`, `a runtime hold on the PR or its issue`, `checks are pending`, `clears when the back-off ends` | English only | `scripts/screenshots/fixtures.ts:375`–`387` | Blocker |
+
+The history: #1854 put the stage chip, the step and the merge facts on one truncated line. #1954 added the reason and the clears text to each stuck row. #2435 split the row into two lines. #2550 let line 2 wrap and added the Conflict and Queued reasons. #2638 turned the repeated facts into tags and the rest into short fields. #2707 added the recovery check tag.
+
+##### Tag groups
+
+Five groups cover every text. The group label shows in the expanded details.
+
+| Group | Label (en) | Label (zh-CN) | Fact classes |
+| --- | --- | --- | --- |
+| Blocker | Blocker | 阻塞 | `reason`, `clears` |
+| Merge | Merge | 合并 | `step`, `retry`, `attempt`, the queue position of a **Next** row |
+| Review | Review | 评审 | `reviewers` |
+| Agent | Agent | Agent | `waitKind`, `queuePosition`, `inbox` |
+| Limits | Limits | 限额 | `capacity`, `quota`, `paused`, `probe`, `queuePause` |
+
+Each fact class is in exactly one group. The `legacy` class leaves the client (see Older engines). The approval hint (`a maintainer approval of the current head skips them`) has no fact of its own. It stays a part of the Review detail text, as in 2.3.0.
+
+**Short terms.** A collapsed tag shows a short term. The full text goes to the details.
+
+| Fact | Short term (en) | Short term (zh-CN) | The details add |
+| --- | --- | --- | --- |
+| `step` | `1/3`, `2/3 CI`, `3/3` | `1/3`, `2/3 CI`, `3/3` | `2/3 waiting for CI` |
+| `retry` | `retry 4 m` | `4 分钟后重试` | the full back-off time |
+| `attempt` | `try 2/5` | `第 2/5 次` | `attempt 2 of 5` |
+| queue position (**Next**) | `#2` | `#2` | `position 2` |
+| `waitKind` | `CI fix`, `Sync`, `Review`, `Review fix`, `Fix` | `CI 修复`, `同步`, `评审`, `评审返工`, `修复` | `Sync with main` |
+| `queuePosition` | `#3 in queue`, `next turn` | `队列第 3 位`, `下一轮` | `waits for the agent's next turn` |
+| `inbox` | `2 events` | `2 项待办` | the kinds and the refusal text |
+| `reviewers` | `review 1/1` | `评审 1/1` | the statuses and the engine text with the approval hint |
+| `capacity` | `slots 5/5` | `名额 5/5` | `capacity: 5 of 5 implementer slots busy` |
+| `quota` | `codex 91%` | `codex 91%` | the window, the threshold and the reset time in the report time zone |
+| `paused` | `codex paused` | `codex 已暂停` | who paused it and the nested quota text |
+| `paused` with `quota` (one provider) | `codex paused 91%` | `codex 已暂停 91%` | the window, the reset time and who paused it |
+| `probe` | `codex check`, `codex permission` | `codex 检查`, `codex 待授权` | the probe issue and the engine text |
+| `queuePause` | `queue paused` | `队列已暂停` | the pause reason |
+| `reason` | the blocker term of its code (table below), or `reason` | the blocker term, or `原因` | the reason text |
+| `clears` | no tag | no tag | `clears when …` under the reason |
+
+**Blocker terms.** The term comes from the hold code, not from the English text, so the client parses no text. A code whose term repeats the stage word shows no term (the stage chip already says it). Such codes are marked *stage*.
+
+| Code | Reason text (source) | Clears text (`HOLDS`) | Term (en) | Term (zh-CN) |
+| --- | --- | --- | --- | --- |
+| `no-head` | `no head` (`merge.mjs:130`) | a head commit on the PR | `no head` | `无提交` |
+| `draft` | `draft` (`merge.mjs:131`) | the maintainer marks the PR ready for review | `draft` | `草稿` |
+| `fork` | `a fork's PR` (`merge.mjs:132`) | nothing: a fork's PR is merged by hand | `fork` | `复刻` |
+| `base` | `targets X, not Y` (`merge.mjs:133`) | the PR targets the default branch | `other base` | `目标分支不同` |
+| `blocked` | `Blocked` (`merge.mjs:136`) | the maintainer answers the blocker | *stage* | *stage* |
+| `working` | `still Working` (`merge.mjs:137`), outside and Manual texts (`merge-queue.mjs:65`–`66`) | the implementer hands over | `agent working` | `Agent 工作中` |
+| `conflicting` | `conflicting`, `conflicting: sync-main sent`, `conflicting: sync-main waiting; …` (`merge-queue.mjs:96`–`99`) | the implementer merges the default branch in and pushes | *stage* | *stage* |
+| `no-approval` | `no maintainer approval of head X`, `approved older commit X; needs approval on head Y` (`merge.mjs:141`, `merge-queue.mjs:210`) | a maintainer approves this head | `needs approval` | `待批准` |
+| `reviewers` | the reviewer texts (`reviews.mjs:217`–`236`) | the reviewers report and the implementer addresses their findings | the `reviewers` tag, else `reviewers` | the `reviewers` tag, else `评审者` |
+| `no-verdict` | `no verifier verdict on head X yet …` (`merge.mjs:158`, `merge-queue.mjs:134`) | the verifier is started and reports on this head | `no verdict` | `无验证结论` |
+| `later-words` | `<login> wrote after approving head X: …` (`merge.mjs:146`) | the implementer answers the maintainer's words | `new comment` | `新评论` |
+| `verifier-fail` | `the verifier failed head X` (`merge.mjs:150`) | the implementer pushes a fix | *stage* | *stage* |
+| `verifier-mismatch` | the mismatch reason (`merge-queue.mjs:127`) | the verifier mismatch stall is resolved and the current head is verified | `verdict mismatch` | `结论不符` |
+| `verifier-needs-user` | `the verifier asked the maintainer` (`merge.mjs:153`) | the maintainer answers the verifier | `verifier asks` | `验证者提问` |
+| `checks-red` | `checks failed on head X` (`merge.mjs:160`) | the implementer fixes the checks | *stage* | *stage* |
+| `checks-pending` | `checks pending` (`merge.mjs:161`) | the checks finish | `checks running` (*stage* on **CI running**) | `检查运行中` |
+| `no-checks` | `no checks yet on head X` (`merge.mjs:164`) | the checks register (or the grace period ends) | `no checks yet` | `暂无检查` |
+| `runtime-hold` | `a runtime hold on the PR or its issue` (`merge-queue.mjs:221`) | the maintainer lifts the hold | `hold` | `人工挂起` |
+| `paused` | the pause text (`merge-queue.mjs:222`) | dispatch resumes | `dispatch paused` | `派发已暂停` |
+| `implementer-turn` | `the implementer is in a <kind> turn` (`merge.mjs:800`) | the implementer's turn ends | `agent turn` | `Agent 处理中` |
+| `implementer-inbox` | `the implementer has N event(s) waiting (…)` (`merge.mjs:805`) | the implementer handles its waiting events | the `inbox` tag, else `agent inbox` | the `inbox` tag, else `Agent 待办` |
+| `implementer-needs-user` | `waiting on maintainer decision d-N for issue #n` (`merge.mjs:802`) | the maintainer answers the implementer's question | `needs answer` | `待答复` |
+| `implementer-waiting` | the wait text | the implementer's wait condition is met or lifted | `agent waits` | `Agent 等待中` |
+| `implementer-paused` | the pause text | the maintainer resumes the implementer | `agent paused` | `Agent 已暂停` |
+| `verifier-running` | `the verifier is still checking head X` (`merge-queue.mjs:125`, `:220`) | the verifier reports | *stage* (**Verifying**) | *stage* |
+| `backoff` | `the merge failed: <error>` (`merge-queue.mjs:169`) | the back-off ends and the merge is tried again | *stage* (the `retry` tag is the term) | *stage* |
+| `refused` | `GitHub refused …` (`merge-queue.mjs:197`–`200`) | the branch is updated and the new head approved | `refused` | `被拒` |
+| `freshness-unknown` | `cannot tell whether head X is behind …` (`merge-queue.mjs:172`) | GitHub answers the compare of the head with the default branch | `freshness unknown` | `新旧未知` |
+| `syncing` | the syncing texts (`merge-queue.mjs:153`–`157`) | GitHub merges the default branch into the branch and the checks pass on the new head | *stage* (the `step` tag is the term) | *stage* |
+| none (older engine, or a queued job) | any reason text | any clears text | `reason` | `原因` |
+
+##### Primary and secondary
+
+- **Primary.** The one fact that the row waits on now. A row shows at most one primary tag, and some rows show none.
+- **Secondary.** Every other fact: context that the maintainer reads only when the primary is not enough.
+
+**The rule.** The first match in this list is the primary:
+
+1. A moving stage (**Merging**, **Syncing**) takes its `step`. **Next** takes its queue position. **Backing off** takes its `retry`.
+2. A `paused` fact (a provider pause, or a pause with quota), then a `queuePause`.
+3. A `probe` fact, then a `quota` fact.
+4. A `capacity` fact.
+5. The blocker term of `merge.code`, when the code is not *stage* and has a term. For `reviewers` and `implementer-inbox`, the `reviewers` or `inbox` tag is the term.
+6. On **Queued**, the `queuePosition` fact.
+7. Else no primary.
+
+A `reason` without a code (an older engine, or a queued job whose reason no tag covers) is never primary. It shows as the secondary tag `reason`.
+
+**The stage chip and the primary tag.** The primary tag joins the stage chip as its second part. The chip keeps its outline in the stage tone, its icon and its stage word. After the word, a 1 px divider in the stage tone (12 high) and the primary term follow. The primary term is 12/600 in `foreground`, so it reads before the muted tags. The whole chip is one tag, 24 high, radius `radius.control - space[1]`, padding `space[2]`, gap `space[1]`. Thus the tone says how the row is, and the term says why. The stage word and the term never repeat each other (the *stage* codes above).
+
+**Secondary tags.** The same quiet outline as today's `FactTag`: the `border` color moved to 3:1 on the row (`edgeOn`), 24 high, the term at 12/500 in `foregroundMuted`, tabular. They have no tone and no icon. Thus the two classes differ in 3 ways: the tone outline, the text color and the weight.
+
+**Order.** Line 2 shows the stage chip with its primary, then the secondary tags in group order: Merge, Review, Agent, Limits, Blocker. Inside a group the order is the order of the fact builder.
+
+##### Collapsed row
+
+The row has two lines at every width, like the Recently merged row:
+
+| Line | Element | Spec |
+| --- | --- | --- |
+| 1 | Title | Unchanged: `#231` muted tabular, then the title, 14/600, one line. |
+| 2 | Tag line | One line, no wrap, 24 high. The stage chip with its primary, then the secondary tags with a `space[1]` gap. |
+| 1–2 | Expand control | A 44 wide column at the right edge of the row, the full height of lines 1 and 2 (below). |
+
+The row is 64 high on a phone: `space[2]` padding, 20, `space[1]`, 24, `space[2]`. The text column has `space[4]` on the left and ends at the expand control.
+
+**Overflow.** The secondary tags fill the line in order. When a tag does not fit, it and every tag after it collapse into a count tag `+N`, with the look of a secondary tag. The count tag takes the last place. When the stage chip alone is wider than the line, its primary term truncates with an ellipsis (at least 48 px of term stays), and the count tag still shows. The count tag is not a control. It has no accessible name of its own, because the row label holds every fact.
+
+**Measure.** The build measures the tags one time on hidden copies, as `client/footer-fit.ts` measures the review sheet footer. A hidden row (absolute, `opacity: 0`, `pointerEvents: "none"`, hidden from screen readers) draws the stage chip, every secondary tag and a `+9` count tag on one line without wrap. `onLayout` gives each width. The visible line gives its width with `onLayout`. A pure function in `client/in-flight.ts` (`fitTags({ line, chip, floor, tags, more, gap })`) returns how many tags show and the width of the chip. `floor` is the chip width with 48 px of primary term. The visible layout never changes the hidden copies, so no measure loop can occur. The hidden copies have a key made of the board language, the stage and the terms. They measure again only when that key changes. A width from an older key does not count. Until the first measure, the line shows the stage chip and the tags on one line and clips the rest, so the row never wraps for one frame.
+
+##### Expand control
+
+- **Name.** `In flight row › Show or hide details`. It is a `Press` with `accessibilityRole="button"`, `aria-expanded` and `accessibilityState={{ expanded }}`. Its label stays the same in both states: `Details of PR #231` (zh-CN `PR #231 的详情`). The expanded state alone tells a screen reader whether the details are open, as in the WAI-ARIA disclosure pattern. When the row is open, `aria-controls` names the details (their `nativeID`).
+- **Look.** `ChevronDown` at 16 in `foregroundMuted`, centered in a 44 × 44 box. The box is centered on the height of lines 1 and 2.
+- **Target.** The control is a sibling of the row press target (`In flight row › Open agent, review or GitHub`), not a child. The top of the row is a horizontal container: the press target takes the rest of the width, and the control takes the 44 px column at the right, the full height of lines 1 and 2. The two targets touch but do not overlap. A press on the control never opens the agent.
+- **When.** The control shows when the row has at least one fact. A row with only a stage chip has no control, and its text column ends `space[4]` from the right edge.
+- **Focus and reading order.** The row press target comes first, then the control, then the details of an open row, then the next row. The details hold no control.
+- **State.** Each row starts collapsed. The In flight group keeps the open rows by key while the view is mounted. A new model push keeps the state. A row that leaves the list forgets it.
+
+##### Expanded row
+
+- Line 2 wraps. Every tag shows, and the count tag leaves.
+- The details are a region below the horizontal container, outside the row press target. They have `space[4]` on the left and the right and `space[2]` at the bottom. The press target keeps its `space[2]` bottom padding, so a `space[2]` gap stays between line 2 and the details. A screen reader reads the details after the control, and a tap on them opens nothing. The details show one line for each group that has a fact, in the order Blocker, Merge, Review, Agent, Limits. Each line is the group label (12/600 `foregroundMuted`, in a column 56 wide) and the full texts of the group (12/400 `foreground`, tabular, wrapping, joined by ` · `). The Blocker line shows the reason text when no tag covers it. Under it, a second line shows `clears when …` in `foregroundMuted`. When a tag covers the reason (for example `review 1/1`), the Blocker line shows only the clears text.
+- The times in the details use the report time zone (`whenText`), as the tags do today.
+- A second press on the same control collapses the row. A press on the title or the tag line still opens the agent, the review sheet or GitHub.
+- The accessible label of the row press target is unchanged: the action, the PR, the stage word, the position and the full joined text.
+
+**Motion.** `oil-motion-effect` springs from `client/motion-tokens.ts`:
+
+| Trigger | Motion | Reduced motion |
+| --- | --- | --- |
+| Show details | The chevron turns 0° to 180° on `snap`. The details enter with `useEnter` on `glide`: opacity 0 to 1 and a 4 px move down. | The chevron flips at once. The details fade in on `glide`, with no move. |
+| Hide details | The chevron turns back on `snap`. The details leave on the exit curve in 60–70% of the entry time. | The chevron flips at once. The details fade out. |
+| Tag line wraps or returns to one line | At once, in the same frame as the details. | The same. |
+| Press the control | The kit press scale to .97 on `snap`. | No scale. |
+
+The rows below the open row move at once. React Native has no cheap height spring, and the group fold (2.3) uses the same rule.
+
+##### Wide layout
+
+The wide row uses the same layout. This changes the wide row in 3 ways:
+
+1. The reason, `clears when …`, the attempt and the queue pause leave line 2. The blocker term, the attempt tag and the `queue paused` tag replace them. The texts move into the details.
+2. Line 2 does not wrap. More tags fit on a wide row, so the count tag shows less often.
+3. The row gets the expand control at its right edge.
+
+The title line, the stage chip, the press target, the divider and the order of the rows stay the same.
+
+##### Other rows
+
+- **Issue row** (**Coding**, **Planning**). Collapsed: the stage chip only, with no primary and no expand control. Expanded: not available. The row is the same as today.
+- **Stand-in row** after Approve, Accept or Revise. It has no facts, so it looks like an issue row.
+- **Older engines.** A row without `merge.code` and without structured facts still renders. The build drops the `legacy` fact class: the builder reads each part from its wire field (`merge.step`, `merge.until`, `merge.why`, `merge.clears`, `merge.attempts`, `merge.paused`, `wait.kind`, `wait.position`, `wait.why`). It parses no English text, because the field tells the class. Collapsed: the stage chip, the Merge tags, and the `reason` tag when a reason is present. A moving stage keeps its `step` or `retry` as the primary. Expanded: the Blocker line holds the reason and its clears text, as for a new engine.
+
+##### Build
+
+- `client/in-flight.ts`: the `IN_FLIGHT_GROUP` map from class to group. `inFlightFacts` gives each fact its class, its full text and its short term. `primaryOf(stage, facts, code)` applies the rule above. `inFlightTags` returns the primary fact and the secondary facts in group order. `inFlightDetails` returns one detail line for each group. `blockerTerm(code, stage, t)` gives the blocker term. `fitTags` gives the overflow.
+- `client/InFlight.tsx`: `Row` holds a horizontal container with the press target and `ExpandControl`, then `DetailLines` below it, outside the press target. `TagLine` measures and fits the tags. `StageChip` takes an optional primary term. `useOpenRows` keeps the open rows by key.
+- The catalogs `client/i18n/in-flight-messages.ts` and `client/i18n/zh-CN/for-you.ts` have the group labels (`inFlight.group.*`), the short terms (`inFlight.term.*`), the blocker terms (`inFlight.blocker.*`), the count tag (`inFlight.more`) and the control label (`inFlight.row.details`).
+- `test/in-flight.test.ts` checks that each fact class maps to one group, that a row has at most one primary tag, the primary rule for each stage, the short terms of card 2 in en and zh-CN, the blocker terms, the details and the overflow of `fitTags`.
+- The feature map lists `In flight row › Show or hide details` in the live map.
 
 Above In flight sits **Needs you**: its heading with the total, the filter row and the cards. When the model loaded with no error and nothing needs you, Needs you is one line: a check and `Nothing needs you`.
 

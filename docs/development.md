@@ -319,6 +319,8 @@ Three views show parts of For you that the default `reviews` shot does not show.
 
 `--frames image-viewer` films the viewer: open, Next, Zoom in, 100% and Escape. It also checks that Escape closes only the viewer, that focus returns to the thumbnail, and that the sheet keeps its scroll position. A failed check fails the run.
 
+`--frames in-flight-details` films the expand control of In flight row #63: the details open, then close. Add `--motion reduce` to film the fade without the move.
+
 Make the three shots with this command. Add `--lang zh-CN` for the Chinese shots and `--ref origin/main --out .apm/tmp/before` for the Before shots:
 
 ```sh

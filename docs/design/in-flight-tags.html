@@ -1,0 +1,289 @@
+<!doctype html>
+<!-- Prototype for #2796: For you › In flight rows with grouped primary and secondary tags in two lines, with an
+     expand control (docs/design.md 2.3.0a). Static HTML, fixture rows only. Query: ?frame=<en|zh>-<light|dark>
+     picks the language and theme, &open=63,2609 opens those rows, and &motion=reduce acts like the system
+     "reduce motion" setting. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>In flight rows: grouped tags</title>
+<style>
+  :root {
+    --surface0: #ffffff; --surface1: #f4f4f5; --surface2: #ececee; --border: #d4d4d8;
+    --foreground: #18181b; --muted: #71717a; --edge: #8b8b93;
+    --success: #16a34a; --warning: #d97706; --danger: #dc2626;
+    --snap: 229ms; --glide: 497ms; --exit: 320ms;
+    --glide-ease: cubic-bezier(0.22, 1, 0.36, 1); --exit-ease: cubic-bezier(0.55, 0, 1, 0.45);
+  }
+  :root[data-theme="dark"] {
+    --surface0: #18181b; --surface1: #1f1f23; --surface2: #27272a; --border: #3f3f46;
+    --foreground: #fafafa; --muted: #a1a1aa; --edge: #6b6b73;
+    --success: #34d399; --warning: #fbbf24; --danger: #f87171;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--surface0); color: var(--foreground); }
+  body { font: 14px/20px -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif; }
+  /* The board's For you list spans the window with a 12 px edge on a phone and 16 px on wide. */
+  main { padding: 12px 12px 32px; }
+  @media (min-width: 768px) { main { padding: 12px 16px 32px; } }
+  .head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+  .head h2 { margin: 0; font-size: 14px; line-height: 20px; font-weight: 600; }
+  .head h2 .count { color: var(--muted); font-weight: 500; margin-left: 6px; font-variant-numeric: tabular-nums; }
+  .icon-btn { width: 44px; height: 44px; border: 0; background: transparent; border-radius: 6px; display: grid; place-items: center; color: var(--muted); cursor: pointer; padding: 0; }
+  .icon-btn:focus-visible, .main:focus-visible { outline: 2px solid var(--foreground); outline-offset: -2px; }
+  .icon-btn svg { transition: transform var(--snap) var(--glide-ease); }
+  #fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+  .expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+  .icon-btn:active { transform: scale(0.97); }
+  /* The expand column is 44 wide and the full height of the row; the chevron sits in its middle. */
+  .row .expand { height: auto; align-self: stretch; flex-shrink: 0; border-radius: 0; }
+  .group { background: var(--surface1); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+  /* A row: the press target and the expand control side by side, then the details outside the press target. */
+  .row { border-top: 1px solid var(--border); }
+  .row:first-child { border-top: 0; }
+  .row .top { display: flex; align-items: stretch; }
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 8px 0 8px 16px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+  .row.bare .main { padding-right: 16px; }
+  .title { font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .title .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .line { display: flex; align-items: center; gap: 4px; min-width: 0; height: 24px; overflow: hidden; flex-wrap: nowrap; }
+  .row.open .line { height: auto; flex-wrap: wrap; overflow: visible; }
+  .row.open .more { display: none; }
+  .chip, .tag { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 2px; border: 1px solid; font-size: 12px; line-height: 16px; white-space: nowrap; flex-shrink: 0; font-variant-numeric: tabular-nums; }
+  .chip { font-weight: 600; min-width: 0; max-width: 100%; }
+  .chip .word { flex-shrink: 0; }
+  .chip .div { width: 1px; height: 12px; background: currentColor; flex-shrink: 0; }
+  .chip .term { color: var(--foreground); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .chip svg { flex-shrink: 0; }
+  .tone-success { color: var(--success); } .tone-warning { color: var(--warning); } .tone-danger { color: var(--danger); } .tone-muted { color: var(--muted); }
+  .tag { border-color: var(--edge); color: var(--muted); font-weight: 500; }
+  .row.measuring .line { visibility: hidden; }
+  .measure { position: absolute; left: -9999px; top: 0; visibility: hidden; display: flex; gap: 4px; white-space: nowrap; }
+  .details { display: none; padding: 0 16px 8px; }
+  .row.open .details { display: grid; grid-template-columns: 56px 1fr; column-gap: 8px; row-gap: 4px; animation: enter var(--glide) var(--glide-ease) both; }
+  .row.closing .details { display: grid; grid-template-columns: 56px 1fr; column-gap: 8px; row-gap: 4px; animation: leave var(--exit) var(--exit-ease) both; }
+  .details .k { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
+  .details .v { font-size: 12px; line-height: 16px; color: var(--foreground); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+  .details .v .clears { display: block; color: var(--muted); }
+  @keyframes enter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+  @keyframes leave { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px); } }
+  /* A press scales the target to .97 on snap, as the kit Press does. */
+  .main, .row .expand { transition: transform var(--snap) var(--glide-ease); }
+  .main:active, .row .expand:active { transform: scale(0.97); }
+  /* Reduced motion: the script sets .reduce from the system setting (also when it changes while the page is open), or
+     from ?motion=reduce for the frame captures. Only fades remain, and no press scales. */
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
+  :root.reduce .icon-btn svg { transition: none; }
+  :root.reduce .icon-btn:active, :root.reduce .main:active, :root.reduce .row .expand:active { transform: none; }
+  :root.reduce .row.open .details { animation-name: fade-in; }
+  :root.reduce .row.closing .details { animation-name: fade-out; }
+</style>
+</head>
+<body>
+<main>
+  <div class="head">
+    <h2 id="title"></h2>
+    <button class="icon-btn" id="fold" aria-expanded="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
+  </div>
+  <div class="group" id="rows"></div>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+// The frame holds the words en or zh and light or dark, in any place (for example `abc-after-zh-dark-phone`).
+const words = (params.get("frame") || "en-light").split("-");
+const lang = words.includes("zh") ? "zh" : "en";
+const theme = words.includes("dark") ? "dark" : "light";
+document.documentElement.dataset.theme = theme;
+document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+const zh = lang === "zh";
+const reduceQuery = matchMedia("(prefers-reduced-motion: reduce)");
+const applyReduce = () => document.documentElement.classList.toggle("reduce", params.get("motion") === "reduce" || reduceQuery.matches);
+reduceQuery.addEventListener("change", applyReduce);
+applyReduce();
+const open = new Set((params.get("open") || "").split(",").filter(Boolean));
+
+const ICON = {
+  GitMerge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
+  ArrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  RotateCw: '<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>',
+  CirclePause: '<circle cx="12" cy="12" r="10"/><line x1="10" x2="10" y1="15" y2="9"/><line x1="14" x2="14" y1="15" y2="9"/>',
+  Clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  Eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  Code: '<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>',
+  Shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/>',
+};
+const svg = (name, size) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
+
+// The strings of both languages. Group labels, stage words and the short terms of docs/design.md 2.3.0a.
+const T = zh ? {
+  title: "进行中", fold: "收起“进行中”", unfold: "展开“进行中”", details: (r) => `${r} 的详情`, open: (r, t) => `打开 ${r} ${t} 的 Agent`,
+  group: { blocker: "阻塞", merge: "合并", review: "评审", agent: "Agent", limits: "限额" },
+  stage: { merging: "合并中", next: "下一个", backingOff: "等待重试", held: "已挂起", queued: "排队中", reviewing: "评审中", coding: "编码中", verifying: "验证中" },
+} : {
+  title: "In flight", fold: "Collapse In flight", unfold: "Expand In flight", details: (r) => `Details of ${r}`, open: (r, t) => `Open the agent on ${r} ${t}`,
+  group: { blocker: "Blocker", merge: "Merge", review: "Review", agent: "Agent", limits: "Limits" },
+  stage: { merging: "Merging", next: "Next", backingOff: "Backing off", held: "Held", queued: "Queued", reviewing: "Reviewing", coding: "Coding", verifying: "Verifying" },
+};
+const L = (en, cn) => (zh ? cn : en);
+const STAGE = {
+  merging: ["GitMerge", "success"], next: ["ArrowRight", "success"], backingOff: ["RotateCw", "warning"], held: ["CirclePause", "warning"],
+  queued: ["Clock", "muted"], reviewing: ["Eye", "muted"], coding: ["Code", "muted"], verifying: ["Shield", "muted"],
+};
+const ORDER = ["merge", "review", "agent", "limits", "blocker"];
+const DETAIL_ORDER = ["blocker", "merge", "review", "agent", "limits"];
+
+// The fixture rows. Each fact: its group, its short term, its full text, and `primary` when the rule of 2.3.0a picks it.
+const ROWS = [
+  { n: 61, kind: "PR", title: "Broker: allow arithmetic expansion", stage: "merging", facts: [
+    { g: "merge", term: "3/3", full: "3/3", primary: true },
+  ] },
+  { n: 62, kind: "PR", title: "Docs: describe the merge queue", stage: "next", facts: [
+    { g: "merge", term: "#2", full: L("position 2", "第 2 位"), primary: true },
+  ] },
+  { n: 63, kind: "PR", title: "Broker: retry a refused merge", stage: "backingOff", facts: [
+    { g: "merge", term: L("retry 3 m", "3 分钟后重试"), full: L("retry in 3 m", "3 分钟后重试"), primary: true },
+    { g: "merge", term: L("try 2/5", "第 2/5 次"), full: L("attempt 2 of 5", "第 2 次，共 5 次") },
+    { g: "blocker", reason: "the merge failed: base branch moved", clears: L("clears when the back-off ends and the merge is tried again", "解除条件：the back-off ends and the merge is tried again"), hidden: true },
+  ] },
+  { n: 67, kind: "PR", title: "Docs: clarify reviewer access", stage: "held", facts: [
+    { g: "blocker", term: L("hold", "人工挂起"), reason: "a runtime hold on the PR or its issue", clears: L("clears when the maintainer lifts the hold", "解除条件：the maintainer lifts the hold"), primary: true },
+  ] },
+  { n: 2610, kind: "PR", title: "[claude] Transfer the supervisor claim to the new session when the old one ends", stage: "reviewing", facts: [
+    { g: "review", term: L("review 1/1", "评审 1/1"), full: "waiting for 1 of 1 reviewer (running); a maintainer approval of the current head skips them", primary: true },
+    { g: "blocker", clears: L("clears when the reviewers report and the implementer addresses their findings", "解除条件：the reviewers report and the implementer addresses their findings"), hidden: true },
+  ] },
+  { n: 2609, kind: "PR", title: "[codex] Have the Autopilot supervisor diagnose a stuck queue", stage: "queued", facts: [
+    { g: "limits", term: L("codex paused 91%", "codex 已暂停 91%"), full: L("paused: codex (quota: 5-hour 91% >= 90%, resets Dec 30, 16:50, by engine)", "paused: codex (quota: 5-hour 91% >= 90%, 12月30日 16:50 恢复, by engine)"), primary: true },
+    { g: "agent", term: L("Sync", "同步"), full: L("Sync with main", "同步主分支") },
+    { g: "agent", term: L("#4 in queue", "队列第 4 位"), full: L("#4 in queue", "队列第 4 位") },
+    { g: "agent", term: L("2 events", "2 项待办"), full: "the implementer has 2 event(s) waiting (review-fix, sync-main)" },
+    { g: "limits", term: L("slots 5/5", "名额 5/5"), full: "capacity: 5 of 5 implementer slots busy" },
+    { g: "blocker", clears: L("clears when the implementer handles its waiting events", "解除条件：the implementer handles its waiting events"), hidden: true },
+  ] },
+  { n: 53, kind: "PR", title: "Engine: coalesce webhook refreshes", stage: "queued", facts: [
+    { g: "limits", term: L("slots 2/2", "名额 2/2"), full: "capacity: 2 of 2 implementer slots busy", primary: true },
+    { g: "agent", term: L("Fix", "修复"), full: L("Fix", "修复") },
+    { g: "agent", term: L("#3 in queue", "队列第 3 位"), full: L("#3 in queue", "队列第 3 位") },
+  ] },
+  { n: 66, kind: "PR", title: "Tests: cover queued verification (older engine)", stage: "verifying", facts: [
+    { g: "blocker", term: L("reason", "原因"), reason: "checks are pending", clears: L("clears when the checks finish or register", "解除条件：the checks finish or register") },
+  ] },
+  { n: 2801, kind: L("issue", "议题"), title: "Board: In flight rows on a phone", stage: "coding", facts: [] },
+];
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const ref = (r) => `${r.kind === "PR" ? "PR" : r.kind} #${r.n}`;
+
+function chipHtml(r) {
+  const [icon, tone] = STAGE[r.stage];
+  const p = r.facts.find((f) => f.primary);
+  return `<span class="chip tone-${tone}">${svg(icon, 12)}<span class="word">${esc(T.stage[r.stage])}</span>${p ? `<span class="div"></span><span class="term">${esc(p.term)}</span>` : ""}</span>`;
+}
+const secondary = (r) => r.facts.filter((f) => !f.primary && !f.hidden && f.term).sort((a, b) => ORDER.indexOf(a.g) - ORDER.indexOf(b.g));
+
+function detailsHtml(r) {
+  return DETAIL_ORDER.flatMap((g) => {
+    const fs = r.facts.filter((f) => f.g === g);
+    if (!fs.length) return [];
+    let v;
+    if (g === "blocker") v = fs.map((f) => `${f.reason ? esc(f.reason) : ""}${f.clears ? `<span class="clears">${esc(f.clears)}</span>` : ""}`).join("");
+    else v = fs.map((f) => esc(f.full)).join(" · ");
+    return [`<span class="k">${esc(T.group[g])}</span><span class="v">${v}</span>`];
+  }).join("");
+}
+
+// fitTags of 2.3.0a: how many secondary tags show, and the chip width. Widths come from the hidden copies.
+function fitTags(line, chip, tags, more, gap) {
+  const all = tags.reduce((s, w) => s + gap + w, chip);
+  if (all <= line) return { shown: tags.length, chip };
+  let used = chip, k = 0;
+  while (k < tags.length && used + gap + tags[k] + gap + more <= line) { used += gap + tags[k]; k++; }
+  return { shown: k, chip: Math.min(chip, line - gap - more) };
+}
+
+const rowsEl = document.getElementById("rows");
+function render() {
+  document.getElementById("title").innerHTML = `${esc(T.title)}<span class="count">${ROWS.length}</span>`;
+  document.getElementById("fold").setAttribute("aria-label", T.fold);
+  rowsEl.innerHTML = ROWS.map((r, i) => {
+    const has = r.facts.length > 0;
+    const full = r.facts.flatMap((f) => [f.full, f.reason, f.clears].filter(Boolean)).join(", ");
+    const label = [T.open(ref(r), r.title), T.stage[r.stage], full].filter(Boolean).join(", ");
+    const isOpen = open.has(String(r.n));
+    // The details follow the press target and the control, outside the button: a screen reader reaches them after the
+    // control (aria-controls names them), and a tap on them opens nothing.
+    return `<div class="row measuring${has ? "" : " bare"}${isOpen ? " open" : ""}" data-i="${i}">
+      <div class="top">
+        <button class="main" aria-label="${esc(label)}">
+          <span class="title"><span class="n">#${r.n}</span> ${esc(r.title)}</span>
+          <span class="line">${chipHtml(r)}${secondary(r).map((f) => `<span class="tag">${esc(f.term)}</span>`).join("")}<span class="tag more" aria-hidden="true"></span></span>
+        </button>
+        ${has ? `<button class="icon-btn expand" aria-expanded="${isOpen}" aria-controls="details-${r.n}" aria-label="${esc(T.details(ref(r)))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>` : ""}
+      </div>
+      ${has ? `<div class="details" id="details-${r.n}">${detailsHtml(r)}</div>` : ""}
+      <span class="measure" aria-hidden="true">${chipHtml(r)}${secondary(r).map((f) => `<span class="tag">${esc(f.term)}</span>`).join("")}<span class="tag">+9</span></span>
+    </div>`;
+  }).join("");
+  fit();
+}
+
+// One measure per render (or resize): the hidden copies never change with the visible line, so no loop.
+function fit() {
+  for (const row of rowsEl.querySelectorAll(".row")) {
+    const m = [...row.querySelector(".measure").children].map((el) => el.getBoundingClientRect().width);
+    const chipW = m[0], more = m[m.length - 1], tagsW = m.slice(1, -1);
+    const line = row.querySelector(".line");
+    const avail = line.getBoundingClientRect().width;
+    // An open row wraps and shows every tag, so it needs no count.
+    const { shown, chip } = row.classList.contains("open") ? { shown: tagsW.length, chip: chipW } : fitTags(avail, chipW, tagsW, more, 4);
+    const tags = [...line.querySelectorAll(".tag:not(.more)")];
+    tags.forEach((t, i) => { t.style.display = i < shown ? "" : "none"; });
+    const hidden = tags.length - shown;
+    const moreEl = line.querySelector(".more");
+    moreEl.textContent = `+${hidden}`;
+    moreEl.style.display = hidden ? "" : "none";
+    // The primary term truncates first, and at least 48 px of it stays (2.3.0a, Overflow).
+    const term = row.querySelector(".measure .term");
+    const chipMin = term ? chipW - Math.max(0, term.getBoundingClientRect().width - 48) : chipW;
+    line.querySelector(".chip").style.maxWidth = hidden ? `${Math.max(chip, chipMin)}px` : "";
+    row.classList.remove("measuring");
+  }
+}
+
+rowsEl.addEventListener("click", (e) => {
+  const btn = e.target.closest(".expand");
+  if (!btn) return;
+  const row = btn.closest(".row");
+  const r = ROWS[Number(row.dataset.i)];
+  const willOpen = !row.classList.contains("open");
+  // The label stays the same; aria-expanded carries the state.
+  btn.setAttribute("aria-expanded", String(willOpen));
+  // A press stops the exit timer of an earlier close, so a fast open and close never cut the next exit short.
+  clearTimeout(row.closeTimer);
+  if (willOpen) {
+    row.classList.remove("closing");
+    row.classList.add("open");
+    fit();
+  } else {
+    // The line returns to one row with its count at once. The details stay drawn for the exit time and fade out.
+    row.classList.remove("open");
+    row.classList.add("closing");
+    fit();
+    row.closeTimer = setTimeout(() => { row.classList.remove("closing"); }, 320);
+  }
+  if (willOpen) open.add(String(r.n)); else open.delete(String(r.n));
+});
+document.getElementById("fold").addEventListener("click", (e) => {
+  const b = e.currentTarget;
+  const shown = b.getAttribute("aria-expanded") !== "true";
+  b.setAttribute("aria-expanded", String(shown));
+  b.setAttribute("aria-label", shown ? T.fold : T.unfold);
+  rowsEl.style.display = shown ? "" : "none";
+});
+addEventListener("resize", fit);
+render();
+</script>
+</body>
+</html>
