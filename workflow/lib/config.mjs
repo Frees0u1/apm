@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import { ignore } from "../../shared/ignore.mjs";
 import { atomicWrite } from "./atomic-write.mjs";
 import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, VERDICT_LABELS } from "./protocol.mjs";
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
@@ -52,6 +53,7 @@ const DEFAULTS = {
   handoverPreflight: true,
   skillPreflight: true,
   promptLayoutExperiment: false,
+  handoverRulesExperiment: false,
   // Repository guidance for agents (workflow/spec/config.md, "Delivery of `guidance`").
   guidance: "",
   branchPrefix: "agent/issue-",
@@ -201,6 +203,7 @@ function checkScalars(c, raw, errors) {
   else if (raw.skillPreflight === true && c.handoverPreflight !== true) errors.push("skillPreflight: has no effect without handoverPreflight: true");
   else c.skillPreflight = c.skillPreflight && c.handoverPreflight === true;
   if (typeof c.promptLayoutExperiment !== "boolean") errors.push("promptLayoutExperiment: use true or false");
+  if (typeof c.handoverRulesExperiment !== "boolean") errors.push("handoverRulesExperiment: use true or false");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
   if (c.identity === "app" && (typeof c.appSlug !== "string" || !/^[a-z0-9][a-z0-9-]*$/i.test(c.appSlug))) errors.push("appSlug: the GitHub App's slug (its bot login is <appSlug>[bot]), required with identity: app");
   if (typeof c.branchPrefix !== "string" || !c.branchPrefix) errors.push("branchPrefix: required");
@@ -496,6 +499,29 @@ export function repoCheckNames(root) {
   } catch {
     return [];
   }
+}
+
+// The keys the handover rules experiment needs, both repository facts, read from the example file alone (no local
+// profile needed), like repoCheckNames. The file is the one of the primary checkout, not of the branch: an old branch
+// then reads the same key as the engine does. A missing or unreadable file gives the defaults: the experiment is off.
+export function repoExperimentKeys(root) {
+  const keys = { handoverRulesExperiment: false, branchPrefix: DEFAULTS.branchPrefix };
+  let home = root;
+  try {
+    home = primaryRoot(root);
+  } catch (e) {
+    ignore("no primary checkout is known: read the config of this checkout", e);
+  }
+  const { example } = configFiles(home);
+  if (!example) return keys;
+  try {
+    const raw = YAML.parse(fs.readFileSync(example, "utf8"));
+    if (raw?.handoverRulesExperiment === true) keys.handoverRulesExperiment = true;
+    if (typeof raw?.branchPrefix === "string" && raw.branchPrefix) keys.branchPrefix = raw.branchPrefix;
+  } catch (e) {
+    ignore("an unreadable config file keeps the handover rules experiment off", e);
+  }
+  return keys;
 }
 
 export function isTracked(root, rel) {

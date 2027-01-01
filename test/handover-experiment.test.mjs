@@ -243,3 +243,52 @@ test("the follow-up window is 48 hours: pending before, mature at the deadline, 
   assert.equal(late.mature, 1);
   assert.equal(late.mergeRate, 0);
 });
+
+test("rules experiment: the arm is stable for one issue, covers both arms and ignores slug form", async () => {
+  const { rulesAssignment, normalizeRepo, evidenceRequired, rulesIncluded, experimentVersion } = await import("../workflow/lib/handover-experiment.mjs");
+  const a = rulesAssignment("acme/project", 42);
+  assert.equal(a.version, "handover-rules-v1");
+  assert.deepEqual(rulesAssignment("acme/project", 42), a);
+  assert.deepEqual(rulesAssignment("https://github.com/Acme/Project.git", 42), a);
+  assert.deepEqual(rulesAssignment("git@github.com:acme/project.git", 42), a);
+  assert.equal(normalizeRepo("Acme/Project"), "acme/project");
+  assert.deepEqual(new Set(Array.from({ length: 40 }, (_, i) => rulesAssignment("acme/project", i).arm)), new Set(["control", "treatment"]));
+  // Two arms in roughly equal shares.
+  const n = Array.from({ length: 4000 }, (_, i) => rulesAssignment("acme/project", i + 1).arm).filter((x) => x === "control").length;
+  assert.ok(n > 1800 && n < 2200);
+  // The engine gate and the corrections gate read the same arm for the same issue.
+  const on = { handoverRulesExperiment: true, branchPrefix: "agent/issue-" };
+  for (let issue = 1; issue <= 30; issue++) {
+    const control = rulesAssignment("acme/project", issue).arm === "control";
+    assert.equal(rulesIncluded(on, "https://github.com/acme/project", issue), !control);
+    assert.equal(evidenceRequired(on, "acme/project", `agent/issue-${issue}`), !control);
+  }
+  assert.equal(experimentVersion({ template: "t", layout: "l" }).rules, undefined);
+  assert.equal(experimentVersion({ template: "t", layout: "l", rules: "abc" }).rules, "abc");
+});
+
+test("rules experiment: switch off or an unknown issue keeps the rules and the evidence check", async () => {
+  const { rulesAssignment, evidenceRequired, rulesIncluded } = await import("../workflow/lib/handover-experiment.mjs");
+  const control = Array.from({ length: 50 }, (_, i) => i + 1).find((i) => rulesAssignment("acme/project", i).arm === "control");
+  const off = { handoverRulesExperiment: false, branchPrefix: "agent/issue-" };
+  const on = { ...off, handoverRulesExperiment: true };
+  assert.equal(rulesIncluded(off, "acme/project", control), true);
+  assert.equal(evidenceRequired(off, "acme/project", `agent/issue-${control}`), true);
+  assert.equal(evidenceRequired(on, "acme/project", `agent/issue-${control}`), false);
+  for (const branch of ["main", "", null, undefined, "agent/issue-x", "other/issue-1", `agent/issue-${control}-b`]) assert.equal(evidenceRequired(on, "acme/project", branch), true);
+  assert.equal(rulesIncluded(on, "acme/project", null), true);
+});
+
+test("rules experiment: the issue comes from the branch, its dashed form or the Closes line of the body", async () => {
+  const { issueOfPr, rulesAssignment, evidenceRequired } = await import("../workflow/lib/handover-experiment.mjs");
+  assert.equal(issueOfPr("agent/issue-", "agent/issue-12"), 12);
+  assert.equal(issueOfPr("agent/issue-", "agent-issue-12"), 12);
+  assert.equal(issueOfPr("agent/issue-", "feature/x", "text\n\nCloses #34\n"), 34);
+  assert.equal(issueOfPr("agent/issue-", "agent/issue-12", "Closes #34"), 12);
+  for (const [branch, body] of [["feature/x", ""], ["agent/issue-x", "Closes #x"], ["agent/issue-12-b", "see Closes #3 here"], [null, null]]) assert.equal(issueOfPr("agent/issue-", branch, body), null);
+  const on = { handoverRulesExperiment: true, branchPrefix: "agent/issue-" };
+  const control = Array.from({ length: 60 }, (_, i) => i + 1).find((i) => rulesAssignment("acme/project", i).arm === "control");
+  assert.equal(evidenceRequired(on, "acme/project", `agent-issue-${control}`), false);
+  assert.equal(evidenceRequired(on, "acme/project", "feature/x", `Closes #${control}`), false);
+  assert.equal(evidenceRequired(on, "acme/project", "feature/x", ""), true);
+});
