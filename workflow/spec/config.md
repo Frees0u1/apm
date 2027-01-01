@@ -40,6 +40,7 @@ After a GitHub repository rename, update the checkout's `origin` and the reposit
 ## Eva experiment permissions
 
 [Project Eva](../../docs/project-eva/README.md#experimental-scope) defines the contract. The permission gate is available. Three experiment features use it: `npm run eva:cases` and `npm run eva:replay` need the `replay` capability. `npm run eva:intake` needs the `issueIntake` capability and the `replay` capability, because it reads the replay result and the case store. See [Replay case store](report.md#replay-case-store), [Replay command](report.md#replay-command) and [Intake command](report.md#intake-command) for their limits, cleanup and recovery steps.
+Live publication of `npm run eva:intake` is off by default. It needs the flag `--live`, the `issueIntake` grant and the supervisor mode `autopilot`, all three. To revoke it, omit `--live`, switch the mode away from `autopilot`, or remove `issueIntake` from the grant. See [Live publisher](report.md#live-publisher).
 Only a local maintainer can opt in through `repos.<owner/repo>.experiments.eva` in `settings.yml`. Edit the file by hand.
 The node is closed. Its keys are `enabled` and the capabilities `replay`, `issueIntake`, `strategyTrials` and `rollout`.
 Each value is `true` or `false`. Each key defaults to false.

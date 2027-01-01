@@ -388,3 +388,29 @@ test("issueDraft is pure and asks for a regression test", () => {
   assert.deepEqual([d.key, d.priority, d.origin], ["k1", "P3", "eva"]);
   assert.match(d.body, /regression test/);
 });
+
+test("channel: the live channel uses its own journal and pause files, and the simulated files are not read or written", async () => {
+  grant();
+  const p = proposal("k1");
+  const r = await run(p, createFakePublisher({}), { channel: "live" });
+  assert.equal(r.status, "published");
+  assert.deepEqual(names(), ["live-journal.json"]);
+  assert.equal(readJournal({ env, slug: SLUG, channel: "live" }).entries.length, 1);
+  assert.equal(readJournal({ env, slug: SLUG }).entries.length, 0, "the simulated journal stays empty");
+  const paused = await run(proposal("k2"), createFakePublisher({ create: ["timeout"], find: ["fail"] }), { channel: "live", maxAttempts: 1 });
+  assert.equal(paused.status, "paused");
+  assert.deepEqual(names(), ["live-journal.json", "live-paused.json"]);
+  assert.equal(readPause({ env, slug: SLUG }), null);
+  assert.equal(readPause({ env, slug: SLUG, channel: "live" }).key, "k2");
+  assert.throws(() => readJournal({ env, slug: SLUG, channel: "other" }), /"simulated" or "live"/);
+});
+
+test("since: a lookup after an intent passes the intent time less one hour to findByKey", async () => {
+  grant();
+  const seen = [];
+  const inner = createFakePublisher({ create: ["timeout"] });
+  const pub = { create: inner.create, findByKey: (key, o) => (seen.push(o.since), inner.findByKey(key, o)) };
+  const r = await run(proposal("k1"), pub);
+  assert.equal(r.status, "published");
+  assert.deepEqual(seen, [at(NOW - HOUR)]);
+});

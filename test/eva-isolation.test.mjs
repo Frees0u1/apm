@@ -566,7 +566,7 @@ test("eva:intake: the command statically imports only Node built-ins and the gat
   assert.ok(reached.has("workflow/lib/eva-gate.mjs"), "the walk sees the gate");
   assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), []);
   // The experiment modules and the supervisor mode module load only through import() calls of the command.
-  for (const mod of ["intake-journal", "intake-limits", "case-store", "replay", "intake"]) assert.ok(src.includes(`import("./experiments/${mod}.mjs")`), mod);
+  for (const mod of ["intake-journal", "intake-limits", "case-store", "replay", "intake", "intake-publish"]) assert.ok(src.includes(`import("./experiments/${mod}.mjs")`), mod);
   assert.ok(src.includes('import("../../workflow/lib/supervisor-mode.mjs")'));
   // Control: the same walk finds the library when it starts there, so a static edge to it would fail the check above.
   assert.ok([...walkImports(PACKAGE_ROOT, ["scripts/eva/experiments/intake-limits.mjs"])].some((f) => EXPERIMENT.test(f)));
@@ -638,5 +638,34 @@ test("eva:intake: with no grant, another repository, another capability or no re
     assert.equal((await intakeMain(ok, ["--repo", SLUG])).code, 1);
   } finally {
     for (const m of [none, wrong, off, noReplay, ok]) m.cleanup();
+  }
+});
+
+test("eva:intake --live: with no grant, or another repository or capability, it makes no gh call, loads no module, reads no label and makes no file", async () => {
+  const none = machine();
+  const wrong = machine();
+  const noReplay = machine();
+  try {
+    loadVariant(wrong, "stack-go", { settings: { repos: { [OTHER]: { experiments: { eva: { enabled: true, replay: true, issueIntake: true } } } } } });
+    loadVariant(noReplay, "stack-go", { settings: { repos: { [SLUG]: { experiments: { eva: { enabled: true, replay: false, issueIntake: true } } } } } });
+    for (const [name, m] of [["no grant", none], ["a grant for another repository", wrong], ["no replay grant", noReplay]]) {
+      const before = snapshot(m.base);
+      const spy = { gh: 0, loadLive: 0, labels: 0, load: 0, read: 0, err: "" };
+      const code = await intakeCommand(["--repo", SLUG, "--live"], {
+        env: m.env,
+        gh: async () => (spy.gh++, ""),
+        loadLive: async () => (spy.loadLive++, {}),
+        labels: async () => (spy.labels++, { priority: "Priority:P3", triage: "Triage" }),
+        load: async () => (spy.load++, {}),
+        readFile: () => (spy.read++, "{}"),
+        err: { write: (s) => (spy.err += s) },
+      });
+      assert.equal(code, 1, name);
+      assert.match(spy.err, /eva:intake is off:/, name);
+      assert.deepEqual({ ...spy, err: "" }, { gh: 0, loadLive: 0, labels: 0, load: 0, read: 0, err: "" }, `${name}: no effect at all`);
+      assert.deepEqual(snapshot(m.base), before, `${name}: no file made`);
+    }
+  } finally {
+    for (const m of [none, wrong, noReplay]) m.cleanup();
   }
 });
