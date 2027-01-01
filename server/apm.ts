@@ -24,11 +24,12 @@ import { compactInbox, compactRun, compactRuns, compactRuntime } from "./compact
 import { createPageCache } from "./page-cache.ts";
 import { compactForYou, forYouOf, type ForYouRecords } from "./for-you.ts";
 import { lineAtSchema, lineBriefSchema } from "../shared/agents-line.ts";
-import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, MERGED_PAGE, notifyLogSchema, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type AttentionPage, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock, type RunsPage } from "../shared/panel.ts";
+import { attentionPageSchema, changeErrors, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckSchema, inboxSchema, runsFeedSchema, runtimeFeedSchema, inboxItems, liveInboxSchema, liveRunsSchema, liveRuntimeSchema, liveSidebarSchema, liveStatusSchema, MERGED_PAGE, panelSupervisorMode, parseNonBlockingWait, permissionViewSchema, RUNS_PAGE, runsPageSchema, type AttentionPage, type ConfigView, type EngineStatus, type AskDraft, type ForYou, type ForYouFeed, type HostState, type Inbox, type IntakeDraftEdit, type LiveSidebar, type Panel, type PermissionView, type ProviderBlock, type RunsPage } from "../shared/panel.ts";
 import { followUpActions } from "./follow-up-actions.ts";
 import { windowSpeedSample, type QuotaWindow } from "../shared/burn-rate.ts";
 import { quotaWindowsOf } from "./quota-history.ts";
 import { refusalOf, runWorkHandoff } from "./work-handoff.ts";
+import { configReads } from "./config-reads.ts";
 export { refusalOf };
 
 export type ApmDeps = {
@@ -722,9 +723,7 @@ export function createApm(deps: ApmDeps) {
     },
     // The permission panel's lists. The one-shot fallback prints the whole config view, so only the two keys are taken.
     permissions: async (repo: string): Promise<PermissionView> => { const { permissionRules, permissionEntries } = (await pollRead(repo, "permission-view")) as PermissionView; return permissionViewSchema.parse({ permissionRules, permissionEntries }); },
-    explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
-    // The notification log, newest first (`notify log --json`): read when the page opens, so the one-shot CLI is enough.
-    notifyLog: async (repo: string) => ({ entries: notifyLogSchema.parse((await readOnly(repo, ["notify", "log", "--json"])).json) }),
+    ...configReads(readOnly),
     readOnly,
     forYouNow: async (repo: string) => {
       if ((prLists.get(repo)?.at ?? null) === null) await readPrList(repo, false);

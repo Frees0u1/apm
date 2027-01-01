@@ -23,6 +23,8 @@ Setup
                                             the selected profile, then runtime overrides; --sources names the layer
                                             and the profile selection behind every value;
                                             --view --json: the sources, profiles and permission grants as one object
+  config --keys [--json]                    one row for each key: value, level (kit, repo, machine), layer, file label,
+                                            key path in the file and change path (pr, board, hand, none)
   config get <key> [--json]                 one effective value
   config explain <key> [--json]             the home file of a key, any runtime override and the chain of values,
                                             layer by layer, and which one wins
