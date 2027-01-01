@@ -130,10 +130,15 @@ test("the draft CLI exits 1 for a Reviewer findings test: row without evidence",
     git("add", ".");
     git("commit", "-q", "-m", "change");
     const bin = path.resolve("bin/apm-flow.mjs");
+    // The draft form looks up the branch's PR for verifier fails; the stub says the fixture branch has none.
+    const stubs = path.join(dir, "bin");
+    fs.mkdirSync(stubs);
+    fs.writeFileSync(path.join(stubs, "gh"), "#!/usr/bin/env node\nconsole.error(\"no pull requests found for branch\");\nprocess.exitCode = 1;\n", { mode: 0o755 });
     const cli = (body) => {
       const f = path.join(dir, "b.md");
       fs.writeFileSync(f, body);
-      return spawnSync(process.execPath, [bin, "corrections", "--body-file", f, "--base", "HEAD~1"], { cwd: repo, encoding: "utf8" });
+      return spawnSync(process.execPath, [bin, "corrections", "--body-file", f, "--base", "HEAD~1"],
+        { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: stubs + path.delimiter + process.env.PATH } });
     };
     const r = cli(rf("x", "abc", T));
     assert.equal(r.status, 1, r.stderr);
