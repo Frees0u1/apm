@@ -54,27 +54,31 @@ function writeInputs(keys = ["k1", "k2"]) {
   fs.writeFileSync(path.join(replayDir(), "cases.json"), `${JSON.stringify({ v: 1, kind: "eva.case-store", repository: SLUG, cases: [] })}\n`);
 }
 
+const realLoad = async () => {
+  const [journal, limits, store, replay, check, mode] = await Promise.all([
+    import("../scripts/eva/experiments/intake-journal.mjs"),
+    import("../scripts/eva/experiments/intake-limits.mjs"),
+    import("../scripts/eva/experiments/case-store.mjs"),
+    import("../scripts/eva/experiments/replay.mjs"),
+    import("../scripts/eva/experiments/intake.mjs"),
+    import("../workflow/lib/supervisor-mode.mjs"),
+  ]);
+  return { journal, limits, store, replay, check, mode };
+};
+
 // Runs the command with fake effects. `over` replaces any of them. The sleeps are recorded and take no time.
 async function cmd(argv, over = {}) {
-  const calls = { load: 0, read: [], sleeps: [], out: "", err: "" };
+  const calls = { load: 0, read: [], sleeps: [], revisions: 0, out: "", err: "" };
   const code = await main(["--repo", SLUG, "--report", path.join(tmp, "report.json"), ...argv], {
     env,
     clock: () => NOW,
     sleep: async (ms) => void calls.sleeps.push(ms),
     cwd: tmp,
-    revision: () => REV,
+    revision: () => (calls.revisions++, REV),
     readFile: (f) => (calls.read.push(f), fs.readFileSync(f, "utf8")),
     load: async () => {
       calls.load++;
-      const [journal, limits, store, replay, check, mode] = await Promise.all([
-        import("../scripts/eva/experiments/intake-journal.mjs"),
-        import("../scripts/eva/experiments/intake-limits.mjs"),
-        import("../scripts/eva/experiments/case-store.mjs"),
-        import("../scripts/eva/experiments/replay.mjs"),
-        import("../scripts/eva/experiments/intake.mjs"),
-        import("../workflow/lib/supervisor-mode.mjs"),
-      ]);
-      return { journal, limits, store, replay, check, mode };
+      return realLoad();
     },
     out: { write: (s) => (calls.out += s) },
     err: { write: (s) => (calls.err += s) },
@@ -166,16 +170,23 @@ test("AC-3: the day ledger stops a second run of the same UTC day and starts aga
 });
 
 test("AC-3: the ledger counts a slot before create runs, and a damaged or foreign ledger refuses the run and stays", async () => {
-  let seen = null;
+  const seen = [];
   const r = await cmd([...fast, "--max-issues", "1"], {
-    readFile: (f) => {
-      // The recheck before the attempt runs after the reservation and before create.
-      if (f.endsWith("report.json") && fs.existsSync(path.join(intakeDir(), "quota.json"))) seen = readIntake("quota.json").published;
-      return fs.readFileSync(f, "utf8");
+    load: async () => {
+      const mods = await realLoad();
+      // Wraps the simulated publisher to read the ledger at the moment create is called.
+      const journal = {
+        ...mods.journal,
+        createSimulatedPublisher: (a) => {
+          const p = mods.journal.createSimulatedPublisher(a);
+          return { ...p, create: (draft, o) => (seen.push(fs.existsSync(path.join(intakeDir(), "quota.json")) ? readIntake("quota.json").published : 0), p.create(draft, o)) };
+        },
+      };
+      return { ...mods, journal };
     },
   });
   assert.equal(r.code, 0, r.err);
-  assert.equal(seen, 1, "the slot was in the ledger before create");
+  assert.deepEqual(seen, [1], "the slot was in the ledger before create");
   const ledger = path.join(intakeDir(), "quota.json");
   for (const text of ["{not json", JSON.stringify({ v: 1, kind: "eva.intake-quota", repository: OTHER, day: "2027-01-10", published: 0 })]) {
     fs.writeFileSync(ledger, text);
@@ -330,6 +341,7 @@ test("AC-6: after a restart with an intent entry whose issue exists, the next ru
   assert.equal(readIntake("journal.json").entries.find((e) => e.key === "k1").issue, 7);
   // The other proposal is published as a new simulated issue after the reconciled one.
   assert.deepEqual(sim.issues.map((i) => i.key), ["k1", "k2"]);
+  assert.equal(readIntake("quota.json").published, 1, "the reconcile of k1 used no slot, only the new issue of k2 did");
 });
 
 test("AC-6: the command has no flag that selects another publisher", async () => {
@@ -352,4 +364,33 @@ test("a standing pause stops the run with exit 0 and names the reason, and a mis
   const none = await cmd(fast);
   assert.equal(none.code, 1);
   assert.match(none.err, /no proposals result/);
+});
+
+test("an intent key that the recheck rejects, and an intent whose issue is found by key, use no slot", async () => {
+  // k1 has an intent entry from an earlier run, and its proposal is stale at the current revision. k2 is fresh.
+  const stale = { ...proposal("k1"), revision: "b".repeat(40) };
+  const report = { collectors: [{ id: "proposals", result: { v: 2, kind: "eva.proposals", repository: SLUG, proposals: [stale, proposal("k2")] } }] };
+  fs.writeFileSync(path.join(tmp, "report.json"), JSON.stringify(report));
+  fs.mkdirSync(intakeDir(), { recursive: true });
+  const entry = { key: "k1", fingerprint: "f-k1", state: "intent", attempts: 1, intentAt: at(NOW - HOUR), updatedAt: at(NOW - HOUR), issue: null, evidence: { issues: [], prs: [] } };
+  fs.writeFileSync(path.join(intakeDir(), "journal.json"), `${JSON.stringify({ v: 1, kind: "eva.intake-journal", repository: SLUG, entries: [entry] })}\n`);
+  for (let run = 1; run <= 2; run++) {
+    fs.rmSync(path.join(intakeDir(), "quota.json"), { force: true });
+    const r = await cmd([...fast, "--max-issues", "1"]);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /skipped k1: stale/, `run ${run}`);
+    assert.equal(readIntake("quota.json").published, 1, `run ${run}: only k2 took a slot`);
+    fs.rmSync(path.join(intakeDir(), "simulated.json"), { force: true });
+    // The entry of k2 goes, so that the next run starts from the same state.
+    const journal = readIntake("journal.json");
+    fs.writeFileSync(path.join(intakeDir(), "journal.json"), `${JSON.stringify({ ...journal, entries: journal.entries.filter((e) => e.key === "k1") })}\n`);
+  }
+});
+
+test("the revision is read once for a run and again for none of the rechecks", async () => {
+  const r = await cmd(fast);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.revisions, 1);
+  const given = await cmd([...fast, "--revision", REV]);
+  assert.equal(given.revisions, 0, "control: a given --revision starts no git");
 });

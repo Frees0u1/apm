@@ -955,7 +955,7 @@ The command has no flag that selects a publisher.
 
 When a limit is spent, the run stops and exits 0. The output names the limit in `stopped:`.
 
-**Day ledger.** `quota.json` in the `issueIntake` folder holds `{ v: 1, kind: "eva.intake-quota", repository, day, published }`. `day` is the UTC date from the clock. The command writes the ledger with an atomic write before each `publishProposal` call, so a crash during the call still counts one slot. The gate and the signal are checked again before the rename. A reconcile of an `intent` entry also takes a slot, even when it finds the issue. A new UTC day starts at 0. A damaged ledger, or a ledger of another repository, refuses the run before any write and stays as it is.
+**Day ledger.** `quota.json` in the `issueIntake` folder holds `{ v: 1, kind: "eva.intake-quota", repository, day, published }`. `day` is the UTC date from the clock. The command takes one slot for each `publishProposal` call that reaches `create`. It writes the ledger with an atomic write just before the first `create` of the call, after the journal saved the `intent`. A crash during the call still counts the slot. A retry of `create` in the same call takes no second slot. A call that ends before `create` takes no slot: an `intent` key that the recheck rejects, or an `intent` whose issue is found by key. The gate and the signal are checked again before the rename. A new UTC day starts at 0. A damaged ledger, or a ledger of another repository, refuses the run before any write and stays as it is.
 
 **Candidates.** The command checks the eligibility of all proposals with the journal entries as open work and lineage. The keys with an `intent` entry come first, so that the journal reconciles them by key. The eligible proposals follow, in the order of the proposals. `publishProposal` reads the inputs again, with a fresh `now`, before each attempt. If a result is `paused`, the run stops and exits 0. The output names the reason. A standing `paused.json` stops the run before the first slot is reserved, so a paused run does not use the ledger of the day.
 
@@ -963,7 +963,7 @@ When a limit is spent, the run stops and exits 0. The output names the limit in 
 
 **Run lock.** `intake.lock` in the `issueIntake` folder holds the pid, with the rules of the [replay lock](#replay-command). A live lock refuses a second run and `--prune-only` with exit 1. A stale lock is taken over. The command removes the lock at the end, also after an error.
 
-**Cancellation and revocation.** The first SIGINT, SIGTERM or SIGHUP aborts the run through the signal that goes to `publishProposal`. A second signal exits with 130. The command starts no child process. It checks both grants before each proposal and after each wait, and the journal checks the grant before each read and write. A revoked grant stops the run with exit 1.
+**Cancellation and revocation.** The first SIGINT, SIGTERM or SIGHUP aborts the run through the signal that goes to `publishProposal`. A second signal exits with 130. The command starts no child process, except one `git rev-parse HEAD` when `--revision` is not given. It reads the revision once after the gate, and every recheck uses that value. It checks both grants before each proposal and after each wait, and the journal checks the grant before each read and write. A revoked grant stops the run with exit 1.
 
 **Exit codes.** 0 for a complete run, including a spent limit, a pause and an empty candidate list, and for a prune. 1 for a refusal, a mode of `idle`, an abort, a revoked grant or an error.
 

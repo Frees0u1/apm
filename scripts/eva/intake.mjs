@@ -73,7 +73,7 @@ const DEFAULT_DEPS = {
 };
 
 // The first SIGINT, SIGTERM or SIGHUP aborts the run: the publisher call stops and the command releases the lock.
-// A second signal exits with 130. The command starts no child process.
+// A second signal exits with 130. The command starts no child process, except one `git rev-parse HEAD` when --revision is not given.
 export function handleSignals({ proc, ctl, exit }) {
   let signals = 0;
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
@@ -104,7 +104,7 @@ function gather(d, opts, mods, signal) {
     proposals,
     replay: mods.replay.readReplay({ env: d.env, slug: opts.repo, signal }),
     cases: entries,
-    currentRevision: opts.revision ?? d.revision(d.cwd),
+    currentRevision: opts.revision,
     now: d.clock(),
     openWork: opts.openWork ? readList(d, opts.openWork, "open-work") : [],
     decisions: opts.decisions ? readList(d, opts.decisions, "decisions") : [],
@@ -138,6 +138,8 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
     if (modeOf() === "idle") throw new Error("the supervisor mode is idle: intake publishes nothing");
   };
   guard();
+  // The revision is read once, after the gate, and every recheck uses the same value.
+  const run = { ...opts, revision: opts.revision ?? d.revision(d.cwd) };
   state.lock = mods.limits.acquireLock({ env: d.env, slug: opts.repo });
   const reservations = mods.limits.createReservations({ env: d.env, slug: opts.repo, limits, clock: d.clock, signal });
   // A standing pause covers every key. Stop before any slot is reserved, so that a paused run does not use up the day's ledger.
@@ -147,14 +149,22 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
     return 0;
   }
   const journalOf = () => mods.journal.readJournal({ env: d.env, slug: opts.repo, signal });
-  const candidates = candidatesOf(gather(d, opts, mods, signal), journalOf(), mods);
+  const candidates = candidatesOf(gather(d, run, mods, signal), journalOf(), mods);
   const inner = mods.journal.createSimulatedPublisher({ env: d.env, slug: opts.repo });
+  // One slot for each publishProposal call that reaches create: a call that ends at the recheck, or that finds the issue by key,
+  // uses none. `slot` is true once this call has one.
+  let slot = false;
   // The third check point. A stop here aborts the run, so the journal does not turn it into a retry or a pause.
   const publisher = {
     findByKey: (key, o) => inner.findByKey(key, o),
     create: async (draft, o) => {
       try {
         guard();
+        if (!slot) {
+          const limit = reservations.reserve();
+          if (limit !== true) throw new Error(`the ${limit} limit is spent`);
+          slot = true;
+        }
       } catch (e) {
         ctl.abort(e);
         throw e;
@@ -164,7 +174,6 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
   };
   let published = 0;
   let stopped = null;
-  let spentSlot = false;
   for (const proposal of candidates) {
     const spent = reservations.spent();
     if (spent) {
@@ -172,19 +181,16 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
       break;
     }
     // The pause between two publications. A grant or a mode that changed during the wait stops the run at the guard.
-    if (spentSlot) await d.sleep(limits.minIntervalMs, signal);
+    if (slot) await d.sleep(limits.minIntervalMs, signal);
     guard();
-    const limit = reservations.reserve();
-    if (limit !== true) {
-      stopped = limit;
-      break;
-    }
+    // `slot` stays true from the last call that made an issue, for the wait above. It is reset after the wait.
+    slot = false;
     const r = await mods.journal.publishProposal({
       env: d.env,
       slug: opts.repo,
       proposal,
       publisher,
-      recheck: async () => gather(d, opts, mods, signal),
+      recheck: async () => gather(d, run, mods, signal),
       clock: d.clock,
       maxAttempts: limits.maxAttempts,
       signal,
@@ -194,7 +200,6 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
       stopped = "paused";
       break;
     }
-    spentSlot = r.status === "published" && !r.reused;
     if (r.status === "ineligible") {
       d.out.write(`skipped ${r.key}: ${r.reason}\n`);
       continue;
