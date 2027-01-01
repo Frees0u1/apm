@@ -467,7 +467,8 @@ Work
                                             with no row; exit 1 with the list, \`ok\`
                                             otherwise. The second form reads a
                                             draft body from <f> and the diff against <ref>. Both artifacts and
-                                            work handback check supplied \`Capture:\` and \`Prototype:\` lines.
+                                            work handback check a supplied \`Capture:\` line. Only
+                                            --design checks \`Prototype:\` lines; other checks ignore them.
                                             --design requires at least one of these lines.
   skills check <pr> [--json]                the writing and design skills the PR requires, the ones its issue's
                                             implementer runs loaded, and the missing ones, each with a reason
