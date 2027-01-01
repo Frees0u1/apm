@@ -9,7 +9,7 @@ import { ignore } from "../shared/ignore.mjs";
 import { bannerRoles, MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-actions";
 import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
-import { linkKeyActivates } from "./link-key";
+import { linkKeyHandler, type KeyEv } from "./link-key";
 import { issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipContent } from "./info-tip";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { clampPercent, PERCENT_ACTION_STEP, PERCENT_MAX, PERCENT_MIN, percentAt, percentStep, SLIDER_THUMB, thumbCenter } from "./thresholds";
@@ -41,18 +41,10 @@ export const open = (url: string) => void openExternalUrl(url).catch((e) => igno
 export const touchBox = { minWidth: 44, minHeight: 44 } as const;
 
 // Enter on a web link-role control without an href (see link-key.ts). Spread it on a raw Pressable; Press does it itself.
-// `next` is the caller's own onKeyDown: it runs first, and the two are chained, not replaced.
-// A key that a focusable child of the link sends up (its own Enter) is the child's: only the link's own focus counts.
-type KeyEv = { key: string; repeat?: boolean; preventDefault?(): void; target?: unknown; currentTarget?: unknown };
+// The handler and its rules (chaining, default-prevented, child keys) are `linkKeyHandler` in link-key.ts; native keeps only the caller's own.
 export function linkKeyDown(role: string | undefined, disabled: boolean, hasHref: boolean, onPress: (() => void) | null | undefined, next?: (e: KeyEv) => void) {
   if (Platform.OS !== "web") return next ? { onKeyDown: next } : {};
-  return {
-    onKeyDown: (e: KeyEv) => {
-      next?.(e);
-      if (e.target !== e.currentTarget) return;
-      if (onPress && linkKeyActivates(role, e.key, !!e.repeat, disabled, hasHref)) { e.preventDefault?.(); onPress(); }
-    },
-  };
+  return { onKeyDown: linkKeyHandler(role, disabled, hasHref, onPress, next) };
 }
 
 // A truncated list's "+n more" link to the full list on GitHub.
