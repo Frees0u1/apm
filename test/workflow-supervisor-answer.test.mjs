@@ -139,7 +139,12 @@ test("#2774: needsCaptureCheck looks at program and script words, not paths or p
     "npm run snapshot", "npm run screenshots", "npx capture-it", "node scripts/x-snapshot.mjs", "python3 tools/screen.py", "make snapshot",
     "./scripts/take-screenshot.sh", "nice npm run snapshot", "bash -c 'npm run snapshot'", "find . -exec screencapture {} \\;",
     "echo x | xargs snapshot", "eval npm run snapshot", "sed -e 's/a/b/e' snapshot.sh", "sed '1e screencapture' f", "sed -f snapshot.sed f",
-    "cat scripts/snapshot.sh | sh", "bash < tools/screen.sh", "echo $(npm run x)", "cat <<EOF\nx\nEOF", "echo 'unterminated", "", "   ", null,
+    "caffeinate screencapture -x a.png", "arch -arm64 screencapture a.png", "watch -n1 screencapture a.png", "uv run tools/screen.py",
+    "osascript -e 'do shell script \"screencapture a.png\"'",
+    "export X=screencapture; sh -c '$X'", "env X=screencapture sh -c '$X'", "X=screencapture python3 -c 'import os; os.system(os.environ[\"X\"])'",
+    "echo screencapture > t.sh; sh t.sh", "echo screencapture | xargs -I% %", "echo screencapture | xargs -I% sh -c %",
+    "sed 's_x_screencapture_e' f", "sed 's%a%b%e' snapshot.sh", "sed -n '\\%x%e screencapture' f", "sed 's/a/screencapture/ge' f",
+    "rg --pre screencapture x .", "cat scripts/snapshot.sh | sh", "bash < tools/screen.sh", "echo $(npm run x)", "cat <<EOF\nx\nEOF", "echo 'unterminated", "", "   ", null,
   ]) {
     assert.equal(needsCaptureCheck(s), true, String(s));
   }

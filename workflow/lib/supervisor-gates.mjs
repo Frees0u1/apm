@@ -502,50 +502,62 @@ export function targetPending(dir, run, request) {
   return Boolean(pendingTarget(stateOf(dir), run, request));
 }
 
-// A request that is, or might be, a screen capture needs `eligibleCapture` before the supervisor may allow it. The words
-// count only where they can name what runs: the program word, and every argument of a runner (the script or target can be
-// any of them) or of a program that runs code from its arguments. A file path or a plain `sed` script does not count. Text
-// the gate cannot read counts as a possible capture: the check fails closed.
+// A request that is, or might be, a screen capture needs `eligibleCapture` before the supervisor may allow it. The gate
+// fails closed. The arguments of a program count as data only for the short list below, whose programs do not run their
+// arguments. Every other program (a runner, a wrapper the gate does not know, an interpreter) has all its words checked.
+// A line of several commands is checked as a whole when one of them can run code, because one command can write the
+// capture word and another can run it. Text the gate cannot read counts as a possible capture.
 const CAPTURE_WORDS = /screen|capture|snapshot/i;
-const RUNNERS = new Set(["npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "node", "tsx", "ts-node", "python", "python2", "python3", "make", "just",
-  "sh", "bash", "zsh", "dash", "ksh", "source", ".", "ruby", "perl", "php", "lua", "java", "go", "cargo", "gradle", "mvn", "bundle", "rake"]);
-const RUNS_ARGS = new Set(["eval", "xargs", "parallel", "busybox", "toybox", "awk", "gawk", "mawk", "nawk", "perl", "ruby", "env"]);
+const DATA_PROGRAMS = new Set(["sed", "find", "rg", "cp", "mv", "rm", "mkdir", "touch", "ln", "chmod", "git", "gh", "grep", "cat", "ls", "head", "tail", "wc", "echo", "printf",
+  "diff", "cut", "tr", "uniq", "stat", "file", "test", "[", "true", "false", "pwd", "cd", "jq", "tee", "sleep", "basename", "dirname", "realpath"]);
 const FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/;
-// A `sed` word that can run a command: the GNU `e` command, or the `e` flag of `s///`. `-f` reads a script the gate cannot see.
-const SED_EXEC = /(?:^|[;{}\s!$\d])e(?:\s|$|;|})|[/|#,:][gpiImM\d]*e[gpiImM\d]*(?:[;}\s]|$)/;
-const sedRunsCode = (args) => args.some((a) => a === "-f" || /^-[A-Za-z]*f/.test(a) || a.startsWith("--file") || SED_EXEC.test(a));
 const hasCapture = (words) => words.some((w) => CAPTURE_WORDS.test(w));
+const headOf = (w) => String(w[0] ?? "").split("/").pop();
 
-// One run of a command (wrappers and `sh -c` strings already looked through): does a program or script word name a capture?
+// A `sed` script word the gate cannot prove harmless: a standalone `e` (the GNU `e` command, or the `e` flag of `s` with any
+// delimiter, also after other flags such as `ge`). `-f` reads a script the gate cannot see. The test is loose on purpose: it
+// only matters for a line that also names a capture word.
+const SED_EXEC = /(?:^|[^A-Za-z0-9])[gpiImM0-9]*e(?:[^A-Za-z0-9]|$)/;
+const sedRunsCode = (args) => args.some((a) => a === "-f" || /^-[A-Za-z]*f/.test(a) || a.startsWith("--file") || SED_EXEC.test(a.startsWith("-") ? a.replace(/^--?[A-Za-z-]*/, "") : a));
+
+// Whether the arguments of a listed program are not data for it: `sed` with a script that can run a command, `find -exec`, `rg --pre`.
+function runsItsArgs(head, args) {
+  if (head === "find") return args.some((a) => FIND_EXEC.test(a));
+  if (head === "rg") return args.some((a) => a.startsWith("--pre"));
+  return head === "sed" && sedRunsCode(args);
+}
+
+// One run of a command (wrappers and `sh -c` strings already looked through): does a word name a capture that can run?
 function runMightCapture(w) {
-  const head = String(w[0] ?? "").split("/").pop();
-  const args = w.slice(1);
-  if (CAPTURE_WORDS.test(w[0] ?? "")) return true;
-  if ((RUNNERS.has(head) || RUNS_ARGS.has(head)) && hasCapture(args)) return true;
-  if (head === "find") return args.some((a) => FIND_EXEC.test(a)) && hasCapture(args);
-  return head === "sed" && sedRunsCode(args) && hasCapture(args);
+  const head = headOf(w);
+  if (CAPTURE_WORDS.test(w[0] ?? "") || /[$`]/.test(w[0] ?? "")) return true;
+  return (!DATA_PROGRAMS.has(head) || runsItsArgs(head, w.slice(1))) && hasCapture(w.slice(1));
 }
 
 const unreadableSimple = (s) => s.hasSubstitution || s.hasBrace || s.hasHeredoc || s.redirects.some((r) => /<</.test(r.op)) || s.words.length === 0;
 
 function simpleMightCapture(s) {
   if (unreadableSimple(s)) return true;
-  // The raw program word of each wrapper level (`./scripts/snapshot.sh` keeps its path here).
+  // Everything in front of the program the wrappers start: the wrapper words, options and `NAME=value` words (`./scripts/snapshot.sh` keeps its path here).
+  const prefix = s.words.slice(0, s.words.length - wrapperChain(s.words).left.at(-1));
   const chain = wrapperChain(s.words).left.map((n) => s.words[s.words.length - n]);
-  if (hasCapture(chain) || chain.some((w) => /[$`]/.test(w))) return true;
+  if (hasCapture(prefix) || hasCapture(chain) || chain.some((w) => /[$`]/.test(w)) || s.env.some((e) => CAPTURE_WORDS.test(e.value))) return true;
   if ((throughXargs(s.words) || wrapsCodeString(s.words)) && hasCapture(s.words)) return true;
   return runs(s.words).some(runMightCapture);
 }
 
-// An interpreter with no script word reads its code from stdin (`cat snapshot.sh | sh`, `sh < snapshot.sh`): the script name sits in another word.
-const readsStdinCode = (s) => runs(s.words).some((w) => RUNNERS.has(String(w[0] ?? "").split("/").pop()) && w.slice(1).every((a) => a.startsWith("-")));
+// Whether a simple command can run code that another word of the line supplies (stdin, a file the line writes, a variable).
+const mightRunCode = (s) => runs(s.words).some((w) => !DATA_PROGRAMS.has(headOf(w)) || runsItsArgs(headOf(w), w.slice(1)));
+const redirectsCapture = (s) => s.redirects.some((r) => r.target != null && CAPTURE_WORDS.test(r.target));
 
 export function needsCaptureCheck(subject) {
   if (typeof subject !== "string" || subject.trim() === "") return true;
   const tree = parseCommand(subject);
   if (!tree) return true;
   const parts = simples(tree);
-  return parts.some(simpleMightCapture) || (CAPTURE_WORDS.test(subject) && parts.some(readsStdinCode));
+  if (parts.some(simpleMightCapture)) return true;
+  if (parts.some((s) => mightRunCode(s) && redirectsCapture(s))) return true;
+  return parts.length > 1 && CAPTURE_WORDS.test(subject) && parts.some(mightRunCode);
 }
 
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
