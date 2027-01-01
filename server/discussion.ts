@@ -87,7 +87,7 @@ function decisionFactLines(decision: Decision): string[] {
   return lines;
 }
 
-export type MachineDiscussionContext = { key: string; decision: Decision; repos: { repo: string; id: string }[] };
+type MachineDiscussionContext = { key: string; decision: Decision; repos: { repo: string; id: string }[] };
 
 // A machine decision has no issue or PR and no checkout: the message holds the decision and the repositories that hold it.
 export function buildMachineDiscussionPrompt({ decision, repos }: MachineDiscussionContext): string {
