@@ -199,7 +199,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 // `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
 // the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
 const HOME_OF_TOP = {
-  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "testContainer"],
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
   settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier", "mcp"],
 };
@@ -224,6 +224,7 @@ export const SCHEMA = setHomes(obj({
   handoverPreflight: bool({ scope: "repo", default: true, doc: "Add the advisory handover preflight to implementer implementation and reviewer-findings turns" }),
   skillPreflight: bool({ scope: "repo", default: true, doc: "Add the skill pre-check to the advisory handover preflight; without handoverPreflight: true it has no effect" }),
   promptLayoutExperiment: bool({ scope: "repo", default: false, doc: "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)" }),
+  handoverRulesExperiment: bool({ scope: "repo", default: false, doc: "Run the handover rules A/B experiment: a stable hash gives each issue the control or treatment arm; only the treatment arm gets the evidence rules, and apm-flow corrections skips its test-evidence check only for the control arm. With false every implementer turn gets the rules and the check stays on" }),
   testContainer: obj({
     image: str({ min: 1, doc: "the container image that runs `commands.test`; not together with `dockerfile`; with neither, the kit builds `node:<major>` (the major of `engines.node` in package.json) plus git and python3" }),
     dockerfile: str({ min: 1, doc: "a repository-relative Dockerfile the kit builds for the test container; not together with `image`" }),

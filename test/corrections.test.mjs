@@ -221,3 +221,79 @@ if (args[0] === "pr" && args.includes("number")) {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("checkCorrections skips only the test-evidence check with { evidence: false }", () => {
+  const tables = parseCorrections(rf("x", "abc", T));
+  assert.equal(checkCorrections(tables, FILES).length, 1);
+  assert.equal(checkCorrections(tables, FILES, [], { evidence: true }).length, 1);
+  assert.deepEqual(checkCorrections(tables, FILES, [], { evidence: false }), []);
+  // Other problems stay: a path outside the diff is still reported.
+  assert.match(checkCorrections(parseCorrections(rf("x", "abc", "test: test/other.test.mjs")), FILES, [], { evidence: false })[0], /not a file in the PR's diff/);
+});
+
+test("the CLI skips the evidence check only for a control-arm issue, for <pr> and --body-file", async () => {
+  const { rulesAssignment } = await import("../workflow/lib/handover-experiment.mjs");
+  const dir = path.join(process.cwd(), ".apm", "tmp", `corrections-arm-${process.pid}`);
+  const repo = path.join(dir, "repo");
+  fs.mkdirSync(path.join(repo, "test"), { recursive: true });
+  fs.mkdirSync(path.join(repo, ".github", "apm"), { recursive: true });
+  try {
+    const sh = (...a) => {
+      const g = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" });
+      assert.equal(g.status, 0, g.stderr);
+    };
+    const slug = `local/${path.basename(repo)}`;
+    const issue = (arm) => Array.from({ length: 60 }, (_, i) => i + 1).find((i) => rulesAssignment(slug, i).arm === arm);
+    const [control, treatment] = [issue("control"), issue("treatment")];
+    sh("init", "-q");
+    fs.writeFileSync(path.join(repo, "a.txt"), "a");
+    sh("add", ".");
+    sh("commit", "-q", "-m", "base");
+    fs.writeFileSync(path.join(repo, "test", "corrections.test.mjs"), "x");
+    sh("add", ".");
+    sh("commit", "-q", "-m", "change");
+    const stubs = path.join(dir, "bin");
+    fs.mkdirSync(stubs);
+    const ghLog = path.join(dir, "gh.log");
+    fs.writeFileSync(path.join(stubs, "gh"), `#!/usr/bin/env node
+import fs from "node:fs";
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(ghLog)}, args.join(" ") + "\\n");
+if (args[0] === "pr" && args.includes("number")) { console.error("no pull requests found for branch"); process.exitCode = 1; }
+else if (args[0] === "pr") console.log(JSON.stringify({ body: process.env.BODY, baseRefName: "main", headRefName: process.env.HEAD_REF }));
+else if (args[1].includes("/files")) console.log(JSON.stringify([{ filename: "test/corrections.test.mjs" }]));
+else console.log("[]");
+`, { mode: 0o755 });
+    const body = rf("x", "abc", T);
+    const bodyFile = path.join(dir, "b.md");
+    fs.writeFileSync(bodyFile, body);
+    const env = { ...process.env, PATH: stubs + path.delimiter + process.env.PATH, BODY: body };
+    const bin = path.resolve("bin/apm-flow.mjs");
+    const viaFile = (n) => {
+      sh("checkout", "-q", "-B", `agent/issue-${n}`);
+      return spawnSync(process.execPath, [bin, "corrections", "--body-file", bodyFile, "--base", "HEAD~1"], { cwd: repo, encoding: "utf8", env });
+    };
+    const viaPr = (n) => spawnSync(process.execPath, [bin, "corrections", "7"], { cwd: repo, encoding: "utf8", env: { ...env, HEAD_REF: `agent/issue-${n}` } });
+    const setKey = (on) => fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), `branchPrefix: agent/issue-\nhandoverRulesExperiment: ${on}\n`);
+    // Key off: the check stays on for every issue and the PR view makes the same calls as before.
+    setKey(false);
+    for (const n of [control, treatment]) {
+      const f = viaFile(n), p = viaPr(n);
+      assert.equal(f.status, 1, f.stderr + f.stdout);
+      assert.equal(p.status, 1, p.stderr + p.stdout);
+    }
+    // Key on: only the control arm skips the check; an unknown branch keeps it.
+    setKey(true);
+    assert.equal(viaFile(control).status, 0);
+    assert.equal(viaPr(control).status, 0);
+    assert.equal(viaFile(treatment).status, 1);
+    assert.equal(viaPr(treatment).status, 1);
+    assert.equal(viaFile(`${control}-x`).status, 1);
+    assert.equal(spawnSync(process.execPath, [bin, "corrections", "7"], { cwd: repo, encoding: "utf8", env: { ...env, HEAD_REF: "feature/other" } }).status, 1);
+    // The PR view reads the head branch in its one call: no extra gh call for the experiment.
+    const calls = fs.readFileSync(ghLog, "utf8").split("\n").filter((l) => l.startsWith("pr view 7"));
+    assert.ok(calls.length > 0 && calls.every((l) => l === "pr view 7 --json body,baseRefName,headRefName"), calls.join("\n"));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

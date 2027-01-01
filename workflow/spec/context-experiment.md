@@ -82,6 +82,39 @@ All four cells passed the 22-mature-issue target (38 / 37 / 40 / 43; 158 mature 
 - **Handover preflight adopted:** 4-cell main effect on handover revises per mature issue was `-0.29` (SE `0.110`, `z = -2.59 < -1.96`), consistent across concurrency windows (`-29%` to `-64%`), with no cost or merge-time regression. Rolled out to 100% of eligible implementer turns (`handoverPreflight: true` by default).
 - **Stable-prefix layout retired:** cache read share showed no lift (first request `-0.6` pp; `<1h` warm turns `0.0` pp at the `99.0%` ceiling) because Claude Code injects dynamic worktree context upstream of the user prompt and initial-request writes account for only `5.4%` of total cost. Combining `stable-prefix` with `preflight` also showed a negative interaction (`+0.58` handover revises/issue, `z = +2.62`). The original prompt layout is retained and `promptLayoutExperiment` is now a retired no-op.
 
+## Handover rules experiment
+
+Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `handoverRulesExperiment` (default `false`) controls it. Code: [`workflow/lib/handover-experiment.mjs`](../lib/handover-experiment.mjs).
+
+**Switch off.** Every implementer turn gets the rules. `apm-flow corrections` keeps its test-evidence check. The engine stores no extra field, reads no extra state and makes no extra `gh` call.
+
+**Design.**
+
+- Unit: one issue. `rulesAssignment(repo, issue)` hashes a fixed salt, the normalized repository slug (`owner/name`, lower case) and the issue number. It returns `{version: "handover-rules-v1", arm}` with the arm `control` or `treatment`. The engine and `apm-flow corrections` call the same function, so both get the same arm.
+- Treatment: the implementer prompt holds the text of [`skills/apm-work-issue/references/handover-evidence.md`](../../skills/apm-work-issue/references/handover-evidence.md). The evidence check of `apm-flow corrections` stays on.
+- Control: the prompt has no such text, and `apm-flow corrections` skips its test-evidence check. The handover preflight is the same in both arms.
+- The verifier text ([`agents/apm-verifier.md`](../../agents/apm-verifier.md)) is the same for both arms, because the verifier measures the result.
+- With the key on, each implementer run record holds `handoverRulesExperiment: {version, arm}`, and `experimentVersion` holds a `rules` hash of the reference file text.
+- `apm-flow corrections` finds the issue from the branch (`<branchPrefix><n>`): the head branch of the PR, or the current branch with `--body-file`. If it cannot find the issue, it keeps the check on.
+
+**Enrollment.** An issue enters when its first implementation turn starts after the deploy. An issue that is already running stays out.
+
+**Maturity.** An issue is mature when it merged, or 48 hours after its first start. Count pending issues apart.
+
+**Guardrails.** Stop the experiment and set the key to `false` when one of these holds. The report names the breach.
+
+- Quality: more regressions or reverts within 7 days after merge in the treatment arm, or a reviewer finding left open at merge.
+- Human work: more maintainer decisions for each issue in the treatment arm.
+- Cost and time: implementer turns, implementer cost or hours to merge in the treatment arm rise by more than 20%.
+- False block: the evidence check refuses a PR body that meets the rule. One confirmed case stops the experiment.
+- Stalls: new stalls or Blocked issues that the treatment causes.
+
+**Stop rule.** The primary measure H1 is verifier fails for each mature issue. The target is the sample size for each arm: n = 2 · (1.96 + 0.8416)² · 0.69² / 0.3² = 82.9, so 83 mature issues. The inputs are α = 0.05 (two-sided), power 0.8, σ = 0.69 (from the #1373 study) and Δ = 0.3. Adopt the treatment only when every arm has at least 83 mature issues and the H1 effect has z < −1.96. No automatic action happens at the target.
+
+**Freeze.** Do not change these items during the study: the key, `RULES_VERSION`, the salt, the text of `handover-evidence.md`, `EVIDENCE_PHRASES` in `workflow/lib/corrections.mjs` and the verifier text. A change to one of them starts a new study. The `rules` hash in `experimentVersion` shows drift in the reference text.
+
+The report command is tracked by #2800. The result report and the adopt-or-retire decision are tracked by #2801.
+
 ## Planned Eva trials
 
 The studies above grant no permission for [Eva strategy trials](../../docs/project-eva/README.md#experimental-scope).

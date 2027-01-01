@@ -18,7 +18,7 @@ import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
 import { guidanceDeltaLines, guidanceHash, guidanceLines } from "./guidance-rule.mjs";
 import { languageRule, reportTimeZone, timeZoneRule } from "./language-rule.mjs";
-import { experimentVersion, hashText, PREFLIGHT_LINES } from "../handover-experiment.mjs";
+import { experimentVersion, hashText, PREFLIGHT_LINES, rulesIncluded } from "../handover-experiment.mjs";
 import { COMMIT, VERSION } from "../skills.mjs";
 import { handoverRange, readBinding, turnText } from "./implementers.mjs";
 import { readReview, reviewSummary } from "./reviews.mjs";
@@ -126,6 +126,16 @@ export function verifierRules(file = path.join(KIT_ROOT, "..", "agents", "apm-ve
   }
 }
 
+// The handover evidence rules the implementer prompt carries: the body of the reference file. A partial kit install that
+// lacks the file gets one short line, so the launch does not crash.
+export function handoverRules(file = path.join(KIT_ROOT, "..", "skills", "apm-work-issue", "references", "handover-evidence.md")) {
+  try {
+    return fs.readFileSync(file, "utf8").trim();
+  } catch {
+    return "Handover evidence rules: name each cited test case in a Reviewer findings row and write `failed before the fix` or `argued from the diff`. Run `apm-flow corrections --body-file .apm/tmp/<body>.md` before each handover.";
+  }
+}
+
 // What the job's role does, in the prompt's first lines.
 function task(job, config) {
   const lines = taskLines(job, config);
@@ -150,6 +160,8 @@ function taskLines(job, config) {
         ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
         ...loopbackLines(config),
         ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true }) : []),
+        // Every phase gets the rules, except a control-arm issue of the handover rules experiment (`handoverRules: false`).
+        ...(job.handoverRules === false ? [] : ["", handoverRules()]),
       ];
     }
     case "verifier": {
@@ -534,6 +546,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         prompt: rolePrompt({
           ...job, ...(provider ? { provider } : {}), ...(followUpRecord ? { followUpRecord } : {}), phase: decision.job?.phase ?? job.phase, ...(verify ? { verify } : {}), ...(job.role === "implementer" ? { openAsks: workerAsks(job) } : {}), ...(hints ? { skillHints: { ...hints, isDesign } } : {}), ...(browser ? { browser: true } : {}), ...(kitVersionChange ? { kitVersionChange } : {}), ...(guidanceDelta ? { guidanceDelta } : {}), ...(wt?.spec?.mode === "existing" ? { heldBranch: wt.spec.branch } : {}),
           handoverPreflight: preflightOn,
+          ...(isImplementer ? { handoverRules: rulesIncluded(config, run.repo ?? snap?.repo, job.issue) } : {}),
         }, run.run, config),
         // The agent's name carries the issue's title whenever the run has an issue (the PR's title only for a PR without one).
         title: (job.issue && snap?.issues?.find((i) => i.number === job.issue)?.title) || item?.title || "",
@@ -546,7 +559,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
-      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, ...promptHashes(config, { handoverPreflight: preflightOn }) });
+      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, ...promptHashes(config, { handoverPreflight: preflightOn }), ...(config.handoverRulesExperiment === true ? { rules: hashText(handoverRules()) } : {}) });
       return { ...common, kitVersion, guidanceHash: guidanceHash(config), cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the

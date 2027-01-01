@@ -34,6 +34,10 @@ handoverPreflight: true
 # Add the skill pre-check (apm-flow skills check <pr>) to that preflight (enabled by default). It needs handoverPreflight: true.
 skillPreflight: true
 
+# Handover rules A/B experiment (#2795): a stable hash gives each issue the control or treatment arm. Only the
+# treatment arm gets the evidence rules, and `apm-flow corrections` skips its test-evidence check for the control arm.
+handoverRulesExperiment: true
+
 # On a PR a maintainer opened (GitHub forbids self-approval), this exact comment after the newest commit approves it.
 approveCommand: /approve
 

@@ -290,7 +290,9 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // output-language rule, and once more when the report schema in the prompt gained the option `allows`; the switch itself
   // still changes nothing, and once more when the report schema in the prompt gained `sameAs`.
   // The time zone rule changes the prompt again. Fix the zone so the hashes are independent of the host.
-  const PINNED = { template: "d4c0c262743c90c8", layout: "d4c0c262743c90c8", preflightTemplate: "85345a87e45782e3", preflight: "0b56ff8213fe0fbf" };
+  // The handover evidence rules moved into the implementer prompt, so template, layout and preflightTemplate moved
+  // once more; the preflight hash did not.
+  const PINNED = { template: "3cabbfb2ef8bb830", layout: "3cabbfb2ef8bb830", preflightTemplate: "6bfd184123671384", preflight: "0b56ff8213fe0fbf" };
   const cfg = { ...config, report: { ...config.report, timeZone: "UTC" }, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,
@@ -736,4 +738,61 @@ test("verifier prompt: carries the skill check; a failed read still starts the v
   noHead.prs[0].headRefOid = null;
   createLauncher(cfg, dir, { backend: "paseo", branchExists: () => true, snapshot: () => noHead, checkout: () => "/tmp/c", changedFiles: (c, b, head) => { heads.push(head); return []; }, runsOf: () => [] }).build(job, { job }, run);
   assert.deepEqual(heads, ["HEAD"]);
+});
+
+test("handover rules: the implementer prompt carries the rules with the key off and in the treatment arm, not in the control arm", async () => {
+  const { rulesAssignment } = await import("../workflow/lib/handover-experiment.mjs");
+  const find = (arm) => Array.from({ length: 60 }, (_, i) => i + 1).find((i) => rulesAssignment("acme/widgets", i).arm === arm);
+  const rules = fs.readFileSync(path.join(KIT_ROOT, "..", "skills", "apm-work-issue", "references", "handover-evidence.md"), "utf8").trim();
+  const marker = "Handover evidence rules";
+  const prompt = (job, cfg = config) => rolePrompt({ role: "implementer", pr: null, phase: "implement", ...job }, "run-1", cfg);
+  // Key off (and no flag on the job): every phase has the rules.
+  for (const phase of ["implement", "revise", "review-fix"]) assert.ok(prompt({ issue: 12, phase }).includes(rules), phase);
+  assert.ok(rules.startsWith(`# ${marker}`));
+  // A control job (the launcher sets handoverRules: false only for the control arm) has no rules; a treatment job has them.
+  assert.ok(!prompt({ issue: find("control"), handoverRules: false }).includes(marker));
+  assert.ok(prompt({ issue: find("treatment"), handoverRules: true }).includes(rules));
+  // Other roles never get them.
+  assert.ok(!rolePrompt({ role: "verifier", issue: 12, pr: 30, verify: { head: "b".repeat(40) } }, "run-2", config).includes(marker));
+  // The reference file holds the moved rules and SKILL.md and design.md no longer do.
+  for (const phrase of ["failed before the fix", "Use a hook to reproduce", "Include all planned images", "read by hand"]) assert.ok(rules.includes(phrase), phrase);
+  for (const file of ["SKILL.md", "references/design.md"]) {
+    const text = fs.readFileSync(path.join(KIT_ROOT, "..", "skills", "apm-work-issue", file), "utf8");
+    for (const phrase of ["failed before the fix", "Use a hook to reproduce", "Include all planned images", "read by hand"]) assert.ok(!text.includes(phrase), `${file}: ${phrase}`);
+  }
+});
+
+test("handover rules: the launcher build gates the prompt by arm, records the rules hash only with the key on, and a missing file falls back", async () => {
+  const { handoverRules } = await import("../workflow/lib/engine/launcher.mjs");
+  const { rulesAssignment, rulesIncluded, experimentVersion, hashText } = await import("../workflow/lib/handover-experiment.mjs");
+  assert.match(handoverRules("/nonexistent/handover-evidence.md"), /failed before the fix/);
+  const on = { ...config, handoverRulesExperiment: true };
+  const control = Array.from({ length: 60 }, (_, i) => i + 1).find((i) => rulesAssignment("acme/widgets", i).arm === "control");
+  assert.equal(rulesIncluded(on, "acme/widgets", control), false);
+  assert.equal(rulesIncluded(config, "acme/widgets", control), true);
+  assert.equal(experimentVersion({ template: "t", layout: "l", rules: hashText(handoverRules()) }).rules, hashText(handoverRules()));
+});
+
+test("handover rules: prepareImplementerTurn records the arm on the run only with the key on, and never writes more than that field", async (t) => {
+  const { prepareImplementerTurn } = await import("../workflow/lib/engine/implementers.mjs");
+  const { rulesAssignment } = await import("../workflow/lib/handover-experiment.mjs");
+  const dir = fs.mkdtempSync(path.join(process.cwd(), ".apm", "tmp", "rules-record-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const st = filesState(dir);
+  const prepare = (issue, cfg, run) => {
+    const rec = runs.newRun({ repo: "Acme/Widgets", issue, role: "implementer", run, backend: { kind: "memory" } }, 1);
+    runs.createRun(st, rec, 1);
+    const out = prepareImplementerTurn(st, { role: "implementer", issue, pr: null }, rec, "implement", null, cfg, 1);
+    return { out, stored: runs.readRun(st, run) };
+  };
+  const off = prepare(12, config, "off-1");
+  assert.equal("handoverRulesExperiment" in off.out.record, false);
+  assert.equal("handoverRulesExperiment" in off.stored, false);
+  assert.ok(!runs.readRun(st, "off-1").experimentVersion);
+  const on = { ...config, handoverRulesExperiment: true };
+  const a = prepare(12, on, "on-1");
+  assert.deepEqual(a.stored.handoverRulesExperiment, rulesAssignment("acme/widgets", 12));
+  assert.deepEqual(a.out.record.handoverRulesExperiment, a.stored.handoverRulesExperiment);
+  // The same issue in a later turn (a new run) gets the same arm.
+  assert.deepEqual(prepare(12, on, "on-2").stored.handoverRulesExperiment, a.stored.handoverRulesExperiment);
 });

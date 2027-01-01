@@ -1,0 +1,14 @@
+# Handover evidence rules
+
+The engine puts this text in each implementer prompt when the key `handoverRulesExperiment` is `false`, or when the issue is in the treatment arm (`workflow/spec/context-experiment.md`). Outside the engine, read it before your first handover.
+
+- **Implement step 3.** Check that the test fails without the fix. A double that already acts fixed gives no evidence.
+- **Implement step 4.** For each unmet AC, run a command to confirm the cause.
+- **Implement step 5.** Use a hook to reproduce the reported order in a lock or race test. After reviewer fixes, compare the docs and specs with the code. Search both for old text after a rename or rule removal. Delete only doc rules the issue names. Mark each spec section for a planned feature "planned".
+- **Artifacts.** Name the final head on each artifact. In a revise turn, run the artifact check again if the revision changes its paths.
+- **Design screenshots.** Include all planned images. For a "no change" pair with different bytes, explain the difference. If a later UI commit or merge follows the capture, name that commit and explain why the layout still holds.
+- **Acceptance criteria table.** An Evidence cell that claims a test fails on the base follows the **Test evidence** rule below: name each case and write `failed before the fix` or `argued from the diff`. Example: `| AC-4 | abc123 | test/x.test.mjs case "no phrase" failed before the fix |`. Before the first and each later hand-back, review this evidence and run `apm-flow corrections --body-file .apm/tmp/<body>.md`. It must print `ok`. This holds when self-review is off. Check that the evidence agrees with the Reviewer findings table. Give the file and line for untested wiring.
+- **Deviations from the plan.** For each unmet AC, give the command and the cause it confirmed.
+- **Test evidence (Reviewer findings).** When the Check cell is `test: <path>`, name each cited test case. For each case or assertion group, write `failed before the fix` (you ran it on the base and it failed) or `argued from the diff` (you did not run it on the base). Name the wiring that no test covers. For a fix with no test or a docs-only fix, write that fact and name the guarantee that holds instead. Put the statement in the `Fixed in / why not` cell or after the path in the Check cell. A phrase in the Finding cell does not count. Example: `| 1 | stale head | abc123 | test: test/x.test.mjs (case "stale head" failed before the fix; the CLI wiring is untested) |`. To update an old row, add the case and the statement.
+- **Self-review entry.** Name the tool and the full head SHA. For a manual review, write "read by hand". Quote only verdicts from runs you did.
+- **Revise step 3.** Apply the test-evidence rule of the Reviewer findings table and of each AC row that claims a test fails on the base. Run `apm-flow corrections --body-file .apm/tmp/<body>.md` before the hand-back. It must print `ok`.
