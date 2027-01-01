@@ -98,12 +98,12 @@ export function unresolved(p, names) {
 
 // A word of a skill script's line that is a URL: `scheme:` with two or more letters (a Windows drive is not one), also
 // as the value of `--opt=` or `key=`, and then either `//` follows, or the scheme is one that a browser opens without
-// `//`. Text such as `expand: click` or `cc:x` is no URL. A word that holds `scheme://` anywhere (`go: https://x`) is a
+// `//` (`http:host` and `https:\\host` are network URLs to a URL parser). Text such as `expand: click` or `cc:x` is no URL. A word that holds `scheme://` anywhere (`go: https://x`) is a
 // URL too. A URL parser drops leading control characters and spaces and every tab and newline, so the word is cleaned
 // the same way first.
 const SCHEME = /^(?:--?)?(?:[\w-]+=)?[\0-\x20]*([A-Za-z][A-Za-z0-9+.-]+):/;
 const EMBEDDED = /[A-Za-z][A-Za-z0-9+.-]*:\/\//;
-const OPAQUE_SCHEMES = new Set(["file", "data", "javascript", "vbscript", "blob", "about", "mailto", "view-source", "filesystem"]);
+const OPAQUE_SCHEMES = new Set(["http", "https", "ws", "wss", "ftp", "file", "data", "javascript", "vbscript", "blob", "about", "mailto", "view-source", "filesystem"]);
 const clean = (w) => w.replace(/[\t\n\r]/g, "").replace(/^[\0-\x20]+/, "");
 export function isUrlWord(w) {
   const c = clean(w);
