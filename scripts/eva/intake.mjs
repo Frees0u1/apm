@@ -68,7 +68,9 @@ export const readLabels = async (cwd, slug) => {
   const config = await import("../../workflow/lib/config.mjs");
   const { repoSlug } = await import("../../workflow/lib/state.mjs");
   const root = config.repoRoot(cwd);
-  if (repoSlug(root) !== slug) throw new Error(`a live run must start in a checkout of ${slug}: the labels come from its config`);
+  const { sameName } = await import("../../shared/helpers.mjs");
+  // GitHub names are not case sensitive.
+  if (!sameName(repoSlug(root), slug)) throw new Error(`a live run must start in a checkout of ${slug}: the labels come from its config`);
   const cfg = config.loadConfig(root);
   return {
     priority: config.groupOf(cfg, "priority").find((n) => /(^|:)P3$/.test(n)) ?? null,
