@@ -8,7 +8,7 @@ import type { CardEnv } from "./NeedsYou";
 
 // The one robot glyph of every discussion button. It differs from the supervisor robot (client/Robot.tsx) and from the `Bot`
 // icon of the agents line and the Engine panel, so a press reads as "talk about this card", not as a worker.
-export const DISCUSS_ICON = "BotMessageSquare";
+const DISCUSS_ICON = "BotMessageSquare";
 
 // `subject` names the card in the accessible label. `start` replaces the call for the decision card, which keeps `apm.decision.discuss`.
 // `pushRight` (default) puts the button at the right end of a wrapping action row. A card's `right` slot takes `pushRight={false}`.

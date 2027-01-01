@@ -82,7 +82,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   return (
     <Row first={p.first} icon="TriangleAlert" iconColor={c.statusWarning} tag={p.tag}
       title={p.strong(title)} meta={p.tagged(id ?? decision.id)}>
-      {!id || list.error || !list.data ? notice() : (
+      {!id || list.error || !list.data ? <>{notice()}<CardDiscussError p={p} />{p.actions(<CardDiscussButton p={p} subject={title} />)}</> : (
           <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
             {items.map((item) => {
               const checked = selected.includes(item.key);
