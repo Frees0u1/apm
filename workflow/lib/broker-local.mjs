@@ -122,7 +122,8 @@ function argsLocal(words, env, ctx) {
   const { literal, tree, sed, script, skill } = env;
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
-    // After a skill script's own word, `-e`/`-c` options and URLs are its arguments, not inline code or paths.
+    // After a skill script's own word, `-e`/`-c` options and URLs are its arguments, not inline code or paths. A word
+    // with a colon and no URL form (`"expand: click"`, `cc:x`) is plain text and goes on to the path test.
     if (skill && i > script && isUrlWord(w)) {
       if (!fileUrlInTree(w, ctx.worktree)) return false;
       continue;

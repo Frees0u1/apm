@@ -1591,6 +1591,21 @@ test("broker: sed -n prints, a user skill's script and a read redirected into th
   for (const c of ["gh pr view 352 --json body > /tmp/body.md", "gh pr view 352 > ~/body.md", "cat a.md > ../../other/x"]) assert.equal(askl("implementer", c).decision, "pending", c);
 });
 
+test("broker: a colon in a plain text argument of a skill script is no URL; real URLs still wait (#2807)", () => {
+  const wt = "/h/.paseo/worktrees/x/agent-issue-1";
+  const lctx = { worktree: wt, repo: "/r", home: "/h", kit: ["/pkg/apm", "/h/.claude/skills"], realpath: (p) => p, defaultBranch: "main" };
+  const askl = (command) => decide({ run: { role: "implementer", provider: "claude" }, policy: rolePolicy({}, "implementer"), request: bash(command), ctx: lctx });
+  const script = "node ~/.claude/skills/x/scripts/shoot.mjs x.html";
+  for (const arg of ["--label \"expand: hi\"", "--steps \"cc:x\"", "--steps \"f88559d74-expand: click [aria-label=\\\"Show details\\\"]\"", "--label \"c: hi\""]) {
+    const d = askl(`${script} ${arg}`);
+    assert.deepEqual([d.decision, d.rule], ["approve", "rule:local-command"], arg);
+  }
+  for (const arg of [
+    "http://example.com", "https://example.com", "data:text/html,x", "javascript:alert(1)", "file:///etc/hosts", "--url=https://example.com", "url=data:text/html,x",
+    "\"go: https://example.com\"", "\"c: https://example.com\"",
+  ]) assert.equal(askl(`${script} ${arg}`).decision, "pending", arg);
+});
+
 test("broker: a skill script is local by its real path in any built-in skills directory, whatever the provider (#1197)", () => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "apm-skills-")));
   try {
