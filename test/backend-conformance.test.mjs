@@ -93,6 +93,24 @@ for (const { name, make } of HARNESSES) {
     assert.equal(h.started(), true);
   });
 
+  // Fake secret values only: a failure prints the spec.
+  test(`${name}: create keeps mcpServers and preapproved`, async () => {
+    const h = make();
+    const mcpServers = {
+      tracker: { type: "stdio", command: "tracker-mcp", args: ["--quiet"], env: { TRACKER_TOKEN: "test-secret" } },
+      docs: { type: "http", url: "https://mcp.example.test/mcp", headers: { Authorization: "Bearer test-secret" } },
+    };
+    const preapproved = [{ kind: "mcp", server: "docs", tool: "search" }];
+    await h.backend.create(h.spec({ mcpServers, preapproved }));
+    assert.deepEqual(h.createOptions(), { mcpServers, preapproved });
+  });
+
+  test(`${name}: create without mcpServers or with an empty preapproved list records neither`, async () => {
+    const h = make();
+    await h.backend.create(h.spec({ preapproved: [] }));
+    assert.deepEqual(h.createOptions(), {});
+  });
+
   test(`${name}: archive refuses a handle with external: true`, async () => {
     const h = make();
     const handle = await h.backend.create(h.spec());
