@@ -22,7 +22,7 @@ Every issue is planned before implementation starts. The engine starts a planner
 
 ## Verification and verdicts
 
-The verifier agent and implementer skill give the general rules. Keep repository paths, contracts, commands and code pitfalls in memory. `memory add` and `memory collect` merge new sources into the first rule with equal normalized text. For a repeat such as `(PR #8, same rule as PR #3)`, they can also match a line that cites #3. They report the merge.
+The verifier agent and implementer skill give the general rules. Keep repository paths, contracts, commands and code pitfalls in memory. `memory add` and `memory collect` merge new sources into the first rule with equal normalized text. For a repeat such as `(PR #8, same rule as PR #3)`, they match only if every target points to the same single line. Otherwise they add a new rule. They report the merge.
 
 Run `apm-flow memory prune` to preview changes to verifier memory. Save the proposal with `apm-flow memory prune --out proposal.json`. Review each reason. Approve the file once with `apm-flow memory prune --apply proposal.json`. If memory changes, make a new proposal.
 

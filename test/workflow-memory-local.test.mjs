@@ -8,6 +8,7 @@ import { ensureIgnored, isTracked, memoryFile } from "../workflow/lib/config.mjs
 import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
+import { cliIn } from "./workflow-cli-helper.mjs";
 
 const REL = path.join(".github", "apm", "verifier-memory.md");
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -96,6 +97,10 @@ test("memory: a tracked file is read from the checkout itself", () => {
   assert.equal(isTracked(tree, REL), true);
   assert.equal(memoryFile(tree, REL), path.join(tree, REL));
   assert.equal(cli(tree, "memory", "path").stdout.trim(), REL);
+  const collect = cliIn(tree, "memory", "collect", "--pr", "1");
+  assert.equal(collect.status, 0, collect.stderr);
+  assert.match(collect.stdout, /added 0, merged 0/);
+  assert.doesNotMatch(collect.stdout, /land it in a PR/);
   assert.ok(root);
 });
 

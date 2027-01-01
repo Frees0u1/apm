@@ -537,6 +537,11 @@ function pruneMemory(cli, { root, rel, file, text, memoryLib, loadRepoConfig, at
   return print(`Projected: ${proposal.projected.lines} lines, ${proposal.projected.bytes} bytes`);
 }
 
+function collectMessage(rel, added, merged, needsPR) {
+  const message = `added ${added.length}, merged ${merged.length} in ${rel}`;
+  return needsPR ? `${message}; land it in a PR` : message;
+}
+
 export async function memory(cli) {
   const { sub, option, positional, fail, kit, print } = cli;
   const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, memoryLib, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
@@ -558,7 +563,7 @@ export async function memory(cli) {
     const { config, gh } = ctx();
     const { text: next, added, merged } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
     if (next !== text) atomicWrite(file, next);
-    print(`added ${added.length}, merged ${merged.length} in ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}`);
+    print(collectMessage(rel, added, merged, next !== text && isTracked(root, rel)));
     const warning = pruneWarning(next);
     if (warning) print(warning);
     return checkMemory(next).length ? 1 : 0;

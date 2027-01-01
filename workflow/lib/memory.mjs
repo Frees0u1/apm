@@ -27,19 +27,21 @@ ${Object.values(SECTIONS).map((t) => `## ${t}\n`).join("\n")}`;
 // Equal entries ignore the date, a trailing "(source)", case and punctuation.
 const norm = (s) => s.toLowerCase().replace(/^\d{4}-\d{2}-\d{2}:\s*/, "").replace(/\s*\([^)]*\)[.\s]*$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-const suffix = /\(([^()]*)\)([.\s]*)$/;
-function sources(line) {
-  const citation = suffix.exec(line)?.[1] ?? "";
-  const [own, repeat = ""] = citation.split(/\bsame rule as\s+/i);
-  const refs = own.match(/(?:\bPR\s+)?#\d+\b|[\w./-]+\.[\w-]+/gi) ?? [];
-  return { refs, targets: repeat.match(/#\d+\b/g) ?? [] };
-}
+const suffix = /(\s)\(([^()]+)\)([.\s]*)$/;
+const references = citation => citation.match(/(?:\bPR\s+)?#\d+\b|[\w./-]+\.[\w-]+/gi) ?? [];
+const citedKeys = line => references(suffix.exec(line)?.[2] ?? "").map(key);
+const repeatMarker = /\bsame rule as\s+/i;
 
+function sources(line) {
+  const citation = suffix.exec(line)?.[2] ?? "";
+  const [own, repeat = ""] = citation.split(repeatMarker);
+  return { refs: references(own), targets: repeat.match(/#\d+\b/g) ?? [] };
+}
 const key = ref => ref.replace(/^PR\s+/i, "");
 
 function mergeSources(lines, index, refs) {
   const old = lines[index];
-  const seen = new Set(sources(old).refs.map(key));
+  const seen = new Set(citedKeys(old));
   const fresh = refs.filter(ref => {
     if (seen.has(key(ref))) return false;
     seen.add(key(ref));
@@ -48,12 +50,26 @@ function mergeSources(lines, index, refs) {
   if (!fresh.length) return;
   const list = fresh.join(", ");
   lines[index] = suffix.test(old)
-    ? old.replace(suffix, (_, citation, end) => `(${citation}, ${list})${end}`)
+    ? old.replace(suffix, (_, space, citation, end) => {
+      const updated = repeatMarker.test(citation)
+        ? citation.replace(repeatMarker, marker => `${list}, ${marker}`)
+        : `${citation}, ${list}`;
+      return `${space}(${updated})${end}`;
+    })
     : old.replace(/[.\s]*$/, end => ` (${list})${end}`);
   return { line: index + 1, sources: fresh };
 }
 
-// Append a new rule or extend the first matching citation.
+// Every target must identify the same single line, even after a prune.
+function repeatIndex(lines, targets) {
+  if (!targets.length) return -1;
+  const citations = lines.map(line => line.startsWith("- ") ? citedKeys(line) : []);
+  const index = citations.findIndex(refs => targets.some(target => refs.includes(target)));
+  if (index < 0 || !targets.every(target => citations[index].includes(target))) return -1;
+  return citations.slice(index + 1).some(refs => targets.some(target => refs.includes(target))) ? -1 : index;
+}
+
+// Append a new rule or extend a matching citation.
 export function addEntry(text, section, entry, date = utcDay(Date.now())) {
   const title = SECTIONS[section];
   if (!title) throw new Error(`section must be one of ${Object.keys(SECTIONS).join(", ")}`);
@@ -63,8 +79,7 @@ export function addEntry(text, section, entry, date = utcDay(Date.now())) {
   const { refs, targets } = sources(line);
   const rule = norm(line);
   const match = lines.findIndex(old => old.startsWith("- ") && norm(old.slice(2)) === rule);
-  const index = match >= 0 ? match : lines.findIndex(old =>
-    old.startsWith("- ") && sources(old).refs.some(ref => targets.includes(key(ref))));
+  const index = match >= 0 ? match : repeatIndex(lines, targets);
   if (index >= 0) {
     const merged = mergeSources(lines, index, refs);
     return merged ? { text: lines.join("\n"), added: false, merged } : { text, added: false };
