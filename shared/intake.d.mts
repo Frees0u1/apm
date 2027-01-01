@@ -107,6 +107,7 @@ export function appendRequestMarker(body: string, id: string): string;
 export function requestMarker(id: string): string;
 export function stripMarkers(s: string): string;
 export function markerOf(body: string | null | undefined): string | null;
+export const LEADING_AGENT_PREFIX: RegExp;
 export function normalizeTitle(title: string | null | undefined): string;
 export function findDuplicateOpenIssues<T extends OpenIssueCandidate>(
   title: string | null | undefined,

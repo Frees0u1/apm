@@ -367,6 +367,9 @@ const followUpQueued = scenario === "follow-ups-queued" ? [{ role: "follow-up", 
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
   // The head is the fixture PR's head (pr() above), so the For you model matches a queued PR to its entry.
   ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `abc${pr}00`, approvedHead: `abc${pr}00`, approvedBy: "maintainer", approvedVia: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
+const mergedTitle = new URLSearchParams(globalThis.location?.search ?? "").get("lang") === "zh-CN"
+  ? "[codex] 修复评审人在看板刷新期间要求修改代码时合并队列顺序发生变化的问题，并在刷新后保留当前选中的拉取请求"
+  : "[codex] Keep the merge queue in order when a reviewer requests changes during a board refresh";
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
@@ -387,7 +390,7 @@ const mergeQueue = {
     entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
   merged: [
-    { pr: 58, issue: 580, title: "[codex] Keep the merge queue in order when a reviewer requests changes during a board refresh", sha: "5b7c129aa", at: ago(3 * minute), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
+    { pr: 58, issue: 580, title: mergedTitle, sha: "5b7c129aa", at: ago(3 * minute), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
     { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute), commits: 1, additions: 18, deletions: 4 },
     { pr: 56, issue: 560, title: "Keep the queue order after a refresh", sha: null, at: ago(25 * minute) },
   ],

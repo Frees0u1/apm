@@ -169,6 +169,8 @@ The board server serves the For you model of one repository on the `apm.for-you`
 
 Each open PR is in exactly one of the two groups. The model also returns `recentlyMerged`: the 2 newest entries of `mergeQueue.merged`, newest first, each `{ pr, title, sha, at }` with six optional row facts as in section 3a: `commits?`, `additions?`, `deletions?`, `priority?`, `epic?` and `rework?`. An entry that the engine wrote before these facts existed has none of them. The model leaves a PR in `recentlyMerged` out of In flight. Older merges are not in the model. The board reads them from GitHub when the user pages (`apm.merged.page`). A question, approval or run card can still name a PR that is In flight.
 
+The client shows two merges per page. In compact layout, it shows up to two title lines above the PR number, agent prefix and age. Counts and tags wrap beside **Follow-up**. The client separates recognized agent prefixes for display only. The nullable `title` field, the accessible names and the Follow-up form retain the original title. The layout adds no fields or reads.
+
 The model joins the board's PR list with the engine's live `inbox` and `runs` parts and with the implementer and review records on this host. The server keeps the last PR list of each repository. An engine change (a tick, a write, or a hook) classifies again from the kept list. It reads no PR list, so a new decision card shows at once. Only three events read the PR list again:
 
 - the subscription timer, when the kept list is older than 60 s

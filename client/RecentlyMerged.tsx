@@ -4,16 +4,16 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Animated, Text, View } from "react-native";
+import { Animated, Platform, Text, View } from "react-native";
 import { mergedPage } from "../shared/contracts";
 import { MERGED_PAGE, type MergedRow } from "../shared/panel.ts";
 import { age } from "./format";
-import { Btn, Chip, InlineError, open as openUrl, Press, TABULAR, useUi } from "./kit";
+import { Chip, InlineError, open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { useT } from "./i18n";
 import { Group, Title } from "./panel-kit";
-import { hasNewer, hasOlder, mergedDiff, mergedLabel, mergedRows, mergedTags, NO_MERGED, oldestAt, pageOf, withPage, type MergedState, type MergedTag } from "./recently-merged";
-import { radius, space, type } from "./tokens";
+import { compactTitle, hasNewer, hasOlder, mergedDiff, mergedLabel, mergedRows, mergedTags, NO_MERGED, oldestAt, pageOf, withPage, type MergedState, type MergedTag } from "./recently-merged";
+import { optical, radius, space, type } from "./tokens";
 import { useNow } from "./useNow";
 
 export function RecentlyMerged({ repo, model, onFollowUp }: { repo: string; model: readonly MergedRow[]; onFollowUp(row: MergedRow): void }) {
@@ -90,48 +90,81 @@ function Pager({ icon, label, disabled, onPress }: { icon: string; label: string
   );
 }
 
-// One tag of line 2: the priority, `Epic`, or the rework mark with its count. The same chip as the task board tags.
 function TagChip({ tag }: { tag: MergedTag }) {
+  const { c, compact } = useUi();
   const t = useT();
-  if (tag.kind === "priority") return <Chip label={tag.text} />;
-  if (tag.kind === "epic") return <Chip label={t("merged.row.epicTag")} />;
-  return <Chip label={String(tag.count)} icon="RotateCcw" />;
+  const label = tag.kind === "priority" ? tag.text : tag.kind === "epic" ? t("merged.row.epicTag") : String(tag.count);
+  const icon = tag.kind === "rework" ? "RotateCcw" : undefined;
+  if (!compact) return <Chip label={label} icon={icon} />;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", maxWidth: "100%", gap: optical, paddingHorizontal: space[1], borderRadius: radius.pill, backgroundColor: c.border }}>
+      {icon ? <Icon name={icon} size={12} color={c.foreground} /> : null}
+      <Text style={{ ...type.meta, fontWeight: "500", color: c.foreground, fontVariant: TABULAR, flexShrink: 1 }}>{label}</Text>
+    </View>
+  );
 }
 
 function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; row: MergedRow; first: boolean; now: number; onFollowUp(row: MergedRow): void }) {
-  const { c, touch } = useUi();
+  const { c, compact, touch } = useUi();
   const t = useT();
-  const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight } as const;
+  const small = { ...type.meta, fontVariant: TABULAR, color: c.foregroundMuted };
   const diff = mergedDiff(row);
   const tags = mergedTags(row);
-  const label = mergedLabel(row, age(row.at, now), t);
+  const elapsed = age(row.at, now);
+  const label = mergedLabel(row, elapsed, t);
+  const subject = compact ? compactTitle(row) : null;
+  const minHeight = touch ? 44 : 32;
+  const openPr = () => openUrl(`https://github.com/${repo}/pull/${row.pr}`);
+  // On web, a Press with role link has no href for the browser to activate on Enter.
+  const webLink = Platform.OS === "web" ? { onKeyDown(e: { key: string; repeat: boolean; preventDefault(): void }) {
+    if (e.key === "Enter" && !e.repeat) { e.preventDefault(); openPr(); }
+  } } : {};
+  const line = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[2], rowGap: compact ? space[1] : space[2], minWidth: 0 } as const;
   const fact = (icon: string, n: number, color: string) => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+    <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[1] }}>
       <Icon name={icon} size={12} color={color} />
-      <Text style={{ ...small, color, fontVariant: TABULAR }}>{n}</Text>
+      <Text style={{ ...small, color }}>{n}</Text>
     </View>
   );
-  const url = `https://github.com/${repo}/pull/${row.pr}`;
+  const chips = tags.map((x) => <TagChip key={x.kind} tag={x} />);
+  const buttonColor = compact ? c.foreground : c.foregroundMuted;
   return (
-    <View style={{ minHeight: 44, paddingHorizontal: space[4], paddingVertical: space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: space[1] }}>
-      <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(url)}
-        style={{ minHeight: touch ? 44 : 32, justifyContent: "center" }}>
-        <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
-          <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}
+    <View style={{ paddingHorizontal: space[4], paddingVertical: compact ? space[1] : space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: compact ? 0 : space[1] }}>
+      <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr} {...webLink}
+        style={{ minHeight, justifyContent: compact ? "flex-end" : "center", paddingBottom: compact ? optical : 0 }}>
+        <Text numberOfLines={compact ? 2 : 1} style={{ ...type.title, fontWeight: "600", color: c.foreground }}>
+          {subject ? subject.title : <><Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}</>}
         </Text>
       </Press>
-      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], minWidth: 0 }}>
-        <Press accessibilityRole="link" accessibilityLabel={label} onPress={() => openUrl(url)}
-          style={{ flex: 1, minWidth: 0, minHeight: touch ? 44 : 32, justifyContent: "center" }}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minWidth: 0 }}>
-            {diff ? fact("GitCommitHorizontal", diff.commits, c.foregroundMuted) : null}
-            {diff ? fact("Plus", diff.additions, c.statusSuccess) : null}
-            {diff ? fact("Minus", diff.deletions, c.statusDanger) : null}
-            {tags.map((x) => <TagChip key={x.kind} tag={x} />)}
-            <Text style={{ ...small, color: c.foregroundMuted, fontVariant: TABULAR }}>{age(row.at, now)}</Text>
-          </View>
+      <View style={{ ...line, gap: space[2] }}>
+        <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr} {...webLink}
+          style={{ flex: 1, minWidth: touch ? 44 : 0, minHeight, justifyContent: compact ? "flex-start" : "center", paddingTop: compact ? space[1] : 0, gap: compact ? space[1] : 0 }}>
+          {subject ? (
+            <View style={line}>
+              <Text style={small}>#{row.pr}</Text>
+              {subject.prefix ? <Text style={{ ...small, maxWidth: "100%" }}>{subject.prefix}</Text> : null}
+              <Text style={small}>·</Text>
+              <Text style={small}>{elapsed}</Text>
+            </View>
+          ) : null}
+          {!compact || diff || chips.length ? (
+            <View style={line}>
+              {diff ? fact("GitCommitHorizontal", diff.commits, c.foregroundMuted) : null}
+              {diff ? fact("Plus", diff.additions, c.statusSuccess) : null}
+              {diff ? fact("Minus", diff.deletions, c.statusDanger) : null}
+              {compact && chips.length ? <View style={{ ...line, columnGap: space[1], maxWidth: "100%" }}>{chips}</View> : chips}
+              {!compact ? <Text style={small}>{elapsed}</Text> : null}
+            </View>
+          ) : null}
         </Press>
-        <Btn kind="quiet" icon="Plus" label={t("merged.followUp")} a11y={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)} />
+        <Press accessibilityRole="button" accessibilityLabel={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)}
+          hitSlop={touch ? undefined : 2}
+          style={{ minHeight, minWidth: touch ? 44 : 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] + optical,
+            borderRadius: radius.control, paddingHorizontal: compact ? space[3] : space[2],
+            ...(compact ? { borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 } : null) }}>
+          <Icon name="Plus" size={14} color={buttonColor} />
+          <Text style={{ fontSize: type.body.fontSize, fontWeight: compact ? "600" : "500", color: buttonColor }}>{t("merged.followUp")}</Text>
+        </Press>
       </View>
     </View>
   );
