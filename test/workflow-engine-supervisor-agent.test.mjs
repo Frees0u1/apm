@@ -33,6 +33,8 @@ import { validateConfig } from "../workflow/lib/config.mjs";
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const T0 = Date.parse("2026-12-06T10:00:00Z");
+// The kit's own apm-flow script: the only script the node form of apm-flow trusts.
+const KIT = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
 const issue = (number, labels) => ({ number, title: `Issue ${number}`, body: "", labels: labels.map((name) => ({ name })), items: [], complete: true });
 const ask = (dir, key, now = T0) =>
   decisions.requestDecision(dir, {
@@ -854,7 +856,7 @@ test("contract: supervisor: inline intake filing is approved with autopilot-inta
     return { left, response: out[0] ?? null, ev, ask };
   };
   const inline = "apm-flow request file --title 'Stalled loop' --body 'Details' --type Bug --state Triage";
-  const inlineNode = "node bin/apm-flow.mjs request file --title 'Stalled loop' --body 'Details' --type Bug --state Triage";
+  const inlineNode = `node ${KIT} request file --title 'Stalled loop' --body 'Details' --type Bug --state Triage`;
 
   // Bound autopilot approves inline forms and appends a permission event.
   for (const command of [inline, inlineNode]) {
@@ -966,7 +968,7 @@ for (const provider of ["claude", "agy"]) {
     const file = (name, extra = "") => `apm-flow request file --file .apm/tmp/${name}${extra}`;
 
     // AC-1: approved with no card and no filing record, also in the node form.
-    for (const command of [file("ok.json"), `node bin/apm-flow.mjs request file --file .apm/tmp/ok.json --label Area:Kit`]) {
+    for (const command of [file("ok.json"), `node ${KIT} request file --file .apm/tmp/ok.json --label Area:Kit`]) {
       const ok = await run("bound", command);
       assert.equal(ok.left, 0, command);
       assert.equal(ok.response?.behavior, "allow", command);
