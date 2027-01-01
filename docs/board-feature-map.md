@@ -1603,3 +1603,9 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 These names apply to the [prototype](design/stats.html) only. Move them to the live map in #2601.
 
 - Stats › Retry supervisor day
+
+## Proposed controls for In flight row (#2796)
+
+These names apply to the [prototype](design/in-flight-tags.html) only. Move them to the live map in #2796.
+
+- In flight row › Show or hide details
