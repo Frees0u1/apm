@@ -483,7 +483,7 @@ Component `LinkImage` in `client/PrImages.tsx`.
 
 Component `Glass` in `client/ImageViewer.tsx`.
 
-The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Close returns focus to the thumbnail and keeps the sheet's scroll position.
+The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.
 
 | Name | Kind |
 |---|---|

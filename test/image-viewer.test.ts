@@ -1,7 +1,7 @@
 // The pure part of the PR image viewer (client/image-viewer.ts): zoom, pan clamp, the move between images, the keys. Pure, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { actualZoom, Gesture, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, shownImage, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
+import { actualZoom, barPadding, barPaddingCss, Gesture, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, shownImage, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
 
 const box = { width: 400, height: 300 };
 const image = { width: 1600, height: 1200 };
@@ -149,4 +149,24 @@ test("an image loads only when it was seen or is open in the viewer", () => {
   assert.equal(shouldLoad(0, seen, null), false);
   assert.equal(shouldLoad(1, seen, null), true);
   assert.equal(shouldLoad(4, seen, 4), true);
+});
+
+test("the bar padding adds the safe-area inset to its own padding; a bad inset counts as 0", () => {
+  assert.equal(barPadding(12, 0), 12);
+  assert.equal(barPadding(12, 47), 59);
+  assert.equal(barPadding(12, -5), 12);
+  assert.equal(barPadding(12, Number.NaN), 12);
+  assert.equal(barPaddingCss(12, "top"), "calc(env(safe-area-inset-top, 0px) + 12px)");
+  assert.equal(barPaddingCss(12, "bottom"), "calc(env(safe-area-inset-bottom, 0px) + 12px)");
+  assert.equal(barPaddingCss(12, "right"), "calc(env(safe-area-inset-right, 0px) + 12px)");
+});
+
+test("the gesture holds the responder only after a pan or pinch began", () => {
+  const g = new Gesture();
+  assert.equal(g.active, false);
+  g.bind({ fit: 0.25, pixelRatio: 1, image, box }, () => undefined);
+  g.move([{ x: 10, y: 10 }], { x: 0, y: 0 });
+  assert.equal(g.active, true);
+  g.end();
+  assert.equal(g.active, false);
 });
