@@ -51,16 +51,15 @@ function* linesOutsideFences(text) {
   }
 }
 
-// A design draft needs one reference. Always check supplied references.
+// A design draft needs one reference and every `Prototype:` line must be one. An ordinary PR ignores `Prototype:`
+// lines: the label has no shared meaning there. A supplied `Capture:` line is always checked.
 export function captureProblems(body, { required = false } = {}) {
   const text = String(body || "");
   const problems = [];
   let hasPrototype = false;
-  for (const line of linesOutsideFences(text)) {
+  for (const line of required ? linesOutsideFences(text) : []) {
     const match = line.match(/^\s*(?:[-*]\s*)?\**\s*Prototype\s*:\**[ \t]*(.*)$/i);
     if (!match) continue;
-    // Ordinary PRs can point to a local HTML file in prose.
-    if (!required && /^see[ \t]+(?:[\w.-]+\/)+[\w.-]+\.html[ \t]*$/i.test(match[1])) continue;
     hasPrototype = true;
     const [server, ref, extra] = match[1].replace(/[ \t]+$/, "").split(/[ \t]+/);
     const expected = "Use `Prototype: <server> <slug>/r<N>`.";
