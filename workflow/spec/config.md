@@ -595,6 +595,26 @@ submit.language = en
 
 `config explain --json` gives `{key, value, home: {layer, file, set, value, selectedBy?}, override: {id, until, by, reason, value} | null}`. The fields `chain` and `leaves` stay for one formal release, so that an older reader keeps working. `config --sources` names the layers of the table above.
 
+**The key list: `config --keys`.** `apm-flow config --keys --json` gives one row for each key of the effective config. It is a read. It changes no file and stores nothing. The result is `{profile, selection, revision, rows, warnings, errors}`. A row has these fields:
+
+| Field | Meaning |
+|---|---|
+| `key` | The key, in the form of `config get`. |
+| `value` | The effective value. `null` when a hand-edit key is not set. |
+| `level` | `kit`, `repo` or `machine`. The winning layer decides it. The layers `settings`, `settings:<owner/repo>`, `profile` and `runtime` are `machine`. |
+| `layer` | The winning layer: `kit`, `repo`, `settings`, `settings:<owner/repo>`, `profile` or `runtime`. An old layout can also give `host` or `local-rules`. |
+| `file` | A label, never a path: `kit`, `.github/apm/config.yml` (or the `origin/<branch>@<sha12>:<path>` label of the recorded commit), `settings.yml`, `profiles/<name>.yml`, `runtime.json`. |
+| `keyPath` | The path of the key inside that file. A key of the section of a repository is `repos.<owner/repo>.<key>`. A runtime override gives its id. |
+| `home` | The home of the key (section P2): `repo`, `settings`, `profile`, or `null`. |
+| `change` | How a person changes the key: `pr` (home `repo`), `board` (home `settings` or `profile`, and every runtime override), `hand` (no `apm-flow` command writes it) or `none` (no home). |
+| `secret`, `note` | Optional. `secret` is `set` or `not set`. `note` is a fixed text. |
+
+The change path follows the home of the key, so a kit default has the change path of its home. A key that only a hand edit can set has `change: "hand"`. The read gives the rows of `repos.<owner/repo>.experiments.eva` for this repository: `enabled`, `replay`, `issueIntake`, `strategyTrials` and `rollout`. It reads the raw `settings.yml` for them. A node that is absent gives `value: null` and `note: "not set"`. A node that is not valid gives one row for the node with `note: "not valid: ..."` and no path. The read does not call the Eva gate, does not load experiment code and does not create experiment storage.
+
+A secret is never a config value. The config holds the names of environment variables (`mcp.servers.<name>.env[]` and `mcp.servers.<name>.headers.<Header>`). Each name is a row. `value` is the name. `secret` says whether the environment of the reading process has a non-empty value for it. The value is not in the output.
+
+No row, warning or error holds the config home, the state directory, the checkout, a home path or a host name. The kit gives labels and replaces such paths in the messages of the resolver. The board server also runs every text through `redact`. Plain `config --keys` prints one line for each row: key, value, `level/layer`, file and change path. The board reads the list through the RPC `apm.config.keys`. `config get`, `config explain` and `config --sources` do not change.
+
 ### P6. Where the `repo` layer is read from
 
 The rules of "Where the `repo` layer is read from" above stay. Only the file name changes. Each reader checks two paths in this order, at the same commit or in the same working tree:

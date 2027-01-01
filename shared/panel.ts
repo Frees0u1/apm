@@ -566,6 +566,18 @@ export const notifyLogSchema = z.array(notifyLogEntrySchema);
 // The profile this repository runs (`config --sources --json`): the layout says where a key is saved. An older apm-flow sends none.
 export const selectionSchema = z.object({ name: z.string().nullable(), layout: z.enum(["legacy", "machine"]), selectedBy: z.string().nullable() });
 export type Selection = z.infer<typeof selectionSchema>;
+// One key of `config --keys --json`: the effective value and where it comes from. `file` is a label, never a path.
+export const configKeyRowSchema = z.object({
+  key: z.string(), value: z.unknown(), level: z.enum(["kit", "repo", "machine"]), layer: z.string(), file: z.string(), keyPath: z.string(),
+  home: z.enum(["repo", "settings", "profile"]).nullable(), change: z.enum(["none", "pr", "board", "hand"]),
+  secret: z.enum(["set", "not set"]).optional(), note: z.string().optional(),
+});
+export type ConfigKeyRow = z.infer<typeof configKeyRowSchema>;
+export const configKeysSchema = z.object({
+  repo: z.string(), revision: z.string(), profile: z.string().nullable(), selection: selectionSchema.optional(),
+  rows: z.array(configKeyRowSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
+});
+export type ConfigKeys = z.infer<typeof configKeysSchema>;
 export const configViewSchema = z.object({
   repo: z.string(), profile: z.string().nullable(), selection: selectionSchema.optional(), revision: z.string(), config: z.record(z.string(), z.unknown()),
   sources: z.record(z.string(), sourceSchema), warnings: z.array(z.string()), errors: z.array(z.string()),

@@ -8,7 +8,7 @@ export const FLAGS = {
   epic: { "--json": false },
   cleanup: { "--orphans": false, "--session-tmp": false, "--dry-run": false, "--force": false, "--json": false },
   "permissions init": { "--example": false },
-  config: { "--json": false, "--sources": false, "--view": false },
+  config: { "--json": false, "--sources": false, "--view": false, "--keys": false },
   "config get": { "--json": false },
   "config explain": { "--json": false },
   "config check": { "--json": false },

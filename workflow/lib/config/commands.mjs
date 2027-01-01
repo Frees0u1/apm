@@ -20,6 +20,7 @@ import { applyLayout, formatApplied, formatRefused, hasLayoutWork, layoutWork } 
 import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
 import { badge, checkAll, explainHome, getIn, legacyPersonalFile, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
+import { configKeys, formatKeys } from "./key-levels.mjs";
 import { describeEntry } from "./runtime.mjs";
 import { parseSettings, selectMachineProfile, selectProfile } from "./settings.mjs";
 import { machineProfilesDir } from "./paths.mjs";
@@ -71,6 +72,13 @@ export function configSources(store, { json = false, primary } = {}) {
   for (const w of r.warnings) lines.push(`warning: ${w}`);
   for (const e of r.errors) lines.push(`error: ${e}`);
   return { out: lines.join("\n"), exit: r.errors.length ? 1 : 0 };
+}
+
+// `config --keys`: one row for each key, with its level, layer, file and change path (key-levels.mjs). Errors of the
+// config are in the result, not an exit code, so a reader still gets the rows.
+export function configKeyList(store, { json = false, primary } = {}) {
+  const r = configKeys(store, { primary });
+  return json ? { json: r } : { out: formatKeys(r) };
 }
 
 export function configGet(store, key, { json = false, primary } = {}) {

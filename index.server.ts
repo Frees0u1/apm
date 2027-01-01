@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentEva, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prImage, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, machineFeed, machineDecide, machineDiscuss, machineProviderPause, machineProfileUse, machineQuotaSet, configExplain, configGet, decideRpc, discussDecision, discussCard, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, machineFeed, machineDecide, machineDiscuss, machineProviderPause, machineProfileUse, machineQuotaSet, configExplain, configGet, configKeys, decideRpc, discussDecision, discussCard, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workHandoff, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet, liveUpdatesNeedsRepair,
 } from "./shared/contracts";
 import { followUpEdit, followUpGet, followUpRewrite } from "./shared/follow-up-edit-rpc";
@@ -382,6 +382,7 @@ export default function contribute(server: PluginServerContext) {
   handle(machineProfileUse, (input) => machine.profileUse(input));
   handle(machineQuotaSet, (input) => machine.quotaSet(input));
   handle(configGet, ({ repo }) => apm.config(repo));
+  handle(configKeys, ({ repo }) => apm.keys(repo));
   handle(permissionsGet, ({ repo }) => apm.permissions(repo));
   handle(configExplain, ({ repo, key }) => apm.explain(repo, key));
   handle(notifyLog, ({ repo }) => apm.notifyLog(repo));

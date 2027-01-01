@@ -22,7 +22,7 @@ If only the old shared file exists or the repository still has an `active` file,
 
 The loader ignores old overrides of repository keys and gives W9. It keeps other keys in the same override. Use `apm-flow override rm <id>` to remove the entry. New overrides of repository keys are errors.
 
-Use `apm-flow config explain <key>` to see the home, source and override. Use `apm-flow config --sources` for the layers and selection. `apm-flow config check` checks each file by home. `apm-flow doctor` gives W2 when both shared paths exist.
+Use `apm-flow config explain <key>` to see the home, source and override. Use `apm-flow config --sources` for the layers and selection. Use `apm-flow config --keys` to see every key with its level (`kit`, `repo` or `machine`), its layer, the file label, the key path in that file and the change path. The change path is `pr` for the repository file, `board` for `settings.yml` and a profile, `hand` for a key that only a hand edit can set (such as `repos.<owner/repo>.experiments.eva`) and `none` for a key with no home. An environment variable that a config value names shows only as `set` or `not set`. Add `--json` for the full rows. The output holds no absolute path. `apm-flow config check` checks each file by home. `apm-flow doctor` gives W2 when both shared paths exist.
 
 In the new layout, `profile use` sets the default in `settings.yml`. Use `--repo` to select a profile for one registered repository. Use `--clear` with `--repo` to remove that choice. Without a default, that repository has no run policy. Without `--repo`, the command changes only the default. A repository with its own selection does not change, and the output names `--repo` for it. For a repository other than the current checkout, the follow-up lines name its checkout, because `profile drain` and `engine handoff` act on the current checkout.
 
@@ -350,6 +350,7 @@ apm-flow settings set 'notifications.events["pr.ready"].channel' inbox
 apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
 apm-flow config explain dispatch.capacity.implementer   # the home file, the selected profile and any override, then the chain of layers with the winner marked
 apm-flow config --sources                   # every value with its layer (settings, settings:<owner/repo>, profile:<name>, host, override) and the profile selection
+apm-flow config --keys [--json]             # one row for each key: value, level (kit, repo, machine), layer, file label, key path and change path (pr, board, hand, none)
 apm-flow config --view --json               # the sources, the profiles and the permission grants as one JSON object
 apm-flow pause --no-new --reason "wind down" # no new issues from Ready/Backlog; in-flight PRs finish revise and verify, and approved ones merge
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
