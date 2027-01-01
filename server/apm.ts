@@ -725,6 +725,12 @@ export function createApm(deps: ApmDeps) {
     explain: async (repo: string, key: string) => (await readOnly(repo, ["config", "explain", key, "--json"])).json as { key: string; value?: unknown },
     // The notification log, newest first (`notify log --json`): read when the page opens, so the one-shot CLI is enough.
     notifyLog: async (repo: string) => ({ entries: notifyLogSchema.parse((await readOnly(repo, ["notify", "log", "--json"])).json) }),
+    readOnly,
+    forYouNow: async (repo: string) => {
+      if ((prLists.get(repo)?.at ?? null) === null) await readPrList(repo, false);
+      const feed = model(repo, ...(await Promise.all([read(repo, "inbox"), read(repo, "runs")])) as [Read, Read]);
+      return { items: feed.forYou.needsYou.items, error: feed.error };
+    },
     // On-demand supervisor outbox messages from the cached status part (starts no new engine read within READ_TTL_MS).
     async outboxList(repo: string) {
       await deps.checkRepo(repo);

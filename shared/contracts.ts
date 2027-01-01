@@ -281,6 +281,14 @@ export const discussDecision = defineRpc({
   input: repoIn.extend({ id: z.string().min(1) }),
   output: z.object({ ok: z.literal(true), agentId: z.string() }),
 });
+// A temporary discussion session for any Needs you card (docs/design.md 9.3.1). `key` is the item key of the For you model.
+export const CARD_DISCUSS_KINDS = ["permission", "question", "intake", "followUpMissing", "mergeHold", "pr", "followUpReport", "decision"] as const;
+export type CardDiscussKind = (typeof CARD_DISCUSS_KINDS)[number];
+export const discussCard = defineRpc({
+  name: "apm.card.discuss",
+  input: repoIn.extend({ kind: z.enum(CARD_DISCUSS_KINDS), key: z.string().min(1) }),
+  output: z.object({ ok: z.literal(true), agentId: z.string() }),
+});
 export const permissionRespond = defineRpc({
   name: "apm.permission.respond",
   input: repoIn.extend({

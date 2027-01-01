@@ -3,7 +3,8 @@
 // trade-offs, and linked issue/PR context. Never writes to engine state, never wakes the original
 // worker, and never sets apm.run / apm.role / apm.request metadata so engine hooks ignore it.
 import type { PaseoApi } from "@getpaseo/client";
-import type { Decision, Settings } from "../shared/contracts.ts";
+import type { CardDiscussKind, Decision, Settings } from "../shared/contracts.ts";
+import type { ForYouItem } from "../shared/panel.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { CachedSnapshot } from "./agents.ts";
 import { createLightAgent, type LightSpec } from "./drafting-agent.ts";
@@ -78,8 +79,170 @@ export function buildDiscussionPrompt({ repo, decision, issueTitle, prTitle }: D
   return lines.join("\n");
 }
 
+// The card kinds of `apm.card.discuss`, told apart from one Needs you item (shared/for-you.mjs).
+export function cardKindOf(item: ForYouItem): CardDiscussKind {
+  if (item.kind === "permission") {
+    const { ask } = item;
+    if (ask.held === "intake-file") return "intake";
+    return ask.kind === "question" || ask.rule === "question" || ask.question ? "question" : "permission";
+  }
+  if (item.kind === "decision") return item.decision.kind === "follow-up-missing" ? "followUpMissing" : "decision";
+  if (item.kind === "followUp") return "followUpReport";
+  return item.kind;
+}
+
+// One card, one session: the key of a decision card is the key of `apm.decision.discuss`.
+export function cardDiscussionIdempotencyKey(repo: string, kind: CardDiscussKind, key: string): string {
+  if (kind === "decision" && key.startsWith("d:")) return discussionIdempotencyKey(repo, key.slice(2));
+  return `apm:discussion:${repo.toLowerCase()}:${kind}:${key}`;
+}
+
+type CardLink = { label: "Issue" | "PR" | "Subject"; number: number; title: string | null };
+type MissingItemFact = { key: string; shape: string; pattern: string | null; grantable: boolean; count7d: number; reason?: string | null; why?: string };
+type CardContext = { repo: string; item: ForYouItem; links: CardLink[]; explain?: string | null; missing?: MissingItemFact[] | null };
+
+const cardPreamble = (repo: string, what: string) => [
+  `You are helping the maintainer think through an open APM ${what} for ${repo}.`,
+  "This is a temporary discussion session. Do not edit files, run write commands, or answer the card yourself.",
+  "Help the maintainer understand the facts and the choices so they can answer on the board.",
+  "",
+];
+const linkLines = (links: CardLink[]) => links.map((l) => `${l.label}: #${l.number}${l.title ? ` — ${l.title}` : ""}`);
+const quoted = (text: string) => text.split("\n").map((l) => `> ${l}`).join("\n");
+
+function permissionPrompt({ repo, item, links, explain }: CardContext): string {
+  const ask = (item as Extract<ForYouItem, { kind: "permission" }>).ask;
+  return [
+    ...cardPreamble(repo, "permission request"),
+    `Role: ${ask.role}`,
+    `Command: ${ask.subject ?? ask.pattern ?? "(none)"}`,
+    ...(ask.pattern && ask.pattern !== ask.subject ? [`Pattern: ${ask.pattern}`] : []),
+    `Rule: ${ask.rule ?? "(none)"}`,
+    ...(ask.held ? [`Held reason: ${ask.held}`] : []),
+    ...linkLines(links),
+    "",
+    "Permission explain output (`apm-flow permissions explain`):",
+    explain ? explain : "The explain output is not available.",
+  ].join("\n");
+}
+
+function questionPrompt({ repo, item, links }: CardContext): string {
+  const ask = (item as Extract<ForYouItem, { kind: "permission" }>).ask;
+  const lines = [...cardPreamble(repo, "question from a worker"), ...linkLines(links), `Asked by: ${ask.role}`];
+  for (const q of ask.question?.questions ?? []) {
+    lines.push("", `Question: ${q.question}`);
+    for (const o of q.options) lines.push(`- ${o.label}${o.description ? `: ${o.description}` : ""}`);
+    if (q.multiSelect) lines.push("(The maintainer can pick more than one choice.)");
+  }
+  return lines.join("\n");
+}
+
+function intakePrompt({ repo, item, links }: CardContext): string {
+  const ask = (item as Extract<ForYouItem, { kind: "permission" }>).ask;
+  const draft = ask.draft;
+  return [
+    ...cardPreamble(repo, "held filing of a new issue"),
+    `Held reason: ${ask.held ?? "(none)"}`,
+    `Filed by: ${ask.role}`,
+    ...linkLines(links),
+    `Title: ${draft?.title ?? "(none)"}`,
+    `Type: ${draft?.type ?? "(none)"}`,
+    ...(draft?.error ? [`Draft error: ${draft.error}`] : []),
+    "",
+    "Draft body:",
+    draft?.body ? quoted(draft.body) : "(none)",
+  ].join("\n");
+}
+
+function followUpMissingPrompt({ repo, item, links, missing }: CardContext): string {
+  const d = (item as Extract<ForYouItem, { kind: "decision" }>).decision;
+  const lines = [...cardPreamble(repo, "follow-up card about missing access"), `Follow-up: ${d.context?.followUp ?? d.id}`, ...linkLines(links), "", "Question:", d.question];
+  if (missing?.length) {
+    lines.push("", "Missing items:");
+    for (const m of missing) {
+      lines.push(`- ${m.key} (${m.grantable ? "can be allowed" : "cannot be allowed"}; ${m.count7d} in 7 days)${m.reason ?? m.why ? `: ${m.reason ?? m.why}` : ""}`);
+    }
+  } else lines.push("", "The list of missing items is not available.");
+  return lines.join("\n");
+}
+
+function mergeHoldPrompt({ repo, item, links }: CardContext): string {
+  const it = item as Extract<ForYouItem, { kind: "mergeHold" }>;
+  const e = it.entry;
+  return [
+    ...cardPreamble(repo, "merge hold"),
+    ...linkLines(links),
+    `Hold reason: ${it.reason}`,
+    `Stage: ${e.stage}`,
+    `Approved head: ${e.approvedHead ?? "none"}`,
+    `Current head: ${e.head ?? "unknown"}`,
+    ...(e.clears ? [`Clears when: ${e.clears}`] : []),
+  ].join("\n");
+}
+
+function prPrompt({ repo, item, links }: CardContext): string {
+  const it = item as Extract<ForYouItem, { kind: "pr" }>;
+  return [
+    ...cardPreamble(repo, "pull request that waits on the maintainer"),
+    ...linkLines(links),
+    `Reason code: ${it.code || "(none)"}`,
+    `Reason: ${it.reason}`,
+    ...(it.draft ? ["The PR is a draft."] : []),
+  ].join("\n");
+}
+
+function followUpReportPrompt({ repo, item, links }: CardContext): string {
+  const it = item as Extract<ForYouItem, { kind: "followUp" }>;
+  const r = it.report;
+  return [
+    ...cardPreamble(repo, "follow-up report"),
+    `Follow-up: ${it.followUp.id} — ${it.followUp.title}`,
+    ...linkLines(links),
+    `Report status: ${r.status}`,
+    `Report time: ${r.at}`,
+    "",
+    "Report text:",
+    r.details ?? r.summary ?? "",
+    ...(r.action ? ["", `Action: ${r.action}`] : []),
+  ].join("\n");
+}
+
+function buildCardPrompt(kind: CardDiscussKind, ctx: CardContext, titles?: { issueTitle?: string | null; prTitle?: string | null }): string {
+  switch (kind) {
+    case "permission": return permissionPrompt(ctx);
+    case "question": return questionPrompt(ctx);
+    case "intake": return intakePrompt(ctx);
+    case "followUpMissing": return followUpMissingPrompt(ctx);
+    case "mergeHold": return mergeHoldPrompt(ctx);
+    case "pr": return prPrompt(ctx);
+    case "followUpReport": return followUpReportPrompt(ctx);
+    case "decision":
+      return buildDiscussionPrompt({ repo: ctx.repo, decision: (ctx.item as Extract<ForYouItem, { kind: "decision" }>).decision as unknown as Decision, ...titles });
+  }
+}
+
+// The issue and PR numbers that a card links, with the title the card itself shows (or null).
+function linkedOf(item: ForYouItem): CardLink[] {
+  const out: CardLink[] = [];
+  const add = (label: CardLink["label"], number: number | null | undefined, title: string | null = null) => {
+    if (number != null && !out.some((l) => l.number === number)) out.push({ label, number, title });
+  };
+  if (item.kind === "permission") { add("Issue", item.ask.ref?.issue); add("PR", item.ask.ref?.pr); }
+  else if (item.kind === "decision") { add("Issue", item.decision.ref?.issue, item.decision.ref?.pr == null ? (item.decision.title ?? null) : null); add("PR", item.decision.ref?.pr, item.decision.ref?.issue == null ? (item.decision.title ?? null) : null); }
+  else if (item.kind === "pr") { add("PR", item.pr, item.title); for (const n of item.issues) add("Issue", n); }
+  else if (item.kind === "mergeHold") { add("PR", item.pr, item.title); add("Issue", item.entry.issue ?? item.entry.linkedIssue); }
+  else add("Subject", item.followUp.subject);
+  return out;
+}
+
 export type DiscussionDeps = {
   checkRepo(repo: string): Promise<unknown>;
+  // The Needs you items of the repository now (the For you model).
+  forYou?(repo: string): Promise<{ items: ForYouItem[]; error: string | null }>;
+  // `apm-flow permissions explain <role> <command> --json`, as text. Rejects when the command fails.
+  explain?(repo: string, role: string, command: string): Promise<string>;
+  // The items of a follow-up-missing card.
+  missing?(repo: string, followUp: string): Promise<MissingItemFact[]>;
   checkoutOf(repo: string): Promise<string | null>;
   read(repo: string): Promise<{ checkout: string | null; panel: { decisions: Decision[] } | null; error: string | null }>;
   settings(): Promise<Settings>;
@@ -116,6 +279,53 @@ export function createDiscussion(deps: DiscussionDeps) {
     return { issueTitle, prTitle };
   }
 
+  // The titles of the linked numbers: the card's own title, then the snapshot, then one GitHub read.
+  async function linkTitles(repo: string, links: CardLink[]): Promise<CardLink[]> {
+    const snap = deps.snapshot(repo);
+    const known = (l: CardLink) => l.title ?? snap?.issues.find((x) => x.number === l.number)?.title ?? snap?.prs.find((x) => x.number === l.number)?.title ?? null;
+    let out = links.map((l) => ({ ...l, title: known(l) }));
+    const missing = out.filter((l) => !l.title).map((l) => l.number);
+    if (missing.length) {
+      try {
+        const fetched = await deps.titles(repo, missing);
+        out = out.map((l) => ({ ...l, title: l.title ?? fetched[l.number] ?? null }));
+      } catch (e) {
+        ignore("a link without a title shows its number only", e);
+      }
+    }
+    return out;
+  }
+
+  // The reads that only some kinds need. A failed read leaves the field out, and the prompt says so.
+  async function cardFacts(repo: string, kind: CardDiscussKind, ctx: CardContext): Promise<CardContext> {
+    const { item } = ctx;
+    if (kind === "permission" && item.kind === "permission") {
+      const command = item.ask.subject ?? item.ask.pattern;
+      // A command that starts with a dash would read as an option of the CLI: the prompt then has no explain output.
+      if (command && !command.startsWith("-") && deps.explain) {
+        try { ctx.explain = await deps.explain(repo, item.ask.role, command); } catch (e) { ignore("the prompt says the explain output is not available", e); }
+      }
+    }
+    if (kind === "followUpMissing" && item.kind === "decision" && item.decision.context?.followUp && deps.missing) {
+      try { ctx.missing = await deps.missing(repo, item.decision.context.followUp); } catch (e) { ignore("the prompt says the missing items are not available", e); }
+    }
+    return ctx;
+  }
+
+  async function open(api: Api, { repo, checkout, prompt, idempotencyKey, title, metadata }: { repo: string; checkout: string; prompt: string; idempotencyKey: string; title: string; metadata: Record<string, string> }) {
+    const settings = await deps.settings();
+    const handle = await createLightAgent({
+      api,
+      pinnedProvider: settings.requests.provider || undefined,
+      pinnedModel: { provider: settings.requests.provider, model: settings.requests.model },
+      lightModels: deps.lightModels,
+      noProviderError: "No agent on this host can start a discussion in safe or planning mode.",
+      startFailedError: "No agent on this host could start the discussion.",
+      create: { idempotencyKey, cwd: checkout, prompt, title, labels: { [DISCUSSION_META_KEY]: repo }, metadata: { [DISCUSSION_META_KEY]: metadata } },
+    });
+    return { ok: true as const, agentId: handle.id };
+  }
+
   return {
     async start(api: Api, repo: string, id: string): Promise<{ ok: true; agentId: string }> {
       await deps.checkRepo(repo);
@@ -128,26 +338,28 @@ export function createDiscussion(deps: DiscussionDeps) {
 
       const { issueTitle, prTitle } = await resolveTitles(repo, decision);
       const prompt = buildDiscussionPrompt({ repo, decision, issueTitle, prTitle });
-
-      const settings = await deps.settings();
       const titleSuffix = decision.title ? `: ${decision.title.slice(0, 60)}` : "";
-      const handle = await createLightAgent({
-        api,
-        pinnedProvider: settings.requests.provider || undefined,
-        pinnedModel: { provider: settings.requests.provider, model: settings.requests.model },
-        lightModels: deps.lightModels,
-        noProviderError: "No agent on this host can start a discussion in safe or planning mode.",
-        startFailedError: "No agent on this host could start the discussion.",
-        create: {
-          idempotencyKey: discussionIdempotencyKey(repo, decision.id),
-          cwd: checkout,
-          prompt,
-          title: `Discussion ${decision.id}${titleSuffix}`,
-          labels: { [DISCUSSION_META_KEY]: repo },
-          metadata: { [DISCUSSION_META_KEY]: { repo, decisionId: decision.id } },
-        },
-      });
-      return { ok: true as const, agentId: handle.id };
+      return open(api, { repo, checkout, prompt, idempotencyKey: discussionIdempotencyKey(repo, decision.id), title: `Discussion ${decision.id}${titleSuffix}`, metadata: { repo, decisionId: decision.id } });
+    },
+
+    // Any Needs you card: the card is looked up by its key in the live For you model and must have the requested kind.
+    async startCard(api: Api, repo: string, kind: CardDiscussKind, key: string): Promise<{ ok: true; agentId: string }> {
+      await deps.checkRepo(repo);
+      const checkout = await deps.checkoutOf(repo);
+      if (!checkout) throw new Error(`No checkout of ${repo} on this host.`);
+      if (!deps.forYou) throw new Error("This host cannot read the For you model.");
+      const state = await deps.forYou(repo);
+      const item = state.items.find((it) => it.key === key && cardKindOf(it) === kind);
+      if (!item) {
+        if (state.error && !state.items.length) throw new Error(state.error);
+        throw new Error(`Card ${key} is no longer open.`);
+      }
+
+      const links = await linkTitles(repo, linkedOf(item));
+      const ctx = await cardFacts(repo, kind, { repo, item, links });
+      const titles = { issueTitle: links.find((l) => l.label === "Issue")?.title ?? null, prTitle: links.find((l) => l.label === "PR")?.title ?? null };
+      const prompt = buildCardPrompt(kind, ctx, titles);
+      return open(api, { repo, checkout, prompt, idempotencyKey: cardDiscussionIdempotencyKey(repo, kind, key), title: `Discussion ${key}`, metadata: { repo, kind, key } });
     },
   };
 }
