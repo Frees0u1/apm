@@ -1,7 +1,8 @@
 <!doctype html>
 <!-- Prototype for #2796: For you › In flight rows with grouped primary and secondary tags in two lines, with an
      expand control (docs/design.md 2.3.0a). Static HTML, fixture rows only. Query: ?frame=<en|zh>-<light|dark>
-     picks the language and theme, and &open=63,2609 opens those rows. -->
+     picks the language and theme, &open=63,2609 opens those rows, and &motion=reduce acts like the system
+     "reduce motion" setting. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -65,12 +66,22 @@
   .details .v .clears { display: block; color: var(--muted); }
   @keyframes enter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
   @keyframes leave { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px); } }
+  /* A press scales the target to .97 on snap, as the kit Press does. */
+  .main, .row .expand { transition: transform var(--snap) var(--glide-ease); }
+  .main:active, .row .expand:active { transform: scale(0.97); }
+  /* Reduced motion: the system setting, or ?motion=reduce for the frame captures. Only fades remain. */
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+  @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
   @media (prefers-reduced-motion: reduce) {
     .icon-btn svg { transition: none; }
-    .icon-btn:active { transform: none; }
-    @keyframes enter { from { opacity: 0; } to { opacity: 1; } }
-    @keyframes leave { from { opacity: 1; } to { opacity: 0; } }
+    .icon-btn:active, .main:active { transform: none; }
+    .row.open .details { animation-name: fade-in; }
+    .row.closing .details { animation-name: fade-out; }
   }
+  :root.reduce .icon-btn svg { transition: none; }
+  :root.reduce .icon-btn:active, :root.reduce .main:active { transform: none; }
+  :root.reduce .row.open .details { animation-name: fade-in; }
+  :root.reduce .row.closing .details { animation-name: fade-out; }
 </style>
 </head>
 <body>
@@ -90,6 +101,8 @@ const theme = words.includes("dark") ? "dark" : "light";
 document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
 document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
 const zh = lang === "zh";
+const reduce = params.get("motion") === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+document.documentElement.classList.toggle("reduce", reduce);
 const open = new Set((params.get("open") || "").split(",").filter(Boolean));
 
 const ICON = {
@@ -250,8 +263,7 @@ rowsEl.addEventListener("click", (e) => {
     row.classList.add("closing");
     fit();
     const done = () => { row.classList.remove("closing"); };
-    const ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 320;
-    setTimeout(done, ms);
+    setTimeout(done, 320);
   }
   if (willOpen) open.add(String(r.n)); else open.delete(String(r.n));
 });
