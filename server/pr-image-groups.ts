@@ -8,7 +8,7 @@ import { scanImages } from "./pr-images.ts";
 type Group = { id: number; label: string | null; table: boolean };
 type Scanned = ReturnType<typeof scanImages>["images"][number];
 type Cell = { row: number; column: number };
-export type GroupedImage = Omit<Scanned, "at"> & { group: Group; column?: string | null; row?: string | null; cell?: Cell };
+type GroupedImage =Omit<Scanned, "at"> & { group: Group; column?: string | null; row?: string | null; cell?: Cell };
 
 // A span [start, end) of the body. A table: its span, its section label, its header cells (null for an HTML table with no
 // <th> row) and its data rows.
