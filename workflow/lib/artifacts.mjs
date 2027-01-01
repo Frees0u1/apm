@@ -35,12 +35,32 @@ const FIGMA_URL = /^<?https:\/\/www\.figma\.com\/(?:design|file|make)\/\S+>?\s*$
 const PATH_TRIED = /send_code_to_figma|generate_figma_design|html import/i;
 const NOT_SET_UP = /not (?:set up|configured|installed|connected)/i;
 
-// Problems with the design draft's `Capture:` line (workflow/spec/design-review.md, section 1 item 4). Without a line
-// it reports only when `required` is set (a design draft); with a line it always checks the line.
+// A design draft needs one reference. Always check supplied references.
 export function captureProblems(body, { required = false } = {}) {
-  const m = String(body || "").match(CAPTURE_LINE);
-  if (!m) return required ? ["the design draft has no `Capture:` line: give a Figma link (`Capture: https://www.figma.com/design/…`) or `Capture: none. <path tried> failed: <reason>`"] : [];
-  const value = m[1].trim();
+  const text = String(body || "");
+  const problems = [];
+  let hasPrototype = false;
+  for (const line of text.split(/[\r\n\u2028\u2029]/)) {
+    const match = line.match(/^\s*(?:[-*]\s*)?\**\s*Prototype\s*:\**[ \t]*(.*)$/i);
+    if (!match) continue;
+    hasPrototype = true;
+    const [server, ref, extra] = match[1].replace(/[ \t]+$/, "").split(/[ \t]+/);
+    const expected = "Use `Prototype: <server> <slug>/r<N>`.";
+    if (!/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(server)) {
+      problems.push(`Invalid Prototype: server. ${expected}`);
+    } else if (!/^[A-Za-z0-9][A-Za-z0-9_-]*\/r[1-9][0-9]*$/.test(ref || "")) {
+      problems.push(`Invalid Prototype: reference. ${expected}`);
+    } else if (extra) {
+      problems.push(`Extra text after the Prototype: reference. ${expected}`);
+    }
+  }
+  const capture = text.match(CAPTURE_LINE);
+  if (capture) problems.push(...validateCapture(capture[1].trim()));
+  else if (required && !hasPrototype) problems.push("The design draft needs a `Capture:` line or `Prototype: <server> <slug>/r<N>`.");
+  return problems;
+}
+
+function validateCapture(value) {
   if (FIGMA_URL.test(value)) return [];
   const none = /^none\b\.?\s*(.*)$/i.exec(value);
   if (!none) return [`the \`Capture:\` line is neither a Figma design URL nor \`none. <reason>\`: "${value.slice(0, 80)}"`];

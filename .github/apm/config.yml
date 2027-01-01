@@ -19,6 +19,16 @@ guidance: |
   A concern about a breach names concrete evidence: a file and line in a shipped file, or a command that a user would run. A general worry is not evidence.
   This rule adds no approval step. Nobody asks for a maintainer decision only because of this rule.
 
+  For APM design drafts, use the local prototype host first.
+  Put static HTML, CSS, JS and images in .apm/tmp/proto/ in the worktree. Use index.html as the entry file.
+  If no draft exists, call create_draft with the PR number. The default slug is pr-<n>.
+  For each change, call push_revision with the absolute path to .apm/tmp/proto/. For a small prototype, you can use inline files.
+  Put the returned reference in the PR body as Prototype: design-draft-host <slug>/r<N>.
+  Never call delete_revision or delete_draft unless a maintainer asks.
+  Keep preview URLs, host names and network addresses out of PRs, comments and commits.
+  If the tool is missing, the connection fails or the host fails, report this in the handover.
+  Then use the Figma path in workflow/spec/design-review.md. Do not upload the prototype another way.
+
 # Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
 handoverPreflight: true
 

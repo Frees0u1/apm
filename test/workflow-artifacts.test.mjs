@@ -127,6 +127,27 @@ test("artifacts: sections are found by heading or bold line only", () => {
   assert.deepEqual([...m.keys()], ["trace"]);
 });
 
+test("design drafts accept either reference and check both when present", () => {
+  const prototype = "- **pRoToTyPe:** preview_1\tpr-42/r2";
+  const capture = "Capture: none. Figma not set up";
+  const check = (body, design = true) => missingArtifacts([], [], body, { design });
+  for (const body of [prototype, capture, prototype + "\n" + capture, capture + "\n" + prototype]) {
+    assert.deepEqual(check(body), []);
+  }
+  assert.match(check("")[0], /Capture:.*Prototype:/);
+  for (const design of [true, false]) {
+    assert.match(check(prototype + "\nCapture: invalid", design)[0], /Capture:/);
+    for (const value of ["", "preview", "\npreview a/r1", "preview\na/r1", "preview a/r1 extra",
+      "https://example.org a/r1", "preview https://example.org/r1", "-bad a/r1", "preview _a/r1",
+      "preview a/r0", "preview a/r01", "preview a/R1", "preview a/r-1"]) {
+      const invalid = "Prototype: " + value;
+      assert.match(check(invalid, design)[0], /Prototype:/);
+      assert.match(check(capture + "\n" + invalid, design)[0], /Prototype:/);
+      assert.match(check(prototype + "\n" + invalid, design)[0], /Prototype:/);
+    }
+  }
+});
+
 test("captureProblems: the #965 wording and a missing line fail a design draft; the spec's own lines pass (#979)", () => {
   const design = { design: true };
   const miss = (body, opts) => missingArtifacts([], [], body, opts);
