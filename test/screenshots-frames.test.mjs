@@ -80,6 +80,42 @@ test("validateFrames rejects unknown keys, unknown ops, raw regexes, invalid ide
   // Unknown builtin or both builtin and steps.
   assert.throws(() => validateFrames({ v: 1, frames: { demo: { page: "board", builtin: "shell" } } }), /unsupported builtin/);
   assert.throws(() => validateFrames({ v: 1, frames: { demo: { page: "board", builtin: "move", steps: [{ op: "shoot", count: 1 }] } } }), /exactly one/);
+
+  // Repeated slot placeholders (ReDoS guard).
+  assert.throws(
+    () => validateFrames({
+      v: 1,
+      frames: {
+        demo: {
+          page: "board",
+          steps: [{ op: "clickText", text: { text: `${"__X__".repeat(20)}Z`, slots: { __X__: "any" } } }],
+        },
+      },
+    }),
+    /at most 1 placeholder/,
+  );
+});
+
+test("runFrameSteps rejects repeated placeholder occurrences in resolved i18n text", async () => {
+  const fakePage = {
+    getByText: () => ({ first: () => ({ click: async () => {} }) }),
+  };
+  const def = {
+    page: "board",
+    steps: [{
+      op: "clickText",
+      text: { i18n: { key: "demo.label", fallback: "Item __X__" }, slots: { __X__: "any" } },
+    }],
+  };
+  await assert.rejects(
+    () => runFrameSteps(fakePage, def, {
+      shoot: async () => {},
+      tab: async () => {},
+      ensureNewRequest: async () => {},
+      tr: async () => "__X__ __X__ Z",
+    }),
+    /at most 1 placeholder/,
+  );
 });
 
 test("frameOutputBase sanitizes suffix arguments and blocks path traversal", () => {
@@ -94,6 +130,8 @@ test("frameOutputBase sanitizes suffix arguments and blocks path traversal", () 
     () => frameOutputBase("/tmp/shots", "view", frames.view, { args: { to: "   " }, size: "wide", theme: "light", reduce: false }),
     /Invalid --to/,
   );
+  const zhBase = frameOutputBase("/tmp/shots", "view", frames.view, { args: { to: "统计" }, size: "wide", theme: "light", reduce: false });
+  assert.equal(zhBase, "/tmp/shots/view-统计-wide-light");
   const agentsBase = frameOutputBase("/tmp/shots", "agents", frames.agents, { args: {}, size: "phone", theme: "light", reduce: true });
   assert.equal(agentsBase, "/tmp/shots/agents-phone-reduce");
 });

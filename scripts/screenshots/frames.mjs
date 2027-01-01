@@ -9,7 +9,7 @@ import { patternFromTemplate, trPage } from "./lang.mjs";
 const FRAMES_PATH = fileURLToPath(new URL("./frames.json", import.meta.url));
 
 const IDENT_RE = /^[a-z0-9-]+$/;
-const SAFE_SUFFIX_RE = /^[a-z0-9 -]+$/i;
+const SAFE_SUFFIX_RE = /^[\p{L}\p{M}\p{N} -]+$/u;
 const I18N_KEY_RE = /^[a-zA-Z0-9._-]+$/;
 const VAR_KEY_RE = /^[a-zA-Z0-9_]+$/;
 const SLOT_TOKEN_RE = /^__[A-Z0-9_]+__$/;
@@ -116,10 +116,23 @@ function validateI18n(i18n, ctx) {
   }
 }
 
-function validateSlots(slots, ctx) {
+function countSlotOccurrences(text, slots) {
+  let total = 0;
+  for (const token of Object.keys(slots)) {
+    let idx = 0;
+    while ((idx = text.indexOf(token, idx)) !== -1) {
+      total++;
+      idx += token.length;
+    }
+  }
+  return total;
+}
+
+function validateSlots(slots, ctx, templateText) {
   if (!isPlainObject(slots)) throw new Error(`${ctx}: must be an object`);
   const entries = Object.entries(slots);
   if (entries.length === 0) throw new Error(`${ctx}: must not be empty`);
+  if (entries.length > 1) throw new Error(`${ctx}: matcher allows at most 1 placeholder occurrence`);
   for (const [token, kind] of entries) {
     if (UNSAFE_KEYS.has(token) || !SLOT_TOKEN_RE.test(token)) {
       throw new Error(`${ctx}.${token}: invalid placeholder token`);
@@ -127,6 +140,9 @@ function validateSlots(slots, ctx) {
     if (typeof kind !== "string" || !Object.prototype.hasOwnProperty.call(SLOT_PATTERNS, kind)) {
       throw new Error(`${ctx}.${token}: kind must be "digits" or "any"`);
     }
+  }
+  if (countSlotOccurrences(templateText, slots) > 1) {
+    throw new Error(`${ctx}: matcher allows at most 1 placeholder occurrence`);
   }
 }
 
@@ -142,7 +158,10 @@ function validateMatcher(matcher, ctx) {
     assertEnum(matcher.match, ALLOWED_MATCH_MODES, `${ctx}.match`, "must be one of exact, prefix, contains");
     if ("slots" in matcher) throw new Error(`${ctx}: "match" cannot be combined with "slots"`);
   }
-  if ("slots" in matcher) validateSlots(matcher.slots, `${ctx}.slots`);
+  if ("slots" in matcher) {
+    const templateText = "text" in matcher ? matcher.text : matcher.i18n.fallback;
+    validateSlots(matcher.slots, `${ctx}.slots`, templateText);
+  }
   if ("anchored" in matcher) {
     if (typeof matcher.anchored !== "boolean") throw new Error(`${ctx}.anchored: must be a boolean`);
     if (!("slots" in matcher)) throw new Error(`${ctx}.anchored: only allowed with "slots"`);
@@ -299,6 +318,9 @@ async function resolveMatcher(page, matcher, tr) {
     ? await tr(page, matcher.i18n.key, matcher.i18n.fallback, matcher.i18n.vars)
     : matcher.text;
   if (matcher.slots) {
+    if (countSlotOccurrences(base, matcher.slots) > 1) {
+      throw new Error("Matcher allows at most 1 placeholder occurrence");
+    }
     const slotExprs = Object.fromEntries(Object.entries(matcher.slots).map(([tok, kind]) => [tok, SLOT_PATTERNS[kind]]));
     return { pattern: patternFromTemplate(base, slotExprs, matcher.anchored ?? true), exact: false };
   }
