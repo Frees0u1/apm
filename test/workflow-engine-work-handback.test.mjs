@@ -209,6 +209,14 @@ const readGh = ({ issueLabels = ["Working", "Manual"], prObj = pr(30, 12, ["Manu
   issueItems: () => (verdict ? [failReport] : []),
 });
 
+test("handbackCheck: a Prototype: line that is not a design reference does not stop an ordinary PR (#2779)", async (t) => {
+  const s = setup(t, manualItems());
+  const agent = agentIn(s);
+  const r = await handbackCheck(s.engine, readGh(), { target: 30, agent: agent.agentId, caller: { login: "alice" }, readInputs: () => ({ body: "Prototype: https://example.com/x", files: [], verification: [] }) });
+  assert.deepEqual(r.missing, []);
+  assert.equal(r.ok, true);
+});
+
 test("handbackCheck: a refused agent, missing evidence and a closed issue are reported and the check writes nothing (AC-2, AC-4, AC-8)", async (t) => {
   const s = setup(t, manualItems());
   const agent = agentIn(s);
