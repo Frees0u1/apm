@@ -11,23 +11,22 @@ agentPrefix: true
 
 # Repository guidance for agents: preferences only (workflow/spec/config.md). The engine puts it in the role prompts.
 guidance: |
-  Follow the Kit for All rule in AGENTS.md (section "Kit for All").
-  Shipped behavior serves the general needs of users of any repository.
-  Paths, stack assumptions and commands that only this repository uses stay local: in the config, in docs/ or in the contributor files.
+  Follow Kit for All in AGENTS.md. Serve users of any repository.
+  Keep local paths, stack choices and commands in config, docs/ or contributor files.
   Old workflows keep working.
-  Experimental storage, computation and publication stay off by default.
-  A concern about a breach names concrete evidence: a file and line in a shipped file, or a command that a user would run. A general worry is not evidence.
-  This rule adds no approval step. Nobody asks for a maintainer decision only because of this rule.
+  Keep experimental storage, computation and publication off by default.
+  Cite concrete evidence for a breach: a shipped file and line or a user command.
+  This rule adds no approval step. Do not ask for a decision on this rule alone.
 
   For APM design drafts, use the local prototype host first.
-  Put static HTML, CSS, JS and images in .apm/tmp/proto/ in the worktree. Use index.html as the entry file.
-  If no draft exists, call create_draft with the PR number. The default slug is pr-<n>.
-  For each change, call push_revision with the absolute path to .apm/tmp/proto/. For a small prototype, you can use inline files.
-  Put the returned reference in the PR body as Prototype: design-draft-host <slug>/r<N>.
+  Put static HTML, CSS, JS and images in the worktree's .apm/tmp/proto/ with index.html as entry.
+  If no draft exists, call create_draft with the PR number. Default slug: pr-<n>.
+  For each change, call push_revision with the absolute path to .apm/tmp/proto/ or inline files for a small prototype.
+  In the PR body, use the returned reference: Prototype: design-draft-host <slug>/r<N>.
   Never call delete_revision or delete_draft unless a maintainer asks.
-  Keep preview URLs, host names and network addresses out of PRs, comments and commits.
-  If the tool is missing, the connection fails or the host fails, report this in the handover.
-  Then use the Figma path in workflow/spec/design-review.md. Do not upload the prototype another way.
+  Omit preview URLs, host names and network addresses from PRs, comments and commits.
+  If the tool is missing or the connection or host fails, report it at handover.
+  Then use Figma per workflow/spec/design-review.md. Never upload elsewhere.
 
 # Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
 handoverPreflight: true
