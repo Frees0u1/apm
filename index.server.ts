@@ -8,7 +8,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import {
   aboutView, acceptDesign, agentEva, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prImage, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
-  sidebarSummary, machineFeed, machineDecide, machineProviderPause, machineProfileUse, machineQuotaSet, configExplain, configGet, decideRpc, discussDecision, discussCard, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
+  sidebarSummary, machineFeed, machineDecide, machineDiscuss, machineProviderPause, machineProfileUse, machineQuotaSet, configExplain, configGet, decideRpc, discussDecision, discussCard, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
   profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workHandoff, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet, liveUpdatesNeedsRepair,
 } from "./shared/contracts";
 import { followUpEdit, followUpGet, followUpRewrite } from "./shared/follow-up-edit-rpc";
@@ -40,7 +40,7 @@ import { createMachine, machineHandler } from "./server/machine";
 import { boardChangesHandler, requestsFeedHandler, type BoardChange } from "./server/feeds";
 import { createLineReader, fsLineDeps } from "./server/line";
 import { connectBoard } from "./server/paseo-connection";
-import { stateDirOf } from "./server/apm-paths.mjs";
+import { discussionHomeDir, stateDirOf } from "./server/apm-paths.mjs";
 import { draftRequestSpec, ensureDraftWorkspace } from "./server/paseo-workspace.mjs";
 import { createWebhook, newWebhookSecret } from "./server/webhook";
 import { rpcTimings } from "./server/rpc-timings";
@@ -398,6 +398,8 @@ export default function contribute(server: PluginServerContext) {
   handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
   handle(profileExport, ({ repo, name }) => apm.exportProfile(repo, name));
   const discussion = createDiscussion({
+    machineDecision: (key) => machine.decisionOf(key),
+    machineHome: () => discussionHomeDir(),
     checkRepo,
     checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
     read: async (repo) => {
@@ -425,6 +427,7 @@ export default function contribute(server: PluginServerContext) {
   handle(decideRpc, ({ repo, id, option, note, pattern }) => apm.decide(repo, id, option, note, pattern));
   handle(discussDecision, ({ repo, id }, { paseo }) => discussion.start(paseo, repo, id));
   handle(discussCard, ({ repo, kind, key }, { paseo }) => discussion.startCard(paseo, repo, kind, key));
+  handle(machineDiscuss, ({ key }, { paseo }) => discussion.startMachine(paseo, key));
   handle(permissionRespond, ({ repo, run, request, answer, answers, note, draft, shown, pattern, decision, role, scope }) => apm.permission(repo, run, request, answer, answers, note, draft, shown, { pattern, decision, role, scope }));
   handle(permissionMatch, ({ repo, ...m }) => apm.permissionMatch(repo, m));
   handle(runRetry, ({ repo, run }) => apm.retry(repo, run));

@@ -135,20 +135,21 @@ test("Machine opens over any view, toggles closed, and any view tab leaves it", 
 
 test("MachinePage has no Back button or onBack prop and keeps the Machine heading", () => {
   const pageSrc = readFileSync(new URL("../client/MachinePage.tsx", import.meta.url), "utf8");
-  assert.match(pageSrc, /export function MachinePage\(\)/);
+  assert.match(pageSrc, /export function MachinePage\(\{ openAgent \}: \{ openAgent\?: \(agentId: string\) => void \}\)/);
+  assert.match(pageSrc, /<MachineDecisions openAgent=\{openAgent\} \/>/);
   assert.doesNotMatch(pageSrc, /\bonBack\b/);
   assert.doesNotMatch(pageSrc, /ChevronLeft|common\.back|backA11y/);
   assert.match(pageSrc, /accessibilityRole="header"[\s\S]*shell\.machine\.title/);
   const screenSrc = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(screenSrc, /<MachinePage[^>]*onBack/);
-  assert.match(screenSrc, /\{machineOpen \? <MachinePage \/> : content\}/);
-  assert.match(screenSrc, /machine: \(\) => <MachinePage \/>/);
+  assert.match(screenSrc, /\{machineOpen \? <MachinePage openAgent=\{openAgent\} \/> : content\}/);
+  assert.match(screenSrc, /machine: \(\) => <MachinePage openAgent=\{openAgent\} \/>/);
 });
 
 test("Screen: the reduced toolbar toggles Machine closed with no repository", () => {
   const src = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
   assert.match(src, /const toggleMachine = \(\) => guard\(\(\) => dispatch\(machineOpen \? \{ type: "closePanel" \} : \{ type: "openMachine" \}\)\)/);
-  assert.match(src, /const noRepoShell = \(content: ReactNode\) => \([\s\S]*<MachineButton open=\{machineOpen\} onPress=\{toggleMachine\} \/>[\s\S]*\{machineOpen \? <MachinePage \/> : content\}/);
+  assert.match(src, /const noRepoShell = \(content: ReactNode\) => \([\s\S]*<MachineButton open=\{machineOpen\} onPress=\{toggleMachine\} \/>[\s\S]*\{machineOpen \? <MachinePage openAgent=\{openAgent\} \/> : content\}/);
 });
 
 test("switchRepo keeps the Machine page open and still drops the repository requests", () => {

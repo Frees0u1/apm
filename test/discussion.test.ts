@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 import { cardKindOf } from "../shared/card-kind.ts";
 import { CARD_DISCUSS_KINDS, discussCard, discussDecision, type CardDiscussKind, type Decision, type Settings } from "../shared/contracts.ts";
 import {
   buildDiscussionPrompt,
+  buildMachineDiscussionPrompt,
+  machineDiscussionIdempotencyKey,
   cardDiscussionIdempotencyKey,
   createDiscussion,
   DISCUSSION_META_KEY,
@@ -422,5 +426,78 @@ describe("apm.card.discuss", () => {
   it("does not change apm.decision.discuss", () => {
     assert.deepEqual(discussDecision.input.parse({ repo: "Owner/Repo", id: "dec-1" }), { repo: "Owner/Repo", id: "dec-1" });
     assert.equal(discussionIdempotencyKey("Owner/Repo", "dec-1"), "apm:discussion:owner/repo:dec-1");
+  });
+});
+
+describe("apm.machine.discuss", () => {
+  const key = "quota:claude@2026-12-31T00:00:00Z";
+  const held = () => ({
+    decision: makeDecision({ id: "d-1", kind: "quota", title: "claude is at 95%", question: "Pause claude?", ref: null }),
+    repos: [{ repo: "acme/one", id: "d-1" }, { repo: "acme/two", id: "d-5" }],
+  });
+  const home = path.join(mkdtempSync(path.join(os.tmpdir(), "apm-discuss-")), "discussions", "machine");
+  const machineDeps = (over: Partial<DiscussionDeps> = {}): DiscussionDeps => ({
+    ...cardDeps(),
+    checkoutOf: async () => { throw new Error("a machine session reads no checkout"); },
+    machineDecision: async (k) => (k === key ? held() : null),
+    machineHome: () => home,
+    ...over,
+  });
+
+  it("uses one idempotency key per decision key, an empty folder that it creates, and no engine metadata", async () => {
+    const { api, created } = makeFakeApi();
+    assert.equal(existsSync(home), false);
+    const first = await createDiscussion(machineDeps()).startMachine(api, key);
+    const second = await createDiscussion(machineDeps()).startMachine(api, key);
+    assert.equal(first.agentId, second.agentId);
+    assert.equal(created[0].idempotencyKey, `apm:discussion:machine:${key}:acme/one:d-1,acme/two:d-5`);
+    assert.equal(created[0].idempotencyKey, machineDiscussionIdempotencyKey(key, held().repos));
+    assert.equal(created[0].cwd, home);
+    assert.equal(existsSync(home), true);
+    assert.deepEqual(readdirSync(home), []);
+    assert.equal((created[0].config as { modeId: string }).modeId, "plan");
+    const meta = created[0].metadata as Record<string, unknown>;
+    assert.deepEqual(Object.keys(meta), [DISCUSSION_META_KEY]);
+    assert.deepEqual(meta[DISCUSSION_META_KEY], { machine: "true", key });
+    assert.deepEqual(created[0].labels, { [DISCUSSION_META_KEY]: "machine" });
+  });
+
+  it("puts the question, options, recommendation, holders and the no-checkout line in the first message", async () => {
+    const { api, created } = makeFakeApi();
+    await createDiscussion(machineDeps()).startMachine(api, key);
+    const prompt = String(created[0].prompt);
+    assert.match(prompt, /Pause claude\?/);
+    assert.match(prompt, /- A: Inline JSON \[Recommended\]/);
+    assert.match(prompt, /Pro: Single read/);
+    assert.match(prompt, /Recommendation \(supervisor\): A — Keeps reads atomic\./);
+    assert.match(prompt, /- acme\/one \(d-1\)/);
+    assert.match(prompt, /- acme\/two \(d-5\)/);
+    assert.match(prompt, /no repository checkout/);
+    assert.match(buildMachineDiscussionPrompt({ key, ...held() }), /Held by:/);
+  });
+
+  it("opens a new session when a new decision id holds the same machine key, and ignores the order of holders", async () => {
+    const { api, created } = makeFakeApi();
+    const reversed = { ...held(), repos: [...held().repos].reverse() };
+    const next = { ...held(), repos: [{ repo: "acme/one", id: "d-9" }] };
+    const a = await createDiscussion(machineDeps()).startMachine(api, key);
+    const b = await createDiscussion(machineDeps({ machineDecision: async () => reversed })).startMachine(api, key);
+    const c = await createDiscussion(machineDeps({ machineDecision: async () => next })).startMachine(api, key);
+    assert.equal(a.agentId, b.agentId);
+    assert.notEqual(a.agentId, c.agentId);
+    assert.equal(created[2].idempotencyKey, `apm:discussion:machine:${key}:acme/one:d-9`);
+  });
+
+  it("passes on the read error of a repository instead of saying no longer open", async () => {
+    const { api, created } = makeFakeApi();
+    const deps = machineDeps({ machineDecision: async () => { throw new Error("acme/one: inbox read failed"); } });
+    await assert.rejects(() => createDiscussion(deps).startMachine(api, key), /inbox read failed/);
+    assert.equal(created.length, 0);
+  });
+
+  it("refuses a key that no repository holds", async () => {
+    const { api, created } = makeFakeApi();
+    await assert.rejects(() => createDiscussion(machineDeps()).startMachine(api, "quota:codex"), /no longer open/);
+    assert.equal(created.length, 0);
   });
 });

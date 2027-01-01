@@ -6,4 +6,5 @@ export function preferencesPath(env?: Record<string, string | undefined>): strin
 export function settingsPath(env?: Record<string, string | undefined>): string;
 export function machineProfilesDir(env?: Record<string, string | undefined>): string;
 export function stateBase(env?: Record<string, string | undefined>): string;
+export function discussionHomeDir(env?: Record<string, string | undefined>): string;
 export function stateDirOf(slug: string, env?: Record<string, string | undefined>): string;

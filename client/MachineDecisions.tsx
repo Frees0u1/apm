@@ -6,7 +6,7 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useState, useSyncExternalStore, type ReactNode } from "react";
 import { Text, View } from "react-native";
-import { machineDecide } from "../shared/contracts";
+import { machineDecide, machineDiscuss } from "../shared/contracts";
 import { useAct } from "./act";
 import { answered } from "./answered";
 import { useT } from "./i18n";
@@ -20,18 +20,19 @@ import { space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
 
-// The `repo` of a machine card env: no repository RPC reads it (the machine `decide` ignores it and the discussion button is
-// left out); it only keys the busy flag and the armed confirmation.
+// The `repo` of a machine card env: no repository RPC reads it (the machine `decide` and `discuss` ignore it); it only keys the
+// busy flag and the armed confirmation.
 const MACHINE_REPO = "machine";
 const none = () => {};
 
-export function MachineDecisions() {
+export function MachineDecisions({ openAgent }: { openAgent?: (agentId: string) => void }) {
   const { c } = useUi();
   const t = useT();
   const toast = useToast();
   const a = useAct(toast);
   const { feed } = useMachine();
   const decideMachine = useRpc(machineDecide);
+  const discussMachine = useRpc(machineDiscuss);
   const now = useNow(1000);
   useSyncExternalStore(answered.subscribe, answered.version);
   const confirm = useConfirm(null);
@@ -60,6 +61,7 @@ export function MachineDecisions() {
   const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
   const shared = {
     // The card calls `decide({ repo, id, ... })`; the machine answer needs the key of the card it came from, so each card gets its own adapter.
+    // The decision card's own `discuss` is replaced per card below, by the adapter that sends the machine decision key.
     discuss: (async () => { throw new Error("no repository"); }) as CardEnv["discuss"],
     discussCard: (async () => { throw new Error("no repository"); }) as CardEnv["discussCard"],
     respond: (async () => { throw new Error("no repository"); }) as CardEnv["respond"],
@@ -84,8 +86,12 @@ export function MachineDecisions() {
           if (refusal) throw new Error(refusal);
           return { ok: true as const, message: "" };
         }) as unknown as CardEnv["decide"];
+        const discuss = (async () => {
+          const r = await discussMachine({ key: m.key });
+          return { ok: true as const, agentId: r.agentId };
+        }) as unknown as CardEnv["discuss"];
         const env: CardEnv = {
-          ...shared, decide, cardKey: m.key, itemKey: m.key, kind: "decision", tag: t(CATEGORY_TAG.run), first: i === 0, status: undefined,
+          ...shared, openAgent, decide, discuss, cardKey: m.key, itemKey: m.key, kind: "decision", tag: t(CATEGORY_TAG.run), first: i === 0, status: undefined,
           // The repositories that hold the card, so the maintainer sees where the answer lands.
           tagged: (meta: string) => [m.repos.map((r) => r.repo).join(", "), meta].filter(Boolean).join(" · "),
         };

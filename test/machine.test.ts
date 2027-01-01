@@ -245,6 +245,43 @@ test("createMachine.read works with zero configured repositories", async (t) => 
   assert.equal(feed.badgeCount, 1, "version drift counts as 1 actionable health item");
 });
 
+test("createMachine.decisionOf returns the first matching decision and every repository that holds it, and skips an unreadable inbox", async () => {
+  const q1 = makeDecision({ id: "d-1", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude" });
+  const q2 = makeDecision({ id: "d-5", kind: "quota", key: "quota:claude@2026-12-31T00:00:00Z", target: "provider-claude" });
+  const inboxes: Record<string, MachinePanelRead> = {
+    "acme/one": { checkout: null, panel: null, error: "boom" },
+    "acme/two": { checkout: "/src/two", panel: { decisions: [q1] }, error: null },
+    "acme/three": { checkout: "/src/three", panel: { decisions: [q2] }, error: null },
+  };
+  const machine = createMachine(makeDeps({
+    repos: async () => ["acme/one", "acme/two", "acme/three", "acme/four"],
+    readInbox: async (repo) => { if (repo === "acme/four") throw new Error("down"); return inboxes[repo]; },
+  }));
+  const held = await machine.decisionOf("quota:claude@2026-12-31T00:00:00Z");
+  assert.equal(held?.decision.id, "d-1");
+  assert.deepEqual(held?.repos, [{ repo: "acme/two", id: "d-1" }, { repo: "acme/three", id: "d-5" }]);
+  // A key that no inbox holds, while an inbox failed, is not "closed": the failure is reported.
+  await assert.rejects(() => machine.decisionOf("quota:codex@2026-12-31T00:00:00Z"), /acme\/one: boom/);
+});
+
+test("createMachine.decisionOf throws the read error when no match is found and an inbox failed, and returns null when every read worked", async () => {
+  const failing = createMachine(makeDeps({
+    repos: async () => ["acme/one"],
+    readInbox: async () => ({ checkout: null, panel: null, error: "boom" }),
+  }));
+  await assert.rejects(() => failing.decisionOf("quota:claude@no-reset"), /acme\/one: boom/);
+  const throwing = createMachine(makeDeps({
+    repos: async () => ["acme/one"],
+    readInbox: async () => { throw new Error("down"); },
+  }));
+  await assert.rejects(() => throwing.decisionOf("quota:claude@no-reset"), /acme\/one: down/);
+  const empty = createMachine(makeDeps({
+    repos: async () => ["acme/one"],
+    readInbox: async () => ({ checkout: null, panel: { decisions: [] }, error: null }),
+  }));
+  assert.equal(await empty.decisionOf("quota:claude@no-reset"), null);
+});
+
 test("createMachine.decide settles matching machine decisions across all repos and pauses provider on quota pause", async (t) => {
   const env = tempConfigHome(t, { "settings.yml": "profiles:\n  default: work\n" });
   const decided: { repo: string; id: string; option: string }[] = [];

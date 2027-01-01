@@ -2,6 +2,7 @@
 // Creates or reopens a standalone Paseo agent session seeded with the decision's question, choices,
 // trade-offs, and linked issue/PR context. Never writes to engine state, never wakes the original
 // worker, and never sets apm.run / apm.role / apm.request metadata so engine hooks ignore it.
+import fs from "node:fs/promises";
 import type { PaseoApi } from "@getpaseo/client";
 import type { CardDiscussKind, Decision, Settings } from "../shared/contracts.ts";
 import { cardKindOf } from "../shared/card-kind.ts";
@@ -46,6 +47,13 @@ export function buildDiscussionPrompt({ repo, decision, issueTitle, prTitle }: D
     lines.push(`Title: ${decision.title}`);
   }
 
+  lines.push(...decisionFactLines(decision));
+  return lines.join("\n");
+}
+
+// The question, the options with their trade-offs and the recommendation: the same lines for a repository decision and a machine decision.
+function decisionFactLines(decision: Decision): string[] {
+  const lines: string[] = [];
   const question = decision.refused
     ? decision.question.replace(/\nLast answer refused: [\s\S]*$/, "")
     : decision.question;
@@ -76,8 +84,24 @@ export function buildDiscussionPrompt({ repo, decision, issueTitle, prTitle }: D
       `Recommendation${by}: ${decision.recommendation.option}${decision.recommendation.why ? ` — ${decision.recommendation.why}` : ""}`,
     );
   }
+  return lines;
+}
 
-  return lines.join("\n");
+type MachineDiscussionContext = { key: string; decision: Decision; repos: { repo: string; id: string }[] };
+
+// A machine decision has no issue or PR and no checkout: the message holds the decision and the repositories that hold it.
+export function buildMachineDiscussionPrompt({ decision, repos }: MachineDiscussionContext): string {
+  return [
+    "You are helping the maintainer think through an open APM decision of this machine.",
+    "This is a temporary discussion session. Do not edit files, run write commands, or answer the decision yourself.",
+    "Help the maintainer compare the options and trade-offs so they can answer on the board.",
+    "This session has no repository checkout: it runs in an empty folder.",
+    "",
+    `Decision: ${decision.kind}${decision.title ? ` — ${decision.title}` : ""}`,
+    "Held by:",
+    ...repos.map((r) => `- ${r.repo} (${r.id})`),
+    ...decisionFactLines(decision),
+  ].join("\n");
 }
 
 // One card, one session: the key of a decision card is the key of `apm.decision.discuss`.
@@ -243,7 +267,19 @@ function linkedOf(item: ForYouItem): CardLink[] {
   return out;
 }
 
+// One machine decision, one session: the key has its own `machine:` segment, and a repository key holds `owner/name`.
+// The machine key names the kind of decision (`host-fault:<cause>`, `quota:<provider>@<reset>`), not one occurrence. The
+// version is the sorted `repo:id` pairs that hold it, so a new occurrence of the same fault opens a new session.
+export function machineDiscussionIdempotencyKey(key: string, repos: { repo: string; id: string }[] = []): string {
+  const version = repos.map((r) => `${r.repo.toLowerCase()}:${r.id}`).sort().join(",");
+  return `apm:discussion:machine:${key}${version ? `:${version}` : ""}`;
+}
+
 export type DiscussionDeps = {
+  // The machine decision of a key and the repositories that hold it, or null (server/machine.ts decisionOf).
+  machineDecision?(key: string): Promise<{ decision: Decision; repos: { repo: string; id: string }[] } | null>;
+  // The empty working folder of the machine sessions (server/apm-paths.mjs discussionHomeDir).
+  machineHome?(): string;
   checkRepo(repo: string): Promise<unknown>;
   // The Needs you items of the repository now (the For you model).
   forYou?(repo: string): Promise<{ items: ForYouItem[]; error: string | null }>;
@@ -348,6 +384,18 @@ export function createDiscussion(deps: DiscussionDeps) {
       const prompt = buildDiscussionPrompt({ repo, decision, issueTitle, prTitle });
       const titleSuffix = decision.title ? `: ${decision.title.slice(0, 60)}` : "";
       return open(api, { repo, checkout, prompt, idempotencyKey: discussionIdempotencyKey(repo, decision.id), title: `Discussion ${decision.id}${titleSuffix}`, metadata: { repo, decisionId: decision.id } });
+    },
+
+    // A machine decision card: no repository, no checkout. The session runs in an empty state folder.
+    async startMachine(api: Api, key: string): Promise<{ ok: true; agentId: string }> {
+      if (!deps.machineDecision || !deps.machineHome) throw new Error("This host cannot read machine decisions.");
+      const held = await deps.machineDecision(key);
+      if (!held) throw new Error(`Decision ${key} is no longer open.`);
+      const home = deps.machineHome();
+      await fs.mkdir(home, { recursive: true });
+      const prompt = buildMachineDiscussionPrompt({ key, ...held });
+      const titleSuffix = held.decision.title ? `: ${held.decision.title.slice(0, 60)}` : "";
+      return open(api, { repo: "machine", checkout: home, prompt, idempotencyKey: machineDiscussionIdempotencyKey(key, held.repos), title: `Discussion ${held.decision.kind}${titleSuffix}`, metadata: { machine: "true", key } });
     },
 
     // Any Needs you card: the card is looked up by its key in the live For you model and must have the requested kind.
