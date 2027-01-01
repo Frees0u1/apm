@@ -104,6 +104,7 @@ In each scenario, the test checks these points:
 Experiments stay off by default. The test starts from the resolved default config of one stack. Each key below, written in its off form, gives the same rendered prompts and the same compiled policies as the key left out:
 
 - `promptLayoutExperiment: false`
+- `handoverRulesExperiment: false`
 - `guidance: ""`
 - no `testContainer` (the key is off when it is absent)
 - `schedule.jobs: []`

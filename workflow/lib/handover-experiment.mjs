@@ -4,6 +4,9 @@ const VERSION = "handover-preflight-v2";
 const LAYOUT_VERSION = "prompt-layout-v1";
 const HANDOVER_SALT = "018b8a4d7615f3d8b51ec56a103dd20e";
 const LAYOUT_SALT = "f7da2272989b2559d0df6baef81354c5";
+const RULES_VERSION = "handover-rules-v1";
+const RULES_SALT = "c426a156a9465ced3b4ce3ad9a7c388f";
+const RULES_ARMS = ["control", "treatment"];
 const FOLLOW_UP_HOURS = 48;
 const FOLLOW_UP_MS = FOLLOW_UP_HOURS * 36e5;
 
@@ -30,9 +33,12 @@ export const PREFLIGHT_LINES = (reviewerFindings, { skills = false, selfReview =
 const sha = (text) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 // What a run record keeps of the engine and prompt version: the commit, the kit version and three hashes of text that
 // holds no task content (the role prompt of a placeholder job, its layout without the preflight, and the preflight).
-export const experimentVersion = ({ commit, version, template, layout, skillPreflight = false, selfReview = true }) => ({
+// `rules` is the hash of the handover rules text. The caller passes it only when handoverRulesExperiment is on, so a
+// run record of a repository with the key off gets no extra field.
+export const experimentVersion = ({ commit, version, template, layout, skillPreflight = false, selfReview = true, rules = null }) => ({
   commit: commit ?? null, version: version ?? null, template, layout,
   preflight: sha(JSON.stringify([PREFLIGHT_LINES(false, { skills: skillPreflight, selfReview }), PREFLIGHT_LINES(true, { skills: skillPreflight, selfReview })])),
+  ...(rules ? { rules } : {}),
 });
 export const hashText = sha;
 
@@ -103,6 +109,38 @@ export function handoverAssignment(repo, issue, events = []) {
 
 export function layoutAssignment(repo, issue, events = []) {
   return { version: LAYOUT_VERSION, arm: LAYOUT_ARMS[armIndex(LAYOUT_SALT, repo, issue)], verifierRuns: verifierRuns(events) };
+}
+
+// One slug form for the engine and for `apm-flow corrections`: an owner/name pair in lower case. A URL, a `.git`
+// suffix or a different case gives the same arm.
+export const normalizeRepo = (repo) => String(repo ?? "").trim().replace(/^(?:https?:\/\/|ssh:\/\/|git@)?(?:[^/:@]+@)?(?:github\.com[/:])/i, "").replace(/\.git$/i, "").replace(/^\/+|\/+$/g, "").toLowerCase();
+
+export function rulesAssignment(repo, issue) {
+  return { version: RULES_VERSION, arm: RULES_ARMS[armIndex(RULES_SALT, normalizeRepo(repo), Number(issue))] };
+}
+
+// Whether the implementer prompt carries the handover rules. With the key off, or without an issue, it always does.
+export const rulesIncluded = (config, repo, issue) =>
+  config?.handoverRulesExperiment !== true || !issue || rulesAssignment(repo, issue).arm !== "control";
+
+// The issue a PR is for: its branch `<branchPrefix><n>` or the same name with `/` as `-` (the two names the engine
+// accepts for an issue worktree, engine/worktrees.mjs), else the `Closes #<n>` line of the PR body. null when none.
+export function issueOfPr(prefix, branch, body = "") {
+  const name = String(branch ?? "");
+  for (const p of [prefix, String(prefix).replaceAll("/", "-")]) {
+    const n = p && name.startsWith(p) ? name.slice(p.length) : "";
+    if (/^\d+$/.test(n)) return Number(n);
+  }
+  const closes = String(body ?? "").match(/^\s*Closes\s+#(\d+)\s*$/im);
+  return closes ? Number(closes[1]) : null;
+}
+
+// Whether `apm-flow corrections` checks test evidence for the PR. Only a control-arm issue skips it. A PR whose issue
+// cannot be found keeps the check on.
+export function evidenceRequired(config, repo, branch, body = "") {
+  if (config?.handoverRulesExperiment !== true) return true;
+  const issue = issueOfPr(String(config.branchPrefix ?? ""), branch, body);
+  return issue === null || rulesAssignment(repo, issue).arm !== "control";
 }
 
 const armOf = (assignment, version, arms) =>

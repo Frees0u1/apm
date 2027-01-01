@@ -136,16 +136,25 @@ export async function notify(cli) {
   return runNotify(sub, k, { option, flag, fail, positional }).forEach((line) => print(line));
 }
 
+// The branch checked out in `root`, or "" on a detached HEAD.
+const currentBranch = (root) => {
+  try {
+    return execFileSync("git", ["symbolic-ref", "--short", "-q", "HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+};
+
 // corrections and artifacts: the PR body's Corrections table, and the verification artifacts its files need.
 export async function prCheck(cli) {
   const { cmd, sub, flag, option, fail, kit, print, errPrint } = cli;
-  const [{ repoRoot, makeGh, repoCheckNames, loadRepoConfig }, { readPrInputs, correctionComments }, artifacts, corrections, coverage] = await Promise.all([kit(), lib("prbody"), lib("artifacts"), lib("corrections"), lib("plan-coverage")]);
+  const [{ repoRoot, repoSlug, makeGh, repoCheckNames, repoExperimentKeys, loadRepoConfig }, { readPrInputs, correctionComments }, artifacts, corrections, coverage, experiment] = await Promise.all([kit(), lib("prbody"), lib("artifacts"), lib("corrections"), lib("plan-coverage"), lib("handover-experiment")]);
   const root = repoRoot(), design = flag("--design");
   let problems;
   try {
     const gh = makeGh(root);
     const bodyFile = option("--body-file", "");
-    const { body, files, verification, checks } = readPrInputs({ root, gh, sub, bodyFile, base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]${cmd === "artifacts" ? " [--design]" : ""}`, withEntries: cmd === "artifacts" });
+    const { body, files, verification, checks, headRefName } = readPrInputs({ root, gh, sub, bodyFile, base: option("--base", ""), usage: `${cmd} <pr> | ${cmd} --body-file <f> [--base <ref>]${cmd === "artifacts" ? " [--design]" : ""}`, withEntries: cmd === "artifacts" });
     if (cmd === "artifacts") {
       problems = artifacts.missingArtifacts(verification, files, body, { design, checks });
       // The AC coverage check: a failed read of the plan is a warning, never a problem.
@@ -155,7 +164,10 @@ export async function prCheck(cli) {
       cov.warnings.forEach((w) => errPrint(`warning: ${w}`));
     } else {
       const tables = corrections.parseCorrections(body);
-      problems = corrections.checkCorrections(tables, files, repoCheckNames(root));
+      // The handover rules experiment (workflow/spec/context-experiment.md): with the key off, nothing extra is read.
+      const config = repoExperimentKeys(root);
+      const evidence = config.handoverRulesExperiment !== true || experiment.evidenceRequired(config, repoSlug(root), bodyFile ? currentBranch(root) : headRefName, body);
+      problems = corrections.checkCorrections(tables, files, repoCheckNames(root), { evidence });
       const comments = correctionComments(gh, bodyFile ? null : sub);
       if (comments.length) problems.push(...corrections.checkVerifierRows(tables, comments, loadRepoConfig(root)));
     }

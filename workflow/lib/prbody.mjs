@@ -53,7 +53,7 @@ export function readPrInputs({ root, gh, sub, bodyFile, base, usage, withEntries
     return { body: fs.readFileSync(path.resolve(bodyFile), "utf8"), files: review.changedFiles(root, ref), ...entries };
   }
   if (!/^\d+$/.test(sub || "")) throw new Error(usage);
-  const pr = gh.json("pr", "view", sub, "--json", "body,baseRefName");
+  const pr = gh.json("pr", "view", sub, "--json", "body,baseRefName,headRefName");
   const files = gh.list(`repos/{owner}/{repo}/pulls/${sub}/files?per_page=100`).map((f) => f.filename);
   let entries = { verification: [], checks: {} };
   if (withEntries) {
@@ -64,5 +64,5 @@ export function readPrInputs({ root, gh, sub, bodyFile, base, usage, withEntries
       }, missingOnGitHub),
     );
   }
-  return { body: pr.body || "", files, ...entries };
+  return { body: pr.body || "", files, headRefName: pr.headRefName ?? null, ...entries };
 }

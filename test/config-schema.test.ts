@@ -274,6 +274,7 @@ const P2: Record<string, Home> = {
   branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
   approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo", guidance: "repo",
   handoverPreflight: "repo", skillPreflight: "repo", promptLayoutExperiment: "repo",
+  handoverRulesExperiment: "repo",
   "review.domains": "repo", "review.criticalPaths": "repo", "review.providers": "profile", "review.maxReviewers": "profile",
   dispatch: "profile", "dispatch.backlog.exclude": "repo", "dispatch.permissionMode": "settings", "dispatch.nonBlocking": "settings",
   balancer: "profile",

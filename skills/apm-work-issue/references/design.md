@@ -15,7 +15,7 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 
 - Label the screenshots **Before** and **After**. Use the same views, the same states and comparable viewport sizes for both sets.
 - Name the files `.apm/tmp/<short sha>-before-<view>.png` and `.apm/tmp/<short sha>-after-<view>.png`.
-- Push them with `apm-flow pr-assets push <PR> <file...>`. The push goes to the `pr-assets` branch, path `pr-<PR>/` (`workflow/spec/design-review.md`, section 2). Embed each screenshot by URL, and give its commit. Include all planned images. For a "no change" pair with different bytes, explain the difference. If a later UI commit or merge follows the capture, name that commit and explain why the layout still holds.
+- Push them with `apm-flow pr-assets push <PR> <file...>`. The push goes to the `pr-assets` branch, path `pr-<PR>/` (`workflow/spec/design-review.md`, section 2). Embed each screenshot by URL, and give its commit.
 - Never commit a screenshot to the branch of the PR. `gh --attach` refuses GitHub App tokens: do not use it.
 - The push to `pr-assets` can fail. Block after such a failure and say the failure in the block.
 - The verifier fails a UI PR without the images.

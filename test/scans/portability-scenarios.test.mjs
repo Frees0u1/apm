@@ -160,6 +160,7 @@ for (const stack of STACKS) {
 // is absent: its base file is the variant, and the test checks that the key is absent there.
 const OFF = [
   { key: "promptLayoutExperiment", repo: { promptLayoutExperiment: false }, expect: ["promptLayoutExperiment", false] },
+  { key: "handoverRulesExperiment", repo: { handoverRulesExperiment: false }, expect: ["handoverRulesExperiment", false] },
   { key: "guidance", repo: { guidance: "" }, expect: ["guidance", ""] },
   { key: "testContainer", expect: ["testContainer", undefined] },
   { key: "schedule.jobs", settings: { schedule: { jobs: [] } }, expect: ["schedule.jobs", []] },
