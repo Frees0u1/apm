@@ -470,7 +470,7 @@ Pass a snapshot from `readSnapshot` to `traceCiRecovery(snapshot)`, or run `ciRe
 
 ### Testing Eva isolation
 
-[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#eva-experiment-permissions) have a gate, `experimentGrant`, and a storage path, `experimentDir`. One experiment feature uses them: `npm run eva:cases -- --repo <owner/repo>` stores replay cases and needs the `replay` capability. Its limits, cleanup and recovery steps are in [Replay case store](../workflow/spec/report.md#replay-case-store).
+[Phase 2 and later](project-eva/README.md#experimental-scope) are planned experiments. The [permission keys](../workflow/spec/config.md#eva-experiment-permissions) have a gate, `experimentGrant`, and a storage path, `experimentDir`. Two experiment features use them. Both need the `replay` capability. `npm run eva:cases -- --repo <owner/repo>` stores replay cases. Its limits, cleanup and recovery steps are in [Replay case store](../workflow/spec/report.md#replay-case-store). `npm run eva:replay -- --repo <owner/repo>` replays the stored cases in disposable clones. It has finite limits for time, CPU, memory, disk and case runs, and it yields to live engine work. Use `--prune-only` to remove leftovers. Its limits, cleanup and recovery steps are in [Replay command](../workflow/spec/report.md#replay-command).
 Do not add them to existing installations. Test each implementation in disposable repositories.
 
 The command for the isolation checks of this repository is:
@@ -490,6 +490,9 @@ The checks cover the steps below as follows:
 - A revoked grant denies on the next call, and a fresh `node` process also denies.
 - A grant in `settings.yml` with `experiments` in a profile, the repository file or a runtime override gives the result of `settings.yml` alone.
 - Each no-grant check has a control case that plants the activity and shows that the check sees it.
+- `eva:cases` and `eva:replay` statically import only Node built-ins and the gate. With no grant, a grant for another repository or another capability, each command exits 1 with the gate reason. It reads no case, loads no experiment module, starts no process and makes no file. `--prune-only` gives the same result.
+
+The limits, yield, cancellation and cleanup of `eva:replay` are in `test/eva-replay-command.test.mjs`. It uses a fake clock, fake timers, a fake meter input and fake children, and one test with real `git` and `node` children in a temporary folder.
 
 An experiment feature must keep these rules, and its own tests must prove them:
 - **Supported controls.** The grant in `settings.yml` is the only switch for a capability. Revoke it by editing the file. The gate reads the file again on each call. A stop of the engine also stops new work.

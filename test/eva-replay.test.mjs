@@ -302,3 +302,81 @@ test("a damaged case and a bad attempts value are refused before any clone", asy
   await assert.rejects(run({ cases: [{ ...d, base: "x" }, c] }), /refused/);
   await assert.rejects(run({ attempts: 0 }), /attempts/);
 });
+
+// ---- The hooks of the replay command (workflow/spec/report.md, "Replay runs") ----------------------------------------------
+
+test("an allow answer that names a limit stops the run with that limit, and false keeps limit null", async () => {
+  const named = (await run({ meter: { allow: () => "runs" }, attempts: 1 })).result;
+  assert.deepEqual([named.stopped, named.limit], ["budget", "runs"]);
+  assert.ok(named.cases.every((c) => c.outcome === "unreplayable" && c.reason === "budget"));
+  const plain = (await run({ meter: { allow: () => false }, attempts: 1 })).result;
+  assert.deepEqual([plain.stopped, plain.limit], ["budget", null]);
+  const done = (await run({ attempts: 1 })).result;
+  assert.deepEqual([done.stopped, done.limit], [null, null]);
+});
+
+test("meter.watch: a reported limit stops only that child, removes its clone and ends the run on that limit", async () => {
+  const kills = [];
+  const stops = [];
+  const watched = [];
+  const meter = {
+    allow: () => true,
+    watch: (child, { scratch, report }) => {
+      watched.push(scratch);
+      // Spend the limit on the first child of the run: the clone step.
+      if (watched.length === 1) queueMicrotask(() => report("wallTime"));
+      return { stop: () => (stops.push(watched.length), null) };
+    },
+  };
+  const spawn = (cmd, args, opts) => {
+    const child = realSpawn(cmd, args, opts);
+    const kill = child.kill.bind(child);
+    child.kill = (sig) => (kills.push(sig), kill(sig));
+    return child;
+  };
+  const { result } = await run({ meter, spawn, attempts: 1, killGraceMs: 50 });
+  assert.deepEqual([result.stopped, result.limit], ["budget", "wallTime"]);
+  assert.ok(result.cases.every((c) => c.outcome === "unreplayable" && c.reason === "budget"));
+  assert.equal(watched.length, 1, "no other child started");
+  assert.equal(stops.length, 1, "the watch of the child was stopped");
+  assert.ok(watched[0].includes(`${path.sep}clones${path.sep}`));
+  assert.deepEqual(names(path.join(dir(), "clones")), []);
+  assert.equal(fs.existsSync(path.join(dir(), REPLAY_FILE)), true, "the partial result is written");
+});
+
+test("meter.watch: the exit of a child can name the limit, and the abort signal outranks a spent limit", async () => {
+  const exits = [];
+  const meter = { allow: () => true, watch: () => ({ stop: (exit) => (exits.push(exit), "cpuTime") }) };
+  const { result } = await run({ meter, attempts: 1 });
+  assert.deepEqual([result.stopped, result.limit], ["budget", "cpuTime"]);
+  assert.equal(exits[0].code, 0, "the handle sees the exit code of the child");
+  // An abort while a limit is spent still rejects with the abort reason.
+  const ac = new AbortController();
+  const spawn = () => {
+    const c = new FakeChild();
+    queueMicrotask(() => ac.abort(new Error("stopped")));
+    return c;
+  };
+  const guard = { allow: () => true, watch: (child, { report }) => (queueMicrotask(() => report("wallTime")), { stop: () => null }) };
+  await assert.rejects(run({ spawn, meter: guard, signal: ac.signal, attempts: 1 }), /stopped/);
+  assert.deepEqual(names(path.join(dir(), "clones")), []);
+});
+
+test("beforeCase: yielded stops the run before the case, and the cases that did not run are unreplayable (yielded)", async () => {
+  let asked = 0;
+  const calls = [];
+  const spawn = (...a) => (calls.push(a), realSpawn(...a));
+  const { result } = await run({ spawn, beforeCase: () => (++asked === 1 ? true : "yielded") });
+  // The first case ran, the hook answered "yielded" before the second.
+  assert.equal(asked, 2);
+  assert.deepEqual([result.stopped, result.limit], ["yielded", null]);
+  assert.equal(result.cases.filter((c) => c.reason === "yielded").length, 1);
+  assert.equal(result.cases.filter((c) => c.outcome !== "unreplayable").length, 1);
+  assert.equal(fs.existsSync(path.join(dir(), REPLAY_FILE)), true);
+  // A case that needs no clone does not ask the hook.
+  asked = 0;
+  const [d1, c1] = pair({ detector: "hotspot" });
+  const skipped = (await run({ cases: [d1, c1], beforeCase: () => (++asked, "yielded") })).result;
+  assert.equal(asked, 0);
+  assert.equal(skipped.stopped, null);
+});
