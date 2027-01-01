@@ -119,9 +119,10 @@ export function journalLineage(journal) {
   return journal.entries.filter((e) => e.state === "published").map((e) => ({ id: `issue-${e.issue}`, origin: "eva", links: evidenceIds(e) }));
 }
 
-// The published issues as open generated P3 work for checkIntake.
-export function journalOpenWork(journal) {
-  return journal.entries.filter((e) => e.state === "published").map((e) => ({ key: e.key, priority: "P3", origin: "generated" }));
+// The issues of the journal as open generated P3 work for checkIntake. An intent entry counts too: its create may have landed
+// before a crash. `except` leaves one key out: the key that the run itself publishes.
+export function journalOpenWork(journal, { except = null } = {}) {
+  return journal.entries.filter((e) => e.key !== except).map((e) => ({ key: e.key, priority: "P3", origin: "generated" }));
 }
 
 function resolveAttempts(given) {
@@ -131,6 +132,8 @@ function resolveAttempts(given) {
 }
 
 // Publishes one proposal through `publisher` ({ findByKey(key, { signal }), create(draft, { signal }) }).
+// The publisher must meet two rules. `findByKey` sees every issue that `create` made, at once, with no search delay. A `create`
+// that rejected never makes an issue later. Without both rules a retry can make a second issue for one key.
 // `recheck()` gives the input of checkIntake, without the journal's own open work and lineage. It runs before each attempt.
 // Returns { status: "published", issue, ... }, { status: "paused", reason }, or { status: "ineligible", reason }.
 // Throws when the gate says no or the signal aborts. An intent entry stays in the journal, and the next run reconciles it first.
@@ -179,6 +182,8 @@ class Publication {
 
   // Asks the publisher by key: { issue: <n> | null }, or { failed } when the answer is uncertain. An abort is rethrown.
   async lookup() {
+    // The grant and the signal, again: a revocation while create ran stops the run before the publisher is asked once more.
+    allowed(this.ctx);
     try {
       const r = await this.publisher.findByKey(this.key, { signal: this.ctx.signal });
       if (r === null) return { issue: null };
@@ -205,7 +210,7 @@ class Publication {
     this.entry = this.journal.entries.find((e) => e.key === this.key) ?? this.entry;
     const input = await this.recheck();
     signal?.throwIfAborted();
-    const result = checkIntake({ ...input, openWork: [...(input?.openWork ?? []), ...journalOpenWork(this.journal)], lineage: [...(input?.lineage ?? []), ...journalLineage(this.journal)] });
+    const result = checkIntake({ ...input, openWork: [...(input?.openWork ?? []), ...journalOpenWork(this.journal, { except: this.key })], lineage: [...(input?.lineage ?? []), ...journalLineage(this.journal)] });
     if (result.eligible.some((p) => p.key === this.key)) return null;
     return { status: "ineligible", key: this.key, reason: result.rejections.find((r) => r.key === this.key)?.reason ?? "not-in-proposals" };
   }
@@ -247,6 +252,9 @@ class Publication {
     if (this.entry) {
       const found = await this.reconcile("");
       if (found) return found;
+      // No pause stands, and the lookup says the issue does not exist. Attempts that are used up belong to a pause that a
+      // maintainer cleared after a check on GitHub: the clearing gives a new set of attempts.
+      if (this.entry.attempts >= this.max) this.save({ ...this.entry, attempts: 0, updatedAt: this.iso() });
     }
     for (;;) {
       const attempts = this.entry?.attempts ?? 0;

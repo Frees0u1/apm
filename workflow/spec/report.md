@@ -894,15 +894,15 @@ The [Intake journal](#intake-journal) publishes an eligible proposal as an issue
 | `paused.json` | `{ v: 1, kind: "eva.intake-pause", repository, at, key, reason }`. It exists only while a pause stands. |
 | `simulated.json` | The issues of the simulated publisher: `{ v: 1, kind: "eva.intake-simulated", repository, next, issues: [{ number, key, title, createdAt }] }`. |
 
-**Publisher interface.** `findByKey(key, { signal })` gives `{ issue }` or `null`. `create(draft, { signal })` gives `{ issue }`. The publisher rejects on a timeout. `issueDraft(proposal)` gives the draft: `{ key, fingerprint, title, body, priority: "P3", origin: "eva" }`. The body holds an acceptance criterion that asks for a regression test. The exact GitHub markers are not part of this module.
+**Publisher interface.** `findByKey(key, { signal })` gives `{ issue }` or `null`. `create(draft, { signal })` gives `{ issue }`. The publisher rejects on a timeout. The publisher must meet two rules. `findByKey` sees every issue that `create` made, at once, with no search delay. A `create` that rejected never makes an issue later. Without both rules, a retry can make a second issue for one key. `issueDraft(proposal)` gives the draft: `{ key, fingerprint, title, body, priority: "P3", origin: "eva" }`. The body holds an acceptance criterion that asks for a regression test. The exact GitHub markers are not part of this module.
 
 **Steps of `publishProposal`.** `maxAttempts` is an integer from 1 to 3. The default is 2.
 
 1. Ask the gate. If `paused.json` exists, return `paused`. Make no publisher call and no write.
 2. If the key has a `published` entry, return it. No publisher call happens.
-3. If the key has an `intent` entry from an earlier run, call `findByKey`. If the issue exists, record `published` and return. If the call fails, pause.
+3. If the key has an `intent` entry from an earlier run, call `findByKey`. If the issue exists, record `published` and return. If the call fails, pause. If the issue does not exist and the attempts of the entry are used up, reset them to 0. Only a maintainer who removed `paused.json` after a check on GitHub reaches this case.
 4. If `attempts` is not below `maxAttempts`, pause.
-5. Ask the gate again. Call `recheck()`, and add the published entries of the journal to `openWork` and `lineage`. Run `checkIntake`. If the key is not eligible, return `ineligible` with the reason. A lost grant throws. Each of these stops the run with no `create` call. The `intent` entry stays.
+5. Ask the gate again. Call `recheck()`. Add the entries of the journal to `openWork`, and the published entries to `lineage`. An `intent` entry counts as open work, because its issue may exist. The entry of the key itself does not count. Run `checkIntake`. If the key is not eligible, return `ineligible` with the reason. A lost grant throws. Each of these stops the run with no `create` call. The `intent` entry stays.
 6. Save the `intent` entry with `attempts + 1` with an atomic write. Only then call `create`.
 7. On success, record `published` with the issue number.
 8. On a timeout, an error or a lost reply, call `findByKey` before any retry. If the issue exists, record `published`. If the call fails, pause. If the issue does not exist, go to step 4.
@@ -911,13 +911,15 @@ An abort stops the run and leaves the `intent` entry. The next run starts at ste
 
 **Pause.** The run pauses when the result is uncertain: `findByKey` fails, or no attempt is left and the issue is not found. The pause covers every key of the repository, so no other proposal is published until the pause is cleared.
 
-**Lineage and capacity.** `journalLineage(journal)` gives each published issue as `{ id: "issue-<n>", origin: "eva", links }`. `links` are the evidence ids of the proposal. `journalOpenWork(journal)` gives each published issue as open generated P3 work. A proposal derived from a published issue is rejected as `eva-derived`. The published issues count for [capacity](#issue-intake), even when the caller's own lists lag.
+**Lineage and capacity.** `journalLineage(journal)` gives each published issue as `{ id: "issue-<n>", origin: "eva", links }`. `links` are the evidence ids of the proposal. `journalOpenWork(journal)` gives each entry, published or `intent`, as open generated P3 work. An `intent` entry counts because a crash can leave an issue that the journal did not record. The call can leave one key out. A proposal derived from a published issue is rejected as `eva-derived`. The entries count for [capacity](#issue-intake), even when the caller's own lists lag.
+
+**Revocation.** Each call to `findByKey`, and each call to `create`, is preceded by a check of the grant. A revocation during `create` stops the run before the next `findByKey`.
 
 **Simulated publisher.** `createSimulatedPublisher({ env, slug, io })` implements the publisher interface. It keeps its issues in `simulated.json`, so that `findByKey` works after a restart. Each call asks the gate first. It writes atomically and makes no network call.
 
 **Recovery.**
 
-- A `paused.json` file: check on GitHub whether the issue for `key` exists. Remove the file. The next run calls `findByKey` for that key first. If the result is still uncertain, the run pauses again.
+- A `paused.json` file: check on GitHub whether the issue for `key` exists. Remove the file. The next run calls `findByKey` for that key first. If the issue does not exist, the entry gets a new set of attempts. If the result is still uncertain, the run pauses again.
 - An `intent` entry with no pause: run again. The run calls `findByKey` before any `create`.
 - A damaged file: move it away. Check GitHub for issues of the lost keys before you run again.
 - To stop at once: remove `issueIntake` from the grant in `settings.yml`. Stored files stay until you delete the folder.

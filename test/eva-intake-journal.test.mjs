@@ -164,6 +164,47 @@ test("AC-3: a clear pause with a failing lookup pauses again", async () => {
   assert.equal(pub.calls.create, 1);
 });
 
+test("clearing a pause gives a new set of attempts: the next run makes one more create", async () => {
+  const p = proposal("k1");
+  const pub = createFakePublisher({ create: ["timeout", "timeout"] });
+  assert.equal((await run(p, pub, { maxAttempts: 2 })).status, "paused");
+  fs.rmSync(path.join(dirOf(), PAUSE_FILE));
+  const r = await run(p, pub, { maxAttempts: 2 });
+  assert.equal(r.status, "published");
+  assert.equal(pub.calls.create, 3);
+  assert.equal(pub.count("k1"), 1);
+  assert.equal(readJournal({ env, slug: SLUG }).entries[0].attempts, 1);
+});
+
+test("AC-7: an intent whose create landed before a crash still counts for capacity", async () => {
+  const ctl = new AbortController();
+  const pub = createFakePublisher({ create: ["crash-landed"], onCrash: () => ctl.abort(new Error("crash")) });
+  await assert.rejects(() => run(proposal("k1"), pub, { signal: ctl.signal }), /crash/);
+  assert.deepEqual(journalOpenWork(readJournal({ env, slug: SLUG })), [{ key: "k1", priority: "P3", origin: "generated" }]);
+  assert.equal((await run(proposal("k2"), pub)).status, "published");
+  const r = await run(proposal("k3"), pub);
+  assert.deepEqual([r.status, r.reason], ["ineligible", "capacity"]);
+  assert.equal(pub.issues.length, 2);
+  // The key that the run publishes does not count against itself.
+  assert.equal(journalOpenWork(readJournal({ env, slug: SLUG }), { except: "k1" }).length, 1);
+});
+
+test("contract control: a publisher whose rejected create lands after findByKey answered null gets two issues", async () => {
+  // The spec requires findByKey to see every issue that create made, and a rejected create never to land later.
+  // This broken publisher shows the AC-5 assertion fails when the contract is broken, so the matrix is not vacuous.
+  const pub = createFakePublisher({ create: ["late-land"] });
+  await run(proposal("k1"), pub);
+  assert.equal(pub.count("k1"), 2);
+});
+
+test("a revocation while create runs stops the run before findByKey is called", async () => {
+  const pub = createFakePublisher({ create: ["timeout"], onCreate: () => revoke() });
+  await assert.rejects(() => run(proposal("k1"), pub), /refused/);
+  assert.equal(pub.calls.find, 0);
+  grant();
+  assert.equal(readJournal({ env, slug: SLUG }).entries[0].state, "intent");
+});
+
 test("an unreadable findByKey answer is uncertain: the run pauses and makes no second create", async () => {
   const pub = createFakePublisher({ create: ["timeout"] });
   const find = pub.findByKey;
