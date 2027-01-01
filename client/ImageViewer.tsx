@@ -2,7 +2,7 @@
 // It starts at Fit. Desktop: arrow keys move, Escape closes the viewer only. Phone: pinch zooms and a drag pans (PanResponder).
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { Animated, Image, Modal as RNModal, PanResponder, Platform, PixelRatio, StatusBar, Text, View, type LayoutChangeEvent } from "react-native";
+import { Animated, Image, Modal as RNModal, PanResponder, Platform, PixelRatio, Text, View, type LayoutChangeEvent } from "react-native";
 import { useT, type Translate } from "./i18n";
 import { actualZoom, barPadding, barPaddingCss, fitZoom, Gesture, neighbor, stepZoom, viewable, viewerKey, zoomTo, type Size, type View as ViewState } from "./image-viewer";
 import { InlineError, Press, Spinner, UiContext, useUi } from "./kit";
@@ -99,16 +99,18 @@ function Step({ dir, position, count, onMove }: { dir: 1 | -1; position: number;
   return <Glass icon={dir === 1 ? "ChevronRight" : "ChevronLeft"} label={t(dir === 1 ? "review.viewer.next" : "review.viewer.previous")} disabled={to === null} onPress={() => onMove(dir)} />;
 }
 
-// Native has no safe-area API in the host: a transparent Modal draws under the status bar, so the top bar adds an estimate of it.
-const NATIVE_INSET = { top: Platform.OS === "ios" ? 47 : StatusBar.currentHeight ?? 0, bottom: Platform.OS === "ios" ? 20 : 0 };
+// Native has no safe-area API in the host. On iOS a transparent Modal draws under the status bar, so the bars add an estimate of the top and bottom insets.
+// On Android the Modal starts below the status bar already: no inset. Known limit: the estimate has no left or right inset (landscape with a notch).
+const NATIVE_INSET = { top: Platform.OS === "ios" ? 47 : 0, bottom: Platform.OS === "ios" ? 20 : 0 };
 
-// Both bars sit inside the safe area and above the Stage (zIndex, elevation), so nothing covers a button.
+// Both bars sit inside the safe area (all four edges on the web) and above the Stage (zIndex, elevation), so nothing covers a button.
 function Bar({ position, children }: { position: "top" | "bottom"; children: React.ReactNode }) {
   const web = Platform.OS === "web";
   const pad = web ? barPaddingCss(space[3], position) : barPadding(space[3], NATIVE_INSET[position]);
+  const sides = web ? { paddingLeft: barPaddingCss(space[3], "left"), paddingRight: barPaddingCss(space[3], "right") } : null;
   return (
     <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, [position]: 0, zIndex: 10, elevation: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: position === "top" ? "flex-start" : "center", gap: space[2],
-      padding: space[3], [position === "top" ? "paddingTop" : "paddingBottom"]: pad } as object}>
+      padding: space[3], ...sides, [position === "top" ? "paddingTop" : "paddingBottom"]: pad } as object}>
       {children}
     </View>
   );
@@ -163,9 +165,10 @@ function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; positi
 
   const to = (z: number) => { if (geometry) apply(zoomTo(gesture.view, z, { x: 0, y: 0 }, geometry), true); };
   const [responder] = useState(() => PanResponder.create({
-    onStartShouldSetPanResponder: () => true,
+    // A plain tap is never claimed: the Stage takes the touch only when it moves (a pan or a pinch), so the buttons, which are siblings of the Stage, always get their taps.
+    onStartShouldSetPanResponder: () => false,
     onMoveShouldSetPanResponder: () => true,
-    // Give the touch back when no pan or pinch is under way, so a lost touch-end cannot hold the responder and block the buttons.
+    onPanResponderGrant: () => gesture.end(), // a gesture left over from a lost touch-end must not keep `active` true
     onPanResponderTerminationRequest: () => !gesture.active,
     onPanResponderRelease: () => gesture.end(),
     onPanResponderTerminate: () => gesture.end(),

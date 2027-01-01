@@ -346,17 +346,40 @@ async function recordFrames(browser, tmp, name, size, theme) {
         const box = await btn(label).boundingBox();
         if (!box || box.width < 43.5 || box.height < 43.5) touchProblems.push(`button "${label}" is ${box ? `${Math.round(box.width)}x${Math.round(box.height)}` : "missing"}, less than 44x44`);
       }
-      // Zoom out is off exactly at Fit, so its disabled state tells where the zoom is.
-      const atFit = () => btn(labels[3]).isDisabled();
-      await btn(labels[4]).tap({ timeout: 3000 }); await page.waitForTimeout(300);
-      if (!(await atFit())) touchProblems.push("a tap on Fit did not go to Fit");
-      await btn(labels[6]).tap({ timeout: 3000 }); await page.waitForTimeout(300);
-      if (await atFit()) touchProblems.push("a tap on Zoom in did not leave Fit");
-      await btn(labels[3]).tap({ timeout: 3000 }); await page.waitForTimeout(300);
-      await btn(labels[5]).tap({ timeout: 3000 }); await page.waitForTimeout(300);
-      await btn(labels[1]).tap({ timeout: 3000 }); await page.waitForTimeout(300);
-      await btn(labels[2]).tap({ timeout: 3000 }); await page.waitForTimeout(300);
-      await btn(labels[6]).tap({ timeout: 3000 }); await page.waitForTimeout(300);
+      // The picture's transform (scale a, offset e) is the effect of a zoom or pan; the position text is the effect of Previous and Next.
+      const view = () => page.getByRole("img").last().evaluate((el) => {
+        let n = el; while (n && window.getComputedStyle(n).transform === "none") n = n.parentElement;
+        const m = n ? new window.DOMMatrix(window.getComputedStyle(n).transform) : null;
+        return { scale: m ? m.a : 1, x: m ? m.e : 0 };
+      });
+      const posRe = patternFromTemplate(await tr(page, "review.viewer.position", "__N__ of __C__", { n: "__N__", count: "__C__" }), { __N__: "\\d+", __C__: "\\d+" });
+      const posText = () => page.getByText(posRe).first().textContent();
+      const tap = async (label, what) => {
+        const b = await view(), p = await posText();
+        await btn(label).tap({ timeout: 3000 }); await page.waitForTimeout(600);
+        return { before: b, after: await view(), pos: [p, await posText()], what };
+      };
+      const expectScale = (r, dir) => { if (dir * (r.after.scale - r.before.scale) <= 0.001) touchProblems.push(`a tap on ${r.what} did not change the zoom`); };
+      const fit = await tap(labels[4], "Fit"); const fitScale = fit.after.scale;
+      const zin = await tap(labels[6], "Zoom in"); expectScale(zin, 1);
+      const actual = await tap(labels[5], "100%");
+      if (Math.abs(actual.after.scale - 1) > 0.02 && Math.abs(actual.after.scale - 1 / (await page.evaluate(() => window.devicePixelRatio))) > 0.02) touchProblems.push(`a tap on 100% gave the zoom ${actual.after.scale.toFixed(2)}`);
+      const zout = await tap(labels[3], "Zoom out"); expectScale(zout, -1);
+      const back = await tap(labels[4], "Fit"); if (Math.abs(back.after.scale - fitScale) > 0.01) touchProblems.push("a tap on Fit did not bring back the Fit zoom");
+      const prev = await tap(labels[1], "Previous"); if (prev.pos[0] === prev.pos[1]) touchProblems.push("a tap on Previous did not change the position");
+      const next = await tap(labels[2], "Next"); if (next.pos[0] === next.pos[1]) touchProblems.push("a tap on Next did not change the position");
+      await tap(labels[6], "Zoom in"); await tap(labels[6], "Zoom in");
+      // A touch drag pans the zoomed picture; the Stage must let go afterwards, so the Close tap below still works.
+      const stage = await page.getByRole("img").last().boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const at = (x, y) => [{ x, y, id: 1 }];
+      const cx = page.viewportSize().width / 2, cy = stage ? stage.y + stage.height / 2 : 300;
+      const panBefore = await view();
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(cx, cy) });
+      for (let i = 1; i <= 8; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(cx - i * 12, cy) });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.waitForTimeout(400);
+      if (Math.abs((await view()).x - panBefore.x) < 1) touchProblems.push("a touch drag did not pan the zoomed picture");
       await shoot(10);
       await btn(closeName).tap({ timeout: 3000 }); await page.waitForTimeout(400); await shoot(10);
     } else {

@@ -158,6 +158,7 @@ test("the bar padding adds the safe-area inset to its own padding; a bad inset c
   assert.equal(barPadding(12, Number.NaN), 12);
   assert.equal(barPaddingCss(12, "top"), "calc(env(safe-area-inset-top, 0px) + 12px)");
   assert.equal(barPaddingCss(12, "bottom"), "calc(env(safe-area-inset-bottom, 0px) + 12px)");
+  assert.equal(barPaddingCss(12, "right"), "calc(env(safe-area-inset-right, 0px) + 12px)");
 });
 
 test("the gesture holds the responder only after a pan or pinch began", () => {

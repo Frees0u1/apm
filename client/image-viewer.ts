@@ -130,4 +130,4 @@ export const shouldLoad = (index: number, seen: ReadonlySet<number>, open: numbe
 export const barPadding = (base: number, inset: number): number => base + (Number.isFinite(inset) && inset > 0 ? inset : 0);
 
 // The same sum for the web, where the inset comes from CSS: `calc(env(safe-area-inset-top) + 12px)`.
-export const barPaddingCss = (base: number, edge: "top" | "bottom"): string => ["calc(env(safe-area-inset-", edge, ", 0px) + ", base, "px)"].join("");
+export const barPaddingCss = (base: number, edge: "top" | "bottom" | "left" | "right"): string => ["calc(env(safe-area-inset-", edge, ", 0px) + ", base, "px)"].join("");
