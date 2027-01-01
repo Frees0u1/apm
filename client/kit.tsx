@@ -42,12 +42,14 @@ export const touchBox = { minWidth: 44, minHeight: 44 } as const;
 
 // Enter on a web link-role control without an href (see link-key.ts). Spread it on a raw Pressable; Press does it itself.
 // `next` is the caller's own onKeyDown: it runs first, and the two are chained, not replaced.
-type KeyEv = { key: string; repeat?: boolean; preventDefault?(): void };
+// A key that a focusable child of the link sends up (its own Enter) is the child's: only the link's own focus counts.
+type KeyEv = { key: string; repeat?: boolean; preventDefault?(): void; target?: unknown; currentTarget?: unknown };
 export function linkKeyDown(role: string | undefined, disabled: boolean, hasHref: boolean, onPress: (() => void) | null | undefined, next?: (e: KeyEv) => void) {
   if (Platform.OS !== "web") return next ? { onKeyDown: next } : {};
   return {
     onKeyDown: (e: KeyEv) => {
       next?.(e);
+      if (e.target !== e.currentTarget) return;
       if (onPress && linkKeyActivates(role, e.key, !!e.repeat, disabled, hasHref)) { e.preventDefault?.(); onPress(); }
     },
   };
