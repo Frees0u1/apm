@@ -317,6 +317,10 @@ test("an image in a header row is a loose image before the table; an HTML table 
   assert.deepEqual(shape(["## S", `<table><tr><td>x</td><td>${img("first")}</td></tr><tr><td>y</td><td>${img("second")}</td></tr></table>`].join("\n")), [
     "0 first g0:S table -/x @0,1", "1 second g0:S table -/y @1,1",
   ]);
+  // An image between two data rows (outside a cell) splits the table into two groups, in body order.
+  assert.deepEqual(shape(["## S", `<table><tr><td>x</td><td>${img("one")}</td></tr>${img("out")}<tr><td>y</td><td>${img("two")}</td></tr></table>`].join("\n")), [
+    "0 one g0:S table -/x @0,1", "1 out g1:S", "2 two g2:S table -/y @1,1",
+  ]);
 });
 
 test("a table ends the loose group: a loose image after it starts a new group with the same label, and Next keeps the screen order", () => {

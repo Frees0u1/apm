@@ -31,7 +31,7 @@ For each table:
 An image outside any table goes to a **loose group** with its section label. Loose images before any section label form a group with no label, at the top.
 
 - A table ends the current loose group. A loose image after the table starts a new loose group, also when its section label is the same. Thus the groups show in body order, and Previous and Next never jump back over a table.
-- An image in a header row, or outside a data cell, is a loose image of the section. It goes to a loose group at its place in body order. An image in a header row thus shows in a loose group before its table.
+- An image in a header row, or outside a data cell, is a loose image of the section. It goes to a loose group at its place in body order. An image in a header row thus shows in a loose group before its table. An image between two data rows splits the table: the rows before it and the rows after it show as two table groups.
 
 The pass does not read these tables. Their images become loose images of their section:
 
