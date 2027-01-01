@@ -8,10 +8,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
-import { handleSignals, main } from "../scripts/eva/intake.mjs";
+import { handleSignals, main, readLabels } from "../scripts/eva/intake.mjs";
 import { DEFAULT_INTAKE_LIMITS, readLedger, resolveLimits } from "../scripts/eva/experiments/intake-limits.mjs";
 import { settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { experimentDir } from "../workflow/lib/eva-gate.mjs";
+import { fakeGh } from "./eva-intake-gh-helper.mjs";
 
 const SLUG = "acme/gadgets";
 const OTHER = "acme/other";
@@ -398,4 +399,196 @@ test("the revision is read once for a run and again for none of the rechecks", a
   assert.equal(r.revisions, 1);
   const given = await cmd([...fast, "--revision", REV]);
   assert.equal(given.revisions, 0, "control: a given --revision starts no git");
+});
+
+// ---- --live: the live GitHub publisher with a fake gh runner ---------------------------------------------------
+
+const LIVE_LABELS = { priority: "Priority:P3", triage: "Triage" };
+// A live run. `gh` is the fake runner. `over` replaces any effect. The calls of the label reader and of the live loader are counted.
+async function live(argv, gh, over = {}) {
+  const extra = { labelReads: 0, liveLoads: 0 };
+  const r = await cmd([...fast, "--live", ...argv], {
+    gh: gh.run,
+    labels: async () => (extra.labelReads++, LIVE_LABELS),
+    loadLive: async () => (extra.liveLoads++, import("../scripts/eva/experiments/intake-publish.mjs")),
+    ...over,
+  });
+  return { ...r, ...extra };
+}
+
+test("AC-1: without --live the simulated publisher runs in every mode and gh is never called", async () => {
+  for (const mode of ["idle", "copilot", "autopilot"]) {
+    fs.rmSync(intakeDir(), { recursive: true, force: true });
+    setMode(mode);
+    const gh = fakeGh();
+    const r = await cmd(fast, { gh: gh.run });
+    assert.equal(r.code, mode === "idle" ? 1 : 0, `${mode}: ${r.err}`);
+    assert.equal(gh.calls.length, 0, `${mode}: no gh call`);
+    if (mode !== "idle") assert.ok(names(intakeDir()).includes("simulated.json") && !names(intakeDir()).some((n) => n.startsWith("live-")), mode);
+  }
+});
+
+test("AC-1: --live with a mode other than autopilot, or with no grant, stops with exit 1, calls no gh and loads no live module or label", async () => {
+  for (const mode of [null, "idle", "copilot"]) {
+    fs.rmSync(intakeDir(), { recursive: true, force: true });
+    if (mode) setMode(mode);
+    else fs.rmSync(stateDirOf(SLUG, env), { recursive: true, force: true });
+    const gh = fakeGh();
+    const r = await live([], gh);
+    assert.equal(r.code, 1, String(mode));
+    assert.match(r.err, /a live run needs autopilot|idle/, String(mode));
+    assert.equal(gh.calls.length, 0, `${mode}: no gh call`);
+    assert.equal(r.liveLoads + r.labelReads, 0, `${mode}: nothing live loaded`);
+    assert.deepEqual(names(intakeDir()), [], `${mode}: no file`);
+  }
+  setMode("autopilot");
+  revoke();
+  const gh = fakeGh();
+  const r = await live([], gh);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /eva:intake is off:/);
+  assert.equal(gh.calls.length + r.load + r.liveLoads + r.labelReads, 0);
+  grant();
+  assert.equal((await live([], gh)).code, 0, "control: with the grant and autopilot the same run goes on");
+});
+
+test("AC-1: a mode or a grant that changes during a live run stops it at the next check, with no further create call", async () => {
+  for (const change of [() => setMode("copilot"), () => revoke()]) {
+    fs.rmSync(intakeDir(), { recursive: true, force: true });
+    grant();
+    setMode("autopilot");
+    const gh = fakeGh();
+    // The wait between two publications runs the change.
+    const r = await live([], gh, { sleep: async () => change() });
+    assert.equal(r.code, 1, r.err);
+    assert.equal(gh.creates(), 1, "only the first proposal was created");
+  }
+});
+
+test("AC-3: a config with no P3 label or no Triage label refuses the live run before the lock and any write", async () => {
+  setMode("autopilot");
+  for (const labels of [{ priority: null, triage: "Triage" }, { priority: "Priority:P3", triage: null }, null]) {
+    const gh = fakeGh();
+    const r = await live([], gh, { labels: async () => labels });
+    assert.equal(r.code, 1);
+    assert.match(r.err, /P3 priority label and the Triage label/);
+    assert.equal(gh.calls.length, 0);
+    assert.deepEqual(names(intakeDir()), []);
+  }
+});
+
+test("AC-3 AC-4: a live run creates marked P3 issues and records them in the live journal only, with the Eva origin lineage", async () => {
+  setMode("autopilot");
+  const gh = fakeGh();
+  const r = await live([], gh);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /published k1 as live issue #1000/);
+  assert.match(r.out, /published 2 live issue\(s\) of 2 candidate\(s\)/);
+  assert.equal(gh.creates(), 2);
+  const made = gh.issues.find((i) => i.title.includes("(k1)"));
+  assert.deepEqual(made.labels, ["Priority:P3", "Triage"]);
+  assert.match(made.body, /<!-- eva:key=k1 -->/);
+  assert.match(made.body, /<!-- eva:origin=eva -->/);
+  assert.match(made.body, /regression test/);
+  assert.ok(names(intakeDir()).includes("live-journal.json"));
+  assert.ok(!names(intakeDir()).includes("journal.json") && !names(intakeDir()).includes("simulated.json"), "no simulated file");
+  const journal = readIntake("live-journal.json");
+  assert.deepEqual(journal.entries.map((e) => [e.key, e.state, e.issue]), [["k1", "published", 1000], ["k2", "published", 1001]]);
+  const { journalLineage } = await import("../scripts/eva/experiments/intake-journal.mjs");
+  assert.deepEqual(journalLineage(journal).map((l) => [l.id, l.origin]), [["issue-1000", "eva"], ["issue-1001", "eva"]]);
+  // Control: a second run finds both published and creates nothing.
+  fs.rmSync(path.join(intakeDir(), "quota.json"), { force: true });
+  const again = await live([], gh);
+  assert.equal(again.code, 0, again.err);
+  assert.equal(gh.creates(), 2);
+});
+
+test("AC-3: simulated issue numbers never enter the live journal", async () => {
+  setMode("autopilot");
+  assert.equal((await cmd([...fast, "--max-issues", "1"])).code, 0);
+  assert.deepEqual(readIntake("journal.json").entries.map((e) => e.key), ["k1"]);
+  fs.rmSync(path.join(intakeDir(), "quota.json"), { force: true });
+  const gh = fakeGh();
+  const r = await live(["--max-issues", "1"], gh);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(gh.creates(), 1, "k1 is new for the live channel");
+  assert.deepEqual(readIntake("live-journal.json").entries.map((e) => [e.key, e.issue]), [["k1", 1000]]);
+});
+
+test("AC-5: a create that times out after the issue landed gives one create call and one issue, recorded by key", async () => {
+  setMode("autopilot");
+  const gh = fakeGh({ createFails: "gh timed out", landOnFail: true });
+  const r = await live(["--max-issues", "1"], gh);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(gh.creates(), 1, "live mode does not retry");
+  assert.equal(gh.issues.length, 1, "no duplicate");
+  assert.match(r.out, /published k1 as live issue #1000/);
+  assert.deepEqual(readIntake("live-journal.json").entries.map((e) => [e.key, e.state, e.issue]), [["k1", "published", 1000]]);
+});
+
+test("AC-5: a create that times out with nothing landed pauses with no second create, and the pause stands on the next run", async () => {
+  setMode("autopilot");
+  const gh = fakeGh({ createFails: "gh timed out" });
+  const r = await live([], gh);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(gh.creates(), 1);
+  assert.match(r.out, /paused at k1: .*no create attempt is left/);
+  assert.ok(names(intakeDir()).includes("live-paused.json") && !names(intakeDir()).includes("paused.json"));
+  const next = await live([], gh);
+  assert.match(next.out, /paused at k1: .*published 0 live issue\(s\)/);
+  assert.equal(gh.creates(), 1, "the standing pause stops the next run");
+});
+
+test("AC-7: --prune-only removes the scratch files of the live journal and pause, and keeps the live files", async () => {
+  fs.mkdirSync(intakeDir(), { recursive: true });
+  for (const f of [".live-journal.json.0123abcd.tmp", ".live-paused.json.0123abcd.tmp", ".journal.json.0123abcd.tmp"]) fs.writeFileSync(path.join(intakeDir(), f), "x");
+  for (const f of ["live-journal.json", "live-paused.json"]) fs.writeFileSync(path.join(intakeDir(), f), "{}");
+  const r = await cmd(["--prune-only"]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /pruned 3 scratch file/);
+  assert.deepEqual(names(intakeDir()), ["live-journal.json", "live-paused.json"]);
+});
+
+// The report is read once for the candidates and once for the recheck of each attempt. `change` runs on the recheck read.
+const changeOnRecheck = (change) => {
+  let reads = 0;
+  return (f) => {
+    if (f.endsWith("report.json") && ++reads === 2) change();
+    return fs.readFileSync(f, "utf8");
+  };
+};
+
+test("AC-1: a mode that changes to copilot during the recheck stops a live run inside create: exit 1, no create call, the key stays an intent", async () => {
+  setMode("autopilot");
+  const gh = fakeGh();
+  const r = await live([], gh, { readFile: changeOnRecheck(() => setMode("copilot")) });
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.err, /a live run needs autopilot/);
+  assert.equal(gh.creates(), 0);
+  assert.deepEqual(readIntake("live-journal.json").entries.map((e) => [e.key, e.state, e.issue]), [["k1", "intent", null]]);
+  assert.ok(!names(intakeDir()).includes("live-paused.json"), "an aborted run writes no pause");
+  // Control: with no change during the recheck the same run creates the issue.
+  fs.rmSync(intakeDir(), { recursive: true, force: true });
+  setMode("autopilot");
+  assert.equal((await live([], gh, { readFile: changeOnRecheck(() => {}) })).code, 0);
+  assert.equal(gh.creates(), 2);
+});
+
+test("AC-1: a grant revoked during the recheck stops a live run with exit 1 and no create call", async () => {
+  setMode("autopilot");
+  const gh = fakeGh();
+  const r = await live([], gh, { readFile: changeOnRecheck(() => revoke()) });
+  assert.equal(r.code, 1, r.err);
+  assert.equal(gh.creates(), 0);
+});
+
+test("AC-3: a live run from a checkout that is not the --repo repository refuses before the lock and any write", async () => {
+  setMode("autopilot");
+  const gh = fakeGh();
+  // The default label reader, in this repository's own checkout: it is no checkout of SLUG.
+  const r = await live([], gh, { labels: readLabels, cwd: process.cwd() });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /must start in a checkout of acme\/gadgets/);
+  assert.equal(gh.calls.length, 0);
+  assert.deepEqual(names(intakeDir()), []);
 });

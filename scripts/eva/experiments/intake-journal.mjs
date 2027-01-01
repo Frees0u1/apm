@@ -17,6 +17,7 @@ export const SIMULATED_KIND = "eva.intake-simulated";
 export const SIMULATED_FILE = "simulated.json";
 export const DEFAULT_MAX_ATTEMPTS = 2;
 export const MAX_ATTEMPTS_LIMIT = 3;
+const SINCE_MARGIN_MS = 3_600_000;
 
 const STATES = new Set(["intent", "published"]);
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -76,20 +77,30 @@ function checkJournal(rec, bad) {
 }
 
 const emptyJournal = (slug) => ({ v: JOURNAL_VERSION, kind: JOURNAL_KIND, repository: slug, entries: [] });
-const loadJournal = (dir, slug) => readJson(dir, slug, JOURNAL_FILE, JOURNAL_KIND, checkJournal) ?? emptyJournal(slug);
-const loadPause = (dir, slug) =>
-  readJson(dir, slug, PAUSE_FILE, PAUSE_KIND, (rec, bad) => {
+// The channel selects the files. The live channel has its own files, so that simulated issue numbers never enter the live
+// lineage or the live reconciliation.
+export const LIVE_JOURNAL_FILE = "live-journal.json";
+export const LIVE_PAUSE_FILE = "live-paused.json";
+export function filesOf(channel = "simulated") {
+  if (channel === "simulated") return { journal: JOURNAL_FILE, pause: PAUSE_FILE };
+  if (channel === "live") return { journal: LIVE_JOURNAL_FILE, pause: LIVE_PAUSE_FILE };
+  throw new Error(`the channel is "simulated" or "live", not ${JSON.stringify(channel)}`);
+}
+
+const loadJournal = (dir, slug, files) => readJson(dir, slug, files.journal, JOURNAL_KIND, checkJournal) ?? emptyJournal(slug);
+const loadPause = (dir, slug, files) =>
+  readJson(dir, slug, files.pause, PAUSE_KIND, (rec, bad) => {
     if (typeof rec.key !== "string" || typeof rec.reason !== "string" || typeof rec.at !== "string") throw bad("fields");
   });
 
 // The journal of one granted repository. A missing file is an empty journal.
-export function readJournal({ env = process.env, slug, signal } = {}) {
-  return loadJournal(allowed({ env, slug, signal }), slug);
+export function readJournal({ env = process.env, slug, signal, channel } = {}) {
+  return loadJournal(allowed({ env, slug, signal }), slug, filesOf(channel));
 }
 
 // The pause record, or null when no pause stands.
-export function readPause({ env = process.env, slug, signal } = {}) {
-  return loadPause(allowed({ env, slug, signal }), slug);
+export function readPause({ env = process.env, slug, signal, channel } = {}) {
+  return loadPause(allowed({ env, slug, signal }), slug, filesOf(channel));
 }
 
 // The issue for one proposal. Pure. The exact GitHub markers belong to the live publisher.
@@ -137,17 +148,18 @@ function resolveAttempts(given) {
 // `recheck()` gives the input of checkIntake, without the journal's own open work and lineage. It runs before each attempt.
 // Returns { status: "published", issue, ... }, { status: "paused", reason }, or { status: "ineligible", reason }.
 // Throws when the gate says no or the signal aborts. An intent entry stays in the journal, and the next run reconciles it first.
-export async function publishProposal({ env = process.env, slug, proposal, publisher, recheck, clock = Date.now, maxAttempts, signal, io } = {}) {
+export async function publishProposal({ env = process.env, slug, proposal, publisher, recheck, clock = Date.now, maxAttempts, signal, io, channel } = {}) {
   const max = resolveAttempts(maxAttempts);
+  const files = filesOf(channel);
   if (!isObject(proposal) || typeof proposal.key !== "string" || typeof proposal.fingerprint !== "string" || !isObject(proposal.evidence)) throw new Error("a proposal is required");
   if (typeof publisher?.findByKey !== "function" || typeof publisher?.create !== "function" || typeof recheck !== "function") throw new Error("a publisher and a recheck function are required");
-  return new Publication({ ctx: { env, slug, signal, io }, proposal, publisher, recheck, clock, max }).run();
+  return new Publication({ ctx: { env, slug, signal, io }, files, proposal, publisher, recheck, clock, max }).run();
 }
 
 // The state of one publishProposal call. Each method is one step of the spec.
 class Publication {
-  constructor({ ctx, proposal, publisher, recheck, clock, max }) {
-    Object.assign(this, { ctx, proposal, publisher, recheck, clock, max, key: proposal.key });
+  constructor({ ctx, files, proposal, publisher, recheck, clock, max }) {
+    Object.assign(this, { ctx, files, proposal, publisher, recheck, clock, max, key: proposal.key });
     this.journal = null;
     this.entry = null;
   }
@@ -164,12 +176,12 @@ class Publication {
   // Writes this key's entry into the journal file, and keeps the copy in memory in step.
   save(entry) {
     this.journal = { ...this.journal, entries: [...this.journal.entries.filter((e) => e.key !== this.key), entry] };
-    writeJson(this.ctx, JOURNAL_FILE, this.journal);
+    writeJson(this.ctx, this.files.journal, this.journal);
     this.entry = entry;
   }
 
   pause(reason) {
-    writeJson(this.ctx, PAUSE_FILE, { v: JOURNAL_VERSION, kind: PAUSE_KIND, repository: this.ctx.slug, at: this.iso(), key: this.key, reason });
+    writeJson(this.ctx, this.files.pause, { v: JOURNAL_VERSION, kind: PAUSE_KIND, repository: this.ctx.slug, at: this.iso(), key: this.key, reason });
     return { status: "paused", key: this.key, reason, standing: false };
   }
 
@@ -185,7 +197,10 @@ class Publication {
     // The grant and the signal, again: a revocation while create ran stops the run before the publisher is asked once more.
     allowed(this.ctx);
     try {
-      const r = await this.publisher.findByKey(this.key, { signal: this.ctx.signal });
+      // `since` is a hint for a publisher that reads a list: no issue of this key can be older than the intent, less a margin for clock skew.
+      const intentMs = Date.parse(this.entry?.intentAt ?? "");
+      const since = Number.isFinite(intentMs) ? new Date(intentMs - SINCE_MARGIN_MS).toISOString() : undefined;
+      const r = await this.publisher.findByKey(this.key, { signal: this.ctx.signal, since });
       if (r === null) return { issue: null };
       // An answer that is neither null nor an issue number is not "not found": it is uncertain.
       if (!Number.isSafeInteger(r?.issue)) return { failed: "the publisher gave an unreadable answer" };
@@ -206,7 +221,7 @@ class Publication {
   // The grant, the eligibility and the capacity, again. Returns a stop outcome, or null when the key may go on.
   async recheckEligible() {
     const { slug, signal } = this.ctx;
-    this.journal = loadJournal(allowed(this.ctx), slug);
+    this.journal = loadJournal(allowed(this.ctx), slug, this.files);
     this.entry = this.journal.entries.find((e) => e.key === this.key) ?? this.entry;
     const input = await this.recheck();
     signal?.throwIfAborted();
@@ -243,9 +258,9 @@ class Publication {
   async run() {
     const { slug } = this.ctx;
     const dir = allowed(this.ctx);
-    const standing = loadPause(dir, slug);
+    const standing = loadPause(dir, slug, this.files);
     if (standing) return { status: "paused", key: this.key, reason: `paused: ${standing.reason}`, standing: true };
-    this.journal = loadJournal(dir, slug);
+    this.journal = loadJournal(dir, slug, this.files);
     this.entry = this.journal.entries.find((e) => e.key === this.key) ?? null;
     if (this.entry?.state === "published") return { status: "published", key: this.key, issue: this.entry.issue, reused: true };
     // An intent from an earlier run: the create may have landed. Ask before anything else.

@@ -884,7 +884,7 @@ The [Intake journal](#intake-journal) publishes an eligible proposal as an issue
 
 ## Intake journal
 
-[`scripts/eva/experiments/intake-journal.mjs`](../../scripts/eva/experiments/intake-journal.mjs) publishes one eligible proposal as an issue. It is safe after a timeout, an error, a lost reply or a restart. The module makes no network call and runs no `gh`. The caller gives the publisher. Only the [Intake command](#intake-command) calls it, with the simulated publisher. It is an experiment module under the `issueIntake` capability, which is off by default.
+[`scripts/eva/experiments/intake-journal.mjs`](../../scripts/eva/experiments/intake-journal.mjs) publishes one eligible proposal as an issue. It is safe after a timeout, an error, a lost reply or a restart. The module makes no network call and runs no `gh`. The caller gives the publisher. Only the [Intake command](#intake-command) calls it, with the simulated publisher or with the live publisher. It is an experiment module under the `issueIntake` capability, which is off by default.
 
 **Storage.** All files are in `experimentDir({ slug, capability: "issueIntake" })`. Each exported function that reads or writes a file asks the gate first. With no grant, or with the grant of another repository or capability, it throws before it reads or writes anything. Each write asks the gate and the abort signal again just before the rename. A revocation during a write leaves the old file and no temp file. A file of another repository, or a damaged file, is refused and stays as it is.
 
@@ -893,8 +893,12 @@ The [Intake journal](#intake-journal) publishes an eligible proposal as an issue
 | `journal.json` | `{ v: 1, kind: "eva.intake-journal", repository, entries }`. Each entry is `{ key, fingerprint, state, attempts, intentAt, updatedAt, issue, evidence }`. `state` is `intent` or `published`. `evidence` is `{ issues, prs }` of the proposal. `issue` is `null` for an intent. |
 | `paused.json` | `{ v: 1, kind: "eva.intake-pause", repository, at, key, reason }`. It exists only while a pause stands. |
 | `simulated.json` | The issues of the simulated publisher: `{ v: 1, kind: "eva.intake-simulated", repository, next, issues: [{ number, key, title, createdAt }] }`. |
+| `live-journal.json` | The journal of the live channel. It has the layout of `journal.json`. |
+| `live-paused.json` | The pause of the live channel. It has the layout of `paused.json`. |
 
-**Publisher interface.** `findByKey(key, { signal })` gives `{ issue }` or `null`. `create(draft, { signal })` gives `{ issue }`. The publisher rejects on a timeout. The publisher must meet two rules. `findByKey` sees every issue that `create` made, at once, with no search delay. A `create` that rejected never makes an issue later. Without both rules, a retry can make a second issue for one key. `issueDraft(proposal)` gives the draft: `{ key, fingerprint, title, body, priority: "P3", origin: "eva" }`. The body holds an acceptance criterion that asks for a regression test. The exact GitHub markers are not part of this module.
+**Channel.** `publishProposal`, `readJournal` and `readPause` take a `channel` option: `"simulated"` (the default) or `"live"`. The simulated channel uses `journal.json` and `paused.json`. The live channel uses `live-journal.json` and `live-paused.json`. The two channels share no file. Simulated issue numbers never enter the live lineage or the live reconciliation. Any other value throws.
+
+**Publisher interface.** `findByKey(key, { signal, since })` gives `{ issue }` or `null`. `since` is an ISO time hint for a publisher that reads a list: the `intentAt` of the entry less one hour, for clock skew. The simulated publisher ignores it. `create(draft, { signal })` gives `{ issue }`. The publisher rejects on a timeout. The publisher must meet two rules. `findByKey` sees every issue that `create` made, at once, with no search delay. A `create` that rejected never makes an issue later. Without both rules, a retry can make a second issue for one key. `issueDraft(proposal)` gives the draft: `{ key, fingerprint, title, body, priority: "P3", origin: "eva" }`. The body holds an acceptance criterion that asks for a regression test. The exact GitHub markers are not part of this module.
 
 **Steps of `publishProposal`.** `maxAttempts` is an integer from 1 to 3. The default is 2.
 
@@ -927,7 +931,7 @@ An abort stops the run and leaves the `intent` entry. The next run starts at ste
 
 ## Intake command
 
-[`scripts/eva/intake.mjs`](../../scripts/eva/intake.mjs) is the command `npm run eva:intake`. [`scripts/eva/experiments/intake-limits.mjs`](../../scripts/eva/experiments/intake-limits.mjs) holds the limits, the day ledger, the run lock and the prune. The command publishes the eligible proposals of [Issue intake](#issue-intake) with the [Intake journal](#intake-journal). It uses only the simulated publisher. It makes no network call and runs no `gh`. The live GitHub publisher is not part of the command. The command never runs in the engine tick and uses no delivery slot.
+[`scripts/eva/intake.mjs`](../../scripts/eva/intake.mjs) is the command `npm run eva:intake`. [`scripts/eva/experiments/intake-limits.mjs`](../../scripts/eva/experiments/intake-limits.mjs) holds the limits, the day ledger, the run lock and the prune. The command publishes the eligible proposals of [Issue intake](#issue-intake) with the [Intake journal](#intake-journal). By default it uses the simulated publisher. It makes no network call and runs no `gh`. With the flag `--live`, it uses the [live publisher](#live-publisher) and creates real GitHub issues. Live publication is off by default. The command never runs in the engine tick and uses no delivery slot.
 
 **Command.** `npm run eva:intake -- --repo <owner/repo> [flags]`.
 
@@ -938,9 +942,10 @@ An abort stops the run and leaves the `intent` entry. The next run starts at ste
 | `--open-work`, `--decisions`, `--lineage <file>` | Optional local lists, each a JSON array. The default is an empty list. The formats are those of [Issue intake](#issue-intake). |
 | `--revision <sha>` | The current commit. Default: `git rev-parse HEAD`, run after the gate. |
 | `--max-issues`, `--max-issues-per-day`, `--min-interval-ms`, `--max-attempts` | Lower limits. A value must be a positive integer that is not above its default. |
+| `--live` | Publish with the live publisher. See [Live publisher](#live-publisher). |
 | `--prune-only` | Remove leftovers. Read no input and publish nothing. |
 
-The command has no flag that selects a publisher.
+`--live` is the only flag that selects a publisher. No config key and no environment variable selects it.
 
 **Gate first.** The first step is `experimentGrant` for the capabilities `issueIntake` and `replay`. The command needs `replay` because it reads `replay.json` and the case store from the replay folder. The file imports only Node built-ins and the gate. After both grants, it loads the journal, the limits module, the case store, the replay library, the eligibility module and `workflow/lib/supervisor-mode.mjs` with `import()`. With no grant, with the grant of another repository, or with only one of the two capabilities, the command writes the reason to stderr and exits 1. It reads no input, loads no module and makes no file, also for `--prune-only`.
 
@@ -959,15 +964,15 @@ When a limit is spent, the run stops and exits 0. The output names the limit in 
 
 **Candidates.** The command checks the eligibility of all proposals with the journal entries as open work and lineage. The keys with an `intent` entry come first, so that the journal reconciles them by key. The eligible proposals follow, in the order of the proposals. `publishProposal` reads the inputs again, with a fresh `now`, before each attempt. If a result is `paused`, the run stops and exits 0. The output names the reason. A standing `paused.json` stops the run before the first slot is reserved, so a paused run does not use the ledger of the day.
 
-**Supervisor mode.** The command reads the mode with `supervisorModeOf` from the state folder of the repository at three points: before the lock, before each `publishProposal` call, and inside the publisher just before each `create`. `idle` stops the run with exit 1 and no further write. A stop before `create` aborts the run, so the journal keeps the `intent` entry and writes no pause. The next run reconciles it. `copilot` and `autopilot` allow simulated publication. A missing or unreadable mode record reads as the default, `copilot`.
+**Supervisor mode.** The command reads the mode with `supervisorModeOf` from the state folder of the repository at three points: before the lock, before each `publishProposal` call, and inside the publisher just before each `create`. `idle` stops the run with exit 1 and no further write. A stop before `create` aborts the run, so the journal keeps the `intent` entry and writes no pause. The next run reconciles it. `copilot` and `autopilot` allow simulated publication. A missing or unreadable mode record reads as the default, `copilot`. With `--live`, only `autopilot` passes. Any other mode stops the run with exit 1 and no further write.
 
 **Run lock.** `intake.lock` in the `issueIntake` folder holds the pid, with the rules of the [replay lock](#replay-command). A live lock refuses a second run and `--prune-only` with exit 1. A stale lock is taken over. The command removes the lock at the end, also after an error.
 
-**Cancellation and revocation.** The first SIGINT, SIGTERM or SIGHUP aborts the run through the signal that goes to `publishProposal`. A second signal exits with 130. The command starts no child process, except one `git rev-parse HEAD` when `--revision` is not given. It reads the revision once after the gate, and every recheck uses that value. It checks both grants before each proposal and after each wait, and the journal checks the grant before each read and write. A revoked grant stops the run with exit 1.
+**Cancellation and revocation.** The first SIGINT, SIGTERM or SIGHUP aborts the run through the signal that goes to `publishProposal`. A second signal exits with 130. Without `--live`, the command starts no child process, except one `git rev-parse HEAD` when `--revision` is not given. A `--live` run also starts `gh` for each lookup page and each create. It reads the revision once after the gate, and every recheck uses that value. It checks both grants before each proposal and after each wait, and the journal checks the grant before each read and write. A revoked grant stops the run with exit 1.
 
 **Exit codes.** 0 for a complete run, including a spent limit, a pause and an empty candidate list, and for a prune. 1 for a refusal, a mode of `idle`, an abort, a revoked grant or an error.
 
-**Cleanup.** `--prune-only` removes the scratch files `.journal.json.<8 hex digits>.tmp`, `.simulated.json.<8 hex digits>.tmp`, `.paused.json.<8 hex digits>.tmp`, `.quota.json.<8 hex digits>.tmp` and `.intake.lock.<8 hex digits>.tmp`, and a stale `intake.lock`. It never removes `journal.json`, `paused.json`, `simulated.json` or `quota.json`. It follows no symlink and touches nothing outside the intake folder. It checks the grant again before each removal.
+**Cleanup.** `--prune-only` removes the scratch files `.journal.json.<8 hex digits>.tmp`, `.simulated.json.<8 hex digits>.tmp`, `.paused.json.<8 hex digits>.tmp`, `.quota.json.<8 hex digits>.tmp`, `.live-journal.json.<8 hex digits>.tmp`, `.live-paused.json.<8 hex digits>.tmp` and `.intake.lock.<8 hex digits>.tmp`, and a stale `intake.lock`. It never removes `journal.json`, `paused.json`, `simulated.json`, `quota.json`, `live-journal.json` or `live-paused.json`. It follows no symlink and touches nothing outside the intake folder. It checks the grant again before each removal.
 
 **Recovery.**
 
@@ -976,8 +981,25 @@ When a limit is spent, the run stops and exits 0. The output names the limit in 
 - `stopped: maxPerInvocation` or `maxPerDay`: wait for the next run or the next UTC day. A flag cannot raise a limit above its default.
 - A crash between the ledger write and `create` loses one slot for the day. This is by design. It stops a retry from going over the limit.
 - A mode of `idle`: switch the supervisor mode and run again. The next run reconciles the `intent` entry first.
+- A live run that stopped on a mode other than `autopilot`: switch the mode to `autopilot` and run again with `--live`. The next run reconciles the `intent` entry by key first.
+- A `live-paused.json` file: check on GitHub whether an issue with the marker `<!-- eva:key=<key> -->` exists, in open and closed issues. Remove the file. The next live run calls `findByKey` for that key first.
 - For a `paused.json` file and for an `intent` entry, see the recovery steps of the [Intake journal](#intake-journal).
 - To stop at once: remove `issueIntake` or `replay` from the grant in `settings.yml`. Stored files stay until you delete the folder.
+
+### Live publisher
+
+[`scripts/eva/experiments/intake-publish.mjs`](../../scripts/eva/experiments/intake-publish.mjs) is the publisher of `--live`. Live publication is off by default. The epic acceptance of Project Eva uses the simulated publisher.
+
+- **Three conditions.** A live write needs all three: the flag `--live`, the `issueIntake` grant and the supervisor mode `autopilot`. The command checks all three before the lock, before each `publishProposal` call and inside `create`, just before the write. A mode or a grant that changes during the run stops the run at the next check, with exit 1 and no further `create` call. Without `--live`, the command uses the simulated publisher in every mode. With `--live` and a mode other than `autopilot`, the command stops. It never falls back to the simulated publisher.
+- **Labels.** After the checks and before the lock, the command reads the label names from the repository config: the P3 label of the `priority` group and the `Triage` label of the `state` group. The working directory must be a checkout of the `--repo` repository. Otherwise the run stops with exit 1 before any write. If one label is missing, the run stops with exit 1 before any write. Each live issue gets both labels, so that an agent does not start it before a maintainer decides.
+- **Markers.** The body of a live issue is the body of `issueDraft` with two hidden markers: `<!-- eva:key=<key> -->` and `<!-- eva:origin=eva -->`. The body keeps the acceptance criterion that asks for a regression test. A key that holds `-->` or a line break is refused.
+- **Create.** `create` runs `gh issue create --repo <owner/repo> --title … --body-file - --label <P3> --label Triage` with a timeout and the abort signal. It reads the issue number from the URL in the output. It rejects on a timeout, on a non-zero exit and on output with no issue URL.
+- **Lookup.** `findByKey` reads the REST list `repos/<owner/repo>/issues?state=all&sort=created&direction=desc&since=<since>&per_page=100`, page by page. It does not use search, because search has an index delay. It sees open and closed issues. It skips pull requests. It matches the exact key marker in the body. It reads at most 10 pages. If it reaches that limit with no answer, it throws, and the journal pauses.
+- **No retry.** A live run passes `maxAttempts` 1. After a failed `create`, the journal calls `findByKey` once. If the issue exists, it is recorded. If not, the run pauses. The command never retries a live `create`, because a `gh` that the runner killed on a timeout can still land later. One limit stays across runs: after a crash or an abort during `create`, the next run calls `findByKey` and, if it finds nothing, makes one more `create`. An abort kills the `gh` child. After a crash, check GitHub for the key before you run again.
+- **Files.** The live channel uses `live-journal.json` and `live-paused.json`. The day ledger and the run lock are shared with the simulated channel.
+- **Output.** A live publication prints `published <key> as live issue #<n>`.
+
+**Revoke live publication.** Do any one of these: omit `--live`, switch the supervisor mode away from `autopilot`, or remove `issueIntake` from the grant in `settings.yml`. Each one stops the next write. Stored files stay until you delete the folder.
 
 ## Planned Eva experiment data
 

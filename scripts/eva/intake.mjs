@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { experimentGrant } from "../../workflow/lib/eva-gate.mjs";
 
 const USAGE =
-  "usage: eva:intake --repo <owner/repo> [--report <file>] [--open-work <file>] [--decisions <file>] [--lineage <file>] [--revision <sha>] [--max-issues <n>] [--max-issues-per-day <n>] [--min-interval-ms <n>] [--max-attempts <n>] [--prune-only]";
+  "usage: eva:intake --repo <owner/repo> [--report <file>] [--open-work <file>] [--decisions <file>] [--lineage <file>] [--revision <sha>] [--max-issues <n>] [--max-issues-per-day <n>] [--min-interval-ms <n>] [--max-attempts <n>] [--live] [--prune-only]";
 const VALUE_FLAGS = { "--repo": "repo", "--report": "report", "--open-work": "openWork", "--decisions": "decisions", "--lineage": "lineage", "--revision": "revision" };
 const LIMIT_FLAGS = { "--max-issues": "maxPerInvocation", "--max-issues-per-day": "maxPerDay", "--min-interval-ms": "minIntervalMs", "--max-attempts": "maxAttempts" };
 const DEFAULT_REPORT = path.join(".apm", "eva", "report.json");
@@ -17,9 +17,10 @@ const DEFAULT_REPORT = path.join(".apm", "eva", "report.json");
 const CAPABILITIES = ["issueIntake", "replay"];
 
 function parseArgs(argv) {
-  const opts = { pruneOnly: false, limits: {} };
+  const opts = { pruneOnly: false, live: false, limits: {} };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--prune-only") opts.pruneOnly = true;
+    else if (argv[i] === "--live") opts.live = true;
     else if (VALUE_FLAGS[argv[i]] && argv[i + 1] != null) opts[VALUE_FLAGS[argv[i]]] = argv[++i];
     else if (LIMIT_FLAGS[argv[i]] && argv[i + 1] != null) {
       const value = argv[i + 1];
@@ -58,7 +59,27 @@ const importModules = async () => {
   return { journal, limits, store, replay, check, mode };
 };
 
+// Only a live run loads these, after the gate and the mode check: the live publisher module, and the names of the two labels from
+// the repository config. A label that the config does not hold gives a name of null, and the run refuses before any write.
+const importLive = () => import("./experiments/intake-publish.mjs");
+// The labels come from the config of the checkout at `cwd`. That checkout must be the repository of --repo: another repository can
+// use other label names, and gh would refuse the create after the intent was saved.
+export const readLabels = async (cwd, slug) => {
+  const config = await import("../../workflow/lib/config.mjs");
+  const { repoSlug } = await import("../../workflow/lib/state.mjs");
+  const root = config.repoRoot(cwd);
+  const { sameName } = await import("../../shared/helpers.mjs");
+  // GitHub names are not case sensitive.
+  if (!sameName(repoSlug(root), slug)) throw new Error(`a live run must start in a checkout of ${slug}: the labels come from its config`);
+  const cfg = config.loadConfig(root);
+  return {
+    priority: config.groupOf(cfg, "priority").find((n) => /(^|:)P3$/.test(n)) ?? null,
+    triage: config.groupOf(cfg, "state").find((n) => n === "Triage") ?? null,
+  };
+};
+
 // Every effect of the command. A test replaces them, so it can count them and needs no real time.
+// `gh` is the runner of the live publisher. Null gives the module's own runner, which runs the gh CLI.
 const DEFAULT_DEPS = {
   env: process.env,
   clock: Date.now,
@@ -66,6 +87,9 @@ const DEFAULT_DEPS = {
   signal: null,
   cwd: process.cwd(),
   load: importModules,
+  loadLive: importLive,
+  labels: readLabels,
+  gh: null,
   readFile: (file) => fs.readFileSync(file, "utf8"),
   revision: (cwd) => execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(),
   out: process.stdout,
@@ -73,7 +97,7 @@ const DEFAULT_DEPS = {
 };
 
 // The first SIGINT, SIGTERM or SIGHUP aborts the run: the publisher call stops and the command releases the lock.
-// A second signal exits with 130. The command starts no child process, except one `git rev-parse HEAD` when --revision is not given.
+// A second signal exits with 130. Without --live the command starts no child process, except one `git rev-parse HEAD` when --revision is not given. A --live run also starts gh for each lookup page and each create.
 export function handleSignals({ proc, ctl, exit }) {
   let signals = 0;
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
@@ -135,22 +159,38 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
       const g = experimentGrant({ env: d.env, slug: opts.repo, capability });
       if (!g.allowed) throw new Error(`Eva experiment storage is refused: ${g.reason}`);
     }
-    if (modeOf() === "idle") throw new Error("the supervisor mode is idle: intake publishes nothing");
+    const mode = modeOf();
+    if (opts.live) {
+      if (mode !== "autopilot") throw new Error(`the supervisor mode is ${mode}: a live run needs autopilot`);
+    } else if (mode === "idle") throw new Error("the supervisor mode is idle: intake publishes nothing");
   };
   guard();
+  // A live run needs the live module and both label names. Both come after the guard and before the lock and any write.
+  let live = null;
+  if (opts.live) {
+    const labels = await d.labels(d.cwd, opts.repo);
+    if (!labels?.priority || !labels?.triage) throw new Error("a live run needs the P3 priority label and the Triage label in the repository config");
+    live = { ...(await d.loadLive()), labels };
+  }
+  const kind = opts.live ? "live" : "simulated";
+  const channel = kind;
   // The revision is read once, after the gate, and every recheck uses the same value.
   const run = { ...opts, revision: opts.revision ?? d.revision(d.cwd) };
   state.lock = mods.limits.acquireLock({ env: d.env, slug: opts.repo });
   const reservations = mods.limits.createReservations({ env: d.env, slug: opts.repo, limits, clock: d.clock, signal });
   // A standing pause covers every key. Stop before any slot is reserved, so that a paused run does not use up the day's ledger.
-  const standing = mods.journal.readPause({ env: d.env, slug: opts.repo, signal });
+  const standing = mods.journal.readPause({ env: d.env, slug: opts.repo, signal, channel });
   if (standing) {
-    d.out.write(`paused at ${standing.key}: ${standing.reason}; published 0 simulated issue(s); stopped: paused\n`);
+    d.out.write(`paused at ${standing.key}: ${standing.reason}; published 0 ${kind} issue(s); stopped: paused\n`);
     return 0;
   }
-  const journalOf = () => mods.journal.readJournal({ env: d.env, slug: opts.repo, signal });
+  const journalOf = () => mods.journal.readJournal({ env: d.env, slug: opts.repo, signal, channel });
   const candidates = candidatesOf(gather(d, run, mods, signal), journalOf(), mods);
-  const inner = mods.journal.createSimulatedPublisher({ env: d.env, slug: opts.repo });
+  const inner = live
+    ? live.createLivePublisher({ slug: opts.repo, run: d.gh ?? undefined, labels: live.labels })
+    : mods.journal.createSimulatedPublisher({ env: d.env, slug: opts.repo });
+  // A live create is tried once. A gh that the runner killed on a timeout can still land later, so the journal asks by key once and pauses.
+  const maxAttempts = opts.live ? 1 : limits.maxAttempts;
   // One slot for each publishProposal call that reaches create: a call that ends at the recheck, or that finds the issue by key,
   // uses none. `slot` is true once this call has one.
   let slot = false;
@@ -192,8 +232,9 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
       publisher,
       recheck: async () => gather(d, run, mods, signal),
       clock: d.clock,
-      maxAttempts: limits.maxAttempts,
+      maxAttempts,
       signal,
+      channel,
     });
     if (r.status === "paused") {
       d.out.write(`paused at ${r.key}: ${r.reason}\n`);
@@ -205,9 +246,9 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
       continue;
     }
     published++;
-    d.out.write(`${r.reused ? "already published" : "published"} ${r.key} as simulated issue ${r.issue}\n`);
+    d.out.write(`${r.reused ? "already published" : "published"} ${r.key} as ${kind} issue ${opts.live ? "#" : ""}${r.issue}\n`);
   }
-  d.out.write(`published ${published} simulated issue(s) of ${candidates.length} candidate(s); stopped: ${stopped ?? "no"}\n`);
+  d.out.write(`published ${published} ${kind} issue(s) of ${candidates.length} candidate(s); stopped: ${stopped ?? "no"}\n`);
   return 0;
 }
 

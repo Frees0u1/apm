@@ -20,7 +20,7 @@ export const LOCK_FILE = "intake.lock";
 const QUOTA_KIND = "eva.intake-quota";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 // The temp names of atomicWrite (`.<file>.<8 hex>.tmp`) for the files of the folder, and the temp name of the lock.
-const SCRATCH_FILE = /^\.(?:(?:journal|simulated|paused|quota)\.json|intake\.lock)\.[0-9a-f]{8}\.tmp$/;
+const SCRATCH_FILE = /^\.(?:(?:journal|live-journal|simulated|paused|live-paused|quota)\.json|intake\.lock)\.[0-9a-f]{8}\.tmp$/;
 
 // The limits to use: each flag is a finite positive integer that is not above its default. Throws on anything else.
 export function resolveLimits(given = {}) {
@@ -119,7 +119,7 @@ export function acquireLock({ env = process.env, slug, pid, alive, io } = {}) {
 }
 
 // Removes the leftovers of an interrupted run: the temp files of the intake folder and a stale lock. It never removes journal.json,
-// paused.json, simulated.json or quota.json. It touches no other name, no symlink and nothing outside the intake folder. A live
+// paused.json, simulated.json, quota.json, live-journal.json or live-paused.json. It touches no other name, no symlink and nothing outside the intake folder. A live
 // lock refuses it.
 export function pruneIntake({ env = process.env, slug, signal, pid, alive } = {}) {
   signal?.throwIfAborted();
