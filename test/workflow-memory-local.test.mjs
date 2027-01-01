@@ -8,6 +8,7 @@ import { ensureIgnored, isTracked, memoryFile } from "../workflow/lib/config.mjs
 import { TEMPLATE as MEMORY_TEMPLATE } from "../workflow/lib/memory.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
+import { cliIn } from "./workflow-cli-helper.mjs";
 
 const REL = path.join(".github", "apm", "verifier-memory.md");
 const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=octocat", "-c", "user.email=octocat@example.com", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
@@ -52,6 +53,10 @@ test("memory: a git-ignored file in the primary checkout is what a worktree read
   assert.equal(cli(tree, "memory", "path").stdout.trim(), path.join(root, REL));
   const add = cli(tree, "memory", "add", "--section", "pitfalls", "--", "- 2026-12-04: a lesson (PR #3)");
   assert.equal(add.status, 0, add.stderr);
+  const repeat = cli(tree, "memory", "add", "--section", "checks", "Other (PR #4, same rule as #3)");
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.match(repeat.stdout, /repeats line \d+; added PR #4 to it/);
+  assert.match(fs.readFileSync(path.join(root, REL), "utf8"), /a lesson \(PR #3, PR #4\)/);
   assert.match(fs.readFileSync(path.join(root, REL), "utf8"), /a lesson/);
   assert.ok(!fs.existsSync(path.join(tree, REL)), "nothing written in the worktree");
   assert.equal(cli(tree, "memory", "check").status, 0);
@@ -92,6 +97,10 @@ test("memory: a tracked file is read from the checkout itself", () => {
   assert.equal(isTracked(tree, REL), true);
   assert.equal(memoryFile(tree, REL), path.join(tree, REL));
   assert.equal(cli(tree, "memory", "path").stdout.trim(), REL);
+  const collect = cliIn(tree, "memory", "collect", "--pr", "1");
+  assert.equal(collect.status, 0, collect.stderr);
+  assert.match(collect.stdout, /added 0, merged 0/);
+  assert.doesNotMatch(collect.stdout, /land it in a PR/);
   assert.ok(root);
 });
 

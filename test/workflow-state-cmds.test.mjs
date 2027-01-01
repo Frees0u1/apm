@@ -29,7 +29,9 @@ test("issueState Working refuses held work and a person's Blocked, and leaves th
   assert.throws(() => issueState(person, 70, "Working"), /Blocked by a person/);
   assert.equal(person.json().labels.map((l) => l.name).join(), "Blocked,Size:M");
   const held = fake(["Ready"]);
-  assert.throws(() => issueState(held, 70, "Working", { held: "paused: stop" }), /held \(paused: stop\)/);
+  assert.throws(() => issueState(held, 70, "Working", { held: "paused: stop" }), /is paused \(paused: stop\).*apm-flow work resume 70/);
+  // A plain hold names hold release: work resume refuses a hold that is not a pause.
+  assert.throws(() => issueState(held, 70, "Working", { held: "held: stall hold (decision d-1)" }), /is held \(held: stall hold \(decision d-1\)\).*apm-flow hold release 70/);
   assert.equal(held.json().labels.map((l) => l.name).join(), "Ready");
 });
 

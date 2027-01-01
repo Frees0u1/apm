@@ -7,6 +7,54 @@ import { parseConfig } from "../workflow/lib/config.mjs";
 import { cliCopiesCheck, memoryCheck, probeRun } from "../workflow/lib/doctor.mjs";
 import { proposePrune, applyPrune, addEntry, checkMemory, collectMemoryFile, collectProposals, extractProposals, MAX_LINES, TEMPLATE, verifierProposals } from "../workflow/lib/memory.mjs";
 
+
+test("memory: repeat citations match both parts and stay stable on retry", () => {
+  const text = "- 2026-12-31: X (PR #2697, same rule as PR #2671)";
+  for (const target of [2697, 2671]) {
+    const entry = `Y (PR #9, same rule as #${target})`;
+    const result = addEntry(text, "checks", entry);
+    assert.equal(result.text, text.replace("2697,", "2697, PR #9,"));
+    assert.deepEqual(addEntry(result.text, "checks", entry), { text: result.text, added: false });
+  }
+});
+
+test("memory: ambiguous or incomplete targets keep a separate rule", () => {
+  const text = TEMPLATE + "- 2026-01-01: X (PR #892)\n- 2026-01-02: Y (PR #2671)";
+  const entry = "Z (PR #2800, same rule as PR #892, #2671)";
+  const shared = text.replace("PR #892", "PR #2671");
+  assert.equal(addEntry(shared, "checks", "Z (PR #2800, same rule as #2671)").added, true);
+  for (const memory of [text, text.replace("PR #892", "PR #1")]) {
+    const result = addEntry(memory, "checks", entry);
+    assert.equal(result.added, true);
+    assert.ok(result.text.includes(entry));
+    assert.ok(result.text.endsWith(memory.slice(TEMPLATE.length)));
+  }
+});
+
+test("memory: a call at the end of a rule stays intact", () => {
+  const text = "- 2026-12-01: Never call process.exit().";
+  assert.equal(addEntry(text, "checks", "Never call process.exit (PR #9)").text,
+    "- 2026-12-01: Never call process.exit() (PR #9).");
+});
+
+test("memory: merge sources once on the first matching line", () => {
+  const first = "- 2026-01-01: Check locks (PR #3).";
+  const text = TEMPLATE + first + "\n- 2026-01-02: Other (PR #4)\n";
+  const bare = "- 2026-01-01: Check locks.";
+  assert.equal(addEntry(bare, "checks", "Check locks (#3)").text, "- 2026-01-01: Check locks (#3).");
+  assert.equal(addEntry(text, "checks", "New (PR #8, same rule as #30)").text.includes("New (PR #8, same rule as #30)"), true);
+  const equal = addEntry(text, "checks", "CHECK locks! (PR #3, src/lock.js)");
+  assert.equal(equal.text, text.replace("#3)", "#3, src/lock.js)"));
+  const entry = "Check order (PR #8, same rule as PR #3)";
+  const result = addEntry(equal.text, "checks", entry);
+  assert.deepEqual(result.merged, { line: text.split("\n").indexOf(first) + 1, sources: ["PR #8"] });
+  assert.equal(result.text, equal.text.replace("lock.js)", "lock.js, PR #8)"));
+  assert.deepEqual(addEntry(result.text, "checks", entry), { text: result.text, added: false });
+  assert.equal(addEntry(text, "checks", "New (PR #9, same rule as #30)").added, true);
+  assert.equal(addEntry(text, "checks", "New (PR #9, same rule as #30, #40)").added, true);
+  assert.deepEqual(collectProposals(text, [{ section: "checks", entry }]).merged, [result.merged]);
+});
+
 test("prune reasons and approved merge targets", () => {
   const text = TEMPLATE + [
     "Never push", "Do not push", "NEVER PUSH!", "Rule (gone.js)", "Run npm test",
@@ -137,6 +185,9 @@ test("memory: collectMemoryFile and verifierProposals accept only a parsed verif
     const saved = fs.readFileSync(file, "utf8");
     assert.match(saved, /From verifier \(PR #2\)/);
     assert.doesNotMatch(saved, /From implementer/);
+    const repeat = { ...verifier, body: verifier.body.replace("From verifier (PR #2)", "From verifier (PR #7)") };
+    assert.deepEqual(collectMemoryFile(config, [repeat]), { added: 0, merged: 1 });
+    assert.match(fs.readFileSync(file, "utf8"), /From verifier \(PR #2, PR #7\)/);
     assert.doesNotMatch(saved, /From invalid block/);
     assert.doesNotMatch(saved, /After block/);
 
