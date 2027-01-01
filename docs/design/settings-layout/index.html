@@ -58,7 +58,7 @@ button:disabled{color:var(--muted);background:var(--soft);cursor:default}
 </div>
 <div id="rules"></div>
 </details>
-<footer><output></output><button id="discard" disabled>Discard</button><button id="save" disabled>Review and save</button></footer>
+<footer><button id="discard" disabled>Discard</button><button id="save" disabled>Review and save</button></footer>
 </main>
 <script>
 const get = id => document.getElementById(id)
@@ -118,7 +118,9 @@ function render(){
    level==='repository' ? heading+row('Maintainers','maintainer',file,'maintainers','Change by PR')+
    row('Checks','npm run lint',file,'checks','Change by PR') :
    focus==='runs'||focus==='profile' ? runs+board : board+runs
+ get('permissions').hidden = level !== 'machine'
  get('permissions').open = focus==='permissions'
+ if(focus==='profile') get('content').querySelector('button').focus()
  if(focus==='permissions') get('content').innerHTML = ''
  get('permissions').querySelector('summary').textContent = focus==='permissions' ? 'Rules for '+repo : 'Permissions'
  get('rules').innerHTML = ['Allow','Ask','Deny'].map((decision,index)=>{
@@ -137,7 +139,10 @@ function render(){
  }).join('')
 }
 window.onhashchange = render
-for(const id of ['role','decision','repo']) get(id).onchange = render
+for(const id of ['role','decision']) get(id).onchange = ()=>{
+ render()
+ get('permissions').open = true
+}
 get('repo').onchange = ()=>{
  if(changes.size && !confirm('Discard changes?')){
    get('repo').value = get('project').textContent
