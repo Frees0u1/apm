@@ -537,10 +537,15 @@ function simpleMightCapture(s) {
   return runs(s.words).some(runMightCapture);
 }
 
+// An interpreter with no script word reads its code from stdin (`cat snapshot.sh | sh`, `sh < snapshot.sh`): the script name sits in another word.
+const readsStdinCode = (s) => runs(s.words).some((w) => RUNNERS.has(String(w[0] ?? "").split("/").pop()) && w.slice(1).every((a) => a.startsWith("-")));
+
 export function needsCaptureCheck(subject) {
   if (typeof subject !== "string" || subject.trim() === "") return true;
   const tree = parseCommand(subject);
-  return !tree || simples(tree).some(simpleMightCapture);
+  if (!tree) return true;
+  const parts = simples(tree);
+  return parts.some(simpleMightCapture) || (CAPTURE_WORDS.test(subject) && parts.some(readsStdinCode));
 }
 
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or

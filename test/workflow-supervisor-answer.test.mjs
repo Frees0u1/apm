@@ -139,7 +139,7 @@ test("#2774: needsCaptureCheck looks at program and script words, not paths or p
     "npm run snapshot", "npm run screenshots", "npx capture-it", "node scripts/x-snapshot.mjs", "python3 tools/screen.py", "make snapshot",
     "./scripts/take-screenshot.sh", "nice npm run snapshot", "bash -c 'npm run snapshot'", "find . -exec screencapture {} \\;",
     "echo x | xargs snapshot", "eval npm run snapshot", "sed -e 's/a/b/e' snapshot.sh", "sed '1e screencapture' f", "sed -f snapshot.sed f",
-    "echo $(npm run x)", "cat <<EOF\nx\nEOF", "echo 'unterminated", "", "   ", null,
+    "cat scripts/snapshot.sh | sh", "bash < tools/screen.sh", "echo $(npm run x)", "cat <<EOF\nx\nEOF", "echo 'unterminated", "", "   ", null,
   ]) {
     assert.equal(needsCaptureCheck(s), true, String(s));
   }
