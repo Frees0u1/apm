@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test, { afterEach, beforeEach } from "node:test";
-import { handleSignals, main } from "../scripts/eva/intake.mjs";
+import { handleSignals, main, readLabels } from "../scripts/eva/intake.mjs";
 import { DEFAULT_INTAKE_LIMITS, readLedger, resolveLimits } from "../scripts/eva/experiments/intake-limits.mjs";
 import { settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { experimentDir } from "../workflow/lib/eva-gate.mjs";
@@ -547,4 +547,48 @@ test("AC-7: --prune-only removes the scratch files of the live journal and pause
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /pruned 3 scratch file/);
   assert.deepEqual(names(intakeDir()), ["live-journal.json", "live-paused.json"]);
+});
+
+// The report is read once for the candidates and once for the recheck of each attempt. `change` runs on the recheck read.
+const changeOnRecheck = (change) => {
+  let reads = 0;
+  return (f) => {
+    if (f.endsWith("report.json") && ++reads === 2) change();
+    return fs.readFileSync(f, "utf8");
+  };
+};
+
+test("AC-1: a mode that changes to copilot during the recheck stops a live run inside create: exit 1, no create call, the key stays an intent", async () => {
+  setMode("autopilot");
+  const gh = fakeGh();
+  const r = await live([], gh, { readFile: changeOnRecheck(() => setMode("copilot")) });
+  assert.equal(r.code, 1, r.err);
+  assert.match(r.err, /a live run needs autopilot/);
+  assert.equal(gh.creates(), 0);
+  assert.deepEqual(readIntake("live-journal.json").entries.map((e) => [e.key, e.state, e.issue]), [["k1", "intent", null]]);
+  assert.ok(!names(intakeDir()).includes("live-paused.json"), "an aborted run writes no pause");
+  // Control: with no change during the recheck the same run creates the issue.
+  fs.rmSync(intakeDir(), { recursive: true, force: true });
+  setMode("autopilot");
+  assert.equal((await live([], gh, { readFile: changeOnRecheck(() => {}) })).code, 0);
+  assert.equal(gh.creates(), 2);
+});
+
+test("AC-1: a grant revoked during the recheck stops a live run with exit 1 and no create call", async () => {
+  setMode("autopilot");
+  const gh = fakeGh();
+  const r = await live([], gh, { readFile: changeOnRecheck(() => revoke()) });
+  assert.equal(r.code, 1, r.err);
+  assert.equal(gh.creates(), 0);
+});
+
+test("AC-3: a live run from a checkout that is not the --repo repository refuses before the lock and any write", async () => {
+  setMode("autopilot");
+  const gh = fakeGh();
+  // The default label reader, in this repository's own checkout: it is no checkout of SLUG.
+  const r = await live([], gh, { labels: readLabels, cwd: process.cwd() });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /must start in a checkout of acme\/gadgets/);
+  assert.equal(gh.calls.length, 0);
+  assert.deepEqual(names(intakeDir()), []);
 });

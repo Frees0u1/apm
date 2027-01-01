@@ -62,9 +62,14 @@ const importModules = async () => {
 // Only a live run loads these, after the gate and the mode check: the live publisher module, and the names of the two labels from
 // the repository config. A label that the config does not hold gives a name of null, and the run refuses before any write.
 const importLive = () => import("./experiments/intake-publish.mjs");
-const readLabels = async (cwd) => {
+// The labels come from the config of the checkout at `cwd`. That checkout must be the repository of --repo: another repository can
+// use other label names, and gh would refuse the create after the intent was saved.
+export const readLabels = async (cwd, slug) => {
   const config = await import("../../workflow/lib/config.mjs");
-  const cfg = config.loadConfig(config.repoRoot(cwd));
+  const { repoSlug } = await import("../../workflow/lib/state.mjs");
+  const root = config.repoRoot(cwd);
+  if (repoSlug(root) !== slug) throw new Error(`a live run must start in a checkout of ${slug}: the labels come from its config`);
+  const cfg = config.loadConfig(root);
   return {
     priority: config.groupOf(cfg, "priority").find((n) => /(^|:)P3$/.test(n)) ?? null,
     triage: config.groupOf(cfg, "state").find((n) => n === "Triage") ?? null,
@@ -90,7 +95,7 @@ const DEFAULT_DEPS = {
 };
 
 // The first SIGINT, SIGTERM or SIGHUP aborts the run: the publisher call stops and the command releases the lock.
-// A second signal exits with 130. The command starts no child process, except one `git rev-parse HEAD` when --revision is not given.
+// A second signal exits with 130. Without --live the command starts no child process, except one `git rev-parse HEAD` when --revision is not given. A --live run also starts gh for each lookup page and each create.
 export function handleSignals({ proc, ctl, exit }) {
   let signals = 0;
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
@@ -161,7 +166,7 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
   // A live run needs the live module and both label names. Both come after the guard and before the lock and any write.
   let live = null;
   if (opts.live) {
-    const labels = await d.labels(d.cwd);
+    const labels = await d.labels(d.cwd, opts.repo);
     if (!labels?.priority || !labels?.triage) throw new Error("a live run needs the P3 priority label and the Triage label in the repository config");
     live = { ...(await d.loadLive()), labels };
   }
