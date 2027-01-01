@@ -827,6 +827,59 @@ One case run is one attempt: one clone and one worker. The run stops at the firs
 - `stopped: "yielded"`: run the command again when the engine is idle.
 - To stop at once: remove `replay` from the grant in `settings.yml`. Stored files stay until you delete the folder.
 
+## Issue intake
+
+[`scripts/eva/experiments/intake.mjs`](../../scripts/eva/experiments/intake.mjs) decides which proposals of [Repair proposals](#repair-proposals) can go to issue intake. `checkIntake(input)` is a pure function. It reads no file, no clock and no network. It writes nothing and imports no engine code and no gate. No command calls it yet. Each proposal is eligible, or has exactly one rejection reason.
+
+**Input.**
+
+| Field | Meaning |
+|---|---|
+| `repository` | Required. `owner/repo`. |
+| `proposals` | Required. A version 2 `eva.proposals` result of the same repository. |
+| `replay` | The latest `eva.replay` result of the repository, or `null`. |
+| `cases` | The entries of the [Replay case store](#replay-case-store): `[{ storedAt, case }]`. Only `storedAt` is read. |
+| `currentRevision` | The current commit SHA. The caller gives it. |
+| `now` | The current time in milliseconds. The caller gives it. |
+| `maxReplayAgeMs` | Optional. A positive integer that is not above 7 days (the default). Any other value throws. |
+| `lineage` | A local list `[{ id, origin, links }]`. `id` is `issue-<n>` or `pr-<n>`. `origin` is `human` or `eva`. `links` lists the parent and dependency ids. |
+| `openWork`, `decisions` | The same shapes as in [Repair proposals](#repair-proposals). |
+| `slots` | Optional. The caller can only lower the default of 2. A higher value throws. |
+
+A missing list, or a list that is not a list, throws before any decision.
+
+**Reasons.** The checks run in this order. The first check that fails gives the only reason.
+
+| Reason | The proposal is rejected when |
+|---|---|
+| `invalid` | The record fails validation. |
+| `not-replayed` | The detector is not `doc-links` or `eslint-suppressions`. This covers every failure class and every diagnosis. |
+| `replay-missing` | `replay` is `null`, has another kind, version or repository, is damaged, or has an `at` later than `now`. |
+| `replay-stopped` | `replay.stopped` is not `null`. |
+| `replay-outdated` | `replay.at` is older than the newest `storedAt` in `cases`. |
+| `replay-expired` | `now - replay.at` is more than the maximum age. |
+| `replay-failed` | The holdout rows of the same detector and class have no `detected` row, or have a `missed`, `falseAlarm` or `unstable` row. |
+| `stale` | `proposal.revision` is not `currentRevision`. |
+| `unknown-origin` | An `issue-` or `pr-` evidence id, or an id reached through links, has no lineage entry or no known origin. Two entries for one id give Eva's origin if either says `eva`, and an unknown origin if either is unknown. A walk of more than 1000 ids also gives this reason. |
+| `eva-derived` | An evidence id, or an id reached through links, has origin `eva`. The walk is transitive and safe against cycles. |
+| `open-work` | `openWork` holds the key. |
+| `rejected-unchanged` | `decisions` holds the key with the same fingerprint. |
+| `capacity` | No slot is free (see Capacity). |
+
+**Replay pass rule.** Only rows with `split: "holdout"` count. A row whose class is `unknown` takes the class of its `pair`. A failing row whose class stays `unknown` rejects every class of its detector. Rows that are `unreplayable` or `cleanPass` neither pass nor fail a class.
+
+**Capacity.** Open human P3 work takes slots first. Open generated P3 work takes the next slots. The proposals that pass all other checks take the free slots in the order of `proposals.proposals`. Each other proposal is rejected as `capacity`. Open plus selected generated P3 issues never exceed 2 for each repository.
+
+**Output.** `{ v: 1, kind: "eva.intake-eligibility", repository, replay, budget, eligible, rejections, counts }`.
+
+- `replay` is `{ at }`, or `null` when `replay-missing`.
+- `budget` is `{ slots, human, generated, free, selected }`.
+- `eligible` holds the proposal records, in the order of the input.
+- `rejections` holds `{ key, reason, class, detector }`. The list is sorted by reason, then class, then key.
+- `counts` is `{ proposals, eligible, rejected, byReason }`. `proposals` equals `eligible` plus `rejected`. `rejected` equals the sum of `byReason`. `byReason` has a key for each reason.
+
+The order of `cases`, `lineage`, `openWork`, `decisions` and the rows of `replay` does not change the output. The order of `proposals.proposals` decides only who gets a free slot.
+
 ## Planned Eva experiment data
 
 The [experimental phases](../../docs/project-eva/README.md#experimental-scope) must leave Phase 1 reads and manual reports independent.
