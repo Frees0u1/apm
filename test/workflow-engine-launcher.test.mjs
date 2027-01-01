@@ -762,7 +762,7 @@ test("handover rules: the implementer prompt carries the rules with the key off 
   }
 });
 
-test("handover rules: the launcher build gates the prompt by arm, records the rules hash only with the key on, and a missing file falls back", async () => {
+test("handover rules: a missing reference file falls back to one short line, and the gate follows the arm", async () => {
   const { handoverRules } = await import("../workflow/lib/engine/launcher.mjs");
   const { rulesAssignment, rulesIncluded, experimentVersion, hashText } = await import("../workflow/lib/handover-experiment.mjs");
   assert.match(handoverRules("/nonexistent/handover-evidence.md"), /failed before the fix/);
@@ -795,4 +795,25 @@ test("handover rules: prepareImplementerTurn records the arm on the run only wit
   assert.deepEqual(a.out.record.handoverRulesExperiment, a.stored.handoverRulesExperiment);
   // The same issue in a later turn (a new run) gets the same arm.
   assert.deepEqual(prepare(12, on, "on-2").stored.handoverRulesExperiment, a.stored.handoverRulesExperiment);
+});
+
+test("handover rules: build() gives the control arm no rules, records the rules hash only with the key on, and the key off gives every issue the rules", async (t) => {
+  const { rulesAssignment, hashText } = await import("../workflow/lib/handover-experiment.mjs");
+  const { handoverRules } = await import("../workflow/lib/engine/launcher.mjs");
+  const find = (arm) => Array.from({ length: 60 }, (_, i) => i + 1).find((i) => rulesAssignment("acme/widgets", i).arm === arm);
+  const buildFor = (cfg, issue) => {
+    const { engine } = engineFor(t, { cfg });
+    return engine.launcher.build({ role: "implementer", issue, pr: null }, { job: { phase: "implement" } }, { run: "r1", repo: "acme/widgets", phase: "implement" });
+  };
+  const marker = handoverRules().split("\n")[0];
+  const on = { ...config, handoverRulesExperiment: true };
+  const control = await buildFor(on, find("control"));
+  const treatment = await buildFor(on, find("treatment"));
+  assert.ok(!control.prompt.includes(marker));
+  assert.ok(treatment.prompt.includes(marker));
+  assert.equal(control.experimentVersion.rules, hashText(handoverRules()));
+  assert.equal(treatment.experimentVersion.rules, control.experimentVersion.rules);
+  const off = await buildFor(config, find("control"));
+  assert.ok(off.prompt.includes(marker));
+  assert.equal("rules" in off.experimentVersion, false);
 });
