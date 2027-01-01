@@ -124,7 +124,7 @@ Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `
 - Fail causes: `failCause` reads the verifier `result.summary` and gives the first match of `failed-before`, `self-review`, `final-head`, `unmet-ac`, `docs-drift`, then `other`. The cause counts add up to the fail count. The classifier is part of the freeze.
 - Drift: the report warns when the treatment arm shows more than one `rules` hash.
 
-Each guardrail shows a numerator and a denominator for each arm. The `breaches` list names each guardrail that holds.
+Each guardrail shows a numerator and a denominator for each arm. "In the window" means from the first start of the issue to its merge, or 48 hours. The `breaches` list names each guardrail that holds.
 
 | Guardrail | Numerator / denominator | Source | Breach |
 |---|---|---|---|

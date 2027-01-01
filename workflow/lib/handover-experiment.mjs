@@ -400,13 +400,14 @@ function addVerdicts(a, w, ctx) {
 function addEffort(a, w, ctx) {
   const { issue, pr } = w;
   const mine = (x) => x.ref?.issue === issue || (pr && x.ref?.pr === pr);
-  const inWindow = (d) => Date.parse(d.at) >= ctx.since && Date.parse(d.at) <= ctx.now;
-  const blocked = w.records.some((r) => r.result?.status === "needs-user") ||
-    ctx.decisions.some((d) => mine(d) && inWindow(d) && d.key === `blocked:${issue}`);
+  // Only what happens inside the issue's own window counts: from its first start to the merge, or 48 hours.
+  const inWindow = (at) => Date.parse(at) >= time(w.first) && Date.parse(at) <= w.end;
+  const blocked = w.records.some((r) => r.result?.status === "needs-user" && inWindow(r.times?.ended)) ||
+    ctx.decisions.some((d) => mine(d) && inWindow(d.at) && d.key === `blocked:${issue}`);
   const add = (key, n) => { a.g[key].num += n; a.g[key].den++; };
-  add("decisions", ctx.decisions.filter((d) => mine(d) && inWindow(d)).length);
+  add("decisions", ctx.decisions.filter((d) => mine(d) && inWindow(d.at)).length);
   add("turns", w.eligible.length);
-  add("stalls", Number(ctx.stalls.some((e) => e.issue === issue || (pr && e.pr === pr))));
+  add("stalls", Number(ctx.stalls.some((e) => (e.issue === issue || (pr && e.pr === pr)) && inWindow(e.at))));
   add("blocked", Number(blocked));
 }
 
