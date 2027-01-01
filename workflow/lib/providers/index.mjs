@@ -43,6 +43,7 @@
 //                 sessionMcp is the exception: "supported", "unsupported" or "unknown" (does Paseo apply the create option
 //                 `mcpServers` for this provider). It is not a gap of the rules and stays out of capabilityGaps();
 //                 the doctor check mcp.sessionServers reads it, and only when mcp.servers is set.
+//   sessionMcpHttp "may-drop": Paseo starts this provider over ACP and can drop an http server without an error (see sessionMcpHttpDrop)
 import agy from "./agy.mjs";
 import claude from "./claude.mjs";
 import codebuddy from "./codebuddy.mjs";
@@ -90,6 +91,10 @@ export const capabilityGaps = (id) => Object.fromEntries(Object.entries(provider
 
 // Whether Paseo applies `mcpServers` for a provider target: "supported", "unsupported" or "unknown" (no adapter, no evidence).
 export const sessionMcpSupport = (id) => providerFor(String(id ?? "").split(":")[0])?.capabilities?.sessionMcp ?? "unknown";
+
+// "may-drop" for a provider that Paseo starts over ACP: Paseo removes every http server when the agent reports no http
+// support (`mcpCapabilities.http === false`), without an error. null for any other provider. Pure data, read by doctor.
+export const sessionMcpHttpDrop = (id) => providerFor(String(id ?? "").split(":")[0])?.sessionMcpHttp ?? null;
 
 // Whether a provider (an id or a target such as "agy:pool") can run a browser: "supported", or "escalate" (only outside
 // its sandbox, after the broker approves the request; codex). Only "none" cannot. A provider with no adapter, or one that

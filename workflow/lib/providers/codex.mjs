@@ -278,7 +278,9 @@ export default {
   // browser: on macOS Chrome stops inside the Seatbelt sandbox (it registers a Mach service, which the policy denies, and no
   // Codex setting allows it). The run asks to run the command outside the sandbox (`sandbox_permissions:
   // "require_escalated"`), and the broker decides the request as it does for the other providers.
-  capabilities: { sessionMcp: "unknown", rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only", browser: "escalate" },
+  // sessionMcp: Paseo 0.22.2 `providers/codex-app-server-agent.js` sets `supportsMcpServers: true` (`toCodexMcpConfig` maps stdio
+  // to command/args/env and http to url/http_headers).
+  capabilities: { sessionMcp: "supported", rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", projectRules: "broker-only", browser: "escalate" },
   // The whole rules folder: Codex loads every `*.rules` file in it, so a run's own file there would be a rule too.
   protectedPaths: () => [RULES_DIR],
   // Paseo create takes an outputSchema and Codex enforces it (Antigravity fails on one, the others ignore it).

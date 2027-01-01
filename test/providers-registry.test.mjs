@@ -13,7 +13,7 @@ import { paseoBackend } from "../workflow/lib/engine/backends/test-support.mjs";
 import { COMPILED_PROVIDERS } from "../workflow/lib/policy.mjs";
 import { applyPermissionMode, PROVIDERS, settingsFiles } from "../workflow/lib/providers.mjs";
 import { pathEnvFile } from "../workflow/lib/identity.mjs";
-import { acceptsOutputSchema, BYPASS_MODES, canRunBrowser, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, sessionMcpSupport, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
+import { acceptsOutputSchema, BYPASS_MODES, canRunBrowser, capabilityGaps, PROFILE_PROVIDERS, PROVIDER_IDS, paseoModeAlias, providerFor, sessionMcpHttpDrop, sessionMcpSupport, WORKTREE_SETTINGS } from "../workflow/lib/providers/index.mjs";
 import { mcpSessionServersCheck, policiesCheck, providerCapabilitiesCheck } from "../workflow/lib/preflight.mjs";
 import { supportsLocalPermissions } from "../workflow/lib/permissions.mjs";
 
@@ -130,15 +130,30 @@ test("sessionMcp: every adapter declares it, capabilityGaps leaves it out, and m
   assert.equal(sessionMcpSupport("my-custom-agent"), "unknown");
   assert.equal(sessionMcpSupport("agy:pool"), providerFor("agy").capabilities.sessionMcp, "a target reads its base provider");
 
-  const base = withProviders(["claude", "opencode"]);
+  // AC-1, AC-2: the recorded values and the ACP http fact.
+  for (const id of ["claude", "codex", "opencode", "agy"]) assert.equal(sessionMcpSupport(id), "supported", id);
+  for (const id of ["codebuddy", "muse"]) assert.equal(sessionMcpSupport(id), "unknown", `${id}: no evidence`);
+  assert.deepEqual(PROVIDER_IDS.filter((id) => sessionMcpHttpDrop(id) === "may-drop"), ["agy"]);
+  assert.equal(sessionMcpHttpDrop("agy:pool"), "may-drop");
+  assert.equal(sessionMcpHttpDrop("my-custom-agent"), null);
+
+  const base = withProviders(["claude", "codebuddy"]);
   assert.equal(mcpSessionServersCheck(base), null, "no mcp.servers: no line");
   assert.equal(mcpSessionServersCheck({ ...base, mcp: { servers: { off: { type: "http", url: "https://x.example/mcp", enabled: false } } } }), null, "a disabled server counts for nothing");
   assert.deepEqual(providerCapabilitiesCheck(base).detail, providerCapabilitiesCheck({ ...base, mcp: { servers: { a: { type: "stdio", command: "x" } } } }).detail, "provider.capabilities does not change with mcp.servers");
 
   const warn = mcpSessionServersCheck({ ...base, mcp: { servers: { tracker: { type: "http", url: "https://x.example/mcp" }, local: { type: "stdio", command: "x" } } } });
   assert.deepEqual([warn.id, warn.ok, warn.level], ["mcp.sessionServers", false, "warn"]);
-  assert.match(warn.detail, /claude: sessionMcp \w+; servers not applied: tracker, local/);
-  assert.match(warn.detail, /opencode: sessionMcp \w+; servers not applied: tracker, local/);
+  assert.match(warn.detail, /codebuddy: sessionMcp unknown; servers not applied: tracker, local/);
+  assert.doesNotMatch(warn.detail, /claude/, "a supported provider has no line");
+  assert.doesNotMatch(warn.detail, /drop/, "no ACP provider: no http line");
+
+  // AC-6: a supported provider warns only for the ACP http fact, and only with an enabled http/sse server.
+  const acp = withProviders(["claude", "agy:pool"]);
+  const http = mcpSessionServersCheck({ ...acp, mcp: { servers: { tracker: { type: "http", url: "https://x.example/mcp" }, local: { type: "stdio", command: "x" }, off: { type: "sse", url: "https://y.example/sse", enabled: false } } } });
+  assert.equal(http.ok, false);
+  assert.equal(http.detail, "agy: Paseo can drop the http servers tracker when the agent does not accept http");
+  assert.equal(mcpSessionServersCheck({ ...acp, mcp: { servers: { local: { type: "stdio", command: "x" } } } }).ok, true, "stdio only: no warning on supported providers");
 });
 
 test("adapter facts replace the provider-name branches", () => {

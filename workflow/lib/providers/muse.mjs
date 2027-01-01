@@ -51,6 +51,7 @@ export default {
   paseoId: "muse",
   modes: { cli: undefined, flag: null, paseo: { "accept-edits": "promptUnmatched", plan: "promptUnmatched" }, bypass: ["allowAll"] },
   localProfile,
+  // sessionMcp stays "unknown": no Paseo source shows how Paseo starts muse (Paseo 0.22.2 was not readable for it).
   capabilities: { sessionMcp: "unknown", rules: "supported", paths: "broker-only", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
   protectedPaths: () => [],
   // Muse models offer no thinking option through Paseo; effort only applies to headless `muse exec`.

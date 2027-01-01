@@ -75,7 +75,26 @@ The key `mcp.servers` in `settings.yml` declares servers that the engine gives t
 
 Each provider adapter declares `capabilities.sessionMcp`: `supported`, `unsupported` or `unknown`. The value says whether Paseo applies the create option `mcpServers` for that provider. `unknown` is the value when no evidence shows what Paseo does. `capabilityGaps()` leaves `sessionMcp` out, so `provider.capabilities` does not change.
 
-The doctor check `mcp.sessionServers` reads the resolved `config.mcp.servers` (the top-level entries merged with `repos.<owner/repo>`) and the providers of `dispatch.providers`. For each provider whose `sessionMcp` is not `supported`, it gives one `warn` line. The line names the provider, its value and each enabled server name. The check never has the level `error`. With no enabled server, doctor adds no line.
+Values and sources (Paseo 0.22.2, `@getpaseo/server`, `dist/server/server/agent/`):
+
+| Provider | `sessionMcp` | Source |
+|---|---|---|
+| claude | `supported` | `providers/claude/agent.js`: `supportsMcpServers: true`. For some Claude versions Paseo skips the external servers after an MCP initialize error and gives only a warning. |
+| codex | `supported` | `providers/codex-app-server-agent.js`: `supportsMcpServers: true`. |
+| opencode | `supported` | `providers/opencode-agent.js` and `providers/opencode/v2/capabilities.js`. |
+| agy | `supported` | agy runs as `agy acp`. `providers/acp-agent.js` sets `supportsMcpServers: true` for an ACP provider by default. |
+| codebuddy, muse | `unknown` | No Paseo source that shows how Paseo starts them was readable. A value without evidence stays `unknown`. |
+
+An adapter that Paseo starts over ACP also declares the fact `sessionMcpHttp: "may-drop"` (today: agy). `acpMcpServers()` in Paseo removes every http server when the agent reports `mcpCapabilities.http === false`. Paseo gives no error and no signal for this. The fact is plain data and is not part of `capabilities`.
+
+The doctor check `mcp.sessionServers` reads the resolved `config.mcp.servers` (the top-level entries merged with `repos.<owner/repo>`) and the providers of `dispatch.providers`. It gives a `warn` line for each provider whose `sessionMcp` is `unknown` or `unsupported`. The line names the provider, its value and each enabled server name. It gives one more line for a provider with `sessionMcpHttp: "may-drop"` when an enabled server has the type `http` or `sse`. That line names the provider and those servers, and says that Paseo can drop an http server when the agent does not accept http. The check never has the level `error`. With no enabled server, doctor adds no line.
+
+What the engine does for each value at a start is in [engine](engine.md) (MCP servers).
+
+Gaps that the engine cannot see:
+
+- **ACP http filter.** Paseo drops an http server for an ACP agent without an error. Only the doctor line shows the risk.
+- **Claude skip.** Paseo can skip the external servers for some Claude versions and emits only a warning. No signal that the engine already reads carries that warning, and the engine does not read agent timelines for it. The engine adds no `dropped` event.
 
 ## Secret handling
 
