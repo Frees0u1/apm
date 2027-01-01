@@ -50,21 +50,39 @@ test("imagesOf stays fast on a body of unclosed images and long runs of blanks",
   assert.ok(ms < 1000, `${ms} ms`);
 });
 
-// The time of a scan is judged by how it grows, not by a fixed bound: a slow runner scales both timings alike.
+// The time of a scan is judged by how it grows: a slow runner scales both timings alike.
 // A body 4 times as long takes about 4 times as long for a linear scan and about 16 times as long for a quadratic one.
+// The two sizes are timed in turn (one warm-up of each, then 3 pairs, best of each size), so a burst of load
+// during the test slows both sizes and not only one of them.
 const MAX_GROWTH = 8;
-function growth(run: (repeats: number) => () => void, full: number): number {
-  const quarter = bestMs(run(Math.floor(full / 4)));
-  const whole = bestMs(run(full));
-  return whole / Math.max(quarter, 0.1);
+// A loose ceiling on the full-size time, about 10 times the time on CI. Noise cannot reach it. It catches a scan
+// bound so large that the ratio hides the cost (the ratio of a bound near the body length is below 8).
+const FULL_CEILING_MS = 5000;
+function growth(run: (repeats: number) => () => void, full: number): { ratio: number; whole: number } {
+  const small = run(Math.floor(full / 4));
+  const large = run(full);
+  small();
+  large();
+  let quarter = Infinity;
+  let whole = Infinity;
+  for (let i = 0; i < TIMED_RUNS; i++) {
+    let t = performance.now();
+    small();
+    quarter = Math.min(quarter, performance.now() - t);
+    t = performance.now();
+    large();
+    whole = Math.min(whole, performance.now() - t);
+  }
+  return { ratio: whole / Math.max(quarter, 0.1), whole };
 }
 
 test("imagesOf grows about linearly on crafted bodies of unclosed openers up to the body size limit", () => {
   // Each opener is [text, repeats at the 64 KiB limit]. A quarter of the limit is still above the 1000 character scan bound.
   const openers: [string, number][] = [["![", 32768], ["[\n", 32768], ["<img ", 13107], ["![a](", 13107], ["![a][", 13107], ["[a]: ", 13107], ['![a](x "', 8192]];
   for (const [text, full] of openers) {
-    const ratio = growth((n) => { const body = text.repeat(n); return () => { imagesOf(body, REPO, 7); }; }, full);
+    const { ratio, whole } = growth((n) => { const body = text.repeat(n); return () => { imagesOf(body, REPO, 7); }; }, full);
     assert.ok(ratio < MAX_GROWTH, `${ratio.toFixed(1)}x growth on ${JSON.stringify(text)}`);
+    assert.ok(whole < FULL_CEILING_MS, `${whole} ms at the limit on ${JSON.stringify(text)}`);
   }
 });
 
@@ -78,7 +96,7 @@ test("the growth check still fails a function that is quadratic in the body leng
       assert.ok(hits > 0);
     };
   };
-  assert.ok(growth(quadratic, 8192) >= MAX_GROWTH);
+  assert.ok(growth(quadratic, 8192).ratio >= MAX_GROWTH);
 });
 
 test("imagesOf still reads an image whose caption and tag are within the bounds", () => {
