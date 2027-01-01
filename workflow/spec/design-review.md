@@ -91,7 +91,7 @@ Use `Capture: none` only when both steps were attempted and failed, or Figma is 
 
 The screenshot hosting and embedding rules in sections 1 and 2 also apply to any PR that changes files in the `paths` of a screenshot `verification` entry, not only design drafts.
 
-Agents cannot open the host application directly. Each repository names its own screenshot tool in the `verification` entry of `apm-flow config` whose `paths` match the change. Its `command` captures the screenshots. Its `artifact` says what the evidence must show. If no entry matches, use the broker procedure in the implementer skill. The renderer and the options of this repository are in the [Figma guide](../../docs/figma-design-review.md#screenshot-renderer-of-this-repository).
+Agents cannot open the host application directly. Each repository names its own screenshot tool in the `verification` entry of `apm-flow config` whose `paths` match the change. Its `command` captures the screenshots. Its `artifact` says what the evidence must show. If no entry matches, use the broker procedure in the implementer skill. The guide of the repository says how to keep a built page and which options its command takes.
 
 - The implementer captures Before and After screenshots, hosts them on `pr-assets` (section 2), and embeds them as **Before** and **After** in the PR body. The verifier fails a UI PR that lacks them.
 - A motion requirement for a UI change comes from the matching `verification` entries of the repository config. The entry applies to a design draft in the same way as to a code PR. `apm-flow artifacts` checks it, and the verifier counts a missing part as blocking.

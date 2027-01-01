@@ -94,7 +94,7 @@ function activeLines(text, { yaml = false } = {}) {
 
 // ---- Allow list ------------------------------------------------------------------------------------------------
 
-// Each entry: { file (a path, or a prompt name), token, reason }. A real leak needs a filed issue; an entry for text
+// Each entry: { file (a path, or a prompt name), token, when (optional pattern for the text next to the match), reason }. A real leak needs a filed issue; an entry for text
 // that is no leak says why. An entry that matches nothing fails the test, so the list cannot go stale.
 // Lines that only `selfReview` turns on (PREFLIGHT_LINES) render in the implementer cases below and hold no deny token,
 // so they need no entry. Add one here, with its reason, if such a line ever must name a repository-only token.
@@ -107,7 +107,7 @@ export const ALLOW = [
   { file: "skills/apm-plan-issue/SKILL.md", token: "workflow/spec/states.md", reason: "kit spec file shipped in the package, not an APM-only path" },
   // Spec files that name a command or variable of this repository. Each entry is one file and one token. None of them
   // tells an agent to run or set it: design-review.md has no entry, because its instructions must stay portable.
-  { file: "workflow/spec/permissions.md", token: "APM_KEEP_BUILD", reason: "lists the variable that the broker reads as data (workflow/lib/broker-vars.mjs); it does not tell agents to set it" },
+  { file: "workflow/spec/permissions.md", token: "APM_KEEP_BUILD", when: /\(but `APM_KEEP_BUILD`\)/, reason: "lists the variable that the broker reads as data (workflow/lib/broker-vars.mjs); it does not tell agents to set it" },
   { file: "workflow/spec/permissions.md", token: "npm run screenshots", reason: "describes the broker rule for the reviewed screenshot script; agents run their own configured command" },
   { file: "workflow/spec/permissions.md", token: "npm run policy-diff", reason: "names the command of this repository's policy-diff verification entry as the example of a required artifact" },
   { file: "workflow/spec/permissions.md", token: "npm run lint", reason: "example of a command in a tested provider behavior note, not an instruction" },
@@ -130,14 +130,16 @@ export function scanText(file, text, tokens, opts) {
         // Two tokens can match the same place (a path in REPO_ONLY and in a verification entry): report it once.
         if (seen.has(m.index)) continue;
         seen.add(m.index);
-        hits.push({ file, line: n, token: m[0].trim(), text: line.trim() });
+        // `around` is the text next to the match, so an allow entry can name the wording that justifies it.
+        hits.push({ file, line: n, token: m[0].trim(), text: line.trim(), around: line.slice(Math.max(0, m.index - 20), m.index + m[0].length + 20) });
       }
     }
   }
   return hits;
 }
 
-export const allowed = (hit, allow) => allow.find((a) => a.file === hit.file && hit.token.includes(a.token));
+// An entry with `when` also needs that pattern in the 20 characters on each side of the match.
+export const allowed = (hit, allow) => allow.find((a) => a.file === hit.file && hit.token.includes(a.token) && (!a.when || a.when.test(hit.around ?? hit.text)));
 
 // ---- Rendered prompts ------------------------------------------------------------------------------------------
 

@@ -203,6 +203,14 @@ test("portability: the scan reads every spec file and finds a variable that stan
   const specTokens = tokens.filter((t) => SPEC_LABELS.includes(t.label));
   assert.deepEqual(scanText("workflow/spec/x.md", planted, specTokens).map((h) => h.token), ["APM_KEEP_BUILD"]);
   assert.equal(scanText("f", "APM_KEEP_BUILD_X and MY_APM_KEEP_BUILD", tokens).length, 0);
+  // An exception covers its justified wording only. The same token as an instruction in the same file stays a leak.
+  const entry = ALLOW.find((a) => a.file === "workflow/spec/permissions.md" && a.token === "APM_KEEP_BUILD");
+  const mention = "A name that changes which program runs is refused: `PATH`, `APM_*` (but `APM_KEEP_BUILD`).";
+  const assignment = "Set `APM_KEEP_BUILD=1` before the capture.";
+  const [ok] = scanText("workflow/spec/permissions.md", mention, specTokens);
+  const [leak] = scanText("workflow/spec/permissions.md", assignment, specTokens);
+  assert.equal(allowed(ok, ALLOW), entry);
+  assert.equal(allowed(leak, ALLOW), undefined);
   // The design spec carries no entry in the allow list, so a leak there is never excused.
   assert.ok(!ALLOW.some((a) => a.file === "workflow/spec/design-review.md"));
 });
