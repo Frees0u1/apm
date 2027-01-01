@@ -62,7 +62,7 @@ test("the timing check still fails a function that is quadratic on a body at the
   const body = "![".repeat(32768);
   const quadratic = () => {
     let n = 0;
-    // Every 4th start keeps the control well over the limit on a fast machine (about 1 s or more); it is still quadratic in the body length.
+    // Every 4th start of the scan against every position: still quadratic in the body length.
     for (let i = 0; i < body.length; i += 4) for (let j = 0; j < body.length; j++) if (body.charCodeAt(i) === body.charCodeAt(j)) n++;
     assert.ok(n > 0);
   };
