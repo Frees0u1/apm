@@ -45,7 +45,7 @@ export function redactedError(error, servers) {
 export function isUnsupportedMcpError(error) {
   // No trailing word boundary on "mcp": the words `mcpServers`, `mcp_servers` and `MCP_UNSUPPORTED` must match.
   const mcp = /mcp/i;
-  const refused = /(unsupported|not[_ -]?supported|does not support|doesn't support)/i;
+  const refused = /(unsupported|not[_ -]?support|do(?:es)? not support|don't support|doesn't support)/i;
   const id = `${error?.code ?? ""} ${error?.name ?? ""}`;
   if (mcp.test(id) && refused.test(id)) return true;
   const text = typeof error?.message === "string" ? error.message : String(error ?? "");
