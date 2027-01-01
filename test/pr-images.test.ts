@@ -29,21 +29,44 @@ test("imagesOf reads reference-style and <img> images, and skips code", () => {
   ]);
 });
 
+// One untimed warm-up call, then the best of 3 timed calls: a cold JIT or a busy runner cannot fail the
+// check, while a function that is slow on every run still does. It always makes all 3 timed calls.
+const TIMED_RUNS = 3;
+function bestMs(fn: () => void): number {
+  fn();
+  let best = Infinity;
+  for (let i = 0; i < TIMED_RUNS; i++) {
+    const t = performance.now();
+    fn();
+    best = Math.min(best, performance.now() - t);
+  }
+  return best;
+}
+
 test("imagesOf stays fast on a body of unclosed images and long runs of blanks", () => {
   const body = `![a](x${" ".repeat(60_000)}\n![b](y\t${"\t ".repeat(20_000)}`;
-  const t = Date.now();
   assert.deepEqual(imagesOf(body, REPO, 7), []);
-  assert.ok(Date.now() - t < 1000);
+  const ms = bestMs(() => { imagesOf(body, REPO, 7); });
+  assert.ok(ms < 1000, `${ms} ms`);
 });
 
 test("imagesOf stays fast on crafted bodies of unclosed openers at the body size limit", () => {
   const bodies = ["![".repeat(32768), "[\n".repeat(32768), "<img ".repeat(13107), "![a](".repeat(13107), "![a][".repeat(13107), "[a]: ".repeat(13107), '![a](x "'.repeat(8192)];
   for (const body of bodies) {
-    const t = Date.now();
-    imagesOf(body, REPO, 7);
-    const ms = Date.now() - t;
+    const ms = bestMs(() => { imagesOf(body, REPO, 7); });
     assert.ok(ms < 500, `${ms} ms on ${JSON.stringify(body.slice(0, 8))}`);
   }
+});
+
+test("the timing check still fails a function that is quadratic on a body at the size limit", () => {
+  const body = "![".repeat(32768);
+  const quadratic = () => {
+    let n = 0;
+    // Every 4th start of the scan against every position: still quadratic in the body length.
+    for (let i = 0; i < body.length; i += 4) for (let j = 0; j < body.length; j++) if (body.charCodeAt(i) === body.charCodeAt(j)) n++;
+    assert.ok(n > 0);
+  };
+  assert.ok(bestMs(quadratic) >= 500);
 });
 
 test("imagesOf still reads an image whose caption and tag are within the bounds", () => {
