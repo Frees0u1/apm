@@ -1,7 +1,7 @@
 <!doctype html>
 <!-- Prototype for #2796: For you › In flight rows with grouped primary and secondary tags in two lines, with an
      expand control (docs/design.md 2.3.0a). Static HTML, fixture rows only. Query: ?frame=<en|zh>-<light|dark>
-     picks the language and theme; &open=63,2609 opens those rows. -->
+     picks the language and theme, and &open=63,2609 opens those rows. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -83,7 +83,10 @@
 </main>
 <script>
 const params = new URLSearchParams(location.search);
-const [lang, theme] = (params.get("frame") || "en-light").split("-");
+// The frame holds the words en or zh and light or dark, in any place (for example `abc-after-zh-dark-phone`).
+const words = (params.get("frame") || "en-light").split("-");
+const lang = words.includes("zh") ? "zh" : "en";
+const theme = words.includes("dark") ? "dark" : "light";
 document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
 document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
 const zh = lang === "zh";
