@@ -33,17 +33,26 @@ function shippedFiles(files = pkg.files) {
     if (!fs.existsSync(path.join(REPO, rel))) throw new Error(`package.json files names ${entry}, which does not exist`);
     if (rel === "skills") walk(rel, (f) => f.endsWith(".md"));
     else if (rel === "agents") walk(rel, (f) => f.endsWith(".md"));
-    else if (rel === "workflow") walk("workflow/templates", (f) => /\.(ya?ml|md)$/.test(f));
+    else if (rel === "workflow") {
+      walk("workflow/templates", (f) => /\.(ya?ml|md)$/.test(f));
+      walk("workflow/spec", (f) => f.endsWith(".md"));
+    }
   }
   return out;
 }
+
+// The spec names the kit's own source files (workflow/lib/..., shared/...) on purpose, so a spec file is scanned for the
+// commands and variables of this repository only. Those are the parts that tell an agent what to run or set.
+export const SPEC_LABELS = ["command", "variable"];
+const isSpec = (file) => file.startsWith("workflow/spec/");
 
 function scanShipped(files, tokens, allow) {
   const problems = [];
   const used = new Set();
   for (const file of files) {
     const yaml = /\.ya?ml$/.test(file);
-    for (const hit of scanText(file, read(file), tokens, { yaml })) {
+    const fileTokens = isSpec(file) ? tokens.filter((t) => SPEC_LABELS.includes(t.label)) : tokens;
+    for (const hit of scanText(file, read(file), fileTokens, { yaml })) {
       const entry = allowed(hit, allow);
       if (entry) used.add(entry);
       else problems.push(`${hit.file}:${hit.line}: ${hit.token} (${hit.text.slice(0, 100)})`);
@@ -182,6 +191,19 @@ test("portability: a guidance value, a verification entry, a commented template 
   assert.equal(hits.length, 1);
   assert.ok(allowed(hits[0], ALLOW));
   assert.ok(!allowed({ ...hits[0], file: "skills/other/SKILL.md" }, ALLOW));
+});
+
+test("portability: the scan reads every spec file and finds a variable that stands alone", () => {
+  const files = shippedFiles();
+  assert.ok(files.includes("workflow/spec/design-review.md"));
+  assert.ok(files.every((f) => !f.startsWith("workflow/spec/") || f.endsWith(".md")));
+  // A variable with no command next to it is a leak. A kit source path in a spec file is not.
+  const planted = "Set `APM_KEEP_BUILD=1` before the capture.\nSee workflow/lib/engine/x.mjs.\n";
+  const specTokens = tokens.filter((t) => SPEC_LABELS.includes(t.label));
+  assert.deepEqual(scanText("workflow/spec/x.md", planted, specTokens).map((h) => h.token), ["APM_KEEP_BUILD"]);
+  assert.equal(scanText("f", "APM_KEEP_BUILD_X and MY_APM_KEEP_BUILD", tokens).length, 0);
+  // The design spec carries no entry in the allow list, so a leak there is never excused.
+  assert.ok(!ALLOW.some((a) => a.file === "workflow/spec/design-review.md"));
 });
 
 test("portability: shippedFiles fails when a scanned files entry is gone", () => {

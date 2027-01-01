@@ -63,9 +63,9 @@ Shipped text runs in every repository. It must not name a command or path that o
 
 ### Coverage
 
-- **Shipped files.** The test reads `package.json` `files`. It scans `skills/` (including `references/`), `agents/` and `workflow/templates/`. The test fails if one of these three entries leaves `files`.
+- **Shipped files.** The test reads `package.json` `files`. It scans `skills/` (including `references/`), `agents/`, `workflow/templates/` and every Markdown file under `workflow/spec/`. The test fails if one of these three entries leaves `files`. A spec file names kit source paths on purpose. The test therefore scans it for the commands and the `APM_KEEP_BUILD` variable only, not for paths. Each match in a spec file needs an `ALLOW` entry for that file and token, with a reason. The design spec has no entry.
 - **Rendered prompts.** The test renders the prompt of each role in `ROLES` (`workflow/lib/report.mjs`) and of each role that `taskLines` in `workflow/lib/engine/launcher.mjs` renders a brief for (this adds `follow-up`). It also renders `supervisorPrompt` in each mode and the intake `draftPrompt`. Each role has several cases, so the lines in optional branches render too: skill hints, a review-fix turn, a browser plan, the preflight, a loopback port, a Bug plan, the verifier facts. A role with no case in the test fails the test. A `null` case is an explicit exclusion with a comment. The setup role has one, because the engine builds no prompt for it. Its skill is scanned as a shipped file.
-- **Deny tokens.** They are `REPO_ONLY`, every command in `checks`, every `verification` command, the literal prefix of every `verification` path, and this repository's slug from `package.json`. The test reads them from `.github/apm/config.yml` with `parseConfig`. A new check or verification entry is denied with no test change.
+- **Deny tokens.** They are `REPO_ONLY`, every command in `checks`, every `verification` command, the literal prefix of every `verification` path, the `APM_KEEP_BUILD` variable that keeps this repository's renderer build, and this repository's slug from `package.json`. The test reads them from `.github/apm/config.yml` with `parseConfig`. A new check or verification entry is denied with no test change.
 
 ### Exemptions
 
