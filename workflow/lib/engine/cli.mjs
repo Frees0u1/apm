@@ -60,8 +60,9 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     return snap;
   };
   const refreshSnapshotByPolicy = ({ force = false } = {}) => {
+    // Without a mode (an older host, a hand-run tick) the flags decide and `force` changes nothing, as before.
+    if (!snapshotMode) return readSnapshotNow(snapshotMaxAgeMs);
     if (force) policy.reconciled = true;
-    if (!snapshotMode) return readSnapshotNow(snapshotMaxAgeMs, { force });
     // The current config and repository state decide, at the moment of the read.
     policy.decision = decide({ mode: snapshotMode, active: isActive(readActivity(state)), prev: state.health.get()?.snapshotPolicy ?? null, config, intervalSeconds });
     return readSnapshotNow(policy.decision.maxAgeSec * 1000, { force });

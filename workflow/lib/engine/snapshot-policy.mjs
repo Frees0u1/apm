@@ -82,13 +82,15 @@ export function settle({ decision, outcome, activeAfter = false, reset = false, 
 export function fixedRecord({ maxAgeMs, now }) {
   const at = new Date(now).toISOString();
   return maxAgeMs > 0
-    ? { v: POLICY_VERSION, mode: null, reason: "fixed", maxAgeSec: Math.round(maxAgeMs / 1000), stepSec: null, at }
+    ? { v: POLICY_VERSION, mode: null, reason: "fixed", maxAgeSec: maxAgeMs / 1000, stepSec: null, at }
     : { v: POLICY_VERSION, mode: null, reason: "fresh", maxAgeSec: 0, stepSec: null, at };
 }
 
+// Whole minutes or hours only when the limit is an exact multiple: the text never shows more than the engine applies.
 const span = (sec) => {
-  if (sec < 120) return `${sec}s`;
-  return sec < 7200 ? `${Math.round(sec / 60)}m` : `${Math.round(sec / 3600)}h`;
+  if (sec >= 7200 && sec % 3600 === 0) return `${sec / 3600}h`;
+  if (sec >= 120 && sec % 60 === 0) return `${sec / 60}m`;
+  return `${sec}s`;
 };
 
 // The status text of a record: "limit 60m (idle back-off, webhook)". Empty for a missing or unreadable record.

@@ -13,7 +13,6 @@ import os from "node:os";
 import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
-import { snapshotReadMaxAgeMs } from "../../shared/snapshot-age.mjs";
 import { checkoutDir, checkoutsDir, holdsCheckout } from "./engine/checkouts.mjs";
 import { readKept, safeToRemove } from "./engine/cleanup.mjs";
 import { listRuns } from "./engine/runs.mjs";
@@ -99,8 +98,8 @@ export function snapshotProblem(dir, now = Date.now()) {
   const snap = readSnapshot(dir);
   if (!snap) return "no engine snapshot to tell which issues are open; start the engine first";
   const age = snapshotAge(snap, now);
-  // An idle repository's snapshot may be reused up to the limit the live engine records (snapshot-policy.mjs).
-  return age > snapshotReadMaxAgeMs(stateOf(dir).health.get(), now, SNAPSHOT_MAX_AGE_MS) ? `the engine snapshot is ${Math.floor(age / 60_000)} minutes old, too old to tell which issues are open; start the engine (or its host) and try again` : null;
+  // Not the extended limit of the idle back-off: a missed webhook delivery could hide a reopened issue, and a removal cannot be undone.
+  return age > SNAPSHOT_MAX_AGE_MS ? `the engine snapshot is ${Math.floor(age / 60_000)} minutes old, too old to tell which issues are open; start the engine (or its host) and try again` : null;
 }
 
 // { orphans, notApm, kept, claims, unavailable }, or null without a usable engine snapshot (see snapshotProblem).

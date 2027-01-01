@@ -560,7 +560,8 @@ export async function checkVerifierStartHead(engine, job, pr, snap, { rateLimite
   let nextPr = pr;
   if (engine.github?.refresh) {
     try {
-      nextSnap = await engine.github.refresh();
+      // The live head differs from the snapshot's: the cache is known stale, so the read must not return it again.
+      nextSnap = await engine.github.refresh({ force: true });
       nextPr = nextSnap?.prs?.find((p) => p.number === job.pr) ?? null;
     } catch (e) {
       ignore("stale snapshot refresh failed before verifier start", e);

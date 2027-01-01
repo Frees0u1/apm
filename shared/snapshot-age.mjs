@@ -14,8 +14,12 @@ export function heartbeatStale(health, now = Date.now(), defaultInterval = DEFAU
 }
 
 // The age in ms a reader accepts: the floor, or the engine's effective limit plus one tick spacing when that is longer.
+// Only a record of the snapshot policy (mode webhook or no-webhook) counts: a hand-run tick with --snapshot-max-age writes a
+// fixed record, and no host stands behind it.
 export function snapshotReadMaxAgeMs(health, now = Date.now(), floorMs = 0) {
-  const sec = health?.snapshotPolicy?.maxAgeSec;
+  const policy = health?.snapshotPolicy;
+  const sec = policy?.maxAgeSec;
+  if (policy?.mode !== "webhook" && policy?.mode !== "no-webhook") return floorMs;
   if (typeof sec !== "number" || !Number.isFinite(sec) || sec <= 0) return floorMs;
   if (heartbeatStale(health, now)) return floorMs;
   return Math.max(floorMs, (sec + spacingSeconds(health, DEFAULT_TICK_SECONDS)) * 1000);

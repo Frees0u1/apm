@@ -140,6 +140,12 @@ test("activity sources: a live run, a queued job, a refused turn, a merge queue 
     const v = newRun({ repo: "acme/widgets", issue: 1, pr: 3, role: "verifier", run: "v1" }, T0);
     createRun(wait, { ...v, state: "failed", wait: { signal: "pr-merged", target: 3, since: new Date(T0).toISOString(), by: "verifier" } }, T0);
     assert.equal(readActivity(wait).waits, 1, "a recorded wait");
+    const refused = fresh();
+    stateOf(refused).bindings.set(7, { v: 1, issue: 7, inbox: [{ kind: "revise" }], refusal: { kind: "revise", reasons: ["no free slot"], selfClearing: true, at: new Date(T0).toISOString() } });
+    assert.deepEqual(readActivity(refused), { runs: 0, queued: 1, mergeQueue: 0, waits: 0, decisions: 0 }, "a refused turn only");
+    const decision = fresh();
+    stateOf(decision).decisions.put({ id: "d-1", seq: 1, status: "open", kind: "ask", question: "q", options: [] });
+    assert.deepEqual(readActivity(decision), { runs: 0, queued: 0, mergeQueue: 0, waits: 0, decisions: 1 }, "an open decision only");
   } finally {
     for (const d of dirs) fs.rmSync(d, { recursive: true, force: true });
   }
@@ -333,15 +339,48 @@ test("the panel's card facts: a 40-minute-old file counts while the live engine'
   assert.deepEqual(ids(), [], "a stale engine");
 });
 
-test("orphans: the snapshot of an idle repository is usable up to the engine's limit, and not past it or with a stale engine", (t) => {
+test("orphans: the 10-minute limit stays with a live engine that backs off, because a removal cannot be undone", (t) => {
   const dir = tmpDir(t);
   const snapshot = { v: 1, repo: "acme/widgets", at: new Date(T0).toISOString(), defaultBranch: "main", issues: [], prs: [] };
   const s = stateOf(dir);
   s.snapshot.set(snapshot);
   const at = (ms) => T0 + ms;
-  assert.match(snapshotProblem(dir, at(11 * 60_000)), /11 minutes old/, "no engine record: 10 minutes");
+  assert.equal(snapshotProblem(dir, at(9 * 60_000)), null);
+  assert.match(snapshotProblem(dir, at(11 * 60_000)), /11 minutes old/, "no engine record");
   s.health.set(health({ lastTick: new Date(at(40 * 60_000)).toISOString() }));
-  assert.equal(snapshotProblem(dir, at(40 * 60_000 + 1000)), null, "a live engine with a 1 h limit");
-  assert.match(snapshotProblem(dir, at(61 * 60_000)) ?? "", /minutes old/, "past the limit");
-  assert.match(snapshotProblem(dir, at(45 * 60_000)) ?? "", /minutes old/, "a stale engine: the reader's own limit");
+  assert.match(snapshotProblem(dir, at(40 * 60_000 + 1000)) ?? "", /minutes old/, "a live engine with a 1 h limit");
+});
+
+test("a fixed record of a hand-run tick gives the readers no extended limit", () => {
+  const floor = 15 * 60_000;
+  const fixed = health({ snapshotPolicy: fixedRecord({ maxAgeMs: 3600_000, now: T0 }) });
+  assert.equal(snapshotReadMaxAgeMs(fixed, T0 + 1000, floor), floor);
+  assert.equal(snapshotReadMaxAgeMs(health({ snapshotPolicy: { v: 1, mode: "forced", reason: "forced", maxAgeSec: 3600 } }), T0 + 1000, floor), floor);
+  assert.equal(snapshotReadMaxAgeMs(health({ snapshotPolicy: { v: 1, mode: "no-webhook", reason: "idle", maxAgeSec: 1800 } }), T0 + 1000, floor), 1830_000);
+});
+
+test("formatPolicy shows seconds unless the limit is an exact number of minutes or hours; a fractional flag keeps its value", () => {
+  const p = (sec) => formatPolicy({ v: 1, mode: "webhook", reason: "idle", maxAgeSec: sec });
+  assert.equal(p(150), "limit 150s (idle back-off, webhook)");
+  assert.equal(p(180), "limit 3m (idle back-off, webhook)");
+  assert.equal(p(119), "limit 119s (idle back-off, webhook)");
+  assert.equal(p(7200), "limit 2h (idle back-off, webhook)");
+  assert.equal(p(7260), "limit 121m (idle back-off, webhook)");
+  assert.deepEqual([fixedRecord({ maxAgeMs: 400, now: T0 }).maxAgeSec, formatPolicy(fixedRecord({ maxAgeMs: 400, now: T0 }))], [0.4, "limit 0.4s (fixed by --snapshot-max-age)"]);
+});
+
+test("the engine: a refresh with force reads GitHub with a mode, and is the flag's cache without one", async (t) => {
+  const dir = tmpDir(t);
+  const g = fakeGh();
+  let clock = T0;
+  const make = (opts) => cliEngine({ ...config(), root: dir }, g.gh, dir, { refresh: true, now: () => clock, ...opts });
+  make({ snapshotMode: "webhook" }).github.refresh();
+  assert.equal(g.reads.length, 1);
+  clock += 1000;
+  make({ snapshotMode: "webhook" }).github.refresh();
+  assert.equal(g.reads.length, 1, "the cache");
+  make({ snapshotMode: "webhook" }).github.refresh({ force: true });
+  assert.equal(g.reads.length, 2, "forced with a mode");
+  make({ snapshotMaxAgeMs: 120_000 }).github.refresh({ force: true });
+  assert.equal(g.reads.length, 2, "an older host: the fresh cache stays, as before");
 });
