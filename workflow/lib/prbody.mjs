@@ -34,6 +34,18 @@ const entriesOf = (raw) => {
 };
 
 // { body, files, verification, checks }: `verification` and `checks` are read only when `withEntries` is set.
+export function correctionComments(gh, pr) {
+  if (!pr) {
+    try {
+      pr = gh.json("pr", "view", "--json", "number").number;
+    } catch (error) {
+      if (/no pull requests found for branch/i.test(error.message)) return [];
+      throw error;
+    }
+  }
+  return gh.issueItems(pr);
+}
+
 export function readPrInputs({ root, gh, sub, bodyFile, base, usage, withEntries = false }) {
   if (bodyFile) {
     const ref = base || review.defaultBase(root);
