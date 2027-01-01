@@ -50,23 +50,55 @@ test("imagesOf stays fast on a body of unclosed images and long runs of blanks",
   assert.ok(ms < 1000, `${ms} ms`);
 });
 
-test("imagesOf stays fast on crafted bodies of unclosed openers at the body size limit", () => {
-  const bodies = ["![".repeat(32768), "[\n".repeat(32768), "<img ".repeat(13107), "![a](".repeat(13107), "![a][".repeat(13107), "[a]: ".repeat(13107), '![a](x "'.repeat(8192)];
-  for (const body of bodies) {
-    const ms = bestMs(() => { imagesOf(body, REPO, 7); });
-    assert.ok(ms < 500, `${ms} ms on ${JSON.stringify(body.slice(0, 8))}`);
+// The time of a scan is judged by how it grows: a slow runner scales both timings alike.
+// The small body is 1/16 of the full body. A linear scan takes about 16 times as long on the full body, and a
+// quadratic scan about 256 times as long. A scan bound of 10000 characters or more (it is 1000 now) gives 70 times
+// or more, so it fails too. The limit of 40 leaves 2.5 times margin above the linear value.
+// The two sizes are timed in turn (one warm-up of each, then 3 pairs, best of each size), so a burst of load
+// during the test slows both sizes and not only one of them.
+const SMALL_DIVISOR = 16;
+const MAX_GROWTH = 40;
+// A loose ceiling on the full-size time, about 10 times the time on CI. Noise cannot reach it.
+const FULL_CEILING_MS = 5000;
+function growth(run: (repeats: number) => () => void, full: number): { ratio: number; whole: number } {
+  const small = run(Math.floor(full / SMALL_DIVISOR));
+  const large = run(full);
+  small();
+  large();
+  let quarter = Infinity;
+  let whole = Infinity;
+  for (let i = 0; i < TIMED_RUNS; i++) {
+    let t = performance.now();
+    small();
+    quarter = Math.min(quarter, performance.now() - t);
+    t = performance.now();
+    large();
+    whole = Math.min(whole, performance.now() - t);
+  }
+  return { ratio: whole / Math.max(quarter, 0.1), whole };
+}
+
+test("imagesOf grows about linearly on crafted bodies of unclosed openers up to the body size limit", () => {
+  // Each opener is [text, repeats at the 64 KiB limit]. 1/16 of the limit (4 KiB) is still above the 1000 character scan bound.
+  const openers: [string, number][] = [["![", 32768], ["[\n", 32768], ["<img ", 13107], ["![a](", 13107], ["![a][", 13107], ["[a]: ", 13107], ['![a](x "', 8192]];
+  for (const [text, full] of openers) {
+    const { ratio, whole } = growth((n) => { const body = text.repeat(n); return () => { imagesOf(body, REPO, 7); }; }, full);
+    assert.ok(ratio < MAX_GROWTH, `${ratio.toFixed(1)}x growth on ${JSON.stringify(text)}`);
+    assert.ok(whole < FULL_CEILING_MS, `${whole} ms at the limit on ${JSON.stringify(text)}`);
   }
 });
 
-test("the timing check still fails a function that is quadratic on a body at the size limit", () => {
-  const body = "![".repeat(32768);
-  const quadratic = () => {
-    let n = 0;
-    // Every 4th start of the scan against every position: still quadratic in the body length.
-    for (let i = 0; i < body.length; i += 4) for (let j = 0; j < body.length; j++) if (body.charCodeAt(i) === body.charCodeAt(j)) n++;
-    assert.ok(n > 0);
+test("the growth check still fails a function that is quadratic in the body length", () => {
+  const quadratic = (n: number) => {
+    const body = "![".repeat(n);
+    return () => {
+      let hits = 0;
+      // Every 4th start of the scan against every position: still quadratic in the body length.
+      for (let i = 0; i < body.length; i += 4) for (let j = 0; j < body.length; j++) if (body.charCodeAt(i) === body.charCodeAt(j)) hits++;
+      assert.ok(hits > 0);
+    };
   };
-  assert.ok(bestMs(quadratic) >= 500);
+  assert.ok(growth(quadratic, 8192).ratio >= MAX_GROWTH);
 });
 
 test("imagesOf still reads an image whose caption and tag are within the bounds", () => {

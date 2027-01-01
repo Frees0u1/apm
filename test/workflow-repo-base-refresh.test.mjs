@@ -69,10 +69,11 @@ test("AC-1, AC-5: the refresh records the fetched tip, and the primary checkout 
 });
 
 test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the effective values and reports the new path and commit", (t) => {
-  // The old base is an independent copy of the file before the rename (it still holds the machine keys). The new base
-  // is the real renamed file of this repository: a label or key that the rename drops shows in the comparison.
+  // Both bases are frozen copies: the file before the rename (it still holds the machine keys) and the renamed file as
+  // the rename commit left it. A later edit of the live repository config cannot fail this test, and a label or key
+  // that the rename drops still shows in the comparison.
   const before0 = fs.readFileSync(new URL("./fixtures/repo-config-before-rename.yml", import.meta.url), "utf8");
-  const renamed = fs.readFileSync(new URL("../.github/apm/config.yml", import.meta.url), "utf8");
+  const renamed = fs.readFileSync(new URL("./fixtures/repo-config-after-rename.yml", import.meta.url), "utf8");
   const fx = fixture(t);
   git(fx.root, "mv", REPO_CONFIG_PATH, LEGACY_REPO_CONFIG_PATH);
   fs.writeFileSync(path.join(fx.root, LEGACY_REPO_CONFIG_PATH), before0);
@@ -103,14 +104,7 @@ test("#2247 AC-5: a refresh from the old commit to the renamed config keeps the 
   assert.deepEqual(refreshRepoBase(fx.root, fx.dir, { gh: fx.gh }), { branch: "main", sha: tip });
   const after = resolveConfig(store, { runtime: false });
   assert.deepEqual(after.errors, []);
-  // `testContainer` selects the test runner of this repository. A runner experiment adds or removes it in the real
-  // file, so the comparison leaves it out.
-  // `guidance` is repository text that the old copy never had, so the comparison leaves it out too. So does `handoverRulesExperiment`.
-  // `verification[].browser` and `docSkills.zh` were added after the rename: the old copy has neither, so the comparison leaves them out.
-  const withoutBrowser = (entry) => Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "browser"));
-  const withoutZhDocSkill = (docSkills) => Object.fromEntries(Object.entries(docSkills || {}).filter(([key]) => key !== "zh"));
-  const withoutRunner = (config) => Object.fromEntries(Object.entries({ ...config, docSkills: withoutZhDocSkill(config.docSkills), verification: config.verification.map(withoutBrowser) }).filter(([key]) => !["testContainer", "guidance", "handoverRulesExperiment"].includes(key)));
-  assert.deepEqual(withoutRunner(after.config), withoutRunner(before.config), "the whole effective config is the same after the rename");
+  assert.deepEqual(after.config, before.config, "the whole effective config is the same after the rename");
   assert.match(explain(after, "maintainers").chain.at(-1).file, new RegExp(`^origin/main@${tip.slice(0, 12)}:\\.github/apm/config\\.yml$`));
 });
 
