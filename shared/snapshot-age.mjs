@@ -3,7 +3,7 @@
 // orphans check read the same file: while the engine is alive they accept a snapshot up to that age, plus one tick
 // spacing (the engine refreshes on the tick after the age passes). Without the field, or when the engine's heartbeat is
 // stale, they keep their own limit (the floor), so an old engine.json gives the old behavior.
-export const DEFAULT_TICK_SECONDS = 30;
+const DEFAULT_TICK_SECONDS = 30;
 
 const spacingSeconds = (health, defaultInterval) => Math.max(health?.intervalSeconds ?? defaultInterval, health?.minTickGapSeconds ?? 0);
 
