@@ -776,7 +776,7 @@ test("handover rules: a missing reference file falls back to one short line, and
 test("handover rules: prepareImplementerTurn records the arm on the run only with the key on, and never writes more than that field", async (t) => {
   const { prepareImplementerTurn } = await import("../workflow/lib/engine/implementers.mjs");
   const { rulesAssignment } = await import("../workflow/lib/handover-experiment.mjs");
-  const dir = fs.mkdtempSync(path.join(process.cwd(), ".apm", "tmp", "rules-record-"));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-rules-record-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const st = filesState(dir);
   const prepare = (issue, cfg, run) => {
