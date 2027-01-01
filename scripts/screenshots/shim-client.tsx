@@ -11,5 +11,9 @@ export function useSettings(def: { id: string; schema: { parse(v: unknown): unkn
 }
 export const useAgents = () => liveAgents;
 export const useHosts = () => [];
-export const openExternalUrl = async () => {};
+// Every call is recorded on the page, so `--check links` can count how often a link opened its target.
+export const openExternalUrl = async (url: string) => {
+  const page = globalThis as { __openedUrls?: string[] };
+  (page.__openedUrls ??= []).push(url);
+};
 export const useTabState = <T,>(_k: string, initial: T) => useState(initial);

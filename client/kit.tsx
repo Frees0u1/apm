@@ -9,6 +9,7 @@ import { ignore } from "../shared/ignore.mjs";
 import { bannerRoles, MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-actions";
 import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
+import { linkKeyActivates } from "./link-key";
 import { issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipContent } from "./info-tip";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { clampPercent, PERCENT_ACTION_STEP, PERCENT_MAX, PERCENT_MIN, percentAt, percentStep, SLIDER_THUMB, thumbCenter } from "./thresholds";
@@ -39,13 +40,26 @@ export const open = (url: string) => void openExternalUrl(url).catch((e) => igno
 
 export const touchBox = { minWidth: 44, minHeight: 44 } as const;
 
+// Enter on a web link-role control without an href (see link-key.ts). Spread it on a raw Pressable; Press does it itself.
+// `next` is the caller's own onKeyDown: it runs first, and the two are chained, not replaced.
+type KeyEv = { key: string; repeat?: boolean; preventDefault?(): void };
+export function linkKeyDown(role: string | undefined, disabled: boolean, hasHref: boolean, onPress: (() => void) | null | undefined, next?: (e: KeyEv) => void) {
+  if (Platform.OS !== "web") return next ? { onKeyDown: next } : {};
+  return {
+    onKeyDown: (e: KeyEv) => {
+      next?.(e);
+      if (onPress && linkKeyActivates(role, e.key, !!e.repeat, disabled, hasHref)) { e.preventDefault?.(); onPress(); }
+    },
+  };
+}
+
 // A truncated list's "+n more" link to the full list on GitHub.
 // `label` replaces the "+n more" text, for a clipped text that links to its full version.
 export function MoreLink({ n, url, label }: { n?: number; url: string; label?: string }) {
   const { c, touch } = useUi();
   const t = useT();
   return (
-    <Pressable accessibilityRole="link" onPress={() => open(url)} style={{ alignSelf: "flex-start", ...(touch ? touchBox : null), justifyContent: "center" }}>
+    <Pressable accessibilityRole="link" onPress={() => open(url)} {...linkKeyDown("link", false, false, () => open(url))} style={{ alignSelf: "flex-start", ...(touch ? touchBox : null), justifyContent: "center" }}>
       <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{label ?? t("kit.more", { n: n ?? 0 })}</Text>
     </Pressable>
   );
@@ -90,7 +104,7 @@ export function Press({ style, disabled, dim = true, hover = true, children, onP
   const [focus, setFocus] = useState(false);
   const styleOf = (s: PressLook) => (typeof style === "function" ? style(s) : style ?? {});
   return (
-    <Pressable {...rest} disabled={disabled} accessibilityState={{ ...rest.accessibilityState, disabled: !!disabled }}
+    <Pressable {...rest} {...linkKeyDown(rest.accessibilityRole, !!disabled, !!(rest as { href?: string }).href, rest.onPress as (() => void) | undefined, (rest as { onKeyDown?(e: KeyEv): void }).onKeyDown)} disabled={disabled} accessibilityState={{ ...rest.accessibilityState, disabled: !!disabled }}
       onPressIn={(e) => { scale.handlers.onPressIn(); onPressIn?.(e); }}
       onPressOut={(e) => { scale.handlers.onPressOut(); onPressOut?.(e); }}
       onFocus={(e) => { setFocus(keyboardFocus); onFocus?.(e); }}

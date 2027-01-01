@@ -5,6 +5,7 @@
 // --lang <tag> sets the board language before the render (canonical BCP 47 tag, e.g. zh-CN) for both the main harness and agents.html.
 // The agents page (--views agents, --frames agents) is built from the ref's own client, shared, harness, fixtures and shims.
 // Views: tasks, reviews, in-flight (For you › In flight), recently-merged (For you › Recently merged), apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents-sheet (the agents list of a card), agent-profile (one agent's profile from that list), agents, sidebar.
+// --check links (with --views reviews) focuses the first Recently merged title link, presses Enter and clicks it; each action must make exactly one openExternalUrl call with the PR URL, or the run fails.
 // --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
 // useReduceMotion reads), so translate and scale must land at once and only fades remain. Without it motion is as shipped.
 // --frames press,view,sheet,move,count records one interaction as a numbered frame sequence instead of one picture per view:
@@ -725,6 +726,32 @@ try {
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
+      // --check links: the first Recently merged title link (For you) opens its PR once on Enter and once more on a click.
+      // It runs after the screenshot, because it reloads the page. The shim of openExternalUrl records each call in window.__openedUrls.
+      // A missing link, or a call count other than one per action, fails the run.
+      if (args.check === "links" && view === "reviews") {
+        const problems = [];
+        await openForYouSection(page, problems, `links ${size} ${theme}`, "recently-merged");
+        const labelRe = patternFromTemplate(await tr(page, "merged.row.label", "Open merged PR #{pr}{title} on GitHub, merged {age} ago", { pr: "__NUM__", title: "__TITLE__", age: "__AGE__" }), { __NUM__: "\\d+", __TITLE__: ".*", __AGE__: ".*" }, false);
+        const link = page.getByRole("link", { name: labelRe }).first();
+        if (!problems.length && !(await link.count())) problems.push("the first Recently merged title link is missing");
+        if (!problems.length) {
+          const pr = (await link.getAttribute("aria-label"))?.match(/#(\d+)/)?.[1];
+          const opened = () => page.evaluate(() => window.__openedUrls ?? []);
+          await page.evaluate(() => { window.__openedUrls = []; });
+          await link.focus();
+          await page.keyboard.press("Enter");
+          await page.waitForTimeout(300);
+          const byKey = await opened();
+          if (byKey.length !== 1 || !byKey[0].endsWith(`/pull/${pr}`)) problems.push(`Enter gave ${byKey.length} openExternalUrl call(s): ${byKey.join(", ") || "none"}; expected one for PR ${pr}`);
+          await link.click();
+          await page.waitForTimeout(300);
+          const byClick = (await opened()).slice(byKey.length);
+          if (byClick.length !== 1 || byClick[0] !== byKey[0]) problems.push(`a click gave ${byClick.length} more call(s): ${byClick.join(", ") || "none"}; expected one for the same URL`);
+        }
+        console.log(`links ${size} ${theme}: ${problems.length ? problems.join("; ") : "ok"}`);
+        if (problems.length) failures.push(`links ${size} ${theme}: ${problems.join("; ")}`);
+      }
       if (view === "request" || view === "request-preview" || view === "requests-list") { await page.reload(); await page.waitForTimeout(800); } // closes the sheet for the next view
     }
     await page.close();
