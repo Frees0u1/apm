@@ -252,8 +252,8 @@ class Publication {
     if (this.entry) {
       const found = await this.reconcile("");
       if (found) return found;
-      // No pause stands, and the lookup says the issue does not exist. Attempts that are used up belong to a pause that a
-      // maintainer cleared after a check on GitHub: the clearing gives a new set of attempts.
+      // No pause stands, and the lookup says the issue does not exist. Attempts that are used up come from a pause that a
+      // maintainer cleared, or from a run that stopped on its last attempt with no pause. Both get a new set of attempts.
       if (this.entry.attempts >= this.max) this.save({ ...this.entry, attempts: 0, updatedAt: this.iso() });
     }
     for (;;) {

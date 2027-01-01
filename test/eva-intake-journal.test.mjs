@@ -176,6 +176,19 @@ test("clearing a pause gives a new set of attempts: the next run makes one more 
   assert.equal(readJournal({ env, slug: SLUG }).entries[0].attempts, 1);
 });
 
+test("a crash on the last allowed attempt also gets a new set of attempts, after findByKey finds nothing", async () => {
+  const p = proposal("k1");
+  const ctl = new AbortController();
+  const pub = createFakePublisher({ create: ["timeout", "crash"], onCrash: () => ctl.abort(new Error("crash")) });
+  await assert.rejects(() => run(p, pub, { signal: ctl.signal, maxAttempts: 2 }), /crash/);
+  assert.equal(fs.existsSync(path.join(dirOf(), PAUSE_FILE)), false);
+  assert.equal(readJournal({ env, slug: SLUG }).entries[0].attempts, 2);
+  const r = await run(p, pub, { maxAttempts: 2 });
+  assert.equal(r.status, "published");
+  assert.equal(pub.count("k1"), 1);
+  assert.equal(pub.calls.create, 3);
+});
+
 test("AC-7: an intent whose create landed before a crash still counts for capacity", async () => {
   const ctl = new AbortController();
   const pub = createFakePublisher({ create: ["crash-landed"], onCrash: () => ctl.abort(new Error("crash")) });

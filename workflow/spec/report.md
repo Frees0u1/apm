@@ -900,7 +900,7 @@ The [Intake journal](#intake-journal) publishes an eligible proposal as an issue
 
 1. Ask the gate. If `paused.json` exists, return `paused`. Make no publisher call and no write.
 2. If the key has a `published` entry, return it. No publisher call happens.
-3. If the key has an `intent` entry from an earlier run, call `findByKey`. If the issue exists, record `published` and return. If the call fails, pause. If the issue does not exist and the attempts of the entry are used up, reset them to 0. Only a maintainer who removed `paused.json` after a check on GitHub reaches this case.
+3. If the key has an `intent` entry from an earlier run, call `findByKey`. If the issue exists, record `published` and return. If the call fails, pause. If the issue does not exist and the attempts of the entry are used up, reset them to 0. Two cases reach this: a maintainer removed `paused.json` after a check on GitHub, or an earlier run stopped on its last attempt (an abort or a crash) and wrote no pause. Each case gets a new set of attempts. This is safe, because step 3 calls `findByKey` before any `create`. The limit of `maxAttempts` holds for each run, not across runs.
 4. If `attempts` is not below `maxAttempts`, pause.
 5. Ask the gate again. Call `recheck()`. Add the entries of the journal to `openWork`, and the published entries to `lineage`. An `intent` entry counts as open work, because its issue may exist. The entry of the key itself does not count. Run `checkIntake`. If the key is not eligible, return `ineligible` with the reason. A lost grant throws. Each of these stops the run with no `create` call. The `intent` entry stays.
 6. Save the `intent` entry with `attempts + 1` with an atomic write. Only then call `create`.
@@ -921,6 +921,7 @@ An abort stops the run and leaves the `intent` entry. The next run starts at ste
 
 - A `paused.json` file: check on GitHub whether the issue for `key` exists. Remove the file. The next run calls `findByKey` for that key first. If the issue does not exist, the entry gets a new set of attempts. If the result is still uncertain, the run pauses again.
 - An `intent` entry with no pause: run again. The run calls `findByKey` before any `create`.
+- An `intent` entry of a key that no run publishes again holds one capacity slot. Run that key again, so that step 3 reconciles the entry. Or check on GitHub that no issue exists for the key, and remove its entry from `journal.json`.
 - A damaged file: move it away. Check GitHub for issues of the lost keys before you run again.
 - To stop at once: remove `issueIntake` from the grant in `settings.yml`. Stored files stay until you delete the folder.
 
