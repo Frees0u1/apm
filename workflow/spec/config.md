@@ -300,7 +300,7 @@ Every key is optional except `maintainers` and `labels`.
 
 Both limits have policy scope. For a legacy profile, the board targets the active profile. The CLI requires `apm-flow migrate` before it can load or edit that profile. The machine layout saves them in `settings.yml` at the top level or under `repos.<owner/repo>` for one repository. The refresh policy takes effect in the follow-up PR for #2770.
 
-**Delivery of `guidance`.** Each run gets the value one way only. The engine passes it in the prompt or brief of an engine-started run. A stand-alone skill run reads it with `apm-flow config get guidance`. For this key the command reads the recorded default-branch commit also in a linked worktree, so a branch cannot set its own guidance. Until the engine has recorded a default-branch commit, it reads the working tree. It prints an empty value when the value fails its check, as the board does. `GUIDANCE_SKILL_RULE` in `shared/guidance-rule.mjs` is the one sentence that `apm-setup`, `apm-request`, `apm-work-issue`, `apm-supervisor`, `apm-polish-pr` and `apm-plan-issue` carry word for word. It decides by who started the run, so an engine-started run never reads the key and never gets the value twice. The board reads the key from the default branch and puts `guidanceLines` in the intake prompt before `intake.guidance`. With an empty value the intake prompt is byte-identical to the prompt without the key.
+**Delivery of `guidance`.** Each run gets the value one way only. The engine passes it in the prompt or brief of an engine-started run. A stand-alone skill or agent run reads it with `apm-flow config get guidance`. For this key the command reads the recorded default-branch commit also in a linked worktree, so a branch cannot set its own guidance. Until the engine has recorded a default-branch commit, it reads the working tree. It prints an empty value when the value fails its check, as the board does. `GUIDANCE_SKILL_RULE` in `shared/guidance-rule.mjs` is the one sentence that `apm-setup`, `apm-request`, `apm-work-issue`, `apm-supervisor`, `apm-polish-pr` `apm-plan-issue` and the `apm-verifier` agent carry word for word. It decides by who started the run, so an engine-started run never reads the key and never gets the value twice. The board reads the key from the default branch and puts `guidanceLines` in the intake prompt before `intake.guidance`. With an empty value the intake prompt is byte-identical to the prompt without the key.
 
 | Entry point | How it gets the guidance |
 |---|---|
@@ -310,6 +310,7 @@ Both limits have policy scope. For a legacy profile, the board targets the activ
 | Implementation (engine) | Engine prompt ([engine.md](engine.md#repository-guidance)) |
 | Implementation (stand-alone) | Skill sentence |
 | Review (engine) | Engine prompt ([engine.md](engine.md#repository-guidance)) |
+| Verification (stand-alone) | Agent sentence (`agents/apm-verifier.md`) |
 | Verification (engine) | Engine prompt ([engine.md](engine.md#repository-guidance)) |
 | Supervision (engine) | Engine prompt and briefs ([engine.md](engine.md#repository-guidance)) |
 | Supervision (stand-alone) | Skill sentence |
