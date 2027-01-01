@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { repoSlug } from "../workflow/lib/state.mjs";
 import { checkCell, checkCorrections, parseCorrections } from "../workflow/lib/corrections.mjs";
 
 const FILES = ["workflow/lib/corrections.mjs", "test/corrections.test.mjs", "eslint.config.mjs"];
@@ -129,10 +130,15 @@ test("the draft CLI exits 1 for a Reviewer findings test: row without evidence",
     git("add", ".");
     git("commit", "-q", "-m", "change");
     const bin = path.resolve("bin/apm-flow.mjs");
+    // The draft form looks up the branch's PR for verifier fails; the stub says the fixture branch has none.
+    const stubs = path.join(dir, "bin");
+    fs.mkdirSync(stubs);
+    fs.writeFileSync(path.join(stubs, "gh"), "#!/usr/bin/env node\nconsole.error(\"no pull requests found for branch\");\nprocess.exitCode = 1;\n", { mode: 0o755 });
     const cli = (body) => {
       const f = path.join(dir, "b.md");
       fs.writeFileSync(f, body);
-      return spawnSync(process.execPath, [bin, "corrections", "--body-file", f, "--base", "HEAD~1"], { cwd: repo, encoding: "utf8" });
+      return spawnSync(process.execPath, [bin, "corrections", "--body-file", f, "--base", "HEAD~1"],
+        { cwd: repo, encoding: "utf8", env: { ...process.env, PATH: stubs + path.delimiter + process.env.PATH } });
     };
     const r = cli(rf("x", "abc", T));
     assert.equal(r.status, 1, r.stderr);
@@ -150,7 +156,33 @@ test("apm-flow corrections --body-file exits 1 with problems and 0 when valid", 
   fs.mkdirSync(dir, { recursive: true });
   try {
     const bin = path.resolve("bin/apm-flow.mjs");
-    const cli = (file) => spawnSync(process.execPath, [bin, "corrections", "--body-file", file, "--base", "HEAD"], { encoding: "utf8" });
+    const gh = path.join(dir, "gh");
+    fs.writeFileSync(gh, `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === "pr" && args.includes("number")) {
+  if (process.env.MODE === "pr") console.log('{"number":42}');
+  else {
+    console.error(process.env.MODE === "none" ? "no pull requests found for branch" : "network error");
+    process.exitCode = 1;
+  }
+} else if (args[0] === "pr") {
+  console.log(JSON.stringify({ body: process.env.BODY }));
+} else if (args[1].includes("/files")) {
+  console.log(JSON.stringify(process.env.FILES.split(",").map(filename => ({ filename }))));
+} else {
+  console.log(process.env.COMMENTS);
+}
+`, { mode: 0o755 });
+    const fail = (login, run, items) => ({
+      user: { login, type: "User" },
+      body: "<!-- apm:report -->\n### Blocking\n" + items + "\n### Nits\n- typo\n```apm-report\n" +
+        JSON.stringify({ v: 1, run, role: "verifier", status: "fail", issue: 1, pr: 42, head: "a".repeat(40), summary: "fail", next: "implementer", needs: null }) + "\n```",
+    });
+    const owner = repoSlug(process.cwd()).split("/")[0];
+    const comments = [fail(owner, "first", "- one\n- two"), fail(owner, "second", ""), fail("stranger", "fake", "- extra")];
+    const cli = (file, MODE = "none", remote = false) => spawnSync(process.execPath,
+      [bin, "corrections", ...(remote ? ["42"] : ["--body-file", file, "--base", "HEAD"])],
+      { encoding: "utf8", env: { ...process.env, PATH: path.resolve(dir) + path.delimiter + process.env.PATH, MODE, BODY: fs.readFileSync(file, "utf8"), FILES: FILES.join(","), COMMENTS: JSON.stringify(comments) } });
     const bad = path.join(dir, "bad.md");
     fs.writeFileSync(bad, "## Corrections\n\n| # | From | Correction | Fixed in | Check |\n|---|---|---|---|---|\n| 1 | a | b | c | |\n");
     const r = cli(bad);
@@ -161,6 +193,30 @@ test("apm-flow corrections --body-file exits 1 with problems and 0 when valid", 
     const r2 = cli(ok);
     assert.equal(r2.status, 0, r2.stderr);
     assert.equal(r2.stdout.trim(), "ok");
+    for (const args of [["new", "test"], ["use", "test"]]) {
+      const profile = spawnSync(process.execPath, [bin, "profile", ...args], { encoding: "utf8" });
+      assert.equal(profile.status, 0, profile.stderr);
+    }
+    fs.writeFileSync(ok, "");
+    const trusted = comments.splice(0, 2);
+    const clean = cli(ok, "pr", true);
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.equal(clean.stdout.trim(), "ok");
+    comments.unshift(...trusted);
+    const row = good.split("\n").find(line => line.includes("verifier fail")).replace("test: test/corrections.test.mjs", "doctor: check");
+    const header = good.slice(0, good.indexOf("| 1 |"));
+    for (const count of [-1, 0, 1, 3, 4]) {
+      fs.writeFileSync(ok, count < 0 ? "" : header + (row + "\n").repeat(count));
+      const local = cli(ok, "pr");
+      if (count < 0) assert.match(cli(ok, "error").stderr, /network error/);
+      const remote = cli(ok, "pr", true);
+      assert.equal(local.status, count < 3 ? 1 : 0, local.stderr);
+      assert.equal(remote.status, local.status, remote.stderr);
+      assert.equal(remote.stdout, local.stdout);
+      if (count <= 0) assert.match(local.stdout, /no table.*2 verifier.*3 blocking/);
+      else if (count === 1) assert.match(local.stdout, /1 verifier.*3.*first, second/);
+      else assert.equal(local.stdout.trim(), "ok");
+    }
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

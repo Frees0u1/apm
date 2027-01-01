@@ -2,7 +2,7 @@
 // their bodies and comments, issues), so a repository in any language gets the same numbers. The pure functions do no
 // I/O; `readQualityInputs` is the one GitHub read, behind `apm-flow stats --quality`.
 
-import { CHECK_KINDS, checkCell, parseCorrections } from "./corrections.mjs";
+import { CHECK_KINDS, blockingItems, fromKind, checkCell, parseCorrections } from "./corrections.mjs";
 import { extractReport, trustedReport } from "./report.mjs";
 import { sameName, utcDay } from "../../shared/helpers.mjs";
 
@@ -34,22 +34,7 @@ export function regressionOf(issue) {
   return n ? Number(n) : null;
 }
 
-// The "### Blocking" items of a verifier report: list lines until the next heading.
-export function blockingItems(text) {
-  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
-  const at = lines.findIndex((l) => /^#{1,6}\s*Blocking\b/i.test(l));
-  if (at < 0) return [];
-  const items = [];
-  for (const l of lines.slice(at + 1)) {
-    if (/^#{1,6}\s/.test(l) || /^```/.test(l)) break;
-    const m = /^\s*(?:[-*]|\d+[.)])\s+(.*\S)/.exec(l);
-    if (m) items.push(m[1]);
-    else if (items.length && /^\s{2,}\S/.test(l)) items[items.length - 1] += ` ${l.trim()}`;
-  }
-  return items.filter((i) => !/^none\b/i.test(i));
-}
-
-const fromKind = (cell) => (/verifier/i.test(cell || "") ? "verifier fail" : "maintainer comment");
+export { blockingItems };
 const cellKind = (cell) => String(cell || "").replace(/[`*_]/g, "").trim().split(":")[0].trim().toLowerCase();
 
 // prs: merged PRs { number, title, body, mergedAt, closingIssuesReferences: [{ number }], comments: [{ body, at, login, bot }] }.
