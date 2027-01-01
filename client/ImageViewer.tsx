@@ -7,6 +7,7 @@ import { useT, type Translate } from "./i18n";
 import { actualZoom, barPadding, barPaddingCss, fitZoom, Gesture, neighbor, stepZoom, viewable, viewerKey, zoomTo, type Size, type View as ViewState } from "./image-viewer";
 import { InlineError, Press, Spinner, UiContext, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
+import { describeImage, groupLabel, groupOf, imageGroups } from "./pr-image-groups";
 import { radius, space, type } from "./tokens";
 import { useLatest } from "./useLatest";
 import { FAILURE_TEXT, type Gallery, type PrImage } from "./usePrImages";
@@ -15,6 +16,7 @@ const BACKDROP = "#000"; // opaque: the sheet under the viewer must not show thr
 const GLASS = "rgba(255,255,255,0.14)";
 const GLASS_ON = "rgba(255,255,255,0.3)";
 const WHITE = "#fff";
+const WHITE_MUTED = "rgba(255,255,255,0.72)";
 
 // The name of image `n` of `count`: its caption, or its place when it has none. Unique in the strip, so focus finds a thumbnail again.
 export const imageName = (img: PrImage, position: number, count: number, t: Translate): string =>
@@ -27,7 +29,9 @@ const webDoc = (globalThis as {
 export function ImageViewer({ gallery }: { gallery: Gallery }) {
   const inherited = useUi();
   const ui = useMemo(() => (inherited.c === inherited.base ? inherited : { ...inherited, c: inherited.base }), [inherited]);
+  const t = useT();
   const { open, images, setOpen } = gallery;
+  const groups = useMemo(() => imageGroups(images), [images]);
   const order = viewable(images);
   const position = open === null ? -1 : order.indexOf(open);
   const latest = useLatest({ order, position, setOpen, open });
@@ -52,21 +56,32 @@ export function ImageViewer({ gallery }: { gallery: Gallery }) {
   }, [open, latest, moveRef]);
   if (open === null || position < 0) return null;
   const img = images.find((i) => i.index === open)!;
+  const group = groupOf(groups, open);
   return (
     <RNModal transparent visible animationType={ui.reduceMotion ? "none" : "fade"} onRequestClose={close}>
       <UiContext.Provider value={ui}>
-        <Viewer key={open} gallery={gallery} img={img} position={position} count={order.length} onMove={move} onClose={close} />
+        <Viewer key={open} gallery={gallery} img={img} group={group ? groupLabel(group, t) : null} position={position} count={order.length} onMove={move} onClose={close} />
       </UiContext.Provider>
     </RNModal>
   );
 }
 
-function Viewer(p: { gallery: Gallery; img: PrImage; position: number; count: number; onMove(dir: 1 | -1): void; onClose(): void }) {
+// The top bar: line 1 names the image (the column in bold and the row for a table image, else the caption or its place),
+// line 2 gives its group label and its position.
+function Viewer(p: { gallery: Gallery; img: PrImage; group: string | null; position: number; count: number; onMove(dir: 1 | -1): void; onClose(): void }) {
   const t = useT();
   const { c, reduceMotion } = useUi();
-  const { gallery, img } = p;
+  const { gallery, img, group } = p;
   const state = gallery.load(img.index);
-  const name = imageName(img, p.position + 1, p.count, t);
+  const name = imageName({ ...img, caption: describeImage(img, group) }, p.position + 1, p.count, t);
+  const at = { n: p.position + 1, count: p.count };
+  const title = img.cell && (img.column || img.row) ? (
+    <>
+      {img.column ? <Text style={{ fontWeight: "700" }}>{img.column}</Text> : null}
+      {img.column && img.row ? <Text style={{ color: WHITE_MUTED, fontWeight: type.body.fontWeight }}>{" · "}</Text> : null}
+      {img.row ? <Text style={{ fontWeight: type.body.fontWeight }}>{img.row}</Text> : null}
+    </>
+  ) : img.caption.trim() || t("review.images.unnamed", at);
   return (
     <View accessibilityViewIsModal style={{ flex: 1, backgroundColor: BACKDROP }}>
       <View style={{ flex: 1 }}>
@@ -84,8 +99,8 @@ function Viewer(p: { gallery: Gallery; img: PrImage; position: number; count: nu
       </View>
       <Bar position="top">
         <View style={{ flex: 1, minWidth: 0, paddingLeft: space[2] }}>
-          <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: WHITE }}>{img.caption.trim() || t("review.images.unnamed", { n: p.position + 1, count: p.count })}</Text>
-          <Text style={{ fontSize: type.meta.fontSize, color: "rgba(255,255,255,0.72)" }}>{t("review.viewer.position", { n: p.position + 1, count: p.count })}</Text>
+          <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, fontWeight: type.title.fontWeight, color: WHITE }}>{title}</Text>
+          <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: WHITE_MUTED }}>{group ? t("review.viewer.groupPosition", { ...at, group }) : t("review.viewer.position", at)}</Text>
         </View>
         <Glass icon="X" label={t("review.viewer.close")} onPress={p.onClose} />
       </Bar>

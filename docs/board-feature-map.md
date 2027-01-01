@@ -465,7 +465,7 @@ The footer has one row with two zones. Take over or hand back and Open PR are qu
 
 Component `Thumb` in `client/PrImages.tsx`.
 
-The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.
+The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. The images keep the groups of the body: a table shows as rows of cells under their column labels, and the other images as thumbnails under their heading. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.
 
 | Name | Kind |
 |---|---|
@@ -483,7 +483,7 @@ Component `LinkImage` in `client/PrImages.tsx`.
 
 Component `Glass` in `client/ImageViewer.tsx`.
 
-The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.
+The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Previous, Next and the arrow keys move between images in the order on screen. The top bar names the column and the row of a table image, and the group. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.
 
 | Name | Kind |
 |---|---|
