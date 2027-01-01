@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
+import { cardKindOf } from "../shared/card-kind.ts";
 import { CARD_DISCUSS_KINDS, discussCard, discussDecision, type CardDiscussKind, type Decision, type Settings } from "../shared/contracts.ts";
 import {
   buildDiscussionPrompt,
   cardDiscussionIdempotencyKey,
-  cardKindOf,
   createDiscussion,
   DISCUSSION_META_KEY,
   discussionIdempotencyKey,
@@ -219,17 +219,34 @@ describe("createDiscussion", () => {
 describe("NeedsYou Start discussion wiring", () => {
   it("wires discussDecision without dismissing the card and tracks discussion errors separately", () => {
     const src = readFileSync("client/NeedsYou.tsx", "utf8");
+    const button = readFileSync("client/CardDiscussButton.tsx", "utf8");
     assert.match(src, /useRpc\(discussDecision\)/);
-    assert.match(src, /label=\{t\("needsYou\.decision\.startDiscussion"\)\}/);
-    assert.match(src, /a11y=\{t\("needsYou\.decision\.startDiscussionFor", \{ id: d\.id \}\)\}/);
+    assert.match(src, /useRpc\(discussCard\)/);
+    // The decision card keeps its own RPC.
+    assert.match(src, /start=\{\(\) => discuss\(\{ repo, id: d\.id \}\)\}/);
+    assert.match(button, /label=\{t\("needsYou\.decision\.startDiscussion"\)\}/);
+    assert.match(button, /a11y=\{t\("needsYou\.discuss\.startFor", \{ subject \}\)\}/);
+    // A non-decision card sends the For you item key and its kind, never the repository-prefixed card key.
+    assert.match(button, /p\.discussCard\(\{ repo: p\.repo, kind: p\.kind, key: p\.itemKey \}\)/);
+    assert.match(src, /itemKey: it\.key, kind: cardKindOf\(it\)/);
     // Start discussion uses a.act directly rather than send/answered.answer so the card stays open.
-    assert.match(src, /a\.act\(`\$\{key\}:discuss`/);
-    assert.match(src, /p\.openAgent!\(res\.agentId\)/);
+    assert.match(button, /p\.a\.act\(`\$\{cardKey\}:discuss`/);
+    assert.match(button, /openAgent\(res\.agentId\)/);
     // Discussion errors are tracked separately from answered.fail and cleared on retry/success.
     assert.match(src, /const \[discussErrors, setDiscussErrors\]/);
-    assert.match(src, /clearDiscussError\(key\)/);
-    assert.match(src, /setDiscussErrors\(\(prev\) => \(\{ \.\.\.prev, \[key\]: m \}\)\)/);
-    assert.doesNotMatch(src, /t\("needsYou\.decision\.discussionOpened"\),\s*\(m\) => answered\.fail/);
+    assert.match(button, /p\.clearDiscussError\(cardKey\)/);
+    assert.match(button, /p\.setDiscussErrors\(\(prev\) => \(\{ \.\.\.prev, \[cardKey\]: m \}\)\)/);
+    assert.doesNotMatch(button, /answered\.fail/);
+    // Every card kind renders the button and the error.
+    assert.equal((src.match(/<CardDiscussButton /g) ?? []).length, 7);
+    assert.equal((src.match(/<CardDiscussError /g) ?? []).length, 7);
+    assert.match(readFileSync("client/FollowUpMissingCard.tsx", "utf8"), /<CardDiscussButton p=\{p\}/);
+  });
+
+  it("uses a robot glyph that differs from the supervisor robot and the Bot icon", () => {
+    const button = readFileSync("client/CardDiscussButton.tsx", "utf8");
+    assert.match(button, /DISCUSS_ICON = "BotMessageSquare"/);
+    assert.notEqual("BotMessageSquare", "Bot");
   });
 });
 
@@ -279,6 +296,18 @@ describe("apm.card.discuss", () => {
   it("tells the card kinds apart", () => {
     const kinds = cards().map((c) => cardKindOf(c as never));
     assert.deepEqual(kinds, ["permission", "question", "intake", "followUpMissing", "decision", "mergeHold", "pr", "followUpReport"]);
+  });
+
+  it("accepts the pair that the client sends for every kind: the item key and the shared kind", async () => {
+    for (const card of cards()) {
+      const { api, created } = makeFakeApi();
+      const pair = { kind: cardKindOf(card as never), key: String(card.key) };
+      assert.ok(discussCard.input.safeParse({ repo: "Owner/Repo", ...pair }).success, pair.kind);
+      await createDiscussion(cardDeps()).startCard(api, "Owner/Repo", pair.kind, pair.key);
+      assert.equal(created.length, 1, pair.kind);
+      // The card key of the client has the repository in front of it: the server refuses it.
+      await assert.rejects(() => createDiscussion(cardDeps()).startCard(api, "Owner/Repo", pair.kind, `Owner/Repo:${pair.key}`), /no longer open/, pair.kind);
+    }
   });
 
   it("derives one key for one card, distinct keys for kinds, and the old key for a decision", () => {

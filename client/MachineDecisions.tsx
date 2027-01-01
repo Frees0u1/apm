@@ -61,6 +61,7 @@ export function MachineDecisions() {
   const shared = {
     // The card calls `decide({ repo, id, ... })`; the machine answer needs the key of the card it came from, so each card gets its own adapter.
     discuss: (async () => { throw new Error("no repository"); }) as CardEnv["discuss"],
+    discussCard: (async () => { throw new Error("no repository"); }) as CardEnv["discussCard"],
     respond: (async () => { throw new Error("no repository"); }) as CardEnv["respond"],
     now, busy: a.busy, a, locked: false, repo: MACHINE_REPO, canOpenReview: () => false, onOpenReview: none, openFollowUp: none,
     send, failure, strong, actions,
@@ -84,7 +85,7 @@ export function MachineDecisions() {
           return { ok: true as const, message: "" };
         }) as unknown as CardEnv["decide"];
         const env: CardEnv = {
-          ...shared, decide, cardKey: m.key, tag: t(CATEGORY_TAG.run), first: i === 0, status: undefined,
+          ...shared, decide, cardKey: m.key, itemKey: m.key, kind: "decision", tag: t(CATEGORY_TAG.run), first: i === 0, status: undefined,
           // The repositories that hold the card, so the maintainer sees where the answer lands.
           tagged: (meta: string) => [m.repos.map((r) => r.repo).join(", "), meta].filter(Boolean).join(" · "),
         };
