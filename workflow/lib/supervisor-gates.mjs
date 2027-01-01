@@ -26,6 +26,8 @@ import { liveApprovedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
 import { contractChanges, isContractTestFile, normalizeRepoPath } from "./core-contracts.mjs";
 import { toolsFor } from "./providers/index.mjs";
+import { parseCommand, simples } from "./parse-cmd.mjs";
+import { runs, throughXargs, wrapperChain, wrapsCodeString } from "./rules.mjs";
 import { hostContext, answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
@@ -500,10 +502,63 @@ export function targetPending(dir, run, request) {
   return Boolean(pendingTarget(stateOf(dir), run, request));
 }
 
-// A request that is, or might be, a screen capture needs `eligibleCapture` before the supervisor may allow it. An
-// unreadable subject counts as one: the check fails closed.
+// A request that is, or might be, a screen capture needs `eligibleCapture` before the supervisor may allow it. The gate
+// fails closed. The arguments of a program count as data only for the short list below, whose programs do not run their
+// arguments. Every other program (a runner, a wrapper the gate does not know, an interpreter) has all its words checked.
+// A line of several commands is checked as a whole when one of them can run code, because one command can write the
+// capture word and another can run it. Text the gate cannot read counts as a possible capture.
 const CAPTURE_WORDS = /screen|capture|snapshot/i;
-const needsCaptureCheck = (subject) => typeof subject !== "string" || subject.trim() === "" || CAPTURE_WORDS.test(subject);
+const DATA_PROGRAMS = new Set(["sed", "find", "rg", "cp", "mv", "rm", "mkdir", "touch", "ln", "chmod", "git", "gh", "grep", "cat", "ls", "head", "tail", "wc", "echo", "printf",
+  "diff", "cut", "tr", "uniq", "stat", "file", "test", "[", "true", "false", "pwd", "cd", "jq", "tee", "sleep", "basename", "dirname", "realpath"]);
+const FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/;
+const hasCapture = (words) => words.some((w) => CAPTURE_WORDS.test(w));
+const headOf = (w) => String(w[0] ?? "").split("/").pop();
+
+// A `sed` script word the gate cannot prove harmless: a standalone `e` (the GNU `e` command, or the `e` flag of `s` with any
+// delimiter, also after other flags such as `ge`). `-f` reads a script the gate cannot see. The test is loose on purpose: it
+// only matters for a line that also names a capture word.
+const SED_EXEC = /(?:^|[^A-Za-z0-9])[gpiImM0-9]*e(?:[^A-Za-z0-9]|$)/;
+const sedRunsCode = (args) => args.some((a) => a === "-f" || /^-[A-Za-z]*f/.test(a) || a.startsWith("--file") || SED_EXEC.test(a.startsWith("-") ? a.replace(/^--?[A-Za-z-]*/, "") : a));
+
+// Whether the arguments of a listed program are not data for it: `sed` with a script that can run a command, `find -exec`, `rg --pre`.
+function runsItsArgs(head, args) {
+  if (head === "find") return args.some((a) => FIND_EXEC.test(a));
+  if (head === "rg") return args.some((a) => a.startsWith("--pre"));
+  return head === "sed" && sedRunsCode(args);
+}
+
+// One run of a command (wrappers and `sh -c` strings already looked through): does a word name a capture that can run?
+function runMightCapture(w) {
+  const head = headOf(w);
+  if (CAPTURE_WORDS.test(w[0] ?? "") || /[$`]/.test(w[0] ?? "")) return true;
+  return (!DATA_PROGRAMS.has(head) || runsItsArgs(head, w.slice(1))) && hasCapture(w.slice(1));
+}
+
+const unreadableSimple = (s) => s.hasSubstitution || s.hasBrace || s.hasHeredoc || s.redirects.some((r) => /<</.test(r.op)) || s.words.length === 0;
+
+function simpleMightCapture(s) {
+  if (unreadableSimple(s)) return true;
+  // Everything in front of the program the wrappers start: the wrapper words, options and `NAME=value` words (`./scripts/snapshot.sh` keeps its path here).
+  const prefix = s.words.slice(0, s.words.length - wrapperChain(s.words).left.at(-1));
+  const chain = wrapperChain(s.words).left.map((n) => s.words[s.words.length - n]);
+  if (hasCapture(prefix) || hasCapture(chain) || chain.some((w) => /[$`]/.test(w)) || s.env.some((e) => CAPTURE_WORDS.test(e.value))) return true;
+  if ((throughXargs(s.words) || wrapsCodeString(s.words)) && hasCapture(s.words)) return true;
+  return runs(s.words).some(runMightCapture);
+}
+
+// Whether a simple command can run code that another word of the line supplies (stdin, a file the line writes, a variable).
+const mightRunCode = (s) => runs(s.words).some((w) => !DATA_PROGRAMS.has(headOf(w)) || runsItsArgs(headOf(w), w.slice(1)));
+const redirectsCapture = (s) => s.redirects.some((r) => r.target != null && CAPTURE_WORDS.test(r.target));
+
+export function needsCaptureCheck(subject) {
+  if (typeof subject !== "string" || subject.trim() === "") return true;
+  const tree = parseCommand(subject);
+  if (!tree) return true;
+  const parts = simples(tree);
+  if (parts.some(simpleMightCapture)) return true;
+  if (parts.some((s) => mightRunCode(s) && redirectsCapture(s))) return true;
+  return parts.length > 1 && CAPTURE_WORDS.test(subject) && parts.some(mightRunCode);
+}
 
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
 // broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized
@@ -590,7 +645,7 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
       if (!current || agent.archived || current.r.backend?.agentId !== target.r.backend?.agentId || current.r.cwd !== target.r.cwd ||
           current.r.provider !== target.r.provider || current.ask?.subject !== target.ask?.subject ||
           !isAuthorizedAgent(dir, paseoAgentId) || !eligibleCapture(engine, current, listed)) {
-        throw refuse("this screen capture is not an eligible fixture capture, or the request changed; the supervisor cannot allow it. The maintainer decides. Do not send allow again: deny with the fix, or answer ask");
+        throw refuse("this request might be a screen capture (a program or script word names screen, capture or snapshot, or the text cannot be read) and is not an eligible fixture capture, or the request changed; the supervisor cannot allow it. The maintainer decides. Do not send allow again: deny with the fix, or answer ask");
       }
     }
     res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });

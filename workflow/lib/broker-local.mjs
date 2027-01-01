@@ -3,7 +3,7 @@
 import path from "node:path";
 import { FOLLOW_LINKS, PLAIN_READS, READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inGitDir, inTree, knownOutside, pathWords, readable, sedPrint } from "./broker-paths.mjs";
 import { sedScripts } from "./broker-sed.mjs";
-import { fileUrlInTree, isUrlWord } from "./broker-vars.mjs";
+import { fileUrlInTree, isLabelText, isUrlWord } from "./broker-vars.mjs";
 import { fileReads, fileWrites } from "./parse-cmd.mjs";
 import { symbolicLn, throughXargs, withoutWrappers, wrapperChain, wrapsCodeString } from "./rules.mjs";
 import { isInside } from "./paths.mjs";
@@ -122,9 +122,17 @@ function argsLocal(words, env, ctx) {
   const { literal, tree, sed, script, skill } = env;
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
-    // After a skill script's own word, `-e`/`-c` options and URLs are its arguments, not inline code or paths.
+    // After a skill script's own word, `-e`/`-c` options and URLs are its arguments, not inline code or paths. A word
+    // with a colon and no URL form (`"expand: click"`, `cc:x`) is plain text and goes on to the path test.
     if (skill && i > script && isUrlWord(w)) {
       if (!fileUrlInTree(w, ctx.worktree)) return false;
+      continue;
+    }
+    // A text word (`expand: click x`) is a list of words: judge each as a URL or a path, not the whole text as one
+    // relative path. A part that ends with a colon is a label, unless its scheme is one that loads (`data:`).
+    if (skill && i > script && isLabelText(w)) {
+      const ok = (t) => (isUrlWord(t) && !isLabelText(`${t} `) ? fileUrlInTree(t, ctx.worktree) : pathLocal(t, literal[i], tree));
+      if (!w.split(/\s+/).every(ok)) return false;
       continue;
     }
     if (inlineCode(words, i) && !(skill && i > script)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it

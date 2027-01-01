@@ -298,9 +298,29 @@ description. The description has a maximum height of 240 pixels. The local
 preview gives you links to GitHub.
 
 The **Images** section is below the description, outside the 240-pixel limit.
-It shows every image of the full PR body as a thumbnail, in body order. This
-includes the images after character 1,500. The section also shows when the
-description is empty. A thumbnail loads its image only while it is on the screen.
+It shows every image of the full PR body, in body order. This includes the
+images after character 1,500. The section also shows when the description is
+empty. A thumbnail loads its image only while it is on the screen.
+
+The section keeps the groups of the PR body
+([design](design/pr-images-grouping.md)):
+
+- **Table.** A Markdown table or an HTML table of the body is one group. Each
+  row shows its row label, then one cell per image column. Each cell shows its
+  column label above an image box. The box shows the whole image. A row with
+  no image in a column shows **No image**. The cells of a row have the same
+  size, so Before and After stay side by side, also on a phone. A table with
+  too many columns for the width scrolls sideways.
+- **Group label.** The heading above the table, joined with ` · ` to a bold
+  lead paragraph or a `<summary>` below the heading. A table with no label
+  shows **Table** and its number.
+- **Loose images.** The images outside a table show as small thumbnails under
+  their heading. Images before the first heading show at the top with no label.
+- The board does not read a table inside a list item or a quote, a nested
+  table, a table with merged cells, or a table over 50 columns, 500 rows or
+  4,000 characters in a cell. Its images show as loose images. No image is lost.
+- An older server sends no groups. The section then shows one flat list.
+
 An image that is not on a thumbnail yet does not load when you open the sheet.
 An image on a link that is not in the `pr-assets` files of the PR shows as a link.
 Select the link to open it on GitHub.
@@ -310,8 +330,12 @@ with your GitHub login from the PR's own folder on `pr-assets`.
 
 - The viewer starts at **Fit**, which shows the whole image. **100%** shows one
   image pixel for each screen pixel. **Zoom in** and **Zoom out** change the
-  zoom in steps. **Previous** and **Next** move between the images. **Close**
-  closes the viewer.
+  zoom in steps. **Previous** and **Next** move between the images in the
+  order on the screen: group after group, and in a table row after row, left
+  to right. **Close** closes the viewer.
+- The top bar names the image. For a table image it shows the column in bold
+  and the row, for example **After** · English dark. For a loose image it shows
+  the caption. The second line shows the group label and the position.
 - On a desktop, **Left arrow** and **Right arrow** move between the images.
   **Escape** closes the viewer only. The review sheet stays open.
 - On a phone, the image fills the screen. Pinch to zoom. Drag to pan an image
@@ -385,7 +409,7 @@ The supervisor also gives a list of cards that it handled in the last 10 minutes
 
 **PR preview and Retry:** The PR list needs your `gh` login and the repository config. While one of them is slow or has failed, For you shows a local preview in its place. The preview comes from the engine snapshot of the selected repository. It is read from disk only. It shows the text `Local snapshot from <age> ago. Links open GitHub.` and one link for each open PR, with the number and title. A link opens GitHub. A preview row has no review sheet and no action button. No preview shows when the snapshot is missing or older than 15 minutes. A successful PR list for the selected repository replaces the preview. This also applies to an empty list. A failed login read does not hide a configured board: For you opens, shows the error and a **Retry** button beside the list. A config error of the repository gives the same error and **Retry**. A failure keeps the preview and hides the PR rows of an older read. **Retry** reads the login, the config, the PR list and the preview again. The PR rows and the review buttons return only after the login read, the config read and the retried PR list all succeed. A login read that fails again, or answers that you are signed out, also hides the rows of an older read. The preview leaves the screen when the snapshot is 15 minutes old. A PR list that was read before you added the repository does not count as an answer for it. If the retried config read fails, the next list read reports the failure until a config read succeeds. A late answer for a repository that you left changes nothing. Without a configured repository, a failed login still shows the full-page error.
 
-**In flight:** One list of every open PR that moves toward merge and does not need you. The For you model gives the rows and their order: the stage closest to merge comes first. Merging, syncing, next, backing off and held PRs come first, in queue order. Then come approved PRs, then PRs in verification, CI or agent work, and last PRs with a conflict, a failure, requested changes, a design or a block. A row has two lines: `#n title` on line 1, and the stage chip with its facts on line 2. Line 2 wraps so the full stall reason and clearing condition stay readable on a phone. A **Next** row also shows its queue position in a small outlined box. Each repeated fact class shows as one outlined tag with one term per fact: the merge step as `n/of` (`1/3`, `2/3 waiting for CI`, `3/3`) or the retry time, the wait kind (`CI fix`, `Sync with main`, `Review`, `Review fix`, `Fix`), the queue place (`#n in queue`, or `waits for the agent's next turn`), the reviewer wait, the inbox, the capacity, the quota with its reset time in the board time zone, the pause, or the quota recovery check (`claude recovery check · #98`, with `waiting for permission` when the probe run waits for an answer). The check tag replaces the English admission reason. The reason of a hold or a wait and what clears it (`clears when …`), the attempt count and the queue's pause show as short fields. A **Conflict** row without a record `clears` shows `clears when the branch merges main without conflicts`. A **Merging**, **Syncing** or **Next** row shows no reason. A row from an older engine without structured facts shows the current joined line. The accessible label of a row carries the full joined text. A `Working` label that no agent can clear (a `Manual` PR or issue, or a PR outside APM) is a card in **Needs you** with the action to take, not a silent row. Press a row to open its live agent, else its review sheet, else the PR on GitHub. Press (**In flight › Collapse or expand**) to fold the list. A PR that you approve, accept or send back leaves **Needs you** at once and shows in **In flight** with the stage of your action. This also applies while the PR list cannot be read. The group is left out when it has no rows. The APM tab does not show it.
+**In flight:** One list of every open PR that moves toward merge and does not need you. The For you model gives the rows and their order: the stage closest to merge comes first. Merging, syncing, next, backing off and held PRs come first, in queue order. Then come approved PRs, then PRs in verification, CI or agent work, and last PRs with a conflict, a failure, requested changes, a design or a block. A row has two lines: `#n title` on line 1, and the tag line on line 2. The tag line stays one line at every width. It shows the stage chip, then the secondary tags. The stage chip can add a primary term: the one fact that the row waits on now. This fact is the merge step, the queue position of a **Next** row (`#2`), the retry time, a provider pause, a quota, the capacity or the blocker of the hold. The secondary tags show short terms in the order Merge, Review, Agent, Limits, Blocker, for example `2/3 CI`, `try 2/5`, `review 1/1`, `Sync`, `#4 in queue`, `2 events`, `slots 5/5`, `codex 91%`, `codex check`, `queue paused` and the blocker term of the hold (`hold`, `needs approval`). The board gets each term from a structured fact or a hold code. It parses no English text. Tags that do not fit collapse into a `+N` count tag. A row with facts has a chevron at its right edge (**In flight row › Show or hide details**). Press it to show the details below the row: one line for each tag group with the full texts in the board time zone, and `clears when …` under the Blocker line. The chevron keeps its name (`Details of PR #n`), and a screen reader hears whether it is expanded. It reads the details after the chevron, and a tap on the details opens nothing. An open row shows every tag. A **Conflict** row without a record `clears` shows `clears when the branch merges main without conflicts` in its details. A **Merging**, **Syncing** or **Next** row shows no reason. A row from an older engine gets the same tags from its plain fields, and a reason without a hold code shows as the tag `reason`. The accessible label of a row carries the full joined text. A `Working` label that no agent can clear (a `Manual` PR or issue, or a PR outside APM) is a card in **Needs you** with the action to take, not a silent row. Press a row to open its live agent, else its review sheet, else the PR on GitHub. Press (**In flight › Collapse or expand**) to fold the list. A PR that you approve, accept or send back leaves **Needs you** at once and shows in **In flight** with the stage of your action. This also applies while the PR list cannot be read. The group is left out when it has no rows. The APM tab does not show it.
 
 **Recently merged:** A separate group below In flight, with the same heading style, the same left edge and a chevron that folds it. It shows the 2 newest merges, newest first. On a phone, the title can use two lines. A longer title ends with an ellipsis. Below it, the PR number, agent prefix and age precede the commit count, added lines, removed lines and tags. The tags have no outline. The **Follow-up** button has an outline. On a wide screen, the first line shows `#n title`. The second line shows the counts, tags, age and **Follow-up**. The tags are the priority, **Epic** (the PR is part of an Epic) and a rework mark with the number of rework rounds. A row shows only the facts that are known. The row does not show the merge commit. The facts wrap on narrow screens without overlap or horizontal overflow. Press the title or the metadata to open the merged PR on GitHub (**Recently merged row › Open merged PR on GitHub**). Press **Follow-up** to open **Add follow-up** with the PR number and full original title filled in (**Recently merged row › Follow-up**). Pressing **Follow-up** does not open GitHub. The two buttons under the rows go to **Older merges** and back to **Newer merges**, 2 rows for each page. **Older merges** reads GitHub only when you press it. It is disabled when no older merge exists. **Newer merges** is disabled on the first page. If the read fails, an error with **Retry** shows under the rows. A PR is never in In flight and in Recently merged together. The group is left out when no merge is known. The APM tab does not show it.
 
