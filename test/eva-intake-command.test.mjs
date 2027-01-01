@@ -379,6 +379,11 @@ test("an intent key that the recheck rejects, and an intent whose issue is found
     const r = await cmd([...fast, "--max-issues", "1"]);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /skipped k1: stale/, `run ${run}`);
+    // With --max-issues 1 the stale k1 must leave the slot free, so that k2 is published. (Old code gave the slot to k1 and
+    // stopped at maxPerInvocation before k2.)
+    assert.match(r.out, /published k2 as simulated issue \d+/, `run ${run}: k2 is published`);
+    assert.match(r.out, /published 1 simulated issue\(s\) of 2 candidate\(s\); stopped: no/, `run ${run}`);
+    assert.deepEqual(readIntake("simulated.json").issues.map((i) => i.key), ["k2"], `run ${run}: k2 is the only simulated issue`);
     assert.equal(readIntake("quota.json").published, 1, `run ${run}: only k2 took a slot`);
     fs.rmSync(path.join(intakeDir(), "simulated.json"), { force: true });
     // The entry of k2 goes, so that the next run starts from the same state.
