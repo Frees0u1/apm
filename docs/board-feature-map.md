@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-163 views, 432 sites.
+164 views, 433 sites.
 
 ## Board
 
@@ -184,11 +184,21 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub. A PR row shows each repeated fact class as one outlined tag and the reason, clears, attempt and queue pause as short fields.
+An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit.
 
 | Name | Kind |
 |---|---|
 | In flight row › Open agent, review or GitHub | control |
+
+## In flight row
+
+Component `ExpandControl` in `client/InFlight.tsx`.
+
+A 44 px column at the right edge of a PR row that has facts. It opens the details: one line for each tag group, with the full texts and the clearing condition.
+
+| Name | Kind |
+|---|---|
+| In flight row › Show or hide details | control |
 
 ## Recently merged
 
@@ -1603,9 +1613,3 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 These names apply to the [prototype](design/stats.html) only. Move them to the live map in #2601.
 
 - Stats › Retry supervisor day
-
-## Proposed controls for In flight row (#2796)
-
-These names apply to the [prototype](design/in-flight-tags.html) only. Move them to the live map in #2796.
-
-- In flight row › Show or hide details

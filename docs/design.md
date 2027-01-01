@@ -452,16 +452,16 @@ After the PR rows, In flight shows one row per issue with a live planner or impl
 
 Each issue row shows `#n title` on line 1 and one stage chip on line 2. Press the row to open the agent. If the agent is unavailable, the row opens the issue on GitHub. The header and sidebar count both kinds of row.
 
-An In flight PR row (`InFlightRowView`) has two lines at every width, at least 44 high, with a hairline divider. Line 1 holds the title across the full row width. Line 2 holds the stage chip, the queue position on a **Next** row, and the facts:
+An In flight PR row (`InFlightRowView`) has two lines at every width, at least 44 high, with a hairline divider. Line 1 holds the title. Line 2 holds the tag line. A row with facts has the expand control at its right edge. 2.3.0a gives the tag groups, the primary rule, the short terms and the details:
 
 | Line | Element | Spec |
 | --- | --- | --- |
 | 1 | Title | `#231` in muted tabular text, then the title, 14/600, truncated to a single line. |
-| 2 | Stage chip | Outlined in the stage tone, a 12 icon and the stage word at 12/600. Keeps its size when facts shrink. Success: **Merging**, **Syncing**, **Next**, **Approved**. Warning: **Backing off**, **Held**, **Conflict**, **Changes requested**. Danger: **CI failed**, **Verify failed**, **Blocked**. Muted: **Verifying**, **CI running**, **Queued**, **Reviewing**, **Coding**, **Designing**. |
-| 2 | Position | On a **Next** row only, after the stage chip: the queue position in a small outlined box, 12/600 muted, tabular. |
-| 2 | Facts | 12 muted, tabular, wrapping onto more lines when needed. Each repeated fact class shows as one outlined tag with one term per fact: the merge step (`1/3`, `2/3 waiting for CI`, `3/3`) or the retry time (`retry in 4 m`), the wait kind (`CI fix`, `Sync with main`, `Review`, `Review fix`, `Fix`), the queue place (`#n in queue`, or `waits for the agent's next turn`), the reviewer wait (`Review 1/1 · running`), the inbox (`2 waiting: review-fix, sync-main`), the capacity (`capacity 5/5 implementer`), the quota with its reset time (`codex 5-hour 91% · resets Dec 30, 16:50 · paused by engine`), or the pause (`paused codex by engine`). The reason of a hold or a wait, `clears when <what ends it>`, the attempt count (`attempt 2 of 5`) and the queue pause (`paused: <reason>`) show as short fields in the same muted text, joined by ` · `. A **Conflict** row without a record `clears` shows `clears when the branch merges main without conflicts`. A moving stage (**Merging**, **Syncing**, **Next**) shows its step, not a reason. The step never repeats the stage word. A row without facts still shows the stage chip on line 2. A row from an older engine without structured facts shows the current joined line. |
+| 2 | Stage chip | Outlined in the stage tone, a 12 icon and the stage word at 12/600. Success: **Merging**, **Syncing**, **Next**, **Approved**. Warning: **Backing off**, **Held**, **Conflict**, **Changes requested**. Danger: **CI failed**, **Verify failed**, **Blocked**. Muted: **Verifying**, **CI running**, **Queued**, **Reviewing**, **Coding**, **Designing**. When the row has a primary fact, a 1 px divider in the stage tone and the primary term (12/600 `foreground`) follow the word. The stage word keeps its size. The term truncates, and at least 48 px of it stays. |
+| 2 | Secondary tags | After the chip, one line with no wrap: each other fact with a term as a quiet outlined tag (12/500 muted, tabular, 24 high), in group order. Tags that do not fit collapse into a `+N` count tag. A row without facts shows the stage chip only. |
+| 1–2 | Expand control | A 44 wide column at the right edge, the full row height, with a chevron. It shows when the row has a fact. It opens the details under line 2, and line 2 then wraps to show every tag. |
 
-Pressing a row opens the live agent of the PR. Without a live agent, it opens the review sheet (2.3.2). When the PR list does not have the PR, it opens the PR on GitHub. The accessible label names the action, the PR, the stage word, the position and the full joined text. Line 2 wraps so the full stall reason and clearing condition stay readable on a phone. Rows are not draggable. Each fact shows once: the copy follows the rule in Design direction (no repeated stage word).
+Pressing a row opens the live agent of the PR. Without a live agent, it opens the review sheet (2.3.2). When the PR list does not have the PR, it opens the PR on GitHub. The expand control is a sibling of the row press target, so a press on it never opens the agent. The accessible label names the action, the PR, the stage word, the position and the full joined text. Rows are not draggable. Each fact shows once: the copy follows the rule in Design direction (no repeated stage word).
 
 #### 2.3.0 In flight fact inventory
 
@@ -494,9 +494,9 @@ Repeats in card 2:
 
 The wire keeps `why`, `clears`, `paused` and each `reasons` string unchanged. Each new field is optional. A compact row leaves out each null fact. A row from an older engine still parses.
 
-#### 2.3.0a Grouped tags in two lines (proposed, #2796)
+#### 2.3.0a Grouped tags in two lines (#2796)
 
-Status: a design draft. The client still follows 2.3 above. When the maintainer accepts the draft, the build changes `client/InFlight.tsx` and `client/in-flight.ts`, and 2.3 then describes the row below. Prototype: [in-flight-tags.html](design/in-flight-tags.html).
+Status: built. The maintainer accepted the design, and `client/InFlight.tsx` and `client/in-flight.ts` build it. 2.3 describes the row. Prototype: [in-flight-tags.html](design/in-flight-tags.html).
 
 **Problem.** Line 2 of a row wraps. It holds tags and long engine sentences (the reason, `clears when …`, the attempt and the queue pause). Each reason kind has its own sentence length. On a 390 px phone, a queued row with a capacity fact takes 3 lines, and a backing-off row takes 4 lines (the Before screenshots of the design PR). Rows of the same stage have different heights, and the maintainer must read the sentences to find the state.
 
@@ -639,7 +639,7 @@ The row is 64 high on a phone: `space[2]` padding, 20, `space[1]`, 24, `space[2]
 
 **Overflow.** The secondary tags fill the line in order. When a tag does not fit, it and every tag after it collapse into a count tag `+N`, with the look of a secondary tag. The count tag takes the last place. When the stage chip alone is wider than the line, its primary term truncates with an ellipsis (at least 48 px of term stays), and the count tag still shows. The count tag is not a control. It has no accessible name of its own, because the row label holds every fact.
 
-**Measure.** The build measures the tags one time on hidden copies, as `client/footer-fit.ts` measures the review sheet footer. A hidden row (absolute, `opacity: 0`, `pointerEvents: "none"`, hidden from screen readers) draws the stage chip, every secondary tag and a `+9` count tag on one line without wrap. `onLayout` gives each width. The visible line gives its width with `onLayout`. A pure function in `client/in-flight.ts` (`fitTags(line, chip, tags, more, gap)`) returns how many tags show. The visible layout never changes the hidden copies, so no measure loop can occur. The copies measure again only when the facts or the board language change. Until the first measure, the line shows the stage chip and clips the rest, so the row never wraps for one frame.
+**Measure.** The build measures the tags one time on hidden copies, as `client/footer-fit.ts` measures the review sheet footer. A hidden row (absolute, `opacity: 0`, `pointerEvents: "none"`, hidden from screen readers) draws the stage chip, every secondary tag and a `+9` count tag on one line without wrap. `onLayout` gives each width. The visible line gives its width with `onLayout`. A pure function in `client/in-flight.ts` (`fitTags({ line, chip, floor, tags, more, gap })`) returns how many tags show and the width of the chip. `floor` is the chip width with 48 px of primary term. The visible layout never changes the hidden copies, so no measure loop can occur. The hidden copies have a key made of the board language, the stage and the terms. They measure again only when that key changes. A width from an older key does not count. Until the first measure, the line shows the stage chip and the tags on one line and clips the rest, so the row never wraps for one frame.
 
 ##### Expand control
 
@@ -687,11 +687,11 @@ The title line, the stage chip, the press target, the divider and the order of t
 
 ##### Build
 
-- `client/in-flight.ts`: a `groupOf(class)` map, a `primaryOf(row, facts)` function with the rule above, short-term builders, `blockerTerm(code, stage)` and `fitTags`. `inFlightFacts` returns the facts with their group and class.
-- `client/InFlight.tsx`: `Row` becomes a horizontal container with the press target and the expand control. `StageChip` takes an optional primary term. New `DetailLines`.
-- The catalogs `client/i18n/in-flight-messages.ts` and `client/i18n/zh-CN/for-you.ts` get the group labels (`inFlight.group.*`), the short terms (`inFlight.term.*`), the blocker terms (`inFlight.blocker.*`), the count tag (`inFlight.more`) and the control labels (`inFlight.row.showDetails`, `inFlight.row.hideDetails`).
-- `test/in-flight.test.ts` checks that each fact class maps to one group, that a row has at most one primary tag, the primary rule for each stage, and the overflow count of `fitTags`.
-- 2.3 (the row table and the sentence about line 2) then describes this row. The feature map moves `In flight row › Show or hide details` from the proposed list to the live map.
+- `client/in-flight.ts`: the `IN_FLIGHT_GROUP` map from class to group. `inFlightFacts` gives each fact its class, its full text and its short term. `primaryOf(stage, facts, code)` applies the rule above. `inFlightTags` returns the primary fact and the secondary facts in group order. `inFlightDetails` returns one detail line for each group. `blockerTerm(code, stage, t)` gives the blocker term. `fitTags` gives the overflow.
+- `client/InFlight.tsx`: `Row` is a horizontal container with the press target and `ExpandControl`. `TagLine` measures and fits the tags. `StageChip` takes an optional primary term. `DetailLines` shows the details. `useOpenRows` keeps the open rows by key.
+- The catalogs `client/i18n/in-flight-messages.ts` and `client/i18n/zh-CN/for-you.ts` have the group labels (`inFlight.group.*`), the short terms (`inFlight.term.*`), the blocker terms (`inFlight.blocker.*`), the count tag (`inFlight.more`) and the control labels (`inFlight.row.showDetails`, `inFlight.row.hideDetails`).
+- `test/in-flight.test.ts` checks that each fact class maps to one group, that a row has at most one primary tag, the primary rule for each stage, the short terms of card 2 in en and zh-CN, the blocker terms, the details and the overflow of `fitTags`.
+- The feature map lists `In flight row › Show or hide details` in the live map.
 
 Above In flight sits **Needs you**: its heading with the total, the filter row and the cards. When the model loaded with no error and nothing needs you, Needs you is one line: a check and `Nothing needs you`.
 

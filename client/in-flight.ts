@@ -56,14 +56,61 @@ export function actedCards(model: NeedsYouModel | null, acted: ReadonlyMap<numbe
   });
 }
 
-// One typed fact of an In flight card (docs/design.md 2.3). A tag shows a repeated fact class with one term per fact
-// (step, retry, wait kind, queue position, reviewers, inbox, capacity, quota, paused). A field shows a short fact that
-// only one card carries (reason, clears, attempt, queue pause). Legacy facts carry the current joined line of a feed
-// without structured facts. Each fact names its class, its short label and its full detail text when the detail differs.
+// One typed fact of an In flight row (docs/design.md 2.3). Each fact names its class, its full text (`label`), the
+// engine text when it says more (`detail`) and its short term for the tag line (`term`; null for a fact with no tag,
+// such as `clears`). The builder reads each fact from its wire field and parses no English text to find the class.
 export type InFlightFactClass =
-  | "step" | "retry" | "waitKind" | "queuePosition" | "reviewers" | "inbox"
-  | "capacity" | "quota" | "paused" | "probe" | "reason" | "clears" | "attempt" | "queuePause" | "legacy";
-export type InFlightFact = { class: InFlightFactClass; label: string; detail?: string | null };
+  | "step" | "retry" | "position" | "waitKind" | "queuePosition" | "reviewers" | "inbox"
+  | "capacity" | "quota" | "paused" | "probe" | "reason" | "clears" | "attempt" | "queuePause";
+// `coded` marks a reason whose term comes from the hold code (`merge.code`), so it can be the primary tag.
+export type InFlightFact = { class: InFlightFactClass; label: string; detail?: string | null; term: string | null; coded?: boolean };
+// The five tag groups (docs/design.md 2.3, Tag groups). Each fact class is in exactly one group.
+export type InFlightGroup = "blocker" | "merge" | "review" | "agent" | "limits";
+export const IN_FLIGHT_GROUP: Record<InFlightFactClass, InFlightGroup> = {
+  reason: "blocker", clears: "blocker",
+  step: "merge", retry: "merge", attempt: "merge", position: "merge",
+  reviewers: "review",
+  waitKind: "agent", queuePosition: "agent", inbox: "agent",
+  capacity: "limits", quota: "limits", paused: "limits", probe: "limits", queuePause: "limits",
+};
+// The tag line shows the groups in this order; the details list them Blocker first.
+const TAG_ORDER: readonly InFlightGroup[] = ["merge", "review", "agent", "limits", "blocker"];
+const DETAIL_ORDER: readonly InFlightGroup[] = ["blocker", "merge", "review", "agent", "limits"];
+
+// The term of each hold code (`HOLDS` in workflow/lib/engine/merge-queue.mjs). A code whose term would repeat the stage
+// word has no entry: the stage chip already says it. `checks-pending` repeats only the CI running stage.
+const BLOCKER_KEY = {
+  "no-head": "inFlight.blocker.noHead",
+  draft: "inFlight.blocker.draft",
+  fork: "inFlight.blocker.fork",
+  base: "inFlight.blocker.base",
+  working: "inFlight.blocker.working",
+  "no-approval": "inFlight.blocker.noApproval",
+  reviewers: "inFlight.blocker.reviewers",
+  "no-verdict": "inFlight.blocker.noVerdict",
+  "later-words": "inFlight.blocker.laterWords",
+  "verifier-mismatch": "inFlight.blocker.verifierMismatch",
+  "verifier-needs-user": "inFlight.blocker.verifierNeedsUser",
+  "checks-pending": "inFlight.blocker.checksPending",
+  "no-checks": "inFlight.blocker.noChecks",
+  "runtime-hold": "inFlight.blocker.runtimeHold",
+  paused: "inFlight.blocker.paused",
+  "implementer-turn": "inFlight.blocker.implementerTurn",
+  "implementer-inbox": "inFlight.blocker.implementerInbox",
+  "implementer-needs-user": "inFlight.blocker.implementerNeedsUser",
+  "implementer-waiting": "inFlight.blocker.implementerWaiting",
+  "implementer-paused": "inFlight.blocker.implementerPaused",
+  refused: "inFlight.blocker.refused",
+  "freshness-unknown": "inFlight.blocker.freshnessUnknown",
+} as const;
+const STAGE_CODES: ReadonlySet<string> = new Set(["blocked", "conflicting", "verifier-fail", "checks-red", "verifier-running", "backoff", "syncing"]);
+// The short term of a reason: the term of its hold code, no term for a code that repeats the stage word, else `reason`
+// (no code: an older engine, or a code this client does not know).
+export function blockerTerm(code: string | null | undefined, stage: InFlightStage, t: Translate): string | null {
+  if (!code) return t("inFlight.term.reason");
+  if (STAGE_CODES.has(code) || (code === "checks-pending" && stage === "pending-ci")) return null;
+  return Object.hasOwn(BLOCKER_KEY, code) ? t(BLOCKER_KEY[code as keyof typeof BLOCKER_KEY]) : t("inFlight.term.reason");
+}
 type AdmissionFact = {
   kind?: string | null; role?: string | null; busy?: number | null; cap?: number | null;
   provider?: string | null; window?: string | null; percent?: number | null;
@@ -96,9 +143,10 @@ function stepFact(n: number, of: number, t: Translate): string {
   if (n >= of) return t("inFlight.fact.step3", { n, of });
   return t("inFlight.fact.step1", { n, of });
 }
+const retryMinutes = (until: string, now: number): number => Math.max(1, Math.ceil((Date.parse(until) - now) / 60_000));
 function stepOrRetry(stage: InFlightStage, merge: InFlightMerge | null, now: number, t: Translate): string | null {
   if (merge?.step) return stepFact(merge.step.n, merge.step.of, t);
-  if (stage === "backing-off" && merge?.until) return t("inFlight.fact.retryIn", { minutes: Math.max(1, Math.ceil((Date.parse(merge.until) - now) / 60_000)) });
+  if (stage === "backing-off" && merge?.until) return t("inFlight.fact.retryIn", { minutes: retryMinutes(merge.until, now) });
   return null;
 }
 function legacyHoldFacts(stage: InFlightStage, merge: InFlightMerge | null, out: string[], t: Translate): void {
@@ -156,8 +204,8 @@ const textOf = (v: unknown): string => (typeof v === "string" ? v : "");
 // The typed facts of a card (docs/design.md 2.3.0). The builder reads the structured wire facts first and drops the
 // repeats named in the inventory: capacity shows once (the wait fact wins over the inbox refusal), quota and a pause
 // for one provider merge into one tag, and the nested quota text inside a pause string adds no second tag. A reviewer
-// wait shows as one tag and the approval hint stays in the full text only. A row with no structured fact returns the
-// legacy text facts, which render as the current joined line.
+// wait shows as one tag and the approval hint stays in the full text only. A row with no structured fact (an older
+// engine) gets the same classes from its plain wire fields.
 export type InFlightFactsInput = {
   stage: InFlightStage; merge: InFlightMerge | null; now: number; t: Translate;
   wait?: InFlightWait | null; timeZone?: string; locale?: string;
@@ -174,16 +222,28 @@ const ctxEmit = (ctx: FactCtx, key: string, fact: InFlightFact): void => {
   ctx.out.push(fact);
 };
 function emitHead(ctx: FactCtx): void {
-  const head = stepOrRetry(ctx.stage, ctx.merge, ctx.now, ctx.t);
-  if (head) ctxEmit(ctx, `step:${head}`, { class: ctx.merge?.step ? "step" : "retry", label: head });
+  const { stage, merge, now, t } = ctx;
+  const head = stepOrRetry(stage, merge, now, t);
+  if (!head) return;
+  if (merge?.step) {
+    const term = merge.step.n === 2 ? t("inFlight.term.step2", { n: merge.step.n, of: merge.step.of }) : head;
+    ctxEmit(ctx, `step:${head}`, { class: "step", label: head, term });
+  } else ctxEmit(ctx, `step:${head}`, { class: "retry", label: head, term: t("inFlight.term.retry", { minutes: retryMinutes(merge?.until ?? "", now) }) });
+}
+// The queue position of a Next row: `#2` on the tag line, `position 2` in the details.
+function emitPosition(ctx: FactCtx): void {
+  const { stage, merge, t } = ctx;
+  if (stage !== "next" || !merge?.position) return;
+  ctxEmit(ctx, "position", { class: "position", label: t("inFlight.row.position", { n: merge.position }), term: t("inFlight.term.position", { n: merge.position }) });
 }
 function emitQueue(ctx: FactCtx): void {
   const { stage, wait, t } = ctx;
   if (stage !== "queued" || !wait) return;
-  ctxEmit(ctx, `waitKind:${wait.kind}`, { class: "waitKind", label: t(WAIT_KIND_KEY[wait.kind]) });
+  const kind = t(WAIT_KIND_KEY[wait.kind]);
+  ctxEmit(ctx, `waitKind:${wait.kind}`, { class: "waitKind", label: kind, term: wait.kind === "sync" ? t("inFlight.term.wait.sync") : kind });
+  const place = wait.position != null ? t("inFlight.fact.wait.position", { n: wait.position }) : t("inFlight.fact.wait.inbox");
   ctxEmit(ctx, `queuePosition:${wait.position ?? "inbox"}`, {
-    class: "queuePosition",
-    label: wait.position != null ? t("inFlight.fact.wait.position", { n: wait.position }) : t("inFlight.fact.wait.inbox"),
+    class: "queuePosition", label: place, term: wait.position != null ? place : t("inFlight.term.wait.inbox"),
   });
 }
 function emitReviewers(ctx: FactCtx): void {
@@ -193,6 +253,7 @@ function emitReviewers(ctx: FactCtx): void {
     class: "reviewers",
     label: t("inFlight.fact.tag.reviewers", { open: reviewers.open, planned: reviewers.planned, statuses: reviewers.statuses.join(", ") }),
     detail: merge?.why ?? null,
+    term: t("inFlight.term.reviewers", { open: reviewers.open, planned: reviewers.planned }),
   });
 }
 function emitInbox(ctx: FactCtx): void {
@@ -202,16 +263,20 @@ function emitInbox(ctx: FactCtx): void {
     class: "inbox",
     label: t("inFlight.fact.tag.inbox", { count: inbox.count, kinds: inbox.kinds.join(", ") }),
     detail: merge?.why && /event\(s\) waiting/.test(merge.why) ? merge.why : null,
+    term: t("inFlight.term.inbox", { count: inbox.count }),
   });
 }
 function emitCapacity(ctx: FactCtx): void {
   const { capacity, wait, merge, t } = ctx;
   if (!capacity) return;
   const role = textOf(capacity.role);
+  const busy = capacity.busy ?? 0;
+  const cap = capacity.cap ?? 0;
   ctxEmit(ctx, `capacity:${role}`, {
     class: "capacity",
-    label: t("inFlight.fact.tag.capacity", { busy: capacity.busy ?? 0, cap: capacity.cap ?? 0, role }),
+    label: t("inFlight.fact.tag.capacity", { busy, cap, role }),
     detail: (wait?.why && /^capacity:/.test(wait.why) ? wait.why : null) ?? (merge?.why && /^capacity:/.test(merge.why) ? merge.why : null),
+    term: t("inFlight.term.capacity", { busy, cap }),
   });
 }
 const sameFactProvider = (paused: AdmissionFact, quota: AdmissionFact): boolean =>
@@ -248,10 +313,12 @@ function mergedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>, quota: 
 function emitMergedPausedQuota(ctx: FactCtx, detail: string | null): boolean {
   const { paused, quota } = ctx;
   if (!paused || !quota || !sameFactProvider(paused, quota)) return false;
-  ctxEmit(ctx, `pausedQuota:${quota.provider ?? paused.provider ?? ""}`, {
+  const provider = quota.provider ?? paused.provider ?? "";
+  ctxEmit(ctx, `pausedQuota:${provider}`, {
     class: "paused",
     label: mergedTagLabel(ctx, paused, quota),
     detail,
+    term: ctx.t("inFlight.term.pausedQuota", { provider, percent: quota.percent ?? 0 }),
   });
   return true;
 }
@@ -262,6 +329,7 @@ function emitPausedOnly(ctx: FactCtx, detail: string | null): void {
     class: "paused",
     label: pausedTagLabel(ctx, paused),
     detail: detail ?? wait?.why ?? merge?.why ?? null,
+    term: ctx.t("inFlight.term.paused", { provider: paused.provider ?? "" }),
   });
 }
 function emitQuotaOnly(ctx: FactCtx, detail: string | null): void {
@@ -271,6 +339,7 @@ function emitQuotaOnly(ctx: FactCtx, detail: string | null): void {
     class: "quota",
     label: quotaTagLabel(ctx, quota),
     detail,
+    term: ctx.t("inFlight.term.quota", { provider: quota.provider ?? "", percent: quota.percent ?? 0 }),
   });
 }
 function emitPausedQuota(ctx: FactCtx): void {
@@ -293,6 +362,7 @@ function emitProbe(ctx: FactCtx): void {
     class: "probe",
     label: permission ? `${label} · ${permission}` : label,
     detail: wait?.why ?? merge?.why ?? null,
+    term: permission ? t("inFlight.term.probePermission", { provider }) : t("inFlight.term.probe", { provider }),
   });
 }
 const isCovered = (ctx: Pick<FactCtx, "capacity" | "paused" | "quota" | "probe" | "reviewers" | "inbox">, s: string): boolean => {
@@ -304,12 +374,13 @@ const isCovered = (ctx: Pick<FactCtx, "capacity" | "paused" | "quota" | "probe" 
   return false;
 };
 function emitReasons(ctx: FactCtx): void {
-  const { stage, wait, merge } = ctx;
+  const { stage, wait, merge, t } = ctx;
+  // A queued job's reason has no hold code, so its term is `reason`.
   if (stage === "queued" && wait?.why && !isCovered(ctx, wait.why)) {
-    ctxEmit(ctx, `reason:${wait.why}`, { class: "reason", label: wait.why });
+    ctxEmit(ctx, `reason:${wait.why}`, { class: "reason", label: wait.why, term: t("inFlight.term.reason") });
   }
   if (!MOVING_STAGES.includes(stage) && merge?.why && !isCovered(ctx, merge.why) && merge.why !== merge.paused) {
-    ctxEmit(ctx, `reason:${merge.why}`, { class: "reason", label: merge.why });
+    ctxEmit(ctx, `reason:${merge.why}`, { class: "reason", label: merge.why, term: blockerTerm(merge.code, stage, t), coded: Boolean(merge.code) });
   }
 }
 function emitClearsTail(ctx: FactCtx): void {
@@ -317,18 +388,76 @@ function emitClearsTail(ctx: FactCtx): void {
   // A moving stage shows no clears, but it keeps the attempt count and the queue pause like the full text does.
   if (!MOVING_STAGES.includes(stage)) {
     if (merge?.clears) {
-      ctxEmit(ctx, `clears:${merge.clears}`, { class: "clears", label: t("inFlight.fact.clearsWhen", { clears: merge.clears }) });
+      ctxEmit(ctx, `clears:${merge.clears}`, { class: "clears", label: t("inFlight.fact.clearsWhen", { clears: merge.clears }), term: null });
     } else if (stage === "conflict") {
       const label = t("inFlight.fact.conflictClears");
-      ctxEmit(ctx, `clears:${label}`, { class: "clears", label });
+      ctxEmit(ctx, `clears:${label}`, { class: "clears", label, term: null });
     }
   }
   if (merge?.attempts) {
     const label = t("inFlight.fact.attempt", { n: merge.attempts, max: MERGE_ATTEMPTS });
-    ctxEmit(ctx, `attempt:${label}`, { class: "attempt", label });
+    ctxEmit(ctx, `attempt:${label}`, { class: "attempt", label, term: t("inFlight.term.attempt", { n: merge.attempts, max: MERGE_ATTEMPTS }) });
   }
-  if (merge?.paused) ctxEmit(ctx, `queuePause:${merge.paused}`, { class: "queuePause", label: t("inFlight.fact.paused", { reason: merge.paused }) });
+  if (merge?.paused) ctxEmit(ctx, `queuePause:${merge.paused}`, { class: "queuePause", label: t("inFlight.fact.paused", { reason: merge.paused }), term: t("inFlight.term.queuePause") });
 }
+
+// The primary tag of a row (docs/design.md 2.3, Primary and secondary): the index of the fact that the row waits on
+// now, or -1. The first match wins: the moving step (or Next position, or back-off retry), a pause, a probe or quota,
+// capacity, the term of the hold code, then the queue place of a Queued row. A reason without a code is never primary.
+const MOVING_PRIMARY: Partial<Record<InFlightStage, InFlightFactClass>> = { merging: "step", syncing: "step", next: "position", "backing-off": "retry" };
+export function primaryOf(stage: InFlightStage, facts: readonly InFlightFact[], code?: string | null): number {
+  const at = (c: InFlightFactClass) => facts.findIndex((f) => f.class === c && f.term);
+  const movingClass = MOVING_PRIMARY[stage];
+  const moving = movingClass ? at(movingClass) : -1;
+  if (moving >= 0) return moving;
+  for (const c of ["paused", "queuePause", "probe", "quota", "capacity"] as const) {
+    if (at(c) >= 0) return at(c);
+  }
+  if (code === "reviewers" && at("reviewers") >= 0) return at("reviewers");
+  if (code === "implementer-inbox" && at("inbox") >= 0) return at("inbox");
+  const coded = facts.findIndex((f) => f.class === "reason" && f.coded && f.term);
+  if (coded >= 0) return coded;
+  return stage === "queued" ? at("queuePosition") : -1;
+}
+
+// The tag line of a row: the primary fact (it joins the stage chip) and the secondary facts with a term, in group order.
+export function inFlightTags(stage: InFlightStage, facts: readonly InFlightFact[], code?: string | null): { primary: InFlightFact | null; secondary: InFlightFact[] } {
+  const p = primaryOf(stage, facts, code);
+  const secondary = facts.filter((f, i) => i !== p && f.term)
+    .sort((a, b) => TAG_ORDER.indexOf(IN_FLIGHT_GROUP[a.class]) - TAG_ORDER.indexOf(IN_FLIGHT_GROUP[b.class]));
+  return { primary: p >= 0 ? facts[p] : null, secondary };
+}
+
+// The details of an open row: one line for each group that has a fact, Blocker first. Each line holds the full texts of
+// its group, joined by ` · `. The Blocker line keeps the clears text apart, for its own muted line.
+export type InFlightDetail = { group: InFlightGroup; text: string; clears: string | null };
+export function inFlightDetails(facts: readonly InFlightFact[]): InFlightDetail[] {
+  return DETAIL_ORDER.flatMap((group) => {
+    const mine = facts.filter((f) => IN_FLIGHT_GROUP[f.class] === group);
+    if (!mine.length) return [];
+    const texts = [...new Set(mine.filter((f) => f.class !== "clears").map((f) => f.detail ?? f.label))];
+    const clears = mine.filter((f) => f.class === "clears").map((f) => f.label).join(" · ") || null;
+    return [{ group, text: texts.join(" · "), clears }];
+  });
+}
+
+// How many secondary tags fit on the one-line tag line, and the width of the stage chip (docs/design.md 2.3, Overflow).
+// All widths are px, measured on hidden copies, so the result never feeds back into what it measures. `more` is the
+// width of the `+N` count tag and `floor` the narrowest chip that keeps 48 px of its primary term. `line` is 0 until the
+// line is measured: every tag then shows, and the line clips the rest.
+export type TagWidths = { line: number; chip: number; floor?: number; tags: readonly number[]; more: number; gap: number };
+export function fitTags({ line, chip, floor = 0, tags, more, gap }: TagWidths): { shown: number; chip: number } {
+  if (line <= 0 || tags.reduce((s, w) => s + gap + w, chip) <= line) return { shown: tags.length, chip };
+  if (!tags.length) return { shown: 0, chip: Math.max(floor, line) };
+  let used = chip;
+  let k = 0;
+  while (k < tags.length && used + gap + tags[k] + gap + more <= line) {
+    used += gap + tags[k];
+    k++;
+  }
+  return { shown: k, chip: Math.max(floor, Math.min(chip, line - gap - more)) };
+}
+
 export function inFlightFacts(input: InFlightFactsInput): InFlightFact[] {
   const { stage, merge, now, t, wait, timeZone, locale } = input;
   const reviewers = (merge as { reviewers?: FactCtx["reviewers"] } | null)?.reviewers ?? null;
@@ -342,9 +471,9 @@ export function inFlightFacts(input: InFlightFactsInput): InFlightFact[] {
     probe: probeFactOf(wait ?? null, merge),
     out: [], seen: new Set<string>(),
   };
-  const structured = Boolean(reviewers || inbox || ctx.capacity || ctx.paused || ctx.quota || ctx.probe);
-  if (!structured) return inFlightFullText(stage, merge, now, t, wait).map((label) => ({ class: "legacy", label }));
+  // A row of an older engine has no structured fact: each part still comes from its own wire field.
   emitHead(ctx);
+  emitPosition(ctx);
   emitQueue(ctx);
   emitReviewers(ctx);
   emitInbox(ctx);

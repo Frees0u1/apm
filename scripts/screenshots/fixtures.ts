@@ -374,12 +374,14 @@ const mergeQueue = {
   prs: [
     entry(61, "merging", "merging now", { position: 1, enqueuedAt: ago(12 * minute), step: { n: 3, of: 3, doing: "merging" } }),
     entry(62, "next", "every gate passes; merges when its turn comes", { position: 2, enqueuedAt: ago(8 * minute), clears: "its turn comes (one merge per tick)" }),
-    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { approvedVia: "supervisor", position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString() }),
+    entry(63, "backing-off", "the last merge attempt failed: base branch moved", { approvedVia: "supervisor", position: 3, enqueuedAt: ago(5 * minute), clears: "the back-off ends", attempts: 2, until: new Date(Date.now() + 3 * minute).toISOString(), code: "backoff" }),
     entry(72, "next", "every gate passes; merges when its turn comes", { position: 4, enqueuedAt: ago(2 * minute), approvedHead: "0f9e8d7c6b5a4", needsYou: true, duplicateOf: [60] }),
   ],
   holds: [
     entry(71, "waiting", "no verifier verdict yet (outside APM)", { issue: null, outside: true, linkedBy: "closes", linkedIssue: 710, duplicateOf: [70], clears: "the verifier is started and reports on this head" }),
-    entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold" }),
+    // The back-off and the runtime hold carry a hold code (the `HOLDS` key). The pending checks hold has none, like a
+    // row of an older engine, so the board shows both kinds.
+    entry(67, "held", "a runtime hold on the PR or its issue", { clears: "the maintainer lifts the hold", code: "runtime-hold" }),
     entry(70, "waiting", "rework is blocked on a maintainer decision", { approvedHead: null, approvedBy: null, needsYou: true, clears: "the maintainer answers the blocker" }),
     entry(64, "stale-approval", "approved an older commit", { approvedHead: "0f9e8d7c6b5a4", clears: "a maintainer approves this head" }),
     entry(65, "awaiting-approval", "no maintainer approval yet", { approvedHead: null, approvedBy: null, clears: "a maintainer approves this head" }),

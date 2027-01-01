@@ -2,8 +2,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { t } from "../client/i18n/index.ts";
-import { actedCards, inFlightFacts as factsWith, inFlightShown, type InFlightActed, type InFlightFactsInput } from "../client/in-flight.ts";
+import { createI18n, t } from "../client/i18n/index.ts";
+import { CATALOGS } from "../client/i18n/catalogs/index.ts";
+import { actedCards, blockerTerm, fitTags, IN_FLIGHT_GROUP, inFlightDetails, inFlightFacts as factsWith, inFlightShown, inFlightTags, primaryOf, type InFlightActed, type InFlightFactsInput } from "../client/in-flight.ts";
 import { dropNeeds, needsPrKeys, type NeedsYouModel } from "../client/needs-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { InFlightRow } from "../shared/panel.ts";
@@ -105,30 +106,27 @@ test("A stand-in PR replaces only its own repository's issue", () => {
 
 test("AC-5: a merge-queue row shows its step, retry, reason, attempts and the queue's pause once each", () => {
   assert.deepEqual(inFlightFacts("coding", null, NOW), []);
-  assert.deepEqual(inFlightFacts("next", merge({ position: 2 }), NOW), [], "the chip and the position say it");
+  assert.deepEqual(inFlightFacts("next", merge({ position: 2 }), NOW), [{ class: "position", label: "position 2", term: "#2" }], "a Next row carries its queue position");
   assert.deepEqual(labels(inFlightFacts("syncing", merge({ step: { n: 1, of: 3, doing: "syncing with main" } }), NOW)), ["1/3"]);
   assert.deepEqual(labels(inFlightFacts("syncing", merge({ step: { n: 2, of: 3, doing: "waiting for CI on abc123" } }), NOW)), ["2/3 waiting for CI"]);
   assert.deepEqual(labels(inFlightFacts("merging", merge({ step: { n: 3, of: 3, doing: "merging" } }), NOW)), ["3/3"]);
   const until = new Date(NOW + 4 * 60_000 - 1000).toISOString();
   assert.deepEqual(labels(inFlightFacts("backing-off", merge({ until, why: "base branch moved", attempts: 2 }), NOW)), ["retry in 4 m", "base branch moved", "attempt 2 of 5"]);
   assert.deepEqual(labels(inFlightFacts("held", merge({ why: "a runtime hold" }), NOW)), ["a runtime hold"]);
-  assert.deepEqual(labels(inFlightFacts("held", merge({ why: "main is red", paused: "main is red" }), NOW)), ["main is red"], "a held reason that is the pause shows once");
+  assert.deepEqual(labels(inFlightFacts("held", merge({ why: "main is red", paused: "main is red" }), NOW)), ["paused: main is red"], "a held reason that is the pause shows once, as the queue pause");
   assert.deepEqual(labels(inFlightFacts("next", merge({ paused: "main is red" }), NOW)), ["paused: main is red"]);
   assert.deepEqual(inFlightFacts("merging", merge({ why: "merging now" }), NOW), [], "a moving stage shows no reason");
   assert.deepEqual(inFlightFacts("next", merge({ why: "ready", clears: "x" }), NOW), [], "a moving stage shows no clears");
-  for (const facts of [
-    inFlightFacts("syncing", merge({ step: { n: 1, of: 3, doing: "x" } }), NOW),
-    inFlightFacts("held", merge({ why: "a runtime hold" }), NOW),
-  ]) {
-    assert.ok(facts.every((f) => f.class === "legacy"), "a row with no structured fact returns legacy text facts");
-  }
+  // A row with no structured fact (an older engine) gets its classes from the wire fields, with no legacy line.
+  assert.deepEqual(classes(inFlightFacts("syncing", merge({ step: { n: 1, of: 3, doing: "x" } }), NOW)), ["step"]);
+  assert.deepEqual(classes(inFlightFacts("held", merge({ why: "a runtime hold" }), NOW)), ["reason"]);
 });
 
 test("#1938 AC-1/AC-6: a held or waiting row shows why and what clears it, once", () => {
   const hold = merge({ why: "Working, but Manual: no agent hands over", clears: "you remove Working, or hand the issue back to APM" });
   assert.deepEqual(labels(inFlightFacts("held", hold, NOW)), ["Working, but Manual: no agent hands over", "clears when you remove Working, or hand the issue back to APM"]);
   assert.deepEqual(labels(inFlightFacts("coding", merge({ why: "checks pending", clears: "the checks finish" }), NOW)), ["checks pending", "clears when the checks finish"]);
-  assert.deepEqual(labels(inFlightFacts("held", merge({ why: "main is red", clears: null, paused: "main is red" }), NOW)), ["main is red"], "no clears: none shown");
+  assert.deepEqual(labels(inFlightFacts("held", merge({ why: "main is red", clears: null, paused: "main is red" }), NOW)), ["paused: main is red"], "no clears: none shown");
   assert.deepEqual(labels(inFlightFacts("held", merge({ why: "a runtime hold" }), NOW)), ["a runtime hold"], "an older feed has no clears");
 });
 
@@ -138,24 +136,27 @@ test("AC-5 (#1882): a PR in Recently merged is no In flight row and no stand-in"
   assert.deepEqual(prs(inFlightShown([{ ...sources[0], recentlyMerged: [] }], new Set())).sort(), [1, 2, 3], "without a merge PR 2 stays");
 });
 
-test("#2435: InFlightRowView renders two lines (title on line 1; chip, position, tags and fields on line 2)", () => {
+// The row is a horizontal container. The press target holds the title line, a tag line that never wraps while
+// the row is closed, and the details. The expand control is its sibling (never a child), with the expanded state. The
+// tags are measured on hidden copies that screen readers skip.
+test("#2796 AC-4/AC-5: the row press and the expand control are siblings; the tag line does not wrap; hidden copies measure", () => {
   const src = readFileSync(new URL("../client/InFlight.tsx", import.meta.url), "utf8");
-  const rowStart = src.indexOf("function InFlightRowView(");
-  const chipStart = src.indexOf("function StageChip(");
-  assert.ok(rowStart > 0 && chipStart > rowStart);
-  const rowBody = src.slice(rowStart, chipStart);
-  assert.match(rowBody, /<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}\s+style=\{\{ minHeight: 44,[^}]+\}\}>/);
-  assert.doesNotMatch(rowBody, /<Press[^>]*flexDirection:\s*"row"/, "outer Press stacks two lines vertically");
-  assert.doesNotMatch(rowBody, /<View style=\{\{ flex: 1 \}\} \/>/, "no flex spacer pushes the chip to the right");
-  assert.match(rowBody, /inFlightFacts\(\{ stage: row\.stage, merge: row\.merge, now, t, wait: row\.wait, timeZone, locale: getLanguage\(\) \}\)/);
-  assert.match(rowBody, /inFlightFullText\(row\.stage, row\.merge, now, t, row\.wait\)/);
-  assert.match(rowBody, /<FactTag/);
-  assert.match(rowBody, /maxWidth: "100%"/, "a long tag keeps the row width instead of overflowing it");
-  assert.match(rowBody, /<Text numberOfLines=\{1\} style=\{\{ flexShrink: 1,/, "tag text truncates inside the tag");
-  assert.match(rowBody, /\{fields\.map\(\(f\) => f\.label\)\.join\(" · "\)\}/);
-  assert.match(rowBody, /\{legacy\.map\(\(f\) => f\.label\)\.join\(" · "\)\}/);
-  assert.doesNotMatch(rowBody, /facts\.join\(" · "\)/, "tags render as FactTag, not one joined line");
-  assert.match(rowBody, /function FactTag\(\{ text \}/);
+  const rowStart = src.indexOf("function Row(");
+  const rowEnd = src.indexOf("function ExpandControl(");
+  assert.ok(rowStart > 0 && rowEnd > rowStart);
+  const rowBody = src.slice(rowStart, rowEnd);
+  assert.match(rowBody, /<View style=\{\{ flexDirection: "row",[^}]*\}\}>\s*<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}/, "a row container holds the press target");
+  assert.match(rowBody, /<\/Press>\s*\{hasControl \? <ExpandControl open=\{open\} label=\{toggleLabel\} onPress=\{onToggle!\} \/> : null\}/, "the control follows the press target as a sibling");
+  assert.match(rowBody, /flexWrap: open \? "wrap" : "nowrap"/, "the closed tag line stays on one line");
+  assert.match(rowBody, /aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"/, "the hidden copies are hidden from screen readers and presses");
+  assert.match(rowBody, /fitTags\(\{ line, chip: widths\.chip,/);
+  assert.match(rowBody, /<View key=\{measureKey\}/, "the copies mount again only when the terms or the language change");
+  const control = src.slice(rowEnd, src.indexOf("const GROUP_LABEL"));
+  assert.match(control, /<Press accessibilityRole="button" aria-expanded=\{open\} accessibilityState=\{\{ expanded: open \}\} accessibilityLabel=\{label\}/);
+  assert.match(control, /width: 44, minHeight: 44, alignSelf: "stretch"/, "a 44 px column, the full height of the row");
+  const view = src.slice(src.indexOf("function InFlightRowView("), src.indexOf("function Row("));
+  assert.match(view, /inFlightFacts\(\{ stage: row\.stage, merge: row\.merge, now, t, wait: row\.wait, timeZone, locale: getLanguage\(\) \}\)/);
+  assert.match(view, /inFlightFullText\(row\.stage, row\.merge, now, t, row\.wait\)/, "the row label keeps the full joined text");
 });
 
 test("#2527 AC-2: the step never shows the engine doing text or the stage word", () => {
@@ -344,4 +345,132 @@ test("#2638 finding 4: a tag with no reset time or actor shows no dangling segme
   const neitherFacts = inFlightFacts("queued", quotaWith(null), NOW, waitPaused(null), "UTC");
   const neitherTag = neitherFacts.find((f) => f.class === "paused");
   assert.equal(neitherTag?.label, "codex 5-hour 91% · paused", "the paused indicator stays without time or actor");
+});
+
+// Grouped tags in two lines (docs/design.md 2.3).
+const zhI18n = createI18n(CATALOGS);
+zhI18n.setLanguage("zh-CN");
+const tZh = zhI18n.t;
+const card2 = () => {
+  const wait = {
+    kind: "sync" as const, position: 4, why: "capacity: 5 of 5 implementer slots busy",
+    fact: { kind: "capacity" as const, role: "implementer", busy: 5, cap: 5, provider: null, window: null, percent: null, threshold: null, resetsAt: null, by: null },
+  };
+  const m = merge({
+    why: "the implementer has 2 event(s) waiting (review-fix, sync-main)",
+    clears: "the implementer handles its waiting events",
+    code: "implementer-inbox",
+    inbox: {
+      count: 2, kinds: ["review-fix", "sync-main"],
+      refusal: { kind: "quota" as const, role: "implementer", busy: null, cap: null, provider: "codex", window: "5-hour", percent: 91, threshold: 90, resetsAt: "2026-12-30T16:50:44Z", by: null },
+    },
+  });
+  // The wait is paused for the same provider as the quota: the two merge into one tag.
+  const paused = { ...wait, why: null, fact: { ...wait.fact, kind: "paused" as const, provider: "codex", by: "engine", role: null, busy: null, cap: null } };
+  // Card 2 as in 2.3.0: capacity on the wait, a provider pause as the inbox refusal.
+  const card = merge({
+    ...m,
+    inbox: {
+      count: 2, kinds: ["review-fix", "sync-main"],
+      refusal: { kind: "paused" as const, role: null, busy: null, cap: null, provider: "codex", window: null, percent: null, threshold: null, resetsAt: null, by: "engine" },
+    },
+  });
+  return { wait, paused, m, card };
+};
+const tagsOf = (stage: InFlightRow["stage"], facts: ReturnType<typeof factsWith>, code?: string | null) => {
+  const { primary, secondary } = inFlightTags(stage, facts, code);
+  return { primary: primary?.term ?? null, secondary: secondary.map((f) => f.term) };
+};
+
+test("#2796 AC-2: each fact class maps to exactly one of the five groups", () => {
+  const groups = new Set(["blocker", "merge", "review", "agent", "limits"]);
+  const all = ["step", "retry", "position", "waitKind", "queuePosition", "reviewers", "inbox", "capacity", "quota", "paused", "probe", "reason", "clears", "attempt", "queuePause"];
+  assert.deepEqual(Object.keys(IN_FLIGHT_GROUP).sort(), [...all].sort(), "every class has a group, and no class is left over");
+  for (const c of all) assert.ok(groups.has(IN_FLIGHT_GROUP[c as keyof typeof IN_FLIGHT_GROUP]), `${c} is in one of the five groups`);
+  const { wait, m } = card2();
+  const until = new Date(NOW + 3 * 60_000).toISOString();
+  for (const facts of [
+    inFlightFacts("queued", m, NOW, wait, "UTC"),
+    inFlightFacts("backing-off", merge({ until, why: "base moved", clears: "the back-off ends", attempts: 2, code: "backoff" }), NOW),
+    inFlightFacts("reviewing", merge({ why: "waiting for 1 of 1 reviewer (running)", reviewers: { open: 1, planned: 1, statuses: ["running"] } }), NOW),
+  ]) {
+    for (const f of facts) assert.ok(groups.has(IN_FLIGHT_GROUP[f.class]), `${f.class} has a group`);
+  }
+});
+
+test("#2796 AC-3: the primary rule picks at most one primary tag for each stage", () => {
+  const until = new Date(NOW + 3 * 60_000 - 1000).toISOString();
+  const { wait, paused, m } = card2();
+  const cases: [string, InFlightRow["stage"], ReturnType<typeof factsWith>, string | null, string | null][] = [
+    ["moving step", "merging", inFlightFacts("merging", merge({ step: { n: 3, of: 3, doing: "merging" } }), NOW), null, "3/3"],
+    ["syncing step, short", "syncing", inFlightFacts("syncing", merge({ step: { n: 2, of: 3, doing: "x" } }), NOW), "syncing", "2/3 CI"],
+    ["Next position", "next", inFlightFacts("next", merge({ position: 2 }), NOW), null, "#2"],
+    ["back-off retry", "backing-off", inFlightFacts("backing-off", merge({ until, why: "base moved", clears: "x", attempts: 2, code: "backoff" }), NOW), "backoff", "retry 3 m"],
+    ["a pause before capacity", "queued", inFlightFacts("queued", m, NOW, paused, "UTC"), "implementer-inbox", "codex paused 91%"],
+    ["quota before capacity", "queued", inFlightFacts("queued", m, NOW, wait, "UTC"), "implementer-inbox", "codex 91%"],
+    ["capacity", "queued", inFlightFacts("queued", null, NOW, wait), null, "slots 5/5"],
+    ["the term of the hold code", "held", inFlightFacts("held", merge({ why: "a runtime hold on the PR or its issue", clears: "the maintainer lifts the hold", code: "runtime-hold" }), NOW), "runtime-hold", "hold"],
+    ["the reviewers tag for the reviewers code", "reviewing", inFlightFacts("reviewing", merge({ why: "waiting for 1 of 1 reviewer (running)", code: "reviewers", reviewers: { open: 1, planned: 1, statuses: ["running"] } }), NOW), "reviewers", "review 1/1"],
+    ["a queued place", "queued", inFlightFacts("queued", null, NOW, { kind: "fix", position: 3, why: null }), null, "#3 in queue"],
+    ["a code that repeats the stage word", "verifying", inFlightFacts("verifying", merge({ why: "the verifier is still checking head abc", code: "verifier-running" }), NOW), "verifier-running", null],
+    ["a reason without a code (older engine)", "verifying", inFlightFacts("verifying", merge({ why: "checks are pending", clears: "the checks finish" }), NOW), null, null],
+  ];
+  for (const [name, stage, facts, code, want] of cases) {
+    const { primary, secondary } = inFlightTags(stage, facts, code);
+    assert.equal(primary?.term ?? null, want, name);
+    assert.ok(!secondary.includes(primary as never), `${name}: the primary is not also a secondary tag`);
+    assert.ok(primaryOf(stage, facts, code) === (primary ? facts.indexOf(primary) : -1), `${name}: one primary index`);
+  }
+  assert.deepEqual(tagsOf("verifying", inFlightFacts("verifying", merge({ why: "checks are pending", clears: "the checks finish" }), NOW)), { primary: null, secondary: ["reason"] }, "an older reason shows as the secondary tag `reason`");
+});
+
+test("#2796 AC-3/AC-4: card 2 shows short terms in group order, and the clears text has no tag", () => {
+  const { wait, paused, m, card } = card2();
+  const facts = inFlightFacts("queued", card, NOW, wait, "UTC");
+  assert.deepEqual(tagsOf("queued", facts, "implementer-inbox"), { primary: "codex paused", secondary: ["Sync", "#4 in queue", "2 events", "slots 5/5"] });
+  const zh = factsWith({ stage: "queued", merge: card, now: NOW, t: tZh, wait, timeZone: "UTC", locale: "zh-CN" });
+  assert.deepEqual(tagsOf("queued", zh, "implementer-inbox"), { primary: "codex 已暂停", secondary: ["同步", "队列第 4 位", "2 项待办", "名额 5/5"] });
+  assert.deepEqual(tagsOf("queued", inFlightFacts("queued", m, NOW, paused, "UTC"), "implementer-inbox").primary, "codex paused 91%", "a pause and a quota of one provider are one tag");
+  const until = new Date(NOW + 3 * 60_000 - 1000).toISOString();
+  const backoff = inFlightFacts("backing-off", merge({ until, why: "the merge failed: base branch moved", clears: "the back-off ends", attempts: 2, code: "backoff" }), NOW);
+  assert.deepEqual(tagsOf("backing-off", backoff, "backoff"), { primary: "retry 3 m", secondary: ["try 2/5"] }, "the stage code shows no reason tag");
+});
+
+test("#2796 AC-3: a hold code gives its term; a code that repeats the stage word gives none", () => {
+  assert.equal(blockerTerm("no-approval", "held", t), "needs approval");
+  assert.equal(blockerTerm("runtime-hold", "held", t), "hold");
+  for (const code of ["blocked", "conflicting", "verifier-fail", "checks-red", "verifier-running", "backoff", "syncing"]) {
+    assert.equal(blockerTerm(code, "held", t), null, `${code} repeats the stage word`);
+  }
+  assert.equal(blockerTerm("checks-pending", "pending-ci", t), null, "CI running already says it");
+  assert.equal(blockerTerm("checks-pending", "verifying", t), "checks running");
+  assert.equal(blockerTerm(null, "held", t), "reason", "no code: an older engine");
+  assert.equal(blockerTerm("a-new-code", "held", t), "reason", "an unknown code falls back to `reason`");
+  assert.equal(blockerTerm("runtime-hold", "held", tZh), "人工挂起");
+});
+
+test("#2796 AC-5: the details list one line per group, Blocker first, with the clears text apart", () => {
+  const { wait, card } = card2();
+  const details = inFlightDetails(inFlightFacts("queued", card, NOW, wait, "UTC"));
+  assert.deepEqual(details.map((d) => d.group), ["blocker", "agent", "limits"]);
+  assert.equal(details[0].text, "", "the inbox tag covers the reason");
+  assert.equal(details[0].clears, "clears when the implementer handles its waiting events");
+  assert.ok(details[1].text.startsWith("Sync with main · #4 in queue · "), "the full texts of the group");
+  const until = new Date(NOW + 3 * 60_000 - 1000).toISOString();
+  const backoff = inFlightDetails(inFlightFacts("backing-off", merge({ until, why: "the merge failed: base branch moved", clears: "the back-off ends", attempts: 2, code: "backoff" }), NOW));
+  assert.deepEqual(backoff, [
+    { group: "blocker", text: "the merge failed: base branch moved", clears: "clears when the back-off ends" },
+    { group: "merge", text: "retry in 3 m · attempt 2 of 5", clears: null },
+  ]);
+});
+
+test("#2796 AC-4: fitTags shows the tags that fit and counts the rest", () => {
+  const fit = (line: number, chip: number, tags: number[], floor = 0) => fitTags({ line, chip, floor, tags, more: 24, gap: 4 });
+  assert.deepEqual(fit(0, 100, [50, 50]), { shown: 2, chip: 100 }, "not measured yet: every tag, the line clips");
+  assert.deepEqual(fit(300, 100, [50, 50]), { shown: 2, chip: 100 }, "everything fits: no count");
+  assert.deepEqual(fit(200, 100, [50, 50, 50]), { shown: 1, chip: 100 }, "one tag and the count fit: 100+4+50+4+24 = 182");
+  assert.deepEqual(fit(150, 100, [50, 50]), { shown: 0, chip: 100 }, "no tag fits beside the count");
+  assert.deepEqual(fit(100, 160, [50], 90), { shown: 0, chip: 90 }, "a wide chip shrinks to its 48 px floor, and the count still shows");
+  assert.deepEqual(fit(100, 160, [50], 60), { shown: 0, chip: 72 }, "the chip takes the line less the count");
+  assert.deepEqual(fit(100, 160, [], 60), { shown: 0, chip: 100 }, "no tags: the chip takes the line");
 });
