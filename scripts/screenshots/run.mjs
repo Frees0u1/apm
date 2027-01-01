@@ -739,7 +739,10 @@ try {
           const pr = (await link.getAttribute("aria-label"))?.match(/#(\d+)/)?.[1];
           const opened = () => page.evaluate(() => window.__openedUrls ?? []);
           await page.evaluate(() => { window.__openedUrls = []; });
+          // A key press first, so the focus that follows counts as keyboard focus and the ring shows; the picture proves the ring stays.
+          await page.keyboard.press("Shift");
           await link.focus();
+          await page.screenshot({ path: path.join(out, `recently-merged-link-focus-${size}-${theme}.png`) });
           await page.keyboard.press("Enter");
           await page.waitForTimeout(300);
           const byKey = await opened();
