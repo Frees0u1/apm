@@ -26,6 +26,8 @@ import { liveApprovedOnHead } from "./supervisor-approval.mjs";
 import { isNativeQuestion } from "./broker.mjs";
 import { contractChanges, isContractTestFile, normalizeRepoPath } from "./core-contracts.mjs";
 import { toolsFor } from "./providers/index.mjs";
+import { parseCommand, simples } from "./parse-cmd.mjs";
+import { runs, throughXargs, wrapperChain, wrapsCodeString } from "./rules.mjs";
 import { hostContext, answerPermission, bindingHandle, bindingRun, findBindingForPermission, freshDecision, isQuestionAsk, notePermission } from "./engine/permissions.mjs";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
@@ -500,10 +502,46 @@ export function targetPending(dir, run, request) {
   return Boolean(pendingTarget(stateOf(dir), run, request));
 }
 
-// A request that is, or might be, a screen capture needs `eligibleCapture` before the supervisor may allow it. An
-// unreadable subject counts as one: the check fails closed.
+// A request that is, or might be, a screen capture needs `eligibleCapture` before the supervisor may allow it. The words
+// count only where they can name what runs: the program word, and every argument of a runner (the script or target can be
+// any of them) or of a program that runs code from its arguments. A file path or a plain `sed` script does not count. Text
+// the gate cannot read counts as a possible capture: the check fails closed.
 const CAPTURE_WORDS = /screen|capture|snapshot/i;
-const needsCaptureCheck = (subject) => typeof subject !== "string" || subject.trim() === "" || CAPTURE_WORDS.test(subject);
+const RUNNERS = new Set(["npm", "npx", "pnpm", "pnpx", "yarn", "bun", "bunx", "deno", "node", "tsx", "ts-node", "python", "python2", "python3", "make", "just",
+  "sh", "bash", "zsh", "dash", "ksh", "source", ".", "ruby", "perl", "php", "lua", "java", "go", "cargo", "gradle", "mvn", "bundle", "rake"]);
+const RUNS_ARGS = new Set(["eval", "xargs", "parallel", "busybox", "toybox", "awk", "gawk", "mawk", "nawk", "perl", "ruby", "env"]);
+const FIND_EXEC = /^-(?:exec|execdir|ok|okdir)$/;
+// A `sed` word that can run a command: the GNU `e` command, or the `e` flag of `s///`. `-f` reads a script the gate cannot see.
+const SED_EXEC = /(?:^|[;{}\s!$\d])e(?:\s|$|;|})|[/|#,:][gpiImM\d]*e[gpiImM\d]*(?:[;}\s]|$)/;
+const sedRunsCode = (args) => args.some((a) => a === "-f" || /^-[A-Za-z]*f/.test(a) || a.startsWith("--file") || SED_EXEC.test(a));
+const hasCapture = (words) => words.some((w) => CAPTURE_WORDS.test(w));
+
+// One run of a command (wrappers and `sh -c` strings already looked through): does a program or script word name a capture?
+function runMightCapture(w) {
+  const head = String(w[0] ?? "").split("/").pop();
+  const args = w.slice(1);
+  if (CAPTURE_WORDS.test(w[0] ?? "")) return true;
+  if ((RUNNERS.has(head) || RUNS_ARGS.has(head)) && hasCapture(args)) return true;
+  if (head === "find") return args.some((a) => FIND_EXEC.test(a)) && hasCapture(args);
+  return head === "sed" && sedRunsCode(args) && hasCapture(args);
+}
+
+const unreadableSimple = (s) => s.hasSubstitution || s.hasBrace || s.hasHeredoc || s.redirects.some((r) => /<</.test(r.op)) || s.words.length === 0;
+
+function simpleMightCapture(s) {
+  if (unreadableSimple(s)) return true;
+  // The raw program word of each wrapper level (`./scripts/snapshot.sh` keeps its path here).
+  const chain = wrapperChain(s.words).left.map((n) => s.words[s.words.length - n]);
+  if (hasCapture(chain) || chain.some((w) => /[$`]/.test(w))) return true;
+  if ((throughXargs(s.words) || wrapsCodeString(s.words)) && hasCapture(s.words)) return true;
+  return runs(s.words).some(runMightCapture);
+}
+
+export function needsCaptureCheck(subject) {
+  if (typeof subject !== "string" || subject.trim() === "") return true;
+  const tree = parseCommand(subject);
+  return !tree || simples(tree).some(simpleMightCapture);
+}
 
 // Never writes a grant. Refuses a question, a Tier 0 or rule deny (the broker decides again now), `allow` on a held or
 // broker-error wait, any answer on a filing, the supervisor's own requests and any caller but the bound authorized
@@ -590,7 +628,7 @@ export async function answerPermissionGated({ dir, config, store, run, request, 
       if (!current || agent.archived || current.r.backend?.agentId !== target.r.backend?.agentId || current.r.cwd !== target.r.cwd ||
           current.r.provider !== target.r.provider || current.ask?.subject !== target.ask?.subject ||
           !isAuthorizedAgent(dir, paseoAgentId) || !eligibleCapture(engine, current, listed)) {
-        throw refuse("this screen capture is not an eligible fixture capture, or the request changed; the supervisor cannot allow it. The maintainer decides. Do not send allow again: deny with the fix, or answer ask");
+        throw refuse("this request might be a screen capture (a program or script word names screen, capture or snapshot, or the text cannot be read) and is not an eligible fixture capture, or the request changed; the supervisor cannot allow it. The maintainer decides. Do not send allow again: deny with the fix, or answer ask");
       }
     }
     res = await answerPermission(engine, run, request, answer === "allow" ? "once" : "deny", { by, backend, reason: why, resolutionBy: "supervisor" });
