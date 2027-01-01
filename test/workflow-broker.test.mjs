@@ -3317,7 +3317,7 @@ test("the node form of apm-flow counts only for the kit script by real path (#21
     for (const line of ["node /path/x/bin/apm-flow.mjs version", "node /path/x/bin/apm-flow.mjs --version", "node /path/x/bin/apm-flow.mjs --help", "node /path/x/bin/apm-flow.mjs engine --help", "node ./sub/bin/apm-flow.mjs version"]) {
       assert.notEqual(run(role, line).decision, "approve", `${role}: ${line}`);
     }
-    for (const line of [`node ${KIT} version`, `node ${KIT} --version`, `node ${KIT} engine --help`, "apm-flow version", "npx apm-flow version"]) {
+    for (const line of [`node ${KIT} version`, `node ${KIT} --version`, `node ${KIT} engine --help`, "apm-flow version"]) {
       assert.equal(run(role, line).decision, "approve", `${role}: ${line}`);
     }
     // A relative script path that is the kit script counts (a checkout of the installed kit).
@@ -3343,7 +3343,7 @@ test("the node form of apm-flow counts only for the kit script by real path (#21
   assert.deepEqual([run("supervisor", "node bin/apm-flow.mjs merge 5").decision, run("supervisor", "node bin/apm-flow.mjs merge 5").rule], ["deny", "invariant:merge-engine-only"]);
 });
 
-test("a bin/apm-flow.mjs in the worktree is not the kit: the node form is a plain node line for every role", () => {
+test("a bin/apm-flow.mjs in the worktree and the npx form are not the kit: no manifest decision for any role", () => {
   const own = "/r/.worktrees/issue-1/bin/apm-flow.mjs";
   const run = (role, line, extra = {}) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(line), ctx: { ...ctx, ...extra } });
   // The worker can write this file, so the manifest entry of an apm-flow command does not approve it. The same subcommand of
@@ -3355,6 +3355,16 @@ test("a bin/apm-flow.mjs in the worktree is not the kit: the node form is a plai
       assert.ok(!String(d.rule).startsWith("manifest:"), `${role}: ${line} -> ${d.rule}`);
     }
     assert.equal(run(role, `node ${KIT} ${sub}`).decision, "approve", `${role}: kit ${sub}`);
+  }
+  // npx runs a node_modules/.bin/<name> of the directory or a parent first (a worker can write one), else it can fetch a
+  // package of that name: no npx form is the kit, and none gets a manifest decision. Tier 0 still reads its words.
+  for (const role of ["reviewer", "verifier", "planner", "supervisor", "implementer"]) {
+    for (const line of ["npx apm-flow status --json", "npx apm-flow version", "npx apm-flow --version", "npx apm-flow engine --help", `npx node ${KIT} version`, "npx --no-install apm-flow status"]) {
+      const d = run(role, line);
+      assert.notEqual(d.decision, "approve", `${role}: ${line}`);
+      assert.ok(!String(d.rule).startsWith("manifest:"), `${role}: ${line} -> ${d.rule}`);
+    }
+    assert.equal(run(role, "npx apm-flow merge 5").rule, "invariant:merge-engine-only", role);
   }
   // Also when the real path check runs: the worktree file is not the kit file.
   const realpath = (p) => p;

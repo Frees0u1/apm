@@ -119,15 +119,16 @@ const KIT_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".
 // the kit repository, the branch copy of the kit code it imports), so it is not reviewed code. A relative word is taken from
 // the line's directory (ctx.cwd, after a `cd`) or the worktree. A word that expands, holds `~` or has a `..` segment is never
 // trusted. The whole script argument must be the script (`bin/apm-flow.mjs.bak` and `'bin/apm-flow.mjs version'` are other
-// files), and `npx node <script>` is judged the same way. Fail closed: a script word that a variable, a substitution or a
-// brace expanded (ctx.apmScript.rewritten), and a relative one when the directory is not known (after `env -C`, or after a
-// `cd` the broker cannot follow: ctx.apmScript.dirUnknown), are not trusted.
-// Other forms (`apm-flow`, `npx apm-flow`) are not a script path and pass.
+// files). Fail closed: a script word that a variable, a substitution or a brace expanded (ctx.apmScript.rewritten), and a
+// relative one when the directory is not known (after `env -C`, or after a `cd` the broker cannot follow:
+// ctx.apmScript.dirUnknown), are not trusted.
+// `npx` is never trusted (`npx apm-flow`, `npx node <script>`): npm runs a `node_modules/.bin/<name>` of the directory or a
+// parent first, which a worker can write, and else it can fetch a package of that name from the registry.
+// The bare `apm-flow` is not a script path and passes: the shell finds it on the agent's PATH, which no approved line changes.
 function trustedApmScript(cmd, ctx, words) {
   const w = words || cmd.split(/\s+/);
-  const at = w[0] === "npx" ? 1 : 0;
-  if (w[at] === "apm-flow") return true;
-  const word = w[at] === "node" ? w[at + 1] : undefined;
+  if (w[0] === "apm-flow") return true;
+  const word = w[0] === "node" ? w[1] : undefined;
   if (!word || !/^(?:\S*\/)?bin\/apm-flow\.mjs$/.test(word) || ctx.apmScript?.rewritten) return false;
   if (expands(word) || word.includes("~") || word.split("/").includes("..")) return false;
   const relative = !path.isAbsolute(word);
@@ -145,8 +146,8 @@ function kitScript(script, ctx) {
   return real === (ctx.realpath(KIT_SCRIPT) ?? KIT_SCRIPT);
 }
 // `apm-flow <cmd> [<sub>]` (also `node bin/apm-flow.mjs`, `npx apm-flow`): [cmd, sub] or null. It matches a node script path
-// of any directory on purpose: the callers that deny or ask use it, where a broad match is safer. `classifyWords` approves
-// the node form only for a trusted script (`trustedApmScript`).
+// of any directory and the npx form on purpose: the callers that deny or ask use it, where a broad match is safer.
+// `classifyWords` approves only the bare form and the node form of the kit script (`trustedApmScript`).
 export function apmFlowCommand(cmd, words = null) {
   const m = /^(?:npx\s+)?(?:apm-flow|node\s+(?:\S*\/)?bin\/apm-flow\.mjs)(?:\s+(\S+))?(?:\s+-\S+)*(?:\s+([a-z][\w-]*))?/.exec(cmd);
   if (m?.[1] === "repos") {
