@@ -119,11 +119,11 @@ const svg = (name, size) => `<svg width="${size}" height="${size}" viewBox="0 0 
 
 // The strings of both languages. Group labels, stage words and the short terms of docs/design.md 2.3.0a.
 const T = zh ? {
-  title: "进行中", fold: "收起“进行中”", show: (r) => `展开 ${r} 的详情`, hide: (r) => `收起 ${r} 的详情`, open: (r, t) => `打开 ${r} ${t} 的 Agent`,
+  title: "进行中", fold: "收起“进行中”", unfold: "展开“进行中”", show: (r) => `展开 ${r} 的详情`, hide: (r) => `收起 ${r} 的详情`, open: (r, t) => `打开 ${r} ${t} 的 Agent`,
   group: { blocker: "阻塞", merge: "合并", review: "评审", agent: "Agent", limits: "限额" },
   stage: { merging: "合并中", next: "下一个", backingOff: "等待重试", held: "已挂起", queued: "排队中", reviewing: "评审中", coding: "编码中", verifying: "验证中" },
 } : {
-  title: "In flight", fold: "Collapse In flight", show: (r) => `Show details of ${r}`, hide: (r) => `Hide details of ${r}`, open: (r, t) => `Open the agent on ${r} ${t}`,
+  title: "In flight", fold: "Collapse In flight", unfold: "Expand In flight", show: (r) => `Show details of ${r}`, hide: (r) => `Hide details of ${r}`, open: (r, t) => `Open the agent on ${r} ${t}`,
   group: { blocker: "Blocker", merge: "Merge", review: "Review", agent: "Agent", limits: "Limits" },
   stage: { merging: "Merging", next: "Next", backingOff: "Backing off", held: "Held", queued: "Queued", reviewing: "Reviewing", coding: "Coding", verifying: "Verifying" },
 };
@@ -191,7 +191,7 @@ function detailsHtml(r) {
     let v;
     if (g === "blocker") v = fs.map((f) => `${f.reason ? esc(f.reason) : ""}${f.clears ? `<span class="clears">${esc(f.clears)}</span>` : ""}`).join("");
     else v = fs.map((f) => esc(f.full)).join(" · ");
-    return [`<div class="k">${esc(T.group[g])}</div><div class="v">${v}</div>`];
+    return [`<span class="k">${esc(T.group[g])}</span><span class="v">${v}</span>`];
   }).join("");
 }
 
@@ -240,7 +240,10 @@ function fit() {
     const moreEl = line.querySelector(".more");
     moreEl.textContent = `+${hidden}`;
     moreEl.style.display = hidden ? "" : "none";
-    line.querySelector(".chip").style.maxWidth = hidden ? `${chip}px` : "";
+    // The primary term truncates first, and at least 48 px of it stays (2.3.0a, Overflow).
+    const term = row.querySelector(".measure .term");
+    const chipMin = term ? chipW - Math.max(0, term.getBoundingClientRect().width - 48) : chipW;
+    line.querySelector(".chip").style.maxWidth = hidden ? `${Math.max(chip, chipMin)}px` : "";
     row.classList.remove("measuring");
   }
 }
@@ -271,6 +274,7 @@ document.getElementById("fold").addEventListener("click", (e) => {
   const b = e.currentTarget;
   const shown = b.getAttribute("aria-expanded") !== "true";
   b.setAttribute("aria-expanded", String(shown));
+  b.setAttribute("aria-label", shown ? T.fold : T.unfold);
   rowsEl.style.display = shown ? "" : "none";
 });
 addEventListener("resize", fit);
