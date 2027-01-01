@@ -250,7 +250,10 @@ describe("NeedsYou Start discussion wiring", () => {
   it("uses a robot glyph that differs from the supervisor robot and the Bot icon", () => {
     const button = readFileSync("client/CardDiscussButton.tsx", "utf8");
     assert.match(button, /DISCUSS_ICON = "BotMessageSquare"/);
-    assert.notEqual("BotMessageSquare", "Bot");
+    // The agents line and the Engine panel use the plain `Bot` icon, and the supervisor robot is drawn, not an icon name.
+    assert.match(readFileSync("client/Sidebar.tsx", "utf8"), /"Bot"/);
+    assert.match(readFileSync("client/EnginePanel.tsx", "utf8"), /icon="Bot"/);
+    assert.doesNotMatch(readFileSync("client/Robot.tsx", "utf8"), /BotMessageSquare/);
   });
 });
 
