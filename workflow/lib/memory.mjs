@@ -27,15 +27,63 @@ ${Object.values(SECTIONS).map((t) => `## ${t}\n`).join("\n")}`;
 // Equal entries ignore the date, a trailing "(source)", case and punctuation.
 const norm = (s) => s.toLowerCase().replace(/^\d{4}-\d{2}-\d{2}:\s*/, "").replace(/\s*\([^)]*\)[.\s]*$/, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
-// Appends "- YYYY-MM-DD: entry" under the section unless an equivalent entry exists anywhere. Returns { text, added }.
+const suffix = /(\s)\(([^()]+)\)([.\s]*)$/;
+const references = citation => citation.match(/(?:\bPR\s+)?#\d+\b|[\w./-]+\.[\w-]+/gi) ?? [];
+const citedKeys = line => references(suffix.exec(line)?.[2] ?? "").map(key);
+const repeatMarker = /\bsame rule as\s+/i;
+
+function sources(line) {
+  const citation = suffix.exec(line)?.[2] ?? "";
+  const [own, repeat = ""] = citation.split(repeatMarker);
+  return { refs: references(own), targets: repeat.match(/#\d+\b/g) ?? [] };
+}
+const key = ref => ref.replace(/^PR\s+/i, "");
+
+function mergeSources(lines, index, refs) {
+  const old = lines[index];
+  const seen = new Set(citedKeys(old));
+  const fresh = refs.filter(ref => {
+    if (seen.has(key(ref))) return false;
+    seen.add(key(ref));
+    return true;
+  });
+  if (!fresh.length) return;
+  const list = fresh.join(", ");
+  lines[index] = suffix.test(old)
+    ? old.replace(suffix, (_, space, citation, end) => {
+      const updated = repeatMarker.test(citation)
+        ? citation.replace(repeatMarker, marker => `${list}, ${marker}`)
+        : `${citation}, ${list}`;
+      return `${space}(${updated})${end}`;
+    })
+    : old.replace(/[.\s]*$/, end => ` (${list})${end}`);
+  return { line: index + 1, sources: fresh };
+}
+
+// Every target must identify the same single line, even after a prune.
+function repeatIndex(lines, targets) {
+  if (!targets.length) return -1;
+  const citations = lines.map(line => line.startsWith("- ") ? citedKeys(line) : []);
+  const index = citations.findIndex(refs => targets.some(target => refs.includes(target)));
+  if (index < 0 || !targets.every(target => citations[index].includes(target))) return -1;
+  return citations.slice(index + 1).some(refs => targets.some(target => refs.includes(target))) ? -1 : index;
+}
+
+// Append a new rule or extend a matching citation.
 export function addEntry(text, section, entry, date = utcDay(Date.now())) {
   const title = SECTIONS[section];
   if (!title) throw new Error(`section must be one of ${Object.keys(SECTIONS).join(", ")}`);
   const line = entry.replace(/\s+/g, " ").trim();
   if (!line) throw new Error("the entry is empty");
-  const existing = text.split("\n").filter((l) => l.startsWith("- ")).map((l) => norm(l.slice(2)));
-  if (existing.includes(norm(line))) return { text, added: false };
   const lines = text.split("\n");
+  const { refs, targets } = sources(line);
+  const rule = norm(line);
+  const match = lines.findIndex(old => old.startsWith("- ") && norm(old.slice(2)) === rule);
+  const index = match >= 0 ? match : repeatIndex(lines, targets);
+  if (index >= 0) {
+    const merged = mergeSources(lines, index, refs);
+    return merged ? { text: lines.join("\n"), added: false, merged } : { text, added: false };
+  }
   let at = lines.findIndex((l) => l.trim() === `## ${title}`);
   if (at < 0) {
     lines.push("", `## ${title}`, "");
@@ -175,12 +223,14 @@ export function verifierProposals(items, config) {
 // Adds every proposed lesson ({ section, entry }) to the memory text. Returns { text, added }.
 export function collectProposals(text, proposals) {
   let next = text;
+  const merged = [];
   const added = proposals.filter((p) => {
     const out = addEntry(next, p.section, p.entry);
     next = out.text;
+    if (out.merged) merged.push(out.merged);
     return out.added;
   });
-  return { text: next, added };
+  return { text: next, added, merged };
 }
 
 // The verifier's lessons from its latest parsed report on the PR, into a local (untracked) verifier memory that exists.
@@ -192,8 +242,9 @@ export function collectMemoryFile(config, items) {
   const target = memoryFile(root, rel);
   if (!fs.existsSync(target)) return { added: 0, skipped: "no verifier memory file" };
   if (target === path.join(root, rel) && isTracked(root, rel)) return { added: 0, skipped: "the memory is tracked: it changes through a PR" };
-  const { text, added } = collectProposals(fs.readFileSync(target, "utf8"), verifierProposals(items, config));
-  if (added.length) atomicWrite(target, text);
+  // Persist citation updates even when no rule was added.
+  const { text, added, merged } = collectProposals(fs.readFileSync(target, "utf8"), verifierProposals(items, config));
+  if (added.length || merged.length) atomicWrite(target, text);
   const warning = pruneWarning(text);
-  return { added: added.length, ...(warning ? { warning } : {}) };
+  return { added: added.length, ...(merged.length ? { merged: merged.length } : {}), ...(warning ? { warning } : {}) };
 }
