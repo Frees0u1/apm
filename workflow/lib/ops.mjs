@@ -300,7 +300,8 @@ export function issueState(gh, issue, to, { held = null, worker = false } = {}) 
   }
   if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
   if (to === "Working") {
-    if (held) throw new Error(`#${issue} is held (${held}); the maintainer releases it (apm-flow work resume ${issue}, or hold release). Labels left unchanged.`);
+    // A pause is lifted by `work resume`; a plain hold only by `hold release` (work resume refuses it: "not paused").
+    if (held) throw new Error(`#${issue} is ${held.startsWith("paused") ? "paused" : "held"} (${held}); the maintainer releases it (apm-flow ${held.startsWith("paused") ? "work resume" : "hold release"} ${issue}). Labels left unchanged.`);
     const labels = labelNames(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`));
     const items = labels.includes("Blocked") && typeof gh.issueItems === "function" ? gh.issueItems(issue) : [];
     if (labels.includes("Blocked") && !engineBlockedNow(items)) {
