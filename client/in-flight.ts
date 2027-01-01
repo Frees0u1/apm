@@ -380,7 +380,7 @@ function emitReasons(ctx: FactCtx): void {
     ctxEmit(ctx, `reason:${wait.why}`, { class: "reason", label: wait.why, term: t("inFlight.term.reason") });
   }
   if (!MOVING_STAGES.includes(stage) && merge?.why && !isCovered(ctx, merge.why) && merge.why !== merge.paused) {
-    ctxEmit(ctx, `reason:${merge.why}`, { class: "reason", label: merge.why, term: blockerTerm(merge.code, stage, t), coded: Boolean(merge.code) });
+    ctxEmit(ctx, `reason:${merge.why}`, { class: "reason", label: merge.why, term: blockerTerm(merge.code, stage, t), coded: Boolean(merge.code && Object.hasOwn(BLOCKER_KEY, merge.code)) });
   }
 }
 function emitClearsTail(ctx: FactCtx): void {

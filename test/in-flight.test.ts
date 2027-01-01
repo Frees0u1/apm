@@ -414,6 +414,7 @@ test("#2796 AC-3: the primary rule picks at most one primary tag for each stage"
     ["a queued place", "queued", inFlightFacts("queued", null, NOW, { kind: "fix", position: 3, why: null }), null, "#3 in queue"],
     ["a code that repeats the stage word", "verifying", inFlightFacts("verifying", merge({ why: "the verifier is still checking head abc", code: "verifier-running" }), NOW), "verifier-running", null],
     ["a reason without a code (older engine)", "verifying", inFlightFacts("verifying", merge({ why: "checks are pending", clears: "the checks finish" }), NOW), null, null],
+    ["a code this client does not know (newer engine)", "held", inFlightFacts("held", merge({ why: "a new hold", code: "some-new-hold" }), NOW), "some-new-hold", null],
   ];
   for (const [name, stage, facts, code, want] of cases) {
     const { primary, secondary } = inFlightTags(stage, facts, code);
