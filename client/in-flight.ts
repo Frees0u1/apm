@@ -59,7 +59,7 @@ export function actedCards(model: NeedsYouModel | null, acted: ReadonlyMap<numbe
 // One typed fact of an In flight row (docs/design.md 2.3). Each fact names its class, its full text (`label`), the
 // engine text when it says more (`detail`) and its short term for the tag line (`term`; null for a fact with no tag,
 // such as `clears`). The builder reads each fact from its wire field and parses no English text to find the class.
-export type InFlightFactClass =
+type InFlightFactClass =
   | "step" | "retry" | "position" | "waitKind" | "queuePosition" | "reviewers" | "inbox"
   | "capacity" | "quota" | "paused" | "probe" | "reason" | "clears" | "attempt" | "queuePause";
 // `coded` marks a reason whose term comes from the hold code (`merge.code`), so it can be the primary tag.
@@ -430,7 +430,7 @@ export function inFlightTags(stage: InFlightStage, facts: readonly InFlightFact[
 
 // The details of an open row: one line for each group that has a fact, Blocker first. Each line holds the full texts of
 // its group, joined by ` · `. The Blocker line keeps the clears text apart, for its own muted line.
-export type InFlightDetail = { group: InFlightGroup; text: string; clears: string | null };
+type InFlightDetail ={ group: InFlightGroup; text: string; clears: string | null };
 export function inFlightDetails(facts: readonly InFlightFact[]): InFlightDetail[] {
   return DETAIL_ORDER.flatMap((group) => {
     const mine = facts.filter((f) => IN_FLIGHT_GROUP[f.class] === group);
@@ -445,7 +445,7 @@ export function inFlightDetails(facts: readonly InFlightFact[]): InFlightDetail[
 // All widths are px, measured on hidden copies, so the result never feeds back into what it measures. `more` is the
 // width of the `+N` count tag and `floor` the narrowest chip that keeps 48 px of its primary term. `line` is 0 until the
 // line is measured: every tag then shows, and the line clips the rest.
-export type TagWidths = { line: number; chip: number; floor?: number; tags: readonly number[]; more: number; gap: number };
+type TagWidths ={ line: number; chip: number; floor?: number; tags: readonly number[]; more: number; gap: number };
 export function fitTags({ line, chip, floor = 0, tags, more, gap }: TagWidths): { shown: number; chip: number } {
   if (line <= 0 || tags.reduce((s, w) => s + gap + w, chip) <= line) return { shown: tags.length, chip };
   if (!tags.length) return { shown: 0, chip: Math.max(floor, line) };
