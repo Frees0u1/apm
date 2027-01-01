@@ -105,6 +105,12 @@ function holdoutVerdicts(rows) {
   };
 }
 
+// Two entries for one id: Eva's when either says so, unknown when either is unknown, else human.
+function mergeOrigin(a, b) {
+  if (a === "eva" || b === "eva") return "eva";
+  return a === null || b === null ? null : "human";
+}
+
 // The lineage index. An id with two entries is Eva's when either entry says so.
 function indexLineage(entries) {
   const index = new Map();
@@ -114,7 +120,7 @@ function indexLineage(entries) {
     const links = Array.isArray(e.links) ? e.links.filter((l) => typeof l === "string") : [];
     const old = index.get(e.id);
     if (!old) index.set(e.id, { origin, links });
-    else index.set(e.id, { origin: old.origin === "eva" || origin === "eva" ? "eva" : (old.origin ?? origin), links: [...old.links, ...links] });
+    else index.set(e.id, { origin: mergeOrigin(old.origin, origin), links: [...old.links, ...links] });
   }
   return index;
 }
@@ -173,7 +179,8 @@ function checkArgs({ repository, proposals, cases, currentRevision, now, maxRepl
 
 // The replay checks that hold for every proposal:{ ok, reason, passes }. `passes(detector, class)` is the holdout rule.
 function replayGate(replay, { repository, storedAts, now, maxAge }) {
-  if (!replayUsable(replay, repository)) return { ok: false, reason: "replay-missing", passes: () => false };
+  // A replay dated after `now` is not trusted: the clock of its host, or the file, is wrong.
+  if (!replayUsable(replay, repository) || Date.parse(replay.at) > now) return { ok: false, reason: "replay-missing", passes: () => false };
   const at = Date.parse(replay.at);
   let reason = null;
   if (replay.stopped !== null) reason = "replay-stopped";

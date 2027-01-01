@@ -854,13 +854,13 @@ A missing list, or a list that is not a list, throws before any decision.
 |---|---|
 | `invalid` | The record fails validation. |
 | `not-replayed` | The detector is not `doc-links` or `eslint-suppressions`. This covers every failure class and every diagnosis. |
-| `replay-missing` | `replay` is `null`, has another kind, version or repository, or is damaged. |
+| `replay-missing` | `replay` is `null`, has another kind, version or repository, is damaged, or has an `at` later than `now`. |
 | `replay-stopped` | `replay.stopped` is not `null`. |
 | `replay-outdated` | `replay.at` is older than the newest `storedAt` in `cases`. |
 | `replay-expired` | `now - replay.at` is more than the maximum age. |
 | `replay-failed` | The holdout rows of the same detector and class have no `detected` row, or have a `missed`, `falseAlarm` or `unstable` row. |
 | `stale` | `proposal.revision` is not `currentRevision`. |
-| `unknown-origin` | An `issue-` or `pr-` evidence id, or an id reached through links, has no lineage entry or no known origin. A walk of more than 1000 ids also gives this reason. |
+| `unknown-origin` | An `issue-` or `pr-` evidence id, or an id reached through links, has no lineage entry or no known origin. Two entries for one id give Eva's origin if either says `eva`, and an unknown origin if either is unknown. A walk of more than 1000 ids also gives this reason. |
 | `eva-derived` | An evidence id, or an id reached through links, has origin `eva`. The walk is transitive and safe against cycles. |
 | `open-work` | `openWork` holds the key. |
 | `rejected-unchanged` | `decisions` holds the key with the same fingerprint. |

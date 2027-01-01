@@ -80,7 +80,7 @@ test("not-replayed: a failure class or a detector with no replay is rejected, a 
 });
 
 test("replay-missing: no replay, another repository or a damaged replay is rejected", () => {
-  for (const replay of [null, replayOf({ repository: "acme/other" }), replayOf({ kind: "eva.other" }), replayOf({ at: "soon" }), { ...replayOf(), stopped: undefined }, replayOf({ cases: "x" })]) {
+  for (const replay of [null, replayOf({ repository: "acme/other" }), replayOf({ kind: "eva.other" }), replayOf({ at: "soon" }), { ...replayOf(), stopped: undefined }, replayOf({ cases: "x" }), replayOf({ at: at(NOW + HOUR) })]) {
     const out = checkIntake(input({ replay }));
     assert.deepEqual(reasons(out), ["replay-missing"]);
     assert.equal(out.replay, null);
@@ -145,12 +145,24 @@ test("replay-failed: a class with a missed, false alarm or unstable holdout row,
 });
 
 test("replay-failed: an unknown class takes the class of its pair, and one that stays unknown rejects the whole detector", () => {
-  // A missed row has class unknown. Its pair is the detected row of the same class, so it fails that class and no other.
-  const miss = row({ id: "m1", pair: "d1", class: "unknown", outcome: "missed" });
+  // Real pairs: runReplay sets the class by ref, so both rows of a pair have the same class. A holdout miss is a missed detect
+  // row of class unknown, paired with a cleanPass control of class unknown: it rejects every class of the detector.
   const other = [row({ id: "e1", pair: "e2", class: "obsolete-suppression", detector: "eslint-suppressions" }), row({ id: "e2", pair: "e1", class: "unknown", outcome: "cleanPass", detector: "eslint-suppressions" })];
-  const out = checkIntake(input({ proposals: proposalsOf(proposal(), proposal({ detector: "eslint-suppressions", class: "obsolete-suppression" })), replay: replayOf({ cases: [...passingRows(), miss, ...other] }) }));
-  assert.deepEqual(out.rejections.map((r) => [r.detector, r.reason]), [["doc-links", "replay-failed"]]);
+  const both = proposalsOf(proposal(), proposal({ class: "other-class" }), proposal({ detector: "eslint-suppressions", class: "obsolete-suppression" }));
+  const missPair = [row({ id: "m1", pair: "m2", class: "unknown", outcome: "missed" }), row({ id: "m2", pair: "m1", class: "unknown", outcome: "cleanPass" })];
+  const out = checkIntake(input({ proposals: both, replay: replayOf({ cases: [...passingRows(), ...missPair, ...other] }) }));
+  assert.deepEqual(out.rejections.map((r) => [r.detector, r.class, r.reason]), [["doc-links", "missing-local-target", "replay-failed"], ["doc-links", "other-class", "replay-failed"]]);
   assert.equal(out.eligible.length, 1);
+  assert.equal(out.eligible[0].detector, "eslint-suppressions");
+  // A false alarm control has a known class (the ref was found), and its detect row has the same class: only that class fails.
+  const alarm = [row({ id: "a1", pair: "a2", class: "other-class", outcome: "missed" }), row({ id: "a2", pair: "a1", class: "other-class", outcome: "falseAlarm" })];
+  const out1 = checkIntake(input({ proposals: both, replay: replayOf({ cases: [...passingRows(), ...alarm, ...other] }) }));
+  assert.deepEqual(out1.rejections.map((r) => [r.class, r.reason]), [["other-class", "replay-failed"]]);
+  assert.equal(out1.eligible.length, 2);
+  // An unknown row takes the class of its pair when the pair is known.
+  const half = [row({ id: "h1", pair: "h2", class: "unknown", outcome: "unstable" }), row({ id: "h2", pair: "h1", class: "other-class", outcome: "cleanPass" })];
+  const out3 = checkIntake(input({ proposals: both, replay: replayOf({ cases: [...passingRows(), ...half, ...other] }) }));
+  assert.deepEqual(out3.rejections.map((r) => [r.class, r.reason]), [["other-class", "replay-failed"]]);
   // A failing row with no pair in the result stays unknown: every class of its detector is rejected.
   const lost = row({ id: "l1", pair: "gone", class: "unknown", outcome: "unstable" });
   const out2 = checkIntake(input({ proposals: proposalsOf(proposal(), proposal({ detector: "eslint-suppressions", class: "obsolete-suppression" })), replay: replayOf({ cases: [...passingRows(), lost, ...other] }) }));
@@ -215,6 +227,13 @@ test("eva-derived: evidence from an Eva issue, directly or through links, is rej
   // A duplicate entry that says Eva wins over one that says human.
   const dup = checkIntake(input({ proposals: proposalsOf(proposal({ evidence: withEvidence(["issue-1"]) })), lineage: [e("issue-1", "human"), e("issue-1", "eva")] }));
   assert.deepEqual(reasons(dup), ["eva-derived"]);
+  // A duplicate entry with an unknown origin (the openWork word `generated`) makes the id unknown, whatever order the entries have.
+  const mixed = [e("issue-1", "human"), e("issue-1", "generated")];
+  for (const lineage of [mixed, [...mixed].reverse()]) {
+    assert.deepEqual(reasons(checkIntake(input({ proposals: proposalsOf(proposal({ evidence: withEvidence(["issue-1"]) })), lineage }))), ["unknown-origin"]);
+  }
+  // Two human entries pass.
+  assert.equal(checkIntake(input({ proposals: proposalsOf(proposal({ evidence: withEvidence(["issue-1"]) })), lineage: [e("issue-1", "human"), e("issue-1", "human")] })).eligible.length, 1);
 });
 
 test("open-work and rejected-unchanged: an open key, or a decided key with the same fingerprint, is rejected", () => {
