@@ -756,6 +756,8 @@ test("handover rules: the implementer prompt carries the rules with the key off 
   assert.ok(!rolePrompt({ role: "verifier", issue: 12, pr: 30, verify: { head: "b".repeat(40) } }, "run-2", config).includes(marker));
   // The reference file holds the moved rules and SKILL.md and design.md no longer do.
   for (const phrase of ["failed before the fix", "Use a hook to reproduce", "Include all planned images", "read by hand"]) assert.ok(rules.includes(phrase), phrase);
+  const skill = fs.readFileSync(path.join(KIT_ROOT, "..", "skills", "apm-work-issue", "SKILL.md"), "utf8");
+  assert.match(skill, /Inside the engine, do not open that file/);
   for (const file of ["SKILL.md", "references/design.md"]) {
     const text = fs.readFileSync(path.join(KIT_ROOT, "..", "skills", "apm-work-issue", file), "utf8");
     for (const phrase of ["failed before the fix", "Use a hook to reproduce", "Include all planned images", "read by hand"]) assert.ok(!text.includes(phrase), `${file}: ${phrase}`);

@@ -123,15 +123,24 @@ export function rulesAssignment(repo, issue) {
 export const rulesIncluded = (config, repo, issue) =>
   config?.handoverRulesExperiment !== true || !issue || rulesAssignment(repo, issue).arm !== "control";
 
-// Whether `apm-flow corrections` checks test evidence for the PR on `branch`. Only a control-arm issue skips it. An
-// issue that the branch does not name (no `<branchPrefix><n>` form) keeps the check on.
-export function evidenceRequired(config, repo, branch) {
+// The issue a PR is for: its branch `<branchPrefix><n>` or the same name with `/` as `-` (the two names the engine
+// accepts for an issue worktree, engine/worktrees.mjs), else the `Closes #<n>` line of the PR body. null when none.
+export function issueOfPr(prefix, branch, body = "") {
+  const name = String(branch ?? "");
+  for (const p of [prefix, String(prefix).replaceAll("/", "-")]) {
+    const n = p && name.startsWith(p) ? name.slice(p.length) : "";
+    if (/^\d+$/.test(n)) return Number(n);
+  }
+  const closes = String(body ?? "").match(/^\s*Closes\s+#(\d+)\s*$/im);
+  return closes ? Number(closes[1]) : null;
+}
+
+// Whether `apm-flow corrections` checks test evidence for the PR. Only a control-arm issue skips it. A PR whose issue
+// cannot be found keeps the check on.
+export function evidenceRequired(config, repo, branch, body = "") {
   if (config?.handoverRulesExperiment !== true) return true;
-  const prefix = String(config.branchPrefix ?? "");
-  const text = String(branch ?? "");
-  if (!prefix || !text.startsWith(prefix)) return true;
-  const n = text.slice(prefix.length);
-  return !/^\d+$/.test(n) || rulesAssignment(repo, Number(n)).arm !== "control";
+  const issue = issueOfPr(String(config.branchPrefix ?? ""), branch, body);
+  return issue === null || rulesAssignment(repo, issue).arm !== "control";
 }
 
 const armOf = (assignment, version, arms) =>

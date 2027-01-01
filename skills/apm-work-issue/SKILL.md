@@ -16,7 +16,7 @@ One implementer session writes the code for one issue, alone, until the issue re
 
 No agent merges a PR. The engine merges after three facts hold: a maintainer approved the current head, the verifier passed the PR and the checks are green (`workflow/spec/merge.md`). The permission rules refuse `gh pr merge` and `apm-flow merge` for every agent.
 
-Case-only text sits in three reference files. Read the file when its case occurs: Design mode, a design-draft revise, or screenshots for a UI change: [references/design.md](references/design.md). A `ci-fix` or `sync-main` turn, or a red check: [references/ci-and-sync.md](references/ci-and-sync.md). Before you hand back `needs-user` or `split`, or when an issue carries an earlier block: [references/blocked.md](references/blocked.md). Outside the engine, read [references/handover-evidence.md](references/handover-evidence.md) before your first handover. Inside the engine, the prompt carries its rules when they apply.
+Case-only text sits in four reference files. Read the file when its case occurs: Design mode, a design-draft revise, or screenshots for a UI change: [references/design.md](references/design.md). A `ci-fix` or `sync-main` turn, or a red check: [references/ci-and-sync.md](references/ci-and-sync.md). Before you hand back `needs-user` or `split`, or when an issue carries an earlier block: [references/blocked.md](references/blocked.md). Outside the engine, read [references/handover-evidence.md](references/handover-evidence.md) when you claim the issue, before step 3. Inside the engine, do not open that file: use only the rules that your prompt carries.
 
 ## 0. Preflight
 

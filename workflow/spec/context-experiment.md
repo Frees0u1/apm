@@ -95,7 +95,9 @@ Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `
 - Control: the prompt has no such text, and `apm-flow corrections` skips its test-evidence check. The handover preflight is the same in both arms.
 - The verifier text ([`agents/apm-verifier.md`](../../agents/apm-verifier.md)) is the same for both arms, because the verifier measures the result.
 - With the key on, each implementer run record holds `handoverRulesExperiment: {version, arm}`, and `experimentVersion` holds a `rules` hash of the reference file text.
-- `apm-flow corrections` finds the issue from the branch (`<branchPrefix><n>`): the head branch of the PR, or the current branch with `--body-file`. If it cannot find the issue, it keeps the check on.
+- `apm-flow corrections` finds the issue from the branch: the head branch of the PR, or the current branch with `--body-file`. The branch is `<branchPrefix><n>` or the same name with `/` as `-`, the two names the engine accepts for an issue worktree. If the branch does not name the issue, the command uses the `Closes #<n>` line of the PR body. If it cannot find the issue, it keeps the check on.
+- The command reads `handoverRulesExperiment` and `branchPrefix` from the config file of the primary checkout, not from the branch, so an old branch reads the same key as the engine.
+- `SKILL.md` tells an agent inside the engine not to open `handover-evidence.md`, so a control-arm agent does not read the rules.
 
 **Enrollment.** An issue enters when its first implementation turn starts after the deploy. An issue that is already running stays out.
 

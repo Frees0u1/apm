@@ -166,7 +166,7 @@ export async function prCheck(cli) {
       const tables = corrections.parseCorrections(body);
       // The handover rules experiment (workflow/spec/context-experiment.md): with the key off, nothing extra is read.
       const config = repoExperimentKeys(root);
-      const evidence = config.handoverRulesExperiment !== true || experiment.evidenceRequired(config, repoSlug(root), bodyFile ? currentBranch(root) : headRefName);
+      const evidence = config.handoverRulesExperiment !== true || experiment.evidenceRequired(config, repoSlug(root), bodyFile ? currentBranch(root) : headRefName, body);
       problems = corrections.checkCorrections(tables, files, repoCheckNames(root), { evidence });
       const comments = correctionComments(gh, bodyFile ? null : sub);
       if (comments.length) problems.push(...corrections.checkVerifierRows(tables, comments, loadRepoConfig(root)));

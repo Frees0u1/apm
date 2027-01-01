@@ -278,3 +278,17 @@ test("rules experiment: switch off or an unknown issue keeps the rules and the e
   for (const branch of ["main", "", null, undefined, "agent/issue-x", "other/issue-1", `agent/issue-${control}-b`]) assert.equal(evidenceRequired(on, "acme/project", branch), true);
   assert.equal(rulesIncluded(on, "acme/project", null), true);
 });
+
+test("rules experiment: the issue comes from the branch, its dashed form or the Closes line of the body", async () => {
+  const { issueOfPr, rulesAssignment, evidenceRequired } = await import("../workflow/lib/handover-experiment.mjs");
+  assert.equal(issueOfPr("agent/issue-", "agent/issue-12"), 12);
+  assert.equal(issueOfPr("agent/issue-", "agent-issue-12"), 12);
+  assert.equal(issueOfPr("agent/issue-", "feature/x", "text\n\nCloses #34\n"), 34);
+  assert.equal(issueOfPr("agent/issue-", "agent/issue-12", "Closes #34"), 12);
+  for (const [branch, body] of [["feature/x", ""], ["agent/issue-x", "Closes #x"], ["agent/issue-12-b", "see Closes #3 here"], [null, null]]) assert.equal(issueOfPr("agent/issue-", branch, body), null);
+  const on = { handoverRulesExperiment: true, branchPrefix: "agent/issue-" };
+  const control = Array.from({ length: 60 }, (_, i) => i + 1).find((i) => rulesAssignment("acme/project", i).arm === "control");
+  assert.equal(evidenceRequired(on, "acme/project", `agent-issue-${control}`), false);
+  assert.equal(evidenceRequired(on, "acme/project", "feature/x", `Closes #${control}`), false);
+  assert.equal(evidenceRequired(on, "acme/project", "feature/x", ""), true);
+});

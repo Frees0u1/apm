@@ -502,10 +502,17 @@ export function repoCheckNames(root) {
 }
 
 // The keys the handover rules experiment needs, both repository facts, read from the example file alone (no local
-// profile needed), like repoCheckNames. A missing or unreadable file gives the defaults: the experiment is off.
+// profile needed), like repoCheckNames. The file is the one of the primary checkout, not of the branch: an old branch
+// then reads the same key as the engine does. A missing or unreadable file gives the defaults: the experiment is off.
 export function repoExperimentKeys(root) {
   const keys = { handoverRulesExperiment: false, branchPrefix: DEFAULTS.branchPrefix };
-  const { example } = configFiles(root);
+  let home = root;
+  try {
+    home = primaryRoot(root);
+  } catch (e) {
+    ignore("no primary checkout is known: read the config of this checkout", e);
+  }
+  const { example } = configFiles(home);
   if (!example) return keys;
   try {
     const raw = YAML.parse(fs.readFileSync(example, "utf8"));

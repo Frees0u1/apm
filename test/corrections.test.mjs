@@ -242,10 +242,12 @@ test("the CLI skips the evidence check only for a control-arm issue, for <pr> an
       const g = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" });
       assert.equal(g.status, 0, g.stderr);
     };
-    const slug = `local/${path.basename(repo)}`;
+    // The slug comes from the origin URL, so a linked worktree of the repository has the same one.
+    const slug = "acme/widgets";
     const issue = (arm) => Array.from({ length: 60 }, (_, i) => i + 1).find((i) => rulesAssignment(slug, i).arm === arm);
     const [control, treatment] = [issue("control"), issue("treatment")];
     sh("init", "-q");
+    sh("remote", "add", "origin", "https://github.com/acme/widgets.git");
     fs.writeFileSync(path.join(repo, "a.txt"), "a");
     sh("add", ".");
     sh("commit", "-q", "-m", "base");
@@ -290,6 +292,18 @@ else console.log("[]");
     assert.equal(viaPr(treatment).status, 1);
     assert.equal(viaFile(`${control}-x`).status, 1);
     assert.equal(spawnSync(process.execPath, [bin, "corrections", "7"], { cwd: repo, encoding: "utf8", env: { ...env, HEAD_REF: "feature/other" } }).status, 1);
+    // The dashed branch name and a `Closes #n` line find the issue too.
+    sh("checkout", "-q", "-B", `agent-issue-${control}`);
+    assert.equal(spawnSync(process.execPath, [bin, "corrections", "--body-file", bodyFile, "--base", "HEAD~1"], { cwd: repo, encoding: "utf8", env }).status, 0);
+    const closing = { ...env, BODY: `${body}\nCloses #${control}\n`, HEAD_REF: "feature/other" };
+    assert.equal(spawnSync(process.execPath, [bin, "corrections", "7"], { cwd: repo, encoding: "utf8", env: closing }).status, 0);
+    // A linked worktree of an older branch has no key in its own copy; the key of the primary checkout counts.
+    const linked = path.join(dir, "linked");
+    sh("checkout", "-q", "-B", "spare");
+    sh("worktree", "add", "-q", "-B", `agent/issue-${control}`, linked, "HEAD");
+    assert.equal(fs.existsSync(path.join(linked, ".github", "apm", "config.yml")), false);
+    const fromLinked = spawnSync(process.execPath, [bin, "corrections", "--body-file", bodyFile, "--base", "HEAD~1"], { cwd: linked, encoding: "utf8", env });
+    assert.equal(fromLinked.status, 0, fromLinked.stdout + fromLinked.stderr);
     // The PR view reads the head branch in its one call: no extra gh call for the experiment.
     const calls = fs.readFileSync(ghLog, "utf8").split("\n").filter((l) => l.startsWith("pr view 7"));
     assert.ok(calls.length > 0 && calls.every((l) => l === "pr view 7 --json body,baseRefName,headRefName"), calls.join("\n"));
