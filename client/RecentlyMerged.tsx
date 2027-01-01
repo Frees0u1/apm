@@ -8,7 +8,7 @@ import { Animated, Platform, Text, View } from "react-native";
 import { mergedPage } from "../shared/contracts";
 import { MERGED_PAGE, type MergedRow } from "../shared/panel.ts";
 import { age } from "./format";
-import { Chip, InlineError, open as openUrl, Press, TABULAR, useUi } from "./kit";
+import { Btn, Chip, InlineError, open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { useT } from "./i18n";
 import { Group, Title } from "./panel-kit";
@@ -151,14 +151,12 @@ function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; ro
   const subject = compact ? compactTitle(row) : null;
   const minHeight = touch ? 44 : 32;
   const openPr = () => openUrl(`https://github.com/${repo}/pull/${row.pr}`);
-  // On web, a Press with role link has no href for the browser to activate on Enter.
+  // On web, a Press with role link has no href for the browser to activate on Enter. Remove this handler once Press itself handles Enter.
   const webLink = Platform.OS === "web" ? { onKeyDown(e: { key: string; repeat: boolean; preventDefault(): void }) {
     if (e.key === "Enter" && !e.repeat) { e.preventDefault(); openPr(); }
   } } : {};
-  const buttonColor = compact ? c.foreground : c.foregroundMuted;
-  const buttonStyle = compact
-    ? { borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, paddingHorizontal: space[3] }
-    : { paddingHorizontal: space[2] };
+  const followUp = () => onFollowUp(row);
+  const followUpA11y = t("merged.followUpA11y", { pr: row.pr });
   const minWidth = touch ? 44 : 0;
   return (
     <View style={{ paddingHorizontal: space[4], paddingVertical: compact ? space[1] : space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: compact ? 0 : space[1] }}>
@@ -173,13 +171,15 @@ function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; ro
           style={{ flex: 1, minWidth, minHeight, ...(compact ? { paddingTop: space[1], gap: space[1] } : { justifyContent: "center" }) }}>
           <MergedFacts row={row} elapsed={elapsed} prefix={subject?.prefix} />
         </Press>
-        <Press accessibilityRole="button" accessibilityLabel={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)}
-          hitSlop={touch ? undefined : 2}
-          style={{ minHeight, minWidth, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] + optical,
-            borderRadius: radius.control, ...buttonStyle }}>
-          <Icon name="Plus" size={14} color={buttonColor} />
-          <Text style={{ fontSize: type.body.fontSize, fontWeight: compact ? "600" : "500", color: buttonColor }}>{t("merged.followUp")}</Text>
-        </Press>
+        {compact ? (
+          // Compact is always touch: an outlined 44 px button on surface0 (docs/design/recently-merged.md).
+          <Press accessibilityRole="button" accessibilityLabel={followUpA11y} onPress={followUp}
+            style={{ minHeight: 44, minWidth: 44, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] + optical,
+              paddingHorizontal: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
+            <Icon name="Plus" size={14} color={c.foreground} />
+            <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{t("merged.followUp")}</Text>
+          </Press>
+        ) : <Btn kind="quiet" icon="Plus" label={t("merged.followUp")} a11y={followUpA11y} onPress={followUp} />}
       </View>
     </View>
   );
