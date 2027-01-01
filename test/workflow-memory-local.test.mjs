@@ -52,6 +52,10 @@ test("memory: a git-ignored file in the primary checkout is what a worktree read
   assert.equal(cli(tree, "memory", "path").stdout.trim(), path.join(root, REL));
   const add = cli(tree, "memory", "add", "--section", "pitfalls", "--", "- 2026-12-04: a lesson (PR #3)");
   assert.equal(add.status, 0, add.stderr);
+  const repeat = cli(tree, "memory", "add", "--section", "checks", "Other (PR #4, same rule as #3)");
+  assert.equal(repeat.status, 0, repeat.stderr);
+  assert.match(repeat.stdout, /repeats line \d+; added PR #4 to it/);
+  assert.match(fs.readFileSync(path.join(root, REL), "utf8"), /a lesson \(PR #3, PR #4\)/);
   assert.match(fs.readFileSync(path.join(root, REL), "utf8"), /a lesson/);
   assert.ok(!fs.existsSync(path.join(tree, REL)), "nothing written in the worktree");
   assert.equal(cli(tree, "memory", "check").status, 0);

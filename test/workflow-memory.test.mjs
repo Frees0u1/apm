@@ -7,6 +7,22 @@ import { parseConfig } from "../workflow/lib/config.mjs";
 import { cliCopiesCheck, memoryCheck, probeRun } from "../workflow/lib/doctor.mjs";
 import { proposePrune, applyPrune, addEntry, checkMemory, collectMemoryFile, collectProposals, extractProposals, MAX_LINES, TEMPLATE, verifierProposals } from "../workflow/lib/memory.mjs";
 
+
+test("memory: merge sources once on the first matching line", () => {
+  const first = "- 2026-01-01: Check locks (PR #3).";
+  const text = TEMPLATE + first + "\n- 2026-01-02: Other (PR #4)\n";
+  const equal = addEntry(text, "checks", "CHECK locks! (PR #3, src/lock.js)");
+  assert.equal(equal.text, text.replace("#3)", "#3, src/lock.js)"));
+  const entry = "Check order (PR #8, same rule as PR #4, #3)";
+  const result = addEntry(equal.text, "checks", entry);
+  assert.deepEqual(result.merged, { line: text.split("\n").indexOf(first) + 1, sources: ["PR #8"] });
+  assert.equal(result.text, equal.text.replace("lock.js)", "lock.js, PR #8)"));
+  assert.deepEqual(addEntry(result.text, "checks", entry), { text: result.text, added: false });
+  assert.equal(addEntry(text, "checks", "New (PR #9, same rule as #30)").added, true);
+  assert.equal(addEntry(text, "checks", "New (PR #9, same rule as #30, #40)").added, true);
+  assert.deepEqual(collectProposals(text, [{ section: "checks", entry }]).merged, [result.merged]);
+});
+
 test("prune reasons and approved merge targets", () => {
   const text = TEMPLATE + [
     "Never push", "Do not push", "NEVER PUSH!", "Rule (gone.js)", "Run npm test",
@@ -137,6 +153,9 @@ test("memory: collectMemoryFile and verifierProposals accept only a parsed verif
     const saved = fs.readFileSync(file, "utf8");
     assert.match(saved, /From verifier \(PR #2\)/);
     assert.doesNotMatch(saved, /From implementer/);
+    const repeat = { ...verifier, body: verifier.body.replace("From verifier (PR #2)", "From verifier (PR #7)") };
+    assert.deepEqual(collectMemoryFile(config, [repeat]), { added: 0, merged: 1 });
+    assert.match(fs.readFileSync(file, "utf8"), /From verifier \(PR #2, PR #7\)/);
     assert.doesNotMatch(saved, /From invalid block/);
     assert.doesNotMatch(saved, /After block/);
 
