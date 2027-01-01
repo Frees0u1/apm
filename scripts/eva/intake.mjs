@@ -140,6 +140,12 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
   guard();
   state.lock = mods.limits.acquireLock({ env: d.env, slug: opts.repo });
   const reservations = mods.limits.createReservations({ env: d.env, slug: opts.repo, limits, clock: d.clock, signal });
+  // A standing pause covers every key. Stop before any slot is reserved, so that a paused run does not use up the day's ledger.
+  const standing = mods.journal.readPause({ env: d.env, slug: opts.repo, signal });
+  if (standing) {
+    d.out.write(`paused at ${standing.key}: ${standing.reason}; published 0 simulated issue(s); stopped: paused\n`);
+    return 0;
+  }
   const journalOf = () => mods.journal.readJournal({ env: d.env, slug: opts.repo, signal });
   const candidates = candidatesOf(gather(d, opts, mods, signal), journalOf(), mods);
   const inner = mods.journal.createSimulatedPublisher({ env: d.env, slug: opts.repo });

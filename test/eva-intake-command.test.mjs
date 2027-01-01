@@ -344,8 +344,10 @@ test("a standing pause stops the run with exit 0 and names the reason, and a mis
   fs.writeFileSync(path.join(intakeDir(), "paused.json"), `${JSON.stringify({ v: 1, kind: "eva.intake-pause", repository: SLUG, at: at(NOW), key: "k9", reason: "findByKey failed: boom" })}\n`);
   const r = await cmd(fast);
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /paused at k1: paused: findByKey failed: boom/);
+  assert.match(r.out, /paused at k9: findByKey failed: boom.*stopped: paused/);
   assert.equal(fs.existsSync(path.join(intakeDir(), "simulated.json")), false);
+  assert.equal(fs.existsSync(path.join(intakeDir(), "quota.json")), false, "a paused run reserves no slot");
+  fs.rmSync(path.join(intakeDir(), "paused.json"));
   fs.writeFileSync(path.join(tmp, "report.json"), JSON.stringify({ collectors: [] }));
   const none = await cmd(fast);
   assert.equal(none.code, 1);
