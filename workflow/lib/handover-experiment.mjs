@@ -485,21 +485,26 @@ function h1Of(c, t) {
   return { measure: "verifier fails per mature issue", difference, z: denominator > 0 ? difference / denominator : null };
 }
 
-// A rate guardrail breaches when the treatment rate is higher. A `rise` guardrail breaches above a 20% rise.
-function breachOf(control, treatment, rise) {
-  if (control == null || treatment == null) return false;
-  if (!rise) return treatment > control;
+// `any`: breaches when the treatment arm has one case. `rate`: breaches when the treatment rate is higher; a control arm
+// with no data counts as 0. `rise`: breaches above a 20% rise; with no control data there is nothing to compare.
+function breachOf(mode, control, treatment, treatmentNum) {
+  if (mode === "any") return treatmentNum > 0;
+  if (treatment == null) return false;
+  if (mode === "rate") return treatment > (control ?? 0);
+  if (control == null) return false;
   return control > 0 ? treatment / control - 1 > BREACH_RISE : treatment > 0;
 }
 
+const GUARD_MODES = { findings: "any", turns: "rise", cost: "rise", hours: "rise" };
+
 function guardrailsOf(arms) {
-  const rise = new Set(["turns", "cost", "hours"]);
   const entries = GUARDS.map((key) => {
     const cg = arms.control.g[key], tg = arms.treatment.g[key];
     const cm = ratio(cg.num, cg.den), tm = ratio(tg.num, tg.den);
     return [key, {
       control: { ...cg, rate: cm }, treatment: { ...tg, rate: tm },
-      changePercent: cm ? (tm / cm - 1) * 100 : null, breach: breachOf(cm, tm, rise.has(key)),
+      changePercent: cm && tm != null ? (tm / cm - 1) * 100 : null,
+      breach: breachOf(GUARD_MODES[key] ?? "rate", cm, tm, tg.num),
     }];
   });
   return { ...Object.fromEntries(entries), falseBlock: { manual: true, treatment: { num: null, den: arms.treatment.withPr } } };

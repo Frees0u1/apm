@@ -129,7 +129,7 @@ Each guardrail shows a numerator and a denominator for each arm. "In the window"
 | Guardrail | Numerator / denominator | Source | Breach |
 |---|---|---|---|
 | `reverts` | merged PRs reverted within 7 days / merged PRs at least 7 days old | `git log`: a commit whose body says `This reverts commit <merged sha>`, or whose subject is `Revert "… (#<pr>)"` | treatment rate above control |
-| `findings` | merged PRs with a reviewer finding open at merge / merged PRs with a reviewer run | a reviewer run with findings, and no implementer turn after it before the merge (a local proxy) | treatment rate above control |
+| `findings` | merged PRs with a reviewer finding open at merge / merged PRs with a reviewer run | a reviewer run with findings, and no implementer turn after it before the merge (a local proxy) | one case in the treatment arm |
 | `decisions` | decision records for the issue or its PR in the window / mature issues | decision records | treatment mean above control |
 | `turns` | implementer turns / mature issues | run records | rise above 20% |
 | `cost` | implementer cost / merged PRs with complete usage | usage rows | rise above 20% |
@@ -138,7 +138,7 @@ Each guardrail shows a numerator and a denominator for each arm. "In the window"
 | `blocked` | issues with a needs-user run or a `blocked:<n>` decision / mature issues | run records and decisions | treatment rate above control |
 | `falseBlock` | printed as `manual`, with the treatment PR count as denominator | none locally | check by hand |
 
-The change for the last three rises is treatment / control − 1. A merge younger than 7 days counts as pending in `reverts`. If `git log` is not available, the report says so and `reverts` has no data.
+A rate guardrail compares the treatment rate with the control rate. A control arm with no data counts as rate 0. A rise guardrail needs data in both arms: with none in the control arm, it has no comparison and no breach. The change for the rises is treatment / control − 1, and it is empty when an arm has no data. A merge younger than 7 days counts as pending in `reverts`. If `git log` is not available, the report says so and `reverts` has no data.
 
 The result report and the adopt-or-retire decision are tracked by #2801.
 

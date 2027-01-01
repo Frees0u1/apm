@@ -421,3 +421,30 @@ test("rulesReport counts maintainer decisions and blocked issues, and warns when
   assert.match(report.warnings.join("\n"), /2 rules hashes in the treatment arm \(h1, h2\)/);
   assert.equal(report.arms.control.rulesHashes.length, 1);
 });
+
+test("rulesReport: no change figure without treatment data, a rate breach against an empty control, findings breach at one case", () => {
+  const merged = (issue) => ({ kind: "merged", issue, pr: issue + 100, sha: `sha${issue}`, at: day(3) });
+  const reviewer = (issue, findings) => ({ run: `rv${issue}`, role: "reviewer", ref: { issue: null, pr: issue + 100 },
+    times: { started: day(1), ended: day(1) }, result: { findings } });
+  const now = Date.parse(day(40));
+  // Control has cost data, the treatment arm has none: no change figure, no -100%.
+  const runs = [rr("c1", 1, 1, "implement", "control"), rr("t2", 2, 1, "implement", "treatment")];
+  const none = rulesReport(runs, [merged(1), merged(2)], [{ run: "c1", usd: 1 }], [], [], { now });
+  assert.equal(none.guardrails.cost.treatment.rate, null);
+  assert.equal(none.guardrails.cost.changePercent, null);
+  assert.equal(none.guardrails.cost.breach, false);
+  // A revert in the treatment arm counts when no control merge is old enough to compare.
+  const revert = { sha: "r", at: day(6), subject: "Revert x", body: "This reverts commit sha2." };
+  const early = rulesReport([rr("t2", 2, 1, "implement", "treatment")], [merged(2)], [], [], [revert], { now });
+  assert.deepEqual([early.guardrails.reverts.control.den, early.guardrails.reverts.treatment.num], [0, 1]);
+  assert.ok(early.breaches.includes("reverts"));
+  // One open finding in the treatment arm breaches, also when the control rate is higher.
+  const arms = [rr("c1", 1, 1, "implement", "control"), rr("c2", 2, 1, "implement", "control"),
+    rr("t3", 3, 1, "implement", "treatment"), rr("t4", 4, 1, "implement", "treatment")];
+  const reviews = [reviewer(1, [{ file: "a" }]), reviewer(2, [{ file: "a" }]), reviewer(3, [{ file: "a" }]), reviewer(4, [])];
+  const findings = rulesReport([...arms, ...reviews], [1, 2, 3, 4].map(merged), [], [], [], { now });
+  assert.deepEqual([findings.guardrails.findings.control.rate, findings.guardrails.findings.treatment.rate], [1, 0.5]);
+  assert.ok(findings.breaches.includes("findings"));
+  const clean = rulesReport([...arms, ...reviews.slice(0, 2), reviewer(3, []), reviewer(4, [])], [1, 2, 3, 4].map(merged), [], [], [], { now });
+  assert.ok(!clean.breaches.includes("findings"));
+});
