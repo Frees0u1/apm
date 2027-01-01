@@ -4,9 +4,18 @@ import test from "node:test";
 import { compactTitle, hasNewer, hasOlder, mergedDiff, mergedLabel, mergedRows, mergedTags, NO_MERGED, oldestAt, pageOf, withPage } from "../client/recently-merged.ts";
 import { t } from "../client/i18n/index.ts";
 import { mergedPageSchema, mergedRowSchema, type MergedRow } from "../shared/panel.ts";
+import { mergedFixture } from "../scripts/screenshots/merged-fixture.ts";
 
 const row = (pr: number, minute: number): MergedRow => ({ pr, title: `Change ${pr}`, sha: "a".repeat(40), at: new Date(Date.UTC(2026, 11, 24, 10, minute)).toISOString() });
 const prs = (rows: MergedRow[]) => rows.map((r) => r.pr);
+
+test("the Chinese phone fixture exercises a long title without spaces and all three tags", () => {
+  const [first] = mergedFixture(String, "zh-CN");
+  const { title, prefix } = compactTitle(first);
+  assert.equal(prefix, "[codex]");
+  assert.match(title, /^[\p{Script=Han}，]{49,}$/u);
+  assert.equal(mergedTags(first).length, 3);
+});
 
 test("compact titles move only recognized agent prefixes and keep the full PR label", () => {
   const pr = { ...row(9, 50), title: "[Codex] [agy:gemini-3.1]修复合并队列中的排序问题" };

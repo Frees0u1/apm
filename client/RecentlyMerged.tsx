@@ -93,7 +93,10 @@ function Pager({ icon, label, disabled, onPress }: { icon: string; label: string
 function TagChip({ tag }: { tag: MergedTag }) {
   const { c, compact } = useUi();
   const t = useT();
-  const label = tag.kind === "priority" ? tag.text : tag.kind === "epic" ? t("merged.row.epicTag") : String(tag.count);
+  let label: string;
+  if (tag.kind === "priority") label = tag.text;
+  else if (tag.kind === "epic") label = t("merged.row.epicTag");
+  else label = String(tag.count);
   const icon = tag.kind === "rework" ? "RotateCcw" : undefined;
   if (!compact) return <Chip label={label} icon={icon} />;
   return (
@@ -104,12 +107,45 @@ function TagChip({ tag }: { tag: MergedTag }) {
   );
 }
 
-function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; row: MergedRow; first: boolean; now: number; onFollowUp(row: MergedRow): void }) {
-  const { c, compact, touch } = useUi();
-  const t = useT();
+function MergedFacts({ row, elapsed, prefix }: { row: MergedRow; elapsed: string; prefix?: string }) {
+  const { c, compact } = useUi();
   const small = { ...type.meta, fontVariant: TABULAR, color: c.foregroundMuted };
   const diff = mergedDiff(row);
   const tags = mergedTags(row);
+  const line = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[2], rowGap: compact ? space[1] : space[2], minWidth: 0 } as const;
+  const fact = (icon: string, n: number, color: string) => (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[1] }}>
+      <Icon name={icon} size={12} color={color} />
+      <Text style={{ ...small, color }}>{n}</Text>
+    </View>
+  );
+  const chips = tags.map((x) => <TagChip key={x.kind} tag={x} />);
+  return (
+    <>
+      {compact ? (
+        <View style={line}>
+          <Text style={small}>#{row.pr}</Text>
+          {prefix ? <Text style={{ ...small, maxWidth: "100%" }}>{prefix}</Text> : null}
+          <Text style={small}>·</Text>
+          <Text style={small}>{elapsed}</Text>
+        </View>
+      ) : null}
+      {!compact || diff || chips.length ? (
+        <View style={line}>
+          {diff ? fact("GitCommitHorizontal", diff.commits, c.foregroundMuted) : null}
+          {diff ? fact("Plus", diff.additions, c.statusSuccess) : null}
+          {diff ? fact("Minus", diff.deletions, c.statusDanger) : null}
+          {compact && chips.length ? <View style={{ ...line, columnGap: space[1], maxWidth: "100%" }}>{chips}</View> : chips}
+          {!compact ? <Text style={small}>{elapsed}</Text> : null}
+        </View>
+      ) : null}
+    </>
+  );
+}
+
+function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; row: MergedRow; first: boolean; now: number; onFollowUp(row: MergedRow): void }) {
+  const { c, compact, touch } = useUi();
+  const t = useT();
   const elapsed = age(row.at, now);
   const label = mergedLabel(row, elapsed, t);
   const subject = compact ? compactTitle(row) : null;
@@ -119,15 +155,11 @@ function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; ro
   const webLink = Platform.OS === "web" ? { onKeyDown(e: { key: string; repeat: boolean; preventDefault(): void }) {
     if (e.key === "Enter" && !e.repeat) { e.preventDefault(); openPr(); }
   } } : {};
-  const line = { flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: space[2], rowGap: compact ? space[1] : space[2], minWidth: 0 } as const;
-  const fact = (icon: string, n: number, color: string) => (
-    <View style={{ flexDirection: "row", alignItems: "center", gap: compact ? optical : space[1] }}>
-      <Icon name={icon} size={12} color={color} />
-      <Text style={{ ...small, color }}>{n}</Text>
-    </View>
-  );
-  const chips = tags.map((x) => <TagChip key={x.kind} tag={x} />);
   const buttonColor = compact ? c.foreground : c.foregroundMuted;
+  const buttonStyle = compact
+    ? { borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, paddingHorizontal: space[3] }
+    : { paddingHorizontal: space[2] };
+  const minWidth = touch ? 44 : 0;
   return (
     <View style={{ paddingHorizontal: space[4], paddingVertical: compact ? space[1] : space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: compact ? 0 : space[1] }}>
       <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr} {...webLink}
@@ -136,32 +168,15 @@ function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; ro
           {subject ? subject.title : <><Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}</>}
         </Text>
       </Press>
-      <View style={{ ...line, gap: space[2] }}>
+      <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], minWidth: 0 }}>
         <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr} {...webLink}
-          style={{ flex: 1, minWidth: touch ? 44 : 0, minHeight, justifyContent: compact ? "flex-start" : "center", paddingTop: compact ? space[1] : 0, gap: compact ? space[1] : 0 }}>
-          {subject ? (
-            <View style={line}>
-              <Text style={small}>#{row.pr}</Text>
-              {subject.prefix ? <Text style={{ ...small, maxWidth: "100%" }}>{subject.prefix}</Text> : null}
-              <Text style={small}>·</Text>
-              <Text style={small}>{elapsed}</Text>
-            </View>
-          ) : null}
-          {!compact || diff || chips.length ? (
-            <View style={line}>
-              {diff ? fact("GitCommitHorizontal", diff.commits, c.foregroundMuted) : null}
-              {diff ? fact("Plus", diff.additions, c.statusSuccess) : null}
-              {diff ? fact("Minus", diff.deletions, c.statusDanger) : null}
-              {compact && chips.length ? <View style={{ ...line, columnGap: space[1], maxWidth: "100%" }}>{chips}</View> : chips}
-              {!compact ? <Text style={small}>{elapsed}</Text> : null}
-            </View>
-          ) : null}
+          style={{ flex: 1, minWidth, minHeight, ...(compact ? { paddingTop: space[1], gap: space[1] } : { justifyContent: "center" }) }}>
+          <MergedFacts row={row} elapsed={elapsed} prefix={subject?.prefix} />
         </Press>
         <Press accessibilityRole="button" accessibilityLabel={t("merged.followUpA11y", { pr: row.pr })} onPress={() => onFollowUp(row)}
           hitSlop={touch ? undefined : 2}
-          style={{ minHeight, minWidth: touch ? 44 : 0, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] + optical,
-            borderRadius: radius.control, paddingHorizontal: compact ? space[3] : space[2],
-            ...(compact ? { borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 } : null) }}>
+          style={{ minHeight, minWidth, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] + optical,
+            borderRadius: radius.control, ...buttonStyle }}>
           <Icon name="Plus" size={14} color={buttonColor} />
           <Text style={{ fontSize: type.body.fontSize, fontWeight: compact ? "600" : "500", color: buttonColor }}>{t("merged.followUp")}</Text>
         </Press>

@@ -13,6 +13,7 @@ import { agentStats, agentStatsOk, statsCheckouts } from "../../shared/stats.ts"
 import { evaAnswer, statsAnswer, statsFixture } from "./stats-fixtures.ts";
 import { inboxItems } from "../../shared/panel.ts";
 import { requestRowSchema } from "../../shared/request.ts";
+import { mergedFixture } from "./merged-fixture.ts";
 import { failedRow } from "./failed-row-fixture.ts";
 import { machineDecision, machineFixture } from "./machine-fixture.ts";
 
@@ -42,10 +43,11 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
 // recovery-probe and recovery-probe-legacy (a quota recovery probe holds the only provider; use with --views apm),
 // feeds-down (harness.tsx refuses every subscription: each view that waits on one shows its error with Retry),
 // homes-machine and homes-legacy (the APM configuration page in the new and the old layout; use with --views apm-config).
-export const scenario = new URLSearchParams(globalThis.location?.search ?? "").get("scenario") ?? "";
+const params = new URLSearchParams(globalThis.location?.search ?? "");
+export const scenario = params.get("scenario") ?? "";
 // The report day (docs/board.md "Report day"): the zone the harness reports. `?zone=` sets it; `window.__setZone` changes it live.
 // The counts of Today and Supervisor today come from events at fixed ages on both sides of midnight, so a zone switch moves them.
-export const reportZone = { zone: new URLSearchParams(globalThis.location?.search ?? "").get("zone") ?? "Asia/Tokyo" };
+export const reportZone = { zone: params.get("zone") ?? "Asia/Tokyo" };
 const HOUR = 3_600_000;
 const OPENED_AGES = [1, 3, 5, 8, 11, 14, 17, 20, 23, 25];
 const MERGED_AGES = [2, 6, 12, 18, 22, 24];
@@ -367,9 +369,6 @@ const followUpQueued = scenario === "follow-ups-queued" ? [{ role: "follow-up", 
 const entry = (pr: number, stage: string, why: string, over: object = {}) =>
   // The head is the fixture PR's head (pr() above), so the For you model matches a queued PR to its entry.
   ({ pr, issue: pr * 10, title: `Change ${pr}`, head: `abc${pr}00`, approvedHead: `abc${pr}00`, approvedBy: "maintainer", approvedVia: "maintainer", stage, why, clears: null, needsYou: false, attempts: null, until: null, ...over });
-const mergedTitle = new URLSearchParams(globalThis.location?.search ?? "").get("lang") === "zh-CN"
-  ? "[codex] 修复评审人在看板刷新期间要求修改代码时合并队列顺序发生变化的问题，并在刷新后保留当前选中的拉取请求"
-  : "[codex] Keep the merge queue in order when a reviewer requests changes during a board refresh";
 const mergeQueue = {
   v: 2, at: ago(5_000), snapshotAt: ago(40_000), paused: null,
   prs: [
@@ -389,11 +388,7 @@ const mergeQueue = {
     entry(69, "unknown", "the snapshot cut this PR's comments", { partial: true }),
     entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
-  merged: [
-    { pr: 58, issue: 580, title: mergedTitle, sha: "5b7c129aa", at: ago(3 * minute), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
-    { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute), commits: 1, additions: 18, deletions: 4 },
-    { pr: 56, issue: 560, title: "Keep the queue order after a refresh", sha: null, at: ago(25 * minute) },
-  ],
+  merged: mergedFixture(ago, params.get("lang")),
 };
 // Usage history (5-minute samples, newest last): the claude session fills fast, agy's Gemini session sits idle, and the
 // claude weekly window has one reading so no speed.
@@ -917,7 +912,6 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (method === agentStats.name && !(input as { pr?: number } | undefined)?.pr && scenario !== "kept" && scenario !== "pr-agents-stale") return statsAnswer(scenario, statsFixture(scenario), input as Parameters<typeof statsAnswer>[2]);
   if (method === "apm.supervisor.summary" && scenario === "supervisor-error" && supervisorReads++ === 0) throw new Error("apm-flow supervisor summary exited 1");
   if (method === "apm.supervisor.summary" && scenario !== "loading" && scenario !== "kept") return supervisorSummaryNow();
-  // The first page has two rows. The last page has one older row without diff facts or tags.
   if (method === "apm.merged.page") return { rows: mergeQueue.merged.slice(2), more: false };
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
