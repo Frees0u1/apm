@@ -1,5 +1,5 @@
 // The PR body of the review sheet and its images, in body order (docs/design/pr-images-grouping.md). The default body has no
-// table: image 2 is a link, image 3 fails with `access`, image 4 stands after character 1,500. images-one-table has one
+// table and no image text: image 2 is a link, image 3 fails with `access`. images-one-table has one
 // Before and After table. images-tables has an image before any heading, two pipe tables, an HTML table and loose images.
 // `w`, `h` and `hue` draw the fixture picture (imageAnswer); `fail` refuses it.
 type FixtureImage = { caption: string; kind: "asset" | "link"; url: string; w: number; h: number; hue: number; fail?: "access" };
@@ -54,11 +54,9 @@ function imageSets() {
   } satisfies Record<string, { body: string; images: FixtureImage[] }>;
 }
 
+const SETS = imageSets();
 // The body and the images of `scenario`, or the default set.
-export function imageSet(scenario: string) {
-  const sets = imageSets();
-  return sets[scenario as keyof typeof sets] ?? sets[""];
-}
+export const imageSet = (scenario: string) => SETS[scenario as keyof typeof SETS] ?? SETS[""];
 
 // The summary fields of the review sheet: the body and the images as the server sends them.
 export const imageSummary = (scenario: string) => {

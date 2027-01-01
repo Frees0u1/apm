@@ -15,7 +15,7 @@ The pass finds these parts:
    - A paragraph that starts with bold text (`**390 × 844** · …`). The label is the bold text. It joins the heading above it with ` · `, for example `Design comparison · 390 × 844`.
    - The `<summary>` text of a `<details>` block.
    A new heading clears the bold label of the heading above it.
-2. **Pipe table.** A header row with `|` cells, followed by a delimiter row (`|---|`). The table ends at the first line that has no `|`.
+2. **Pipe table.** A header row with `|` cells, followed by a delimiter row (`|---|`). The table ends as in GitHub Flavored Markdown. The end is the first blank line, or a line that starts another block: a heading, a list, a quote or a fence.
 3. **HTML table.** A `<table>` to its `</table>`. Rows are `<tr>`. Header cells are the `<th>` cells of the first row. Data cells are `<td>`.
 4. **Caption.** The alt text of each image. It stays the name of the image.
 
@@ -24,7 +24,7 @@ For each table:
 - **Columns.** The header cell of a column is its column label. The pass removes Markdown marks, links and tags from the label and cuts it to 80 characters. An empty header cell gives no label.
 - **Row labels.** The first column is the label column when none of its cells holds an image. Then the first cell of each row is the row label. Else the rows have no label.
 - **Image columns.** Only columns that hold at least one image show in the section. A text column other than the label column does not show.
-- **Group label.** The section label above the table. A table with no section label gets `Table <n>` (zh-CN: `表 <n>`), where `<n>` counts the tables of the body. Two tables under the same label get that label each. Their bold labels usually tell them apart.
+- **Group label.** The section label above the table. A table with no section label gets `Table <n>` (zh-CN: `表 <n>`), where `<n>` counts the tables that the pass reads, in body order. Two tables under the same label get that label each. Their bold labels usually tell them apart.
 
 An image outside any table goes to a **loose group** with its section label. Loose images before any section label form a group with no label, at the top.
 
