@@ -11,7 +11,10 @@ import { stateOf } from "./state/index.mjs";
 export const SNAPSHOT_VERSION = 1;
 // A snapshot older than this is not used by `status` (the engine refreshes it every tick, 30 s by default).
 export const SNAPSHOT_MAX_AGE_MS = 120_000;
+// Continuation pages ask for PAGE items per list. The first page asks for FIRST_PAGE: GitHub prices a query by the limits
+// it asks for, not by the items that come back, so a small first page keeps a small repository cheap.
 const PAGE = 50;
+export const FIRST_PAGE = 10;
 export const COMMENTS = 50;
 const REVIEWS = 50;
 const REVIEW_COMMENTS = 20;
@@ -21,15 +24,15 @@ const COMMENT = `totalCount nodes{body createdAt url ${AUTHOR}}`;
 // Newest first, the order the REST lists return, so scan() sees the same order either way.
 // withType: issueType is newer GraphQL; a server without it gets the query without it.
 export function snapshotQuery({ withType = true } = {}) {
-  return `query($owner:String!,$name:String!,$issuesAfter:String,$prsAfter:String,$issues:Boolean!,$prs:Boolean!){
+  return `query($owner:String!,$name:String!,$issuesFirst:Int!,$prsFirst:Int!,$issuesAfter:String,$prsAfter:String,$issues:Boolean!,$prs:Boolean!){
   rateLimit{limit remaining resetAt cost}
   repository(owner:$owner,name:$name){
     defaultBranchRef{name target{oid ... on Commit{statusCheckRollup{state contexts(last:50){nodes{__typename ... on CheckRun{name status conclusion databaseId completedAt} ... on StatusContext{context state createdAt}}}}}}}
-    issues(states:OPEN,first:${PAGE},after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
+    issues(states:OPEN,first:$issuesFirst,after:$issuesAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$issues){
       pageInfo{hasNextPage endCursor}
       nodes{number title body createdAt updatedAt lastEditedAt editor{__typename login} ${AUTHOR}${withType ? " issueType{name}" : ""} labels(first:50){nodes{name}} blockedBy(first:20){nodes{number}} parent{number} comments(last:${COMMENTS}){${COMMENT}}}
     }
-    pullRequests(states:OPEN,first:${PAGE},after:$prsAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$prs){
+    pullRequests(states:OPEN,first:$prsFirst,after:$prsAfter,orderBy:{field:CREATED_AT,direction:DESC}) @include(if:$prs){
       pageInfo{hasNextPage endCursor}
       nodes{number title body isDraft headRefName headRefOid baseRefName isCrossRepository mergeable reviewDecision updatedAt ${AUTHOR}
         closingIssuesReferences(first:10){nodes{number}}
@@ -164,7 +167,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
   let main = null;
   let rateLimit = null;
   let withType = true;
-  let vars = { owner, name, issuesAfter: null, prsAfter: null, issues: true, prs: true };
+  let vars = { owner, name, issuesFirst: FIRST_PAGE, prsFirst: FIRST_PAGE, issuesAfter: null, prsAfter: null, issues: true, prs: true };
   let pages = 0;
   while (vars.issues || vars.prs) {
     let res;
@@ -198,6 +201,7 @@ export function fetchSnapshot({ graphql, repo, now = () => Date.now(), identity 
     if (vars.prs) prs.push(...(r.pullRequests?.nodes || []).map(normalizePr));
     vars = {
       ...vars,
+      issuesFirst: PAGE, prsFirst: PAGE,
       issues: Boolean(vars.issues && r.issues?.pageInfo?.hasNextPage), issuesAfter: r.issues?.pageInfo?.endCursor ?? null,
       prs: Boolean(vars.prs && r.pullRequests?.pageInfo?.hasNextPage), prsAfter: r.pullRequests?.pageInfo?.endCursor ?? null,
     };
