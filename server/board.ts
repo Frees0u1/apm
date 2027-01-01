@@ -13,7 +13,8 @@ import { DISPATCHED_STATES, issueChips } from "../shared/chips.ts";
 import { agentsOf, type CachedSnapshotIssue, dispatchOrderOf, engineRecordsOf, repoAgents, repoSnapshot } from "./agents.ts";
 import { progressOf } from "../shared/progress.ts";
 import { detailLoader, type Comment } from "./detail-batch.ts";
-import { imagesOf, readPrImage } from "./pr-images.ts";
+import { readPrImage } from "./pr-images.ts";
+import { groupedImagesOf } from "./pr-image-groups.ts";
 
 type Label = { name: string };
 const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
@@ -540,7 +541,7 @@ export async function summarize(repo: string, number: number) {
     files: d.files.map((f) => f.path),
     verdict: verdictComment(d.comments, d.headRefOid, labelNames(d), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),
-    images: imagesOf(d.body, repo, number),
+    images: groupedImagesOf(d.body, repo, number),
   };
 }
 

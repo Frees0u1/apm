@@ -21,7 +21,7 @@ import { pendingPermissions } from "../workflow/lib/engine/panel.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { permissionStats } from "../workflow/lib/stats.mjs";
-import { answerPermissionGated } from "../workflow/lib/supervisor-gates.mjs";
+import { answerPermissionGated, needsCaptureCheck } from "../workflow/lib/supervisor-gates.mjs";
 import { runSupervisorCli } from "../workflow/lib/supervisor-cli.mjs";
 import { bindAuthorizedAgent, setMode } from "../workflow/lib/supervisor-mode.mjs";
 
@@ -117,7 +117,7 @@ test("#2694: the CLI refuses allow on an ineligible capture or an unreadable sub
     const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: subject || "x" } };
     s.seedRun([q], { ask: { subject } });
     // A request the broker holds keeps its own refusal; every other capture meets the eligibility check.
-    const pattern = subject.startsWith("screencapture") ? /waits for the maintainer/ : /screen capture is not an eligible fixture capture.*deny with the fix, or answer ask/s;
+    const pattern = subject.startsWith("screencapture") ? /waits for the maintainer/ : /might be a screen capture.*not an eligible fixture capture.*deny with the fix, or answer ask/s;
     await assert.rejects(s.call({}), pattern, subject);
     assert.equal(s.responses.length, 0);
     assert.equal(readRun(filesState(s.dir), "run-1").permissions[HOOK.id], "pending");
@@ -128,6 +128,37 @@ test("#2694: the CLI refuses allow on an ineligible capture or an unreadable sub
     assert.equal((await s.call({ answer: "deny", reason: "use a fixture capture" })).answer, "deny");
     assert.equal(s.responses.length, 1);
     assert.equal(s.responses[0].response.behavior, "deny");
+  }
+});
+
+test("#2774: needsCaptureCheck looks at program and script words, not paths or plain sed scripts", () => {
+  for (const s of ["sed -i 's/snapshotMaxAge/x/' src/snapshot.ts", "cp a.txt .apm/tmp/screen-notes.txt", "git diff src/capture.mjs", "find . -name 'snapshot*'"]) {
+    assert.equal(needsCaptureCheck(s), false, s);
+  }
+  for (const s of [
+    "npm run snapshot", "npm run screenshots", "npx capture-it", "node scripts/x-snapshot.mjs", "python3 tools/screen.py", "make snapshot",
+    "./scripts/take-screenshot.sh", "nice npm run snapshot", "bash -c 'npm run snapshot'", "find . -exec screencapture {} \\;",
+    "echo x | xargs snapshot", "eval npm run snapshot", "sed -e 's/a/b/e' snapshot.sh", "sed '1e screencapture' f", "sed -f snapshot.sed f",
+    "caffeinate screencapture -x a.png", "arch -arm64 screencapture a.png", "watch -n1 screencapture a.png", "uv run tools/screen.py",
+    "osascript -e 'do shell script \"screencapture a.png\"'",
+    "export X=screencapture; sh -c '$X'", "env X=screencapture sh -c '$X'", "X=screencapture python3 -c 'import os; os.system(os.environ[\"X\"])'",
+    "echo screencapture > t.sh; sh t.sh", "echo screencapture | xargs -I% %", "echo screencapture | xargs -I% sh -c %",
+    "sed 's_x_screencapture_e' f", "sed 's%a%b%e' snapshot.sh", "sed -n '\\%x%e screencapture' f", "sed 's/a/screencapture/ge' f",
+    "rg --pre screencapture x .", "cat scripts/snapshot.sh | sh", "bash < tools/screen.sh", "echo $(npm run x)", "cat <<EOF\nx\nEOF", "echo 'unterminated", "", "   ", null,
+  ]) {
+    assert.equal(needsCaptureCheck(s), true, String(s));
+  }
+});
+
+test("#2774: allow passes a sed edit that names snapshot in its arguments, and still refuses real captures", async (t) => {
+  const subject = "sed -i 's/snapshotMaxAge/x/' src/snapshot.ts";
+  const s = setup(t);
+  s.seedRun([{ id: HOOK.id, name: "Bash", kind: "tool", input: { command: subject } }], { ask: { subject } });
+  assert.equal((await s.call({})).answer, "once");
+  for (const bad of ["node scripts/x-snapshot.mjs", "npm run snapshot", ""]) {
+    const t2 = setup(t);
+    t2.seedRun([{ id: HOOK.id, name: "Bash", kind: "tool", input: { command: bad || "x" } }], { ask: { subject: bad } });
+    await assert.rejects(t2.call({}), /might be a screen capture/, bad);
   }
 });
 

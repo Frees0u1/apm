@@ -6,9 +6,10 @@ import { parseArgs } from "node:util";
 import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 import { statePath, writeJson } from "../workflow/lib/state.mjs";
-import { handoverReport } from "../workflow/lib/handover-experiment.mjs";
+import { execFileSync } from "node:child_process";
+import { handoverReport, rulesReport } from "../workflow/lib/handover-experiment.mjs";
 import { listRuns } from "../workflow/lib/engine/runs.mjs";
-import { readEvents } from "../workflow/lib/engine/store.mjs";
+import { readEvents, readRecords, DECISIONS } from "../workflow/lib/engine/store.mjs";
 import { parseSince } from "../workflow/lib/stats.mjs";
 
 const model = "claude-sonnet-5-5";
@@ -226,6 +227,46 @@ export function experimentFolder(root, name) {
   return path.join(base, "studies", name);
 }
 
+// Commits of the current branch since `since`, one read-only local `git log` call. null when git or the history is
+// unavailable: the revert guardrail then has no data.
+export function gitCommits(cwd, since) {
+  try {
+    const out = execFileSync("git", ["log", `--since=${new Date(since).toISOString()}`, "--format=%H%x1f%cI%x1f%s%x1f%b%x1e"],
+      { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] });
+    return out.split("\x1e").map((c) => c.replace(/^\n/, "")).filter(Boolean).map((c) => {
+      const [sha, at, subject, body] = c.split("\x1f");
+      return { sha, at, subject, body };
+    });
+  } catch {
+    return null;
+  }
+}
+
+const num = (n, digits = 2) => n == null ? "—" : n.toFixed(digits);
+const share = ({ num: n, den }) => n == null ? `manual/${den}` : `${n}/${den}`;
+
+function displayRules(report) {
+  console.log(`Handover rules experiment · ${report.asOf} · ${report.followUpHours}-hour follow-up per issue`);
+  const { arms, target, h1, guardrails } = report;
+  console.log(`Target: ${target.perArm} mature issues in each arm (control ${target.arms.control}, treatment ${target.arms.treatment})`);
+  console.log(target.reached ? "Every arm has reached the target." : "Not every arm has reached the target. Looks are descriptive only.");
+  for (const warning of report.warnings) console.log(`WARNING: ${warning}`);
+  console.table(Object.fromEntries(Object.entries(arms).map(([arm, a]) => [arm, {
+    enrolled: a.enrolled, mature: a.mature, pending: a.pending, mixed: a.mixed, merged: a.merged,
+    failsPerIssue: num(a.failsPerIssue), failsSd: num(a.failsSd), firstVerifier: `${a.firstPass}/${a.firstVerdicts}`,
+  }])));
+  console.log(`H1 ${h1.measure}: difference ${num(h1.difference)}, z ${num(h1.z)} (adopt only at z < -1.96 with both arms at the target)`);
+  console.log("Verifier fail causes");
+  console.table(Object.fromEntries(Object.entries(arms).map(([arm, a]) => [arm, a.causes])));
+  console.log("Guardrails (numerator/denominator; change is treatment against control)");
+  console.table(Object.fromEntries(Object.entries(guardrails).map(([name, g]) => [name, g.manual
+    ? { control: "—", treatment: share(g.treatment), change: "manual", breach: "manual" }
+    : { control: share(g.control), treatment: share(g.treatment), change: g.changePercent == null ? "—" : `${g.changePercent.toFixed(0)}%`, breach: g.breach ? "BREACH" : "no" }])));
+  console.log("Reviewer findings open at merge is a local proxy. False block has no local source: check it by hand.");
+  console.log(report.breaches.length ? `Breaches: ${report.breaches.join(", ")}` : "Breaches: none");
+  console.log(`Cost sample: ${report.usage.excludedTurns} excluded turns, ${report.usage.invalidLines} malformed transcript lines`);
+}
+
 async function main(args) {
   const { positionals, values } = parseArgs({ args, allowPositionals: true, options: {
     name: { type: "string" }, "allow-excluded": { type: "boolean" }, since: { type: "string" }, json: { type: "boolean" },
@@ -319,7 +360,22 @@ async function main(args) {
     console.log(`Cost sample: ${report.usage.excludedTurns} excluded turns, ${report.usage.invalidLines} malformed transcript lines`);
     return;
   }
-  if (values.since !== undefined || values.json) throw Error("--since and --json are for handover reports");
+  if (action === "rules") {
+    if (positionals.length !== 1 || values.name !== undefined || values["allow-excluded"]) throw Error("Use rules [--since DATE] [--json]");
+    const now = Date.now(), start = parseSince(values.since ?? "all", now);
+    const runs = listRuns(state);
+    const costRuns = runs.filter((r) => r.role === "implementer" && r.handoverRulesExperiment && Date.parse(r.times?.started) >= start);
+    const sample = await collectRunSample(costRuns, projects, new Date(now).toISOString(), { allowIncompleteUsage: true });
+    const report = rulesReport(runs, {
+      events: readEvents(state, { since: start }), usage: sample.rows, decisions: readRecords(state, DECISIONS),
+      commits: gitCommits(root, start), since: start, now,
+    });
+    report.usage = { excludedTurns: sample.rows.filter((r) => r.excluded).length, invalidLines: sample.errors.invalidLines };
+    if (values.json) return console.log(JSON.stringify(report, null, 2));
+    displayRules(report);
+    return;
+  }
+  if (values.since !== undefined || values.json) throw Error("--since and --json are for handover and rules reports");
   if (positionals.length !== (action === "init" ? 5 : 1)) throw Error("Expected init PROFILE FROM TO SINCE or report, optionally with --name NAME");
   const folder = experimentFolder(root, values.name);
   const baseline = path.join(folder, "baseline.json");

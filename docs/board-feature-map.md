@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-163 views, 432 sites.
+164 views, 433 sites.
 
 ## Board
 
@@ -184,11 +184,21 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub. A PR row shows each repeated fact class as one outlined tag and the reason, clears, attempt and queue pause as short fields.
+An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit.
 
 | Name | Kind |
 |---|---|
 | In flight row › Open agent, review or GitHub | control |
+
+## In flight row
+
+Component `ExpandControl` in `client/InFlight.tsx`.
+
+A 44 px column at the right edge of a PR row that has facts. It opens the details: one line for each tag group, with the full texts and the clearing condition.
+
+| Name | Kind |
+|---|---|
+| In flight row › Show or hide details | control |
 
 ## Recently merged
 
@@ -465,7 +475,7 @@ The footer has one row with two zones. Take over or hand back and Open PR are qu
 
 Component `Thumb` in `client/PrImages.tsx`.
 
-The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.
+The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. The images keep the groups of the body: a table shows as rows of cells under their column labels, and the other images as thumbnails under their heading. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.
 
 | Name | Kind |
 |---|---|
@@ -483,7 +493,7 @@ Component `LinkImage` in `client/PrImages.tsx`.
 
 Component `Glass` in `client/ImageViewer.tsx`.
 
-The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.
+The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Previous, Next and the arrow keys move between images in the order on screen. The top bar names the column and the row of a table image, and the group. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.
 
 | Name | Kind |
 |---|---|

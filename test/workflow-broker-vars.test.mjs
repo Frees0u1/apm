@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { decide } from "../workflow/lib/broker.mjs";
-import { fileUrlInTree } from "../workflow/lib/broker-vars.mjs";
+import { fileUrlInTree, isUrlWord } from "../workflow/lib/broker-vars.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
 const wt = "/h/.paseo/worktrees/x/agent-issue-1";
@@ -44,6 +44,13 @@ test("broker: a skill script's target is a page in the worktree, never a network
   assert.notEqual(d(`B="https://example.com"; node ${s} "$B"`).decision, "approve");
   assert.equal(fileUrlInTree(`file://${wt}/.apm/tmp/a%20b/i.html?x=1#h`, wt), true);
   assert.equal(fileUrlInTree(`file://${wt}`, wt), false);
+});
+
+test("broker: isUrlWord needs // or a scheme used without it; a text word with a colon is no URL (#2807)", () => {
+  for (const w of ["expand: hi", "cc:x", "f88559d74-expand: click [a]", "C:\\x", "c: hi", "--label=a:b", "key=x: y", "12:30"]) assert.equal(isUrlWord(w), false, w);
+  for (const w of ["http://a", "HTTPS://a", "ws://a", "data:text/html,x", "javascript:alert(1)", "File:x", "mailto:a@b", "view-source:http://a", "http:example.com", "go: javascript:alert(1)", "goto:http:evil.example", "go: https:\\\\evil.example", "--url:javascript:alert(1)", "--x.y=javascript:x", "a.b=data:x",
+    "chrome:settings", "devtools:x", "chrome-extension:x", "chrome-untrusted:x", "https:\\\\example.com", "wss:a", "--url=https://a", "key=data:x",
+    "go: https://a", "c: https://a", "\tjava\nscript:x", "\u0001 data:x"]) assert.equal(isUrlWord(w), true, w);
 });
 
 test("broker: an assignment is followed only when it is safe", () => {
