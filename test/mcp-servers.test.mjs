@@ -9,7 +9,8 @@ import { coherence, validateRuntimeEntry } from "../shared/config-schema.mjs";
 import { machineProfilesDir, settingsPath } from "../workflow/lib/config/paths.mjs";
 import { applyOverrides, explain, resolveConfig } from "../workflow/lib/config/resolve.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { sessionMcpServers } from "../workflow/lib/engine/mcp-servers.mjs";
+import { isUnsupportedMcpError, mcpForProvider, sessionMcpServers } from "../workflow/lib/engine/mcp-servers.mjs";
+import { providerFor } from "../workflow/lib/providers/index.mjs";
 import * as runs from "../workflow/lib/engine/runs.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -230,4 +231,112 @@ test("AC-6: the key does not change the binding's launch record, so a bound sess
     return implementers.readBinding(filesState(dir), 12).agent.launch;
   };
   assert.deepEqual(await launchOf(true), await launchOf(false));
+}));
+
+// The provider's sessionMcp value decides what the start passes. The claude adapter's value is set for one test.
+const withSupport = (value, vars, fn) => withEnv(vars, async (t) => {
+  const caps = providerFor("claude").capabilities;
+  const old = caps.sessionMcp;
+  caps.sessionMcp = value;
+  t.after(() => {
+    caps.sessionMcp = old;
+  });
+  await fn(t);
+});
+const mcpEvents = (dir, run) => readEvents(dir, { run }).filter((e) => e.kind === "run.mcp");
+
+test("AC-3: sessionMcp unsupported: create gets no mcpServers, run.mcp names the servers only, the start continues", withSupport("unsupported", ENV, async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.config = { ...engine.config, mcp: { servers: SERVERS } };
+  const started = (await tick(engine)).started;
+  assert.equal(started.length, 1);
+  const [agent] = [...mem.agents.values()];
+  assert.equal("mcpServers" in agent.spec, false);
+  assert.equal(runs.readRun(dir, started[0].run).state, "running");
+  assert.deepEqual(mcpEvents(dir, started[0].run).map(({ kind, run, provider, servers, reason }) => ({ kind, run, provider, servers, reason })), [{ kind: "run.mcp", run: started[0].run, provider: "claude", servers: ["docs", "tracker"], reason: "unsupported" }]);
+  for (const f of files(dir)) assert.ok(!fs.readFileSync(f, "utf8").includes(SECRET), `${f} holds the secret`);
+}));
+
+test("AC-4: sessionMcp unknown: the servers are passed and there is no event", withSupport("unknown", ENV, async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.config = { ...engine.config, mcp: { servers: SERVERS } };
+  const started = (await tick(engine)).started;
+  const [agent] = [...mem.agents.values()];
+  assert.deepEqual(Object.keys(agent.spec.mcpServers), ["docs", "tracker"]);
+  assert.deepEqual(mcpEvents(dir, started[0].run), []);
+}));
+
+const refusal = (spec) => Object.assign(new Error(`This provider does not support MCP servers ${JSON.stringify(spec.mcpServers)}`), { code: "UNSUPPORTED_MCP" });
+
+test("AC-5: a backend refusal of mcpServers is retried once without them, with a backend-refused event and no value", withSupport("unknown", ENV, async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.config = { ...engine.config, mcp: { servers: SERVERS } };
+  const real = mem.create.bind(mem);
+  const calls = [];
+  mem.create = (spec) => {
+    calls.push({ key: spec.idempotencyKey, servers: spec.mcpServers ? Object.keys(spec.mcpServers) : null, labels: spec.labels["apm.run"] });
+    if (spec.mcpServers) throw refusal(spec);
+    return real(spec);
+  };
+  const started = (await tick(engine)).started;
+  const run = started[0].run;
+  assert.deepEqual(calls, [{ key: run, servers: ["docs", "tracker"], labels: run }, { key: run, servers: null, labels: run }], "one retry, same key and labels, no servers");
+  assert.equal(mem.agents.size, 1, "one agent");
+  assert.equal(runs.readRun(dir, run).state, "running");
+  assert.deepEqual(mcpEvents(dir, run).map(({ provider, servers, reason }) => ({ provider, servers, reason })), [{ provider: "claude", servers: ["docs", "tracker"], reason: "backend-refused" }]);
+  for (const f of files(dir)) assert.ok(!fs.readFileSync(f, "utf8").includes(SECRET), `${f} holds the secret`);
+}));
+
+test("AC-5: a second refusal is not retried again and keeps the start failure path", withSupport("unknown", ENV, async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.config = { ...engine.config, mcp: { servers: SERVERS } };
+  let n = 0;
+  mem.create = (spec) => {
+    n += 1;
+    throw Object.assign(new Error(`refused: MCP not supported ${JSON.stringify(spec.mcpServers ?? {})} ${SECRET}`), { code: "UNSUPPORTED_MCP" });
+  };
+  await tick(engine);
+  assert.equal(n, 2, "the retry is the only one");
+  const run = runs.readRun(dir, [...runs.listRuns(dir)][0].run);
+  assert.equal(run.state, "failed");
+  assert.match(run.note, /^start failed: /);
+  assert.ok(!JSON.stringify(run).includes(SECRET));
+  for (const f of files(dir)) assert.ok(!fs.readFileSync(f, "utf8").includes(SECRET), `${f} holds the secret`);
+}));
+
+test("AC-5: another create error is not retried without the servers", withSupport("unknown", ENV, async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  engine.config = { ...engine.config, mcp: { servers: SERVERS } };
+  let n = 0;
+  mem.create = () => {
+    n += 1;
+    throw new Error("disk full");
+  };
+  await tick(engine);
+  assert.equal(n, 1);
+  assert.match(runs.readRun(dir, [...runs.listRuns(dir)][0].run).note, /^start failed: disk full/);
+}));
+
+test("AC-5: the unsupported-MCP matcher reads the code, the name or the text, and nothing else", () => {
+  assert.equal(isUnsupportedMcpError(Object.assign(new Error("x"), { code: "UNSUPPORTED_MCP" })), true);
+  assert.equal(isUnsupportedMcpError(Object.assign(new Error("x"), { name: "UnsupportedMcpError" })), true);
+  assert.equal(isUnsupportedMcpError(new Error("Provider codebuddy does not support MCP servers")), true);
+  assert.equal(isUnsupportedMcpError("MCP servers are unsupported here"), true);
+  assert.equal(isUnsupportedMcpError(new Error("provider X does not support mcpServers")), true);
+  assert.equal(isUnsupportedMcpError(new Error("external_mcp is not supported")), true);
+  assert.equal(isUnsupportedMcpError(new Error("providers do not support MCP")), true);
+  for (const code of ["MCP_UNSUPPORTED", "mcp_not_supported", "UNSUPPORTED_MCP"]) assert.equal(isUnsupportedMcpError(Object.assign(new Error("x"), { code })), true, code);
+  assert.equal(isUnsupportedMcpError(Object.assign(new Error("x"), { code: "E_UNSUPPORTED" })), false, "a code without mcp is not enough");
+  for (const other of [new Error("disk full"), new Error("MCP server started"), new Error("unsupported model"), null, undefined]) assert.equal(isUnsupportedMcpError(other), false);
+  assert.deepEqual(mcpForProvider({ a: {} }, "unsupported"), { pass: {}, heldBack: ["a"] });
+  assert.deepEqual(mcpForProvider({}, "unsupported"), { pass: {}, heldBack: [] });
+  assert.deepEqual(mcpForProvider({ a: {} }, "unknown"), { pass: { a: {} }, heldBack: [] });
+});
+
+test("AC-9: without mcp.servers, an unsupported provider gets the same create and no event", withSupport("unsupported", {}, async (t) => {
+  const { dir, mem, engine } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const started = (await tick(engine)).started;
+  const [agent] = [...mem.agents.values()];
+  assert.equal("mcpServers" in agent.spec, false);
+  assert.deepEqual(mcpEvents(dir, started[0].run), []);
 }));

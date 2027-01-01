@@ -124,7 +124,11 @@ export default {
   // engineRules: Paseo's Antigravity provider takes no rules, settings or arguments at create, and no worktree file of agy
   // is known to be read, so only the broker confines an engine run (headless runs get `--settings`).
   // askChannel: Paseo runs `agy acp`, which sends permission requests to Paseo so the broker answers them.
-  capabilities: { sessionMcp: "unknown", rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
+  // sessionMcp: agy runs as `agy acp`, and Paseo 0.22.2 `providers/acp-agent.js` sets `supportsMcpServers: true` for an ACP
+  // provider by default (a provider option can change it; not checked for agy). `acpMcpServers()` drops every http server
+  // when the agent reports `mcpCapabilities.http === false`, without an error: sessionMcpHttp "may-drop".
+  capabilities: { sessionMcp: "supported", rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "broker-only", browser: "supported" },
+  sessionMcpHttp: "may-drop",
   // The rules of every capability, whatever a role's policy lists (the groups of the kit's rule file).
   allRules: AGY_RULES,
   // Quota: pooled (a bare "agy" target covers every pool), banner (the text of a rejection) and pool(match).

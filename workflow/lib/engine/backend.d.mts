@@ -35,6 +35,19 @@ export interface WorktreeSpec {
 /** The provider create options that `preConfine` returns (Paseo `providerOptions`), or null. */
 export type LaunchOptions = Record<string, unknown> | null | undefined;
 
+/** One MCP server that a session gets (the Paseo `McpServerConfig` shape). A stdio entry starts a command. An http or
+ * sse entry names a URL. `env` and `headers` values are secrets. */
+export type McpServerConfig =
+  | { type: "stdio"; command: string; args?: string[]; env?: Record<string, string> }
+  | { type: "http" | "sse"; url: string; headers?: Record<string, string> };
+
+/** One MCP tool that the provider never asks about (an exact `allow mcp <server>/<tool>` rule). */
+export interface PreapprovedTool {
+  kind: "mcp";
+  server: string;
+  tool: string;
+}
+
 export interface CreateSpec {
   run: string;
   title: string;
@@ -67,6 +80,14 @@ export interface CreateSpec {
    * writes the role's confinement settings, so the first turn is already confined. It returns the provider's create
    * options (Paseo `providerOptions`), or null, which the backend passes to the agent it creates. */
   preConfine?: (directory: string | null) => LaunchOptions | Promise<LaunchOptions>;
+  /** The MCP servers for this session, by server name. Absent when the session gets none. The map holds SECRET values
+   * (`env` and `headers`): a backend must not log or store them. The engine redacts them from a create error it throws
+   * (`redactedError`). A backend must either apply the map to the agent it creates or refuse the create with a clear
+   * error. It must not drop the map without a sign. */
+  mcpServers?: Record<string, McpServerConfig>;
+  /** The exact MCP tools that the provider never asks about. An empty list or an absent field means none. A backend
+   * must either apply the list or refuse the create with a clear error. */
+  preapproved?: PreapprovedTool[];
   [key: string]: unknown;
 }
 

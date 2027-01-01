@@ -38,6 +38,28 @@ export function redactedError(error, servers) {
   return copy;
 }
 
+// Whether an error from backend.create is Paseo's refusal of `mcpServers` for a provider without support
+// (`unsupportedMcpError`, thrown by agent-manager `requireExternalMcpSupport`). One matcher: the error code or name, or
+// its text. The Paseo source was not readable for this matcher, so it is deliberately broad on the words "mcp" and
+// "unsupported"/"not support", and narrow elsewhere: any other error keeps the normal start failure.
+export function isUnsupportedMcpError(error) {
+  // No trailing word boundary on "mcp": the words `mcpServers`, `mcp_servers` and `MCP_UNSUPPORTED` must match.
+  const mcp = /mcp/i;
+  const refused = /(unsupported|not[_ -]?support|do(?:es)? not support|don't support|doesn't support)/i;
+  const id = `${error?.code ?? ""} ${error?.name ?? ""}`;
+  if (mcp.test(id) && refused.test(id)) return true;
+  const text = typeof error?.message === "string" ? error.message : String(error ?? "");
+  return mcp.test(text) && refused.test(text);
+}
+
+// Splits the selected servers by the provider's `sessionMcp` value: "unsupported" keeps none back for the create (they are
+// named in a run.mcp event), "supported" and "unknown" pass them all (workflow/spec/engine.md, MCP servers).
+export function mcpForProvider(servers, support) {
+  const names = Object.keys(servers ?? {});
+  if (support === "unsupported" && names.length) return { pass: {}, heldBack: names };
+  return { pass: servers ?? {}, heldBack: [] };
+}
+
 // The servers of `role` as Paseo `mcpServers` ({ <name>: { type, ... } }), and the servers left out because an
 // environment variable has no value: [{ server, variables }] with names only.
 export function sessionMcpServers(config, role, env = process.env) {
