@@ -27,7 +27,8 @@
 import { shortSha } from "../../../shared/helpers.mjs";
 import { canRunBrowser } from "../providers/index.mjs";
 import { clearStall, recordStall } from "./stalls.mjs";
-import { ACTIVE_STATES, listRuns, readRun, transition } from "./runs.mjs";
+import { rulesAssignment } from "../handover-experiment.mjs";
+import { ACTIVE_STATES, listRuns, readRun, transition, updateRun } from "./runs.mjs";
 import { stateOf } from "./state/index.mjs";
 import { SIGNALS, checkedSubscription, subscriptionOf } from "./subscription.mjs";
 
@@ -332,6 +333,10 @@ export function prepareImplementerTurn(state, job, record, phase, head, config, 
   const { turn } = beginTurn(state, job.issue, {
     run: record.run, kind: phase, head: head ?? job.turn?.head ?? null, events, pr: job.pr,
   }, now);
+  // The handover rules experiment: record the issue's arm on the run. With the key off nothing is stored.
+  if (config?.handoverRulesExperiment === true && job.issue) {
+    record = updateRun(state, record.run, { handoverRulesExperiment: rulesAssignment(record.repo, job.issue) }, now);
+  }
   return { job: { ...job, phase, turn }, record };
 }
 

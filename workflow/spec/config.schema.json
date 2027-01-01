@@ -66,6 +66,13 @@
       "description": "Retired no-op from the concluded stable prompt prefix experiment (original layout is always used)",
       "default": false
     },
+    "handoverRulesExperiment": {
+      "type": "boolean",
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo",
+      "description": "Run the handover rules A/B experiment: a stable hash gives each issue the control or treatment arm; only the treatment arm gets the evidence rules, and apm-flow corrections skips its test-evidence check only for the control arm. With false every implementer turn gets the rules and the check stays on",
+      "default": false
+    },
     "testContainer": {
       "type": "object",
       "properties": {

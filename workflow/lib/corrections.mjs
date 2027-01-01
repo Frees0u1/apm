@@ -128,7 +128,8 @@ function missingEvidence(table, header, r, col, changedFiles) {
 }
 
 // Problems of the parsed tables, each naming the table and the row. No tables, or tables without rows, pass.
-export function checkCorrections(tables, changedFiles, checkNames = []) {
+// `evidence: false` skips the test-evidence check (the control arm of the handover rules experiment).
+export function checkCorrections(tables, changedFiles, checkNames = [], { evidence = true } = {}) {
   const problems = [];
   for (const t of tables) {
     if (!t.rows.length) continue;
@@ -141,7 +142,7 @@ export function checkCorrections(tables, changedFiles, checkNames = []) {
       if (r.length < t.header.length) return problems.push(`${t.table} row ${i + 1}: ${r.length} cells, the header has ${t.header.length}`);
       const p = checkCell(r[col], changedFiles, checkNames);
       if (p) problems.push(`${t.table} row ${i + 1}: ${p}`);
-      else if (missingEvidence(t.table, t.header, r, col, changedFiles))
+      else if (evidence && missingEvidence(t.table, t.header, r, col, changedFiles))
         problems.push(
           `${t.table} row ${i + 1}: the \`test:\` check says nothing about the evidence; add "${EVIDENCE_PHRASES[0]}" or "${EVIDENCE_PHRASES[1]}" for each cited test case in the Fixed in / why not cell or after the path in the Check cell`,
         );
