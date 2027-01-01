@@ -51,15 +51,17 @@ test("imagesOf stays fast on a body of unclosed images and long runs of blanks",
 });
 
 // The time of a scan is judged by how it grows: a slow runner scales both timings alike.
-// A body 4 times as long takes about 4 times as long for a linear scan and about 16 times as long for a quadratic one.
+// The small body is 1/16 of the full body. A linear scan takes about 16 times as long on the full body, and a
+// quadratic scan about 256 times as long. A scan bound of 10000 characters or more (it is 1000 now) gives 70 times
+// or more, so it fails too. The limit of 40 leaves 2.5 times margin above the linear value.
 // The two sizes are timed in turn (one warm-up of each, then 3 pairs, best of each size), so a burst of load
 // during the test slows both sizes and not only one of them.
-const MAX_GROWTH = 8;
-// A loose ceiling on the full-size time, about 10 times the time on CI. Noise cannot reach it. It catches a scan
-// bound so large that the ratio hides the cost (the ratio of a bound near the body length is below 8).
+const SMALL_DIVISOR = 16;
+const MAX_GROWTH = 40;
+// A loose ceiling on the full-size time, about 10 times the time on CI. Noise cannot reach it.
 const FULL_CEILING_MS = 5000;
 function growth(run: (repeats: number) => () => void, full: number): { ratio: number; whole: number } {
-  const small = run(Math.floor(full / 4));
+  const small = run(Math.floor(full / SMALL_DIVISOR));
   const large = run(full);
   small();
   large();
@@ -77,7 +79,7 @@ function growth(run: (repeats: number) => () => void, full: number): { ratio: nu
 }
 
 test("imagesOf grows about linearly on crafted bodies of unclosed openers up to the body size limit", () => {
-  // Each opener is [text, repeats at the 64 KiB limit]. A quarter of the limit is still above the 1000 character scan bound.
+  // Each opener is [text, repeats at the 64 KiB limit]. 1/16 of the limit (4 KiB) is still above the 1000 character scan bound.
   const openers: [string, number][] = [["![", 32768], ["[\n", 32768], ["<img ", 13107], ["![a](", 13107], ["![a][", 13107], ["[a]: ", 13107], ['![a](x "', 8192]];
   for (const [text, full] of openers) {
     const { ratio, whole } = growth((n) => { const body = text.repeat(n); return () => { imagesOf(body, REPO, 7); }; }, full);
