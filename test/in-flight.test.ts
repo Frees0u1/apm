@@ -145,14 +145,22 @@ test("#2796 AC-4/AC-5: the row press and the expand control are siblings; the ta
   const rowEnd = src.indexOf("function ExpandControl(");
   assert.ok(rowStart > 0 && rowEnd > rowStart);
   const rowBody = src.slice(rowStart, rowEnd);
-  assert.match(rowBody, /<View style=\{\{ flexDirection: "row",[^}]*\}\}>\s*<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}/, "a row container holds the press target");
-  assert.match(rowBody, /<\/Press>\s*\{hasControl \? <ExpandControl open=\{open\} label=\{toggleLabel\} onPress=\{onToggle!\} \/> : null\}/, "the control follows the press target as a sibling");
+  assert.match(rowBody, /<View style=\{\{ flexDirection: "row" \}\}>\s*<Press accessibilityRole="button" accessibilityLabel=\{label\} onPress=\{target\.go\}/, "a row container holds the press target");
+  assert.match(rowBody, /<\/Press>\s*\{hasControl \? <ExpandControl open=\{open\} label=\{t\("inFlight\.row\.details", \{ pr: n \}\)\} controls=\{open \? detailsId : undefined\} onPress=\{onToggle!\} \/> : null\}/, "the control follows the press target as a sibling, with one label for both states");
+  // The details follow the press target and the control, outside the press: a screen reader reaches them after the
+  // control, and a tap on them opens nothing.
+  assert.match(rowBody, /<\/Press>\s*\{hasControl \? <ExpandControl[^\n]*\n\s*<\/View>\s*\{hasControl \? <DetailLines id=\{detailsId\}/, "the details come after the row container");
+  const press = rowBody.slice(rowBody.indexOf("<Press"), rowBody.indexOf("</Press>"));
+  assert.doesNotMatch(press, /DetailLines/, "the press target holds no details");
   assert.match(rowBody, /flexWrap: open \? "wrap" : "nowrap"/, "the closed tag line stays on one line");
   assert.match(rowBody, /aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"/, "the hidden copies are hidden from screen readers and presses");
   assert.match(rowBody, /fitTags\(\{ line, chip: widths\.chip,/);
   assert.match(rowBody, /<View key=\{measureKey\}/, "the copies mount again only when the terms or the language change");
   const control = src.slice(rowEnd, src.indexOf("const GROUP_LABEL"));
-  assert.match(control, /<Press accessibilityRole="button" aria-expanded=\{open\} accessibilityState=\{\{ expanded: open \}\} accessibilityLabel=\{label\}/);
+  assert.match(control, /<Press accessibilityRole="button" aria-expanded=\{open\} accessibilityState=\{\{ expanded: open \}\} accessibilityLabel=\{label\} onPress=\{onPress\} \{\.\.\.controlled\}/);
+  assert.match(control, /\{ "aria-controls": controls \}/, "the control names the open details");
+  assert.match(src, /<Animated\.View nativeID=\{id\}/, "the details carry the id that the control names");
+  assert.equal(t("inFlight.row.details", { pr: 63 }), "Details of PR #63", "one stable label");
   assert.match(control, /width: 44, minHeight: 44, alignSelf: "stretch"/, "a 44 px column, the full height of the row");
   const view = src.slice(src.indexOf("function InFlightRowView("), src.indexOf("function Row("));
   assert.match(view, /inFlightFacts\(\{ stage: row\.stage, merge: row\.merge, now, t, wait: row\.wait, timeZone, locale: getLanguage\(\) \}\)/);

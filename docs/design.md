@@ -459,7 +459,7 @@ An In flight PR row (`InFlightRowView`) has two lines at every width, at least 4
 | 1 | Title | `#231` in muted tabular text, then the title, 14/600, truncated to a single line. |
 | 2 | Stage chip | Outlined in the stage tone, a 12 icon and the stage word at 12/600. Success: **Merging**, **Syncing**, **Next**, **Approved**. Warning: **Backing off**, **Held**, **Conflict**, **Changes requested**. Danger: **CI failed**, **Verify failed**, **Blocked**. Muted: **Verifying**, **CI running**, **Queued**, **Reviewing**, **Coding**, **Designing**. When the row has a primary fact, a 1 px divider in the stage tone and the primary term (12/600 `foreground`) follow the word. The stage word keeps its size. The term truncates, and at least 48 px of it stays. |
 | 2 | Secondary tags | After the chip, one line with no wrap: each other fact with a term as a quiet outlined tag (12/500 muted, tabular, 24 high), in group order. Tags that do not fit collapse into a `+N` count tag. A row without facts shows the stage chip only. |
-| 1–2 | Expand control | A 44 wide column at the right edge, the full row height, with a chevron. It shows when the row has a fact. It opens the details under line 2, and line 2 then wraps to show every tag. |
+| 1–2 | Expand control | A 44 wide column at the right edge, the full height of lines 1 and 2, with a chevron. It shows when the row has a fact. It opens the details under line 2, outside the row press target, and line 2 then wraps to show every tag. |
 
 Pressing a row opens the live agent of the PR. Without a live agent, it opens the review sheet (2.3.2). When the PR list does not have the PR, it opens the PR on GitHub. The expand control is a sibling of the row press target, so a press on it never opens the agent. The accessible label names the action, the PR, the stage word, the position and the full joined text. Rows are not draggable. Each fact shows once: the copy follows the rule in Design direction (no repeated stage word).
 
@@ -633,7 +633,7 @@ The row has two lines at every width, like the Recently merged row:
 | --- | --- | --- |
 | 1 | Title | Unchanged: `#231` muted tabular, then the title, 14/600, one line. |
 | 2 | Tag line | One line, no wrap, 24 high. The stage chip with its primary, then the secondary tags with a `space[1]` gap. |
-| 1–2 | Expand control | A 44 wide column at the right edge of the row, the full height of the row (below). |
+| 1–2 | Expand control | A 44 wide column at the right edge of the row, the full height of lines 1 and 2 (below). |
 
 The row is 64 high on a phone: `space[2]` padding, 20, `space[1]`, 24, `space[2]`. The text column has `space[4]` on the left and ends at the expand control.
 
@@ -643,19 +643,19 @@ The row is 64 high on a phone: `space[2]` padding, 20, `space[1]`, 24, `space[2]
 
 ##### Expand control
 
-- **Name.** `In flight row › Show or hide details`. It is a `Press` with `accessibilityRole="button"`, `aria-expanded` and `accessibilityState={{ expanded }}`. Its label is `Show details of PR #231` or `Hide details of PR #231` (zh-CN `展开 PR #231 的详情`, `收起 PR #231 的详情`).
-- **Look.** `ChevronDown` at 16 in `foregroundMuted`, centered in a 44 × 44 box. The box is centered on the row height.
-- **Target.** The control is a sibling of the row press target (`In flight row › Open agent, review or GitHub`), not a child. The row is a horizontal container: the press target takes the rest of the width, and the control takes the 44 px column at the right, the full height of the row. The two targets touch but do not overlap. A press on the control never opens the agent.
+- **Name.** `In flight row › Show or hide details`. It is a `Press` with `accessibilityRole="button"`, `aria-expanded` and `accessibilityState={{ expanded }}`. Its label stays the same in both states: `Details of PR #231` (zh-CN `PR #231 的详情`). The expanded state alone tells a screen reader whether the details are open, as in the WAI-ARIA disclosure pattern. When the row is open, `aria-controls` names the details (their `nativeID`).
+- **Look.** `ChevronDown` at 16 in `foregroundMuted`, centered in a 44 × 44 box. The box is centered on the height of lines 1 and 2.
+- **Target.** The control is a sibling of the row press target (`In flight row › Open agent, review or GitHub`), not a child. The top of the row is a horizontal container: the press target takes the rest of the width, and the control takes the 44 px column at the right, the full height of lines 1 and 2. The two targets touch but do not overlap. A press on the control never opens the agent.
 - **When.** The control shows when the row has at least one fact. A row with only a stage chip has no control, and its text column ends `space[4]` from the right edge.
-- **Focus.** The row press target comes first, then the control, then the next row. The details hold no control.
+- **Focus and reading order.** The row press target comes first, then the control, then the details of an open row, then the next row. The details hold no control.
 - **State.** Each row starts collapsed. The In flight group keeps the open rows by key while the view is mounted. A new model push keeps the state. A row that leaves the list forgets it.
 
 ##### Expanded row
 
 - Line 2 wraps. Every tag shows, and the count tag leaves.
-- Below line 2, after a `space[2]` gap, the details show one line for each group that has a fact, in the order Blocker, Merge, Review, Agent, Limits. Each line is the group label (12/600 `foregroundMuted`, in a column 56 wide) and the full texts of the group (12/400 `foreground`, tabular, wrapping, joined by ` · `). The Blocker line shows the reason text when no tag covers it. Under it, a second line shows `clears when …` in `foregroundMuted`. When a tag covers the reason (for example `review 1/1`), the Blocker line shows only the clears text.
+- The details are a region below the horizontal container, outside the row press target. They have `space[4]` on the left and the right and `space[2]` at the bottom. The press target keeps its `space[2]` bottom padding, so a `space[2]` gap stays between line 2 and the details. A screen reader reads the details after the control, and a tap on them opens nothing. The details show one line for each group that has a fact, in the order Blocker, Merge, Review, Agent, Limits. Each line is the group label (12/600 `foregroundMuted`, in a column 56 wide) and the full texts of the group (12/400 `foreground`, tabular, wrapping, joined by ` · `). The Blocker line shows the reason text when no tag covers it. Under it, a second line shows `clears when …` in `foregroundMuted`. When a tag covers the reason (for example `review 1/1`), the Blocker line shows only the clears text.
 - The times in the details use the report time zone (`whenText`), as the tags do today.
-- A second press on the same control collapses the row. A press on the text column still opens the agent, the review sheet or GitHub.
+- A second press on the same control collapses the row. A press on the title or the tag line still opens the agent, the review sheet or GitHub.
 - The accessible label of the row press target is unchanged: the action, the PR, the stage word, the position and the full joined text.
 
 **Motion.** `oil-motion-effect` springs from `client/motion-tokens.ts`:
@@ -688,8 +688,8 @@ The title line, the stage chip, the press target, the divider and the order of t
 ##### Build
 
 - `client/in-flight.ts`: the `IN_FLIGHT_GROUP` map from class to group. `inFlightFacts` gives each fact its class, its full text and its short term. `primaryOf(stage, facts, code)` applies the rule above. `inFlightTags` returns the primary fact and the secondary facts in group order. `inFlightDetails` returns one detail line for each group. `blockerTerm(code, stage, t)` gives the blocker term. `fitTags` gives the overflow.
-- `client/InFlight.tsx`: `Row` is a horizontal container with the press target and `ExpandControl`. `TagLine` measures and fits the tags. `StageChip` takes an optional primary term. `DetailLines` shows the details. `useOpenRows` keeps the open rows by key.
-- The catalogs `client/i18n/in-flight-messages.ts` and `client/i18n/zh-CN/for-you.ts` have the group labels (`inFlight.group.*`), the short terms (`inFlight.term.*`), the blocker terms (`inFlight.blocker.*`), the count tag (`inFlight.more`) and the control labels (`inFlight.row.showDetails`, `inFlight.row.hideDetails`).
+- `client/InFlight.tsx`: `Row` holds a horizontal container with the press target and `ExpandControl`, then `DetailLines` below it, outside the press target. `TagLine` measures and fits the tags. `StageChip` takes an optional primary term. `useOpenRows` keeps the open rows by key.
+- The catalogs `client/i18n/in-flight-messages.ts` and `client/i18n/zh-CN/for-you.ts` have the group labels (`inFlight.group.*`), the short terms (`inFlight.term.*`), the blocker terms (`inFlight.blocker.*`), the count tag (`inFlight.more`) and the control label (`inFlight.row.details`).
 - `test/in-flight.test.ts` checks that each fact class maps to one group, that a row has at most one primary tag, the primary rule for each stage, the short terms of card 2 in en and zh-CN, the blocker terms, the details and the overflow of `fitTags`.
 - The feature map lists `In flight row › Show or hide details` in the live map.
 

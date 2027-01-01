@@ -39,8 +39,10 @@
   /* The expand column is 44 wide and the full height of the row; the chevron sits in its middle. */
   .row .expand { height: auto; align-self: stretch; flex-shrink: 0; border-radius: 0; }
   .group { background: var(--surface1); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-  .row { display: flex; align-items: stretch; border-top: 1px solid var(--border); }
+  /* A row: the press target and the expand control side by side, then the details outside the press target. */
+  .row { border-top: 1px solid var(--border); }
   .row:first-child { border-top: 0; }
+  .row .top { display: flex; align-items: stretch; }
   .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding: 8px 0 8px 16px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
   .row.bare .main { padding-right: 16px; }
   .title { font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -58,7 +60,7 @@
   .tag { border-color: var(--edge); color: var(--muted); font-weight: 500; }
   .row.measuring .line { visibility: hidden; }
   .measure { position: absolute; left: -9999px; top: 0; visibility: hidden; display: flex; gap: 4px; white-space: nowrap; }
-  .details { display: none; margin-top: 4px; padding-right: 4px; }
+  .details { display: none; padding: 0 16px 8px; }
   .row.open .details { display: grid; grid-template-columns: 56px 1fr; column-gap: 8px; row-gap: 4px; animation: enter var(--glide) var(--glide-ease) both; }
   .row.closing .details { display: grid; grid-template-columns: 56px 1fr; column-gap: 8px; row-gap: 4px; animation: leave var(--exit) var(--exit-ease) both; }
   .details .k { font-size: 12px; line-height: 16px; font-weight: 600; color: var(--muted); }
@@ -69,17 +71,12 @@
   /* A press scales the target to .97 on snap, as the kit Press does. */
   .main, .row .expand { transition: transform var(--snap) var(--glide-ease); }
   .main:active, .row .expand:active { transform: scale(0.97); }
-  /* Reduced motion: the system setting, or ?motion=reduce for the frame captures. Only fades remain. */
+  /* Reduced motion: the script sets .reduce from the system setting (also when it changes while the page is open), or
+     from ?motion=reduce for the frame captures. Only fades remain, and no press scales. */
   @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
   @keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
-  @media (prefers-reduced-motion: reduce) {
-    .icon-btn svg { transition: none; }
-    .icon-btn:active, .main:active { transform: none; }
-    .row.open .details { animation-name: fade-in; }
-    .row.closing .details { animation-name: fade-out; }
-  }
   :root.reduce .icon-btn svg { transition: none; }
-  :root.reduce .icon-btn:active, :root.reduce .main:active { transform: none; }
+  :root.reduce .icon-btn:active, :root.reduce .main:active, :root.reduce .row .expand:active { transform: none; }
   :root.reduce .row.open .details { animation-name: fade-in; }
   :root.reduce .row.closing .details { animation-name: fade-out; }
 </style>
@@ -98,11 +95,13 @@ const params = new URLSearchParams(location.search);
 const words = (params.get("frame") || "en-light").split("-");
 const lang = words.includes("zh") ? "zh" : "en";
 const theme = words.includes("dark") ? "dark" : "light";
-document.documentElement.dataset.theme = theme === "dark" ? "dark" : "light";
+document.documentElement.dataset.theme = theme;
 document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
 const zh = lang === "zh";
-const reduce = params.get("motion") === "reduce" || matchMedia("(prefers-reduced-motion: reduce)").matches;
-document.documentElement.classList.toggle("reduce", reduce);
+const reduceQuery = matchMedia("(prefers-reduced-motion: reduce)");
+const applyReduce = () => document.documentElement.classList.toggle("reduce", params.get("motion") === "reduce" || reduceQuery.matches);
+reduceQuery.addEventListener("change", applyReduce);
+applyReduce();
 const open = new Set((params.get("open") || "").split(",").filter(Boolean));
 
 const ICON = {
@@ -119,11 +118,11 @@ const svg = (name, size) => `<svg width="${size}" height="${size}" viewBox="0 0 
 
 // The strings of both languages. Group labels, stage words and the short terms of docs/design.md 2.3.0a.
 const T = zh ? {
-  title: "进行中", fold: "收起“进行中”", unfold: "展开“进行中”", show: (r) => `展开 ${r} 的详情`, hide: (r) => `收起 ${r} 的详情`, open: (r, t) => `打开 ${r} ${t} 的 Agent`,
+  title: "进行中", fold: "收起“进行中”", unfold: "展开“进行中”", details: (r) => `${r} 的详情`, open: (r, t) => `打开 ${r} ${t} 的 Agent`,
   group: { blocker: "阻塞", merge: "合并", review: "评审", agent: "Agent", limits: "限额" },
   stage: { merging: "合并中", next: "下一个", backingOff: "等待重试", held: "已挂起", queued: "排队中", reviewing: "评审中", coding: "编码中", verifying: "验证中" },
 } : {
-  title: "In flight", fold: "Collapse In flight", unfold: "Expand In flight", show: (r) => `Show details of ${r}`, hide: (r) => `Hide details of ${r}`, open: (r, t) => `Open the agent on ${r} ${t}`,
+  title: "In flight", fold: "Collapse In flight", unfold: "Expand In flight", details: (r) => `Details of ${r}`, open: (r, t) => `Open the agent on ${r} ${t}`,
   group: { blocker: "Blocker", merge: "Merge", review: "Review", agent: "Agent", limits: "Limits" },
   stage: { merging: "Merging", next: "Next", backingOff: "Backing off", held: "Held", queued: "Queued", reviewing: "Reviewing", coding: "Coding", verifying: "Verifying" },
 };
@@ -212,14 +211,19 @@ function render() {
     const has = r.facts.length > 0;
     const full = r.facts.flatMap((f) => [f.full, f.reason, f.clears].filter(Boolean)).join(", ");
     const label = [T.open(ref(r), r.title), T.stage[r.stage], full].filter(Boolean).join(", ");
-    return `<div class="row measuring${has ? "" : " bare"}${open.has(String(r.n)) ? " open" : ""}" data-i="${i}">
-      <button class="main" aria-label="${esc(label)}">
-        <span class="title"><span class="n">#${r.n}</span> ${esc(r.title)}</span>
-        <span class="line">${chipHtml(r)}${secondary(r).map((f) => `<span class="tag">${esc(f.term)}</span>`).join("")}<span class="tag more" aria-hidden="true"></span></span>
-        <span class="details">${detailsHtml(r)}</span>
-      </button>
+    const isOpen = open.has(String(r.n));
+    // The details follow the press target and the control, outside the button: a screen reader reaches them after the
+    // control (aria-controls names them), and a tap on them opens nothing.
+    return `<div class="row measuring${has ? "" : " bare"}${isOpen ? " open" : ""}" data-i="${i}">
+      <div class="top">
+        <button class="main" aria-label="${esc(label)}">
+          <span class="title"><span class="n">#${r.n}</span> ${esc(r.title)}</span>
+          <span class="line">${chipHtml(r)}${secondary(r).map((f) => `<span class="tag">${esc(f.term)}</span>`).join("")}<span class="tag more" aria-hidden="true"></span></span>
+        </button>
+        ${has ? `<button class="icon-btn expand" aria-expanded="${isOpen}" aria-controls="details-${r.n}" aria-label="${esc(T.details(ref(r)))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>` : ""}
+      </div>
+      ${has ? `<div class="details" id="details-${r.n}">${detailsHtml(r)}</div>` : ""}
       <span class="measure" aria-hidden="true">${chipHtml(r)}${secondary(r).map((f) => `<span class="tag">${esc(f.term)}</span>`).join("")}<span class="tag">+9</span></span>
-      ${has ? `<button class="icon-btn expand" aria-expanded="${open.has(String(r.n))}" aria-label="${esc(open.has(String(r.n)) ? T.hide(ref(r)) : T.show(ref(r)))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>` : ""}
     </div>`;
   }).join("");
   fit();
@@ -254,8 +258,10 @@ rowsEl.addEventListener("click", (e) => {
   const row = btn.closest(".row");
   const r = ROWS[Number(row.dataset.i)];
   const willOpen = !row.classList.contains("open");
+  // The label stays the same; aria-expanded carries the state.
   btn.setAttribute("aria-expanded", String(willOpen));
-  btn.setAttribute("aria-label", willOpen ? T.hide(ref(r)) : T.show(ref(r)));
+  // A press stops the exit timer of an earlier close, so a fast open and close never cut the next exit short.
+  clearTimeout(row.closeTimer);
   if (willOpen) {
     row.classList.remove("closing");
     row.classList.add("open");
@@ -265,8 +271,7 @@ rowsEl.addEventListener("click", (e) => {
     row.classList.remove("open");
     row.classList.add("closing");
     fit();
-    const done = () => { row.classList.remove("closing"); };
-    setTimeout(done, 320);
+    row.closeTimer = setTimeout(() => { row.classList.remove("closing"); }, 320);
   }
   if (willOpen) open.add(String(r.n)); else open.delete(String(r.n));
 });

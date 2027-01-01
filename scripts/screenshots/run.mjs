@@ -469,11 +469,12 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await page.keyboard.press("Escape"); await shoot(12);
   } else if (name === "in-flight-details") {
     // The expand control of the back-off row in the fixture (`PR #63`) shows its details, then hides them.
-    const show = page.getByRole("button", { name: await tr(page, "inFlight.row.showDetails", "Show details of PR #63", { pr: 63 }), exact: true }).first();
-    await show.scrollIntoViewIfNeeded({ timeout: 3000 });
+    // The control keeps one label; its expanded state changes.
+    const details = page.getByRole("button", { name: await tr(page, "inFlight.row.details", "Details of PR #63", { pr: 63 }), exact: true }).first();
+    await details.scrollIntoViewIfNeeded({ timeout: 3000 });
     await page.waitForTimeout(300);
-    await shoot(1); await show.click({ timeout: 3000 }); await shoot(14);
-    await click(await tr(page, "inFlight.row.hideDetails", "Hide details of PR #63", { pr: 63 })); await shoot(10);
+    await shoot(1); await details.click({ timeout: 3000 }); await shoot(14);
+    await details.click({ timeout: 3000 }); await shoot(10);
   } else if (name === "exit-ship" || name === "exit-plan") {
     // The line moves one step (harness ?then=): crate 223 ships, or crate 214 finishes Plan. The frames film the exit.
     await shoot(1); await page.evaluate("window.__next()"); await shoot(60);

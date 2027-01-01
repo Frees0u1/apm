@@ -435,8 +435,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "inFlight.blocker.refused": "被拒",
   "inFlight.blocker.freshnessUnknown": "新旧未知",
   "inFlight.more": "+{n}",
-  "inFlight.row.showDetails": "展开 PR #{pr} 的详情",
-  "inFlight.row.hideDetails": "收起 PR #{pr} 的详情",
+  "inFlight.row.details": "PR #{pr} 的详情",
 
   "merged.title": "最近合并",
   "merged.collapse": "收起“最近合并”",

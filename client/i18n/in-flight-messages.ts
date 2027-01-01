@@ -100,6 +100,5 @@ export const inFlightMessages = {
   "inFlight.blocker.refused": "refused",
   "inFlight.blocker.freshnessUnknown": "freshness unknown",
   "inFlight.more": "+{n}",
-  "inFlight.row.showDetails": "Show details of PR #{pr}",
-  "inFlight.row.hideDetails": "Hide details of PR #{pr}",
+  "inFlight.row.details": "Details of PR #{pr}",
 } as const;

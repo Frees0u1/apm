@@ -131,19 +131,21 @@ function InFlightRowView({ repo, row, first, now, pr, onOpenReview, openAgent, o
   const position = row.stage === "next" ? row.merge?.position ?? null : null;
   const title = row.title ?? pr?.title ?? "";
   const target = pressTarget({ repo, n: row.pr, title, liveAgentId, openAgent, pr, onOpenReview }, t);
-  return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} code={row.merge?.code ?? null} full={full} open={open} onToggle={onToggle} />;
+  const detailsId = `in-flight-details-${repo.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${row.pr}`;
+  return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} code={row.merge?.code ?? null} full={full} open={open} onToggle={onToggle} detailsId={detailsId} />;
 }
 
 const TERM_FLOOR = 48; // px of the primary term that stay when the chip truncates
 type Widths = { chip: number; term: number; tags: number[]; more: number };
 const NO_WIDTHS: Widths = { chip: 0, term: 0, tags: [], more: 0 };
 // One row (docs/design.md 2.3): a horizontal container with the press target and, when the row has facts, the expand
-// control in a 44 px column at the right. The press target holds the title line, the one-line tag line and, when the
-// row is open, the details. The control is a sibling, so the two targets touch and never overlap.
-function Row({ first, n, title, stage, target, position, facts = [], code, full = [], open = false, onToggle }: {
+// control in a 44 px column at the right. The press target holds the title line and the one-line tag line. The control
+// is a sibling, so the two targets touch and never overlap. The details of an open row follow the container, outside
+// the press target: a screen reader reaches them after the control, and a tap on them opens nothing.
+function Row({ first, n, title, stage, target, position, facts = [], code, full = [], open = false, onToggle, detailsId }: {
   first: boolean; n: number; title: string | null; stage: InFlightStage | "planning";
   target: { label: string; go: () => void }; position?: number | null; facts?: InFlightFact[]; code?: string | null; full?: string[];
-  open?: boolean; onToggle?: () => void;
+  open?: boolean; onToggle?: () => void; detailsId?: string;
 }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
@@ -151,18 +153,19 @@ function Row({ first, n, title, stage, target, position, facts = [], code, full 
   const fullText = full.length ? full : facts.map((f) => f.detail ?? f.label);
   const label = [target.label, t(IN_FLIGHT_STAGE[stage].word), position ? t("inFlight.row.position", { n: position }) : null, ...fullText].filter(Boolean).join(", ");
   const hasControl = Boolean(onToggle) && facts.length > 0;
-  const toggleLabel = t(open ? "inFlight.row.hideDetails" : "inFlight.row.showDetails", { pr: n });
   return (
-    <View style={{ flexDirection: "row", borderTopWidth: first ? 0 : 1, borderColor: c.border }}>
-      <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
-        style={{ flex: 1, minWidth: 0, minHeight: 44, paddingLeft: space[4], paddingRight: hasControl ? 0 : space[4], paddingVertical: space[2], gap: space[1] }}>
-        <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
-          <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{n}</Text>{title ? ` ${title}` : ""}
-        </Text>
-        <TagLine stage={stage} primary={primary} secondary={secondary} open={open} />
-        {hasControl ? <DetailLines facts={facts} open={open} reduceMotion={reduceMotion} /> : null}
-      </Press>
-      {hasControl ? <ExpandControl open={open} label={toggleLabel} onPress={onToggle!} /> : null}
+    <View style={{ borderTopWidth: first ? 0 : 1, borderColor: c.border }}>
+      <View style={{ flexDirection: "row" }}>
+        <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
+          style={{ flex: 1, minWidth: 0, minHeight: 44, paddingLeft: space[4], paddingRight: hasControl ? 0 : space[4], paddingVertical: space[2], gap: space[1] }}>
+          <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
+            <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{n}</Text>{title ? ` ${title}` : ""}
+          </Text>
+          <TagLine stage={stage} primary={primary} secondary={secondary} open={open} />
+        </Press>
+        {hasControl ? <ExpandControl open={open} label={t("inFlight.row.details", { pr: n })} controls={open ? detailsId : undefined} onPress={onToggle!} /> : null}
+      </View>
+      {hasControl ? <DetailLines id={detailsId} facts={facts} open={open} reduceMotion={reduceMotion} /> : null}
     </View>
   );
 }
@@ -212,17 +215,19 @@ const withWidth = (old: Widths & { key: string }, k: "chip" | "term" | "more" | 
   return { ...old, tags };
 };
 
-// `In flight row › Show or hide details`: a 44 px column, the full height of the row, with a chevron that turns on
-// `snap` (at once with reduced motion).
-function ExpandControl({ open, label, onPress }: { open: boolean; label: string; onPress: () => void }) {
+// `In flight row › Show or hide details`: a 44 px column beside the two lines, with a chevron that turns on `snap` (at
+// once with reduced motion). The label stays the same. `aria-expanded` carries the state, and `aria-controls` names the
+// open details (react-native-web reads it, its types do not list it).
+function ExpandControl({ open, label, controls, onPress }: { open: boolean; label: string; controls?: string; onPress: () => void }) {
   const { c, reduceMotion } = useUi();
   const turn = useAnimatedValue(open ? 1 : 0);
   useEffect(() => {
     if (reduced("translate", reduceMotion)) turn.setValue(open ? 1 : 0);
     else springTo(turn, open ? 1 : 0, "snap");
   }, [open, reduceMotion, turn]);
+  const controlled: Record<string, string> = controls ? { "aria-controls": controls } : {};
   return (
-    <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={label} onPress={onPress}
+    <Press accessibilityRole="button" aria-expanded={open} accessibilityState={{ expanded: open }} accessibilityLabel={label} onPress={onPress} {...controlled}
       style={{ width: 44, minHeight: 44, alignSelf: "stretch", alignItems: "center", justifyContent: "center" }}>
       <Animated.View style={{ transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "180deg"] }) }] }}>
         <Icon name="ChevronDown" size={16} color={c.foregroundMuted} />
@@ -234,16 +239,17 @@ function ExpandControl({ open, label, onPress }: { open: boolean; label: string;
 const GROUP_LABEL: Record<InFlightGroup, MessageKey> = {
   blocker: "inFlight.group.blocker", merge: "inFlight.group.merge", review: "inFlight.group.review", agent: "inFlight.group.agent", limits: "inFlight.group.limits",
 };
-// The details of an open row: one line for each group, the label in a 56 px column and the full texts beside it. They
-// enter on `glide` with a 4 px move down and leave on the exit curve; reduced motion keeps the fade only.
-function DetailLines({ facts, open, reduceMotion }: { facts: InFlightFact[]; open: boolean; reduceMotion: boolean }) {
+// The details of an open row, under the press target and the control: one line for each group, the label in a 56 px
+// column and the full texts beside it. They enter on `glide` with a 4 px move down and leave on the exit curve; reduced
+// motion keeps the fade only. `nativeID` gives the element id that the control's `aria-controls` names.
+function DetailLines({ id, facts, open, reduceMotion }: { id?: string; facts: InFlightFact[]; open: boolean; reduceMotion: boolean }) {
   const { c } = useUi();
   const t = useT();
   const enter = useEnter(open, { distance: -4, reduceMotion });
   if (!enter.mounted) return null;
   const small = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontVariant: TABULAR } as const;
   return (
-    <Animated.View style={[{ gap: space[1], marginTop: space[1] }, enter.style]}>
+    <Animated.View nativeID={id} style={[{ gap: space[1], paddingHorizontal: space[4], paddingBottom: space[2] }, enter.style]}>
       {inFlightDetails(facts).map((d) => (
         <View key={d.group} style={{ flexDirection: "row", gap: space[2] }}>
           <Text style={{ ...small, width: 56, fontWeight: "600", color: c.foregroundMuted }}>{t(GROUP_LABEL[d.group])}</Text>
