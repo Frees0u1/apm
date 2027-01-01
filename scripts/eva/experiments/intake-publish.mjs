@@ -33,13 +33,13 @@ export function ghRunner({ timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
 }
 
 // `run(args, { input, signal })` gives the stdout of gh. `labels` is { priority, triage }, the names from the repository config.
-export function createLivePublisher({ slug, run, labels, since: defaultSince, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+export function createLivePublisher({ slug, run, labels, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
   if (typeof slug !== "string" || !/^[^/\s]+\/[^/\s]+$/.test(slug)) throw new Error("a repository slug is required");
   if (typeof labels?.priority !== "string" || typeof labels?.triage !== "string") throw new Error("the priority and Triage label names are required");
   const gh = run ?? ghRunner({ timeoutMs });
   return {
     // The issue that holds the key marker, in open and closed issues. It reads the REST list, not search: search has an index delay.
-    async findByKey(key, { signal, since = defaultSince } = {}) {
+    async findByKey(key, { signal, since } = {}) {
       const marker = keyMarker(key);
       for (let page = 1; page <= MAX_PAGES; page++) {
         const query = `state=all&sort=created&direction=desc&per_page=${PER_PAGE}&page=${page}${since ? `&since=${encodeURIComponent(since)}` : ""}`;
