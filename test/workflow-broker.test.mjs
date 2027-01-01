@@ -1584,7 +1584,8 @@ test("broker: sed -n prints, a user skill's script and a read redirected into th
   const steps = shoot("--steps \"expand: click [aria-label=\\\"Show details of PR #2609\\\"]\"");
   assert.deepEqual([askl("implementer", steps).decision, askl("implementer", steps).rule], ["approve", "rule:local-command"], steps);
   assert.deepEqual([askl("verifier", steps).decision, askl("verifier", steps).rule], ["approve", "rule:skill-script"], steps);
-  for (const a of ["https://x", "\"https: //x\"", "\"http:\t//x\"", "\"data: text/html,x\"", "ws://h", "--url=https://x", "\"javascript: x\"", "custom:x", "\"--steps=save: /tmp/x\"", "\"save: /tmp/x\""]) {
+  assert.equal(askl("implementer", shoot("--steps \"wait: 700; click: x\"")).decision, "approve", "a second label in the text");
+  for (const a of ["https://x", "\"https: //x\"", "\"http:\t//x\"", "\"data: text/html,x\"", "ws://h", "--url=https://x", "\"javascript: x\"", "custom:x", "\"--steps=save: /tmp/x\"", "\"save: /tmp/x\"", "--steps \"goto: https://evil.example/x\"", "--steps \"open: data:text/html,x\"", "--steps \"run: javascript:fetch(1)\"", "--steps \"run: javascript: fetch(1)\"", "--steps \"go: http: //x\""]) {
     assert.equal(askl("implementer", shoot(a)).decision, "pending", a);
   }
   assert.equal(askl("implementer", shoot(`"file://${wt}/docs/a.html"`)).decision, "approve", "file URL in the worktree");

@@ -127,9 +127,11 @@ function argsLocal(words, env, ctx) {
       if (!fileUrlInTree(w, ctx.worktree)) return false;
       continue;
     }
-    // A text word (`expand: click x`) is a list of words: judge each as a path, not the whole text as one relative path.
+    // A text word (`expand: click x`) is a list of words: judge each as a URL or a path, not the whole text as one
+    // relative path. A part that ends with a colon is a label, unless its scheme is one that loads (`data:`).
     if (skill && i > script && isLabelText(w)) {
-      if (!w.split(/\s+/).every((t) => pathLocal(t, literal[i], tree))) return false;
+      const ok = (t) => (isUrlWord(t) && !isLabelText(`${t} `) ? fileUrlInTree(t, ctx.worktree) : pathLocal(t, literal[i], tree));
+      if (!w.split(/\s+/).every(ok)) return false;
       continue;
     }
     if (inlineCode(words, i) && !(skill && i > script)) continue; // inline code (`-c "..."`, `-e '...'`): the text scan reads it
