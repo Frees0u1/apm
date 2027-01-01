@@ -106,8 +106,8 @@ test("snapshot paging: an exactly full first page with no next page stops", () =
   const s = server({ issues: snap.FIRST_PAGE, prs: snap.FIRST_PAGE });
   const r = fetch(s);
   assert.equal(s.calls.length, 1);
-  assert.equal(r.issues.length, snap.FIRST_PAGE);
-  assert.equal(r.prs.length, snap.FIRST_PAGE);
+  assert.deepEqual(numbers(r.issues), numbers(s.all.issues));
+  assert.deepEqual(numbers(r.prs), numbers(s.all.prs));
 });
 
 test("snapshot paging: an overflowing first page continues at 50 and holds every item once", () => {
