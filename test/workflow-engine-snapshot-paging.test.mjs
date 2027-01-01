@@ -133,6 +133,16 @@ test("snapshot paging: unequal lists page on their own, a finished list is not r
   }
 });
 
+test("snapshot paging: the recorded call sequence for 55 issues and 3 PRs (engine trace)", () => {
+  const s = server({ issues: 55, prs: 3 });
+  fetch(s);
+  const seq = s.calls.map((c) => ({ issuesFirst: c.vars.issuesFirst, prsFirst: c.vars.prsFirst, issuesAfter: c.vars.issuesAfter, prsAfter: c.vars.prsAfter, issues: c.vars.issues, prs: c.vars.prs, estimate: estimate(snap.snapshotQuery(), c.vars) }));
+  assert.deepEqual(seq, [
+    { issuesFirst: 10, prsFirst: 10, issuesAfter: null, prsAfter: null, issues: true, prs: true, estimate: 6 },
+    { issuesFirst: 50, prsFirst: 50, issuesAfter: "10", prsAfter: "3", issues: true, prs: false, estimate: 2 },
+  ]);
+});
+
 test("snapshot paging: the issueType retry keeps the page variables", () => {
   const s = server({ issues: 12, prs: 0, refuseType: true });
   const r = fetch(s);
