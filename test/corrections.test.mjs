@@ -94,6 +94,15 @@ test("AC-4: a phrase only in the Finding cell does not count; column order is fr
   assert.equal(run(rf("x", "abc123, not failed before the fixes", T)).length, 1);
 });
 
+test("a phrase inside the cited file name does not count as evidence", () => {
+  const files = ["test/failed before the fix.test.mjs"];
+  const check = (c) => checkCorrections(parseCorrections(rf("x", "abc123", c)), files);
+  assert.equal(check("test: test/failed before the fix.test.mjs").length, 1);
+  assert.deepEqual(check("test: test/failed before the fix.test.mjs (case A failed before the fix)"), []);
+  // Without a file list the first word is the path.
+  assert.equal(checkCorrections(parseCorrections(rf("x", "abc123", "test: argued-from-the-diff.test.mjs")), null).length, 1);
+});
+
 test("AC-5: other kinds, Corrections rows and invalid paths keep their behavior", () => {
   assert.deepEqual(run(rf("x", "abc", "type: workflow/lib/corrections.mjs")), []);
   assert.deepEqual(run(rf("x", "abc", "none: docs only")), []);
@@ -105,11 +114,32 @@ test("the draft CLI exits 1 for a Reviewer findings test: row without evidence",
   const dir = path.join(process.cwd(), ".apm", "tmp", `corrections-ev-${process.pid}`);
   fs.mkdirSync(dir, { recursive: true });
   try {
-    const f = path.join(dir, "b.md");
-    fs.writeFileSync(f, rf("x", "abc", T));
-    const r = spawnSync(process.execPath, [path.resolve("bin/apm-flow.mjs"), "corrections", "--body-file", f, "--base", "HEAD"], { encoding: "utf8" });
+    // A fixture repository whose diff against HEAD~1 holds the cited test file, so the path check passes first.
+    const repo = path.join(dir, "repo");
+    fs.mkdirSync(path.join(repo, "test"), { recursive: true });
+    const git = (...a) => {
+      const g = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" });
+      assert.equal(g.status, 0, g.stderr);
+    };
+    git("init", "-q");
+    fs.writeFileSync(path.join(repo, "a.txt"), "a");
+    git("add", ".");
+    git("commit", "-q", "-m", "base");
+    fs.writeFileSync(path.join(repo, T.replace("test: ", "")), "x");
+    git("add", ".");
+    git("commit", "-q", "-m", "change");
+    const bin = path.resolve("bin/apm-flow.mjs");
+    const cli = (body) => {
+      const f = path.join(dir, "b.md");
+      fs.writeFileSync(f, body);
+      return spawnSync(process.execPath, [bin, "corrections", "--body-file", f, "--base", "HEAD~1"], { cwd: repo, encoding: "utf8" });
+    };
+    const r = cli(rf("x", "abc", T));
     assert.equal(r.status, 1, r.stderr);
-    assert.match(r.stdout, /Reviewer findings row 1/);
+    assert.match(r.stdout, /Reviewer findings row 1: .*failed before the fix.*argued from the diff/);
+    assert.doesNotMatch(r.stdout, /not a file in the PR's diff/);
+    const ok = cli(rf("x", "abc, argued from the diff", T));
+    assert.equal(ok.status, 0, ok.stderr + ok.stdout);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

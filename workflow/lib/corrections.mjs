@@ -67,13 +67,20 @@ export function checkCell(cell, changedFiles, checkNames = []) {
 export const EVIDENCE_PHRASES = ["failed before the fix", "argued from the diff"];
 const evidenceRe = (p) => new RegExp(`(?<![\\w])${p.replace(/ /g, "[ \\t]+")}(?![\\w])`, "i");
 
-function missingEvidence(table, header, r, col) {
+// The text after the cited path, so a phrase in the file name does not count. The path is the longest changed file
+// that the text starts with (as in checkCell); without a file list it is the first word.
+function afterPath(rest, changedFiles) {
+  const hit = (changedFiles || []).filter((f) => rest === f || rest.startsWith(`${f} `) || rest.startsWith(`${f}:`) || rest.startsWith(`${f}#`)).sort((a, b) => b.length - a.length)[0];
+  return hit ? rest.slice(hit.length) : rest.replace(/^\S+/, "");
+}
+
+function missingEvidence(table, header, r, col, changedFiles) {
   if (table !== "Reviewer findings") return false;
   const text = String(r[col] || "").replace(/[`*_]/g, "").trim();
   const m = text.match(/^([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*)$/s);
   if (!m || m[1].toLowerCase() !== "test" || !m[2].trim()) return false;
   const res = header.findIndex((h) => h.startsWith("fixed in"));
-  const hay = `${res >= 0 ? r[res] : ""}\n${m[2]}`;
+  const hay = `${res >= 0 ? r[res] : ""}\n${afterPath(m[2].trim(), changedFiles)}`;
   return !EVIDENCE_PHRASES.some((p) => evidenceRe(p).test(hay));
 }
 
@@ -91,7 +98,7 @@ export function checkCorrections(tables, changedFiles, checkNames = []) {
       if (r.length < t.header.length) return problems.push(`${t.table} row ${i + 1}: ${r.length} cells, the header has ${t.header.length}`);
       const p = checkCell(r[col], changedFiles, checkNames);
       if (p) problems.push(`${t.table} row ${i + 1}: ${p}`);
-      else if (missingEvidence(t.table, t.header, r, col))
+      else if (missingEvidence(t.table, t.header, r, col, changedFiles))
         problems.push(
           `${t.table} row ${i + 1}: the \`test:\` check says nothing about the evidence; add "${EVIDENCE_PHRASES[0]}" or "${EVIDENCE_PHRASES[1]}" for each cited test case in the Fixed in / why not cell or after the path in the Check cell`,
         );
