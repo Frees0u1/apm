@@ -2,6 +2,7 @@
 // scripts/eva/replay.mjs loads it with import() only after the gate said yes. It holds the finite limits, the resource
 // meter, the day ledger, the read-only probe of engine work, the run lock and the prune. Every path comes from experimentDir,
 // and the gate is asked again before each write and each removal.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { experimentDir } from "../../../workflow/lib/eva-gate.mjs";
@@ -30,7 +31,7 @@ export const LOCK_FILE = "replay.lock";
 const QUOTA_KIND = "eva.replay-quota";
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const CLONE_NAME = /^[0-9a-f]{8}-\d+$/;
-const SCRATCH_FILE = /^\.(?:replay|quota)\.json\.[0-9a-f]{8}\.tmp$/;
+const SCRATCH_FILE = /^\.(?:(?:replay|quota)\.json|replay\.lock)\.[0-9a-f]{8}\.tmp$/;
 // The run states of the engine that count as live work (workflow/lib/engine/runs.mjs).
 const LIVE_STATES = ["queued", "starting", "running"];
 
@@ -50,11 +51,14 @@ export function resolveLimits(given = {}) {
 
 // The command and arguments of one child with the kernel limits. The shell sets a soft CPU limit (SIGXCPU) and a soft limit of
 // virtual memory, then replaces itself with the child, so the child is the process that the library tracks. `ulimit -v` is not
-// enforced on macOS, so the shell ignores its failure. The node worker also gets a V8 heap limit.
+// enforced on macOS, so the shell ignores its failure. The node worker gets only a V8 heap limit: its address space holds thread
+// stacks, malloc arenas and the code range, which the heap flag does not count, so the same number as an address-space limit
+// would stop an ordinary worker. Other children (git) get the address-space limit.
 export function limitedCommand(limits, cmd, args, { execPath = process.execPath } = {}) {
-  const heap = cmd === execPath ? [`--max-old-space-size=${limits.memoryMiB}`] : [];
-  const script = 'ulimit -S -t "$1"; ulimit -S -v "$2" 2>/dev/null; shift 2; exec "$@"';
-  return ["sh", ["-c", script, "sh", String(limits.cpuSeconds), String(limits.memoryMiB * 1024), cmd, ...heap, ...args]];
+  const worker = cmd === execPath;
+  const heap = worker ? [`--max-old-space-size=${limits.memoryMiB}`] : [];
+  const script = 'ulimit -S -t "$1"; [ "$2" = 0 ] || ulimit -S -v "$2" 2>/dev/null; shift 2; exec "$@"';
+  return ["sh", ["-c", script, "sh", String(limits.cpuSeconds), worker ? "0" : String(limits.memoryMiB * 1024), cmd, ...heap, ...args]];
 }
 
 // The bytes of a folder tree. It uses lstat, so a symlink counts as itself and is never followed. A missing name is 0 bytes.
@@ -221,17 +225,34 @@ export function pidAlive(pid) {
   }
 }
 
-// Takes the run lock of the replay folder: replay.lock, made with `wx`, holding the pid. A lock of a pid that is gone is taken
-// over. A live lock throws. shortcut: two invocations that take over the same stale lock at the same moment can both win; a
-// replay is a manual command and the library is sequential, so the pid check is the whole protection. Returns { release, tookOver }. `release` removes the file only when it still holds this pid.
+// Makes the lock file with its content already in it: the pid goes into a scratch file, and a hard link gives it the lock name.
+// `link` fails with EEXIST when the lock exists, so the lock is never visible without its pid. Returns true when it was made.
+function createLock(dir, file, pid) {
+  const tmp = guardWrite(dir, path.join(dir, `.replay.lock.${crypto.randomBytes(4).toString("hex")}.tmp`));
+  fs.writeFileSync(tmp, `${pid}\n`, { flag: "wx" });
+  try {
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (e) {
+    if (e?.code === "EEXIST") return false;
+    throw e;
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+// Takes the run lock of the replay folder: replay.lock, holding the pid. A lock of a pid that is gone, or a lock with no valid pid,
+// is taken over. A live lock throws. A lock that the holder removes while this call reads it is created again.
+// shortcut: two invocations that take over the same stale lock at the same moment can both win; a replay is a manual command and
+// the library is sequential, so the pid check is the whole protection.
+// Returns { release, tookOver }. `release` removes the file only when it still holds this pid.
 export function acquireLock({ env = process.env, slug, pid = process.pid, alive = pidAlive } = {}) {
   const dir = experimentDir({ env, slug, capability: "replay" });
   fs.mkdirSync(dir, { recursive: true });
   const file = guardWrite(dir, path.join(dir, LOCK_FILE));
   let tookOver = false;
-  for (let tries = 0; tries < 2; tries++) {
-    try {
-      fs.writeFileSync(file, `${pid}\n`, { flag: "wx" });
+  for (let tries = 0; tries < 5; tries++) {
+    if (createLock(dir, file, pid)) {
       return {
         tookOver,
         release() {
@@ -242,10 +263,16 @@ export function acquireLock({ env = process.env, slug, pid = process.pid, alive 
           }
         },
       };
-    } catch (e) {
-      if (e?.code !== "EEXIST") throw e;
     }
-    const held = Number(fs.readFileSync(file, "utf8").trim());
+    let text;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch (e) {
+      // The holder released the lock between the failed create and this read: create it again.
+      if (e?.code === "ENOENT") continue;
+      throw e;
+    }
+    const held = Number(text.trim());
     if (Number.isSafeInteger(held) && held > 0 && alive(held)) throw new Error(`another replay run holds ${LOCK_FILE} (pid ${held})`);
     fs.rmSync(file, { force: true });
     tookOver = true;

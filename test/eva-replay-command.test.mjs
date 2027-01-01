@@ -172,10 +172,14 @@ test("limitedCommand runs the child under soft CPU and memory limits and gives t
   const [sh, args] = limitedCommand(limits, "git", ["status"], { execPath: "/n/node" });
   assert.equal(sh, "sh");
   assert.equal(args[0], "-c");
-  assert.match(args[1], /ulimit -S -t "\$1"; ulimit -S -v "\$2" 2>\/dev\/null; shift 2; exec "\$@"/);
+  assert.match(args[1], /ulimit -S -t "\$1"; \[ "\$2" = 0 \] \|\| ulimit -S -v "\$2" 2>\/dev\/null; shift 2; exec "\$@"/);
   assert.deepEqual(args.slice(2), ["sh", "7", String(300 * 1024), "git", "status"]);
+  // The node worker gets the heap flag and no address-space limit: its stacks, arenas and code range are not in the heap.
   const [, worker] = limitedCommand(limits, "/n/node", ["w.mjs"], { execPath: "/n/node" });
-  assert.deepEqual(worker.slice(5), ["/n/node", "--max-old-space-size=300", "w.mjs"]);
+  assert.deepEqual(worker.slice(2), ["sh", "7", "0", "/n/node", "--max-old-space-size=300", "w.mjs"]);
+  // The script really skips `ulimit -v` for 0 and runs the child: a real shell, no other process.
+  const [shell, shellArgs] = limitedCommand(limits, process.execPath, ["-e", "process.stdout.write('ok')"]);
+  assert.equal(spawnSync(shell, shellArgs, { encoding: "utf8" }).stdout, "ok");
 });
 
 // One row for each limit: what the worker child does, how the size walk answers, and the flags. The meter is the real one
@@ -459,6 +463,45 @@ test("a live lock refuses a second run and the prune, and a stale lock is taken 
   assert.equal(fs.existsSync(lock), false);
 });
 
+test("a lock with no valid pid is taken over, the lock is never made empty and no scratch file stays", async () => {
+  const lock = path.join(dir(), "replay.lock");
+  for (const text of ["", "garbage\n", "0\n"]) {
+    fs.writeFileSync(lock, text);
+    const r = await cmd(["--prune-only"], { spawn: fakes().spawn });
+    assert.equal(r.code, 0, `${JSON.stringify(text)}: ${r.err}`);
+    assert.match(r.out, /and a stale lock/);
+  }
+  // The pid goes into a scratch file first and a hard link gives it the lock name, so the lock always holds its pid.
+  const seen = [];
+  const acquire = (await import("../scripts/eva/experiments/replay-limits.mjs")).acquireLock;
+  const held = acquire({ env, slug: SLUG });
+  seen.push(fs.readFileSync(lock, "utf8"));
+  assert.equal(seen[0], `${process.pid}\n`);
+  assert.deepEqual(names(dir()).filter((n) => n.startsWith(".replay.lock.")), []);
+  held.release();
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("a second signal ends the process groups of the tracked children at once", async () => {
+  const { liveChildren, killTracked } = await import("../scripts/eva/replay.mjs");
+  let child;
+  // The first child sleeps. The children after it end at once, so the run finishes after the kill.
+  const spawn = (cmd, args, opts) => {
+    if (child) return realSpawn("true", [], opts);
+    child = realSpawn("sleep", ["30"], opts);
+    return child;
+  };
+  const running = cmd([], { spawn });
+  while (!child) await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(liveChildren.has(child), true);
+  const closed = new Promise((resolve) => child.once("close", (code, signal) => resolve(signal)));
+  killTracked();
+  assert.equal(await closed, "SIGKILL");
+  assert.equal(liveChildren.size, 0);
+  await running;
+  assert.deepEqual(names(path.join(dir(), "clones")), []);
+});
+
 test("--prune-only removes only leftover clones, replay and quota scratch files and a stale lock", async () => {
   const d = dir();
   const mk = (rel, text = "x") => {
@@ -469,6 +512,7 @@ test("--prune-only removes only leftover clones, replay and quota scratch files 
   mk("clones/89abcdef-12/home/file");
   mk(".replay.json.0123abcd.tmp");
   mk(".quota.json.89abcdef.tmp");
+  mk(".replay.lock.0123abcd.tmp");
   // Names that are not ours stay: another name in clones, other files, a case file scratch name, a symlink with a clone name.
   mk("clones/notes/keep");
   mk("clones/0123abcd-1x/keep");
@@ -484,7 +528,7 @@ test("--prune-only removes only leftover clones, replay and quota scratch files 
   const f = fakes();
   const r = await cmd(["--prune-only"], { spawn: f.spawn });
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /pruned 2 clone folder\(s\), 2 scratch file\(s\) and a stale lock/);
+  assert.match(r.out, /pruned 2 clone folder\(s\), 3 scratch file\(s\) and a stale lock/);
   assert.deepEqual(names(path.join(d, "clones")), ["0123abcd-1x", "deadbeef-3", "notes"]);
   assert.deepEqual(names(d), [".cases.json.0123abcd.tmp", ".replay.json.ZZZZ.tmp", "cases.json", "clones", "quota.json", "replay.json"]);
   assert.equal(fs.readFileSync(path.join(outside, "keep"), "utf8"), "keep", "a symlink is not followed");

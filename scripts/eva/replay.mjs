@@ -78,6 +78,28 @@ const DEFAULT_DEPS = {
   err: process.stderr,
 };
 
+// The children of this process that have not closed. A second signal ends their process groups at once (see killTracked).
+export const liveChildren = new Set();
+function trackChild(child) {
+  liveChildren.add(child);
+  child.once("close", () => liveChildren.delete(child));
+  child.once("error", () => liveChildren.delete(child));
+  return child;
+}
+
+// SIGKILL to the process group of each tracked child. On POSIX each child leads its own group (the library starts it detached).
+export function killTracked() {
+  for (const c of liveChildren) {
+    try {
+      if (Number.isInteger(c.pid) && process.platform !== "win32") process.kill(-c.pid, "SIGKILL");
+      else c.kill("SIGKILL");
+    } catch (e) {
+      // ESRCH: the group is already gone. Any other error: end the child itself.
+      if (e?.code !== "ESRCH") c.kill("SIGKILL");
+    }
+  }
+}
+
 // Stops the run at once when the grant is revoked while a child runs, not at the next step. Returns the timer handle.
 function watchGrant({ env, timers }, slug, ctl) {
   return timers.setInterval(() => {
@@ -113,7 +135,7 @@ async function replayRun(d, opts, mods, limits, handles) {
   }
   state.timer = watchGrant(d, opts.repo, ctl);
   const meter = d.makeMeter(mods, { env: d.env, slug: opts.repo, limits, clock: d.clock, signal: ctl.signal });
-  const run = (cmd, args, o) => (d.kernelLimits ? d.spawn(...mods.limits.limitedCommand(limits, cmd, args), o) : d.spawn(cmd, args, o));
+  const run = (cmd, args, o) => trackChild(d.kernelLimits ? d.spawn(...mods.limits.limitedCommand(limits, cmd, args), o) : d.spawn(cmd, args, o));
   const beforeCase = yieldHook(d, opts.repo, limits, ctl, mods);
   const { result } = await mods.replay.runReplay({ env: d.env, slug: opts.repo, cases, sourceRoot: opts.source ?? d.cwd, spawn: run, clock: d.clock, meter, beforeCase, signal: ctl.signal });
   d.out.write(`replayed ${result.cases.length} case(s); stopped: ${result.stopped ?? "no"}; limit: ${result.limit ?? "none"}\n`);
@@ -167,6 +189,15 @@ export async function main(argv, deps = {}) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const ctl = new AbortController();
-  process.once("SIGINT", () => ctl.abort(new Error("cancelled")));
+  // The first SIGINT, SIGTERM or SIGHUP aborts the run: the library stops its children and the command releases the lock.
+  // A second signal ends the children at once and exits, so no detached child group outlives the command.
+  let signals = 0;
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(sig, () => {
+      if (++signals === 1) return ctl.abort(new Error(`cancelled (${sig})`));
+      killTracked();
+      process.exit(130);
+    });
+  }
   main(process.argv.slice(2), { signal: ctl.signal }).then((code) => process.exit(code));
 }
