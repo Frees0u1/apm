@@ -8,7 +8,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { cssEscaper, refocusIfLost, type FocusDoc } from "./focus-opener";
 import { useKept } from "./kept";
 import { Platform, Text, View } from "react-native";
-import { actorText, age, ago, decideRpc, discussDecision, holdMeta, holdTitle, permissionMatch, permissionRespond, PERMISSION_DECISIONS, prCardMeta, refText, type PermissionDecision } from "../shared/contracts";
+import { cardKindOf } from "../shared/card-kind";
+import { actorText, age, ago, decideRpc, discussCard, discussDecision, type CardDiscussKind, holdMeta, holdTitle, permissionMatch, permissionRespond, PERMISSION_DECISIONS, prCardMeta, refText, type PermissionDecision } from "../shared/contracts";
 import type { ForYouItem, SupervisorCardStatus, SupervisorHandled } from "../shared/panel.ts";
 import { useAct, type Act } from "./act";
 import { getLanguage, useT, type MessageKey, type Translate, type Translator } from "./i18n";
@@ -32,6 +33,7 @@ import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
 import { FollowUpMissingCard } from "./FollowUpMissingCard";
 import { SupervisorNote, useSupervisorRow } from "./SupervisorStatus";
+import { CardDiscussButton, CardDiscussError } from "./CardDiscussButton";
 
 type Confirmer = ReturnType<typeof useConfirm>;
 
@@ -64,9 +66,10 @@ type Hold = Extract<ForYouItem, { kind: "mergeHold" }>["entry"];
 type PrItem = Extract<ForYouItem, { kind: "pr" }>;
 type FollowUpItem = Extract<ForYouItem, { kind: "followUp" }>;
 type Setter<T> = (next: T | ((prev: T) => T)) => void;
-type Rpcs = { decide: ReturnType<typeof useDecideRpc>; discuss: ReturnType<typeof useDiscussRpc>; respond: ReturnType<typeof useRespondRpc> };
+type Rpcs = { decide: ReturnType<typeof useDecideRpc>; discuss: ReturnType<typeof useDiscussRpc>; discussCard: ReturnType<typeof useDiscussCardRpc>; respond: ReturnType<typeof useRespondRpc> };
 const useDecideRpc = () => useRpc(decideRpc);
 const useDiscussRpc = () => useRpc(discussDecision);
+const useDiscussCardRpc = () => useRpc(discussCard);
 const useRespondRpc = () => useRpc(permissionRespond);
 
 // What every card gets from NeedsYou. The state lives in NeedsYou, not in the cards: one busy flag turns off the buttons of
@@ -76,6 +79,10 @@ export type CardEnv = Rpcs & {
   repo: string;
   // The key of the card in the inbox, `repo:item key`: the key of every kept answer and busy flag.
   cardKey: string;
+  // The key of the item in the For you model (`p:<run>:<request>`, `d:<id>`, `pr:<n>`, `f:<id>:<at>`) and its card kind: the
+  // pair that `apm.card.discuss` takes. The card key has the repository in front of it, so the server would refuse it.
+  itemKey: string;
+  kind: CardDiscussKind;
   // The card's category tag (PR, Question, Approval or Run), from the server's category of the item.
   tag: string;
   // The autopilot supervisor status of the card from the server (item.supervisorStatus); absent in idle and copilot mode.
@@ -215,6 +222,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
         })}
       </View>
       {p.failure(repo, key)}
+      <CardDiscussError p={p} />
       {p.actions(<>
         <Btn kind="accent" label={t(q.deliveryError ? "needsYou.question.retrySend" : "needsYou.question.send")} a11y={t("needsYou.question.sendA11y", { who })} disabled={p.locked || !!busy || !ready}
           onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), t("needsYou.question.sent")).then((ok) => {
@@ -223,6 +231,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
               setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
             }
           })} />
+        <CardDiscussButton p={p} subject={who} />
         {q.agentId && p.openAgent ? <Btn kind="quiet" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: who })} onPress={() => p.openAgent!(q.agentId!)} /> : null}
       </>)}
     </Row>
@@ -324,7 +333,8 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
         {!d.error && d.noEdit && st.form !== "decline" ? <Meta text={t("needsYou.intake.editOff", { reason: d.noEdit })} /> : null}
       </View>
       {p.failure(p.repo, key)}
-      {p.actions(<IntakeButtons p={p} q={q} d={d} st={st} stale={stale} />)}
+      <CardDiscussError p={p} />
+      {p.actions(<><IntakeButtons p={p} q={q} d={d} st={st} stale={stale} /><CardDiscussButton p={p} subject={who} /></>)}
     </Row>
   );
 }
@@ -334,6 +344,9 @@ function alwaysLabel(t: Translate, pattern: string | null | undefined): string {
   const domain = /^fetch (\S+)$/.exec(pattern ?? "")?.[1];
   return domain ? t("needsYou.permission.alwaysAllowDomain", { domain }) : t("needsYou.permission.alwaysAllow");
 }
+
+// What a permission card's discussion button names: the command, else the worker.
+const permissionSubject = (q: Ask, who: string) => q.subject || who;
 
 // A worker asks to run a command: Deny, Allow once and, for a command with a pattern, Always allow behind its own confirmation.
 function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
@@ -351,6 +364,7 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
       <SupervisorNote p={p} />
       {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={t("supervisor.legacyNote", { note: q.supervisor!.note ?? "" })} /></View> : null}
       {p.failure(repo, key)}
+      <CardDiscussError p={p} />
       {p.actions(<>
         <Btn kind="danger" label={t("needsYou.permission.deny")} a11y={t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), t("needsYou.permission.denied"))} />
         <Btn kind="secondary" label={t("needsYou.permission.allowOnce")} a11y={t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), t("needsYou.permission.allowedOnce"))} />
@@ -364,6 +378,7 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
         )}
         {always ? <Btn kind="quiet" label={t("common.cancel")} a11y={t("common.cancel")} onPress={() => confirm.clear()} /> : null}
         <EditEntryButton p={p} q={q} hidden={always} />
+        <CardDiscussButton p={p} subject={permissionSubject(q, who)} />
       </>)}
       <EntryEditor p={p} q={q} />
     </Row>
@@ -465,7 +480,7 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const { c, compact } = useUi();
   const t = useT();
   const toast = useToast();
-  const { repo, busy, a, decide, discuss, openDetails, setOpenDetails, confirmDrop, confirmClose, discussErrors, setDiscussErrors, clearDiscussError, noteFor, setNoteFor, note, setNote, patterns, setPatterns } = p;
+  const { repo, busy, decide, discuss, openDetails, setOpenDetails, confirmDrop, confirmClose, noteFor, setNoteFor, note, setNote, patterns, setPatterns } = p;
   const key = p.cardKey;
   const f = d.facts;
   const factLines = d.kind !== "rule-gap" && d.kind !== "host-fault" ? decisionFactLines(f, getLanguage(), t) : [];
@@ -555,25 +570,8 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const runId = d.run ?? f?.failure?.run ?? null;
   const reasonLine = f?.failure ? [f.failure.summary, f.failure.error].filter(Boolean).join(" · ") : "";
   // The two agent buttons sit at the right end of the option row on every width.
-  const discussBtn = p.openAgent ? (
-    <Btn
-      kind="quiet"
-      icon="MessagesSquare"
-      label={t("needsYou.decision.startDiscussion")}
-      a11y={t("needsYou.decision.startDiscussionFor", { id: d.id })}
-      disabled={p.locked || !!busy}
-      onPress={() => {
-        if (p.locked) return;
-        clearDiscussError(key);
-        void a.act(`${key}:discuss`, async () => {
-          const res = await discuss({ repo, id: d.id });
-          clearDiscussError(key);
-          p.openAgent!(res.agentId);
-          return {};
-        }, t("needsYou.decision.discussionOpened"), (m) => setDiscussErrors((prev) => ({ ...prev, [key]: m })));
-      }}
-    />
-  ) : null;
+  // A decision card keeps `apm.decision.discuss`: the server gives both RPCs one session key.
+  const discussBtn = p.openAgent ? <CardDiscussButton p={p} subject={d.id} start={() => discuss({ repo, id: d.id })} pushRight={false} /> : null;
   const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" icon="SquareArrowOutUpRight" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: d.id })} onPress={() => p.openAgent!(d.agentId!)} /> : null;
   // One engine option as a quiet button: its effect is the accessible description and the web tooltip. Give up and Close
   // use the danger text color and ask to confirm first; a tap arms the confirm block that takes the row's place.
@@ -654,7 +652,7 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         ) : null}
       </View>
       {p.failure(repo, key)}
-      {discussErrors[key] ? <InlineError text={t("needsYou.decision.discussFailed", { error: discussErrors[key] })} /> : null}
+      <CardDiscussError p={p} />
       {hasRow ? (
         <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
           {marked && recommendedWorkflow && recommendedWorkflow !== replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /> : null}
@@ -703,7 +701,7 @@ function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
   const t = useT();
   const open = <Btn kind="quiet" label={t("needsYou.openReview")} a11y={t("needsYou.openReviewOf", { n: e.pr })} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, t))} meta={p.tagged(holdMeta(e, t))} right={open}><SupervisorNote p={p} /></Row>;
+  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, t))} meta={p.tagged(holdMeta(e, t))} right={<><CardDiscussButton p={p} subject={`#${e.pr}`} pushRight={false} />{open}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A PR that waits on the maintainer's review: `#n title`, the server's reason and issue, and Review. The reason already covers a hold.
@@ -712,7 +710,7 @@ function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const t = useT();
   const review = <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={review}><SupervisorNote p={p} /></Row>;
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={<><CardDiscussButton p={p} subject={`#${it.pr}`} pushRight={false} />{review}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A follow-up report that needs the maintainer: the follow-up's title, its status and age, the action, and Report. Report takes
@@ -725,8 +723,9 @@ function FollowUpCard({ p, it }: { p: CardEnv; it: FollowUpItem }) {
   const open = <Btn kind="secondary" label={t("needsYou.followUp.report")} a11y={t("needsYou.followUp.reportA11y", { title: it.followUp.title })} onPress={() => p.openFollowUp(p.repo, it.followUp.id, it.key, it.report.at)} />;
   return (
     <Row first={p.first} icon={done ? "CircleCheck" : "TriangleAlert"} iconColor={done ? c.statusSuccess : c.statusWarning} tag={p.tag} {...sup} title={p.strong(it.followUp.title)}
-      meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={open}>
+      meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={<><CardDiscussButton p={p} subject={it.followUp.title} pushRight={false} />{open}</>}>
       {it.report.action ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={it.report.action} /></View> : null}
+      <CardDiscussError p={p} />
     </Row>
   );
 }
@@ -802,6 +801,7 @@ export function NeedsYou(p: {
   const markSeen = useMarkSeen();
   const decide = useDecideRpc();
   const discuss = useDiscussRpc();
+  const discussCardRpc = useDiscussCardRpc();
   const respond = useRespondRpc();
   const confirm = useConfirm(null);
   const [more, setMore] = useState(false);
@@ -885,7 +885,7 @@ export function NeedsYou(p: {
   const actions = (children: ReactNode) => <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2], paddingLeft: space[7] - space[1] }}>{children}</View>;
   // The one busy flag, the kept answers and their setters go to every card; the card brings its own repository and key.
   const shared = {
-    decide, discuss, respond, now, busy, a, openAgent: p.openAgent, canOpenReview: p.canOpenReview, onOpenReview: p.onOpenReview,
+    decide, discuss, discussCard: discussCardRpc, respond, now, busy, a, openAgent: p.openAgent, canOpenReview: p.canOpenReview, onOpenReview: p.onOpenReview,
     openFollowUp: (repo: string, id: string, cardKey: string, at: string) => {
       const locked = () => { const s = p.sources.find((x) => x.repo === repo); return !s || actionsLocked(s); };
       markSeen(repo, id, cardKey, at, locked);
@@ -902,7 +902,7 @@ export function NeedsYou(p: {
     if (!("card" in e)) return <HandledCard key={`${repo}:handled:${e.h.key}`} h={e.h} first={i === 0} tagged={tagged} now={now} />;
     const it = e.card.it;
     const cardKey = `${repo}:${it.key}`;
-    const env: CardEnv = { ...shared, locked: actionsLocked(e.card.src), repo, cardKey, tag: t(CATEGORY_TAG[it.category]), status: it.supervisorStatus, first: i === 0, tagged };
+    const env: CardEnv = { ...shared, locked: actionsLocked(e.card.src), repo, cardKey, itemKey: it.key, kind: cardKindOf(it), tag: t(CATEGORY_TAG[it.category]), status: it.supervisorStatus, first: i === 0, tagged };
     return <NeedsCardView key={cardKey} p={env} it={it} />;
   };
   return (

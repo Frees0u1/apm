@@ -52,7 +52,7 @@ test("DecisionCard renders choices as bubbles and engine options in one row of q
   assert.match(src, /armedOption \? cancelConfirmA11y\(armedOption\) : answerA11y\(before!/);
   assert.match(src, /<Btn kind="danger" label=\{t\("needsYou\.decision\.confirm"\)\}/);
   // The agent buttons carry an icon and sit in the same row, and Details is the last control of the card.
-  assert.match(src, /icon="MessagesSquare"/);
+  assert.match(readFileSync(new URL("../client/CardDiscussButton.tsx", import.meta.url), "utf8"), /icon=\{DISCUSS_ICON\}/);
   assert.match(src, /icon="SquareArrowOutUpRight"/);
   assert.ok(src.indexOf("{armedOption ? confirmBlock") < src.indexOf('t("needsYou.decision.details")'), "Details sits below every action");
   assert.match(src, /const answerA11y = \(o: DecisionOption, recommended = false, shown = optionLabel\(o\)\) => withOwner\(o, t\(recommended \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y"/);

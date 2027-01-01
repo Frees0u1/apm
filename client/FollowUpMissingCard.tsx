@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Text, View } from "react-native";
 import { followUpMissingAnswer, followUpMissingGet } from "../shared/follow-up-missing-rpc";
 import type { Decision } from "../shared/panel";
+import { CardDiscussButton, CardDiscussError } from "./CardDiscussButton";
 import { EditFollowUpSheet } from "./FollowUpForms";
 import type { CardEnv } from "./NeedsYou";
 import { useT } from "./i18n";
@@ -81,7 +82,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   return (
     <Row first={p.first} icon="TriangleAlert" iconColor={c.statusWarning} tag={p.tag}
       title={p.strong(title)} meta={p.tagged(id ?? decision.id)}>
-      {!id || list.error || !list.data ? notice() : (
+      {!id || list.error || !list.data ? <>{notice()}<CardDiscussError p={p} />{p.actions(<CardDiscussButton p={p} subject={title} />)}</> : (
           <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
             {items.map((item) => {
               const checked = selected.includes(item.key);
@@ -103,6 +104,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
               );
             })}
             {failure ? <InlineError text={failure} /> : null}
+            <CardDiscussError p={p} />
             <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
               {items.some((item) => item.grantable) ? (
                 <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")}
@@ -110,6 +112,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
               ) : null}
               <Btn kind="secondary" label={t("needsYou.missing.edit")} a11y={t("needsYou.missing.edit")}
                 disabled={disabled} onPress={() => setEditing(true)} />
+              <CardDiscussButton p={p} subject={title} />
             </View>
           </View>
         )}
