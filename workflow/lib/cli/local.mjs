@@ -557,7 +557,7 @@ export async function memory(cli) {
     if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
     const { config, gh } = ctx();
     const { text: next, added, merged } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
-    if (added.length || merged.length) atomicWrite(file, next);
+    if (next !== text) atomicWrite(file, next);
     print(`added ${added.length}, merged ${merged.length} in ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}`);
     const warning = pruneWarning(next);
     if (warning) print(warning);

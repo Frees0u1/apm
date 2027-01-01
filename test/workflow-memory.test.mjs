@@ -11,6 +11,9 @@ import { proposePrune, applyPrune, addEntry, checkMemory, collectMemoryFile, col
 test("memory: merge sources once on the first matching line", () => {
   const first = "- 2026-01-01: Check locks (PR #3).";
   const text = TEMPLATE + first + "\n- 2026-01-02: Other (PR #4)\n";
+  const bare = "- 2026-01-01: Check locks.";
+  assert.equal(addEntry(bare, "checks", "Check locks (#3)").text, "- 2026-01-01: Check locks (#3).");
+  assert.equal(addEntry(text, "checks", "New (PR #8, same rule as #30)").text.includes("New (PR #8, same rule as #30)"), true);
   const equal = addEntry(text, "checks", "CHECK locks! (PR #3, src/lock.js)");
   assert.equal(equal.text, text.replace("#3)", "#3, src/lock.js)"));
   const entry = "Check order (PR #8, same rule as PR #4, #3)";
