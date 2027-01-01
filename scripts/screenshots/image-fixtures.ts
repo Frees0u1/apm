@@ -56,7 +56,7 @@ function imageSets() {
 
 const SETS = imageSets();
 // The body and the images of `scenario`, or the default set.
-export const imageSet = (scenario: string) => SETS[scenario as keyof typeof SETS] ?? SETS[""];
+const imageSet = (scenario: string) => SETS[scenario as keyof typeof SETS] ?? SETS[""];
 
 // The summary fields of the review sheet: the body and the images as the server sends them.
 export const imageSummary = (scenario: string) => {
