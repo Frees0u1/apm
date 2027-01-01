@@ -240,7 +240,11 @@ describe("NeedsYou Start discussion wiring", () => {
     // Every card kind renders the button and the error.
     assert.equal((src.match(/<CardDiscussButton /g) ?? []).length, 7);
     assert.equal((src.match(/<CardDiscussError /g) ?? []).length, 7);
-    assert.match(readFileSync("client/FollowUpMissingCard.tsx", "utf8"), /<CardDiscussButton p=\{p\}/);
+    // The follow-up missing card shows both in the loaded list and in the notice states (loading, read error, no follow-up id).
+    const missing = readFileSync("client/FollowUpMissingCard.tsx", "utf8");
+    assert.equal((missing.match(/<CardDiscussButton p=\{p\}/g) ?? []).length, 2);
+    assert.equal((missing.match(/<CardDiscussError p=\{p\}/g) ?? []).length, 2);
+    assert.match(missing, /\{notice\(\)\}<CardDiscussError p=\{p\} \/>/);
   });
 
   it("uses a robot glyph that differs from the supervisor robot and the Bot icon", () => {
