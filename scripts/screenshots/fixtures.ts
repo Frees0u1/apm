@@ -16,6 +16,7 @@ import { requestRowSchema } from "../../shared/request.ts";
 import { mergedFixture } from "./merged-fixture.ts";
 import { failedRow } from "./failed-row-fixture.ts";
 import { machineDecision, machineFixture } from "./machine-fixture.ts";
+import { imageAnswer, imageSummary } from "./image-fixtures.ts";
 
 export const REPO = "acme/widgets";
 // The live Paseo snapshots (what `useAgents` returns, as the groups the cards read): one live agent on PR 73.
@@ -188,16 +189,9 @@ const out = {
     headSha: "abc5100", stats: { additions: 412, deletions: 96, changedFiles: 14 },
     checks: [{ name: "build", state: "success" }, { name: "lint", state: "success" }, { name: "typecheck", state: "success" }, { name: "test", state: "success" }],
     files: Array.from({ length: 14 }, (_, i) => `client/components/Section${i + 1}.tsx`), verdict: "pass",
-    body: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}. The card now stays in its new column after Approve, until the server's view has caught up with the action; a refusal puts it back. This is long on purpose so that the sheet has to scroll.`).join("\n\n"),
-    // The images of the full body, in body order (image 4 stands after character 1,500). Image 2 is a link, image 3 fails with `access`.
+    // The body and its images (image-fixtures.ts): no table (the default), one table (images-one-table) or several (images-tables).
     // `--views review-sheet-images` shows the thumbnails, `--views review-sheet-viewer` the open viewer, `--frames image-viewer` films it.
-    images: [
-      { index: 0, caption: "Before: the card in To review", kind: "asset", url: "https://github.com/acme/web/pull/51/files/before.png" },
-      { index: 1, caption: "After: the card in Merge", kind: "asset", url: "https://github.com/acme/web/pull/51/files/after.png" },
-      { index: 2, caption: "Flow diagram", kind: "link", url: "https://example.com/flow.png" },
-      { index: 3, caption: "Private upload", kind: "asset", url: "https://github.com/acme/web/pull/51/files/private.png" },
-      { index: 4, caption: "Wide table after the excerpt", kind: "asset", url: "https://github.com/acme/web/pull/51/files/table.png" },
-    ],
+    ...imageSummary(scenario),
   },
   [legacyConfig.name]: { found: null, path: "", error: null },
   [approvePr.name]: { ok: true },
@@ -889,26 +883,9 @@ const supervisorSummaryNow = () => ({ status: "ok", computedAt: new Date().toISO
 out["apm.supervisor.summary"] = supervisorSummaryNow();
 let supervisorReads = 0;
 
-// One image of the PR body (`apm.pr.image`; a string name, so a --ref run still builds against a base without the RPC). The bytes are
-// drawn in the page on a canvas: no file and no network. Image 3 is refused with `access`, so the screenshots show the error state.
-const IMAGE_SIZES = [[960, 600], [960, 600], [0, 0], [0, 0], [1400, 520]] as const;
-function imageAnswer(index: number): unknown {
-  if (index === 3) return { ok: false, reason: "access" };
-  const [w, h] = IMAGE_SIZES[index] ?? [960, 600];
-  const canvas = (globalThis as { document?: { createElement(t: "canvas"): { width: number; height: number; getContext(t: "2d"): Record<string, unknown> | null; toDataURL(t: string): string } } }).document?.createElement("canvas");
-  const ctx = canvas?.getContext("2d") as (Record<string, unknown> & { fillRect(...a: number[]): void; fillText(t: string, x: number, y: number): void }) | null | undefined;
-  if (!canvas || !ctx) return { ok: false, reason: "failed" };
-  canvas.width = w; canvas.height = h;
-  const hues = [210, 140, 0, 0, 30];
-  ctx.fillStyle = `hsl(${hues[index] ?? 210} 45% 88%)`; ctx.fillRect(0, 0, w, h);
-  ctx.fillStyle = `hsl(${hues[index] ?? 210} 45% 62%)`; ctx.fillRect(40, 40, w - 80, 70);
-  for (let row = 0; row < 4; row++) { ctx.fillStyle = `hsl(${hues[index] ?? 210} 30% ${72 + row * 4}%)`; ctx.fillRect(40, 150 + row * 90, w - 80, 64); }
-  ctx.fillStyle = "#1f2933"; ctx.font = "28px sans-serif"; ctx.fillText(`Fixture image ${index + 1} (${w} × ${h})`, 56, 86);
-  return { ok: true, mimeType: "image/png", data: canvas.toDataURL("image/png").replace(/^data:[^,]*,/, "") };
-}
-
 export const fixtureFor = (method: string, input?: unknown): unknown => {
-  if (method === "apm.pr.image") return imageAnswer(Number((input as { index?: number } | undefined)?.index ?? 0));
+  // One image of the PR body (image-fixtures.ts). A string name, so a --ref run still builds against a base without the RPC.
+  if (method === "apm.pr.image") return imageAnswer(scenario, Number((input as { index?: number } | undefined)?.index ?? 0));
   // The method name is a string, so a --ref run still builds against a base that has no apm.eva.
   if (method === "apm.eva") return evaAnswer(scenario, input as Parameters<typeof evaAnswer>[1]);
   if (method === agentStats.name && !(input as { pr?: number } | undefined)?.pr && scenario !== "kept" && scenario !== "pr-agents-stale") return statsAnswer(scenario, statsFixture(scenario), input as Parameters<typeof statsAnswer>[2]);

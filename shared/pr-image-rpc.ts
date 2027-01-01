@@ -5,7 +5,15 @@ import { IMAGE_TYPES } from "./request.ts";
 
 const ref = { repo: z.string(), number: z.number() };
 const count = z.number().int().nonnegative();
-const prImageSchema = z.object({ index: count, caption: z.string(), kind: z.enum(["asset", "link"]), url: z.string() });
+// `group` and, for a table image, `column`, `row` and `cell` place the image (docs/design/pr-images-grouping.md). An older
+// server omits them, and the client then shows one flat group.
+const prImageSchema = z.object({
+  index: count, caption: z.string(), kind: z.enum(["asset", "link"]), url: z.string(),
+  group: z.object({ id: count, label: z.string().nullable(), table: z.boolean() }).optional(),
+  column: z.string().nullable().optional(),
+  row: z.string().nullable().optional(),
+  cell: z.object({ row: count, column: count }).optional(),
+});
 export const prSummary = defineRpc({
   name: "apm.summary",
   input: z.object(ref),

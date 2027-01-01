@@ -298,9 +298,29 @@ description. The description has a maximum height of 240 pixels. The local
 preview gives you links to GitHub.
 
 The **Images** section is below the description, outside the 240-pixel limit.
-It shows every image of the full PR body as a thumbnail, in body order. This
-includes the images after character 1,500. The section also shows when the
-description is empty. A thumbnail loads its image only while it is on the screen.
+It shows every image of the full PR body, in body order. This includes the
+images after character 1,500. The section also shows when the description is
+empty. A thumbnail loads its image only while it is on the screen.
+
+The section keeps the groups of the PR body
+([design](design/pr-images-grouping.md)):
+
+- **Table.** A Markdown table or an HTML table of the body is one group. Each
+  row shows its row label, then one cell per image column. Each cell shows its
+  column label above an image box. The box shows the whole image. A row with
+  no image in a column shows **No image**. The cells of a row have the same
+  size, so Before and After stay side by side, also on a phone. A table with
+  too many columns for the width scrolls sideways.
+- **Group label.** The heading above the table, joined with ` · ` to a bold
+  lead paragraph or a `<summary>` below the heading. A table with no label
+  shows **Table** and its number.
+- **Loose images.** The images outside a table show as small thumbnails under
+  their heading. Images before the first heading show at the top with no label.
+- The board does not read a table inside a list item or a quote, a nested
+  table, a table with merged cells, or a table over 50 columns, 500 rows or
+  4,000 characters in a cell. Its images show as loose images. No image is lost.
+- An older server sends no groups. The section then shows one flat list.
+
 An image that is not on a thumbnail yet does not load when you open the sheet.
 An image on a link that is not in the `pr-assets` files of the PR shows as a link.
 Select the link to open it on GitHub.
@@ -310,8 +330,12 @@ with your GitHub login from the PR's own folder on `pr-assets`.
 
 - The viewer starts at **Fit**, which shows the whole image. **100%** shows one
   image pixel for each screen pixel. **Zoom in** and **Zoom out** change the
-  zoom in steps. **Previous** and **Next** move between the images. **Close**
-  closes the viewer.
+  zoom in steps. **Previous** and **Next** move between the images in the
+  order on the screen: group after group, and in a table row after row, left
+  to right. **Close** closes the viewer.
+- The top bar names the image. For a table image it shows the column in bold
+  and the row, for example **After** · English dark. For a loose image it shows
+  the caption. The second line shows the group label and the position.
 - On a desktop, **Left arrow** and **Right arrow** move between the images.
   **Escape** closes the viewer only. The review sheet stays open.
 - On a phone, the image fills the screen. Pinch to zoom. Drag to pan an image

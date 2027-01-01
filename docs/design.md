@@ -746,7 +746,8 @@ The review sheet (the kit `Sheet`) holds everything the old card did. Its title 
   2. **Checks**: one line each, icon + name at 12 in status color, failing first, then running, then passing. More than 6 shows `+N more`, a link to the checks page.
   3. **Changes**: file paths in mono 12 `foreground`, at most 8, then `+N more`, a link to the files tab. The stats (`+86 −12 · 4 files`) show once, in the facts box, not in this heading.
   4. **Description**: host `Markdown` at 13, clipped to 240px. When the text is taller than 240px, the link **Read the full description on GitHub** shows under it (muted 12/500, underlined, like `+N more`) and opens the PR page. A description that fits shows no link.
-  5. The agents on the PR.
+  5. **Images** (`client/PrImages.tsx`, [design](design/pr-images-grouping.md)): the images of the full body in the groups of the body, 16px between groups. A group label is 13/18 w600 `foreground`, 8px above its content. A loose group is a wrap of 112 × 84 thumbnails (cover fit, gap 8). A table group shows one block per row: the row label (12/16 w500 `foreground`, one line), 4px, then the cells. A cell is the column label (11/14 w600 muted, one line), 4px, then an image box (contain fit, 1px `border`, `surface1`, radius `card`). The box is 176 high on compact and 200 on wide. The cells of a row share the width equally, with a gap of 8 on compact and 12 on wide, at most 320 each on wide. A cell narrower than 140 makes the whole table scroll sideways. An empty cell is a dashed box with a muted **No image**. The viewer top bar shows the column in bold and the row for a table image, and the group label with the position on its second line.
+  6. The agents on the PR.
 - **Loading**: two `surface2` bars (12 high, 60% and 85% wide).
 - **Error**: inline `AlertCircle` + "Couldn't load summary" + Retry.
 - A refetch keeps the open state. It is keyed by number and `headSha`, so a new commit reloads automatically.

@@ -697,6 +697,17 @@ The report shows pending issues immediately. Each issue enters the comparison af
 
 The experiment has a target: 22 mature issues in each of the four cells. The report prints `<cell>: <mature>/<target> mature` for each cell and says whether every cell reached it. Looks before that are descriptive only: do not stop or adopt a factor. At the target, the maintainer continues to a larger target, stops with a null result, or stops with an adoption decision. The flags, versions, salts, prompts, the handover classifier and the 48-hour follow-up window stay fixed until the target is reached. The spec also gives the adoption criterion (a z test on the preflight effect). See [Sample size and stopping](../workflow/spec/context-experiment.md#sample-size-and-stopping).
 
+### Measuring the handover rules
+
+The handover rules study (#2795, key `handoverRulesExperiment`) has its own report:
+
+```sh
+node scripts/context-experiment.mjs rules
+node scripts/context-experiment.mjs rules --since YYYY-MM-DD --json
+```
+
+Use `--since` with the time of the deploy. The command reads local files and one read-only `git log`. It makes no network call and no write. It prints, for each arm: the counts of enrolled, mature, pending, mixed and merged issues, verifier fails for each mature issue with the sample SD, the first verifier pass rate, and the fail causes (`failed-before`, `self-review`, `final-head`, `unmet-ac`, `docs-drift`, `other`). It then prints the target status (83 mature issues in each arm), the H1 `z` value and each guardrail with its numerator and denominator. A `breaches` line names each guardrail that holds. False block prints as `manual`: check it by hand. A `WARNING` line means the treatment arm saw more than one rules hash. `--json` returns the same figures. With the key off, the report is empty and does not fail. The definitions and sources are in [Handover rules experiment](../workflow/spec/context-experiment.md#handover-rules-experiment).
+
 ## Release
 
 **Local prereleases**: CI publishes no GitHub prerelease. A merge to `main` creates no tag and no release. Make a prerelease build on your computer:
