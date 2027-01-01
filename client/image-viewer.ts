@@ -67,6 +67,8 @@ export class Gesture {
   bind(geometry: Geometry | null, sink: (view: View) => void) { this.geometry = geometry; this.sink = sink; }
   set(view: View) { this.view = view; }
   end() { this.start = null; }
+  // True while a pan or pinch has begun (after the first move); the Stage keeps the responder only then.
+  get active(): boolean { return this.start !== null; }
 
   // `touches` are the touch points now, measured from the top-left corner of the picture area; `drag` the move of the gesture since it began. The next view goes to the sink; it is also returned (null when there is none yet).
   move(touches: readonly Point[], drag: Point): View | null {
@@ -122,3 +124,10 @@ export function viewerKey(key: string): { close: true } | { move: -1 | 1 } | nul
 
 // The thumbnails that load: only a thumbnail that was seen, or the one open in the viewer. `seen` has the indexes the strip reported visible.
 export const shouldLoad = (index: number, seen: ReadonlySet<number>, open: number | null): boolean => seen.has(index) || open === index;
+
+// The safe-area inset of the viewer bars, in px. `inset` is the system inset of the edge (0 when the host gives none); the bar keeps its own padding `base` on top of it.
+// A bad inset (negative, NaN) counts as 0, so a bar never loses its own padding.
+export const barPadding = (base: number, inset: number): number => base + (Number.isFinite(inset) && inset > 0 ? inset : 0);
+
+// The same sum for the web, where the inset comes from CSS: `calc(env(safe-area-inset-top) + 12px)`.
+export const barPaddingCss = (base: number, edge: "top" | "bottom" | "left" | "right"): string => ["calc(env(safe-area-inset-", edge, ", 0px) + ", base, "px)"].join("");
