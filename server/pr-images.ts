@@ -46,30 +46,38 @@ const attr = (tag: string, name: string) => {
 };
 const unamp = (s: string) => s.replace(/&amp;/gi, "&");
 
-// Every image of the whole body, in body order: inline, reference-style and <img> tags. Code is skipped.
-export function imagesOf(body: string, repo: string, number: number): PrImage[] {
+// Every image of the whole body, in body order, with its offset `at` in `text` (the body with its code blanked, same positions).
+export function scanImages(body: string, repo: string, number: number): { text: string; images: (PrImage & { at: number })[] } {
   const text = withoutCode(body);
   const defs = new Map<string, string>();
   // Every part is bounded and no label or caption crosses a line: the body is the PR author's text, and an unbounded
   // scan from each start would take quadratic time on a crafted body.
   for (const m of text.matchAll(/^ {0,3}\[([^\]\n]{1,1000})\]:[ \t]*<?([^\s>]{1,2000})>?/gm)) defs.set(refKey(m[1]), m[2]);
-  const found: { caption: string; url: string }[] = [];
+  const found: { caption: string; url: string; at: number }[] = [];
   const re = /!\[([^\]\n]{0,1000})\]\(\s*<?([^)\s>]{1,2000})>?\s*(?:(?:"[^"\n]{0,1000}"|'[^'\n]{0,1000}')\s*)?\)|!\[([^\]\n]{0,1000})\]\[([^\]\n]{0,1000})\]|<img\b[^>]{0,2000}>/gi;
   for (const m of text.matchAll(re)) {
-    if (m[2] !== undefined) found.push({ caption: m[1], url: m[2] });
+    const at = m.index;
+    if (m[2] !== undefined) found.push({ caption: m[1], url: m[2], at });
     else if (m[3] !== undefined) {
       const url = defs.get(refKey(m[4] || m[3]));
-      if (url) found.push({ caption: m[3], url });
+      if (url) found.push({ caption: m[3], url, at });
     } else {
       const src = attr(m[0], "src");
-      if (src) found.push({ caption: attr(m[0], "alt") ?? "", url: unamp(src.trim()) });
+      if (src) found.push({ caption: attr(m[0], "alt") ?? "", url: unamp(src.trim()), at });
     }
   }
-  return found.map((f, index) => ({
-    index, caption: f.caption.trim(), url: f.url,
-    kind: assetPath(f.url, repo, number) ? "asset" : "link",
-  }));
+  return {
+    text,
+    images: found.map((f, index) => ({
+      index, caption: f.caption.trim(), url: f.url, at: f.at,
+      kind: assetPath(f.url, repo, number) ? "asset" : "link",
+    })),
+  };
 }
+
+// Every image of the whole body, in body order: inline, reference-style and <img> tags. Code is skipped.
+export const imagesOf = (body: string, repo: string, number: number): PrImage[] =>
+  scanImages(body, repo, number).images.map(({ at: _at, ...img }) => img);
 
 export type PrImageDeps = {
   checkRepo: (repo: string) => Promise<unknown>;

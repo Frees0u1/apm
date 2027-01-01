@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { actualZoom, barPadding, barPaddingCss, Gesture, clampOffset, clampZoom, distance, fitZoom, maxZoom, midpoint, neighbor, shouldLoad, shownImage, stepZoom, viewable, viewerKey, zoomAround, zoomTo } from "../client/image-viewer.ts";
+import { describeImage, groupLabel, groupOf, imageGroups, type ImageGroup } from "../client/pr-image-groups.ts";
+import { imageSummary } from "../scripts/screenshots/image-fixtures.ts";
 
 const box = { width: 400, height: 300 };
 const image = { width: 1600, height: 1200 };
@@ -169,4 +171,49 @@ test("the gesture holds the responder only after a pan or pinch began", () => {
   assert.equal(g.active, true);
   g.end();
   assert.equal(g.active, false);
+});
+
+// The grouped section (client/pr-image-groups.ts) over the fixture body with loose images, two pipe tables and an HTML table.
+const grouped = imageSummary("images-tables").images;
+const onScreen = (groups: ImageGroup<(typeof grouped)[number]>[]) =>
+  groups.flatMap((g) => (g.kind === "loose" ? g.images : g.rows.flatMap((r) => r.cells.flat())));
+const t = ((key: string, v: { n?: number } = {}) => `${key}:${v.n ?? ""}`) as never;
+
+test("Previous and Next follow the order on screen: group after group, row after row, left to right (AC-5)", () => {
+  const groups = imageGroups(grouped);
+  const screen = onScreen(groups);
+  assert.deepEqual(screen.map((i) => i.index), grouped.map((i) => i.index));
+  const order = viewable(grouped).map((i) => grouped[i]!);
+  assert.deepEqual(order.map((i) => i.index), screen.filter((i) => i.kind === "asset").map((i) => i.index));
+  // In a Before and After table, Next goes from Before to After of the same row, then to Before of the next row.
+  const pair = order.filter((i) => i.group?.label === "Design comparison · 390 × 844").map((i) => `${i.column} ${i.row}`);
+  assert.deepEqual(pair, ["Before English light", "After English light", "Before zh-CN dark", "After zh-CN dark"]);
+});
+
+test("the section shows groups, image columns only, empty cells and the Table <n> label", () => {
+  const groups = imageGroups(grouped);
+  assert.deepEqual(groups.map((g) => [g.kind, groupLabel(g, t)]), [
+    ["loose", null], ["table", "Design comparison · 390 × 844"], ["table", "Design comparison · 1280 × 800"], ["table", "Verification: motion"], ["loose", "Notes"],
+  ]);
+  const img = (index: number, row: number, column: number, label: string | null) =>
+    ({ index, caption: "", kind: "asset" as const, url: "", group: { id: 0, label: null, table: true }, column: label, row: `r${row}`, cell: { row, column } });
+  const [table] = imageGroups([img(0, 0, 1, "Before"), img(1, 0, 2, "After"), img(2, 1, 2, "After"), img(3, 1, 2, "After")]);
+  assert.equal(table!.kind, "table");
+  if (table!.kind !== "table") return;
+  assert.equal(groupLabel(table!, t), "review.images.table:1");
+  assert.deepEqual(table!.columns, [{ label: "Before" }, { label: "After" }]);
+  assert.deepEqual(table!.rows.map((r) => [r.label, r.cells.map((c) => c.map((i) => i.index))]), [["r0", [[0], [1]]], ["r1", [[], [2, 3]]]]);
+});
+
+test("images without places from an older server show as one flat group in body order (AC-10)", () => {
+  const flat = grouped.map(({ index, caption, kind, url }) => ({ index, caption, kind, url }));
+  assert.deepEqual(imageGroups(flat), [{ kind: "loose", id: 0, label: null, images: flat }]);
+  assert.deepEqual(imageGroups([]), []);
+  assert.equal(groupOf(imageGroups(flat), 3)?.id, 0);
+});
+
+test("the accessible name gives the column, the row and the group, then a caption that adds text", () => {
+  assert.equal(describeImage({ caption: "Before English light", column: "Before", row: "English light" }, "Design comparison"), "Before, English light, Design comparison, Before English light");
+  assert.equal(describeImage({ caption: "After", column: "After", row: null }, null), "After");
+  assert.equal(describeImage({ caption: " " }, null), "");
 });

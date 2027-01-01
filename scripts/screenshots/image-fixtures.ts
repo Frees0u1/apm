@@ -11,14 +11,27 @@ const link: FixtureImage = { caption: "Flow diagram", kind: "link", url: "https:
 const denied = asset("private", "Private upload", [0, 0], 0, "access");
 const PHONE: Size = [390, 844], WIDE: Size = [1280, 800];
 const BEFORE = 215, AFTER = 150;
+const slug = (v: string) => v.replace(/\s+/g, "-");
 const pairRows = (size: string, dims: Size, views: string[]) => views.flatMap((v) => [
-  asset(`before-${size}-${v}`, `Before ${v} · Review sheet images › Image thumbnail`, dims, BEFORE),
-  asset(`after-${size}-${v}`, `After ${v} · Review sheet images › Image thumbnail`, dims, AFTER),
+  asset(`before-${size}-${slug(v)}`, `Before ${v} · Review sheet images › Image thumbnail`, dims, BEFORE),
+  asset(`after-${size}-${slug(v)}`, `After ${v} · Review sheet images › Image thumbnail`, dims, AFTER),
 ]);
 const md = (img: FixtureImage) => `![${img.caption}](${img.url})`;
 const tag = (img: FixtureImage) => `<img alt="${img.caption}" src="${img.url}">`;
 const table = (imgs: FixtureImage[], views: string[]) =>
   ["| View | Before | After |", "|---|---|---|", ...views.map((v, i) => `| ${v} | ${md(imgs[2 * i]!)} | ${md(imgs[2 * i + 1]!)} |`)].join("\n");
+
+// A group of the fixture body, with the place of each image as the server sends it. This code cannot import the server
+// (a --ref build has no server/): test/pr-image-groups.test.ts checks these places against the server pass.
+type Placed = { img: FixtureImage; column?: string | null; row?: string | null; cell?: { row: number; column: number } };
+type FixtureGroup = { label: string | null; table: boolean; images: Placed[] };
+const loose = (label: string | null, imgs: FixtureImage[]): FixtureGroup => ({ label, table: false, images: imgs.map((img) => ({ img })) });
+// Two image columns after a label column. Images come in row order: each row gives the image of column 1, then of column 2.
+const pairGroup = (label: string, imgs: FixtureImage[], rows: string[], columns: readonly [string, string]): FixtureGroup => ({
+  label, table: true,
+  images: imgs.map((img, k) => ({ img, column: columns[k % 2]!, row: rows[Math.floor(k / 2)]!, cell: { row: Math.floor(k / 2), column: 1 + (k % 2) } })),
+});
+const BEFORE_AFTER = ["Before", "After"] as const;
 
 function imageSets() {
   const flat = [
@@ -27,41 +40,55 @@ function imageSets() {
   ];
   const paragraphs = Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1}. The card now stays in its new column after Approve, until the server's view has caught up with the action; a refusal puts it back. This is long on purpose so that the sheet has to scroll.`);
   const views1 = ["English light", "English dark", "zh-CN light"];
+  const views2 = ["English light", "zh-CN dark"];
   const one = pairRows("phone", PHONE, views1);
-  const phone = pairRows("phone", PHONE, ["English light", "zh-CN dark"]);
+  const phone = pairRows("phone", PHONE, views2);
   const wide = pairRows("wide", WIDE, ["English light"]);
   const overview = asset("overview", "Overview of the grouped section", WIDE, 265);
   const motion = ["00", "06"].flatMap((f) => [asset(`normal-${f}`, `Normal motion frame ${f}`, PHONE, 45), asset(`reduce-${f}`, `Reduced motion frame ${f}`, PHONE, 300)]);
   const htmlRow = (frame: string, a: FixtureImage, b: FixtureImage) => `<tr><td>${frame}</td><td>${tag(a)}</td><td>${tag(b)}</td></tr>`;
   return {
     // The default body keeps its text only, so the other review-sheet views do not change.
-    "": { body: paragraphs.join("\n\n"), images: flat },
+    "": { body: paragraphs.join("\n\n"), groups: [loose(null, flat)] },
     "images-one-table": {
       body: ["On a phone the Approve button now stays in view while the sheet scrolls.", "## Design comparison", table(one, views1), "Screenshots at abc5100."].join("\n\n"),
-      images: one,
+      groups: [pairGroup("Design comparison", one, views1, BEFORE_AFTER)],
     },
     "images-tables": {
       body: [
         "The Images section keeps the groups of the PR body.", md(overview),
-        "## Design comparison", "**390 × 844** · Review sheet images › Image thumbnail", table(phone, ["English light", "zh-CN dark"]),
+        "## Design comparison", "**390 × 844** · Review sheet images › Image thumbnail", table(phone, views2),
         "**1280 × 800** · Review sheet images › Image thumbnail", table(wide, ["English light"]),
         "## Verification: motion",
         ["<table>", "<tr><th>Frame</th><th>Normal motion</th><th>Reduced motion</th></tr>", htmlRow("00", motion[0]!, motion[1]!), htmlRow("06", motion[2]!, motion[3]!), "</table>"].join("\n"),
         "## Notes", `${md(link)}\n${md(denied)}`,
       ].join("\n\n"),
-      images: [overview, ...phone, ...wide, ...motion, link, denied],
+      groups: [
+        loose(null, [overview]),
+        pairGroup("Design comparison · 390 × 844", phone, views2, BEFORE_AFTER),
+        pairGroup("Design comparison · 1280 × 800", wide, ["English light"], BEFORE_AFTER),
+        pairGroup("Verification: motion", motion, ["00", "06"], ["Normal motion", "Reduced motion"]),
+        loose("Notes", [link, denied]),
+      ],
     },
-  } satisfies Record<string, { body: string; images: FixtureImage[] }>;
+  } satisfies Record<string, { body: string; groups: FixtureGroup[] }>;
 }
 
 const SETS = imageSets();
 // The body and the images of `scenario`, or the default set.
-const imageSet = (scenario: string) => SETS[scenario as keyof typeof SETS] ?? SETS[""];
+const imageSet = (scenario: string) => {
+  const set = SETS[scenario as keyof typeof SETS] ?? SETS[""];
+  const placed = set.groups.flatMap((g, id) => g.images.map((p) => ({ ...p, group: { id, label: g.label, table: g.table } })));
+  return { body: set.body, placed, images: placed.map((p) => p.img) };
+};
 
 // The summary fields of the review sheet: the body and the images as the server sends them.
 export const imageSummary = (scenario: string) => {
   const set = imageSet(scenario);
-  return { body: set.body, images: set.images.map(({ caption, kind, url }, index) => ({ index, caption, kind, url })) };
+  return {
+    body: set.body,
+    images: set.placed.map(({ img: { caption, kind, url }, ...place }, index) => ({ index, caption, kind, url, ...place })),
+  };
 };
 
 type Canvas = { width: number; height: number; getContext(t: "2d"): Record<string, unknown> | null; toDataURL(t: string): string };
