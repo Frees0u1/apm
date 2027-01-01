@@ -52,6 +52,7 @@ function fileLabel(store, src) {
     case "host": return "preferences.json";
     case "local-rules": return "permissions.yml";
     case "runtime": return "runtime.json";
+    case "host-zone": return "host";
     case "profile": return src.profile?.startsWith("repo:") ? `templates/${src.profile.slice(5)}.yml` : `profiles/${src.profile}.yml`;
     default: {
       // The repository layer: a label `origin/<branch>@<sha12>:<path>`, or an absolute path in the checkout.

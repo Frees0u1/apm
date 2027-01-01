@@ -68,6 +68,9 @@ test("each level and layer: kit, repo, settings, settings:<repo>, profile and ru
   assert.equal(rowOf(r, "dispatch.capacity.implementer").home, "profile");
   assert.equal(r.profile, "top3");
   assert.equal(changePathOf("not.a.key", "kit"), "none");
+  // No report.timeZone in settings.yml: the host zone wins, and the row names no repository file.
+  const zone = rowOf(r, "report.timeZone");
+  assert.deepEqual([zone.layer, zone.file, zone.level], ["host-zone", "host", "machine"]);
 });
 
 test("a missing settings.yml and a repository with no section", () => {
