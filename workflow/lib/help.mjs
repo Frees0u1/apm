@@ -461,8 +461,9 @@ Work
                                             met or skipped with no Deviations entry for its id, and each plan AC
                                             with no row; exit 1 with the list, \`ok\`
                                             otherwise. The second form reads a
-                                            draft body from <f> and the diff against <ref>. A \`Capture:\` line is
-                                            always checked; --design also requires one (a design draft)
+                                            draft body from <f> and the diff against <ref>. Both artifacts and
+                                            work handback check supplied \`Capture:\` and \`Prototype:\` lines.
+                                            --design requires at least one of these lines.
   skills check <pr> [--json]                the writing and design skills the PR requires, the ones its issue's
                                             implementer runs loaded, and the missing ones, each with a reason
   review plan [--base <ref>] [--json]       split the change into review slices, each with a provider and tool
