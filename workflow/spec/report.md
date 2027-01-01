@@ -829,7 +829,7 @@ One case run is one attempt: one clone and one worker. The run stops at the firs
 
 ## Issue intake
 
-[`scripts/eva/experiments/intake.mjs`](../../scripts/eva/experiments/intake.mjs) decides which proposals of [Repair proposals](#repair-proposals) can go to issue intake. `checkIntake(input)` is a pure function. It reads no file, no clock and no network. It writes nothing and imports no engine code and no gate. No command calls it yet. Each proposal is eligible, or has exactly one rejection reason.
+[`scripts/eva/experiments/intake.mjs`](../../scripts/eva/experiments/intake.mjs) decides which proposals of [Repair proposals](#repair-proposals) can go to issue intake. `checkIntake(input)` is a pure function. It reads no file, no clock and no network. It writes nothing and imports no engine code and no gate. Only the [Intake command](#intake-command) calls it, through the journal. Each proposal is eligible, or has exactly one rejection reason.
 
 **Input.**
 
@@ -884,7 +884,7 @@ The [Intake journal](#intake-journal) publishes an eligible proposal as an issue
 
 ## Intake journal
 
-[`scripts/eva/experiments/intake-journal.mjs`](../../scripts/eva/experiments/intake-journal.mjs) publishes one eligible proposal as an issue. It is safe after a timeout, an error, a lost reply or a restart. The module makes no network call and runs no `gh`. The caller gives the publisher. No command calls it yet. It is an experiment module under the `issueIntake` capability, which is off by default.
+[`scripts/eva/experiments/intake-journal.mjs`](../../scripts/eva/experiments/intake-journal.mjs) publishes one eligible proposal as an issue. It is safe after a timeout, an error, a lost reply or a restart. The module makes no network call and runs no `gh`. The caller gives the publisher. Only the [Intake command](#intake-command) calls it, with the simulated publisher. It is an experiment module under the `issueIntake` capability, which is off by default.
 
 **Storage.** All files are in `experimentDir({ slug, capability: "issueIntake" })`. Each exported function that reads or writes a file asks the gate first. With no grant, or with the grant of another repository or capability, it throws before it reads or writes anything. Each write asks the gate and the abort signal again just before the rename. A revocation during a write leaves the old file and no temp file. A file of another repository, or a damaged file, is refused and stays as it is.
 
@@ -924,6 +924,60 @@ An abort stops the run and leaves the `intent` entry. The next run starts at ste
 - An `intent` entry of a key that no run publishes again holds one capacity slot. Run that key again, so that step 3 reconciles the entry. Or check on GitHub that no issue exists for the key, and remove its entry from `journal.json`.
 - A damaged file: move it away. Check GitHub for issues of the lost keys before you run again.
 - To stop at once: remove `issueIntake` from the grant in `settings.yml`. Stored files stay until you delete the folder.
+
+## Intake command
+
+[`scripts/eva/intake.mjs`](../../scripts/eva/intake.mjs) is the command `npm run eva:intake`. [`scripts/eva/experiments/intake-limits.mjs`](../../scripts/eva/experiments/intake-limits.mjs) holds the limits, the day ledger, the run lock and the prune. The command publishes the eligible proposals of [Issue intake](#issue-intake) with the [Intake journal](#intake-journal). It uses only the simulated publisher. It makes no network call and runs no `gh`. The live GitHub publisher is not part of the command. The command never runs in the engine tick and uses no delivery slot.
+
+**Command.** `npm run eva:intake -- --repo <owner/repo> [flags]`.
+
+| Flag | Meaning |
+|---|---|
+| `--repo` | Required. The command takes no repository name from git, so it does no I/O before the gate. |
+| `--report <file>` | The Phase 1 report. Default: `.apm/eva/report.json`. The command reads the `proposals` collector result. |
+| `--open-work`, `--decisions`, `--lineage <file>` | Optional local lists, each a JSON array. The default is an empty list. The formats are those of [Issue intake](#issue-intake). |
+| `--revision <sha>` | The current commit. Default: `git rev-parse HEAD`, run after the gate. |
+| `--max-issues`, `--max-issues-per-day`, `--min-interval-ms`, `--max-attempts` | Lower limits. A value must be a positive integer that is not above its default. |
+| `--prune-only` | Remove leftovers. Read no input and publish nothing. |
+
+The command has no flag that selects a publisher.
+
+**Gate first.** The first step is `experimentGrant` for the capabilities `issueIntake` and `replay`. The command needs `replay` because it reads `replay.json` and the case store from the replay folder. The file imports only Node built-ins and the gate. After both grants, it loads the journal, the limits module, the case store, the replay library, the eligibility module and `workflow/lib/supervisor-mode.mjs` with `import()`. With no grant, with the grant of another repository, or with only one of the two capabilities, the command writes the reason to stderr and exits 1. It reads no input, loads no module and makes no file, also for `--prune-only`.
+
+**Limits.** Each limit is finite. A flag can lower a limit and never raise it. A value above the default, zero, or a value that is not an integer is refused before the run starts.
+
+| Limit | Flag | Default | Spent when |
+|---|---|---|---|
+| `maxPerInvocation` | `--max-issues` | 2 | this invocation has reserved this many publications |
+| `maxPerDay` | `--max-issues-per-day` | 2 | the UTC day has this many publications in the ledger |
+| `minIntervalMs` | `--min-interval-ms` | 60000 | not spendable. The command waits this long after a publication and before the next one. An abort ends the wait. |
+| `maxAttempts` | `--max-attempts` | 2 | passed to `publishProposal`. The flag can only lower the default. |
+
+When a limit is spent, the run stops and exits 0. The output names the limit in `stopped:`.
+
+**Day ledger.** `quota.json` in the `issueIntake` folder holds `{ v: 1, kind: "eva.intake-quota", repository, day, published }`. `day` is the UTC date from the clock. The command takes one slot for each `publishProposal` call that reaches `create`. It writes the ledger with an atomic write just before the first `create` of the call, after the journal saved the `intent`. A crash during the call still counts the slot. A retry of `create` in the same call takes no second slot. A call that ends before `create` takes no slot: an `intent` key that the recheck rejects, or an `intent` whose issue is found by key. The gate and the signal are checked again before the rename. A new UTC day starts at 0. A damaged ledger, or a ledger of another repository, refuses the run before any write and stays as it is.
+
+**Candidates.** The command checks the eligibility of all proposals with the journal entries as open work and lineage. The keys with an `intent` entry come first, so that the journal reconciles them by key. The eligible proposals follow, in the order of the proposals. `publishProposal` reads the inputs again, with a fresh `now`, before each attempt. If a result is `paused`, the run stops and exits 0. The output names the reason. A standing `paused.json` stops the run before the first slot is reserved, so a paused run does not use the ledger of the day.
+
+**Supervisor mode.** The command reads the mode with `supervisorModeOf` from the state folder of the repository at three points: before the lock, before each `publishProposal` call, and inside the publisher just before each `create`. `idle` stops the run with exit 1 and no further write. A stop before `create` aborts the run, so the journal keeps the `intent` entry and writes no pause. The next run reconciles it. `copilot` and `autopilot` allow simulated publication. A missing or unreadable mode record reads as the default, `copilot`.
+
+**Run lock.** `intake.lock` in the `issueIntake` folder holds the pid, with the rules of the [replay lock](#replay-command). A live lock refuses a second run and `--prune-only` with exit 1. A stale lock is taken over. The command removes the lock at the end, also after an error.
+
+**Cancellation and revocation.** The first SIGINT, SIGTERM or SIGHUP aborts the run through the signal that goes to `publishProposal`. A second signal exits with 130. The command starts no child process, except one `git rev-parse HEAD` when `--revision` is not given. It reads the revision once after the gate, and every recheck uses that value. It checks both grants before each proposal and after each wait, and the journal checks the grant before each read and write. A revoked grant stops the run with exit 1.
+
+**Exit codes.** 0 for a complete run, including a spent limit, a pause and an empty candidate list, and for a prune. 1 for a refusal, a mode of `idle`, an abort, a revoked grant or an error.
+
+**Cleanup.** `--prune-only` removes the scratch files `.journal.json.<8 hex digits>.tmp`, `.simulated.json.<8 hex digits>.tmp`, `.paused.json.<8 hex digits>.tmp`, `.quota.json.<8 hex digits>.tmp` and `.intake.lock.<8 hex digits>.tmp`, and a stale `intake.lock`. It never removes `journal.json`, `paused.json`, `simulated.json` or `quota.json`. It follows no symlink and touches nothing outside the intake folder. It checks the grant again before each removal.
+
+**Recovery.**
+
+- A damaged or foreign `quota.json`: move the file away and run the command again.
+- A leftover scratch file or stale lock after a crash: run `--prune-only`.
+- `stopped: maxPerInvocation` or `maxPerDay`: wait for the next run or the next UTC day. A flag cannot raise a limit above its default.
+- A crash between the ledger write and `create` loses one slot for the day. This is by design. It stops a retry from going over the limit.
+- A mode of `idle`: switch the supervisor mode and run again. The next run reconciles the `intent` entry first.
+- For a `paused.json` file and for an `intent` entry, see the recovery steps of the [Intake journal](#intake-journal).
+- To stop at once: remove `issueIntake` or `replay` from the grant in `settings.yml`. Stored files stay until you delete the folder.
 
 ## Planned Eva experiment data
 

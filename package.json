@@ -33,6 +33,7 @@
     "screenshots": "node scripts/screenshots/run.mjs",
     "motion-check": "node scripts/motion-check.mjs",
     "eva:cases": "node scripts/eva/cases.mjs",
+    "eva:intake": "node scripts/eva/intake.mjs",
     "eva:replay": "node scripts/eva/replay.mjs",
     "eva:report": "node scripts/eva/report.mjs",
     "eva:snapshot": "node scripts/eva/snapshot.mjs",

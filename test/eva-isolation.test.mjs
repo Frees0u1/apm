@@ -9,6 +9,7 @@ import path from "node:path";
 import test, { mock } from "node:test";
 import { pathToFileURL } from "node:url";
 import { main as casesCommand } from "../scripts/eva/cases.mjs";
+import { main as intakeCommand } from "../scripts/eva/intake.mjs";
 import { main as replayCommand } from "../scripts/eva/replay.mjs";
 import { settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -553,5 +554,89 @@ test("eva:replay: with no grant, or for an unselected repository, it reads no ca
     assert.equal((await replayMain(ok, ["--repo", SLUG])).code, 1);
   } finally {
     for (const m of [none, wrong, off, ok]) m.cleanup();
+  }
+});
+
+// ---- eva:intake: the intake command ------------------------------------------------------------------------------
+
+test("eva:intake: the command statically imports only Node built-ins and the gate, and its walk reaches no experiment module", () => {
+  const src = fs.readFileSync(path.join(PACKAGE_ROOT, "scripts/eva/intake.mjs"), "utf8");
+  assert.deepEqual([...src.matchAll(STATIC_IMPORT)].map((m) => m[1]).sort(), ["../../workflow/lib/eva-gate.mjs", "node:child_process", "node:fs", "node:path", "node:url"]);
+  const reached = walkImports(PACKAGE_ROOT, ["scripts/eva/intake.mjs"]);
+  assert.ok(reached.has("workflow/lib/eva-gate.mjs"), "the walk sees the gate");
+  assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), []);
+  // The experiment modules and the supervisor mode module load only through import() calls of the command.
+  for (const mod of ["intake-journal", "intake-limits", "case-store", "replay", "intake"]) assert.ok(src.includes(`import("./experiments/${mod}.mjs")`), mod);
+  assert.ok(src.includes('import("../../workflow/lib/supervisor-mode.mjs")'));
+  // Control: the same walk finds the library when it starts there, so a static edge to it would fail the check above.
+  assert.ok([...walkImports(PACKAGE_ROOT, ["scripts/eva/experiments/intake-limits.mjs"])].some((f) => EXPERIMENT.test(f)));
+});
+
+const INTAKE_GRANT = { repos: { [SLUG]: { experiments: { eva: { enabled: true, replay: true, issueIntake: true } } } } };
+
+const intakeMain = async (m, argv) => {
+  const calls = { load: 0, read: 0, out: "", err: "" };
+  const code = await intakeCommand(argv, {
+    env: m.env,
+    clock: () => Date.parse("2026-12-20T00:00:00Z"),
+    revision: () => "a".repeat(40),
+    readFile: () => (calls.read++, JSON.stringify({ collectors: [{ id: "proposals", result: { v: 2, kind: "eva.proposals", repository: SLUG, proposals: [] } }] })),
+    load: async () => {
+      calls.load++;
+      const [journal, limits, store, replay, check, mode] = await Promise.all([
+        import("../scripts/eva/experiments/intake-journal.mjs"),
+        import("../scripts/eva/experiments/intake-limits.mjs"),
+        import("../scripts/eva/experiments/case-store.mjs"),
+        import("../scripts/eva/experiments/replay.mjs"),
+        import("../scripts/eva/experiments/intake.mjs"),
+        import("../workflow/lib/supervisor-mode.mjs"),
+      ]);
+      return { journal, limits, store, replay, check, mode };
+    },
+    out: { write: (s) => (calls.out += s) },
+    err: { write: (s) => (calls.err += s) },
+  });
+  return { code, ...calls };
+};
+
+test("eva:intake: with no grant, another repository, another capability or no replay grant, it reads no input, loads no experiment module and makes no file", async () => {
+  const none = machine();
+  const wrong = machine();
+  const off = machine();
+  const noReplay = machine();
+  const ok = machine();
+  try {
+    loadVariant(wrong, "stack-go", { settings: { repos: { [OTHER]: { experiments: { eva: { enabled: true, replay: true, issueIntake: true } } } } } });
+    loadVariant(off, "stack-go", { settings: { repos: { [SLUG]: { experiments: { eva: { enabled: true, replay: true, issueIntake: false, rollout: true } } } } } });
+    loadVariant(noReplay, "stack-go", { settings: { repos: { [SLUG]: { experiments: { eva: { enabled: true, replay: false, issueIntake: true } } } } } });
+    loadVariant(ok, "stack-go", { settings: INTAKE_GRANT });
+    for (const [name, m] of [["no grant", none], ["a grant for another repository", wrong], ["another capability", off], ["no replay grant", noReplay]]) {
+      const before = snapshot(m.base);
+      for (const argv of [["--repo", SLUG], ["--repo", SLUG, "--prune-only"]]) {
+        const r = await intakeMain(m, argv);
+        assert.equal(r.code, 1, name);
+        assert.match(r.err, /eva:intake is off:/, name);
+        assert.equal(r.load, 0, `${name}: no experiment module imported`);
+        assert.equal(r.read, 0, `${name}: no input read`);
+      }
+      assert.deepEqual(snapshot(m.base), before, `${name}: no file made`);
+    }
+    assert.equal((await intakeMain(none, [])).code, 1, "a missing --repo does no I/O either");
+    // Control: with both grants the same command loads the modules. A prune of an empty folder leaves no file.
+    const before = snapshot(ok.base);
+    const pruned = await intakeMain(ok, ["--repo", SLUG, "--prune-only"]);
+    assert.equal(pruned.code, 0, pruned.err);
+    assert.equal(pruned.load, 1);
+    assert.deepEqual(snapshot(ok.base), before);
+    const run = await intakeMain(ok, ["--repo", SLUG]);
+    assert.equal(run.code, 0, run.err);
+    assert.match(run.out, /published 0 simulated issue\(s\) of 0 candidate/);
+    assert.equal(run.load, 1);
+    assert.ok(run.read > 0);
+    // Control: a revoked grant stops the next run at once.
+    fs.writeFileSync(settingsPath(ok.env), "profiles: {default: default}\n");
+    assert.equal((await intakeMain(ok, ["--repo", SLUG])).code, 1);
+  } finally {
+    for (const m of [none, wrong, off, noReplay, ok]) m.cleanup();
   }
 });

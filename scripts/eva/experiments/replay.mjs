@@ -254,6 +254,25 @@ function writeReplay({ env = process.env, slug, result, signal, io = {} } = {}) 
   });
 }
 
+// The last replay result of one granted repository, or null when no replay ran. A damaged file throws. The caller judges the content
+// (checkIntake treats an unusable result as "replay-missing").
+export function readReplay({ env = process.env, slug, signal } = {}) {
+  const dir = allowed({ env, slug, signal });
+  const file = guardWrite(dir, path.join(dir, REPLAY_FILE));
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (e) {
+    if (e?.code === "ENOENT") return null;
+    throw e;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`${REPLAY_FILE} is damaged (not-json). Run eva:replay again.`);
+  }
+}
+
 function checkArgs(attempts, sourceRoot) {
   if (!Number.isSafeInteger(attempts) || attempts < 1 || attempts > MAX_ATTEMPTS) throw new Error(`attempts must be an integer from 1 to ${MAX_ATTEMPTS}`);
   if (typeof sourceRoot !== "string" || sourceRoot === "") throw new Error("sourceRoot is required");
