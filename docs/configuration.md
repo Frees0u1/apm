@@ -66,7 +66,7 @@ Each run gets the guidance in one way only, so no run gets it twice:
 | `apm-request` skill (stand-alone) | The skill sentence: run `apm-flow config get guidance`. Follow the value first, then `intake.guidance`. |
 | Planning, implementation, review, verification, follow-up and supervision (engine-started) | The engine puts the framed text in the prompt or brief of the role, once. The skill sentence tells these runs not to read the key. |
 | Setup (engine-started) | No delivery: the setup role has no guidance line, and the skill sentence tells it not to read the key. |
-| Implementation, supervision and setup (stand-alone), and the `apm-plan-issue` and `apm-polish-pr` skills | The skill sentence: run `apm-flow config get guidance` when the engine did not start the run. |
+| Implementation, verification, supervision and setup (stand-alone), and the `apm-plan-issue` and `apm-polish-pr` skills | The skill or agent sentence: run `apm-flow config get guidance` when the engine did not start the run. |
 
 The frame says that the text states preferences only. It grants no tool, permission or authority. It does not change the role. It does not override the rules above it.
 
