@@ -72,6 +72,49 @@ test("bold headings and CRLF bodies are read", () => {
   assert.equal(run(body).length, 1);
 });
 
+const rf = (finding, fixed, check, head = "| # | Finding | Fixed in / why not | Check |") =>
+  `## Reviewer findings\n\n${head}\n|---|---|---|---|\n| 1 | ${finding} | ${fixed} | ${check} |\n`;
+const T = "test: test/corrections.test.mjs";
+
+test("AC-4: a Reviewer findings test: row needs an evidence statement", () => {
+  const p = run(rf("off by one", "abc123", T));
+  assert.equal(p.length, 1);
+  assert.match(p[0], /^Reviewer findings row 1: .*failed before the fix.*argued from the diff/);
+  assert.deepEqual(run(rf("x", "abc123, case A failed before the fix", T)), []);
+  assert.deepEqual(run(rf("x", "abc123, ARGUED  FROM\tTHE DIFF", T)), []);
+  assert.deepEqual(run(rf("x", "abc123", `${T} (case A failed before the fix)`)), []);
+});
+
+test("AC-4: a phrase only in the Finding cell does not count; column order is free", () => {
+  assert.equal(run(rf("the test failed before the fix", "abc123", T)).length, 1);
+  const head = "| # | Check | Finding | Fixed in / why not |";
+  const body = `## Reviewer findings\n\n${head}\n|---|---|---|---|\n| 1 | ${T} | x | argued from the diff |\n`;
+  assert.deepEqual(run(body), []);
+  assert.equal(run(body.replace("argued from the diff", "abc")).length, 1);
+  assert.equal(run(rf("x", "abc123, not failed before the fixes", T)).length, 1);
+});
+
+test("AC-5: other kinds, Corrections rows and invalid paths keep their behavior", () => {
+  assert.deepEqual(run(rf("x", "abc", "type: workflow/lib/corrections.mjs")), []);
+  assert.deepEqual(run(rf("x", "abc", "none: docs only")), []);
+  assert.deepEqual(run(good), []);
+  assert.match(run(rf("x", "failed before the fix", "test: test/other.test.mjs"))[0], /not a file in the PR's diff/);
+});
+
+test("the draft CLI exits 1 for a Reviewer findings test: row without evidence", () => {
+  const dir = path.join(process.cwd(), ".apm", "tmp", `corrections-ev-${process.pid}`);
+  fs.mkdirSync(dir, { recursive: true });
+  try {
+    const f = path.join(dir, "b.md");
+    fs.writeFileSync(f, rf("x", "abc", T));
+    const r = spawnSync(process.execPath, [path.resolve("bin/apm-flow.mjs"), "corrections", "--body-file", f, "--base", "HEAD"], { encoding: "utf8" });
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stdout, /Reviewer findings row 1/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("apm-flow corrections --body-file exits 1 with problems and 0 when valid", () => {
   const dir = path.join(process.cwd(), ".apm", "tmp", `corrections-${process.pid}`);
   fs.mkdirSync(dir, { recursive: true });

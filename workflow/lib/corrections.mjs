@@ -62,6 +62,21 @@ export function checkCell(cell, changedFiles, checkNames = []) {
   return "";
 }
 
+// A Reviewer findings row with a `test:` check must say how the test relates to the fix: one of these statements
+// in the resolution cell or after the path in the Check cell. Whole words, any case, spaces or tabs between words.
+export const EVIDENCE_PHRASES = ["failed before the fix", "argued from the diff"];
+const evidenceRe = (p) => new RegExp(`(?<![\\w])${p.replace(/ /g, "[ \\t]+")}(?![\\w])`, "i");
+
+function missingEvidence(table, header, r, col) {
+  if (table !== "Reviewer findings") return false;
+  const text = String(r[col] || "").replace(/[`*_]/g, "").trim();
+  const m = text.match(/^([A-Za-z][A-Za-z0-9-]*)\s*:\s*(.*)$/s);
+  if (!m || m[1].toLowerCase() !== "test" || !m[2].trim()) return false;
+  const res = header.findIndex((h) => h.startsWith("fixed in"));
+  const hay = `${res >= 0 ? r[res] : ""}\n${m[2]}`;
+  return !EVIDENCE_PHRASES.some((p) => evidenceRe(p).test(hay));
+}
+
 // Problems of the parsed tables, each naming the table and the row. No tables, or tables without rows, pass.
 export function checkCorrections(tables, changedFiles, checkNames = []) {
   const problems = [];
@@ -76,6 +91,10 @@ export function checkCorrections(tables, changedFiles, checkNames = []) {
       if (r.length < t.header.length) return problems.push(`${t.table} row ${i + 1}: ${r.length} cells, the header has ${t.header.length}`);
       const p = checkCell(r[col], changedFiles, checkNames);
       if (p) problems.push(`${t.table} row ${i + 1}: ${p}`);
+      else if (missingEvidence(t.table, t.header, r, col))
+        problems.push(
+          `${t.table} row ${i + 1}: the \`test:\` check says nothing about the evidence; add "${EVIDENCE_PHRASES[0]}" or "${EVIDENCE_PHRASES[1]}" for each cited test case in the Fixed in / why not cell or after the path in the Check cell`,
+        );
     });
   }
   return problems;
