@@ -322,6 +322,10 @@ test("AC-5: the unsupported-MCP matcher reads the code, the name or the text, an
   assert.equal(isUnsupportedMcpError(Object.assign(new Error("x"), { name: "UnsupportedMcpError" })), true);
   assert.equal(isUnsupportedMcpError(new Error("Provider codebuddy does not support MCP servers")), true);
   assert.equal(isUnsupportedMcpError("MCP servers are unsupported here"), true);
+  assert.equal(isUnsupportedMcpError(new Error("provider X does not support mcpServers")), true);
+  assert.equal(isUnsupportedMcpError(new Error("external_mcp is not supported")), true);
+  for (const code of ["MCP_UNSUPPORTED", "mcp_not_supported", "UNSUPPORTED_MCP"]) assert.equal(isUnsupportedMcpError(Object.assign(new Error("x"), { code })), true, code);
+  assert.equal(isUnsupportedMcpError(Object.assign(new Error("x"), { code: "E_UNSUPPORTED" })), false, "a code without mcp is not enough");
   for (const other of [new Error("disk full"), new Error("MCP server started"), new Error("unsupported model"), null, undefined]) assert.equal(isUnsupportedMcpError(other), false);
   assert.deepEqual(mcpForProvider({ a: {} }, "unsupported"), { pass: {}, heldBack: ["a"] });
   assert.deepEqual(mcpForProvider({}, "unsupported"), { pass: {}, heldBack: [] });

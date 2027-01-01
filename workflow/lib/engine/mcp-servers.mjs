@@ -43,10 +43,13 @@ export function redactedError(error, servers) {
 // its text. The Paseo source was not readable for this matcher, so it is deliberately broad on the words "mcp" and
 // "unsupported"/"not support", and narrow elsewhere: any other error keeps the normal start failure.
 export function isUnsupportedMcpError(error) {
+  // No trailing word boundary on "mcp": the words `mcpServers`, `mcp_servers` and `MCP_UNSUPPORTED` must match.
+  const mcp = /mcp/i;
+  const refused = /(unsupported|not[_ -]?supported|does not support|doesn't support)/i;
   const id = `${error?.code ?? ""} ${error?.name ?? ""}`;
-  if (/unsupported[_-]?mcp/i.test(id)) return true;
+  if (mcp.test(id) && refused.test(id)) return true;
   const text = typeof error?.message === "string" ? error.message : String(error ?? "");
-  return /\bmcp\b/i.test(text) && /(unsupported|not support|does not support|doesn't support)/i.test(text);
+  return mcp.test(text) && refused.test(text);
 }
 
 // Splits the selected servers by the provider's `sessionMcp` value: "unsupported" keeps none back for the create (they are
