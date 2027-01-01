@@ -1,12 +1,31 @@
 // For you › Recently merged as the client shows it (client/recently-merged.ts): pure, no network.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hasNewer, hasOlder, mergedDiff, mergedLabel, mergedRows, mergedTags, NO_MERGED, oldestAt, pageOf, withPage } from "../client/recently-merged.ts";
+import { compactTitle, hasNewer, hasOlder, mergedDiff, mergedLabel, mergedRows, mergedTags, NO_MERGED, oldestAt, pageOf, withPage } from "../client/recently-merged.ts";
 import { t } from "../client/i18n/index.ts";
 import { mergedPageSchema, mergedRowSchema, type MergedRow } from "../shared/panel.ts";
+import { mergedFixture } from "../scripts/screenshots/merged-fixture.ts";
 
 const row = (pr: number, minute: number): MergedRow => ({ pr, title: `Change ${pr}`, sha: "a".repeat(40), at: new Date(Date.UTC(2026, 11, 24, 10, minute)).toISOString() });
 const prs = (rows: MergedRow[]) => rows.map((r) => r.pr);
+
+test("the Chinese phone fixture exercises a long title without spaces and all three tags", () => {
+  const [first] = mergedFixture(String, "zh-CN");
+  const { title, prefix } = compactTitle(first);
+  assert.equal(prefix, "[codex]");
+  assert.match(title, /^[\p{Script=Han}，]{49,}$/u);
+  assert.equal(mergedTags(first).length, 3);
+});
+
+test("compact titles move only recognized agent prefixes and keep the full PR label", () => {
+  const pr = { ...row(9, 50), title: "[Codex] [agy:gemini-3.1]修复合并队列中的排序问题" };
+  assert.deepEqual(compactTitle(pr), { title: "修复合并队列中的排序问题", prefix: "[Codex] [agy:gemini-3.1]" });
+  assert.ok(mergedLabel(pr, "5m", t).includes("[Codex] [agy:gemini-3.1]修复合并队列中的排序问题"));
+  for (const title of ["[iOS] Fix crash", "[WIP] Save", "Keep [codex]", "[codex]"]) {
+    assert.deepEqual(compactTitle({ ...pr, title }), { title, prefix: "" });
+  }
+  assert.deepEqual(compactTitle({ ...pr, title: null }), { title: "#9", prefix: "" });
+});
 
 test("AC-5 (#1882): the model and the loaded pages join with no PR twice, newest first", () => {
   const model = [row(9, 50), row(8, 40)];
