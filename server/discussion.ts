@@ -4,6 +4,7 @@
 // worker, and never sets apm.run / apm.role / apm.request metadata so engine hooks ignore it.
 import type { PaseoApi } from "@getpaseo/client";
 import type { CardDiscussKind, Decision, Settings } from "../shared/contracts.ts";
+import { cardKindOf } from "../shared/card-kind.ts";
 import type { ForYouItem } from "../shared/panel.ts";
 import { ignore } from "../shared/ignore.mjs";
 import type { CachedSnapshot } from "./agents.ts";
@@ -77,18 +78,6 @@ export function buildDiscussionPrompt({ repo, decision, issueTitle, prTitle }: D
   }
 
   return lines.join("\n");
-}
-
-// The card kinds of `apm.card.discuss`, told apart from one Needs you item (shared/for-you.mjs).
-export function cardKindOf(item: ForYouItem): CardDiscussKind {
-  if (item.kind === "permission") {
-    const { ask } = item;
-    if (ask.held === "intake-file") return "intake";
-    return ask.kind === "question" || ask.rule === "question" || ask.question ? "question" : "permission";
-  }
-  if (item.kind === "decision") return item.decision.kind === "follow-up-missing" ? "followUpMissing" : "decision";
-  if (item.kind === "followUp") return "followUpReport";
-  return item.kind;
 }
 
 // One card, one session: the key of a decision card is the key of `apm.decision.discuss`.

@@ -44,8 +44,8 @@ test("Missing permissions require the panel ID and never use a generic answer", 
 });
 
 test("either saved feed locks answers until both feeds are fresh", () => {
-  const source = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
-  assert.match(source, /if \(p.locked\) return;\s*clearDiscussError\(key\);/);
+  const button = readFileSync(new URL("../client/CardDiscussButton.tsx", import.meta.url), "utf8");
+  assert.match(button, /if \(p.locked\) return;\s*p\.clearDiscussError\(cardKey\);/);
   assert.equal(actionsLocked({ stale: true, inboxStale: true }), true);
   assert.equal(actionsLocked({ stale: false, inboxStale: true }), true);
   assert.equal(actionsLocked({ stale: true, inboxStale: false }), true);
