@@ -454,7 +454,9 @@ Work
                                             update quota settings in your active local profile
   corrections <pr>                          check the PR body's Corrections and Reviewer findings tables: every row names
   corrections --body-file <f> [--base <ref>]  a check (lint, type, test, doctor, api) or \`none: <reason>\`; exit 1
-                                            with the problems listed. The second form reads a draft body from <f>
+                                            with the problems listed. A Reviewer findings row with a \`test:\` check also
+                                            needs "failed before the fix" or "argued from the diff" in the Fixed in /
+                                            why not cell or after the path. The second form reads a draft body from <f>
                                             and the changed files from the local diff against <ref>
                                             Both forms require one Corrections row per Blocking item in all trusted
                                             verifier fails (at least one per fail). From must contain "verifier".
