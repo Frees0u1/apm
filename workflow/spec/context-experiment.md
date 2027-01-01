@@ -115,7 +115,32 @@ Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `
 
 **Freeze.** Do not change these items during the study: the key, `RULES_VERSION`, the salt, the text of `handover-evidence.md`, `EVIDENCE_PHRASES` in `workflow/lib/corrections.mjs` and the verifier text. A change to one of them starts a new study. The `rules` hash in `experimentVersion` shows drift in the reference text.
 
-The report command is tracked by #2800. The result report and the adopt-or-retire decision are tracked by #2801.
+**Report command.** `node scripts/context-experiment.mjs rules [--since DATE] [--json]` prints the study. The function `rulesReport` in `workflow/lib/handover-experiment.mjs` computes it. The command reads local run records, events and decisions, the usage rows of the implementer runs, and one read-only `git log` of the current branch. It makes no network call, no `gh` call and no write. With the key off, no run record has an arm, so the report is empty: all counts are 0 and all rates are null.
+
+- Enrollment: the first implementer run of the issue has the phase `implement`, starts at or after `--since`, and holds `handoverRulesExperiment` with the version `handover-rules-v1`. An issue whose first turn has no such field stays out.
+- Maturity and mixed issues follow the rules above. A merge inside the 48 hours ends the window. An issue is mixed when an implementer run in its window has another arm or no arm.
+- Per arm, the report gives the counts (enrolled, mature, pending, mixed, merged), verifier fails for each mature issue with the sample SD, and the first verifier pass rate. A verifier fail is a verifier run on the issue or its PR with the result `fail` and no reconciliation mismatch, that ended inside the issue window. Each run counts once.
+- H1: `z = (mean_t − mean_c) / sqrt(sd_t² / n_t + sd_c² / n_c)`. The `z` is null when an arm has fewer than 2 mature issues or the denominator is 0. The report shows the target status against 83 mature issues for each arm.
+- Fail causes: `failCause` reads the verifier `result.summary` and gives the first match of `failed-before`, `self-review`, `final-head`, `unmet-ac`, `docs-drift`, then `other`. The cause counts add up to the fail count. The classifier is part of the freeze.
+- Drift: the report warns when the treatment arm shows more than one `rules` hash.
+
+Each guardrail shows a numerator and a denominator for each arm. "In the window" means from the first start of the issue to its merge, or 48 hours. The `breaches` list names each guardrail that holds.
+
+| Guardrail | Numerator / denominator | Source | Breach |
+|---|---|---|---|
+| `reverts` | merged PRs reverted within 7 days / merged PRs at least 7 days old | `git log`: a commit whose body says `This reverts commit <merged sha>`, or whose subject is `Revert "… (#<pr>)"` | treatment rate above control |
+| `findings` | merged PRs with a reviewer finding open at merge / merged PRs with a reviewer run | a reviewer run with findings, and no implementer turn after it before the merge (a local proxy) | one case in the treatment arm |
+| `decisions` | decision records for the issue or its PR in the window / mature issues | decision records | treatment rate above control |
+| `turns` | implementer turns / mature issues | run records | rise above 20% |
+| `cost` | implementer cost / merged PRs with complete usage | usage rows | rise above 20% |
+| `hours` | hours to merge / merged PRs | run records and `merged` events | rise above 20% |
+| `stalls` | issues with a `stall` event in the window / mature issues | events | treatment rate above control |
+| `blocked` | issues with a needs-user run or a `blocked:<n>` decision / mature issues | run records and decisions | treatment rate above control |
+| `falseBlock` | printed as `manual`, with the treatment PR count as denominator | none locally | check by hand |
+
+A rate guardrail compares the treatment rate with the control rate. A control arm with no data counts as rate 0. A rise guardrail needs data in both arms: with none in the control arm, it has no comparison and no breach. The change for the rises is treatment / control − 1, and it is empty when an arm has no data. A merge younger than 7 days counts as pending in `reverts`. If `git log` is not available, the report says so and `reverts` has no data.
+
+The result report and the adopt-or-retire decision are tracked by #2801.
 
 ## Planned Eva trials
 
