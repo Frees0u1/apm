@@ -268,8 +268,11 @@ function linkedOf(item: ForYouItem): CardLink[] {
 }
 
 // One machine decision, one session: the key has its own `machine:` segment, and a repository key holds `owner/name`.
-export function machineDiscussionIdempotencyKey(key: string): string {
-  return `apm:discussion:machine:${key}`;
+// The machine key names the kind of decision (`host-fault:<cause>`, `quota:<provider>@<reset>`), not one occurrence. The
+// version is the sorted `repo:id` pairs that hold it, so a new occurrence of the same fault opens a new session.
+export function machineDiscussionIdempotencyKey(key: string, repos: { repo: string; id: string }[] = []): string {
+  const version = repos.map((r) => `${r.repo.toLowerCase()}:${r.id}`).sort().join(",");
+  return `apm:discussion:machine:${key}${version ? `:${version}` : ""}`;
 }
 
 export type DiscussionDeps = {
@@ -392,7 +395,7 @@ export function createDiscussion(deps: DiscussionDeps) {
       await fs.mkdir(home, { recursive: true });
       const prompt = buildMachineDiscussionPrompt({ key, ...held });
       const titleSuffix = held.decision.title ? `: ${held.decision.title.slice(0, 60)}` : "";
-      return open(api, { repo: "machine", checkout: home, prompt, idempotencyKey: machineDiscussionIdempotencyKey(key), title: `Discussion ${held.decision.kind}${titleSuffix}`, metadata: { machine: "true", key } });
+      return open(api, { repo: "machine", checkout: home, prompt, idempotencyKey: machineDiscussionIdempotencyKey(key, held.repos), title: `Discussion ${held.decision.kind}${titleSuffix}`, metadata: { machine: "true", key } });
     },
 
     // Any Needs you card: the card is looked up by its key in the live For you model and must have the requested kind.

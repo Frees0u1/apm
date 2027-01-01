@@ -260,7 +260,26 @@ test("createMachine.decisionOf returns the first matching decision and every rep
   const held = await machine.decisionOf("quota:claude@2026-12-31T00:00:00Z");
   assert.equal(held?.decision.id, "d-1");
   assert.deepEqual(held?.repos, [{ repo: "acme/two", id: "d-1" }, { repo: "acme/three", id: "d-5" }]);
-  assert.equal(await machine.decisionOf("quota:codex@2026-12-31T00:00:00Z"), null);
+  // A key that no inbox holds, while an inbox failed, is not "closed": the failure is reported.
+  await assert.rejects(() => machine.decisionOf("quota:codex@2026-12-31T00:00:00Z"), /acme\/one: boom/);
+});
+
+test("createMachine.decisionOf throws the read error when no match is found and an inbox failed, and returns null when every read worked", async () => {
+  const failing = createMachine(makeDeps({
+    repos: async () => ["acme/one"],
+    readInbox: async () => ({ checkout: null, panel: null, error: "boom" }),
+  }));
+  await assert.rejects(() => failing.decisionOf("quota:claude@no-reset"), /acme\/one: boom/);
+  const throwing = createMachine(makeDeps({
+    repos: async () => ["acme/one"],
+    readInbox: async () => { throw new Error("down"); },
+  }));
+  await assert.rejects(() => throwing.decisionOf("quota:claude@no-reset"), /acme\/one: down/);
+  const empty = createMachine(makeDeps({
+    repos: async () => ["acme/one"],
+    readInbox: async () => ({ checkout: null, panel: { decisions: [] }, error: null }),
+  }));
+  assert.equal(await empty.decisionOf("quota:claude@no-reset"), null);
 });
 
 test("createMachine.decide settles matching machine decisions across all repos and pauses provider on quota pause", async (t) => {

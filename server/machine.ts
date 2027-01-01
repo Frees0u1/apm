@@ -280,25 +280,31 @@ export function createMachine(deps: MachineDeps) {
   }
 
   // The machine decision of a key, as `decide` finds it: the first match and every repository that holds it. A repository
-  // whose inbox cannot be read is skipped. Null when no repository holds the key.
+  // whose inbox cannot be read is skipped while another one holds the key. With no match and a failed read, it throws the
+  // first read error: the card may still be open in that repository. Null when every read worked and none holds the key.
   async function decisionOf(key: string): Promise<{ decision: Decision; repos: { repo: string; id: string }[] } | null> {
     let decision: Decision | null = null;
     const repos: { repo: string; id: string }[] = [];
+    let firstError: string | null = null;
     for (const repo of await deps.repos()) {
       let inboxRead: MachinePanelRead;
       try {
         inboxRead = await deps.readInbox(repo, true);
       } catch (e) {
-        ignore("an unreadable inbox skips the repository, as decide does", e);
+        firstError ??= `${repo}: ${firstLine(e)}`;
         continue;
       }
-      if (inboxRead.error) continue;
+      if (inboxRead.error) {
+        firstError ??= `${repo}: ${inboxRead.error}`;
+        continue;
+      }
       for (const d of inboxRead.panel?.decisions ?? []) {
         if (!isMachineDecision(d) || machineDecisionKey(d) !== key) continue;
         decision ??= d;
         repos.push({ repo, id: d.id });
       }
     }
+    if (!decision && firstError) throw new Error(firstError);
     return decision ? { decision, repos } : null;
   }
 

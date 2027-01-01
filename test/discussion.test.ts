@@ -450,8 +450,8 @@ describe("apm.machine.discuss", () => {
     const first = await createDiscussion(machineDeps()).startMachine(api, key);
     const second = await createDiscussion(machineDeps()).startMachine(api, key);
     assert.equal(first.agentId, second.agentId);
-    assert.equal(created[0].idempotencyKey, `apm:discussion:machine:${key}`);
-    assert.equal(created[0].idempotencyKey, machineDiscussionIdempotencyKey(key));
+    assert.equal(created[0].idempotencyKey, `apm:discussion:machine:${key}:acme/one:d-1,acme/two:d-5`);
+    assert.equal(created[0].idempotencyKey, machineDiscussionIdempotencyKey(key, held().repos));
     assert.equal(created[0].cwd, home);
     assert.equal(existsSync(home), true);
     assert.deepEqual(readdirSync(home), []);
@@ -474,6 +474,25 @@ describe("apm.machine.discuss", () => {
     assert.match(prompt, /- acme\/two \(d-5\)/);
     assert.match(prompt, /no repository checkout/);
     assert.match(buildMachineDiscussionPrompt({ key, ...held() }), /Held by:/);
+  });
+
+  it("opens a new session when a new decision id holds the same machine key, and ignores the order of holders", async () => {
+    const { api, created } = makeFakeApi();
+    const reversed = { ...held(), repos: [...held().repos].reverse() };
+    const next = { ...held(), repos: [{ repo: "acme/one", id: "d-9" }] };
+    const a = await createDiscussion(machineDeps()).startMachine(api, key);
+    const b = await createDiscussion(machineDeps({ machineDecision: async () => reversed })).startMachine(api, key);
+    const c = await createDiscussion(machineDeps({ machineDecision: async () => next })).startMachine(api, key);
+    assert.equal(a.agentId, b.agentId);
+    assert.notEqual(a.agentId, c.agentId);
+    assert.equal(created[2].idempotencyKey, `apm:discussion:machine:${key}:acme/one:d-9`);
+  });
+
+  it("passes on the read error of a repository instead of saying no longer open", async () => {
+    const { api, created } = makeFakeApi();
+    const deps = machineDeps({ machineDecision: async () => { throw new Error("acme/one: inbox read failed"); } });
+    await assert.rejects(() => createDiscussion(deps).startMachine(api, key), /inbox read failed/);
+    assert.equal(created.length, 0);
   });
 
   it("refuses a key that no repository holds", async () => {
