@@ -101,7 +101,15 @@ export function unresolved(p, names) {
 // newline, so the word is cleaned the same way first.
 const SCHEME = /^(?:--?)?(?:[\w-]+=)?[\0-\x20]*([A-Za-z][A-Za-z0-9+.-]+):/;
 const clean = (w) => w.replace(/[\t\n\r]/g, "").replace(/^[\0-\x20]+/, "");
-export const isUrlWord = (w) => SCHEME.test(clean(w));
+// A word with a space right after the scheme colon and a scheme that no URL loader knows is plain text (a label such
+// as `expand: click x` in a `--steps` value), not a URL. Every scheme that can reach the network or run code stays one.
+const LOADABLE = new Set(["http", "https", "ws", "wss", "ftp", "file", "data", "blob", "javascript"]);
+export function isLabelText(w) {
+  const c = clean(w);
+  const m = SCHEME.exec(c);
+  return !!m && c[m[0].length] === " " && !LOADABLE.has(m[1].toLowerCase());
+}
+export const isUrlWord = (w) => SCHEME.test(clean(w)) && !isLabelText(w);
 
 // Whether a URL word names a page in the worktree: a `file:` URL with no host whose path, query and hash removed and
 // decoded, lies in the worktree outside `.git`. Any other scheme (http, https, ws, data, ...) is not local.
