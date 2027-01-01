@@ -458,6 +458,9 @@ Work
                                             needs "failed before the fix" or "argued from the diff" in the Fixed in /
                                             why not cell or after the path. The second form reads a draft body from <f>
                                             and the changed files from the local diff against <ref>
+                                            Both forms require one Corrections row per Blocking item in all trusted
+                                            verifier fails (at least one per fail). From must contain "verifier".
+                                            The draft uses the current branch's PR, if any.
   artifacts <pr>                            list each \`verification\` entry of the base config whose paths match the
   artifacts --body-file <f> [--base <ref>]  diff and whose \`Verification: <name>\` PR body section is missing or
   [--design]                                empty, and each path-scoped check whose paths match the diff and whose

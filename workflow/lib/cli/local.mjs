@@ -537,6 +537,11 @@ function pruneMemory(cli, { root, rel, file, text, memoryLib, loadRepoConfig, at
   return print(`Projected: ${proposal.projected.lines} lines, ${proposal.projected.bytes} bytes`);
 }
 
+function collectMessage(rel, added, merged, needsPR) {
+  const message = `added ${added.length}, merged ${merged.length} in ${rel}`;
+  return needsPR ? `${message}; land it in a PR` : message;
+}
+
 export async function memory(cli) {
   const { sub, option, positional, fail, kit, print } = cli;
   const [{ repoRoot, loadRepoConfig, memoryFile, isTracked, ctx }, memoryLib, { atomicWrite }] = await Promise.all([kit(), lib("memory"), lib("atomic-write")]);
@@ -556,9 +561,9 @@ export async function memory(cli) {
     const n = option("--pr") || option("--issue");
     if (!/^\d+$/.test(n || "")) fail("memory collect --pr <n>|--issue <n>");
     const { config, gh } = ctx();
-    const { text: next, added } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
-    if (added.length) atomicWrite(file, next);
-    print(added.length ? `added ${added.length} to ${rel}${isTracked(root, rel) ? "; land it in a PR" : ""}` : "nothing new to add");
+    const { text: next, added, merged } = collectProposals(text, verifierProposals(gh.issueItems(Number(n)), config));
+    if (next !== text) atomicWrite(file, next);
+    print(collectMessage(rel, added, merged, next !== text && isTracked(root, rel)));
     const warning = pruneWarning(next);
     if (warning) print(warning);
     return checkMemory(next).length ? 1 : 0;
@@ -567,10 +572,13 @@ export async function memory(cli) {
   const section = option("--section");
   const entry = positional(2).join(" ");
   const out = addEntry(text, section, entry);
-  if (!out.added) return print("An equivalent entry exists; nothing added.");
+  if (!out.added && !out.merged) return print("An equivalent entry exists; nothing added.");
   atomicWrite(file, out.text);
   const problems = checkMemory(out.text);
-  print(`added to ${rel}${problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""}`);
+  const message = out.merged
+    ? `repeats line ${out.merged.line}; added ${out.merged.sources.join(", ")} to it`
+    : `added to ${rel}`;
+  print(message + (problems.length ? `\nnow over the limit, prune it: ${problems.join("; ")}` : ""));
   return problems.length ? 1 : 0;
 }
 
