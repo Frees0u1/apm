@@ -336,6 +336,8 @@ export const SCHEMA = setHomes(obj({
     { scope: "policy", doc: "which notifications push, which only go to the inbox and which stay off (workflow/spec/notify.md)" },
   ),
   engine: obj({
+    snapshotIdleWebhookMaxSeconds: int({ default: 3600, min: 1, doc: "maximum idle snapshot age in seconds with verified webhook delivery" }),
+    snapshotIdleNoWebhookMaxSeconds: int({ default: 600, min: 1, doc: "maximum idle snapshot age in seconds without delivery or when the webhook needs repair" }),
     intervalSeconds: int({ default: 30, min: 5 }),
     minTickGapSeconds: int({ default: 10, min: 0, doc: "the engine host starts a tick of a repository at least this many seconds after the previous tick of that repository ended; nudges inside the gap share one tick at its end; 0 = no gap" }),
     cleanupArchivesPerTick: int({ default: 3, min: 1, doc: "how many leftover Paseo workspaces of closed issues one closed-issue cleanup sweep archives; the rest wait for the next tick" }),
@@ -502,6 +504,7 @@ export const homeOf = (key) => nodeAt(key)?.home;
 export const REPO_SETTINGS_KEYS = [
   "identity", "appSlug", "notifications",
   "engine.intervalSeconds", "engine.minTickGapSeconds", "engine.slowTickSeconds", "engine.cleanupArchivesPerTick", "engine.startRetry", "engine.transportFault",
+  "engine.snapshotIdleWebhookMaxSeconds", "engine.snapshotIdleNoWebhookMaxSeconds",
   "verifier", "schedule", "followUps", "state.keepDays", "dispatch.nonBlocking",
   "permissions.readable", "permissions.loopbackPorts", "permissions.policies", "mcp.servers",
 ];

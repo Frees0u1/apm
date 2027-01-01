@@ -8,7 +8,7 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, guidanceErrors, KNOWN_PROVIDERS } from "../../shared/config-schema.mjs";
+import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, guidanceErrors, KNOWN_PROVIDERS, kitDefaults, SCHEMA } from "../../shared/config-schema.mjs";
 import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
@@ -138,6 +138,9 @@ export function validateConfig(input) {
   const { raw, warnings } = applyRenamedKeys(input);
   const c ={ ...DEFAULTS, ...raw };
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer", "supervisor"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  if (raw.engine === undefined || isObj(raw.engine)) {
+    c.engine = { ...kitDefaults(SCHEMA.fields.engine), ...raw.engine };
+  }
   const zone = resolveTimeZone(c.report.timeZone);
   c.report.timeZone = zone.timeZone;
   if (zone.warning) warnings.push(zone.warning);

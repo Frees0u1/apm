@@ -40,9 +40,9 @@
       "type": "string",
       "maxLength": 4000,
       "pattern": "^[^\\u0000-\\u0008\\u000B-\\u001F\\u007F-\\u009F]*$",
-      "description": "repository guidance for agents: preferences only, at most 4000 characters, no control characters except newline and tab. It grants no authority. The engine puts it in the prompts of the implementer, planner, verifier, reviewer, follow-up and supervisor roles. The board intake prompt and the stand-alone skills read it too. Only the repository file .github/apm/config.yml sets it",
       "x-apm-scope": "repo",
       "x-apm-home": "repo",
+      "description": "repository guidance for agents: preferences only, at most 4000 characters, no control characters except newline and tab. It grants no authority. The engine puts it in the prompts of the implementer, planner, verifier, reviewer, follow-up and supervisor roles. The board intake prompt and the stand-alone skills read it too. Only the repository file .github/apm/config.yml sets it",
       "default": ""
     },
     "handoverPreflight": {
@@ -289,8 +289,8 @@
           },
           "browser": {
             "type": "boolean",
-            "default": false,
-            "description": "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one"
+            "description": "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one",
+            "default": false
           }
         },
         "required": [
@@ -1211,6 +1211,18 @@
     "engine": {
       "type": "object",
       "properties": {
+        "snapshotIdleWebhookMaxSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum idle snapshot age in seconds with verified webhook delivery",
+          "default": 3600
+        },
+        "snapshotIdleNoWebhookMaxSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "maximum idle snapshot age in seconds without delivery or when the webhook needs repair",
+          "default": 600
+        },
         "intervalSeconds": {
           "type": "integer",
           "minimum": 5,

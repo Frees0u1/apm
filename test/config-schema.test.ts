@@ -414,3 +414,32 @@ test("config schema: intake.duplicateTitle defaults to warn, accepts warn/error/
   const parsed = parseConfig("maintainers: [alice]\nlabels: []\n").config as { intake: { duplicateTitle: string } };
   assert.equal(parsed.intake.duplicateTitle, "warn");
 });
+
+test("idle snapshot limits require positive integers in settings", () => {
+  for (const key of ["snapshotIdleWebhookMaxSeconds", "snapshotIdleNoWebhookMaxSeconds"]) {
+    const path = "engine." + key;
+    assert.equal(scopeOf(path), "policy");
+    assert.equal(homeOf(path), "settings");
+    assert.ok(REPO_SETTINGS_KEYS.includes(path));
+    const data = { engine: { [key]: 1 } };
+    assert.deepEqual(validateValue(data).errors, []);
+    for (const home of ["profile", "repo"] as const) {
+      assert.ok(validateHomeFile(data, { home, label: home }).errors.length);
+    }
+    for (const value of [0, -1, 1.5, "1", true]) {
+      assert.ok(validateValue({ engine: { [key]: value } }).errors.length);
+    }
+  }
+});
+
+test("legacy parsing fills each missing idle limit independently", () => {
+  for (const [input, expected] of [
+    [{}, [3600, 600]],
+    [{ snapshotIdleWebhookMaxSeconds: 1 }, [1, 600]],
+    [{ snapshotIdleNoWebhookMaxSeconds: 1 }, [3600, 1]],
+  ] as const) {
+    const { config } = parseConfig(JSON.stringify({ maintainers: ["alice"], labels: [], engine: input }));
+    const engine = config.engine as Record<string, number>;
+    assert.deepEqual([engine.snapshotIdleWebhookMaxSeconds, engine.snapshotIdleNoWebhookMaxSeconds], expected);
+  }
+});
