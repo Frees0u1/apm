@@ -12,6 +12,8 @@
 //   subscriptions()         the number of live timeline subscriptions, or null when the backend has none to count
 //   started()               true once the backend has started an agent
 //   archives()              the number of agents the backend archived
+//   createOptions()         { mcpServers?, preapproved? } as the backend gave them to its newest agent; an empty map or
+//                           list counts as absent
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { paseoBackend } from "../workflow/lib/engine/backends/test-support.mjs";
 
@@ -41,8 +43,15 @@ function memoryHarness() {
     failModes: { "a failed turn": (handle, turnId) => backend.fail("r1", "provider failed", { turnId }) },
     started: () => backend.agents.size > 0,
     archives: () => backend.calls.filter(([name]) => name === "archive").length,
+    createOptions: () => {
+      const { mcpServers, preapproved } = [...backend.agents.values()].at(-1).spec;
+      return pick(mcpServers && Object.keys(mcpServers).length ? mcpServers : undefined, preapproved?.length ? preapproved : undefined);
+    },
   };
 }
+
+// The create options that are present, as { mcpServers?, preapproved? }.
+const pick = (mcpServers, preapproved) => ({ ...(mcpServers ? { mcpServers } : {}), ...(preapproved ? { preapproved } : {}) });
 
 // A fake PaseoApi with the calls the Paseo backend makes. Pages carry `hasMore` and `nextCursor`.
 function fakePaseoApi() {
@@ -156,6 +165,10 @@ function paseoHarness() {
     },
     started: () => api.calls.some(([name]) => name === "create" || name === "create-in"),
     archives: () => api.calls.filter(([name]) => name === "archive").length,
+    createOptions: () => {
+      const config = api.calls.filter(([name]) => name === "create" || name === "create-in").at(-1)[1].config;
+      return pick(config?.mcpServers, config?.toolPolicy?.preapproved);
+    },
   };
 }
 
