@@ -1,0 +1,298 @@
+{
+  "v": 1,
+  "frames": {
+    "press": {
+      "page": "board",
+      "steps": [
+        { "op": "ensureNewRequest" },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "holdButton",
+          "name": { "i18n": { "key": "requests.compose.title", "fallback": "New request" } },
+          "downFrames": 5,
+          "upFrames": 6
+        }
+      ]
+    },
+    "view": {
+      "page": "board",
+      "outputSuffixFromArg": { "arg": "to", "default": "Stats" },
+      "steps": [
+        { "op": "tab", "arg": "from", "whenArg": "from" },
+        { "op": "wait", "ms": 900, "whenArg": "from" },
+        { "op": "shoot", "count": 1 },
+        { "op": "tab", "arg": "to", "default": "Stats" },
+        { "op": "shoot", "count": 12 }
+      ]
+    },
+    "sheet": {
+      "page": "board",
+      "steps": [
+        { "op": "ensureNewRequest" },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "i18n": { "key": "requests.compose.title", "fallback": "New request" } }
+        },
+        { "op": "shoot", "count": 10 },
+        { "op": "press", "key": "Escape" },
+        { "op": "shoot", "count": 10 }
+      ]
+    },
+    "move": {
+      "page": "board",
+      "builtin": "move"
+    },
+    "move-sheet": {
+      "page": "board",
+      "steps": [
+        { "op": "tab", "name": "Tasks" },
+        { "op": "wait", "ms": 800 },
+        {
+          "op": "clickText",
+          "text": { "i18n": { "key": "tasks.column.working", "fallback": "In progress" }, "match": "exact" },
+          "optional": true,
+          "when": "compact"
+        },
+        { "op": "wait", "ms": 800, "when": "compact" },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": {
+            "i18n": {
+              "key": "tasks.card.moveA11y",
+              "fallback": "Move #__NUM__",
+              "vars": { "number": "__NUM__" }
+            },
+            "slots": { "__NUM__": "digits" }
+          }
+        },
+        { "op": "wait", "ms": 700 },
+        { "op": "shoot", "count": 1 }
+      ]
+    },
+    "follow-up-report": {
+      "page": "board",
+      "scenario": "follow-ups",
+      "steps": [
+        { "op": "shoot", "count": 1 },
+        { "op": "clickLabel", "label": { "text": "Open the follow-up list", "match": "prefix" } },
+        { "op": "wait", "ms": 400 },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickLabel",
+          "label": { "text": "Open the report of Do all queued PRs appear on the board?", "match": "contains" }
+        },
+        { "op": "shoot", "count": 14 },
+        {
+          "op": "clickLabel",
+          "label": { "text": "Show the details of this report", "match": "contains" },
+          "optional": true
+        },
+        { "op": "wait", "ms": 400 },
+        { "op": "shoot", "count": 1 }
+      ]
+    },
+    "follow-up-add": {
+      "page": "board",
+      "scenario": "follow-ups",
+      "steps": [
+        { "op": "clickLabel", "label": { "text": "Open the follow-up list", "match": "prefix" } },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickLabel", "label": { "text": "Add a follow-up", "match": "contains" } },
+        { "op": "shoot", "count": 12 },
+        { "op": "press", "key": "Escape" },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickLabel", "label": { "text": "Open the report of Docs search usage", "match": "contains" } },
+        { "op": "shoot", "count": 14 }
+      ]
+    },
+    "follow-up-edit": {
+      "page": "board",
+      "scenario": "follow-ups",
+      "steps": [
+        { "op": "clickLabel", "label": { "text": "Open the follow-up list", "match": "prefix" } },
+        { "op": "wait", "ms": 400 },
+        {
+          "op": "clickLabel",
+          "label": { "text": "Open the report of Do all queued PRs appear on the board?", "match": "contains" }
+        },
+        { "op": "wait", "ms": 400 },
+        {
+          "op": "clickLabel",
+          "label": { "text": "Edit the title, question, hints and end date of ", "match": "prefix" }
+        },
+        { "op": "shoot", "count": 14 },
+        {
+          "op": "fillLabel",
+          "label": { "text": "Ask for a rewrite (optional)", "match": "contains" },
+          "value": "Do not read the daemon log. Use the tab open records."
+        },
+        {
+          "op": "clickLabel",
+          "label": { "text": "Propose a new question and hints from the instruction", "match": "contains" }
+        },
+        {
+          "op": "waitLabel",
+          "label": { "text": "Put the proposed question and hints into the fields", "match": "contains" }
+        },
+        { "op": "wait", "ms": 400 },
+        { "op": "shoot", "count": 1 }
+      ]
+    },
+    "count": {
+      "page": "board",
+      "wideOnly": true,
+      "steps": [
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": {
+            "i18n": {
+              "key": "needsYou.decision.answerRecA11y",
+              "fallback": "Answer d-7: A. Keep an alias (recommended), __ANY__",
+              "vars": { "id": "d-7", "label": "A. Keep an alias", "effect": "__ANY__" }
+            },
+            "slots": { "__ANY__": "any" },
+            "anchored": false
+          }
+        },
+        { "op": "shoot", "count": 30 }
+      ]
+    },
+    "settings": {
+      "page": "board",
+      "steps": [
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickLabel",
+          "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }
+        },
+        { "op": "shoot", "count": 12 }
+      ]
+    },
+    "permissions": {
+      "page": "board",
+      "steps": [
+        {
+          "op": "clickLabel",
+          "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }
+        },
+        { "op": "wait", "ms": 500 },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": {
+            "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" },
+            "match": "exact"
+          }
+        },
+        { "op": "shoot", "count": 12 }
+      ]
+    },
+    "agents": {
+      "page": "agents",
+      "state": "live",
+      "steps": [
+        {
+          "op": "fillLabel",
+          "label": { "i18n": { "key": "agents.history.inputA11y", "fallback": "Issue history issue number" } },
+          "value": "219"
+        },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "i18n": { "key": "agents.history.openA11y", "fallback": "Open issue history" } }
+        },
+        { "op": "shoot", "count": 30 }
+      ]
+    },
+    "exit-ship": {
+      "page": "agents",
+      "state": "live",
+      "then": "ship",
+      "steps": [
+        { "op": "shoot", "count": 1 },
+        { "op": "harnessNext" },
+        { "op": "shoot", "count": 60 }
+      ]
+    },
+    "exit-plan": {
+      "page": "agents",
+      "state": "planned-shut",
+      "then": "plan",
+      "steps": [
+        { "op": "shoot", "count": 1 },
+        { "op": "harnessNext" },
+        { "op": "shoot", "count": 60 }
+      ]
+    },
+    "day-change": {
+      "page": "board",
+      "builtin": "day-change"
+    },
+    "flip": {
+      "page": "board",
+      "steps": [
+        { "op": "clickRole", "role": "button", "name": { "text": "Machine", "match": "prefix" } },
+        { "op": "wait", "ms": 800 },
+        { "op": "scrollRole", "role": "button", "name": { "text": "claude: pauses at", "match": "prefix" } },
+        { "op": "shoot", "count": 1 },
+        { "op": "clickRole", "role": "button", "name": { "text": "claude: pauses at", "match": "prefix" } },
+        { "op": "shoot", "count": 16 },
+        { "op": "press", "key": "Escape" },
+        { "op": "shoot", "count": 12 }
+      ]
+    },
+    "image-viewer": {
+      "page": "board",
+      "builtin": "image-viewer"
+    },
+    "in-flight-details": {
+      "page": "board",
+      "steps": [
+        {
+          "op": "scrollRole",
+          "role": "button",
+          "name": {
+            "i18n": { "key": "inFlight.row.details", "fallback": "Details of PR #63", "vars": { "pr": 63 } },
+            "match": "exact"
+          }
+        },
+        { "op": "wait", "ms": 300 },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": {
+            "i18n": { "key": "inFlight.row.details", "fallback": "Details of PR #63", "vars": { "pr": 63 } },
+            "match": "exact"
+          }
+        },
+        { "op": "shoot", "count": 14 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": {
+            "i18n": { "key": "inFlight.row.details", "fallback": "Details of PR #63", "vars": { "pr": 63 } },
+            "match": "exact"
+          }
+        },
+        { "op": "shoot", "count": 10 }
+      ]
+    },
+    "machine-decisions": {
+      "page": "board",
+      "steps": [
+        { "op": "clickRole", "role": "button", "name": { "text": "Machine", "match": "prefix" } },
+        { "op": "wait", "ms": 800 },
+        { "op": "shoot", "count": 1 }
+      ]
+    }
+  }
+}
