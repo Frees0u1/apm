@@ -151,6 +151,13 @@ function structure(body: string, text: string): { tables: Table[]; labels: { at:
   const labels: { at: number; label: string | null }[] = [];
   let heading: string | null = null, label: string | null = null, paragraphStart = true, inList = false;
   const set = (at: number, next: string | null) => { label = next; labels.push({ at, label }); };
+  // A `</details>` in lines [from, to) ends its <summary> label: the heading label applies again after it.
+  const closeDetails = (from: number, to: number) => {
+    for (let k = from; k < to; k++) {
+      const end = /<\/details\s*>/i.exec(lines[k]!.text);
+      if (end && label !== heading) set(lines[k]!.start + end.index, heading);
+    }
+  };
   for (let i = 0; i < lines.length;) {
     const line = lines[i]!;
     if (LIST_ITEM.test(line.text)) inList = true;
@@ -168,15 +175,20 @@ function structure(body: string, text: string): { tables: Table[]; labels: { at:
     const pipe = pipeTable(lines, i, label, inList);
     if (pipe) {
       if (pipe.table) tables.push(pipe.table);
+      closeDetails(i, pipe.next);
       i = pipe.next; paragraphStart = true; continue;
     }
     const open = /<table\b/i.exec(line.text);
     if (open) {
       const html = htmlTable(text, line.start + open.index, label);
       if (html.table) tables.push(html.table);
+      const first = i;
       while (i < lines.length && lines[i]!.start + lines[i]!.text.length < html.end) i++;
-      i++; paragraphStart = true; continue;
+      i++; paragraphStart = true;
+      closeDetails(first, Math.min(i, lines.length));
+      continue;
     }
+    closeDetails(i, i + 1);
     paragraphStart = !line.text.trim();
     i++;
   }

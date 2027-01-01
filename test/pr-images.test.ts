@@ -268,7 +268,8 @@ test("an HTML table and a table with no section label are groups; two tables und
     "| a | b |", "|---|---|", `| ${img("p1")} | ${img("p2")} |`, "",
     "<details><summary>Motion</summary>",
     "<table>", "<tr><th>Frame</th><th>Normal</th></tr>", `<tr><td>00</td><td>${img("n0")}</td></tr>`, `<tr><td>06</td><td><img alt="n6" src="${asset("n6.png")}"></td></tr>`, "</table>",
-    "", "<table><tr><td>x</td><td>" + img("q1") + "</td></tr></table>", "</details>",
+    "", "<table><tr><td>x</td><td>" + img("q1") + "</td></tr></table>", "</details>", img("after"),
+    "## Logs", "<details><summary>Run</summary>", img("run"), "</details>", img("end"),
   ].join("\n");
   assert.deepEqual(shape(body), [
     "0 p1 g0:- table a/- @0,0",
@@ -276,6 +277,9 @@ test("an HTML table and a table with no section label are groups; two tables und
     "2 n0 g1:Motion table Normal/00 @0,1",
     "3 n6 g1:Motion table Normal/06 @1,1",
     "4 q1 g2:Motion table -/x @0,1",
+    "5 after g3:-",
+    "6 run g4:Logs · Run",
+    "7 end g5:Logs",
   ]);
 });
 
@@ -308,7 +312,7 @@ test("the grouping pass stays fast on crafted bodies at the body size limit", ()
   const bodies = [
     "|".repeat(65536), "| a |\n|---|\n".repeat(5461), "| a | b |\n|---|---|\n" + "| x | y |\n".repeat(6553),
     "<table>".repeat(9362), "<tr><td>".repeat(8192), "<table><tr><td>".repeat(4369), "<td colspan=".repeat(5461),
-    "# a\n".repeat(16384), "**a**\n\n".repeat(9362), "<summary>".repeat(7281), "[a](".repeat(16384), `| ${"<".repeat(4000)} |\n|---|\n`.repeat(16),
+    "# a\n".repeat(16384), "**a**\n\n".repeat(9362), "<summary>".repeat(7281), `</details${" ".repeat(50)}`.repeat(1100),"[a](".repeat(16384), `| ${"<".repeat(4000)} |\n|---|\n`.repeat(16),
     `| v | ${img("x")} |\n`.repeat(1500).replace(/^/, "| a | b |\n|---|---|\n"),
   ];
   for (const body of bodies) {

@@ -62,11 +62,12 @@ function Table({ group, label, width, shared }: { group: Extract<ImageGroup<PrIm
   const fit = (width - gap * (n - 1)) / n;
   const cellW = Math.max(CELL_MIN_W, compact ? fit : Math.min(CELL_MAX_W, fit));
   const box = { width: cellW, height: compact ? BOX_H.compact : BOX_H.wide };
+  if (!width) return null;
   const rows = (
     <View style={{ gap: space[2] }}>
       {group.rows.map((row, r) => (
         <View key={r} style={{ gap: space[1] }}>
-          {row.label ? <Text numberOfLines={1} style={{ ...type.meta, fontWeight: "500", color: c.foreground, maxWidth: width || undefined }}>{row.label}</Text> : null}
+          {row.label ? <Text numberOfLines={1} style={{ ...type.meta, fontWeight: "500", color: c.foreground, maxWidth: width }}>{row.label}</Text> : null}
           <View style={{ flexDirection: "row", alignItems: "flex-start", gap }}>
             {row.cells.map((cell, k) => <Cell key={k} images={cell} column={group.columns[k]!.label} box={box} group={label} shared={shared} />)}
           </View>
@@ -74,7 +75,6 @@ function Table({ group, label, width, shared }: { group: Extract<ImageGroup<PrIm
       ))}
     </View>
   );
-  if (!width) return null;
   return fit < CELL_MIN_W ? <ScrollView horizontal showsHorizontalScrollIndicator>{rows}</ScrollView> : rows;
 }
 

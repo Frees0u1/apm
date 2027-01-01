@@ -13,7 +13,7 @@ The pass finds these parts:
 1. **Section label.** The nearest section label above the image. A section label is one of these:
    - An ATX heading (`#` to `######`). The label is the heading text.
    - A paragraph that starts with bold text (`**390 × 844** · …`). The label is the bold text. It joins the heading above it with ` · `, for example `Design comparison · 390 × 844`.
-   - The `<summary>` text of a `<details>` block.
+   - The `<summary>` text of a `<details>` block. After the `</details>`, the heading label applies again.
    A new heading clears the bold label of the heading above it.
 2. **Pipe table.** A header row with `|` cells, followed by a delimiter row (`|---|`). The table ends as in GitHub Flavored Markdown. The end is the first blank line, or a line that starts another block: a heading, a list, a quote or a fence.
 3. **HTML table.** A `<table>` to its `</table>`. Rows are `<tr>`. Header cells are the `<th>` cells of the first row. Data cells are `<td>`.
