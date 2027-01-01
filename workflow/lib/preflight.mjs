@@ -19,7 +19,7 @@ import { engineAlerts, engineStale, readHealth } from "./engine/tick.mjs";
 import { quiesced } from "./engine/quiesce.mjs";
 import { COMPILED_PROVIDERS, policyProblems } from "./policy.mjs";
 import { allParticipatingProviders, settingsFiles } from "./providers.mjs";
-import { capabilityGaps, providerFor, SETTINGS_PROVIDERS, sessionMcpSupport } from "./providers/index.mjs";
+import { capabilityGaps, providerFor, SETTINGS_PROVIDERS, sessionMcpHttpDrop, sessionMcpSupport } from "./providers/index.mjs";
 import { describeOrphan, findOrphans, mergeKeptOrphans, snapshotProblem } from "./orphans.mjs";
 import { readJson, writeJson } from "./state.mjs";
 import { compat, stampStatus } from "./devversion.mjs";
@@ -116,14 +116,18 @@ export function providerCapabilitiesCheck(config) {
 // enabled server names of mcp.servers. null without an enabled server, so a machine without the key sees no line.
 export function mcpSessionServersCheck(config) {
   const servers = config?.mcp?.servers;
-  const names = servers && typeof servers === "object" ? Object.entries(servers).filter(([, e]) => e && typeof e === "object" && e.enabled !== false).map(([n]) => n) : [];
+  const enabled = servers && typeof servers === "object" ? Object.entries(servers).filter(([, e]) => e && typeof e === "object" && e.enabled !== false) : [];
+  const names = enabled.map(([n]) => n);
   if (!names.length) return null;
+  const httpNames = enabled.filter(([, e]) => e.type === "http" || e.type === "sse").map(([n]) => n);
   const providers = allParticipatingProviders(config);
   const lines = providers.flatMap((p) => {
     const v = sessionMcpSupport(p);
-    return v === "supported" ? [] : [`${p}: sessionMcp ${v}; servers not applied: ${names.join(", ")}`];
+    const out = v === "supported" ? [] : [`${p}: sessionMcp ${v}; servers not applied: ${names.join(", ")}`];
+    if (httpNames.length && sessionMcpHttpDrop(p) === "may-drop") out.push(`${p}: Paseo can drop the http servers ${httpNames.join(", ")} when the agent does not accept http`);
+    return out;
   });
-  return check("mcp.sessionServers", !lines.length, lines.length ? lines.join("; ") : `${providers.join(", ") || "no provider"}: Paseo applies mcp.servers (${names.join(", ")})`, "the engine still passes the servers to Paseo, but a provider that does not apply them starts its agents without them (workflow/spec/mcp.md, Machine servers)", "warn");
+  return check("mcp.sessionServers", !lines.length, lines.length ? lines.join("; ") : `${providers.join(", ") || "no provider"}: Paseo applies mcp.servers (${names.join(", ")})`, "unsupported: the engine passes no servers to that provider and the start goes on (run.mcp event). unknown: the engine passes them, and a refusal from Paseo is retried once without them. A dropped http server leaves no signal (workflow/spec/mcp.md, Machine servers)", "warn");
 }
 
 export const GITHUB_RATE_LIMIT_WARN = 500;

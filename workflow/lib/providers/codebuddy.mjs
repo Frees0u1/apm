@@ -21,6 +21,7 @@ export default {
   localProfile,
   paseoModel,
   observableSkills: true,
+  // sessionMcp stays "unknown": no Paseo source shows how Paseo starts codebuddy (Paseo 0.22.2 was not readable for it).
   capabilities: { sessionMcp: "unknown", rules: "supported", paths: "supported", sandbox: "supported", askChannel: "supported", modes: "supported", engineRules: "supported", browser: "supported" },
   protectedPaths: () => [localProfile.worktreeFile],
   compile: compileToolRules,

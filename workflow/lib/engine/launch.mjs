@@ -21,7 +21,8 @@ import { kitStamp, kitVersionLines } from "./launcher.mjs";
 import { isRateLimitError } from "./snapshot.mjs";
 import { engineState } from "./state/index.mjs";
 import { stopAgent } from "./stop.mjs";
-import { redactedError, sessionMcpServers } from "./mcp-servers.mjs";
+import { isUnsupportedMcpError, mcpForProvider, redactedError, sessionMcpServers } from "./mcp-servers.mjs";
+import { sessionMcpSupport } from "../providers/index.mjs";
 import { isTransportError } from "../../../shared/transport.mjs";
 import { noteGoodStart, noteTransportStartFailure } from "./host-health.mjs";
 
@@ -212,17 +213,32 @@ export async function createAgent(engine, run, backend, built) {
   // The values come from the engine's environment for this one call: never recorded in the run, the binding or an event.
   const mcp = sessionMcpServers(engine.config, job.role, process.env);
   for (const s of mcp.skipped) engineState(engine).events.append({ kind: "run.mcp", run: run.run, server: s.server, variables: s.variables }, engine.now());
+  // A provider that Paseo is known not to give `mcpServers` gets none (a start never fails on it). `unknown` passes them: a
+  // provider that applies them keeps them, and a refusal is retried below (workflow/spec/engine.md, MCP servers).
+  const held = mcpForProvider(mcp.servers, sessionMcpSupport(decision.provider));
+  if (held.heldBack.length) engineState(engine).events.append({ kind: "run.mcp", run: run.run, provider: decision.provider, servers: held.heldBack, reason: "unsupported" }, engine.now());
+  let passed = held.pass;
   let handle;
-  try {
-    if (!built.worktree && built.cwd) preConfine(built.cwd);
-    handle = await backend.create({
+  const create = () => backend.create({
       run: run.run, title: agentTitle, workspaceTitle: built.workspaceTitle ?? null, cwd: built.cwd, worktree: built.worktree ?? null, worktreeKey: built.worktreeKey ?? null, project: built.project ?? null,
       prompt: built.prompt, ...(attachments ? { attachments } : {}), outputSchema: built.outputSchema ?? null,
       provider: decision.paseo?.provider ?? decision.provider, model: decision.paseo?.model ?? decision.model, thinking: decision.paseo?.thinking ?? decision.thinking,
       mode: decision.permission?.mode, preapproved: preapprovedTools(roleRules(engine.config, job.role, engine.now?.()), { blocks: (server, tool) => localLayer(engine).some((l) => l.decision && l.decision !== "allow" && grantCovers(l, job.role, `mcp ${server}/${tool}`)) }), labels: runLabels(run), metadata: { "apm.run": run.run, ...(run.repo ? { "apm.repo": run.repo } : {}) }, idempotencyKey: run.run,
-      ...(Object.keys(mcp.servers).length ? { mcpServers: mcp.servers } : {}),
+      ...(Object.keys(passed).length ? { mcpServers: passed } : {}),
       preConfine,
     });
+  try {
+    if (!built.worktree && built.cwd) preConfine(built.cwd);
+    try {
+      handle = await create();
+    } catch (first) {
+      // Paseo refused `mcpServers` for this provider: one retry at once without them. The create keeps its key and labels, so
+      // a refused create that left no agent is reused as it is and reconcile still finds the agent by `apm.run`.
+      if (!Object.keys(passed).length || !isUnsupportedMcpError(redactedError(first, passed))) throw first;
+      engineState(engine).events.append({ kind: "run.mcp", run: run.run, provider: decision.provider, servers: Object.keys(passed), reason: "backend-refused" }, engine.now());
+      passed = {};
+      handle = await create();
+    }
   } catch (thrown) {
     // A backend can build its message from the create options: no MCP value goes into the run note.
     const error = redactedError(thrown, mcp.servers);

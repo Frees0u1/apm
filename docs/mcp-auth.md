@@ -95,7 +95,19 @@ tracker  stdio      -                            owner/repo
 
 Paseo must apply the servers for each provider. `apm-flow doctor` checks this (`mcp.sessionServers`). For each provider in `dispatch.providers` that is not known to apply them, it gives one warning. The warning names the provider and each enabled server. The check never fails. Doctor shows nothing when `mcp.servers` is not set.
 
-If you see the warning, the agents of that provider can start without the servers. Use a provider that is not named, or declare the server in the provider's own config. `apm-flow mcp list` shows those provider servers.
+Claude, Codex, OpenCode and agy are known to apply the servers (Paseo 0.22.2). CodeBuddy and Muse have the value `unknown`.
+
+A start never fails only because a provider cannot take the servers:
+
+- **`unsupported`.** The engine passes no server to that provider. The run starts, and a `run.mcp` event with `reason: "unsupported"` names the servers.
+- **`unknown`.** The engine passes the servers. If Paseo refuses them, the engine starts the agent again without them, and a `run.mcp` event with `reason: "backend-refused"` names the servers.
+
+In both cases the agents of that provider start without the servers. Use a provider that is not named, or declare the server in the provider's own config. `apm-flow mcp list` shows those provider servers.
+
+Two gaps leave no signal:
+
+- **agy and http servers.** Doctor adds a line for agy when an enabled server has the type `http` or `sse`. Paseo drops an http server without an error when the agent does not accept http. Use a `stdio` server for agy, or check the agent.
+- **Claude skip.** For some Claude versions, Paseo skips the external servers after an MCP initialize error and gives only a warning. Neither the engine nor the board shows that warning.
 
 ### Permissions
 
