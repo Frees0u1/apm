@@ -1612,7 +1612,8 @@ test("broker: a colon in a plain text argument of a skill script is no URL; real
   }
   for (const arg of [
     "http://example.com", "https://example.com", "data:text/html,x", "javascript:alert(1)", "file:///etc/hosts", "--url=https://example.com", "url=data:text/html,x",
-    "\"go: https://example.com\"", "\"c: https://example.com\"",
+    "\"go: https://example.com\"", "\"c: https://example.com\"", "\"go: javascript:alert(1)\"", "\"goto:http:evil.example\"", "\"go: https:\\\\evil.example\"",
+    "--url:javascript:alert(1)", "--x.y=javascript:x", "a.b=data:x", "chrome:settings", "devtools:x",
   ]) assert.equal(askl(`${script} ${arg}`).decision, "pending", arg);
 });
 

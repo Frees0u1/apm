@@ -98,18 +98,26 @@ export function unresolved(p, names) {
 
 // A word of a skill script's line that is a URL: `scheme:` with two or more letters (a Windows drive is not one), also
 // as the value of `--opt=` or `key=`, and then either `//` follows, or the scheme is one that a browser opens without
-// `//` (`http:host` and `https:\\host` are network URLs to a URL parser). Text such as `expand: click` or `cc:x` is no URL. A word that holds `scheme://` anywhere (`go: https://x`) is a
-// URL too. A URL parser drops leading control characters and spaces and every tab and newline, so the word is cleaned
-// the same way first.
+// `//` (`http:host` and `https:\\host` are network URLs to a URL parser). Text such as `expand: click` or `cc:x` is no URL.
+// A word that holds `scheme://` anywhere (`go: https://x`) is a URL too, and so is a word that holds a listed scheme
+// after white space, `=` or `:` (`go: javascript:x`, `--x.y=data:x`, `goto:http:host`). A URL parser drops leading
+// control characters and spaces and every tab and newline, so the word is cleaned the same way first.
 const SCHEME = /^(?:--?)?(?:[\w-]+=)?[\0-\x20]*([A-Za-z][A-Za-z0-9+.-]+):/;
 const EMBEDDED = /[A-Za-z][A-Za-z0-9+.-]*:\/\//;
-const OPAQUE_SCHEMES = new Set(["http", "https", "ws", "wss", "ftp", "file", "data", "javascript", "vbscript", "blob", "about", "mailto", "view-source", "filesystem"]);
+const INNER = /^([A-Za-z][A-Za-z0-9+.-]+):/;
+// The schemes that a browser opens without `//`: the network and script schemes, and the standard schemes of Chromium.
+const OPAQUE_SCHEMES = new Set(["http", "https", "ws", "wss", "ftp", "file", "data", "javascript", "vbscript", "blob", "about", "mailto", "view-source", "filesystem",
+  "chrome", "chrome-extension", "chrome-untrusted", "devtools"]);
 const clean = (w) => w.replace(/[\t\n\r]/g, "").replace(/^[\0-\x20]+/, "");
 export function isUrlWord(w) {
   const c = clean(w);
   if (EMBEDDED.test(c)) return true;
-  const m = SCHEME.exec(c);
-  return !!m && (c.startsWith("//", m[0].length) || OPAQUE_SCHEMES.has(m[1].toLowerCase()));
+  for (let i = 0; i < c.length; i++) {
+    if (i > 0 && !/[\s=:]/.test(c[i - 1])) continue;
+    const m = INNER.exec(c.slice(i).replace(/^[\0-\x20-]+/, ""));
+    if (m && OPAQUE_SCHEMES.has(m[1].toLowerCase())) return true;
+  }
+  return false;
 }
 
 // A word with a space right after the scheme colon and a scheme that no URL loader knows is plain text (a label such
