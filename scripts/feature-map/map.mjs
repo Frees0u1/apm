@@ -55,7 +55,7 @@ export const GROUPS = [
   { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub. A PR row shows each repeated fact class as one outlined tag and the reason, clears, attempt and queue pause as short fields." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
-  { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}", 2], ["Follow-up", '{t("merged.followUpA11y", { pr: row.pr })}']] },
+  { view: "Recently merged row", file: "RecentlyMerged.tsx", component: "MergedRowView", controls: [["Open merged PR on GitHub", "{label}", 2], ["Follow-up", "{followUpA11y}", 2]] },
   { view: "For you", file: "FollowUps.tsx", component: "FollowUpEntry", controls: [["Follow-up", '{t("followUp.entryA11y", { count })}']] },
   {
     view: "Follow-up", file: "FollowUps.tsx", component: "FollowUps", sheets: [["Report sheet", "{sheetRow.title}"]],
@@ -139,7 +139,7 @@ export const GROUPS = [
   },
   { view: "Review sheet images", file: "PrImages.tsx", component: "Thumb", note: "The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.", controls: [["Image thumbnail", "{name}"]] },
   { view: "Review sheet images", file: "PrImages.tsx", component: "LinkImage", controls: [["Image link", '{t("review.images.linkA11y", { name })}']] },
-  { view: "Image viewer", file: "ImageViewer.tsx", component: "Glass", note: "The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Close returns focus to the thumbnail and keeps the sheet's scroll position.", controls: [["Viewer button", "{p.label}"]] },
+  { view: "Image viewer", file: "ImageViewer.tsx", component: "Glass", note: "The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.", controls: [["Viewer button", "{p.label}"]] },
   { view: "More link", file: "ReviewBoard.tsx", component: "Summary", controls: [["More", "(no label)", 2], ["Read full description", '{t("review.sheet.readFull")}']] },
   { view: "Check row", file: "SettingsView.tsx", component: "CheckRow", controls: [["Check", "{label}"]] },
   { view: "Title link", file: "Board.tsx", component: "TitleLink", controls: [["Open", "{label}"]] },

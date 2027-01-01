@@ -1,7 +1,17 @@
 // For you › Recently merged as the client shows it (docs/design.md 2.3). The model carries the 2 newest merges. Older
 // pages come from GitHub (`apm.merged.page`) only when the user presses Older. These helpers join the two sources.
+import { LEADING_AGENT_PREFIX } from "../shared/intake.mjs";
 import { MERGED_PAGE, type MergedRow } from "../shared/panel.ts";
 import type { Translator } from "./i18n";
+
+// Split only the visible title. Both links and the Follow-up form still use the original row.
+export function compactTitle(row: MergedRow) {
+  const title = row.title?.trim() || `#${row.pr}`;
+  const prefix = title.match(LEADING_AGENT_PREFIX)?.[0];
+  return prefix && prefix.length < title.length
+    ? { title: title.slice(prefix.length), prefix: prefix.trimEnd() }
+    : { title, prefix: "" };
+}
 
 // The diff facts of a row, or null when the row has none (a record of an older engine). A count the record lacks reads as 0.
 type MergedDiff = { commits: number; additions: number; deletions: number };

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-163 views, 431 sites.
+163 views, 432 sites.
 
 ## Board
 
@@ -213,7 +213,7 @@ Component `MergedRowView` in `client/RecentlyMerged.tsx`.
 | Name | Kind |
 |---|---|
 | Recently merged row › Open merged PR on GitHub (×2) | control |
-| Recently merged row › Follow-up | control |
+| Recently merged row › Follow-up (×2) | control |
 
 ## For you
 
@@ -483,7 +483,7 @@ Component `LinkImage` in `client/PrImages.tsx`.
 
 Component `Glass` in `client/ImageViewer.tsx`.
 
-The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Close returns focus to the thumbnail and keeps the sheet's scroll position.
+The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Arrow keys move between images. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.
 
 | Name | Kind |
 |---|---|

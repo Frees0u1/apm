@@ -258,7 +258,9 @@ async function recordFrames(browser, tmp, name, size, theme) {
   }
   const s = sizes[size];
   const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
-  const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
+  // The image viewer run on a phone uses a touch page (taps, not mouse clicks); no other run changes.
+  const touch = name === "image-viewer" && s.compact;
+  const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference", ...(touch ? { hasTouch: true, isMobile: true } : null) });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
   await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" || name === "follow-up-add" || name === "follow-up-edit" ? "&scenario=follow-ups" : ""}${langParam}`);
   await page.waitForTimeout(1200);
@@ -333,12 +335,62 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await page.keyboard.press("ArrowRight"); await shoot(8);
     await click(await tr(page, "review.viewer.zoomIn", "Zoom in")); await shoot(10);
     await click(await tr(page, "review.viewer.actualA11y", "Show the image at 100%")); await shoot(10);
-    await page.keyboard.press("Escape"); await page.waitForTimeout(400); await shoot(10);
+    const closeName = await tr(page, "review.viewer.close", "Close image");
+    const touchProblems = [];
+    if (touch) {
+      // Touch: every viewer button measures at least 44 x 44 and acts on a tap; then Close, also after Zoom in, closes the viewer.
+      const btn = (label) => page.getByRole("button", { name: label, exact: true }).first();
+      const names = ["review.viewer.close", "review.viewer.previous", "review.viewer.next", "review.viewer.zoomOut", "review.viewer.fitA11y", "review.viewer.actualA11y", "review.viewer.zoomIn"];
+      const labels = await Promise.all(names.map((k) => tr(page, k, k)));
+      for (const label of labels) {
+        const box = await btn(label).boundingBox();
+        if (!box || box.width < 43.5 || box.height < 43.5) touchProblems.push(`button "${label}" is ${box ? `${Math.round(box.width)}x${Math.round(box.height)}` : "missing"}, less than 44x44`);
+      }
+      // The picture's transform (scale a, offset e) is the effect of a zoom or pan; the position text is the effect of Previous and Next.
+      const view = () => page.getByRole("img").last().evaluate((el) => {
+        let n = el; while (n && window.getComputedStyle(n).transform === "none") n = n.parentElement;
+        const m = n ? new window.DOMMatrix(window.getComputedStyle(n).transform) : null;
+        return { scale: m ? m.a : 1, x: m ? m.e : 0 };
+      });
+      const posRe = patternFromTemplate(await tr(page, "review.viewer.position", "__N__ of __C__", { n: "__N__", count: "__C__" }), { __N__: "\\d+", __C__: "\\d+" });
+      const posText = () => page.getByText(posRe).first().textContent();
+      const tap = async (label, what) => {
+        const b = await view(), p = await posText();
+        await btn(label).tap({ timeout: 3000 }); await page.waitForTimeout(600);
+        return { before: b, after: await view(), pos: [p, await posText()], what };
+      };
+      const expectScale = (r, dir) => { if (dir * (r.after.scale - r.before.scale) <= 0.001) touchProblems.push(`a tap on ${r.what} did not change the zoom`); };
+      const fit = await tap(labels[4], "Fit"); const fitScale = fit.after.scale;
+      const zin = await tap(labels[6], "Zoom in"); expectScale(zin, 1);
+      const actual = await tap(labels[5], "100%");
+      if (Math.abs(actual.after.scale - 1) > 0.02 && Math.abs(actual.after.scale - 1 / (await page.evaluate(() => window.devicePixelRatio))) > 0.02) touchProblems.push(`a tap on 100% gave the zoom ${actual.after.scale.toFixed(2)}`);
+      const zout = await tap(labels[3], "Zoom out"); expectScale(zout, -1);
+      const back = await tap(labels[4], "Fit"); if (Math.abs(back.after.scale - fitScale) > 0.01) touchProblems.push("a tap on Fit did not bring back the Fit zoom");
+      const prev = await tap(labels[1], "Previous"); if (prev.pos[0] === prev.pos[1]) touchProblems.push("a tap on Previous did not change the position");
+      const next = await tap(labels[2], "Next"); if (next.pos[0] === next.pos[1]) touchProblems.push("a tap on Next did not change the position");
+      await tap(labels[6], "Zoom in"); await tap(labels[6], "Zoom in");
+      // A touch drag pans the zoomed picture; the Stage must let go afterwards, so the Close tap below still works.
+      const stage = await page.getByRole("img").last().boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const at = (x, y) => [{ x, y, id: 1 }];
+      const cx = page.viewportSize().width / 2, cy = stage ? stage.y + stage.height / 2 : 300;
+      const panBefore = await view();
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(cx, cy) });
+      for (let i = 1; i <= 8; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(cx - i * 12, cy) });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await page.waitForTimeout(400);
+      if (Math.abs((await view()).x - panBefore.x) < 1) touchProblems.push("a touch drag did not pan the zoomed picture");
+      await shoot(10);
+      await btn(closeName).tap({ timeout: 3000 }); await page.waitForTimeout(400); await shoot(10);
+    } else {
+      await page.keyboard.press("Escape"); await page.waitForTimeout(400); await shoot(10);
+    }
     const sheetOpen = await page.getByRole("dialog").first().isVisible().catch(() => false);
-    const viewerGone = (await page.getByRole("button", { name: await tr(page, "review.viewer.close", "Close image") }).count()) === 0;
+    const viewerGone = (await page.getByRole("button", { name: closeName }).count()) === 0;
     const focusOk = await thumb.evaluate((el) => document.activeElement === el);
     const after = await scrollOf();
-    const problems = [!sheetOpen && "Escape closed the review sheet", !viewerGone && "Escape left the viewer open", !focusOk && `focus did not return to the thumbnail "${thumbName}"`, after !== before && `the sheet scroll moved from ${before} to ${after}`].filter(Boolean);
+    const how = touch ? "a tap on Close" : "Escape";
+    const problems = [...touchProblems, !sheetOpen && `${how} closed the review sheet`, !viewerGone && `${how} left the viewer open`, !focusOk && `focus did not return to the thumbnail "${thumbName}"`, after !== before && `the sheet scroll moved from ${before} to ${after}`].filter(Boolean);
     console.log(`image viewer ${size} ${theme}: ${problems.length ? problems.join("; ") : "ok"}`);
     if (problems.length) failures.push(`image viewer ${size} ${theme}: ${problems.join("; ")}`);
   } else if (name === "sheet") {
