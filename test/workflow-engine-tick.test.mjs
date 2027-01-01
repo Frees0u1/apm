@@ -896,7 +896,7 @@ test("tick: a Working PR that cannot take its issue's label records a handover-p
   const { engine, snapshot } = setup(t, {
     issues: [issue(12, ["PendingDesign"]), issue(14, ["PendingReview"]), issue(15, ["PendingReview"])],
     prs: [
-      handoverPr(30, 12, { draft: false, marker: "design-review" }), // accepted already, but the issue says PendingDesign
+      handoverPr(30, 12, { draft: true, marker: "awaiting-approval" }), // a draft, but the wrong phase marker
       handoverPr(32, 14, { draft: false, marker: null }), // no phase marker
       handoverPr(33, 15, { draft: false, marker: "awaiting-approval", labels: ["PendingReview"] }), // already labeled
     ],
@@ -913,6 +913,23 @@ test("tick: a Working PR that cannot take its issue's label records a handover-p
   engine.github = { refresh: () => ({ ...snapshot, at: new Date(engine.now()).toISOString() }) };
   await tick(engine);
   assert.deepEqual(readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift").map((s) => s.issue), [12]);
+});
+
+test("tick: an accepted design is no drift, and a drift stall recorded before it clears (#2793)", async (t) => {
+  const { engine, snapshot } = setup(t, {
+    issues: [issue(12, ["PendingDesign"])],
+    prs: [handoverPr(30, 12, { draft: true, marker: "awaiting-approval" })],
+  });
+  const { moves, gh } = syncGh();
+  engine.gh = gh;
+  await tick(engine);
+  assert.deepEqual(readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift").map((s) => s.issue), [12]);
+  // The maintainer accepts the design: the PR is Ready for review, still Working, newest marker apm:design-review.
+  snapshot.prs[0] = handoverPr(30, 12, { draft: false, marker: "design-review" });
+  engine.github = { refresh: () => ({ ...snapshot, at: new Date(engine.now()).toISOString() }) };
+  await tick(engine);
+  assert.deepEqual(moves, []);
+  assert.deepEqual(readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift"), []);
 });
 
 test("tick: a drift that stays records its stall once, with one stall event (#2131)", async (t) => {

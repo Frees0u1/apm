@@ -68,6 +68,9 @@ export function syncHandoverPrs(engine, snap) {
       moved.push({ issue, pr: pr.number, state: label });
       continue;
     }
+    // An accepted design (board.ts acceptDesign): the PR is Ready for review and Working, its newest marker still
+    // apm:design-review, and the issue stays PendingDesign until the implementer claims it. That is no drift.
+    if (label === "PendingDesign" && !pr.isDraft && phase === "design-review") continue;
     drifting.add(issue);
     // Record once: a new record each tick would reset the stall's age and raise a new stall event every time.
     const reason = driftReason(issue, label, pr, phase);
