@@ -387,9 +387,9 @@ const mergeQueue = {
     entry(681, "waiting", "CI failed on approved head", { head: "bdb9585d0000", approvedHead: "bdb9585d0000", needsYou: false, clears: "CI passes after fix" }),
   ],
   merged: [
-    { pr: 58, issue: 580, title: "Board: show merge queue rows", sha: "5b7c129aa", at: ago(3 * minute), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
+    { pr: 58, issue: 580, title: "[codex] Keep the merge queue in order when a reviewer requests changes during a board refresh", sha: "5b7c129aa", at: ago(3 * minute), commits: 3, additions: 120, deletions: 45, priority: "P1", epic: true, rework: 2 },
     { pr: 57, issue: 570, title: "Docs: describe the merge queue", sha: "9d41e0c3b", at: ago(9 * minute), commits: 1, additions: 18, deletions: 4 },
-    { pr: 56, issue: 560, title: "Board: keep the queue order after a refresh", sha: "c3a07d5e1", at: ago(25 * minute) },
+    { pr: 56, issue: 560, title: "Keep the queue order after a refresh", sha: null, at: ago(25 * minute) },
   ],
 };
 // Usage history (5-minute samples, newest last): the claude session fills fast, agy's Gemini session sits idle, and the
@@ -914,6 +914,8 @@ export const fixtureFor = (method: string, input?: unknown): unknown => {
   if (method === agentStats.name && !(input as { pr?: number } | undefined)?.pr && scenario !== "kept" && scenario !== "pr-agents-stale") return statsAnswer(scenario, statsFixture(scenario), input as Parameters<typeof statsAnswer>[2]);
   if (method === "apm.supervisor.summary" && scenario === "supervisor-error" && supervisorReads++ === 0) throw new Error("apm-flow supervisor summary exited 1");
   if (method === "apm.supervisor.summary" && scenario !== "loading" && scenario !== "kept") return supervisorSummaryNow();
+  // The first page has two rows. The last page has one older row without diff facts or tags.
+  if (method === "apm.merged.page") return { rows: mergeQueue.merged.slice(2), more: false };
   // Docs states: no checkout on this host, and a checkout with no tracked Markdown file.
   if (method === "apm.docs.list" && scenario === "docs-nocheckout") return { status: "no-checkout" };
   if (method === "apm.docs.list" && scenario === "docs-empty") return { status: "ok", files: [] };
