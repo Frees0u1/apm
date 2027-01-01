@@ -44,7 +44,8 @@ function shippedFiles(files = pkg.files) {
 // The spec names the kit's own source files (workflow/lib/..., shared/...) on purpose, so a spec file is scanned for the
 // commands and variables of this repository only. Those are the parts that tell an agent what to run or set.
 const SPEC_LABELS = ["command", "variable"];
-const isSpec = (file) => file.startsWith("workflow/spec/");
+// The design spec is an instruction for agents of any repository, so it is scanned for every token, paths included.
+const isSpec = (file) => file.startsWith("workflow/spec/") && file !== "workflow/spec/design-review.md";
 
 function scanShipped(files, tokens, allow) {
   const problems = [];
