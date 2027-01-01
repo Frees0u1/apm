@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { discussDecision, type Decision, type Settings } from "../shared/contracts.ts";
+import { CARD_DISCUSS_KINDS, discussCard, discussDecision, type CardDiscussKind, type Decision, type Settings } from "../shared/contracts.ts";
 import {
   buildDiscussionPrompt,
+  cardDiscussionIdempotencyKey,
+  cardKindOf,
   createDiscussion,
   DISCUSSION_META_KEY,
   discussionIdempotencyKey,
@@ -228,5 +230,161 @@ describe("NeedsYou Start discussion wiring", () => {
     assert.match(src, /clearDiscussError\(key\)/);
     assert.match(src, /setDiscussErrors\(\(prev\) => \(\{ \.\.\.prev, \[key\]: m \}\)\)/);
     assert.doesNotMatch(src, /t\("needsYou\.decision\.discussionOpened"\),\s*\(m\) => answered\.fail/);
+  });
+});
+
+// ---- apm.card.discuss ----
+const ASK = { run: "run-1", request: "req-1", role: "implementer", provider: null, model: null, ref: { issue: 7, pr: 8 }, agentId: null, subject: "npm run build", rule: "default-ask", pattern: "npm run *", at: "2026-12-21T10:00:00Z" };
+const REPORT = { at: "2026-12-21T09:00:00Z", status: "needs-attention", summary: "Two PRs stall.", needsYou: [], items: [], metrics: [], missing: [], changes: [], action: "Review #9", details: null };
+const ENTRY = { pr: 9, issue: 5, title: "Hold PR", head: "bbb", approvedHead: "aaa", stage: "held", why: "Verifier needs you", clears: "after answer", needsYou: true };
+
+function cards(): Record<string, unknown>[] {
+  return [
+    { key: "p:run-1:req-1", category: "approval", kind: "permission", ask: ASK },
+    { key: "p:run-2:req-2", category: "question", kind: "permission", ask: { ...ASK, run: "run-2", request: "req-2", subject: null, pattern: null, kind: "question", question: { questions: [{ question: "Which port?", options: [{ label: "80", description: "Default" }, { label: "8080", description: null }], multiSelect: false, allowFreeText: true }] } } },
+    { key: "p:run-3:req-3", category: "approval", kind: "permission", ask: { ...ASK, run: "run-3", request: "req-3", held: "intake-file", draft: { repo: "Owner/Repo", title: "New thing", type: "Bug", body: "Line one\nLine two" } } },
+    { key: "d:fu-1", category: "run", kind: "decision", decision: makeDecision({ id: "fu-1", kind: "follow-up-missing", title: "Missing access", question: "Allow these?", ref: null, context: { followUp: "fu-1" } }) },
+    { key: "d:dec-1248", category: "question", kind: "decision", decision: makeDecision() },
+    { key: "pr:9", category: "pr", kind: "mergeHold", pr: 9, title: "Hold PR", reason: "Verifier needs you", entry: ENTRY },
+    { key: "pr:10", category: "pr", kind: "pr", pr: 10, title: "Ready PR", reason: "Awaiting approval", code: "awaiting-approval", draft: false, issues: [4], updatedAt: null, hold: null },
+    { key: "f:fu-2:2026-12-21T09:00:00Z", category: "followUp", kind: "followUp", followUp: { id: "fu-2", title: "Weekly check", subject: 12 }, report: REPORT },
+  ];
+}
+
+function cardDeps(over: Partial<DiscussionDeps> = {}): DiscussionDeps {
+  return {
+    checkRepo: async () => {},
+    checkoutOf: async () => "/tmp/repo",
+    read: async () => ({ checkout: "/tmp/repo", panel: { decisions: [] }, error: null }),
+    settings: async () => makeSettings(),
+    snapshot: () => null,
+    titles: async (_r, nums) => Object.fromEntries(nums.map((n) => [n, `Title ${n}`])),
+    forYou: async () => ({ items: cards() as never, error: null }),
+    explain: async (_r, role, command) => `explain ${role} ${command}`,
+    missing: async () => [{ key: "git push", shape: "git push", pattern: "git push", grantable: true, count7d: 3, reason: "sandbox" }],
+    ...over,
+  };
+}
+
+describe("apm.card.discuss", () => {
+  it("has the contract: kinds, input and output", () => {
+    assert.equal(discussCard.name, "apm.card.discuss");
+    assert.deepEqual(CARD_DISCUSS_KINDS, ["permission", "question", "intake", "followUpMissing", "mergeHold", "pr", "followUpReport", "decision"]);
+    assert.deepEqual(discussCard.input.parse({ repo: "Owner/Repo", kind: "pr", key: "pr:10" }), { repo: "Owner/Repo", kind: "pr", key: "pr:10" });
+    assert.throws(() => discussCard.input.parse({ repo: "Owner/Repo", kind: "other", key: "x" }));
+    assert.throws(() => discussCard.input.parse({ repo: "Owner/Repo", kind: "pr", key: "" }));
+    assert.deepEqual(discussCard.output.parse({ ok: true, agentId: "a" }), { ok: true, agentId: "a" });
+  });
+
+  it("tells the card kinds apart", () => {
+    const kinds = cards().map((c) => cardKindOf(c as never));
+    assert.deepEqual(kinds, ["permission", "question", "intake", "followUpMissing", "decision", "mergeHold", "pr", "followUpReport"]);
+  });
+
+  it("derives one key for one card, distinct keys for kinds, and the old key for a decision", () => {
+    const a = cardDiscussionIdempotencyKey("Owner/Repo", "pr", "pr:9");
+    assert.equal(a, cardDiscussionIdempotencyKey("Owner/Repo", "pr", "pr:9"));
+    assert.equal(a, "apm:discussion:owner/repo:pr:pr:9");
+    assert.notEqual(a, cardDiscussionIdempotencyKey("Owner/Repo", "mergeHold", "pr:9"));
+    assert.equal(cardDiscussionIdempotencyKey("Owner/Repo", "decision", "d:dec-1"), discussionIdempotencyKey("Owner/Repo", "dec-1"));
+  });
+
+  it("builds a prompt with the facts of each kind and the linked titles", async () => {
+    const want: [CardDiscussKind, string, RegExp[]][] = [
+      ["permission", "p:run-1:req-1", [/Role: implementer/, /Command: npm run build/, /Rule: default-ask/, /explain implementer npm run build/, /Issue: #7 — Title 7/, /PR: #8 — Title 8/]],
+      ["question", "p:run-2:req-2", [/Question: Which port\?/, /- 80: Default/, /- 8080/]],
+      ["intake", "p:run-3:req-3", [/Held reason: intake-file/, /Title: New thing/, /Type: Bug/, /> Line two/]],
+      ["followUpMissing", "d:fu-1", [/Follow-up: fu-1/, /Allow these\?/, /- git push \(can be allowed; 3 in 7 days\): sandbox/]],
+      ["mergeHold", "pr:9", [/Hold reason: Verifier needs you/, /Approved head: aaa/, /Current head: bbb/, /PR: #9 — Hold PR/, /Issue: #5 — Title 5/]],
+      ["pr", "pr:10", [/Reason code: awaiting-approval/, /Reason: Awaiting approval/, /PR: #10 — Ready PR/, /Issue: #4 — Title 4/]],
+      ["followUpReport", "f:fu-2:2026-12-21T09:00:00Z", [/Follow-up: fu-2 — Weekly check/, /Report status: needs-attention/, /Two PRs stall\./, /Subject: #12 — Title 12/]],
+      ["decision", "d:dec-1248", [/Which storage layout should we use\?/, /- A: Inline JSON \[Recommended\]/, /Issue: #1248/]],
+    ];
+    for (const [kind, key, patterns] of want) {
+      const { api, created } = makeFakeApi();
+      await createDiscussion(cardDeps()).startCard(api, "Owner/Repo", kind, key);
+      const prompt = String(created[0].prompt);
+      assert.match(prompt, /Do not edit files/, kind);
+      for (const p of patterns) assert.match(prompt, p, `${kind}: ${p}`);
+    }
+  });
+
+  it("reopens one session per card and shares the session of apm.decision.discuss", async () => {
+    const { api, created } = makeFakeApi();
+    const discussion = createDiscussion(cardDeps({ read: async () => ({ checkout: "/tmp/repo", panel: { decisions: [makeDecision()] }, error: null }) }));
+    const first = await discussion.startCard(api, "Owner/Repo", "pr", "pr:10");
+    const second = await discussion.startCard(api, "Owner/Repo", "pr", "pr:10");
+    assert.equal(first.agentId, second.agentId);
+    const viaCard = await discussion.startCard(api, "Owner/Repo", "decision", "d:dec-1248");
+    const viaOld = await discussion.start(api, "Owner/Repo", "dec-1248");
+    assert.equal(viaCard.agentId, viaOld.agentId);
+    assert.equal(created.at(-1)!.idempotencyKey, created.at(-2)!.idempotencyKey);
+  });
+
+  it("makes a safe session with only the discussion metadata", async () => {
+    const { api, created } = makeFakeApi();
+    await createDiscussion(cardDeps()).startCard(api, "Owner/Repo", "permission", "p:run-1:req-1");
+    const params = created[0];
+    assert.equal(params.cwd, "/tmp/repo");
+    assert.equal((params.config as { modeId: string }).modeId, "plan");
+    assert.deepEqual(params.labels, { [DISCUSSION_META_KEY]: "Owner/Repo" });
+    const meta = params.metadata as Record<string, unknown>;
+    assert.deepEqual(Object.keys(meta), [DISCUSSION_META_KEY]);
+    assert.deepEqual(meta[DISCUSSION_META_KEY], { repo: "Owner/Repo", kind: "permission", key: "p:run-1:req-1" });
+    assert.equal(intakeMetaOf(meta), null);
+  });
+
+  it("refuses a card that is not listed, has another kind, or has no checkout", async () => {
+    const { api } = makeFakeApi();
+    const discussion = createDiscussion(cardDeps());
+    await assert.rejects(() => discussion.startCard(api, "Owner/Repo", "pr", "pr:99"), /no longer open/);
+    await assert.rejects(() => discussion.startCard(api, "Owner/Repo", "mergeHold", "pr:10"), /no longer open/);
+    await assert.rejects(() => discussion.startCard(api, "Owner/Repo", "permission", "p:run-3:req-3"), /no longer open/);
+    await assert.rejects(() => createDiscussion(cardDeps({ checkoutOf: async () => null })).startCard(api, "Owner/Repo", "pr", "pr:10"), /No checkout/);
+  });
+
+  it("still starts when the explain read fails, and never passes a dash command", async () => {
+    const { api, created } = makeFakeApi();
+    await createDiscussion(cardDeps({ explain: async () => { throw new Error("boom"); } })).startCard(api, "Owner/Repo", "permission", "p:run-1:req-1");
+    assert.match(String(created[0].prompt), /The explain output is not available\./);
+    const asked: string[] = [];
+    const dash = cards().map((c) => (c.key === "p:run-1:req-1" ? { ...c, ask: { ...ASK, subject: "--version" } } : c));
+    await createDiscussion(cardDeps({ forYou: async () => ({ items: dash as never, error: null }), explain: async (_r, _role, cmd) => { asked.push(cmd); return ""; } })).startCard(api, "Owner/Repo", "permission", "p:run-1:req-1");
+    assert.deepEqual(asked, []);
+  });
+
+  it("explains only a shell command, never a tool label or the grant pattern", async () => {
+    for (const [subject, rule] of [["Edit src/a.ts", "default-ask"], ["Read /x", "default-ask"], ["Skill foo", "needs:tool/Skill"], ["mcp srv/tool", "default-ask"], [null, "default-ask"]] as const) {
+      const { api, created } = makeFakeApi();
+      const items = cards().map((c) => (c.key === "p:run-1:req-1" ? { ...c, ask: { ...ASK, subject, rule } } : c));
+      const asked: string[] = [];
+      await createDiscussion(cardDeps({ forYou: async () => ({ items: items as never, error: null }), explain: async (_r, _role, cmd) => { asked.push(cmd); return "x"; } })).startCard(api, "Owner/Repo", "permission", "p:run-1:req-1");
+      assert.deepEqual(asked, [], String(subject));
+      assert.match(String(created[0].prompt), /The explain output is not available\./);
+    }
+  });
+
+  it("opens a new session when the reason, head or approved head of a PR card changes", async () => {
+    const keyFor = async (mutate: (c: Record<string, unknown>) => Record<string, unknown>) => {
+      const { api, created } = makeFakeApi();
+      await createDiscussion(cardDeps({ forYou: async () => ({ items: cards().map(mutate) as never, error: null }) })).startCard(api, "Owner/Repo", kind, key);
+      return created[0].idempotencyKey;
+    };
+    let kind: CardDiscussKind = "pr";
+    let key = "pr:10";
+    const base = await keyFor((c) => c);
+    assert.equal(await keyFor((c) => c), base);
+    assert.notEqual(await keyFor((c) => (c.key === "pr:10" ? { ...c, code: "verify-failed", reason: "Verifier failed" } : c)), base);
+    kind = "mergeHold";
+    key = "pr:9";
+    const hold = await keyFor((c) => c);
+    assert.equal(await keyFor((c) => c), hold);
+    assert.notEqual(await keyFor((c) => (c.key === "pr:9" ? { ...c, entry: { ...ENTRY, head: "ccc" } } : c)), hold);
+    assert.notEqual(await keyFor((c) => (c.key === "pr:9" ? { ...c, entry: { ...ENTRY, approvedHead: "ddd" } } : c)), hold);
+  });
+
+  it("does not change apm.decision.discuss", () => {
+    assert.deepEqual(discussDecision.input.parse({ repo: "Owner/Repo", id: "dec-1" }), { repo: "Owner/Repo", id: "dec-1" });
+    assert.equal(discussionIdempotencyKey("Owner/Repo", "dec-1"), "apm:discussion:owner/repo:dec-1");
   });
 });
