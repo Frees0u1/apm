@@ -42,6 +42,11 @@ export function stateBase(env = process.env) {
   return path.join(xdgStateBase(env), "apm");
 }
 
+// The empty working folder of the machine discussion sessions: no repository checkout, shared by every machine decision.
+export function discussionHomeDir(env = process.env) {
+  return path.join(stateBase(env), "discussions", "machine");
+}
+
 // owner/name -> <owner>-<name> inside the state base.
 export function stateDirOf(slug, env = process.env) {
   return path.join(stateBase(env), String(slug).replace("/", "-"));

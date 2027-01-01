@@ -474,7 +474,7 @@
   },
   "server/discussion.ts": {
     "complexity": {
-      "count": 2
+      "count": 1
     }
   },
   "server/drafting-agent.ts": {
@@ -641,17 +641,17 @@
       "count": 10
     }
   },
-  "shared/provider-tiles.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "shared/progress.ts": {
     "complexity": {
       "count": 1
     },
     "no-nested-ternary": {
       "count": 4
+    }
+  },
+  "shared/provider-tiles.ts": {
+    "complexity": {
+      "count": 1
     }
   },
   "shared/queue-order.mjs": {

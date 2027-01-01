@@ -38,7 +38,7 @@ The count at its corner is the open machine items. Zero stays hidden. The button
 
 Component `WarningList` in `client/MachineHostPanel.tsx`.
 
-The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.
+The Decisions section lists each machine decision one time (the card of Needs you, from `MachineDecisions`). Each card has **Start discussion**, which opens a session in an empty folder with no repository checkout. An answer settles the card in every repository. A machine decision shows on no repository view and in no repository count.
 
 | Name | Kind |
 |---|---|

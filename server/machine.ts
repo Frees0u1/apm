@@ -22,6 +22,8 @@ export type MachinePanelRead = {
   error: string | null;
 };
 
+type Decision = NonNullable<NonNullable<MachinePanelRead["panel"]>["decisions"]>[number];
+
 export type MachineDeps = {
   repos(): Promise<string[]>;
   checkoutOf(repo: string): Promise<string | null>;
@@ -277,6 +279,29 @@ export function createMachine(deps: MachineDeps) {
     return { ok: true as const, matched: matchedCount > 0, settled, ...(paused.length ? { paused } : {}), errors };
   }
 
+  // The machine decision of a key, as `decide` finds it: the first match and every repository that holds it. A repository
+  // whose inbox cannot be read is skipped. Null when no repository holds the key.
+  async function decisionOf(key: string): Promise<{ decision: Decision; repos: { repo: string; id: string }[] } | null> {
+    let decision: Decision | null = null;
+    const repos: { repo: string; id: string }[] = [];
+    for (const repo of await deps.repos()) {
+      let inboxRead: MachinePanelRead;
+      try {
+        inboxRead = await deps.readInbox(repo, true);
+      } catch (e) {
+        ignore("an unreadable inbox skips the repository, as decide does", e);
+        continue;
+      }
+      if (inboxRead.error) continue;
+      for (const d of inboxRead.panel?.decisions ?? []) {
+        if (!isMachineDecision(d) || machineDecisionKey(d) !== key) continue;
+        decision ??= d;
+        repos.push({ repo, id: d.id });
+      }
+    }
+    return decision ? { decision, repos } : null;
+  }
+
   // Auto: remove the active pauses a person set on the provider. The engine's quota pauses stay: `resume` would delete them
   // too, and it fails while usage is over `pausePercent`.
   async function releaseManualPauses(repo: string, provider: string) {
@@ -468,6 +493,7 @@ export function createMachine(deps: MachineDeps) {
     watch,
     changed: notify,
     decide,
+    decisionOf,
     pause,
     profileUse,
     quotaSet,

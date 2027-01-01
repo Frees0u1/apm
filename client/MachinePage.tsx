@@ -19,7 +19,7 @@ export function MachineButton({ open, onPress }: { open: boolean; onPress(): voi
 // The Machine page (docs/board.md, Machine page): the part of the board that belongs to this machine, not to one repository.
 // The Machine heading, the feed's loading and error states, and one slot each for Decisions, Providers and Host.
 // Decisions is filled (client/MachineDecisions.tsx), Providers is filled (client/ProvidersPanel.tsx), and Host is filled (client/MachineHostPanel.tsx).
-export function MachinePage() {
+export function MachinePage({ openAgent }: { openAgent?: (agentId: string) => void }) {
   const { c, compact } = useUi();
   const t = useT();
   const { feed, gate } = useMachine();
@@ -39,7 +39,7 @@ export function MachinePage() {
             <View key={s.id} testID={`machine-${s.id}`} style={{ gap: space[2] }}>
               <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{s.title}</Text>
               {s.id === "providers" ? <ProvidersPanel feed={feed} /> : null}
-              {s.id === "decisions" ? <MachineDecisions /> : null}
+              {s.id === "decisions" ? <MachineDecisions openAgent={openAgent} /> : null}
               {s.id === "host" ? <MachineHostPanel /> : null}
             </View>
           )) : null}

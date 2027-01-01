@@ -111,6 +111,14 @@ export const machineDecide = defineRpc({
   }),
 });
 
+// A temporary discussion session for one machine decision card (docs/design.md 9.3.1). It runs in an empty state folder,
+// not in a repository checkout. A second call for the same key reopens the same session.
+export const machineDiscuss = defineRpc({
+  name: "apm.machine.discuss",
+  input: z.object({ key: z.string().min(1) }),
+  output: z.object({ ok: z.literal(true), agentId: z.string() }),
+});
+
 export const machineProviderPause = defineRpc({
   name: "apm.machine.pause",
   input: z.object({

@@ -73,7 +73,7 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 const FRAMES = list(args.frames, "");
 // The page states of the exit frames (agents-harness.tsx, ?then=).
 const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change", "flip", "image-viewer", "in-flight-details"];
+const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change", "flip", "image-viewer", "in-flight-details", "machine-decisions"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -460,6 +460,11 @@ async function recordFrames(browser, tmp, name, size, theme) {
     await shoot(1); // the card footer
     await click(moveRe); await page.waitForTimeout(700);
     await shoot(1); // the open sheet with its action rows
+  } else if (name === "machine-decisions") {
+    // The Decisions section at the top of the Machine page: the machine decision card with its Start discussion button.
+    await page.getByRole("button", { name: /^Machine/ }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(800);
+    await shoot(1);
   } else if (name === "flip") {
     // The claude card of the Machine page turns to its sliders, then Escape turns it back (English labels only).
     await page.getByRole("button", { name: /^Machine/ }).first().click({ timeout: 3000 });
