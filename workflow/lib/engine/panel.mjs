@@ -51,6 +51,7 @@ import { hostFseventsd, hostThrottle } from "./host-load.mjs";
 import { attentionRuns, normalizeQueued, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
+import { snapshotReadMaxAgeMs } from "../../../shared/snapshot-age.mjs";
 import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, quotaThresholdsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
@@ -540,7 +541,8 @@ export function liveRunSet(state, now = Date.now()) {
   const facts = state.doc("card-facts").get(null);
   if (facts && facts.v === CARD_FACTS_VERSION && typeof facts.at === "string" && Array.isArray(facts.runs)) {
     const age = now - Date.parse(facts.at);
-    if (Number.isFinite(age) && age >= 0 && age <= CARD_FACTS_MAX_AGE_MS) {
+    // The facts carry the snapshot's time: an idle repository's snapshot may be as old as the live engine's limit.
+    if (Number.isFinite(age) && age >= 0 && age <= snapshotReadMaxAgeMs(state.health.get(), now, CARD_FACTS_MAX_AGE_MS)) {
       for (const f of facts.runs) {
         if (typeof f?.run !== "string" || !f.run) continue;
         const old = merged.get(f.run);

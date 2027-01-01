@@ -98,6 +98,7 @@ export function snapshotProblem(dir, now = Date.now()) {
   const snap = readSnapshot(dir);
   if (!snap) return "no engine snapshot to tell which issues are open; start the engine first";
   const age = snapshotAge(snap, now);
+  // Not the extended limit of the idle back-off: a missed webhook delivery could hide a reopened issue, and a removal cannot be undone.
   return age > SNAPSHOT_MAX_AGE_MS ? `the engine snapshot is ${Math.floor(age / 60_000)} minutes old, too old to tell which issues are open; start the engine (or its host) and try again` : null;
 }
 

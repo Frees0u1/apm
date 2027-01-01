@@ -11,6 +11,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { STATE_VERSION } from "../shared/state-version.mjs";
 import { readTextOrNull } from "./read-text.ts";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../shared/card-facts.mjs";
+import { snapshotReadMaxAgeMs } from "../shared/snapshot-age.mjs";
 import type { Raw as ProgressRaw } from "../shared/progress.ts";
 import type { MergeQueueEntryLike, QueuedJobLike, RunLike } from "../shared/review-placement.d.mts";
 
@@ -47,6 +48,11 @@ const json = (file: string): unknown => {
   }
 };
 
+// The oldest engine snapshot (and the records written from its time) the board accepts: its own limit, or the effective
+// limit the live engine records in engine.json for an idle repository (shared/snapshot-age.mjs).
+// The engine.json read happens only for an age past the board's own limit.
+const readAgeMs = (dir: string, now: number, floorMs: number, age: number): number => (age <= floorMs ? floorMs : snapshotReadMaxAgeMs(json(path.join(dir, "engine.json")), now, floorMs));
+
 export function repoAgents(repo: string, base = stateBase()): RepoAgents {
   const dir = stateDirOf(repo, base);
   if (!dir) return { ledger: [], supervisor: null };
@@ -72,7 +78,7 @@ export function cardFactsOf(dir: string, now: number = Date.now(), maxAgeMs: num
   const doc = json(path.join(dir, "card-facts.json")) as { v?: unknown; at?: unknown; runs?: unknown } | null;
   if (!doc || doc.v !== CARD_FACTS_VERSION || typeof doc.at !== "string" || !Array.isArray(doc.runs)) return null;
   const age = now - Date.parse(doc.at);
-  if (!Number.isFinite(age) || age < 0 || age > maxAgeMs) return null;
+  if (!Number.isFinite(age) || age < 0 || age > readAgeMs(dir, now, maxAgeMs, age)) return null;
   return doc.runs;
 }
 
@@ -300,7 +306,7 @@ export function repoSnapshot(repo: string, maxAgeMs = 15 * 60_000, base = stateB
   if (!s || s.v !== 1 || !Array.isArray(s.issues) || !Array.isArray(s.prs)) return null;
   if (!sameName(s.repo, repo)) return null;
   const age = now - Date.parse(s.at);
-  return age >= 0 && age <= maxAgeMs ? s : null;
+  return age >= 0 && age <= readAgeMs(dir, now, maxAgeMs, age) ? s : null;
 }
 
 // The order the engine takes new Ready and Backlog work (dispatch-order.json, workflow/spec/engine.md): issue numbers,
@@ -313,7 +319,7 @@ export function dispatchOrderOf(repo: string, base = stateBase(), now = Date.now
   const numbers = (x: unknown): x is number[] => Array.isArray(x) && x.every((n) => Number.isInteger(n));
   if (!r || r.v !== 1 || typeof r.at !== "string" || !numbers(r.ready) || !numbers(r.backlog)) return null;
   const age = now - Date.parse(r.at);
-  return age >= 0 && age <= maxAgeMs ? { at: r.at, ready: r.ready, backlog: r.backlog } : null;
+  return age >= 0 && age <= readAgeMs(dir, now, maxAgeMs, age) ? { at: r.at, ready: r.ready, backlog: r.backlog } : null;
 }
 
 const stripAt = (file: string): string => {

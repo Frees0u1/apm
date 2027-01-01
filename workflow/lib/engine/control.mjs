@@ -584,7 +584,10 @@ const warningFields = (configWarnings, stateWarning) => ({
   ...(stateWarning ? { stateWarning } : {}),
 });
 
-export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null, configWarnings = [] }) {
+// The entries of `fields` that hold a value. snapshotPolicy is the snapshot policy's record (snapshot-policy.mjs); an older engine.json has none.
+const presentOnly = (fields) => Object.fromEntries(Object.entries(fields).filter(([, v]) => v));
+
+export function buildHealth({ host, ended, started, errors, steps = null, gh = null, runs, snapshotAt, intervalSeconds, minTickGapSeconds, slowTickSeconds, skillsDrift = [], rateLimit = null, rateLimitBackoff = null, deliveryErrors = [], stateWarning = null, configWarnings = [], snapshotPolicy = null }) {
   const briefLines = (Array.isArray(deliveryErrors) ? deliveryErrors : []).map((e) => `supervisor brief ${e.id}: ${e.error} (try ${e.attempts} of ${e.max ?? 5})`);
   const parts = [...(errors.length ? errors.map((e) => `${e.step}: ${e.error}`) : []), ...briefLines];
   return {
@@ -599,6 +602,7 @@ export function buildHealth({ host, ended, started, errors, steps = null, gh = n
     ...warningFields(configWarnings, stateWarning),
     ...(rateLimit ? { rateLimit } : {}),
     ...(rateLimitBackoff ? { rateLimitBackoff } : {}),
+    ...presentOnly({ snapshotPolicy }),
   };
 }
 

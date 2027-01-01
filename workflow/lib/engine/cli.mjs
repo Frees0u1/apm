@@ -20,7 +20,8 @@ import { botGh, makePublisher } from "./publisher.mjs";
 import { pendingSignals } from "./signals.mjs";
 import { ghMergedFacts } from "./merge.mjs";
 import { createLauncher } from "./launcher.mjs";
-import { freshSnapshot, refreshSnapshot } from "./snapshot.mjs";
+import { freshSnapshot, readSnapshot, refreshSnapshot } from "./snapshot.mjs";
+import { decide, formatPolicy, isActive, readActivity } from "./snapshot-policy.mjs";
 import { filesState, stateOf } from "./state/index.mjs";
 import { readFseventsdRss, readHostLoad } from "./host-load.mjs";
 import { quiesced } from "./quiesce.mjs";
@@ -36,16 +37,41 @@ import { DEFAULT_INTERVAL_SECONDS, DEFAULT_MIN_TICK_GAP_SECONDS, DEFAULT_SLOW_TI
 // it, and the engine merges approved PRs with the bot identity (merge.mjs). The publisher posts reports with the bot
 // identity (botGh, or `publishGh` when given) and archives agents on the backend. The runtime layer comes from store; the snapshot is refreshed from GitHub unless refresh is false or
 // snapshotMaxAgeMs > 0 and the cached snapshot.json is still within that age.
-export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, readIdentity = null, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
+//
+// snapshotMode ("webhook", "no-webhook" or "forced", from the engine host: snapshot-policy.mjs) hands the reuse decision to the
+// snapshot policy and overrides snapshotMaxAgeMs. Without it the flags decide, as they always did.
+export function cliEngine(config, gh, dir, { store = null, refresh = true, snapshotMaxAgeMs = 0, snapshotMode = null, readIdentity = null, now = () => Date.now(), backend = null, launcherDeps = {}, publishGh = null } = {}) {
   const backends = backend ? { [backend.kind]: backend } : {};
   const repo = repoSlug(config.root);
   const identity = readIdentity ?? (config.identity === "app" ? "app" : "user");
   // The storage interface (state/): the engine's records are read and written through it.
   // The state object the directory keeps (stateOf), so `stateOf(engine.dir)` in the tick's steps is this object and shares its run cache.
   const state = stateOf(dir, { store, now });
+  const intervalSeconds = config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS;
+  // What the snapshot policy decided and the read did in this tick; tick.mjs turns it into the engine.json record.
+  const policy = { mode: snapshotMode, decision: null, outcome: null, reconciled: false };
+  const readSnapshotNow = (maxAgeMs, { force = false } = {}) => {
+    const cached = !force && maxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs, now: now() }) : null;
+    if (cached) { policy.outcome = "cache"; return cached; }
+    // A read that replaces a snapshot which aged out is the routine refresh the back-off counts; the first read of all ("cold") is not.
+    const aged = !force && readSnapshot(dir)?.repo === repo;
+    const snap = refreshSnapshot(dir, gh, config.root, { now, identity });
+    policy.outcome = aged ? "refreshed" : "cold";
+    return snap;
+  };
+  const refreshSnapshotByPolicy = ({ force = false } = {}) => {
+    // Without a mode (an older host, a hand-run tick) the flags decide and `force` changes nothing, as before.
+    if (!snapshotMode) return readSnapshotNow(snapshotMaxAgeMs);
+    if (force) policy.reconciled = true;
+    // The current config and repository state decide, at the moment of the read.
+    policy.decision = decide({ mode: snapshotMode, active: isActive(readActivity(state)), prev: state.health.get()?.snapshotPolicy ?? null, config, intervalSeconds });
+    return readSnapshotNow(policy.decision.maxAgeSec * 1000, { force });
+  };
   return {
     dir, config, store, repo, now, gh,
     state,
+    snapshotPolicy: policy,
+    snapshotFlags: { refresh, maxAgeMs: snapshotMaxAgeMs },
     backends,
     launcher: backend ? createLauncher(config, dir, { state, backend: backend.kind, ...launcherDeps }) : null,
     publisher: makePublisher({ config, gh: publishGh ?? (() => botGh(config)), backends, store }),
@@ -59,13 +85,12 @@ export function cliEngine(config, gh, dir, { store = null, refresh = true, snaps
     // And only the engine host reads the host load (host-load.mjs).
     hostReading: backend ? readHostLoad : null,
     fseventsdReading: backend ? readFseventsdRss : null,
-    github: refresh ? {
-      refresh: () => (snapshotMaxAgeMs > 0 ? freshSnapshot(dir, { repo, maxAgeMs: snapshotMaxAgeMs, now: now() }) : null) ?? refreshSnapshot(dir, gh, config.root, { now, identity }),
-    } : null,
+    // refresh({ force: true }) is the read inside the tick after routing changed GitHub: never the cache.
+    github: refresh ? { refresh: refreshSnapshotByPolicy } : null,
     mergedFacts: gh ? ghMergedFacts(gh) : null,
     skillsDrift: () => skillsDrift(config, config.root),
     offlineDoctorOk: () => failures(runDoctor({ cwd: config.root, offline: true, dir })).length === 0,
-    intervalSeconds: config.engine?.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS,
+    intervalSeconds,
     minTickGapSeconds: config.engine?.minTickGapSeconds ?? DEFAULT_MIN_TICK_GAP_SECONDS,
     slowTickSeconds: config.engine?.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS,
   };
@@ -184,7 +209,7 @@ export function formatEngineStatus(dir, runs, now = Date.now(), { currentVersion
     ...(quiet ? [`Quiesced     until ${quiet.until}${quiet.reason ? ` (${quiet.reason})` : ""}: no tick runs a step`] : []),
     ...(versionLine ? [versionLine] : []),
     ...(h?.stateWarning ? [`State        ${h.stateWarning}`] : []),
-    `Snapshot   ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}`,
+    `Snapshot   ${h?.snapshotAt ? `${age(h.snapshotAt, now)} old` : "none"}${formatPolicy(h?.snapshotPolicy) ? ` · ${formatPolicy(h.snapshotPolicy)}` : ""}`,
     ...(ghLine ? [ghLine] : []),
     `Runs         ${Object.keys(counts).length ? Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") : "none"}`,
     `Queue        ${queued.length} job(s) waiting to start`,

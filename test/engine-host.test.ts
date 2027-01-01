@@ -759,3 +759,43 @@ test("runCli does not retry when APM_ENGINE_CLI forces the copy", async () => {
   await assert.rejects(runCli("/repo", ["engine", "broker"], { exec, bundled: async () => "/b.mjs", log: () => {}, env: { APM_ENGINE_CLI: "/wt/bin/apm-flow.mjs" }, locate: async () => "/wt/bin/apm-flow.mjs" }));
   assert.equal(calls.length, 1);
 });
+
+test("engine host: each tick carries its snapshot mode: webhook, no-webhook, or forced for a nudged refresh (#2770)", async () => {
+  const clock = fakeClock();
+  const seen: string[] = [];
+  let live = true;
+  const host = createEngineHost({
+    repos: async () => ["acme/a"], checkoutOf: async () => "/src/acme/a",
+    tick: async (_c, opts) => (seen.push(`${opts?.snapshotMode}:${opts?.snapshotMaxAgeSec ?? 0}`), { errors: [], health: { intervalSeconds: 30, minTickGapSeconds: 0 } }),
+    snapshotMaxAgeSec: () => (live ? 600 : 0),
+    setTimer: clock.setTimer, clearTimer: clock.clearTimer, now: clock.now, log: () => {}, nudgeMs: 2_000, syncMs: 600_000, refreshMinMs: 0,
+  });
+  await host.start();
+  await clock.advance(0);
+  assert.deepEqual(seen.splice(0), ["forced:0"], "the first tick of a repository reads fresh");
+  await clock.advance(30_000);
+  assert.deepEqual(seen.splice(0), ["webhook:600"], "verified deliveries: the mode and the age an older CLI uses");
+  live = false;
+  await clock.advance(30_000);
+  assert.deepEqual(seen.splice(0), ["no-webhook:0"], "Needs repair or no delivery: no age");
+  host.nudge("acme/a", { refreshGithub: true });
+  await clock.advance(2_000);
+  assert.deepEqual(seen.splice(0), ["forced:0"], "a nudged refresh");
+  void host.stop();
+});
+
+test("engine host: runEngineTick sends the mode in APM_SNAPSHOT_MODE and the age as the flag an older CLI reads (#2770)", async (t) => {
+  const fs = await import("node:fs");
+  const os = await import("node:os");
+  const path = await import("node:path");
+  const { runEngineTick } = await import("../server/engine-host.ts");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-host-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const cli = path.join(dir, "fake-cli.mjs");
+  fs.writeFileSync(cli, "console.log(JSON.stringify({ errors: [{ step: 'fill', error: process.argv.slice(2).join(' ') + ' | ' + (process.env.APM_SNAPSHOT_MODE ?? 'none') }] })); process.exit(1);\n");
+  const error = async (opts?: Parameters<typeof runEngineTick>[2]) => (await runEngineTick(dir, cli, opts)).errors[0].error;
+  assert.equal(await error({ snapshotMaxAgeSec: 600, snapshotMode: "webhook" }), "engine tick --paseo --json --snapshot-max-age 600 | webhook");
+  assert.equal(await error({ snapshotMode: "no-webhook" }), "engine tick --paseo --json | no-webhook");
+  assert.equal(await error({ snapshotMode: "forced" }), "engine tick --paseo --json | forced");
+  assert.equal(await error(), "engine tick --paseo --json | none", "an older host sends no mode");
+});

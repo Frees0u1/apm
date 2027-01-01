@@ -1189,12 +1189,14 @@ test("verifier head reconciliation (#710): pre-start live check, mismatch suppre
   // AC-1: pre-start check in heldRun and fill/checkVerifierStartHead when live PR head differs from lagging snapshot.
   {
     let refreshed = 0;
+    const refreshOptions = [];
     const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: NEW, labels: names(["PendingReview"]) } } });
     const h = setup(t, { prs: [openPr(["PendingReview"], { headRefOid: OLD })], gh });
     h.engine.gh = gh;
     h.engine.github = {
-      refresh: () => {
+      refresh: (opts) => {
         refreshed += 1;
+        refreshOptions.push(opts);
         return { ...h.snapshot, prs: [openPr(["PendingReview"], { headRefOid: NEW, statusCheckRollup: [{ conclusion: "FAILURE", status: "COMPLETED" }] })] };
       },
     };
@@ -1206,6 +1208,7 @@ test("verifier head reconciliation (#710): pre-start live check, mismatch suppre
 
     const checked = await checkVerifierStartHead(h.engine, { role: "verifier", pr: 30 }, h.snapshot.prs[0], h.snapshot);
     assert.equal(refreshed, 1, "checkVerifierStartHead refreshes lagging snapshot");
+    assert.deepEqual(refreshOptions, [{ force: true }], "the read must not return the cache that is known stale");
     assert.equal(checked.pr.headRefOid, NEW);
     assert.equal(checked.defer, null);
 

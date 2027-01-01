@@ -35,6 +35,8 @@ import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
 import { editSession, readSession } from "../supervisor-session.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
+import { heartbeatStale } from "../../../shared/snapshot-age.mjs";
+import { decide, fixedRecord, isActive, readActivity, settle } from "./snapshot-policy.mjs";
 import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
 import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
@@ -754,7 +756,7 @@ async function tickOnce(engine, meter) {
   const closedRuns = rateLimited ? new Map() : await step("closed-sync-main", () => closedSyncMainRuns(engine, runsToRoute), new Map());
   const routed = await step("route", () => route(engine, runsToRoute, snap, { closedRuns, skillsDrift: tickSkillsDrift }), { routed: [], jobs: [], signals: [], refreshSnapshot: false });
   if (routed.refreshSnapshot && engine.github && !rateLimited) {
-    const refreshed = await step("reconcile-snapshot", () => engine.github.refresh(), null);
+    const refreshed = await step("reconcile-snapshot", () => engine.github.refresh({ force: true }), null);
     if (refreshed) { snap = refreshed; result.snapshot = { at: snap.at, issues: snap.issues.length, prs: snap.prs.length }; }
   }
   // A bound PR's red CI is a ci-fix event for its implementer; one that conflicts with the default branch (it gets no CI) is a sync-main event.
@@ -856,7 +858,9 @@ async function tickOnce(engine, meter) {
   for (const r of listRuns(engineState(engine))) counts[r.state] = (counts[r.state] || 0) + 1;
   const rateLimit = snap?.rateLimit ?? prevHealth?.rateLimit ?? null;
   const deliveryErrors = Array.isArray(result.supervisor?.deliveryErrors) ? result.supervisor.deliveryErrors : [];
+  const snapshotPolicy = snapshotPolicyRecord(engine, { rateLimited, ended });
   const health = buildHealth({
+    snapshotPolicy,
     host: engine.host ?? os.hostname(), ended, started, errors, steps, gh: meter?.record(), runs: counts, snapshotAt: snap?.at ?? null,
     intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors, stateWarning: stateWarningOf(engine), configWarnings: configWarningsOf(engine.config),
   });
@@ -868,13 +872,28 @@ async function tickOnce(engine, meter) {
   return { ...result, errors, durationMs: health.durationMs, health };
 }
 
+// The snapshot policy record for engine.json (snapshot-policy.mjs), or null for an engine without a snapshot reader (a test
+// double, a hand-built engine). The activity is read again here, after routing and filling: work this tick started counts.
+function snapshotPolicyRecord(engine, { rateLimited, ended }) {
+  const policy = engine.snapshotPolicy;
+  if (!policy || !engine.github) return null;
+  const intervalSeconds = engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS;
+  if (!policy.mode) return fixedRecord({ maxAgeMs: engine.snapshotFlags?.maxAgeMs ?? 0, now: ended });
+  const activity = readActivity(engineState(engine));
+  // A tick that never reached the read (the rate-limit back-off) decides now, from the same state.
+  const decision = policy.decision ?? decide({ mode: policy.mode, active: isActive(activity), prev: engineState(engine).health.get()?.snapshotPolicy ?? null, config: engine.config, intervalSeconds });
+  return settle({
+    decision,
+    outcome: rateLimited ? "rate-limited" : policy.outcome ?? "failed",
+    activeAfter: isActive(activity),
+    reset: policy.reconciled,
+    config: engine.config, intervalSeconds, now: ended,
+  });
+}
+
 // The engine is stale when its last tick is older than three intervals (the board's "Engine error", doctor). A minimum
 // gap longer than the interval sets the real spacing of the ticks, so it counts in place of the interval.
-export function engineStale(health, now = Date.now()) {
-  if (!health?.lastTick) return true;
-  const spacing = Math.max(health.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, health.minTickGapSeconds ?? 0);
-  return now - Date.parse(health.lastTick) > 3 * spacing * 1000;
-}
+export const engineStale = (health, now = Date.now()) => heartbeatStale(health, now, DEFAULT_INTERVAL_SECONDS);
 
 // The one rule for engine health alerts (apm-flow status, engine status, the panel, doctor): a stale heartbeat, and a
 // last tick that took longer than engine.slowTickSeconds. An engine.json without slowTickSeconds uses the default.
