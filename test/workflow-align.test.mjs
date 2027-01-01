@@ -286,6 +286,8 @@ test("design review: docs, spec, skills and verifier state the same requirements
     assert.match(text, /verification/, `${rel} uses the matching verification entry`);
     assert.match(text, /static HTML prototype/, `${rel} keeps the static prototype source`);
   }
+  // The static prototype is also the source when no verification entry matches the change (reviewer finding of #2787).
+  assert.match(read("skills/apm-work-issue/references/design.md"), /no entry matches, or the command keeps no page/, "the skill gives the static prototype for a change with no matching entry");
   assert.ok(read("docs/figma-design-review.md").includes("APM_KEEP_BUILD"), "the guide of this repository names the flag");
   for (const rel of ["skills/apm-work-issue/SKILL.md", "docs/figma-design-review.md"]) {
     const text = read(rel);
