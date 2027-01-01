@@ -124,3 +124,21 @@ test("contract: apm.settings.save input and output; the new view fields are opti
   assert.deepEqual([next.profiles[0].default, next.profiles[0].repos], [true, [REPO]]);
   assert.ok(configViewSchema.safeParse({ ...base, selection: { name: null, layout: "machine", selectedBy: null }, profiles: [] }).success);
 });
+
+test("idle snapshot rows save to the active profile or the winning settings section", () => {
+  const first = "engine.snapshotIdleWebhookMaxSeconds";
+  const second = "engine.snapshotIdleNoWebhookMaxSeconds";
+  const draft = { [first]: 20, [second]: 10 };
+  for (const selection of [legacy, machine]) {
+    const current = {
+      ...view(selection),
+      config: { engine: { snapshotIdleWebhookMaxSeconds: 3600, snapshotIdleNoWebhookMaxSeconds: 600 } },
+      sources: { ...sources, [first]: { layer: "settings" as const }, [second]: { layer: "settings" as const, repo: REPO } },
+    };
+    const rows = configRows(current).get("Engine and notify")!;
+    for (const key of [first, second]) assert.ok(rows.find(row => row.key === key)?.editable);
+    assert.deepEqual(splitSave(current, draft), selection === legacy
+      ? { profile: draft, settings: {} }
+      : { profile: {}, settings: { "": { [first]: 20 }, [REPO]: { [second]: 10 } } });
+  }
+});

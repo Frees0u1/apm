@@ -317,3 +317,42 @@ test("settings: unset removes a retired key and the mappings it leaves empty; se
   assert.notEqual(unknown.status, 0, "an unknown key is still refused");
   assert.match(unknown.stderr, /not a config key/);
 });
+
+test("idle snapshot limits survive machine edits and repository overrides", () => {
+  const first = "engine.snapshotIdleWebhookMaxSeconds";
+  const second = "engine.snapshotIdleNoWebhookMaxSeconds";
+  fresh();
+  const root = repo("idle");
+  ok(profile(root, "new", ["mine"]));
+  ok(profile(root, "use", ["mine"]));
+  const save = draft => {
+    const options = { changes: JSON.stringify(draft) };
+    return settings(root, "edit", [], options);
+  };
+  const limits = (dir = root) => {
+    const engine = loadConfig(dir).engine;
+    return [engine.snapshotIdleWebhookMaxSeconds, engine.snapshotIdleNoWebhookMaxSeconds];
+  };
+  assert.deepEqual(limits(), [3600, 600]);
+  ok(save({ [first]: 1 }));
+  assert.deepEqual(limits(), [1, 600]);
+  ok(save({ [first]: null, [second]: 2 }));
+  assert.deepEqual(limits(), [3600, 2]);
+  ok(save({ [first]: 3, [second]: 4 }));
+  for (const key of [first, second]) {
+    assert.ok(save({ [key]: 0 }).stderr);
+    assert.deepEqual(limits(), [3, 4]);
+  }
+  ok(settings(root, "set", [first, "5"], { repo: "acme/idle" }));
+  assert.deepEqual(limits(), [5, 4]);
+  assert.deepEqual(limits(repo("other")), [3, 4]);
+});
+
+test("legacy profiles require migration before snapshot edits", () => {
+  fresh();
+  const root = legacyRepo("idle-old");
+  assert.throws(() => loadConfig(root), /apm-flow migrate/);
+  assert.match(profile(root, "edit", ["mine"], {
+    changes: '{"engine.snapshotIdleWebhookMaxSeconds":3,"engine.snapshotIdleNoWebhookMaxSeconds":4}',
+  }).stderr, /apm-flow migrate/);
+});
