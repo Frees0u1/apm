@@ -4,7 +4,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
-import { Animated, Platform, Text, View } from "react-native";
+import { Animated, Text, View } from "react-native";
 import { mergedPage } from "../shared/contracts";
 import { MERGED_PAGE, type MergedRow } from "../shared/panel.ts";
 import { age } from "./format";
@@ -151,23 +151,19 @@ function MergedRowView({ repo, row, first, now, onFollowUp }: { repo: string; ro
   const subject = compact ? compactTitle(row) : null;
   const minHeight = touch ? 44 : 32;
   const openPr = () => openUrl(`https://github.com/${repo}/pull/${row.pr}`);
-  // On web, a Press with role link has no href for the browser to activate on Enter. Remove this handler once Press itself handles Enter.
-  const webLink = Platform.OS === "web" ? { onKeyDown(e: { key: string; repeat: boolean; preventDefault(): void }) {
-    if (e.key === "Enter" && !e.repeat) { e.preventDefault(); openPr(); }
-  } } : {};
   const followUp = () => onFollowUp(row);
   const followUpA11y = t("merged.followUpA11y", { pr: row.pr });
   const minWidth = touch ? 44 : 0;
   return (
     <View style={{ paddingHorizontal: space[4], paddingVertical: compact ? space[1] : space[2], borderTopWidth: first ? 0 : 1, borderColor: c.border, gap: compact ? 0 : space[1] }}>
-      <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr} {...webLink}
+      <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr}
         style={{ minHeight, justifyContent: compact ? "flex-end" : "center", paddingBottom: compact ? optical : 0 }}>
         <Text numberOfLines={compact ? 2 : 1} style={{ ...type.title, fontWeight: "600", color: c.foreground }}>
           {subject ? subject.title : <><Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{row.pr}</Text>{row.title ? ` ${row.title}` : ""}</>}
         </Text>
       </Press>
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2], minWidth: 0 }}>
-        <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr} {...webLink}
+        <Press accessibilityRole="link" accessibilityLabel={label} onPress={openPr}
           style={{ flex: 1, minWidth, minHeight, ...(compact ? { paddingTop: space[1], gap: space[1] } : { justifyContent: "center" }) }}>
           <MergedFacts row={row} elapsed={elapsed} prefix={subject?.prefix} />
         </Press>

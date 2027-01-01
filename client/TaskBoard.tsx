@@ -13,7 +13,7 @@ import { mergeGates } from "./feed-gate";
 import { OldDataMark } from "./OldDataMark";
 import { FeedGate } from "./FeedGate";
 import { moveDirection, recordTravel } from "./motion";
-import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, MONO, msg, open, PickRow, Sheet, useLastValue, touchBox, useUi, Press, Card, Empty } from "./kit";
+import { Btn, Chip, INPUT_FONT_COMPACT, InlineError, linkKeyDown, MONO, msg, open, PickRow, Sheet, useLastValue, touchBox, useUi, Press, Card, Empty } from "./kit";
 import { useLatest } from "./useLatest";
 import { Meta, StateMark } from "./Marks";
 import { epicPark as epicParkRpc, epicSwitchMode } from "../shared/epic-park";
@@ -605,7 +605,7 @@ function BlockedSheet({ issue, onClose }: {
               </>
             ) : <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("tasks.blocked.noReason")}</Text>}
           </View>
-          <Pressable accessibilityRole="link" accessibilityLabel={t("common.openOnGithub")} onPress={() => open(b?.url ?? issue.url)} hitSlop={8}
+          <Pressable accessibilityRole="link" accessibilityLabel={t("common.openOnGithub")} onPress={() => open(b?.url ?? issue.url)} {...linkKeyDown("link", false, false, () => open(b?.url ?? issue.url))} hitSlop={8}
             style={{ flexDirection: "row", alignItems: "center", gap: space[1], alignSelf: "flex-start", minHeight: 24 }}>
             <Text style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, textDecorationLine: "underline" }}>{t("common.openOnGithub")}</Text>
             <Icon name="ExternalLink" size={12} color={c.foregroundMuted} />
