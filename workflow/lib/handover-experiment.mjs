@@ -323,3 +323,214 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
     strata: [...strata].map(([key, group]) => ({ configuration: JSON.parse(key), ...summarizeGroups(group) })),
   };
 }
+
+// Handover rules experiment. Spec: "Handover rules experiment" in workflow/spec/context-experiment.md.
+
+// Mature issues needed in each arm (spec "Stop rule").
+export const RULES_TARGET_PER_ARM = 83;
+const REVERT_WINDOW_MS = 7 * 864e5;
+const BREACH_RISE = 0.2;
+
+// The first match wins. The patterns read the verifier's `result.summary`, so the classes are an approximation.
+const FAIL_CAUSES = [
+  ["failed-before", /failed[- ]before|argued from the diff|argue[ds]? from the diff/i],
+  ["self-review", /self-review|ponytail/i],
+  ["final-head", /final (?:handover )?head|handover head/i],
+  ["unmet-ac", /unmet[- ](?:ac\b|acceptance)|acceptance criteri\w+ (?:is |are )?(?:not met|unmet)|\bAC-\d+ (?:is |are )?(?:not met|unmet)/i],
+  ["docs-drift", /docs?[- ]drift|drift (?:between|from|in) (?:the )?(?:docs?|spec)|(?:docs?|spec)[^.]{0,40}(?:out of step|out of date|stale|does not match|no longer)/i],
+];
+export const FAIL_CAUSE_NAMES = [...FAIL_CAUSES.map(([name]) => name), "other"];
+export const failCause = (summary) => FAIL_CAUSES.find(([, re]) => re.test(String(summary ?? "")))?.[0] ?? "other";
+
+const GUARDS = ["reverts", "findings", "decisions", "turns", "cost", "hours", "stalls", "blocked"];
+const emptyRulesArm = () => ({
+  enrolled: 0, pending: 0, mature: 0, mixed: 0, merged: 0, withPr: 0, pendingReverts: 0,
+  fails: 0, failsSq: 0, firstPass: 0, firstVerdicts: 0,
+  causes: Object.fromEntries(FAIL_CAUSE_NAMES.map((name) => [name, 0])),
+  rules: new Set(),
+  g: Object.fromEntries(GUARDS.map((k) => [k, { num: 0, den: 0 }])),
+});
+const rulesArmOf = (r) => armOf(r.handoverRulesExperiment, RULES_VERSION, RULES_ARMS);
+const pushTo = (map, key, value) => map.set(key, [...(map.get(key) ?? []), value]);
+
+function indexRuns(runs, now) {
+  const ix = { issues: new Map(), verifiersByPr: new Map(), reviewersByPr: new Map() };
+  for (const r of runs) {
+    if (r.role === "verifier" && r.ref?.pr) pushTo(ix.verifiersByPr, r.ref.pr, r);
+    if (r.role === "reviewer" && r.ref?.pr) pushTo(ix.reviewersByPr, r.ref.pr, r);
+    if (r.ref?.issue && time(r) <= now) pushTo(ix.issues, r.ref.issue, r);
+  }
+  return ix;
+}
+
+// The first merge of each issue, and the stall events inside the window.
+function indexEvents(events, { since, now }) {
+  const ix = { merges: new Map(), stalls: [] };
+  for (const e of events) {
+    const at = Date.parse(e.at);
+    if (e.kind === "stall" && at >= since && at <= now) ix.stalls.push(e);
+    const earlier = at < (ix.merges.get(e.issue)?.at ?? Infinity);
+    if (e.kind === "merged" && e.issue && e.pr && at <= now && earlier) ix.merges.set(e.issue, { pr: e.pr, sha: e.sha ?? null, at });
+  }
+  return ix;
+}
+
+// The window of one issue: from the first start to the merge, or 48 hours.
+function issueWindow(records) {
+  const impl = records.filter((r) => r.role === "implementer");
+  const first = impl[0];
+  return { records, impl, first, deadline: first ? time(first) + FOLLOW_UP_MS : null };
+}
+
+function addVerdicts(a, w, ctx) {
+  const checks = new Map();
+  for (const r of [...w.records, ...(w.pr ? ctx.verifiersByPr.get(w.pr) ?? [] : [])]) if (r.role === "verifier") checks.set(r.run, r);
+  const done = [...checks.values()].filter((r) => r.reconciliation?.status !== "mismatch" && time(r) >= time(w.first) &&
+    Date.parse(r.times?.ended) <= w.end && ["pass", "fail"].includes(r.result?.status)).sort((x, y) => time(x) - time(y));
+  const failed = done.filter((r) => r.result.status === "fail");
+  a.fails += failed.length;
+  a.failsSq += failed.length ** 2;
+  for (const r of failed) a.causes[failCause(r.result.summary)]++;
+  if (done[0]) {
+    a.firstVerdicts++;
+    a.firstPass += Number(done[0].result.status === "pass");
+  }
+}
+
+function addEffort(a, w, ctx) {
+  const { issue, pr } = w;
+  const mine = (x) => x.ref?.issue === issue || (pr && x.ref?.pr === pr);
+  // Only what happens inside the issue's own window counts: from its first start to the merge, or 48 hours.
+  const inWindow = (at) => Date.parse(at) >= time(w.first) && Date.parse(at) <= w.end;
+  const blocked = w.records.some((r) => r.result?.status === "needs-user" && inWindow(r.times?.ended)) ||
+    ctx.decisions.some((d) => mine(d) && inWindow(d.at) && d.key === `blocked:${issue}`);
+  const add = (key, n) => { a.g[key].num += n; a.g[key].den++; };
+  add("decisions", ctx.decisions.filter((d) => mine(d) && inWindow(d.at)).length);
+  add("turns", w.eligible.length);
+  add("stalls", Number(ctx.stalls.some((e) => (e.issue === issue || (pr && e.pr === pr)) && inWindow(e.at))));
+  add("blocked", Number(blocked));
+}
+
+// A reviewer finding is open at merge when the reviewer had findings and no implementer turn started after it.
+const findingsOpen = (w, reviews) => reviews.some((r) => (r.result?.findings?.length ?? 0) > 0 &&
+  !w.impl.some((i) => time(i) > Date.parse(r.times?.ended) && time(i) <= w.merge.at));
+
+const revertsMerge = (commits, merge) => commits.some((c) => {
+  const at = Date.parse(c.at);
+  if (!(at >= merge.at && at <= merge.at + REVERT_WINDOW_MS)) return false;
+  return Boolean(merge.sha && String(c.body ?? "").includes(`This reverts commit ${merge.sha}`)) ||
+    new RegExp(`^Revert ".*\\(#${merge.pr}\\)"`).test(String(c.subject ?? ""));
+});
+
+function addMerged(a, w, ctx) {
+  a.merged++;
+  a.g.hours.num += (w.merge.at - time(w.first)) / 36e5;
+  a.g.hours.den++;
+  if (w.eligible.every((r) => ctx.usage.has(r.run) && Date.parse(r.times?.ended) <= w.end)) {
+    a.g.cost.num += w.eligible.reduce((sum, r) => sum + ctx.usage.get(r.run).usd, 0);
+    a.g.cost.den++;
+  }
+  if (ctx.commits && w.merge.at + REVERT_WINDOW_MS <= ctx.now) {
+    a.g.reverts.den++;
+    a.g.reverts.num += Number(revertsMerge(ctx.commits, w.merge));
+  } else a.pendingReverts++;
+  const reviews = (ctx.reviewersByPr.get(w.merge.pr) ?? []).filter((r) => Date.parse(r.times?.ended) <= w.merge.at);
+  if (!reviews.length) return;
+  a.g.findings.den++;
+  a.g.findings.num += Number(findingsOpen(w, reviews));
+}
+
+// The study window of an issue, or null when the first turn is not an enrolled implementation turn.
+function openIssue(issue, records, ctx) {
+  records.sort((x, y) => time(x) - time(y));
+  const w = { issue, ...issueWindow(records) };
+  if (w.first?.phase !== "implement" || !(time(w.first) >= ctx.since)) return null;
+  w.arm = rulesArmOf(w.first);
+  if (!w.arm) return null;
+  const merge = ctx.merges.get(issue);
+  const merged = merge?.at >= time(w.first) && merge.at <= w.deadline;
+  w.merge = merged ? merge : null;
+  w.end = merged ? merge.at : w.deadline;
+  w.eligible = w.impl.filter((r) => time(r) <= w.end);
+  const linked = w.eligible.find((r) => r.ref.pr || r.result?.pr);
+  w.pr = merged ? merge.pr : linked?.ref.pr ?? linked?.result?.pr ?? null;
+  return w;
+}
+
+function addIssue(arms, issue, records, ctx) {
+  const w = openIssue(issue, records, ctx);
+  if (!w) return;
+  const a = arms[w.arm];
+  a.enrolled++;
+  for (const r of w.eligible) if (rulesArmOf(r) === w.arm && r.experimentVersion?.rules) a.rules.add(r.experimentVersion.rules);
+  if (w.deadline > ctx.now && !w.merge) return void a.pending++;
+  if (w.eligible.some((r) => rulesArmOf(r) !== w.arm)) return void a.mixed++;
+  a.mature++;
+  a.withPr += Number(Boolean(w.pr));
+  addVerdicts(a, w, ctx);
+  addEffort(a, w, ctx);
+  if (w.merge) addMerged(a, w, ctx);
+}
+
+const armSummary = ({ g, rules, failsSq, withPr, pendingReverts, ...a }) => ({
+  ...a, pendingReverts, rulesHashes: [...rules].sort(),
+  failsPerIssue: ratio(a.fails, a.mature), failsSd: sampleSd(a.fails, failsSq, a.mature),
+  firstPassRate: ratio(a.firstPass, a.firstVerdicts),
+});
+
+// z of the verifier fails per mature issue, treatment against control. Null below two mature issues in an arm.
+function h1Of(c, t) {
+  const denominator = c.failsSd == null || t.failsSd == null ? 0 : Math.sqrt(t.failsSd ** 2 / t.mature + c.failsSd ** 2 / c.mature);
+  const difference = c.failsPerIssue == null || t.failsPerIssue == null ? null : t.failsPerIssue - c.failsPerIssue;
+  return { measure: "verifier fails per mature issue", difference, z: denominator > 0 ? difference / denominator : null };
+}
+
+// `any`: breaches when the treatment arm has one case. `rate`: breaches when the treatment rate is higher; a control arm
+// with no data counts as 0. `rise`: breaches above a 20% rise; with no control data there is nothing to compare.
+function breachOf(mode, control, treatment, treatmentNum) {
+  if (mode === "any") return treatmentNum > 0;
+  if (treatment == null) return false;
+  if (mode === "rate") return treatment > (control ?? 0);
+  if (control == null) return false;
+  return control > 0 ? treatment / control - 1 > BREACH_RISE : treatment > 0;
+}
+
+const GUARD_MODES = { findings: "any", turns: "rise", cost: "rise", hours: "rise" };
+
+function guardrailsOf(arms) {
+  const entries = GUARDS.map((key) => {
+    const cg = arms.control.g[key], tg = arms.treatment.g[key];
+    const cm = ratio(cg.num, cg.den), tm = ratio(tg.num, tg.den);
+    return [key, {
+      control: { ...cg, rate: cm }, treatment: { ...tg, rate: tm },
+      changePercent: cm && tm != null ? (tm / cm - 1) * 100 : null,
+      breach: breachOf(GUARD_MODES[key] ?? "rate", cm, tm, tg.num),
+    }];
+  });
+  return { ...Object.fromEntries(entries), falseBlock: { manual: true, treatment: { num: null, den: arms.treatment.withPr } } };
+}
+
+// `commits`: [{sha, at, subject, body}] of the default branch, or null when git history is unavailable.
+export function rulesReport(runs, { events = [], usage: usageRows = [], decisions = [], commits = null, since = 0, now = Date.now() } = {}) {
+  const ctx = {
+    ...indexRuns(runs, now), ...indexEvents(events, { since, now }), since, now, decisions, commits,
+    usage: new Map(usageRows.filter((r) => !r.excluded && Number.isFinite(r.usd)).map((r) => [r.run, r])),
+  };
+  const arms = { control: emptyRulesArm(), treatment: emptyRulesArm() };
+  for (const [issue, records] of ctx.issues) addIssue(arms, issue, records, ctx);
+  const summary = { control: armSummary(arms.control), treatment: armSummary(arms.treatment) };
+  const guardrails = guardrailsOf(arms);
+  const warnings = [];
+  const hashes = summary.treatment.rulesHashes;
+  if (hashes.length > 1) warnings.push(`The handover rules text changed during the study: ${hashes.length} rules hashes in the treatment arm (${hashes.join(", ")})`);
+  if (!commits) warnings.push("Git history was not available: the revert guardrail has no data");
+  return {
+    version: RULES_VERSION, since: new Date(since).toISOString(), asOf: new Date(now).toISOString(), followUpHours: FOLLOW_UP_HOURS,
+    target: {
+      perArm: RULES_TARGET_PER_ARM, arms: { control: summary.control.mature, treatment: summary.treatment.mature },
+      reached: RULES_ARMS.every((name) => summary[name].mature >= RULES_TARGET_PER_ARM),
+    },
+    arms: summary, h1: h1Of(summary.control, summary.treatment), guardrails,
+    breaches: Object.entries(guardrails).filter(([, v]) => v.breach).map(([k]) => k), warnings,
+  };
+}

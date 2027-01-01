@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { collect, compare, experimentFolder, summarize, usage } from "../scripts/context-experiment.mjs";
+import { collect, compare, experimentFolder, gitCommits, summarize, usage } from "../scripts/context-experiment.mjs";
 
 const counts = { input_tokens: 2, output_tokens: 10, cache_creation_input_tokens: 5, cache_read_input_tokens: 10,
   cache_creation: { ephemeral_1h_input_tokens: 3, ephemeral_5m_input_tokens: 2 } };
@@ -114,4 +114,13 @@ test("read dated run folders and keep other providers visible but unpriced", asy
   assert.equal(s.turns, 0);
   assert.equal(s.excluded, 2);
   assert.deepEqual(s.excludedReasons, { "no usage source for codex": 1, "no usage source for muse": 1 });
+});
+
+test("gitCommits reads the local history and gives null when git cannot", () => {
+  const commits = gitCommits(process.cwd(), 0);
+  assert.ok(Array.isArray(commits) && commits.length > 0);
+  assert.match(commits[0].sha, /^[0-9a-f]{40}$/);
+  assert.ok(Number.isFinite(Date.parse(commits[0].at)));
+  assert.equal(typeof commits[0].subject, "string");
+  assert.equal(gitCommits(path.join(os.tmpdir(), "context-no-such-folder"), 0), null);
 });
