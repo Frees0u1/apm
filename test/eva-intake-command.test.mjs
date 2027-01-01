@@ -1,0 +1,353 @@
+// The eva:intake command (workflow/spec/report.md, "Intake command"): gate, limits, the day ledger, the supervisor mode, the run
+// lock, SIGINT and revocation, prune and restart reconciliation. Temporary homes and injected effects only: no real time, no
+// process, no port, no network, no gh.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import test, { afterEach, beforeEach } from "node:test";
+import { handleSignals, main } from "../scripts/eva/intake.mjs";
+import { DEFAULT_INTAKE_LIMITS, readLedger, resolveLimits } from "../scripts/eva/experiments/intake-limits.mjs";
+import { settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
+import { experimentDir } from "../workflow/lib/eva-gate.mjs";
+
+const SLUG = "acme/gadgets";
+const OTHER = "acme/other";
+const REV = "a".repeat(40);
+const NOW = Date.parse("2027-01-10T12:00:00.000Z");
+const DAY_MS = 86_400_000;
+const HOUR = 3_600_000;
+const at = (ms) => new Date(ms).toISOString();
+let tmp;
+let env;
+
+const settings = (caps) => `profiles: {default: default}\nrepos:\n  ${SLUG}:\n    experiments:\n      eva: {enabled: true, ${caps}}\n`;
+const grant = () => fs.writeFileSync(settingsPath(env), settings("issueIntake: true, replay: true"));
+const revoke = () => fs.writeFileSync(settingsPath(env), "profiles: {default: default}\n");
+const intakeDir = () => experimentDir({ env, slug: SLUG, capability: "issueIntake" });
+const replayDir = () => experimentDir({ env, slug: SLUG, capability: "replay" });
+const names = (d) => (fs.existsSync(d) ? fs.readdirSync(d).sort() : []);
+const readIntake = (f) => JSON.parse(fs.readFileSync(path.join(intakeDir(), f), "utf8"));
+const setMode = (mode) => {
+  const dir = stateDirOf(SLUG, env);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "supervisor-mode.json"), `${JSON.stringify({ mode, by: "test", at: at(NOW) })}\n`);
+};
+
+const proposal = (key) => ({
+  key, detector: "doc-links", class: "missing-local-target", kind: "repair", target: { path: "docs/a.md", symbol: null }, revision: REV, affected: 0,
+  issues: [], evidence: { issues: [], prs: [], runs: [], other: [] }, fingerprint: `f-${key}`, hypothesis: "h", acceptance: "a", risk: "risk-low", rollback: "revert-change",
+});
+const rows = () => [
+  { id: "d1", pair: "d2", split: "holdout", detector: "doc-links", class: "missing-local-target", outcome: "detected" },
+  { id: "d2", pair: "d1", split: "holdout", detector: "doc-links", class: "unknown", outcome: "cleanPass" },
+];
+
+// The Phase 1 report, the replay result and the empty case store of the granted repository.
+function writeInputs(keys = ["k1", "k2"]) {
+  const report = { collectors: [{ id: "proposals", result: { v: 2, kind: "eva.proposals", repository: SLUG, proposals: keys.map(proposal) } }] };
+  fs.writeFileSync(path.join(tmp, "report.json"), JSON.stringify(report));
+  fs.mkdirSync(replayDir(), { recursive: true });
+  fs.writeFileSync(path.join(replayDir(), "replay.json"), `${JSON.stringify({ v: 1, kind: "eva.replay", repository: SLUG, at: at(NOW - HOUR), attempts: 2, stopped: null, limit: null, cases: rows(), quarantine: [], counts: {} })}\n`);
+  fs.writeFileSync(path.join(replayDir(), "cases.json"), `${JSON.stringify({ v: 1, kind: "eva.case-store", repository: SLUG, cases: [] })}\n`);
+}
+
+// Runs the command with fake effects. `over` replaces any of them. The sleeps are recorded and take no time.
+async function cmd(argv, over = {}) {
+  const calls = { load: 0, read: [], sleeps: [], out: "", err: "" };
+  const code = await main(["--repo", SLUG, "--report", path.join(tmp, "report.json"), ...argv], {
+    env,
+    clock: () => NOW,
+    sleep: async (ms) => void calls.sleeps.push(ms),
+    cwd: tmp,
+    revision: () => REV,
+    readFile: (f) => (calls.read.push(f), fs.readFileSync(f, "utf8")),
+    load: async () => {
+      calls.load++;
+      const [journal, limits, store, replay, check, mode] = await Promise.all([
+        import("../scripts/eva/experiments/intake-journal.mjs"),
+        import("../scripts/eva/experiments/intake-limits.mjs"),
+        import("../scripts/eva/experiments/case-store.mjs"),
+        import("../scripts/eva/experiments/replay.mjs"),
+        import("../scripts/eva/experiments/intake.mjs"),
+        import("../workflow/lib/supervisor-mode.mjs"),
+      ]);
+      return { journal, limits, store, replay, check, mode };
+    },
+    out: { write: (s) => (calls.out += s) },
+    err: { write: (s) => (calls.err += s) },
+    ...over,
+  });
+  return { code, ...calls };
+}
+
+const fast = ["--min-interval-ms", "1"];
+const deadPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
+beforeEach(() => {
+  tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "eva-intake-cmd-")));
+  env = { APM_CONFIG_HOME: path.join(tmp, "home"), XDG_STATE_HOME: path.join(tmp, "state") };
+  fs.mkdirSync(env.APM_CONFIG_HOME, { recursive: true });
+  grant();
+  writeInputs();
+});
+afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+test("AC-3: resolveLimits takes the defaults, lets a flag lower a limit and refuses a raise, zero and a non-number", () => {
+  assert.deepEqual(resolveLimits({}), DEFAULT_INTAKE_LIMITS);
+  assert.deepEqual(resolveLimits({ maxPerInvocation: 1, maxPerDay: 1, minIntervalMs: 5, maxAttempts: 1 }), { maxPerInvocation: 1, maxPerDay: 1, minIntervalMs: 5, maxAttempts: 1 });
+  for (const [key, max] of Object.entries(DEFAULT_INTAKE_LIMITS)) {
+    assert.throws(() => resolveLimits({ [key]: max + 1 }), /must not be above/, key);
+    assert.throws(() => resolveLimits({ [key]: 0 }), /positive integer/, key);
+    assert.throws(() => resolveLimits({ [key]: NaN }), /positive integer/, key);
+    assert.throws(() => resolveLimits({ [key]: 1.5 }), /positive integer/, key);
+    assert.equal(resolveLimits({ [key]: max })[key], max, `control: the default itself is allowed (${key})`);
+  }
+});
+
+test("AC-3: a flag that raises a limit, or is not a positive integer, is refused before the lock, the ledger and any write", async () => {
+  for (const argv of [["--max-issues", "3"], ["--max-issues-per-day", "3"], ["--min-interval-ms", "60001"], ["--max-attempts", "3"], ["--max-issues", "0"], ["--max-issues", "1.5"], ["--max-issues", "x"], ["--max-issues", "-1"]]) {
+    const r = await cmd(argv);
+    assert.equal(r.code, 1, argv.join(" "));
+    assert.match(r.err, /eva:intake stopped: .*(positive integer|must not be above)/, argv.join(" "));
+    assert.deepEqual(names(intakeDir()), [], `${argv.join(" ")}: nothing written`);
+  }
+  assert.equal((await cmd(["--max-issues", "2"])).code, 0, "control: the default value is allowed");
+});
+
+test("AC-2: with no intake grant, no replay grant, or another repository, it reads nothing, loads nothing and makes no file, also for --prune-only", async () => {
+  const cases = { "no settings": () => fs.rmSync(settingsPath(env)), "no replay grant": () => fs.writeFileSync(settingsPath(env), settings("issueIntake: true")), "no intake grant": () => fs.writeFileSync(settingsPath(env), settings("replay: true")), "another repository": () => fs.writeFileSync(settingsPath(env), settings("issueIntake: true, replay: true").replace(SLUG, OTHER)) };
+  const before = names(tmp);
+  for (const [name, setup] of Object.entries(cases)) {
+    setup();
+    for (const argv of [[], ["--prune-only"]]) {
+      const r = await cmd(argv);
+      assert.equal(r.code, 1, name);
+      assert.match(r.err, /eva:intake is off:/, name);
+      assert.deepEqual(r.read, [], `${name}: no input read`);
+      assert.equal(r.load, 0, `${name}: no experiment module loaded`);
+    }
+    assert.deepEqual(names(tmp), before, `${name}: no file made`);
+  }
+  // A missing --repo does no I/O either.
+  assert.equal(await main([], { env, err: { write() {} } }), 1);
+  // Control: with both grants the same command reads, loads and writes.
+  grant();
+  const ok = await cmd(fast);
+  assert.equal(ok.code, 0, ok.err);
+  assert.ok(ok.read.length > 0 && ok.load === 1);
+  assert.ok(names(intakeDir()).includes("journal.json"));
+});
+
+test("AC-3: --max-issues stops after that many publications, and the default of 2 publishes both (control)", async () => {
+  const one = await cmd([...fast, "--max-issues", "1"]);
+  assert.equal(one.code, 0, one.err);
+  assert.match(one.out, /published 1 simulated issue\(s\).*stopped: maxPerInvocation/);
+  assert.equal(readIntake("simulated.json").issues.length, 1);
+  fs.rmSync(intakeDir(), { recursive: true });
+  const two = await cmd(fast);
+  assert.match(two.out, /published 2 simulated issue\(s\).*stopped: no/);
+  assert.equal(readIntake("simulated.json").issues.length, 2);
+});
+
+test("AC-3: the day ledger stops a second run of the same UTC day and starts again on the next day", async () => {
+  const first = await cmd([...fast, "--max-issues-per-day", "1"]);
+  assert.match(first.out, /published 1 simulated issue\(s\).*stopped: maxPerDay/);
+  assert.equal(readLedger({ env, slug: SLUG, clock: () => NOW }).published, 1);
+  const again = await cmd([...fast, "--max-issues-per-day", "1"]);
+  assert.match(again.out, /published 0 simulated issue\(s\).*stopped: maxPerDay/);
+  assert.equal(readIntake("simulated.json").issues.length, 1);
+  const next = await cmd([...fast, "--max-issues-per-day", "1"], { clock: () => NOW + DAY_MS });
+  assert.match(next.out, /published 1 simulated issue\(s\)/);
+  assert.equal(readIntake("simulated.json").issues.length, 2);
+  assert.deepEqual(readIntake("quota.json"), { v: 1, kind: "eva.intake-quota", repository: SLUG, day: "2027-01-11", published: 1 });
+});
+
+test("AC-3: the ledger counts a slot before create runs, and a damaged or foreign ledger refuses the run and stays", async () => {
+  let seen = null;
+  const r = await cmd([...fast, "--max-issues", "1"], {
+    readFile: (f) => {
+      // The recheck before the attempt runs after the reservation and before create.
+      if (f.endsWith("report.json") && fs.existsSync(path.join(intakeDir(), "quota.json"))) seen = readIntake("quota.json").published;
+      return fs.readFileSync(f, "utf8");
+    },
+  });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(seen, 1, "the slot was in the ledger before create");
+  const ledger = path.join(intakeDir(), "quota.json");
+  for (const text of ["{not json", JSON.stringify({ v: 1, kind: "eva.intake-quota", repository: OTHER, day: "2027-01-10", published: 0 })]) {
+    fs.writeFileSync(ledger, text);
+    fs.rmSync(path.join(intakeDir(), "journal.json"), { force: true });
+    const bad = await cmd(fast);
+    assert.equal(bad.code, 1);
+    assert.match(bad.err, /quota\.json/);
+    assert.equal(fs.readFileSync(ledger, "utf8"), text, "the file stays as it is");
+    assert.equal(fs.existsSync(path.join(intakeDir(), "intake.lock")), false, "the lock is released");
+  }
+});
+
+test("AC-3: the command waits the minimum interval between two publications and not before the first", async () => {
+  const r = await cmd(["--min-interval-ms", "5000"]);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.sleeps, [5000]);
+  assert.equal(readIntake("simulated.json").issues.length, 2);
+});
+
+test("AC-4: idle refuses before the lock, and copilot, autopilot and an unset mode publish", async () => {
+  setMode("idle");
+  const idle = await cmd(fast);
+  assert.equal(idle.code, 1);
+  assert.match(idle.err, /supervisor mode is idle/);
+  assert.deepEqual(names(intakeDir()), [], "no lock, no ledger, no journal");
+  for (const mode of ["copilot", "autopilot", null]) {
+    fs.rmSync(intakeDir(), { recursive: true, force: true });
+    if (mode) setMode(mode);
+    else fs.rmSync(path.join(stateDirOf(SLUG, env), "supervisor-mode.json"));
+    const r = await cmd(fast);
+    assert.equal(r.code, 0, `${mode}: ${r.err}`);
+    assert.equal(readIntake("simulated.json").issues.length, 2, String(mode));
+  }
+});
+
+test("AC-4: a mode that changes to idle between two proposals stops the run with no further write", async () => {
+  const r = await cmd(["--min-interval-ms", "5000"], { sleep: async () => setMode("idle") });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /supervisor mode is idle/);
+  const journal = readIntake("journal.json").entries;
+  assert.deepEqual(journal.map((e) => [e.key, e.state]), [["k1", "published"]]);
+  assert.equal(readIntake("simulated.json").issues.length, 1);
+  assert.equal(fs.existsSync(path.join(intakeDir(), "intake.lock")), false);
+  assert.equal(fs.existsSync(path.join(intakeDir(), "paused.json")), false, "an idle stop is no pause");
+});
+
+test("AC-4: a mode that changes to idle just before create stops the run, keeps the intent and makes no issue", async () => {
+  let reads = 0;
+  // The report is read at the start and again by recheck before each attempt. Idle comes after the recheck of the first key.
+  const r = await cmd(fast, {
+    readFile: (f) => {
+      if (f.endsWith("report.json") && ++reads === 2) setMode("idle");
+      return fs.readFileSync(f, "utf8");
+    },
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /supervisor mode is idle/);
+  assert.deepEqual(readIntake("journal.json").entries.map((e) => [e.key, e.state]), [["k1", "intent"]]);
+  assert.equal(fs.existsSync(path.join(intakeDir(), "simulated.json")), false, "no issue was made");
+  assert.equal(fs.existsSync(path.join(intakeDir(), "paused.json")), false);
+  // The next run, in copilot, reconciles the intent and publishes once.
+  setMode("copilot");
+  const next = await cmd(fast);
+  assert.equal(next.code, 0, next.err);
+  assert.equal(readIntake("simulated.json").issues.filter((i) => i.key === "k1").length, 1);
+});
+
+test("AC-5: a live lock refuses a second run and the prune, and a stale lock is taken over and removed", async () => {
+  fs.mkdirSync(intakeDir(), { recursive: true });
+  const lock = path.join(intakeDir(), "intake.lock");
+  fs.writeFileSync(lock, `${process.pid}\n`);
+  for (const argv of [fast, ["--prune-only"]]) {
+    const r = await cmd(argv);
+    assert.equal(r.code, 1, argv.join(" "));
+    assert.match(r.err, /another intake run holds intake\.lock/);
+    assert.equal(fs.readFileSync(lock, "utf8"), `${process.pid}\n`, "a live lock is not removed");
+  }
+  assert.equal(fs.existsSync(path.join(intakeDir(), "journal.json")), false);
+  fs.writeFileSync(lock, `${deadPid()}\n`);
+  const run = await cmd(fast);
+  assert.equal(run.code, 0, run.err);
+  assert.equal(fs.existsSync(lock), false, "the lock is released after the run");
+  fs.writeFileSync(lock, `${deadPid()}\n`);
+  const pruned = await cmd(["--prune-only"]);
+  assert.equal(pruned.code, 0, pruned.err);
+  assert.match(pruned.out, /and a stale lock/);
+  assert.equal(fs.existsSync(lock), false);
+});
+
+test("AC-5: the first SIGINT aborts the run and releases the lock, and a second signal exits with 130", async () => {
+  const ctl = new AbortController();
+  const proc = new EventEmitter();
+  const exits = [];
+  handleSignals({ proc, ctl, exit: (c) => exits.push(c) });
+  // The signal arrives during the wait between two publications.
+  const r = await cmd(["--min-interval-ms", "5000"], {
+    signal: ctl.signal,
+    sleep: async () => {
+      proc.emit("SIGINT");
+      ctl.signal.throwIfAborted();
+    },
+  });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /cancelled \(SIGINT\)/);
+  assert.equal(fs.existsSync(path.join(intakeDir(), "intake.lock")), false, "the lock is released");
+  assert.deepEqual(readIntake("journal.json").entries.map((e) => e.key), ["k1"]);
+  assert.deepEqual(exits, []);
+  proc.emit("SIGTERM");
+  assert.deepEqual(exits, [130]);
+});
+
+test("AC-5: a grant revoked during the run stops it with exit 1 and no second issue", async () => {
+  const r = await cmd(["--min-interval-ms", "5000"], { sleep: async () => revoke() });
+  assert.equal(r.code, 1);
+  assert.match(r.err, /refused/);
+  grant();
+  assert.equal(fs.existsSync(path.join(intakeDir(), "intake.lock")), false);
+  assert.equal(readIntake("simulated.json").issues.length, 1, "no second issue after the revocation");
+  assert.deepEqual(names(intakeDir()).filter((n) => n.endsWith(".tmp")), []);
+});
+
+test("AC-5: --prune-only removes only the temp files of the folder and a stale lock, and no symlink", async () => {
+  await cmd(fast);
+  const d = intakeDir();
+  const before = Object.fromEntries(["journal.json", "simulated.json", "quota.json"].map((f) => [f, fs.readFileSync(path.join(d, f), "utf8")]));
+  const temps = [".journal.json.0123abcd.tmp", ".simulated.json.0123abcd.tmp", ".paused.json.0123abcd.tmp", ".quota.json.0123abcd.tmp", ".intake.lock.0123abcd.tmp"];
+  for (const t of temps) fs.writeFileSync(path.join(d, t), "x");
+  const keep = ["paused.json", "notes.txt", ".journal.json.zz.tmp", ".replay.json.0123abcd.tmp"];
+  for (const k of keep) fs.writeFileSync(path.join(d, k), "keep");
+  const outside = path.join(tmp, "outside.txt");
+  fs.writeFileSync(outside, "outside");
+  fs.symlinkSync(outside, path.join(d, ".quota.json.deadbeef.tmp"));
+  fs.writeFileSync(path.join(d, "intake.lock"), `${deadPid()}\n`);
+  const r = await cmd(["--prune-only"]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /pruned 5 scratch file\(s\) and a stale lock/);
+  assert.deepEqual(names(d), [...keep, ".quota.json.deadbeef.tmp", "journal.json", "quota.json", "simulated.json"].sort());
+  for (const [f, text] of Object.entries(before)) assert.equal(fs.readFileSync(path.join(d, f), "utf8"), text, f);
+  assert.equal(fs.readFileSync(outside, "utf8"), "outside");
+});
+
+test("AC-6: after a restart with an intent entry whose issue exists, the next run reconciles by key and makes no second issue", async () => {
+  fs.mkdirSync(intakeDir(), { recursive: true });
+  const entry = { key: "k1", fingerprint: "f-k1", state: "intent", attempts: 1, intentAt: at(NOW - HOUR), updatedAt: at(NOW - HOUR), issue: null, evidence: { issues: [], prs: [] } };
+  fs.writeFileSync(path.join(intakeDir(), "journal.json"), `${JSON.stringify({ v: 1, kind: "eva.intake-journal", repository: SLUG, entries: [entry] })}\n`);
+  fs.writeFileSync(path.join(intakeDir(), "simulated.json"), `${JSON.stringify({ v: 1, kind: "eva.intake-simulated", repository: SLUG, next: 8, issues: [{ number: 7, key: "k1", title: "t", createdAt: at(NOW - HOUR) }] })}\n`);
+  const r = await cmd(fast);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /published k1 as simulated issue 7/);
+  const sim = readIntake("simulated.json");
+  assert.equal(sim.issues.filter((i) => i.key === "k1").length, 1, "no second issue for the key");
+  assert.equal(readIntake("journal.json").entries.find((e) => e.key === "k1").issue, 7);
+  // The other proposal is published as a new simulated issue after the reconciled one.
+  assert.deepEqual(sim.issues.map((i) => i.key), ["k1", "k2"]);
+});
+
+test("AC-6: the command has no flag that selects another publisher", async () => {
+  const r = await cmd(["--publisher", "github"]);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /usage: eva:intake/);
+  assert.deepEqual(names(intakeDir()), []);
+});
+
+test("a standing pause stops the run with exit 0 and names the reason, and a missing proposals result is an error", async () => {
+  fs.mkdirSync(intakeDir(), { recursive: true });
+  fs.writeFileSync(path.join(intakeDir(), "paused.json"), `${JSON.stringify({ v: 1, kind: "eva.intake-pause", repository: SLUG, at: at(NOW), key: "k9", reason: "findByKey failed: boom" })}\n`);
+  const r = await cmd(fast);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /paused at k1: paused: findByKey failed: boom/);
+  assert.equal(fs.existsSync(path.join(intakeDir(), "simulated.json")), false);
+  fs.writeFileSync(path.join(tmp, "report.json"), JSON.stringify({ collectors: [] }));
+  const none = await cmd(fast);
+  assert.equal(none.code, 1);
+  assert.match(none.err, /no proposals result/);
+});

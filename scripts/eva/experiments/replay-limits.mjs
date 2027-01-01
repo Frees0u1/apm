@@ -228,7 +228,7 @@ export function pidAlive(pid) {
 // Makes the lock file with its content already in it: the pid goes into a scratch file, and a hard link gives it the lock name.
 // `link` fails with EEXIST when the lock exists, so the lock is never visible without its pid. Returns true when it was made.
 function createLock(dir, file, pid, io) {
-  const tmp = guardWrite(dir, path.join(dir, `.replay.lock.${crypto.randomBytes(4).toString("hex")}.tmp`));
+  const tmp = guardWrite(dir, path.join(dir, `.${path.basename(file)}.${crypto.randomBytes(4).toString("hex")}.tmp`));
   fs.writeFileSync(tmp, `${pid}\n`, { flag: "wx" });
   try {
     io.link(tmp, file);
@@ -246,12 +246,13 @@ function createLock(dir, file, pid, io) {
 // shortcut: two invocations that take over the same stale lock at the same moment can both win; a replay is a manual command and
 // the library is sequential, so the pid check is the whole protection.
 // Returns { release, tookOver }. `release` removes the file only when it still holds this pid.
-export function acquireLock({ env = process.env, slug, pid = process.pid, alive = pidAlive, io: ioOverride = {} } = {}) {
+// `capability`, `lockFile` and `label` let another command take the same kind of lock in its own folder (the intake command).
+export function acquireLock({ env = process.env, slug, pid = process.pid, alive = pidAlive, io: ioOverride = {}, capability = "replay", lockFile = LOCK_FILE, label = "replay" } = {}) {
   // `io` lets a test stop between the failed create and the read of the lock.
   const io = { link: fs.linkSync, read: fs.readFileSync, ...ioOverride };
-  const dir = experimentDir({ env, slug, capability: "replay" });
+  const dir = experimentDir({ env, slug, capability });
   fs.mkdirSync(dir, { recursive: true });
-  const file = guardWrite(dir, path.join(dir, LOCK_FILE));
+  const file = guardWrite(dir, path.join(dir, lockFile));
   let tookOver = false;
   for (let tries = 0; tries < 5; tries++) {
     if (createLock(dir, file, pid, io)) {
@@ -275,11 +276,11 @@ export function acquireLock({ env = process.env, slug, pid = process.pid, alive 
       throw e;
     }
     const held = Number(text.trim());
-    if (Number.isSafeInteger(held) && held > 0 && alive(held)) throw new Error(`another replay run holds ${LOCK_FILE} (pid ${held})`);
+    if (Number.isSafeInteger(held) && held > 0 && alive(held)) throw new Error(`another ${label} run holds ${lockFile} (pid ${held})`);
     fs.rmSync(file, { force: true });
     tookOver = true;
   }
-  throw new Error(`${LOCK_FILE} could not be taken`);
+  throw new Error(`${lockFile} could not be taken`);
 }
 
 // Removes the leftovers of an interrupted run: clone folders `clones/<8 hex>-<n>`, the scratch files of the two replay
