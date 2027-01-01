@@ -2,9 +2,9 @@
 // It starts at Fit. Desktop: arrow keys move, Escape closes the viewer only. Phone: pinch zooms and a drag pans (PanResponder).
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
-import { Animated, Image, Modal as RNModal, PanResponder, Platform, PixelRatio, Text, View, type LayoutChangeEvent } from "react-native";
+import { Animated, Image, Modal as RNModal, PanResponder, Platform, PixelRatio, StatusBar, Text, View, type LayoutChangeEvent } from "react-native";
 import { useT, type Translate } from "./i18n";
-import { actualZoom, fitZoom, Gesture, neighbor, stepZoom, viewable, viewerKey, zoomTo, type Size, type View as ViewState } from "./image-viewer";
+import { actualZoom, barPadding, barPaddingCss, fitZoom, Gesture, neighbor, stepZoom, viewable, viewerKey, zoomTo, type Size, type View as ViewState } from "./image-viewer";
 import { InlineError, Press, Spinner, UiContext, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
 import { radius, space, type } from "./tokens";
@@ -99,9 +99,16 @@ function Step({ dir, position, count, onMove }: { dir: 1 | -1; position: number;
   return <Glass icon={dir === 1 ? "ChevronRight" : "ChevronLeft"} label={t(dir === 1 ? "review.viewer.next" : "review.viewer.previous")} disabled={to === null} onPress={() => onMove(dir)} />;
 }
 
+// Native has no safe-area API in the host: a transparent Modal draws under the status bar, so the top bar adds an estimate of it.
+const NATIVE_INSET = { top: Platform.OS === "ios" ? 47 : StatusBar.currentHeight ?? 0, bottom: Platform.OS === "ios" ? 20 : 0 };
+
+// Both bars sit inside the safe area and above the Stage (zIndex, elevation), so nothing covers a button.
 function Bar({ position, children }: { position: "top" | "bottom"; children: React.ReactNode }) {
+  const web = Platform.OS === "web";
+  const pad = web ? barPaddingCss(space[3], position) : barPadding(space[3], NATIVE_INSET[position]);
   return (
-    <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, [position]: 0, flexDirection: "row", alignItems: "center", justifyContent: position === "top" ? "flex-start" : "center", gap: space[2], padding: space[3] }}>
+    <View pointerEvents="box-none" style={{ position: "absolute", left: 0, right: 0, [position]: 0, zIndex: 10, elevation: 10, flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: position === "top" ? "flex-start" : "center", gap: space[2],
+      padding: space[3], [position === "top" ? "paddingTop" : "paddingBottom"]: pad } as object}>
       {children}
     </View>
   );
@@ -109,8 +116,8 @@ function Bar({ position, children }: { position: "top" | "bottom"; children: Rea
 
 function Glass(p: { icon?: string; text?: string; label: string; onPress(): void; disabled?: boolean; on?: boolean }) {
   return (
-    <Press accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ selected: p.on }} disabled={p.disabled} hover={false} onPress={p.onPress} hitSlop={2}
-      style={{ minWidth: 44, height: 44, paddingHorizontal: p.text ? space[3] : 0, borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: p.on ? GLASS_ON : GLASS }}>
+    <Press accessibilityRole="button" accessibilityLabel={p.label} accessibilityState={{ selected: p.on }} disabled={p.disabled} hover={false} onPress={p.onPress}
+      style={{ minWidth: 44, minHeight: 44, height: 44, flexShrink: 0, paddingHorizontal: p.text ? space[3] : 0, borderRadius: radius.control, alignItems: "center", justifyContent: "center", backgroundColor: p.on ? GLASS_ON : GLASS }}>
       {p.icon ? <Icon name={p.icon} size={18} color={WHITE} /> : <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: WHITE }}>{p.text}</Text>}
     </Press>
   );
@@ -158,7 +165,8 @@ function Stage(p: { uri: string; name: string; onMove(dir: 1 | -1): void; positi
   const [responder] = useState(() => PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
-    onPanResponderTerminationRequest: () => false,
+    // Give the touch back when no pan or pinch is under way, so a lost touch-end cannot hold the responder and block the buttons.
+    onPanResponderTerminationRequest: () => !gesture.active,
     onPanResponderRelease: () => gesture.end(),
     onPanResponderTerminate: () => gesture.end(),
     onPanResponderMove: (e, g) => { gesture.move(e.nativeEvent.touches.map((x) => ({ x: x.locationX, y: x.locationY })), { x: g.dx, y: g.dy }); },

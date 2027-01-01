@@ -315,7 +315,10 @@ with your GitHub login from the PR's own folder on `pr-assets`.
 - On a desktop, **Left arrow** and **Right arrow** move between the images.
   **Escape** closes the viewer only. The review sheet stays open.
 - On a phone, the image fills the screen. Pinch to zoom. Drag to pan an image
-  that is zoomed in. The buttons are at the bottom of the screen.
+  that is zoomed in. **Close** is at the top of the screen. The bars sit inside
+  the safe area, below the status bar or notch and above the home indicator.
+  Each button is at least 44 by 44 pixels and acts on a tap. The zoom and move
+  buttons are at the bottom of the screen.
 - **Close** returns focus to the thumbnail that opened the viewer. The sheet
   keeps its scroll position.
 - If an image fails to load, the thumbnail or the viewer shows an error and
