@@ -127,6 +127,13 @@ test("artifacts: sections are found by heading or bold line only", () => {
   assert.deepEqual([...m.keys()], ["trace"]);
 });
 
+test("prototype examples in fences and ordinary HTML pointers are not references", () => {
+  const examples = "```yaml\n  prototype: true\n```\n~~~~\nPrototype: preview a/r1\n~~~\nPrototype: bad\n~~~~";
+  assert.deepEqual(missingArtifacts([], [], examples + "\nPrototype: see docs/design/x.html"), []);
+  assert.match(missingArtifacts([], [], examples, { design: true })[0], /needs/);
+  assert.match(missingArtifacts([], [], examples + "\nPrototype: bad")[0], /Invalid Prototype/);
+});
+
 test("design drafts accept either reference and check both when present", () => {
   const prototype = "- **pRoToTyPe:** preview_1\tpr-42/r2";
   const capture = "Capture: none. Figma not set up";

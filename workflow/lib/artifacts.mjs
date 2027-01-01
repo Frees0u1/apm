@@ -35,14 +35,32 @@ const FIGMA_URL = /^<?https:\/\/www\.figma\.com\/(?:design|file|make)\/\S+>?\s*$
 const PATH_TRIED = /send_code_to_figma|generate_figma_design|html import/i;
 const NOT_SET_UP = /not (?:set up|configured|installed|connected)/i;
 
+function* linesOutsideFences(text) {
+  let fence = null;
+  for (const line of text.split(/[\r\n\u2028\u2029]/)) {
+    const marker = line.match(/^\s*(`{3,}|~{3,})(.*)$/);
+    if (fence) {
+      if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      continue;
+    }
+    if (marker) {
+      fence = marker[1];
+      continue;
+    }
+    yield line;
+  }
+}
+
 // A design draft needs one reference. Always check supplied references.
 export function captureProblems(body, { required = false } = {}) {
   const text = String(body || "");
   const problems = [];
   let hasPrototype = false;
-  for (const line of text.split(/[\r\n\u2028\u2029]/)) {
+  for (const line of linesOutsideFences(text)) {
     const match = line.match(/^\s*(?:[-*]\s*)?\**\s*Prototype\s*:\**[ \t]*(.*)$/i);
     if (!match) continue;
+    // Ordinary PRs can point to a local HTML file in prose.
+    if (!required && /^see[ \t]+(?:[\w.-]+\/)+[\w.-]+\.html[ \t]*$/i.test(match[1])) continue;
     hasPrototype = true;
     const [server, ref, extra] = match[1].replace(/[ \t]+$/, "").split(/[ \t]+/);
     const expected = "Use `Prototype: <server> <slug>/r<N>`.";
