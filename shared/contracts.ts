@@ -903,11 +903,13 @@ export function checkPayloadUrl(text: string, localPath: string): PayloadUrlChec
 // What the Live updates row of Settings says, and its one action.
 export type LiveUpdatesState = { state: "Off" | "Set up" | "Checking" | "Waiting for first delivery" | "Receiving" | "Needs repair"; action: "Set up" | "Repair" | "Manage" };
 export type LiveUpdatesStatus = { listening: boolean; error: string | null; lastDelivery: number | null; lastRejected: number | null };
+// The Needs repair rule: the listener failed or is down, or the last delivery was rejected after the last good one.
+export const liveUpdatesNeedsRepair = (s: LiveUpdatesStatus): boolean => Boolean(s.error || !s.listening || (s.lastRejected !== null && s.lastRejected > (s.lastDelivery ?? 0)));
 export function liveUpdatesState(w: Pick<Settings["webhook"], "enabled" | "secret" | "publicUrl">, s: LiveUpdatesStatus | undefined): LiveUpdatesState {
   if (!w.enabled) return { state: "Off", action: "Set up" };
   if (!w.secret || !w.publicUrl) return { state: "Set up", action: "Set up" };
   if (!s) return { state: "Checking", action: "Manage" };
-  if (s.error || !s.listening || (s.lastRejected !== null && s.lastRejected > (s.lastDelivery ?? 0))) return { state: "Needs repair", action: "Repair" };
+  if (liveUpdatesNeedsRepair(s)) return { state: "Needs repair", action: "Repair" };
   return { state: s.lastDelivery !== null ? "Receiving" : "Waiting for first delivery", action: "Manage" };
 }
 

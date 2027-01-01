@@ -348,7 +348,8 @@ Work
   engine tick [--no-refresh] [--snapshot-max-age <sec>] [--paseo] [--json]
                                             one engine pass: refresh the GitHub snapshot (one GraphQL query; skipped
                                             when --no-refresh is set or --snapshot-max-age <sec> finds a fresh cached
-                                            snapshot.json), reconcile runs, collect and publish reports (bot identity),
+                                            snapshot.json; the engine host's mode in APM_SNAPSHOT_MODE replaces
+                                            --snapshot-max-age with the idle back-off), reconcile runs, collect and publish reports (bot identity),
                                             route, start admitted work (including a verifier for a PendingReview PR
                                             without one), queue signals and write engine.json. Only with --paseo (the
                                             board's engine host) does it start Paseo agents; without it admitted work
@@ -360,7 +361,8 @@ Work
                                             no marker at --timeout (default 10m). Maintainer only
   engine project                            make the Paseo project for the engine's planner, reviewer and verifier checkouts
                                             (<repo>/agents) if it is missing; setup runs it
-  engine status [--json]                    engine health, snapshot age, runs by state, queue, signals, decisions
+  engine status [--json]                    engine health, snapshot age with its limit and reason, runs by state,
+                                            queue, signals, decisions
   engine rebuild-line                      rebuild the activity projection from persisted runs and events
   engine runs [--all] [--state <s,...>] [--json] [--range]
                                             the run registry: live runs and those needing attention (--all: every

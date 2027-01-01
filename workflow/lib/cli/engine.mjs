@@ -65,7 +65,7 @@ function printTick(cli, r) {
 
 async function tick(cli, { primaryRoot, configStore, stateDir }) {
   const { withBackend } = cli;
-  const [kit, { cliEngine }, { tick: engineTick }, { botGh }, { firstLine }, { loadWithBaseRefresh, describeRefresh }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/tick"), lib("engine/publisher"), need("../../../shared/helpers.mjs"), lib("config/repo-base")]);
+  const [kit, { cliEngine }, { tick: engineTick }, { botGh }, { firstLine }, { loadWithBaseRefresh, describeRefresh }, { modeFromEnv }] = await Promise.all([cli.kit(), lib("engine/cli"), lib("engine/tick"), lib("engine/publisher"), need("../../../shared/helpers.mjs"), lib("config/repo-base"), lib("engine/snapshot-policy")]);
   const snapshotMaxAgeMs = snapshotMaxAge(cli);
   // The tick alone records a newer default-branch commit when the config at the recorded one is invalid: a merged fix
   // then takes effect with no maintainer step (workflow/spec/config.md).
@@ -77,7 +77,7 @@ async function tick(cli, { primaryRoot, configStore, stateDir }) {
   const dir = stateDir(primaryRoot(config.root));
   // --paseo: start admitted work as Paseo agents over the engine's own daemon connection (the board's engine
   // host runs every tick this way); without it the tick starts nothing.
-  const r = await withBackend({ enabled: cli.flag("--paseo"), reconnect: true, cliUsage: true }, (backend) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !cli.flag("--no-refresh"), snapshotMaxAgeMs, readIdentity, backend })));
+  const r = await withBackend({ enabled: cli.flag("--paseo"), reconnect: true, cliUsage: true }, (backend) => engineTick(cliEngine(config, readGh, dir, { store: configStore(config.root), refresh: !cli.flag("--no-refresh"), snapshotMaxAgeMs, snapshotMode: modeFromEnv(), readIdentity, backend })));
   printTick(cli, r);
   return r.errors.length ? 1 : 0;
 }

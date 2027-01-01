@@ -30,7 +30,15 @@ export function readOnDiskVersion(): string | null {
 }
 
 export type HostTick = { skipped?: string; errors: { step: string; error: string }[]; health?: { intervalSeconds?: number; minTickGapSeconds?: number; cliVersion?: string | null; configWarnings?: string[]; skillsDrift?: (string | { provider?: string; scope?: string; count?: number; installed?: string; cli?: string; detail?: string })[] } | null };
-export type TickOptions = { snapshotMaxAgeSec?: number };
+// webhook: verified deliveries that work; no-webhook: none, or the webhook needs repair; forced: a fresh read is due now.
+type SnapshotMode = "webhook" | "no-webhook" | "forced";
+export type TickOptions = { snapshotMaxAgeSec?: number; snapshotMode?: SnapshotMode };
+// The environment variable that carries the mode to the child tick (workflow/lib/engine/snapshot-policy.mjs SNAPSHOT_MODE_ENV).
+const SNAPSHOT_MODE_ENV = "APM_SNAPSHOT_MODE";
+const modeOf = (forced: boolean, maxAgeSec: number): SnapshotMode => {
+  if (forced) return "forced";
+  return maxAgeSec > 0 ? "webhook" : "no-webhook";
+};
 export type NudgeOptions = { refreshGithub?: boolean; signal?: boolean };
 
 export type EngineHostDeps = {
@@ -44,8 +52,10 @@ export type EngineHostDeps = {
   broker?(checkout: string, agentId?: string): Promise<unknown>;
   // How long requests of one repository coalesce before the broker runs (default 50 ms).
   brokerMs?: number;
-  // When > 0 (this repository receives live webhook deliveries), its ticks reuse cached snapshot.json up to this age,
-  // except the nudged tick and the first tick RECHECK_MS or more after the delivery (a read that lagged behind it is repeated once).
+  // When > 0 (this repository receives live webhook deliveries that work), its ticks reuse cached snapshot.json up to this
+  // age, except the nudged tick and the first tick RECHECK_MS or more after the delivery (a read that lagged behind it is repeated once).
+  // A CLI with the snapshot policy takes the mode from the host (> 0: webhook, 0: no-webhook) and reuses the snapshot for
+  // as long as its policy says; this age is the fixed reuse of an older CLI.
   snapshotMaxAgeSec?: (repo: string) => number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
@@ -70,10 +80,12 @@ export type RepoState = { repo: string; checkout: string | null; running: boolea
 export const DEFAULT_INTERVAL_MS = 30_000;
 // The least time between the end of one tick of a repository and the start of the next (engine.minTickGapSeconds; this is its default).
 const DEFAULT_MIN_TICK_GAP_MS = 10_000;
-// While the GitHub webhook listener is up, ticks reuse the cached snapshot for up to 2 min unless a delivery nudges a refresh: a webhook that stops delivering delays the engine by at most that, not by the old 10 minutes.
+// While the GitHub webhook listener is up and works, ticks reuse the cached snapshot for up to 10 min (an idle repository's
+// CLI policy may extend that: snapshot-policy.mjs) unless a delivery nudges a refresh. The webhook's health decides: a webhook
+// that needs repair counts as none (index.server.ts).
 // A delivery also promises a second fresh read this long after it, for a read that lagged behind GitHub's own delivery.
 export const RECHECK_MS = 10_000;
-export const LIVE_SNAPSHOT_MAX_AGE_SEC = 2 * 60;
+export const LIVE_SNAPSHOT_MAX_AGE_SEC = 10 * 60;
 // A forced refresh (a webhook delivery, a board action) refetches the snapshot at most this often: a busy repository
 // sends many deliveries a minute (CI check runs above all), and a fresh snapshot costs ~30 GraphQL points, so one per
 // delivery spent the App's 5,000 an hour. Deliveries inside the window share the next refresh; none is lost.
@@ -169,7 +181,9 @@ export function createEngineHost(deps: EngineHostDeps) {
       r.checkout = await deps.checkoutOf(repo);
       if (!r.checkout) throw new Error(`no local checkout of ${repo} on this host`);
       const maxAge = forceRefresh ? 0 : Math.max(0, deps.snapshotMaxAgeSec?.(repo) ?? 0);
-      const res = await deps.tick(r.checkout, maxAge > 0 ? { snapshotMaxAgeSec: maxAge } : {});
+      // The mode tells a new CLI which snapshot policy applies (workflow/lib/engine/snapshot-policy.mjs); the age stays for an older CLI.
+      const snapshotMode = modeOf(forceRefresh, maxAge);
+      const res = await deps.tick(r.checkout, maxAge > 0 ? { snapshotMaxAgeSec: maxAge, snapshotMode } : { snapshotMode });
       interval = Math.max(5, res.health?.intervalSeconds || 30) * 1000;
       // A tick without the field (an older CLI, a skipped tick) keeps the last known gap.
       const gap = res.health?.minTickGapSeconds;
@@ -378,10 +392,10 @@ export function isLoadFailure(err: { code?: unknown; killed?: boolean; stdout?: 
 }
 
 type Exec = (bin: string, args: string[], opts: Record<string, unknown>) => Promise<{ stdout: string; stderr: string }>;
-export async function runCli(checkout: string, args: string[], { cli: given = null, timeout = 60_000, exec = execFileP as Exec, bundled = () => locateCli(), locate = () => locateEngineCli(), env = process.env, log = (line: string) => console.warn(line) }: { cli?: string | null; timeout?: number; exec?: Exec; bundled?: () => Promise<string | null>; locate?: () => Promise<string | null>; env?: Record<string, string | undefined>; log?: (line: string) => void } = {}): Promise<{ stdout: string; stderr: string }> {
+export async function runCli(checkout: string, args: string[], { cli: given = null, timeout = 60_000, exec = execFileP as Exec, bundled = () => locateCli(), locate = () => locateEngineCli(), env = process.env, childEnv, log = (line: string) => console.warn(line) }: { cli?: string | null; timeout?: number; exec?: Exec; bundled?: () => Promise<string | null>; locate?: () => Promise<string | null>; env?: Record<string, string | undefined>; childEnv?: Record<string, string>; log?: (line: string) => void } = {}): Promise<{ stdout: string; stderr: string }> {
   const cli = given ?? (await locate());
   if (!cli) throw new Error("Couldn't find apm-flow: no global install (npm root -g) and no bundled bin/apm-flow.mjs.");
-  const opts = { cwd: checkout, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } };
+  const opts = { cwd: checkout, timeout, maxBuffer: 16 * 1024 * 1024, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ...childEnv } };
   const run = (file: string) => {
     const attempt = (bin: string) => exec(bin, [file, ...args], opts);
     return attempt(process.execPath).catch((e: { code?: string }) => (e.code === "ENOENT" || e.code === "EACCES" ? attempt("node") : Promise.reject(e)));
@@ -412,7 +426,7 @@ export async function runEngineTick(checkout: string, given?: string | null, opt
     args.push("--snapshot-max-age", String(Math.round(opts.snapshotMaxAgeSec)));
   }
   try {
-    const r = await runCli(checkout, args, { cli: given, timeout: TICK_TIMEOUT_MS });
+    const r = await runCli(checkout, args, { cli: given, timeout: TICK_TIMEOUT_MS, childEnv: opts?.snapshotMode ? { [SNAPSHOT_MODE_ENV]: opts.snapshotMode } : undefined });
     return parseTick(r.stdout, r.stderr);
   } catch (e) {
     const err = e as Error & { stdout?: string };

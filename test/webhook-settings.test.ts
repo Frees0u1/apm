@@ -1,7 +1,7 @@
 // The webhook settings helpers: the generated secret, the unsaved-changes check, the public URL and the setup command.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { changedLiveUpdates, checkPayloadUrl, liveUpdatesDraft, liveUpdatesState, settingsSchema, WEBHOOK_EVENTS, webhookDirty, webhookSetupCommand, withLiveUpdates } from "../shared/contracts.ts";
+import { changedLiveUpdates, checkPayloadUrl, liveUpdatesDraft, liveUpdatesNeedsRepair, liveUpdatesState, settingsSchema, WEBHOOK_EVENTS, webhookDirty, webhookSetupCommand, withLiveUpdates } from "../shared/contracts.ts";
 import { newWebhookSecret, WATCHED_EVENTS } from "../server/webhook.ts";
 
 const base = () => settingsSchema.parse({}).webhook;
@@ -98,6 +98,16 @@ test("liveUpdatesState: the words and the one action of the Settings row", () =>
   assert.deepEqual(liveUpdatesState(on, { ...up, error: "port in use" }), { state: "Needs repair", action: "Repair" });
   assert.deepEqual(liveUpdatesState(on, { ...up, lastDelivery: 5, lastRejected: 9 }), { state: "Needs repair", action: "Repair" });
   assert.deepEqual(liveUpdatesState(on, { ...up, lastDelivery: 9, lastRejected: 5 }), { state: "Receiving", action: "Manage" });
+});
+
+test("liveUpdatesNeedsRepair: the rule the engine host uses for the snapshot mode is the row's own", () => {
+  const up = { listening: true, error: null, lastDelivery: 5, lastRejected: null };
+  assert.equal(liveUpdatesNeedsRepair(up), false);
+  assert.equal(liveUpdatesNeedsRepair({ ...up, listening: false }), true);
+  assert.equal(liveUpdatesNeedsRepair({ ...up, error: "port in use" }), true);
+  assert.equal(liveUpdatesNeedsRepair({ ...up, lastRejected: 9 }), true);
+  assert.equal(liveUpdatesNeedsRepair({ ...up, lastRejected: 5 }), false);
+  assert.equal(liveUpdatesNeedsRepair({ ...up, lastDelivery: null, lastRejected: 1 }), true);
 });
 
 test("upgrade: stored settings with a custom listener and a proxy path rewrite load unchanged, with the same state", () => {
