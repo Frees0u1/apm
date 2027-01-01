@@ -1,11 +1,15 @@
 // `apm-flow config --keys`: one row for each key of the effective config, with the level, the layer, the file, the key
 // path in that file and the way to change it (workflow/spec/config.md, "The key list"). A read only: it resolves the
 // config and reads settings.yml as raw text. It never loads experiment code and never calls the Eva gate.
-// Privacy: a row names a file by a label, never by a path. Warnings and errors go through scrub(), which removes the
-// config home, the state directory, the checkout and the home folder.
+// Privacy: a row names a file by a label, never by a path. Every text that leaves (a value, a warning, an error) goes
+// through cleanText(): it removes the config home, the state directory, the checkout, the home folder, the host name,
+// the host, user and query of a URL, any other absolute path and every rejected secret value. A failure to resolve the
+// config gives a fixed message, never the text of the exception.
 import os from "node:os";
 import path from "node:path";
 import { HOME_FILES, homeOf, joinKey, splitKey } from "../../../shared/config-schema.mjs";
+import { ENV_NAME_PATTERN } from "../../../shared/mcp-config.mjs";
+import { ignore } from "../../../shared/ignore.mjs";
 import { configHome } from "../../../server/apm-paths.mjs";
 import { machineProfilesDir, settingsPath, stateDirOf } from "./paths.mjs";
 import { getIn, resolveConfig } from "./resolve.mjs";
@@ -22,6 +26,14 @@ const CHANGE = { repo: "pr", settings: "board", profile: "board" };
 // names are written here, so this read never imports the gate and its storage helpers.
 const EVA_LEAVES = ["enabled", "replay", "issueIntake", "strategyTrials", "rollout"];
 const EVA_INVALID = "not valid: the node must be a mapping of the keys above with true or false";
+const NAME_INVALID = "not valid: the value is not an environment variable name";
+const LEGACY_LAYOUT = "the repository still uses the old profile layout (an active file). Run apm-flow migrate.";
+const UNRESOLVED = "the config cannot be resolved. Run apm-flow config check for the reason.";
+const ENV_NAME = new RegExp(ENV_NAME_PATTERN);
+const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
+const URL_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
+// An absolute path of two or more parts (`/approve` is a word, not a path), a home path or a Windows path.
+const PATH_TEXT = /(^|[\s=:"'(,])(~\/[^\s"']*|\/[^\s/"']+(?:\/[^\s"']*)+|[A-Za-z]:\\[^\s"']*)/g;
 
 // The names of environment variables that a config leaf holds, or null for any other leaf. A config value never holds a
 // secret itself: it holds the name of the variable (mcp.servers.<name>.env[] and .headers.<Header>). This is the one
@@ -30,6 +42,7 @@ export function secretNames(key, value) {
   const parts = splitKey(key);
   if (parts[0] !== "mcp" || parts[1] !== "servers" || parts.length < 4) return null;
   if (parts[3] === "env" && parts.length === 4) return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+  // The entries may not be valid names: the caller checks each one before it shows or looks it up.
   if (parts[3] === "headers" && parts.length === 5) return typeof value === "string" ? [value] : [];
   return null;
 }
@@ -74,8 +87,9 @@ function keyPathOf(key, src) {
   return key;
 }
 
-// The text without the paths of this machine. The kit emits labels; a message of a lower layer can still name a path.
-export function scrub(text, store) {
+// The text without anything private. `rejected` lists values that the schema refused (a literal in a place for a
+// variable name): a validation message quotes them, so they go first.
+function cleanText(text, store, rejected = []) {
   const pairs = [
     [settingsPath(store.env), "settings.yml"],
     [machineProfilesDir(store.env), "profiles"],
@@ -85,10 +99,21 @@ export function scrub(text, store) {
     [os.homedir(), "<home>"],
   ].filter(([from]) => typeof from === "string" && from.length > 1);
   let out = String(text);
+  for (const value of rejected) out = out.split(value).join("<value>");
   for (const [from, to] of pairs.sort((a, b) => b[0].length - a[0].length)) out = out.split(from).join(to);
   const host = os.hostname();
   if (host && host.length > 3) out = out.split(host).join("<host>");
-  return out;
+  return out
+    .replace(URL_TEXT, (url) => `${url.match(URL_SCHEME)[0]}<host>`)
+    .replace(PATH_TEXT, (_, lead) => `${lead}<path>`);
+}
+
+// A config value without anything private: strings are cleaned, lists and mappings item by item.
+function cleanValue(value, store, rejected) {
+  if (typeof value === "string") return cleanText(value, store, rejected);
+  if (Array.isArray(value)) return value.map((v) => cleanValue(v, store, rejected));
+  if (isObj(value)) return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cleanValue(v, store, rejected)]));
+  return value;
 }
 
 function baseRow(key, value, src, store) {
@@ -100,11 +125,18 @@ function baseRow(key, value, src, store) {
 }
 
 // The rows of one leaf: one row, or one row for each variable name of a secret leaf.
-function rowsOf(key, value, src, store, env) {
+// A name that is no environment variable name is a literal that someone put in the wrong place: it is never shown and
+// never looked up. Its row has no value, and the value goes to `rejected` so that no message quotes it.
+function rowsOf(key, value, src, store, ctx) {
   const names = secretNames(key, value);
-  if (!names) return [baseRow(key, value, src, store)];
+  if (!names) return [baseRow(key, cleanValue(value, store, ctx.rejected), src, store)];
   const list = Array.isArray(value);
-  return names.map((name, i) => ({ ...baseRow(list ? `${key}[${i}]` : key, name, src, store), secret: secretState(name, env) }));
+  return names.map((name, i) => {
+    const row = (v) => baseRow(list ? `${key}[${i}]` : key, v, src, store);
+    if (ENV_NAME.test(name)) return { ...row(name), secret: secretState(name, ctx.env) };
+    ctx.rejected.push(name);
+    return { ...row(null), note: NAME_INVALID };
+  });
 }
 
 // The hand-edit rows: keys that no apm-flow command writes. Read from the raw settings.yml, so no gate runs.
@@ -125,19 +157,34 @@ function handRows(store) {
 
 // The key list of one repository: { profile, selection, revision, rows, warnings, errors }. It is a read only.
 export function configKeys(store, { primary, env = process.env } = {}) {
-  const r = resolveConfig(store, { primary });
+  let r;
+  try {
+    r = resolveConfig(store, { primary });
+  } catch (e) {
+    // The message of the exception can name a file of this machine: the result holds a fixed text instead.
+    ignore("a config that cannot be resolved gives a fixed message, not the text of the exception", e);
+    return { profile: null, revision: "", rows: [], warnings: [], errors: [isLegacyLayout(store) ? LEGACY_LAYOUT : UNRESOLVED] };
+  }
+  const ctx = { env, rejected: [] };
   const rows = [];
   for (const [key, chain] of r.sources) {
     const win = chain.at(-1);
     if (win.replaced) continue;
-    rows.push(...rowsOf(key, getIn(r.config, key), win, store, env));
+    rows.push(...rowsOf(key, getIn(r.config, key), win, store, ctx));
   }
   rows.push(...handRows(store));
   rows.sort((a, b) => Number(a.key > b.key) - Number(a.key < b.key));
-  return {
-    profile: r.profile?.name ?? null, selection: store.selection(), revision: r.revision, rows,
-    warnings: r.warnings.map((w) => scrub(w, store)), errors: r.errors.map((e) => scrub(e, store)),
-  };
+  const clean = (text) => cleanText(text, store, ctx.rejected);
+  return { profile: r.profile?.name ?? null, selection: store.selection(), revision: r.revision, rows, warnings: r.warnings.map(clean), errors: r.errors.map(clean) };
+}
+
+function isLegacyLayout(store) {
+  try {
+    return store.layout() === "legacy";
+  } catch (e) {
+    ignore("the layout cannot be read: the result says only that the config cannot be resolved", e);
+    return false;
+  }
 }
 
 const show = (v) => (v === undefined || v === null ? "(not set)" : JSON.stringify(v));

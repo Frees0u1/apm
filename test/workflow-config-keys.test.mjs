@@ -162,6 +162,59 @@ test("no row, warning or error holds the config home, the state directory, the c
   for (const f of files) assert.equal(path.isAbsolute(f), false, f);
 });
 
+test("values: an absolute path and the host, user and query of a URL never leave", () => {
+  const m = setup();
+  m.settings("providers:\n  custom:\n    skillsDir:\n      user: /opt/tester/skills/dir\nmcp:\n  servers:\n    web:\n      type: http\n      url: https://user:pw9@private-host.internal/mcp?token=abc123secret\n");
+  const r = m.keys();
+  const text = JSON.stringify(r);
+  for (const leak of ["/opt/tester", "private-host", "abc123secret", "pw9"]) assert.equal(text.includes(leak), false, `leaked ${leak}`);
+  assert.equal(rowOf(r, "providers.custom.skillsDir.user").value, "<path>");
+  assert.equal(rowOf(r, "mcp.servers.web.url").value, "https://<host>");
+  // A word that starts with a slash is no path.
+  assert.equal(rowOf(r, "approveCommand").value, "/approve");
+});
+
+test("a literal in a place for a variable name is never shown, looked up or quoted", () => {
+  const m = setup();
+  const LITERAL = "Bearer literal-value-91ab";
+  m.settings(`mcp:\n  servers:\n    web:\n      type: http\n      url: https://example.test/mcp\n      headers:\n        Authorization: ${JSON.stringify(LITERAL)}\n    docs:\n      type: stdio\n      command: docs-server\n      env: [not-a-name-literal-77, DOCS_TOKEN]\n`);
+  const looked = [];
+  const env = new Proxy({ DOCS_TOKEN: "x" }, { get: (t, k) => (looked.push(k), t[k]) });
+  const r = m.keys({ env });
+  assert.ok(r.errors.length, "the schema refuses the literals");
+  const text = JSON.stringify(r);
+  for (const leak of [LITERAL, "literal-value-91ab", "not-a-name-literal-77"]) assert.equal(text.includes(leak), false, `leaked ${leak}`);
+  assert.equal(looked.includes(LITERAL) || looked.includes("not-a-name-literal-77"), false);
+  const header = rowOf(r, "mcp.servers.web.headers.Authorization");
+  assert.deepEqual([header.value, header.secret, header.note], [null, undefined, "not valid: the value is not an environment variable name"]);
+  assert.deepEqual(r.rows.filter((x) => x.key.startsWith("mcp.servers.docs.env")).map((x) => [x.value, x.secret]), [[null, undefined], ["DOCS_TOKEN", "set"]]);
+});
+
+test("a validation message does not quote an absolute path from a value", () => {
+  const m = setup({ repoFile: `${REPO_FILE}worktreeSeeds:\n  - /srv/private-area/seed\n` });
+  const r = m.keys();
+  assert.ok(r.errors.some((e) => e.includes("worktreeSeeds")), "the fixture must produce an error");
+  assert.equal(JSON.stringify(r).includes("/srv/private-area"), false);
+});
+
+test("a resolve failure gives a fixed message: the old layout names no file, any other failure no text", () => {
+  const m = setup();
+  fs.mkdirSync(m.store.profilesDir, { recursive: true });
+  fs.writeFileSync(m.store.activeFile, "");
+  clearResolvedConfig();
+  const legacy = m.keys();
+  assert.deepEqual(legacy.rows, []);
+  assert.equal(legacy.errors.length, 1);
+  assert.match(legacy.errors[0], /old profile layout.*apm-flow migrate/);
+  assert.equal(JSON.stringify(legacy).includes(m.env.APM_CONFIG_HOME), false);
+  assert.equal(JSON.stringify(legacy).includes(m.root), false);
+  // A repository file that is not valid YAML at the recorded place throws inside the resolver.
+  const bad = setup({ repoFile: "maintainers: [unclosed\n" });
+  clearResolvedConfig();
+  const other = bad.keys();
+  assert.equal(JSON.stringify(other).includes(bad.root), false);
+});
+
 test("config --keys through the command line: --json, plain text and the unchanged --sources", () => {
   const root = repo("widgets");
   const json = JSON.parse(ok(cli(root, "config", "--keys", "--json")));
