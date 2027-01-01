@@ -1,6 +1,25 @@
 // The PR body's correction tables (workflow/spec/report.md, "PR body tables"): every maintainer comment, verifier
 // fail or reviewer finding a PR answers names the check that now catches that kind of mistake. Pure functions, no I/O.
 
+import { extractReport, trustedReport } from "./report.mjs";
+
+// The "### Blocking" items of a verifier report: list lines until the next heading.
+export function blockingItems(text) {
+  const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  const at = lines.findIndex((l) => /^#{1,6}\s*Blocking\b/i.test(l));
+  if (at < 0) return [];
+  const items = [];
+  for (const l of lines.slice(at + 1)) {
+    if (/^#{1,6}\s/.test(l) || /^```/.test(l)) break;
+    const m = /^\s*(?:[-*]|\d+[.)])\s+(.*\S)/.exec(l);
+    if (m) items.push(m[1]);
+    else if (items.length && /^\s{2,}\S/.test(l)) items[items.length - 1] += ` ${l.trim()}`;
+  }
+  return items.filter((i) => !/^none\b/i.test(i));
+}
+
+export const fromKind = (cell) => (/verifier/i.test(cell || "") ? "verifier fail" : "maintainer comment");
+
 export const CHECK_KINDS = ["lint", "type", "test", "doctor", "api"];
 // Kinds whose target is a file that the PR itself must change.
 const FILE_KINDS = ["lint", "test"];
@@ -60,6 +79,30 @@ export function checkCell(cell, changedFiles, checkNames = []) {
   if (FILE_KINDS.includes(kind) && changedFiles && !changedFiles.some((f) => rest === f || rest.startsWith(`${f} `) || rest.startsWith(`${f}:`) || rest.startsWith(`${f}#`)))
     return `\`${kind}: ${rest}\` is not a file in the PR's diff`;
   return "";
+}
+
+export function checkVerifierRows(tables, comments, config) {
+  const runs = [];
+  let needed = 0;
+  for (const comment of comments) {
+    if (!trustedReport(comment, config)) continue;
+    const { report } = extractReport(comment.body, { lenient: true });
+    if (report?.role !== "verifier" || report.status !== "fail") continue;
+    runs.push(report.run);
+    needed += Math.max(1, blockingItems(comment.body).length);
+  }
+  if (!needed) return [];
+  const corrections = tables.filter(t => t.table === "Corrections" && t.rows.length);
+  if (!corrections.length) {
+    return [`Corrections: no table, but the PR has ${runs.length} verifier fail report(s) with ${needed} blocking item(s) to answer`];
+  }
+  let found = 0;
+  for (const table of corrections) {
+    const from = table.header.indexOf("from");
+    found += table.rows.filter(row => fromKind(row[from]) === "verifier fail").length;
+  }
+  if (found >= needed) return [];
+  return [`Corrections: ${found} verifier row(s), the verifier fails need ${needed} (${runs.join(", ")})`];
 }
 
 // A Reviewer findings row with a `test:` check must say how the test relates to the fix: one of these statements
