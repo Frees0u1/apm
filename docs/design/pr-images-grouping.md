@@ -1,12 +1,12 @@
 # Review sheet images in the groups of the PR body
 
-Design proposal for #2797. The Images section of the review sheet shows the images in the groups of the PR body. A maintainer can see which image is Before and which is After, and which view and state each image shows. The maintainer does not open GitHub for this.
+Design for #2797, accepted and built on the same PR. The Images section of the review sheet shows the images in the groups of the PR body. A maintainer can see which image is Before and which is After, and which view and state each image shows. The maintainer does not open GitHub for this.
 
 Today, **Review sheet images** shows one flat wrap of 112 × 84 thumbnails in body order. The section drops the tables, the headings and the captions of the PR body.
 
 ## 1. How the server reads the groups
 
-`imagesOf` in `server/pr-images.ts` keeps its output and its `index` values. A new pass reads the same text: the body with its code blanked by `withoutCode`. The pass reads the body one line at a time. Every regular expression has a length limit, as the current scans have. The body is untrusted text from the PR author.
+`imagesOf` in `server/pr-images.ts` keeps its output and its `index` values. A new pass (`groupedImagesOf` in `server/pr-image-groups.ts`) reads the same text: the body with its code blanked by `withoutCode`. The pass reads the body one line at a time. Every regular expression has a length limit, as the current scans have. The body is untrusted text from the PR author.
 
 The pass finds these parts:
 
@@ -24,7 +24,7 @@ For each table:
 - **Columns.** The header cell of a column is its column label. The pass removes Markdown marks, links and tags from the label and cuts it to 80 characters. An empty header cell gives no label.
 - **Row labels.** The first column is the label column when none of its cells holds an image. Then the first cell of each row is the row label. Else the rows have no label.
 - **Image columns.** Only columns that hold at least one image show in the section. A text column other than the label column does not show.
-- **Group label.** The section label above the table. A table with no section label gets `Table <n>` (zh-CN: `表 <n>`), where `<n>` counts the tables that the pass reads, in body order. Two tables under the same label get that label each. Their bold labels usually tell them apart.
+- **Group label.** The section label above the table. A table with no section label gets `Table <n>` (zh-CN: `表 <n>`). `<n>` counts the table groups with images, in body order. The client counts them, so the server sends `label: null` for such a table. Two tables under the same label get that label each. Their bold labels usually tell them apart.
 
 An image outside any table goes to a **loose group** with its section label. Loose images before any section label form a group with no label, at the top.
 
@@ -39,13 +39,14 @@ No image is lost. The number of grouped images always equals the number of `imag
 
 ## 2. Data contract
 
-`prImageSchema` in `shared/pr-image-rpc.ts` gets three optional fields. `index`, `caption`, `kind` and `url` do not change.
+`prImageSchema` in `shared/pr-image-rpc.ts` gets four optional fields. `index`, `caption`, `kind` and `url` do not change.
 
 | Field | Type | Meaning |
 |---|---|---|
 | `group` | `{ id: number; label: string \| null; table: boolean }` | The group of the image. `id` counts the groups in body order. `label` is null for the unlabelled loose group. |
 | `column` | `string \| null` | The column label of a table image. |
 | `row` | `string \| null` | The row label of a table image. |
+| `cell` | `{ row: number; column: number }` | The data row and the column of a table image, from 0. The client places the image by these numbers, so two rows with the same label, or with no label, stay two rows. |
 
 An older server sends no group fields. The new client then shows one unlabelled loose group: the flat list of today, in body order. An older client drops the unknown fields and keeps its flat list. No config key, state, CLI flag, marker or skill contract changes.
 
@@ -84,7 +85,7 @@ The viewer keeps its buttons, keys, gestures and zoom (non-goal). Only the top b
 
 ## 5. The three body cases
 
-The screenshot fixtures (`scripts/screenshots/fixtures.ts`) have one body for each case:
+The screenshot fixtures (`scripts/screenshots/image-fixtures.ts`) have one body for each case:
 
 | Case | Scenario | What the section shows |
 |---|---|---|
@@ -113,11 +114,13 @@ The design adds no motion. Motion inventory with the `oil-motion-effect` skill:
 | Previous or Next | The picture and the top bar text change at once | Same |
 | Scroll a wide table sideways | Native scroll, no snap | Same |
 
-## 8. The build after the accept
+## 8. The build
 
-- `server/pr-images.ts`: the group pass of section 1, in the same module as `imagesOf`.
+- `server/pr-images.ts`: `scanImages` gives each image with its offset. `imagesOf` uses it.
+- `server/pr-image-groups.ts`: the group pass of section 1. `server/board.ts` sends its output in the summary.
 - `shared/pr-image-rpc.ts`: the optional fields of section 2.
-- `client/PrImages.tsx`: groups, rows, cells and the empty cell. `client/usePrImages.ts`: the `PrImage` type.
+- `client/pr-image-groups.ts`: the groups, rows and cells from the fields, the group label and the accessible name. No React, so node tests cover it.
+- `client/PrImages.tsx`: groups, rows, cells and the empty cell. `client/usePrImages.ts` keeps the `PrImage` type from the contract.
 - `client/ImageViewer.tsx`: the top bar text and the accessible name.
 - `client/i18n/pr-image-messages.ts` and the zh-CN messages: `Table <n>` and `No image`.
 - `test/pr-images.test.ts` checks these cases:
@@ -125,5 +128,6 @@ The design adds no motion. Motion inventory with the `oil-motion-effect` skill:
   - images outside a table and an unreadable table,
   - unchanged `index` values and equal image counts,
   - a time limit on a long crafted body.
-- `test/image-viewer.test.ts`: the Previous and Next order over a table body.
+  - the fixture places against the pass.
+- `test/image-viewer.test.ts`: the Previous and Next order over a table body, the groups and the flat list without fields.
 - `docs/board.md`, `docs/board-feature-map.md` (from `scripts/feature-map/map.mjs`) and `docs/design.md`.
