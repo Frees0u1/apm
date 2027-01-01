@@ -92,9 +92,17 @@ export function cardKindOf(item: ForYouItem): CardDiscussKind {
 }
 
 // One card, one session: the key of a decision card is the key of `apm.decision.discuss`.
-export function cardDiscussionIdempotencyKey(repo: string, kind: CardDiscussKind, key: string): string {
+// The key of a PR card (`pr:<n>`) lasts as long as the PR, while the facts of the card change. `version` names the
+// facts that the first message holds, so a new reason or head opens a new session and never reopens a stale one.
+export function cardDiscussionIdempotencyKey(repo: string, kind: CardDiscussKind, key: string, version = ""): string {
   if (kind === "decision" && key.startsWith("d:")) return discussionIdempotencyKey(repo, key.slice(2));
-  return `apm:discussion:${repo.toLowerCase()}:${kind}:${key}`;
+  return `apm:discussion:${repo.toLowerCase()}:${kind}:${key}${version ? `:${version}` : ""}`;
+}
+
+function cardVersionOf(item: ForYouItem): string {
+  if (item.kind === "pr") return item.code || item.reason;
+  if (item.kind === "mergeHold") return [item.entry.stage, item.entry.head, item.entry.approvedHead, item.reason].map((v) => v ?? "").join(":");
+  return "";
 }
 
 type CardLink = { label: "Issue" | "PR" | "Subject"; number: number; title: string | null };
@@ -221,6 +229,17 @@ function buildCardPrompt(kind: CardDiscussKind, ctx: CardContext, titles?: { iss
   }
 }
 
+// `permissions explain <role> '<command>'` judges a shell command. The subject of any other request is a tool label
+// (`Edit <path>`, `Read <path>`, `Skill <name>`, `mcp <server>/<tool>`, a fetch, a sub-agent or `needs:tool`), as in
+// `requestFromSubject` (workflow/lib/broker-request.mjs): explaining it would give the rule of a shell command that
+// does not exist. The grant pattern is no command either, so there is no fallback to it.
+const TOOL_LABEL = /^(?:Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep|Skill|mcp|WebFetch|WebSearch|Fetch|Task|Agent|other|question|sub_agent)(?: |$)|^\S+:(?: |$)/;
+function shellCommandOf(ask: Extract<ForYouItem, { kind: "permission" }>["ask"]): string | null {
+  const { subject, rule } = ask;
+  if (!subject || rule === "question" || rule === "report-question" || rule?.startsWith("needs:tool") || TOOL_LABEL.test(subject)) return null;
+  return subject;
+}
+
 // The issue and PR numbers that a card links, with the title the card itself shows (or null).
 function linkedOf(item: ForYouItem): CardLink[] {
   const out: CardLink[] = [];
@@ -300,7 +319,7 @@ export function createDiscussion(deps: DiscussionDeps) {
   async function cardFacts(repo: string, kind: CardDiscussKind, ctx: CardContext): Promise<CardContext> {
     const { item } = ctx;
     if (kind === "permission" && item.kind === "permission") {
-      const command = item.ask.subject ?? item.ask.pattern;
+      const command = shellCommandOf(item.ask);
       // A command that starts with a dash would read as an option of the CLI: the prompt then has no explain output.
       if (command && !command.startsWith("-") && deps.explain) {
         try { ctx.explain = await deps.explain(repo, item.ask.role, command); } catch (e) { ignore("the prompt says the explain output is not available", e); }
@@ -359,7 +378,7 @@ export function createDiscussion(deps: DiscussionDeps) {
       const ctx = await cardFacts(repo, kind, { repo, item, links });
       const titles = { issueTitle: links.find((l) => l.label === "Issue")?.title ?? null, prTitle: links.find((l) => l.label === "PR")?.title ?? null };
       const prompt = buildCardPrompt(kind, ctx, titles);
-      return open(api, { repo, checkout, prompt, idempotencyKey: cardDiscussionIdempotencyKey(repo, kind, key), title: `Discussion ${key}`, metadata: { repo, kind, key } });
+      return open(api, { repo, checkout, prompt, idempotencyKey: cardDiscussionIdempotencyKey(repo, kind, key, cardVersionOf(item)), title: `Discussion ${key}`, metadata: { repo, kind, key } });
     },
   };
 }

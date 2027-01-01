@@ -353,6 +353,36 @@ describe("apm.card.discuss", () => {
     assert.deepEqual(asked, []);
   });
 
+  it("explains only a shell command, never a tool label or the grant pattern", async () => {
+    for (const [subject, rule] of [["Edit src/a.ts", "default-ask"], ["Read /x", "default-ask"], ["Skill foo", "needs:tool/Skill"], ["mcp srv/tool", "default-ask"], [null, "default-ask"]] as const) {
+      const { api, created } = makeFakeApi();
+      const items = cards().map((c) => (c.key === "p:run-1:req-1" ? { ...c, ask: { ...ASK, subject, rule } } : c));
+      const asked: string[] = [];
+      await createDiscussion(cardDeps({ forYou: async () => ({ items: items as never, error: null }), explain: async (_r, _role, cmd) => { asked.push(cmd); return "x"; } })).startCard(api, "Owner/Repo", "permission", "p:run-1:req-1");
+      assert.deepEqual(asked, [], String(subject));
+      assert.match(String(created[0].prompt), /The explain output is not available\./);
+    }
+  });
+
+  it("opens a new session when the reason, head or approved head of a PR card changes", async () => {
+    const keyFor = async (mutate: (c: Record<string, unknown>) => Record<string, unknown>) => {
+      const { api, created } = makeFakeApi();
+      await createDiscussion(cardDeps({ forYou: async () => ({ items: cards().map(mutate) as never, error: null }) })).startCard(api, "Owner/Repo", kind, key);
+      return created[0].idempotencyKey;
+    };
+    let kind: CardDiscussKind = "pr";
+    let key = "pr:10";
+    const base = await keyFor((c) => c);
+    assert.equal(await keyFor((c) => c), base);
+    assert.notEqual(await keyFor((c) => (c.key === "pr:10" ? { ...c, code: "verify-failed", reason: "Verifier failed" } : c)), base);
+    kind = "mergeHold";
+    key = "pr:9";
+    const hold = await keyFor((c) => c);
+    assert.equal(await keyFor((c) => c), hold);
+    assert.notEqual(await keyFor((c) => (c.key === "pr:9" ? { ...c, entry: { ...ENTRY, head: "ccc" } } : c)), hold);
+    assert.notEqual(await keyFor((c) => (c.key === "pr:9" ? { ...c, entry: { ...ENTRY, approvedHead: "ddd" } } : c)), hold);
+  });
+
   it("does not change apm.decision.discuss", () => {
     assert.deepEqual(discussDecision.input.parse({ repo: "Owner/Repo", id: "dec-1" }), { repo: "Owner/Repo", id: "dec-1" });
     assert.equal(discussionIdempotencyKey("Owner/Repo", "dec-1"), "apm:discussion:owner/repo:dec-1");
