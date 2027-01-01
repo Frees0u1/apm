@@ -31,10 +31,15 @@ test("guidanceLines: the fixed frame surrounds the trimmed text (#2682 AC-3)", (
   assert.equal(lines.at(-1), GUIDANCE_FRAME.close);
 });
 
-test("GUIDANCE_SKILL_RULE: the six stand-alone skills carry it word for word and name the key for stand-alone runs only (#2684 AC-4)", () => {
+test("GUIDANCE_SKILL_RULE: the six stand-alone skills and all agents carry it word for word and name the key for stand-alone runs only (#2684 AC-4)", () => {
   for (const skill of ["apm-setup", "apm-request", "apm-work-issue", "apm-supervisor", "apm-polish-pr", "apm-plan-issue"]) {
     const text = fs.readFileSync(path.join(PACKAGE_ROOT, "skills", skill, "SKILL.md"), "utf8");
     assert.equal(text.split(GUIDANCE_SKILL_RULE).length - 1, 1, skill);
+  }
+  const agents = path.join(PACKAGE_ROOT, "agents");
+  for (const file of fs.readdirSync(agents).filter(name => name.endsWith(".md"))) {
+    const text = fs.readFileSync(path.join(agents, file), "utf8");
+    assert.equal(text.split(GUIDANCE_SKILL_RULE).length - 1, 1, file);
   }
   assert.match(GUIDANCE_SKILL_RULE, /when the engine did not start this run, run `apm-flow config get guidance`/);
   assert.match(GUIDANCE_SKILL_RULE, /When the engine started this run, do not read the key/);

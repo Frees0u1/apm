@@ -8,7 +8,7 @@ import test from "node:test";
 import YAML from "yaml";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { guidanceErrors, GUIDANCE_MAX_LENGTH } from "../shared/config-schema.mjs";
-import { GUIDANCE_FRAME, guidanceLines } from "../shared/guidance-rule.mjs";
+import { GUIDANCE_FRAME, GUIDANCE_SKILL_RULE, guidanceLines } from "../shared/guidance-rule.mjs";
 import { draftPrompt } from "../shared/request.ts";
 import { kitFormats } from "../server/formats.ts";
 import { guidanceDeltaLines, guidanceHash } from "../workflow/lib/engine/guidance-rule.mjs";
@@ -106,7 +106,9 @@ test("a repository with no guidance gets prompts byte-identical to no key and no
       const prompt = rolePrompt({ ...job, provider: "claude" }, "r1", withGuidance(value));
       assert.equal(prompt, plain, `${job.role} ${JSON.stringify(value)}`);
     }
-    assert.doesNotMatch(plain, /Kit for All|Repository guidance/, job.role);
+    // The verifier includes the fixed rule even when the repository has no guidance.
+    const content = job.role === "verifier" ? plain.replace(GUIDANCE_SKILL_RULE, "") : plain;
+    assert.doesNotMatch(content, /Kit for All|Repository guidance/, job.role);
   }
   const plainSupervisor = supervisorPrompt(SUP);
   assert.equal(supervisorPrompt({ ...SUP, guidance: "" }), plainSupervisor);

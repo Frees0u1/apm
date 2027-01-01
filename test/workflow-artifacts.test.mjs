@@ -131,7 +131,14 @@ test("prototype examples in fences and ordinary HTML pointers are not references
   const examples = "```yaml\n  prototype: true\n```\n~~~~\nPrototype: preview a/r1\n~~~\nPrototype: bad\n~~~~";
   assert.deepEqual(missingArtifacts([], [], examples + "\nPrototype: see docs/design/x.html"), []);
   assert.match(missingArtifacts([], [], examples, { design: true })[0], /needs/);
-  assert.match(missingArtifacts([], [], examples + "\nPrototype: bad")[0], /Invalid Prototype/);
+  assert.match(missingArtifacts([], [], examples + "\nPrototype: bad", { design: true })[0], /Invalid Prototype/);
+});
+
+test("an ordinary PR ignores every Prototype: line (#2779)", () => {
+  for (const value of ["https://example.com/x", "docs/x.html", "bad", "preview a/r0", "preview a/r1 extra", "see docs/design/x.html"]) {
+    assert.deepEqual(missingArtifacts([], [], "Prototype: " + value), [], value);
+  }
+  assert.match(missingArtifacts([], [], "Prototype: https://example.com/x\nCapture: invalid")[0], /Capture:/);
 });
 
 test("design drafts accept either reference and check both when present", () => {
@@ -144,14 +151,14 @@ test("design drafts accept either reference and check both when present", () => 
   assert.match(check("")[0], /Capture:.*Prototype:/);
   for (const design of [true, false]) {
     assert.match(check(prototype + "\nCapture: invalid", design)[0], /Capture:/);
-    for (const value of ["", "preview", "\npreview a/r1", "preview\na/r1", "preview a/r1 extra",
-      "https://example.org a/r1", "preview https://example.org/r1", "-bad a/r1", "preview _a/r1",
-      "preview a/r0", "preview a/r01", "preview a/R1", "preview a/r-1"]) {
-      const invalid = "Prototype: " + value;
-      assert.match(check(invalid, design)[0], /Prototype:/);
-      assert.match(check(capture + "\n" + invalid, design)[0], /Prototype:/);
-      assert.match(check(prototype + "\n" + invalid, design)[0], /Prototype:/);
-    }
+  }
+  for (const value of ["", "preview", "\npreview a/r1", "preview\na/r1", "preview a/r1 extra",
+    "https://example.org a/r1", "preview https://example.org/r1", "-bad a/r1", "preview _a/r1",
+    "preview a/r0", "preview a/r01", "preview a/R1", "preview a/r-1"]) {
+    const invalid = "Prototype: " + value;
+    assert.match(check(invalid)[0], /Prototype:/);
+    assert.match(check(capture + "\n" + invalid)[0], /Prototype:/);
+    assert.match(check(prototype + "\n" + invalid)[0], /Prototype:/);
   }
 });
 
