@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { GH_SIGNED_OUT, prImage, prSummary } from "../shared/contracts.ts";
 import { assetPath, imagesOf, PR_IMAGE_MAX_BYTES, readPrImage, type PrImageDeps } from "../server/pr-images.ts";
+import { groupedImagesOf } from "../server/pr-image-groups.ts";
+import { imageSummary } from "../scripts/screenshots/image-fixtures.ts";
+import { imageGroups } from "../client/pr-image-groups.ts";
+import { viewable } from "../client/image-viewer.ts";
 
 const REPO = "Acme/Widgets";
 const asset = (file: string, n = 7) => `https://github.com/acme/widgets/blob/pr-assets/pr-${n}/${file}?raw=true`;
@@ -251,4 +255,130 @@ test("the summary contract accepts a payload without images, and the RPC output 
   assert.equal(prImage.output.safeParse({ ok: false, reason: "missing" }).success, true);
   assert.equal(prImage.output.safeParse({ ok: false, reason: "other" }).success, false);
   assert.equal(prImage.input.safeParse({ repo: REPO, number: 7, index: -1 }).success, false);
+});
+
+// The groups of the body images (docs/design/pr-images-grouping.md §1).
+const img = (name: string) => `![${name}](${asset(`${name}.png`)})`;
+const shape = (body: string) => groupedImagesOf(body, REPO, 7).map((i) => {
+  const place = i.cell ? ` ${i.column ?? "-"}/${i.row ?? "-"} @${i.cell.row},${i.cell.column}` : "";
+  return `${i.index} ${i.caption} g${i.group.id}:${i.group.label ?? "-"}${i.group.table ? " table" : ""}${place}`;
+});
+
+test("the summary sends the places of the grouped images, and an older payload without them still parses (AC-10)", () => {
+  const base = { headSha: "a", stats: { additions: 1, deletions: 1, changedFiles: 1 }, checks: [], files: [], verdict: null, body: "" };
+  const images = groupedImagesOf(`## A\n\n| x | Before |\n|---|---|\n| one | ${img("b")} |`, REPO, 7);
+  assert.deepEqual(prSummary.output.parse({ ...base, images }).images, images);
+  assert.equal(prSummary.output.parse({ ...base, images: [{ index: 0, caption: "c", kind: "asset", url: asset("a.png") }] }).images[0]!.group, undefined);
+});
+
+test("the screenshot fixtures carry the places that the server pass gives for their bodies", () => {
+  for (const scenario of ["images-one-table", "images-tables"]) {
+    const { body, images } = imageSummary(scenario);
+    assert.deepEqual(groupedImagesOf(body, "acme/widgets", 51), images, scenario);
+  }
+});
+
+test("a pipe table groups its images by column and row, under the heading and the bold lead paragraph (AC-9)", () => {
+  const body = [
+    img("intro"), "## Design comparison", img("loose"), "",
+    "**390 × 844** · phone", "| View | Before | After |", "| :-- | --- | --: |", `| **English** light | ${img("b1")} | ${img("a1")} |`, `| zh-CN dark | | ${img("a2")} |`, "",
+    "after the table", img("tail"),
+    "### Plain ###", "| Before | After |", "|---|---|", `| ${img("b3")} | ${img("a3")} |`,
+  ].join("\n");
+  assert.deepEqual(shape(body), [
+    "0 intro g0:-",
+    "1 loose g1:Design comparison",
+    "2 b1 g2:Design comparison · 390 × 844 table Before/English light @0,1",
+    "3 a1 g2:Design comparison · 390 × 844 table After/English light @0,2",
+    "4 a2 g2:Design comparison · 390 × 844 table After/zh-CN dark @1,2",
+    "5 tail g3:Design comparison · 390 × 844",
+    "6 b3 g4:Plain table Before/- @0,0",
+    "7 a3 g4:Plain table After/- @0,1",
+  ]);
+});
+
+test("an HTML table and a table with no section label are groups; two tables under one label stay two groups", () => {
+  const body = [
+    "| a | b |", "|---|---|", `| ${img("p1")} | ${img("p2")} |`, "",
+    "<details><summary>Motion</summary>",
+    "<table>", "<tr><th>Frame</th><th>Normal</th></tr>", `<tr><td>00</td><td>${img("n0")}</td></tr>`, `<tr><td>06</td><td><img alt="n6" src="${asset("n6.png")}"></td></tr>`, "</table>",
+    "", "<table><tr><td>x</td><td>" + img("q1") + "</td></tr></table>", "</details>", img("after"),
+    "## Logs", "<details><summary>Run</summary>", img("run"), "</details>", img("end"),
+  ].join("\n");
+  assert.deepEqual(shape(body), [
+    "0 p1 g0:- table a/- @0,0",
+    "1 p2 g0:- table b/- @0,1",
+    "2 n0 g1:Motion table Normal/00 @0,1",
+    "3 n6 g1:Motion table Normal/06 @1,1",
+    "4 q1 g2:Motion table -/x @0,1",
+    "5 after g3:-",
+    "6 run g4:Logs · Run",
+    "7 end g5:Logs",
+  ]);
+});
+
+test("a table the pass cannot read gives loose images, and no image is lost or moved (AC-9)", () => {
+  const unreadable = [
+    ["- item", "  | a | b |", "  |---|---|", `  | x | ${img("list")} |`],
+    ["> | a | b |", "> |---|---|", `> | x | ${img("quote")} |`],
+    ["| a | b |", "|---|---|", `| x | ${img("wide")} | extra |`],
+    ["<table><tr><td><table><tr><td>" + img("nested") + "</td></tr></table></td></tr></table>"],
+    [`<table><tr><td colspan="2">${img("span")}</td></tr></table>`],
+    [`| ${Array.from({ length: 51 }, (_, k) => `c${k}`).join(" | ")} |`, `|${"---|".repeat(51)}`, `| ${img("many")} |`],
+    ["<table><tr><td>" + img("open")],
+  ];
+  for (const lines of unreadable) {
+    const body = ["## S", ...lines].join("\n");
+    const grouped = groupedImagesOf(body, REPO, 7);
+    assert.deepEqual(grouped.map(({ group: _g, column: _c, row: _r, cell: _p, ...rest }) => rest), imagesOf(body, REPO, 7), lines[0]);
+    assert.ok(grouped.every((i) => !i.group.table && i.group.label === "S" && !i.cell), lines[0]);
+  }
+});
+
+test("the pass places the images of the imagesOf scan by offset, also an <img> tag over two lines", () => {
+  const split = `<img alt="split"\n  src="${asset("split.png")}">`;
+  const body = ["## S", `<table><tr><th>A</th><th>B</th></tr><tr><td>${split}</td><td>${img("b")}</td></tr></table>`, split].join("\n");
+  assert.deepEqual(shape(body), ["0 split g0:S table A/- @0,0", "1 b g0:S table B/- @0,1", "2 split g1:S"]);
+  assert.deepEqual(groupedImagesOf(body, REPO, 7).map((i) => i.index), imagesOf(body, REPO, 7).map((i) => i.index));
+});
+
+test("an image in a header row is a loose image before the table; an HTML table with no <th> row has data rows only", () => {
+  assert.deepEqual(shape(["## S", `| A | ${img("head")} |`, "|---|---|", `| x | ${img("cell")} |`].join("\n")), [
+    "0 head g0:S", "1 cell g1:S table -/x @0,1",
+  ]);
+  assert.deepEqual(shape(["## S", `<table><tr><td>x</td><td>${img("first")}</td></tr><tr><td>y</td><td>${img("second")}</td></tr></table>`].join("\n")), [
+    "0 first g0:S table -/x @0,1", "1 second g0:S table -/y @1,1",
+  ]);
+  // An image between two data rows (outside a cell) splits the table into two groups, in body order.
+  assert.deepEqual(shape(["## S", `<table><tr><td>x</td><td>${img("one")}</td></tr>${img("out")}<tr><td>y</td><td>${img("two")}</td></tr></table>`].join("\n")), [
+    "0 one g0:S table -/x @0,1", "1 out g1:S", "2 two g2:S table -/y @1,1",
+  ]);
+});
+
+test("a table ends the loose group: a loose image after it starts a new group with the same label, and Next keeps the screen order", () => {
+  const body = ["## S", img("a"), "", "| V | Before |", "|---|---|", `| x | ${img("b")} |`, "", img("c")].join("\n");
+  assert.deepEqual(shape(body), ["0 a g0:S", "1 b g1:S table Before/x @0,1", "2 c g2:S"]);
+  const images = groupedImagesOf(body, REPO, 7);
+  const screen = imageGroups(images).flatMap((g) => (g.kind === "loose" ? g.images : g.rows.flatMap((r) => r.cells.flat())));
+  assert.deepEqual(screen.map((i) => i.index), viewable(images));
+});
+
+test("the first column labels no rows when it holds an image, and code never starts a table", () => {
+  assert.deepEqual(shape(["| A | B |", "|---|---|", `| ${img("a")} | ${img("b")} |`].join("\n")), [
+    "0 a g0:- table A/- @0,0", "1 b g0:- table B/- @0,1",
+  ]);
+  assert.deepEqual(shape(["```", "| A | B |", "|---|---|", "```", `| x | ${img("c")} |`].join("\n")), ["0 c g0:-"]);
+});
+
+test("the grouping pass stays fast on crafted bodies at the body size limit", () => {
+  const bodies = [
+    "|".repeat(65536), "| a |\n|---|\n".repeat(5461), "| a | b |\n|---|---|\n" + "| x | y |\n".repeat(6553),
+    "<table>".repeat(9362), "<tr><td>".repeat(8192), "<table><tr><td>".repeat(4369), "<td colspan=".repeat(5461),
+    "# a\n".repeat(16384), "**a**\n\n".repeat(9362), "<summary>".repeat(7281), `</details${" ".repeat(50)}`.repeat(1100),"[a](".repeat(16384), `| ${"<".repeat(4000)} |\n|---|\n`.repeat(16),
+    `| v | ${img("x")} |\n`.repeat(1500).replace(/^/, "| a | b |\n|---|---|\n"),
+  ];
+  for (const body of bodies) {
+    const ms = bestMs(() => { groupedImagesOf(body, REPO, 7); });
+    assert.ok(ms < 500, `${ms} ms on ${JSON.stringify(body.slice(0, 12))}`);
+  }
 });
