@@ -6,7 +6,9 @@ Today, **Review sheet images** shows one flat wrap of 112 × 84 thumbnails in bo
 
 ## 1. How the server reads the groups
 
-`imagesOf` in `server/pr-images.ts` keeps its output and its `index` values. A new pass (`groupedImagesOf` in `server/pr-image-groups.ts`) reads the same text: the body with its code blanked by `withoutCode`. The pass reads the body one line at a time. Every regular expression has a length limit, as the current scans have. The body is untrusted text from the PR author.
+`imagesOf` in `server/pr-images.ts` keeps its output and its `index` values. A new pass (`groupedImagesOf` in `server/pr-image-groups.ts`) reads the same text: the body with its code blanked by `withoutCode`. The pass reads the body one line at a time to find the labels and the tables. Every regular expression has a length limit, as the current scans have. The body is untrusted text from the PR author.
+
+The pass does not find the images again. It takes the images of the `imagesOf` scan (`scanImages`), each with its offset in the code-blanked text. It puts each image in its place by that offset: a table cell, or the loose group of its section. Thus an `<img>` tag over two lines counts once in both scans, and every image keeps its `index`.
 
 The pass finds these parts:
 
@@ -16,7 +18,7 @@ The pass finds these parts:
    - The `<summary>` text of a `<details>` block. After the `</details>`, the heading label applies again.
    A new heading clears the bold label of the heading above it.
 2. **Pipe table.** A header row with `|` cells, followed by a delimiter row (`|---|`). The table ends as in GitHub Flavored Markdown. The end is the first blank line, or a line that starts another block: a heading, a list, a quote or a fence.
-3. **HTML table.** A `<table>` to its `</table>`. Rows are `<tr>`. Header cells are the `<th>` cells of the first row. Data cells are `<td>`.
+3. **HTML table.** A `<table>` to its `</table>`. Rows are `<tr>`. The first row is the header row when it has a `<th>` cell. Else the table has no header row, and every row is a data row.
 4. **Caption.** The alt text of each image. It stays the name of the image.
 
 For each table:
@@ -27,6 +29,9 @@ For each table:
 - **Group label.** The section label above the table. A table with no section label gets `Table <n>` (zh-CN: `表 <n>`). `<n>` counts the table groups with images, in body order. The client counts them, so the server sends `label: null` for such a table. Two tables under the same label get that label each. Their bold labels usually tell them apart.
 
 An image outside any table goes to a **loose group** with its section label. Loose images before any section label form a group with no label, at the top.
+
+- A table ends the current loose group. A loose image after the table starts a new loose group, also when its section label is the same. Thus the groups show in body order, and Previous and Next never jump back over a table.
+- An image in a header row, or outside a data cell, is a loose image of the section. It goes to a loose group at its place in body order. An image in a header row thus shows in a loose group before its table.
 
 The pass does not read these tables. Their images become loose images of their section:
 

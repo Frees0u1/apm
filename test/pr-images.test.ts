@@ -5,6 +5,8 @@ import { GH_SIGNED_OUT, prImage, prSummary } from "../shared/contracts.ts";
 import { assetPath, imagesOf, PR_IMAGE_MAX_BYTES, readPrImage, type PrImageDeps } from "../server/pr-images.ts";
 import { groupedImagesOf } from "../server/pr-image-groups.ts";
 import { imageSummary } from "../scripts/screenshots/image-fixtures.ts";
+import { imageGroups } from "../client/pr-image-groups.ts";
+import { viewable } from "../client/image-viewer.ts";
 
 const REPO = "Acme/Widgets";
 const asset = (file: string, n = 7) => `https://github.com/acme/widgets/blob/pr-assets/pr-${n}/${file}?raw=true`;
@@ -299,6 +301,30 @@ test("a table the pass cannot read gives loose images, and no image is lost or m
     assert.deepEqual(grouped.map(({ group: _g, column: _c, row: _r, cell: _p, ...rest }) => rest), imagesOf(body, REPO, 7), lines[0]);
     assert.ok(grouped.every((i) => !i.group.table && i.group.label === "S" && !i.cell), lines[0]);
   }
+});
+
+test("the pass places the images of the imagesOf scan by offset, also an <img> tag over two lines", () => {
+  const split = `<img alt="split"\n  src="${asset("split.png")}">`;
+  const body = ["## S", `<table><tr><th>A</th><th>B</th></tr><tr><td>${split}</td><td>${img("b")}</td></tr></table>`, split].join("\n");
+  assert.deepEqual(shape(body), ["0 split g0:S table A/- @0,0", "1 b g0:S table B/- @0,1", "2 split g1:S"]);
+  assert.deepEqual(groupedImagesOf(body, REPO, 7).map((i) => i.index), imagesOf(body, REPO, 7).map((i) => i.index));
+});
+
+test("an image in a header row is a loose image before the table; an HTML table with no <th> row has data rows only", () => {
+  assert.deepEqual(shape(["## S", `| A | ${img("head")} |`, "|---|---|", `| x | ${img("cell")} |`].join("\n")), [
+    "0 head g0:S", "1 cell g1:S table -/x @0,1",
+  ]);
+  assert.deepEqual(shape(["## S", `<table><tr><td>x</td><td>${img("first")}</td></tr><tr><td>y</td><td>${img("second")}</td></tr></table>`].join("\n")), [
+    "0 first g0:S table -/x @0,1", "1 second g0:S table -/y @1,1",
+  ]);
+});
+
+test("a table ends the loose group: a loose image after it starts a new group with the same label, and Next keeps the screen order", () => {
+  const body = ["## S", img("a"), "", "| V | Before |", "|---|---|", `| x | ${img("b")} |`, "", img("c")].join("\n");
+  assert.deepEqual(shape(body), ["0 a g0:S", "1 b g1:S table Before/x @0,1", "2 c g2:S"]);
+  const images = groupedImagesOf(body, REPO, 7);
+  const screen = imageGroups(images).flatMap((g) => (g.kind === "loose" ? g.images : g.rows.flatMap((r) => r.cells.flat())));
+  assert.deepEqual(screen.map((i) => i.index), viewable(images));
 });
 
 test("the first column labels no rows when it holds an image, and code never starts a table", () => {
