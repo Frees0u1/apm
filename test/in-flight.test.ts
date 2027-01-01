@@ -161,7 +161,7 @@ test("#2796 AC-4/AC-5: the row press and the expand control are siblings; the ta
   assert.match(control, /\{ "aria-controls": controls \}/, "the control names the open details");
   assert.match(src, /<Animated\.View nativeID=\{id\}/, "the details carry the id that the control names");
   assert.equal(t("inFlight.row.details", { pr: 63 }), "Details of PR #63", "one stable label");
-  assert.match(control, /width: 44, minHeight: 44, alignSelf: "stretch"/, "a 44 px column, the full height of the row");
+  assert.match(control, /width: 44, minHeight: 44, alignSelf: "stretch"/, "a 44 px column, the full height of lines 1 and 2");
   const view = src.slice(src.indexOf("function InFlightRowView("), src.indexOf("function Row("));
   assert.match(view, /inFlightFacts\(\{ stage: row\.stage, merge: row\.merge, now, t, wait: row\.wait, timeZone, locale: getLanguage\(\) \}\)/);
   assert.match(view, /inFlightFullText\(row\.stage, row\.merge, now, t, row\.wait\)/, "the row label keeps the full joined text");
