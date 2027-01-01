@@ -10,7 +10,7 @@ import { ignore } from "../shared/ignore.mjs";
 import { settingsPath } from "../workflow/lib/config/paths.mjs";
 import { experimentDir } from "../workflow/lib/eva-gate.mjs";
 import { checkIntake } from "../scripts/eva/experiments/intake.mjs";
-import { JOURNAL_FILE, PAUSE_FILE, SIMULATED_FILE, createSimulatedPublisher, issueDraft, journalLineage, journalOpenWork, publishProposal, readJournal, readPause } from "../scripts/eva/experiments/intake-journal.mjs";
+import { DEFAULT_MAX_ATTEMPTS, JOURNAL_FILE, JOURNAL_KIND, JOURNAL_VERSION, MAX_ATTEMPTS_LIMIT, PAUSE_FILE, PAUSE_KIND, SIMULATED_FILE, SIMULATED_KIND, createSimulatedPublisher, issueDraft, journalLineage, journalOpenWork, publishProposal, readJournal, readPause } from "../scripts/eva/experiments/intake-journal.mjs";
 import { createFakePublisher } from "./eva-intake-fake-publisher.mjs";
 
 const SLUG = "acme/gadgets";
@@ -164,6 +164,16 @@ test("AC-3: a clear pause with a failing lookup pauses again", async () => {
   assert.equal(pub.calls.create, 1);
 });
 
+test("an unreadable findByKey answer is uncertain: the run pauses and makes no second create", async () => {
+  const pub = createFakePublisher({ create: ["timeout"] });
+  const find = pub.findByKey;
+  pub.findByKey = async (k) => ((await find(k)) ?? {});
+  const r = await run(proposal("k1"), pub);
+  assert.equal(r.status, "paused");
+  assert.match(r.reason, /unreadable/);
+  assert.equal(pub.calls.create, 1);
+});
+
 test("maxAttempts is an integer from 1 to 3", async () => {
   for (const bad of [0, 4, 1.5, "2"]) await assert.rejects(() => run(proposal("k1"), createFakePublisher(), { maxAttempts: bad }), /maxAttempts/);
 });
@@ -306,6 +316,17 @@ test("AC-8: the simulated publisher keeps its issues under experimentDir and fin
 test("AC-8: the simulated publisher calls no network and no gh", () => {
   const text = fs.readFileSync(new URL("../scripts/eva/experiments/intake-journal.mjs", import.meta.url), "utf8");
   assert.doesNotMatch(text, /from "node:(http|https|net|child_process|dns|tls)"|\bfetch\(|\bspawn|\bexec/);
+});
+
+test("the files carry their version and kind, and the attempt limits are as the spec says", async () => {
+  const pub = createSimulatedPublisher({ env, slug: SLUG });
+  await run(proposal("k1"), pub);
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(dirOf(), f), "utf8"));
+  assert.deepEqual([read(JOURNAL_FILE).v, read(JOURNAL_FILE).kind], [JOURNAL_VERSION, JOURNAL_KIND]);
+  assert.deepEqual([read(SIMULATED_FILE).v, read(SIMULATED_FILE).kind], [JOURNAL_VERSION, SIMULATED_KIND]);
+  await run(proposal("k2"), createFakePublisher({ create: ["timeout"], find: ["fail"] }));
+  assert.deepEqual([read(PAUSE_FILE).v, read(PAUSE_FILE).kind], [JOURNAL_VERSION, PAUSE_KIND]);
+  assert.deepEqual([DEFAULT_MAX_ATTEMPTS, MAX_ATTEMPTS_LIMIT], [2, 3]);
 });
 
 test("issueDraft is pure and asks for a regression test", () => {

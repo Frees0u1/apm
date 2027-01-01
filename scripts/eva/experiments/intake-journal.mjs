@@ -181,7 +181,10 @@ class Publication {
   async lookup() {
     try {
       const r = await this.publisher.findByKey(this.key, { signal: this.ctx.signal });
-      return { issue: r && Number.isSafeInteger(r.issue) ? r.issue : null };
+      if (r === null) return { issue: null };
+      // An answer that is neither null nor an issue number is not "not found": it is uncertain.
+      if (!Number.isSafeInteger(r?.issue)) return { failed: "the publisher gave an unreadable answer" };
+      return { issue: r.issue };
     } catch (e) {
       if (this.ctx.signal?.aborted) throw e;
       return { failed: e?.message ?? String(e) };
