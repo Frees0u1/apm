@@ -227,11 +227,11 @@ export function pidAlive(pid) {
 
 // Makes the lock file with its content already in it: the pid goes into a scratch file, and a hard link gives it the lock name.
 // `link` fails with EEXIST when the lock exists, so the lock is never visible without its pid. Returns true when it was made.
-function createLock(dir, file, pid) {
+function createLock(dir, file, pid, io) {
   const tmp = guardWrite(dir, path.join(dir, `.replay.lock.${crypto.randomBytes(4).toString("hex")}.tmp`));
   fs.writeFileSync(tmp, `${pid}\n`, { flag: "wx" });
   try {
-    fs.linkSync(tmp, file);
+    io.link(tmp, file);
     return true;
   } catch (e) {
     if (e?.code === "EEXIST") return false;
@@ -246,13 +246,15 @@ function createLock(dir, file, pid) {
 // shortcut: two invocations that take over the same stale lock at the same moment can both win; a replay is a manual command and
 // the library is sequential, so the pid check is the whole protection.
 // Returns { release, tookOver }. `release` removes the file only when it still holds this pid.
-export function acquireLock({ env = process.env, slug, pid = process.pid, alive = pidAlive } = {}) {
+export function acquireLock({ env = process.env, slug, pid = process.pid, alive = pidAlive, io: ioOverride = {} } = {}) {
+  // `io` lets a test stop between the failed create and the read of the lock.
+  const io = { link: fs.linkSync, read: fs.readFileSync, ...ioOverride };
   const dir = experimentDir({ env, slug, capability: "replay" });
   fs.mkdirSync(dir, { recursive: true });
   const file = guardWrite(dir, path.join(dir, LOCK_FILE));
   let tookOver = false;
   for (let tries = 0; tries < 5; tries++) {
-    if (createLock(dir, file, pid)) {
+    if (createLock(dir, file, pid, io)) {
       return {
         tookOver,
         release() {
@@ -266,7 +268,7 @@ export function acquireLock({ env = process.env, slug, pid = process.pid, alive 
     }
     let text;
     try {
-      text = fs.readFileSync(file, "utf8");
+      text = io.read(file, "utf8");
     } catch (e) {
       // The holder released the lock between the failed create and this read: create it again.
       if (e?.code === "ENOENT") continue;

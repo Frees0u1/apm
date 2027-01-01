@@ -100,6 +100,19 @@ export function killTracked() {
   }
 }
 
+// The first SIGINT, SIGTERM or SIGHUP aborts the run: the library stops its children and the command releases the lock.
+// A second signal ends the children at once and exits with 130, so no detached child group outlives the command.
+export function handleSignals({ proc, ctl, exit }) {
+  let signals = 0;
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    proc.on(sig, () => {
+      if (++signals === 1) return ctl.abort(new Error(`cancelled (${sig})`));
+      killTracked();
+      return exit(130);
+    });
+  }
+}
+
 // Stops the run at once when the grant is revoked while a child runs, not at the next step. Returns the timer handle.
 function watchGrant({ env, timers }, slug, ctl) {
   return timers.setInterval(() => {
@@ -189,15 +202,6 @@ export async function main(argv, deps = {}) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
   const ctl = new AbortController();
-  // The first SIGINT, SIGTERM or SIGHUP aborts the run: the library stops its children and the command releases the lock.
-  // A second signal ends the children at once and exits, so no detached child group outlives the command.
-  let signals = 0;
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    process.on(sig, () => {
-      if (++signals === 1) return ctl.abort(new Error(`cancelled (${sig})`));
-      killTracked();
-      process.exit(130);
-    });
-  }
+  handleSignals({ proc: process, ctl, exit: (code) => process.exit(code) });
   main(process.argv.slice(2), { signal: ctl.signal }).then((code) => process.exit(code));
 }

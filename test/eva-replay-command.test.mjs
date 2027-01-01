@@ -11,7 +11,7 @@ import test, { afterEach, beforeEach } from "node:test";
 import { main } from "../scripts/eva/replay.mjs";
 import { scanLinks } from "../scripts/eva/doc-links.mjs";
 import { caseId } from "../scripts/eva/experiments/cases.mjs";
-import { DEFAULT_REPLAY_LIMITS, createMeter, limitedCommand, probeEngine, readLedger, resolveLimits } from "../scripts/eva/experiments/replay-limits.mjs";
+import { DEFAULT_REPLAY_LIMITS, acquireLock, createMeter, limitedCommand, probeEngine, readLedger, resolveLimits } from "../scripts/eva/experiments/replay-limits.mjs";
 import { settingsPath, stateDirOf } from "../workflow/lib/config/paths.mjs";
 import { experimentDir } from "../workflow/lib/eva-gate.mjs";
 
@@ -463,7 +463,8 @@ test("a live lock refuses a second run and the prune, and a stale lock is taken 
   assert.equal(fs.existsSync(lock), false);
 });
 
-test("a lock with no valid pid is taken over, the lock is never made empty and no scratch file stays", async () => {
+test("a lock with no valid pid is taken over by the run and by the prune", async () => {
+  // Behavior test: the old code took these over too, so this is no evidence for the fix. The next two tests are.
   const lock = path.join(dir(), "replay.lock");
   for (const text of ["", "garbage\n", "0\n"]) {
     fs.writeFileSync(lock, text);
@@ -471,15 +472,74 @@ test("a lock with no valid pid is taken over, the lock is never made empty and n
     assert.equal(r.code, 0, `${JSON.stringify(text)}: ${r.err}`);
     assert.match(r.out, /and a stale lock/);
   }
-  // The pid goes into a scratch file first and a hard link gives it the lock name, so the lock always holds its pid.
-  const seen = [];
-  const acquire = (await import("../scripts/eva/experiments/replay-limits.mjs")).acquireLock;
-  const held = acquire({ env, slug: SLUG });
-  seen.push(fs.readFileSync(lock, "utf8"));
-  assert.equal(seen[0], `${process.pid}\n`);
-  assert.deepEqual(names(dir()).filter((n) => n.startsWith(".replay.lock.")), []);
+});
+
+test("the lock is made by a hard link of a finished scratch file, so it never exists without its pid, and a run that races in during the link is refused", () => {
+  const lock = path.join(dir(), "replay.lock");
+  const steps = [];
+  const io = {
+    link: (tmp, file) => {
+      // At this moment the lock does not exist yet, and the scratch file already holds the whole pid.
+      steps.push(["before link", fs.existsSync(file), fs.readFileSync(tmp, "utf8")]);
+      fs.linkSync(tmp, file);
+      steps.push(["after link", fs.readFileSync(file, "utf8")]);
+    },
+  };
+  const held = acquireLock({ env, slug: SLUG, io });
+  assert.deepEqual(steps, [["before link", false, `${process.pid}\n`], ["after link", `${process.pid}\n`]]);
+  assert.deepEqual(names(dir()).filter((n) => n.startsWith(".replay.lock.")), [], "no scratch file stays");
   held.release();
   assert.equal(fs.existsSync(lock), false);
+  // A second invocation that starts between the scratch write and the link wins the name. The first one sees the pid of the
+  // second in a whole file, and refuses.
+  const racing = {
+    link: (tmp, file) => {
+      const second = acquireLock({ env, slug: SLUG, pid: 424242, alive: () => true });
+      assert.ok(second.tookOver === false);
+      fs.linkSync(tmp, file);
+    },
+  };
+  assert.throws(() => acquireLock({ env, slug: SLUG, io: racing, alive: () => true }), /another replay run holds replay\.lock \(pid 424242\)/);
+  assert.equal(fs.readFileSync(lock, "utf8"), "424242\n");
+});
+
+test("a lock that the holder removes between the failed create and the read is created again, with no raw ENOENT", () => {
+  const lock = path.join(dir(), "replay.lock");
+  fs.writeFileSync(lock, "424242\n");
+  let reads = 0;
+  const io = {
+    read: (file, enc) => {
+      // The holder releases here: the lock is gone when this call reads it.
+      if (reads++ === 0) fs.rmSync(file);
+      return fs.readFileSync(file, enc);
+    },
+  };
+  const held = acquireLock({ env, slug: SLUG, io, alive: () => true });
+  assert.equal(reads, 1);
+  assert.equal(held.tookOver, false);
+  assert.equal(fs.readFileSync(lock, "utf8"), `${process.pid}\n`);
+  held.release();
+});
+
+test("the signal handlers: the first SIGINT, SIGTERM or SIGHUP aborts the run, the second kills the tracked groups and exits with 130", async () => {
+  const { handleSignals, liveChildren } = await import("../scripts/eva/replay.mjs");
+  for (const [first, second] of [["SIGINT", "SIGINT"], ["SIGTERM", "SIGHUP"], ["SIGHUP", "SIGTERM"]]) {
+    const proc = new EventEmitter();
+    const ctl = new AbortController();
+    const exits = [];
+    const child = new FakeChild();
+    liveChildren.add(child);
+    handleSignals({ proc, ctl, exit: (code) => exits.push(code) });
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) assert.equal(proc.listenerCount(sig), 1, sig);
+    proc.emit(first);
+    assert.equal(ctl.signal.aborted, true);
+    assert.match(String(ctl.signal.reason.message), new RegExp(`cancelled \\(${first}\\)`));
+    assert.deepEqual([exits, child.kills], [[], []], "the first signal only aborts");
+    proc.emit(second);
+    assert.deepEqual(exits, [130]);
+    assert.deepEqual(child.kills, ["SIGKILL"]);
+    liveChildren.delete(child);
+  }
 });
 
 test("a second signal ends the process groups of the tracked children at once", async () => {
