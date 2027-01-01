@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { handoverAssignment, handoverReport, layoutAssignment, MATURE_TARGET_PER_CELL } from "../workflow/lib/handover-experiment.mjs";
+import { FAIL_CAUSE_NAMES, failCause, handoverAssignment, handoverReport, layoutAssignment, MATURE_TARGET_PER_CELL, RULES_TARGET_PER_ARM, rulesReport as rulesReportOf } from "../workflow/lib/handover-experiment.mjs";
 
 const HOUR = 36e5;
 const base = Date.UTC(2026, 11, 1);
@@ -291,4 +291,133 @@ test("rules experiment: the issue comes from the branch, its dashed form or the 
   assert.equal(evidenceRequired(on, "acme/project", `agent-issue-${control}`), false);
   assert.equal(evidenceRequired(on, "acme/project", "feature/x", `Closes #${control}`), false);
   assert.equal(evidenceRequired(on, "acme/project", "feature/x", ""), true);
+});
+
+// rulesReport with the positional inputs of the fixtures below.
+const rulesReport = (runs, events, usage, decisions, commits, options) => rulesReportOf(runs, { events, usage, decisions, commits, ...options });
+const rulesArm = (arm) => ({ version: "handover-rules-v1", arm });
+const rr = (run, issue, n, phase, arm, extra = {}) => ({
+  run, role: "implementer", phase, ref: { issue, pr: n === 1 ? null : issue + 100 },
+  times: { started: day(n), ended: day(n) }, profile: "p", provider: "claude", model: "m", thinking: "medium",
+  ...(arm ? { handoverRulesExperiment: rulesArm(arm) } : {}), ...extra,
+});
+const verifier = (run, issue, n, status, summary = "", extra = {}) => ({
+  run, role: "verifier", phase: "verify", ref: { issue: null, pr: issue + 100 }, times: { started: day(n), ended: day(n) },
+  result: { status, summary }, ...extra,
+});
+
+test("failCause gives the first matching class and other for the rest", () => {
+  assert.equal(failCause("The failed-before statement is missing"), "failed-before");
+  assert.equal(failCause("Ponytail-review ran on a stale head; the Self-review range is wrong"), "self-review");
+  assert.equal(failCause("The final head is not the tested commit in artifacts"), "final-head");
+  assert.equal(failCause("AC-2 is not met: no command runs it"), "unmet-ac");
+  assert.equal(failCause("Unmet AC with no command"), "unmet-ac");
+  assert.equal(failCause("The docs drift from the code"), "docs-drift");
+  assert.equal(failCause("Something else"), "other");
+  assert.equal(failCause(undefined), "other");
+  assert.deepEqual(FAIL_CAUSE_NAMES, ["failed-before", "self-review", "final-head", "unmet-ac", "docs-drift", "other"]);
+  assert.equal(RULES_TARGET_PER_ARM, 83);
+});
+
+test("rulesReport enrolls, matures and counts pending and mixed issues, with a known z", () => {
+  const runs = [
+    rr("c1", 1, 1, "implement", "control"), rr("c1b", 1, 2, "revise", "control"),
+    verifier("v1a", 1, 2, "fail", "Self-review range is stale"),
+    verifier("v1b", 1, 2, "fail", "Failed-before statement missing"),
+    verifier("v1c", 1, 3, "pass"),
+    verifier("v1x", 1, 2, "fail", "stale", { reconciliation: { status: "mismatch" } }),
+    rr("c2", 2, 1, "implement", "control"), verifier("v2", 2, 2, "pass"),
+    rr("c7", 7, 8, "implement", "control"),
+    rr("t3", 3, 1, "implement", "treatment"), verifier("v3", 3, 2, "pass"),
+    rr("t4", 4, 1, "implement", "treatment"), verifier("v4", 4, 2, "pass"),
+    rr("m5", 5, 1, "implement", "treatment"), rr("m5b", 5, 2, "revise", "control"),
+    rr("o6", 6, 1, "implement", null), rr("o6b", 6, 2, "revise", "treatment"),
+  ];
+  const events = [1, 2, 3, 4].map((issue) => ({ kind: "merged", issue, pr: issue + 100, sha: `sha${issue}`, at: day(3) }));
+  const report = rulesReport(runs, events, [], [], [], { now: Date.parse(day(10)) });
+  const { control: c, treatment: t } = report.arms;
+  assert.deepEqual([c.enrolled, c.mature, c.pending, c.mixed, c.merged], [3, 2, 1, 0, 2]);
+  assert.deepEqual([t.enrolled, t.mature, t.pending, t.mixed, t.merged], [3, 2, 0, 1, 2]);
+  assert.equal(c.fails, 2);
+  assert.equal(c.failsPerIssue, 1);
+  assert.equal(c.failsSd, Math.sqrt(2));
+  assert.equal(t.failsPerIssue, 0);
+  assert.deepEqual([c.causes["self-review"], c.causes["failed-before"], c.causes.other], [1, 1, 0]);
+  assert.equal(c.firstPassRate, 0.5);
+  assert.equal(t.firstPassRate, 1);
+  assert.equal(report.h1.difference, -1);
+  assert.equal(report.h1.z, -1);
+  assert.deepEqual(report.target, { perArm: 83, arms: { control: 2, treatment: 2 }, reached: false });
+});
+
+test("rulesReport gives null z below two mature issues, and an empty study with no arm records", () => {
+  const one = rulesReport([rr("c", 1, 1, "implement", "control"), rr("t", 2, 1, "implement", "treatment")], [], [], [], [], { now: Date.parse(day(10)) });
+  assert.equal(one.arms.control.mature, 1);
+  assert.equal(one.h1.z, null);
+  assert.equal(one.arms.control.failsSd, null);
+  const off = rulesReport([rr("c", 1, 1, "implement", null), verifier("v", 1, 2, "fail", "x")], [], [], [], [], { now: Date.parse(day(10)) });
+  for (const arm of Object.values(off.arms)) {
+    assert.deepEqual([arm.enrolled, arm.mature, arm.pending, arm.mixed, arm.merged, arm.fails], [0, 0, 0, 0, 0, 0]);
+    assert.equal(arm.firstPassRate, null);
+    assert.equal(arm.failsPerIssue, null);
+  }
+  assert.equal(off.h1.z, null);
+  assert.deepEqual(off.breaches, []);
+});
+
+test("rulesReport guardrails: rise above 20%, revert window, open findings, stalls and the manual false block", () => {
+  const runs = [
+    rr("c1", 1, 1, "implement", "control"), rr("c1b", 1, 2, "revise", "control"), rr("c2", 2, 1, "implement", "control"),
+    rr("t3", 3, 1, "implement", "treatment"), rr("t3b", 3, 2, "revise", "treatment"), rr("t3c", 3, 3, "revise", "treatment"),
+    rr("t4", 4, 1, "implement", "treatment"), rr("t4b", 4, 2, "revise", "treatment"), rr("t4c", 4, 3, "revise", "treatment"),
+    { run: "rv1", role: "reviewer", ref: { issue: null, pr: 101 }, times: { started: day(1), ended: day(1) }, result: { findings: [{ file: "a" }] } },
+    { run: "rv3", role: "reviewer", ref: { issue: null, pr: 103 }, times: { started: day(3), ended: day(3) }, result: { findings: [{ file: "a" }] } },
+  ];
+  const events = [1, 2, 3, 4].map((issue) => ({ kind: "merged", issue, pr: issue + 100, sha: `sha${issue}`, at: day(3) }))
+    .concat([{ kind: "stall", issue: 4, at: day(2) }]);
+  const usage = runs.filter((r) => r.role === "implementer").map((r) => ({ run: r.run, usd: 1 }));
+  const commits = [
+    { sha: "r1", at: day(6), subject: "Revert x", body: "This reverts commit sha1." },
+    { sha: "r2", at: day(20), subject: "Revert x", body: "This reverts commit sha2." },
+    { sha: "r4", at: day(20), subject: 'Revert "Feature (#104)"', body: "" },
+  ];
+  const report = rulesReport(runs, events, usage, [], commits, { now: Date.parse(day(40)) });
+  const g = report.guardrails;
+  assert.deepEqual([g.turns.control.num, g.turns.control.den, g.turns.treatment.num, g.turns.treatment.den], [3, 2, 6, 2]);
+  assert.equal(g.turns.changePercent, 100);
+  assert.equal(g.cost.changePercent, 100);
+  assert.equal(g.hours.changePercent, 0);
+  assert.deepEqual([g.reverts.control.num, g.reverts.control.den, g.reverts.treatment.num, g.reverts.treatment.den], [1, 2, 0, 2]);
+  assert.deepEqual([g.findings.control.num, g.findings.control.den, g.findings.treatment.num, g.findings.treatment.den], [0, 1, 1, 1]);
+  assert.deepEqual([g.stalls.treatment.num, g.stalls.treatment.den], [1, 2]);
+  assert.deepEqual(g.falseBlock, { manual: true, treatment: { num: null, den: 2 } });
+  assert.deepEqual(report.breaches, ["findings", "turns", "cost", "stalls"]);
+  // A merge younger than 7 days has no revert verdict yet.
+  const young = rulesReport(runs, events, usage, [], commits, { now: Date.parse(day(10)) });
+  assert.equal(young.guardrails.reverts.control.den, 0);
+  assert.equal(young.arms.control.pendingReverts, 2);
+  // Fewer treatment turns than control is no breach.
+  const fewer = rulesReport(runs.filter((r) => !/^t\dc?b?$/.test(r.run) || /^t\d$/.test(r.run)), events, usage, [], commits, { now: Date.parse(day(40)) });
+  assert.ok(fewer.guardrails.turns.changePercent < 0);
+  assert.ok(!fewer.breaches.includes("turns"));
+  // Git history is unavailable.
+  const noGit = rulesReport(runs, events, usage, [], null, { now: Date.parse(day(40)) });
+  assert.equal(noGit.guardrails.reverts.control.den, 0);
+  assert.match(noGit.warnings.join("\n"), /Git history was not available/);
+});
+
+test("rulesReport counts maintainer decisions and blocked issues, and warns when the treatment rules hash drifts", () => {
+  const runs = [
+    rr("c1", 1, 1, "implement", "control", { experimentVersion: { rules: "aaa" } }),
+    rr("t2", 2, 1, "implement", "treatment", { experimentVersion: { rules: "h1" }, result: { status: "needs-user" } }),
+    rr("t2b", 2, 2, "revise", "treatment", { experimentVersion: { rules: "h2" } }),
+  ];
+  const decisions = [{ ref: { issue: 2 }, at: day(2), key: "blocked:2" }, { ref: { pr: 102 }, at: day(2), key: "ask" }, { ref: { issue: 2 }, at: day(-1), key: "old" }];
+  const report = rulesReport(runs, [], [], decisions, [], { now: Date.parse(day(10)), since: Date.parse(day(0)) });
+  assert.deepEqual([report.guardrails.decisions.treatment.num, report.guardrails.decisions.treatment.den], [2, 1]);
+  assert.deepEqual([report.guardrails.blocked.treatment.num, report.guardrails.blocked.treatment.den], [1, 1]);
+  assert.ok(report.breaches.includes("decisions"));
+  assert.ok(report.breaches.includes("blocked"));
+  assert.match(report.warnings.join("\n"), /2 rules hashes in the treatment arm \(h1, h2\)/);
+  assert.equal(report.arms.control.rulesHashes.length, 1);
 });
