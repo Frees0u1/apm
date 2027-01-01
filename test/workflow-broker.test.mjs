@@ -1579,6 +1579,15 @@ test("broker: sed -n prints, a user skill's script and a read redirected into th
     assert.deepEqual([askl("implementer", c).decision, askl("implementer", c).rule], ["approve", "rule:local-command"], c);
     assert.deepEqual([askl("verifier", c).decision, askl("verifier", c).rule], ["approve", "rule:skill-script"], `read-only roles run a skill script: ${c}`);
   }
+  // A `word: text` label in a `--steps` value is plain text, not a URL; real URLs stay held.
+  const shoot = (arg) => `node ~/.claude/skills/oil/scripts/shoot.mjs docs/a.html ${arg} --out .apm/tmp/x`;
+  const steps = shoot("--steps \"expand: click [aria-label=\\\"Show details of PR #2609\\\"]\"");
+  assert.deepEqual([askl("implementer", steps).decision, askl("implementer", steps).rule], ["approve", "rule:local-command"], steps);
+  assert.deepEqual([askl("verifier", steps).decision, askl("verifier", steps).rule], ["approve", "rule:skill-script"], steps);
+  for (const a of ["https://x", "\"https: //x\"", "\"http:\t//x\"", "\"data: text/html,x\"", "ws://h", "--url=https://x", "\"javascript: x\"", "custom:x", "\"--steps=save: /tmp/x\"", "\"save: /tmp/x\""]) {
+    assert.equal(askl("implementer", shoot(a)).decision, "pending", a);
+  }
+  assert.equal(askl("implementer", shoot(`"file://${wt}/docs/a.html"`)).decision, "approve", "file URL in the worktree");
   // Only the script position counts, only kit paths, and $PWD only while the line stays in the worktree.
   for (const c of [
     "rm -rf ~/.claude/skills/oil", "cp a.ts ~/.claude/skills/oil/x.mjs", "node ~/.claude/skills/oil/scripts/check.mjs --out ~/.claude/skills/oil",
