@@ -19,6 +19,7 @@ const COMMON = [
   "apm-flow status --json",
   "apm-flow doctor --offline",
   "apm-flow config",
+  "apm-flow version --root",
   "apm-flow report template --role verifier --status pass --pr 5 --head abc123",
 ];
 const WRITER = [

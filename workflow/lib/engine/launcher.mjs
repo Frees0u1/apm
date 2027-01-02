@@ -378,7 +378,7 @@ export function reportContract(job, run, stablePrefix = false) {
     "Use repository-relative paths for files; never put a local home path, a token or a private machine detail in your report. The privacy guard refuses such text and the engine sends it back to you.",
   ];
   const envelope = [
-    `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
+    `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (\`<kit>/workflow/spec/report.md\`; \`<kit>\` is the package root of the installed kit; \`apm-flow version --root\` prints it). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
     ...(OPTION_ROLES.includes(job.role) ? ["For a maintainer decision, end with a needs-user report containing the question and any options. Do not also open a native question widget. The engine delivers the answer in a later turn."] : []),
   ];
   // The pointer must resolve in every repository APM manages: the kit's spec files are not in its worktree, the CLI is.

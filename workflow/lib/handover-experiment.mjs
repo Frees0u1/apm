@@ -22,7 +22,7 @@ export const PREFLIGHT_LINES = (reviewerFindings, { skills = false, selfReview =
   ...(selfReview ? [
     "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
     `- Confirm that \`${skill}\` ran on the range of the latest Self-review entry, and that the entry names the tool, the range and the head. If it did not run, run it in this turn and record the entry.`,
-    "- When the Self-review range holds a merge commit, check that the entry records the `git show --remerge-diff <merge commit>` result for that merge (`workflow/spec/merge.md`, section 2).",
+    "- When the Self-review range holds a merge commit, check that the entry records the `git show --remerge-diff <merge commit>` result for that merge (`<kit>/workflow/spec/merge.md`, section 2; `apm-flow version --root` prints `<kit>`).",
   ] : ["- Match the PR's full head SHA to your handover report."]),
   "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
   ...(skills ? [selfReview
