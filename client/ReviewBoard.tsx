@@ -332,7 +332,8 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   const approval = fact?.inFlight?.find((r) => r.pr === pr.number)?.approval
     ?? fact?.needsYou?.items.flatMap((it) => (it.kind === "pr" && it.pr === pr.number && it.approval ? [it.approval] : []))[0];
   const sentApprove = !design && (last?.variables?.kind === "approve" || last?.variables?.kind === "own") && last.variables.headSha === pr.headSha && last.status !== "error";
-  const stamp = sentApprove || pr.approved ? stampOf({ approval, mine: true, me }) : null;
+  const mine = sentApprove || pr.approved;
+  const stamp = mine || approval ? stampOf({ approval, mine, me }) : null;
   // The message of the newest Revise, shown once in the footer while it is sent and after (not on a refusal: the error shows).
   // The message box shows only where Revise is offered: a PR that left To review while it was open closes it.
   const boxOpen = writing && canAct && !pending;
