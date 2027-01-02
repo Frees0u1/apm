@@ -10,8 +10,8 @@ const VERDICTS = {
   fail: { icon: "ShieldX", color: "statusDanger", textKey: "review.verdict.fail" },
   none: { icon: "Shield", color: "foregroundMuted", textKey: "review.verdict.none" },
 } as const satisfies Record<string, { icon: string; color: string; textKey: MessageKey }>;
-// Code reviews only: a design review (a draft, or an accepted design still labeled PendingDesign) has no verdict.
-export const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "PendingDesign" && (pr.column === "review" || pr.column === "revise");
+// Code reviews only: a design review (a draft, or an accepted design still labeled DesignReview) has no verdict.
+export const verdictShown = (pr: Pr) => !pr.draft && pr.state !== "DesignReview" && (pr.column === "review" || pr.column === "revise");
 
 export const CHECKS: Record<Pr["checks"], { icon: string; color: "statusSuccess" | "statusDanger" | "statusWarning"; textKey: MessageKey } | null> = {
   pass: { icon: "CircleCheck", color: "statusSuccess", textKey: "review.checks.passed" },

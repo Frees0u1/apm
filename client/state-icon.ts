@@ -14,7 +14,7 @@ export function stateShape(state: string | null | undefined, blocked: readonly s
 }
 // A Map, so a state named like an Object method ("constructor") stays a plain ring.
 const SHAPE_OF_STATE = new Map<string, StateShape>([
-  ["triage", "dashed"], ["working", "half"], ["pendingdesign", "half"], ["pendingreview", "threeQuarter"], ["blocked", "blocked"], ["backlog", "dotted"],
+  ["triage", "dashed"], ["working", "half"], ["designreview", "half"], ["pendingreview", "threeQuarter"], ["blocked", "blocked"], ["backlog", "dotted"],
 ]);
 
 // The plain column name of a kit state; every other state keeps its own name.

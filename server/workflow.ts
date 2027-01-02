@@ -2,6 +2,7 @@ import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, DUPLICATE_TITLE_MODES, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { assetBranchErrors, applyRenamedKeys, guidanceErrors } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
+import { canonicalConfigStates } from "../shared/state-alias.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
 import { E1, LEGACY_REPO_CONFIG_PATH, REPO_CONFIG_PATH, REPO_CONFIG_PATHS, W2 } from "../shared/repo-config.mjs";
@@ -34,8 +35,15 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
   }
   const renamed = applyRenamedKeys(doc);
   doc = renamed.raw;
-  const warning = renamed.warnings.length ? `${WORKFLOW_FILE}: ${renamed.warnings.join("; ")}` : null;
   const board = obj(doc.board) ?? {};
+  // A state the kit renamed is read under its new name, as the CLI does (workflow/lib/config.mjs).
+  const renamedStates = canonicalConfigStates({ labels: doc.labels, unblockTo: board.unblockTo });
+  if (renamedStates.warnings.length) {
+    doc.labels = renamedStates.labels;
+    board.unblockTo = renamedStates.unblockTo;
+  }
+  const allWarnings = [...renamed.warnings, ...renamedStates.warnings];
+  const warning = allWarnings.length ? `${WORKFLOW_FILE}: ${allWarnings.join("; ")}` : null;
   // The same rules as the CLI's validator (workflow/lib/config.mjs), checked before the schema: a test keeps them aligned.
   const errors: string[] = [];
   if (doc.approveCommand !== undefined && !(typeof doc.approveCommand === "string" && /^\S+$/.test(doc.approveCommand))) {

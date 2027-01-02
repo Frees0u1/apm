@@ -14,6 +14,7 @@ import { atomicWrite } from "../atomic-write.mjs";
 import { compile, POLICY_ROLES } from "../policy.mjs";
 import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
+import { AGENT_CONFIG_DENY } from "../providers/tool-rules.mjs";
 
 // A linked worktree has a `.git` file pointing at the shared git directory; the primary checkout has a `.git` directory.
 function isLinkedWorktree(cwd) {
@@ -28,7 +29,8 @@ function isLinkedWorktree(cwd) {
 function sharedDeny(config, provider, deny, cwd) {
   const vars = placeholderValues(config, cwd);
   const others = POLICY_ROLES.map((role) => new Set(compile(config, role, provider, vars).settings?.permissions.deny || []));
-  return deny.filter((rule) => others.every((set) => set.has(rule)));
+  // The agent config edit denies bind the workers only: the maintainer's own session in this checkout may edit that config.
+  return deny.filter((rule) => !AGENT_CONFIG_DENY.includes(rule) && others.every((set) => set.has(rule)));
 }
 
 // The one writer of a provider's local settings file: reads the JSON object `file` holds (empty when missing or blank),

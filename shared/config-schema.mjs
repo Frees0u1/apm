@@ -15,6 +15,7 @@ import { resolveTimeZone } from "./time-zone.mjs";
 import { schemaToJsonSchema } from "./config-schema-json.mjs";
 import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
 import { safeRelPath } from "./safe-rel-path.mjs";
+import { captureErrors } from "./capture-config.mjs";
 import { DEFAULT_TRUSTED_DOMAINS, DOMAIN_PATTERN } from "./trusted-domains.mjs";
 import { DUPLICATE_TITLE_MODES } from "./intake.mjs";
 import { ENV_NAME_PATTERN, HEADER_NAME_PATTERN, MCP_DEFAULT_ROLES, MCP_OVERRIDE_MESSAGE, MCP_SERVER_NAME_PATTERN, MCP_SERVER_TYPES, mcpServerErrors } from "./mcp-config.mjs";
@@ -264,7 +265,7 @@ export const SCHEMA = setHomes(obj({
   nativeStatus: bool({ scope: "repo", default: false }),
   commands: obj({ test: str({ default: "", doc: "the full test command (for example npm test or go test ./...). The kit has no default: the repository sets it. When it is empty, the implementer skips the full-test step before a handover with a warning, and apm-flow doctor warns" }), setup: str({ default: "" }), deploy: str({ default: "" }) }, { scope: "repo" }),
   checks: map(union([str({ min: 1 }), obj({ command: str({ min: 1 }), paths: list(str({ min: 1 }), { min: 1 }) }, { required: ["command", "paths"] })]), { scope: "repo", default: {}, keyPattern: "^[a-z][a-z0-9-]*$", doc: "the repository's own checks, name to one plain command (for example typecheck: go vet ./...), or to {command, paths} for a check that applies only when the diff touches one of the paths globs; the implementer runs them and its policy pre-allows them" }),
-  verification: list(obj({ name: str({ min: 1, pattern: "^[a-z0-9][a-z0-9-]*$" }), paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }), browser: bool({ default: false, doc: "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one" }) }, { required: ["name", "paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
+  verification: list(obj({ name: str({ min: 1, pattern: "^[a-z0-9][a-z0-9-]*$" }), paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }), browser: bool({ default: false, doc: "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one" }), capture: obj({ command: str({ min: 1, doc: "the script head of the capture command: `npm run <script>`, `node <file>` or `./<file>`" }), sources: list(str({ min: 1 }), { min: 1, doc: "repository-relative globs of the files that must equal the default branch byte for byte" }), flags: list(str({ pattern: "^--[a-z][a-z0-9-]*$" }), { default: [], doc: "long options the capture command may carry, each at most once, each with one value" }) }, { required: ["command", "sources"], doc: "how the Autopilot capture gate recognizes the capture of a `browser: true` entry; read from the default branch only" }) }, { required: ["name", "paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   docSkills: map(str(), { scope: "any", default: {}, keyPattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off" }),
   docPaths: list(str({ min: 1, relPath: true }), { scope: "repo", default: DEFAULT_DOC_PATHS, doc: "repository-relative globs for files that count as repository documents for docSkills (for example docs/**, README*, CONTRIBUTING*); replaces the kit default, and an empty list selects no documents" }),
@@ -827,6 +828,7 @@ export function coherence(config, env = process.env) {
     config.verification.forEach((v, i) => {
       const cmd = v?.command;
       if (typeof cmd === "string" && /[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`verification[${i}].command: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
+      errors.push(...captureErrors(v, i));
     });
   }
   if (Array.isArray(config?.worktreeSeeds)) {

@@ -130,7 +130,7 @@ export type PrPlacementResult = {
 
 export declare const REVIEW_STATE: "PendingReview";
 export declare const BLOCKED_STATE: "Blocked";
-export declare const DESIGN_STATE: "PendingDesign";
+export declare const DESIGN_STATE: "DesignReview";
 export declare const WORKING_STATE: "Working";
 
 export declare function boardPrManaged(

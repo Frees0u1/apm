@@ -112,7 +112,7 @@ const physicalPath = (full, ctx) => {
   return cur;
 };
 // The real path of a file, or of its nearest existing ancestor when it does not exist (a new file, a glob word).
-const realOrAncestor = (file, ctx) => {
+export const realOrAncestor = (file, ctx) => {
   for (let f = file; ; f = path.dirname(f)) {
     const r = ctx.realpath(f);
     if (r !== null || path.dirname(f) === f) return r;

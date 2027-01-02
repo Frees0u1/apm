@@ -326,11 +326,11 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   const boxOpen = writing && canAct && !pending;
   const sent =last?.variables?.kind === "revise" && last.variables.headSha === pr.headSha && last.status !== "error" ?last.variables.body ?? null : null;
   const verb = t(design ? "review.sheet.accept" : "review.sheet.approve");
-  // The state pill is left out where the column already says it: PendingReview or PendingDesign in To review. A PR
+  // The state pill is left out where the column already says it: PendingReview or DesignReview in To review. A PR
   // in To review on a passing verdict while still labeled Working shows that label, a PR in the revise or working
   // column shows whether it still waits on review or an agent is already revising it, and a PR in the merge column
   // (opened from In flight, a Needs you card or a Tasks button) shows its state.
-  const pill = pr.column === "working" || pr.column === "revise" || pr.column === "merge" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "PendingDesign") ? pr.state : null;
+  const pill = pr.column === "working" || pr.column === "revise" || pr.column === "merge" || (pr.column === "review" && pr.state !== "PendingReview" && pr.state !== "DesignReview") ? pr.state : null;
   // The pill takes its own state's tone, not the section's: a revised PR in To review still reads as Working.
   const pillTone = toneFor(stateFamily(pill, pr.blocked ? pill : null));
   const stage = stageOf(pr, t);

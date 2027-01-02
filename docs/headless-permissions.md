@@ -36,6 +36,7 @@ Routine workflow commands run without asking you. Hard invariants stay locked fo
 - No pushing to the default branch.
 - No merging.
 - No reading credentials.
+- No writing agent config that a later session in the same folder loads: `.claude` and `.codebuddy` settings, agents, skills, commands and hooks, `.codex`, `.mcp.json`. Reads stay allowed. If a change needs such a file, the agent names the change in its report, and you make it.
 - No moving an issue to `Ready` or `Backlog` (agents file new issues in `Triage` for you to approve).
 
 Anything outside a role's policy waits for you. You can allow it once, add a rule, or grant temporary unattended access.
@@ -90,6 +91,8 @@ Each role maps to a policy (a list of capabilities such as `read`, `test`, `writ
 | `supervisor` | `supervisor` |
 
 Only `implement` includes `test`. The implementer runs typecheck and related tests before each push and the full suite before each handover; every other role reads GitHub CI.
+
+The broker recognizes direct test commands such as `go -C api test ./...`, `cargo test --manifest-path core/Cargo.toml`, `uv run pytest`, `mvn verify` and `./gradlew check`. It also recognizes `jest`, `mocha`, `rspec`, `pytest` and `npx vitest run`. See the [permission rules](../workflow/spec/permissions.md) for the folder forms.
 
 APM compiles each policy per provider (Claude Code and CodeBuddy tool rules, Codex sandbox flags, `agy` rules) and takes each role's allowed `apm-flow` commands from the command manifest. Run `apm-flow permissions policy [<role>] --provider <name>` to inspect the result. Override a policy in your local profile with `permissions.policies.<policy>: [capabilities]`.
 
@@ -183,7 +186,7 @@ Writes, deletes, redirects, `mv`, and executing programs from readable directori
 
 The broker parses commands like a shell and judges each part of a pipeline (`git log --oneline -5 | head -3` is allowed; `git log | sh` waits). A leading `NAME=value` that sets data (`UPDATE_SNAPSHOT=1`, `CI=1`, `NODE_PATH=$PWD/node_modules`) keeps the command's decision; variables that alter code loading or execution (`PATH`, `NODE_OPTIONS`, `LD_*`, `GIT_*`, `npm_config_*`, `HOME`, `XDG_CONFIG_HOME`, non-harmless `EDITOR`), `NODE_PATH` outside readable dirs, expansions other than `$PWD`, or paths outside the worktree wait for you. `XDG_STATE_HOME`, `XDG_CACHE_HOME` and `XDG_DATA_HOME` set to a relative path in `.apm/tmp`, and `TMPDIR` set to a path in the worktree, are data. An `XDG_*` value outside `.apm/tmp` still waits. A profiling line such as `XDG_STATE_HOME=.apm/tmp/xdg /usr/bin/time -p node --cpu-prof --cpu-prof-dir=.apm/tmp/prof bin/apm-flow.mjs engine line > .apm/tmp/out.json` needs no answer. `time` is accepted with no option or with `-p` only. The two `--cpu-prof` options are accepted in front of `bin/apm-flow.mjs` when the directory is in `.apm/tmp` and the script is the kit script. An `apm-flow` command may write its output with a redirect or a profile into the worktree when its role can write. A line that first sets plain variables (`M=~/.claude/skills/<skill>/scripts/check.mjs; B="file://$PWD/.apm/tmp/x/index.html"; node $M "$B"`) is judged with the values written in, as long as it has no `cd`, `export` or `set`. A skill script gets a `file:` page inside the worktree only: an `http:`, `https:` or `data:` target, or a `file:` page outside the worktree, waits for you. An argument that is plain text with a label, such as `--steps "expand: click x"`, is not a target. Its paths must lie in the worktree. The schemes `http`, `https`, `ws`, `wss`, `ftp`, `file`, `data`, `blob` and `javascript` always count as targets, also with a space after the colon. A word also counts as a target when its scheme is followed by `//`, when the scheme is one that a browser opens without `//` (such as `data:`, `javascript:`, `mailto:` or `chrome:`), or when the word holds `scheme://` or one of these schemes anywhere after white space, `=` or `:`. Plain text with a colon and no space, such as `--steps "cc:x"`, is not a target and needs no answer.
 
-Above capability policies sit ordered **rules** per role (`permissions.rules.<role>` in your profile: `{ match, decision: allow | ask | deny }`, first match wins, yours before the kit's) and **hard invariants** that nothing overrides (no push to the default branch, no agent merges, no credentials or `.git/hooks`, no Paseo control tools). See [workflow/spec/permissions.md#4-the-permission-broker](../workflow/spec/permissions.md#4-the-permission-broker).
+Above capability policies sit ordered **rules** per role (`permissions.rules.<role>` in your profile: `{ match, decision: allow | ask | deny }`, first match wins, yours before the kit's) and **hard invariants** that nothing overrides (no push to the default branch, no agent merges, no credentials or `.git/hooks`, no writes to agent config, no Paseo control tools). See [workflow/spec/permissions.md#4-the-permission-broker](../workflow/spec/permissions.md#4-the-permission-broker).
 
 ### Diagnostic and operational commands
 

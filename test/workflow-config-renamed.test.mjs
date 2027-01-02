@@ -69,8 +69,10 @@ test("renamed keys: the v0.7.3 shared template loads with warnings only (AC-5)",
   const r = parseConfig(FIXTURE.replace("[octocat]", "[alice]"));
   assert.deepEqual(r.errors, []);
   assert.equal(r.config.submit.language, "en", "the empty old value keeps the default");
-  assert.equal(r.warnings.length, 1);
+  // The frozen template also names the state PendingDesign, which the kit now reads as DesignReview with a warning.
+  assert.equal(r.warnings.length, 2);
   assert.match(r.warnings[0], /^intake\.language: renamed to submit\.language; .*apm-flow migrate/);
+  assert.match(r.warnings[1], /^labels\[\d+\]: the state PendingDesign was renamed to DesignReview; .*apm-flow migrate/);
 });
 
 test("renamed keys: an unknown key is still a warning and a bad value on a renamed key is still an error (AC-6)", () => {
@@ -175,7 +177,7 @@ test("renamed keys: apm-flow request prints the warning on stderr and goes on (A
     fail: (m) => { throw new Error(m); }, makeGh: () => ({}), repoSlug: () => "octo/repo", log: (m) => out.push(m), warn: (m) => warned.push(m), cwd: dir, env: process.env,
   });
   assert.equal(typeof code, "number");
-  assert.equal(warned.length, 1);
+  assert.equal(warned.length, 2, "the renamed state PendingDesign adds a second warning");
   assert.match(warned[0], /^apm-flow request check: config warning: .*intake\.language: renamed to submit\.language/);
   assert.doesNotThrow(() => JSON.parse(out.join("\n")), "stdout stays one JSON document");
 });

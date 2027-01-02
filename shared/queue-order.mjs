@@ -1,12 +1,21 @@
 // The one queue order, shared by the engine (workflow/lib/protocol.mjs) and the board server: highest priority first
 // (catalog order, no label last), then lowest issue number. Normative text: workflow/spec/states.md section 1.1.
 
+import { canonicalState } from "./state-alias.mjs";
+
 // The label names of an issue or PR. Null-safe: no item or no labels gives []; an entry is a string or `{ name }`, and an
-// entry with no string name is dropped.
+// entry with no string name is dropped. An old state name is read as the new one (state-alias.mjs).
+// The same list with the names as GitHub holds them: a writer that removes a label needs the old state name too.
+export const rawLabelNames = (item) => {
+  const labels = item?.labels;
+  if (!Array.isArray(labels)) return [];
+  return labels.map((l) => (typeof l === "string" ? l : l?.was ?? l?.name)).filter((n) => typeof n === "string");
+};
+
 export const labelNames = (item) => {
   const labels = item?.labels;
   if (!Array.isArray(labels)) return [];
-  return labels.map((l) => (typeof l === "string" ? l : l?.name)).filter((n) => typeof n === "string");
+  return [...new Set(labels.map((l) => (typeof l === "string" ? l : l?.name)).filter((n) => typeof n === "string").map(canonicalState))];
 };
 
 // Labels are known by their group in .github/apm.yml (catalog: config.labels), never by name; only state names are fixed.

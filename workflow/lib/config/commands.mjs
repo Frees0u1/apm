@@ -16,6 +16,7 @@ import { readRegistry } from "../repos.mjs";
 import { repoSlug } from "../state.mjs";
 import { applyReady, formatReady, planReady } from "./migrate-ready.mjs";
 import { applyCapacity, capacityIsEmpty, formatCapacity, planCapacity } from "./migrate-capacity.mjs";
+import { applyDesignReview, designReviewIsEmpty, formatDesignReview, planDesignReview } from "./migrate-design-review.mjs";
 import { applyLanguage, formatLanguage, languageIsEmpty, planLanguage } from "./migrate-language.mjs";
 import { formatLayout, planLayout } from "./migrate-layout.mjs";
 import { applyLayout, formatApplied, formatRefused, hasLayoutWork, layoutWork } from "./migrate-layout-apply.mjs";
@@ -830,6 +831,14 @@ export function migrate(store, { apply = false, force = false, name = "default",
   const capacity = ready.map((r, i) => planCapacity(targets[i].store, { gh: r.ctx.gh }));
   // The language key (migrate-language.mjs): the example file only.
   const language = ready.map((r, i) => planLanguage(targets[i].store, { gh: r.ctx.gh }));
+  // The PendingDesign -> DesignReview rename (migrate-design-review.mjs): the label on GitHub and the config files.
+  const designReview = ready.map((r, i) => {
+    try {
+      return planDesignReview({ store: targets[i].store, gh: r.ctx.gh });
+    } catch (e) {
+      return { repo: targets[i].store.slug, rename: false, items: [], config: [], notes: [], blockers: [firstLine(e)] };
+    }
+  });
   // The grants of permissions.yml (store.migrateGrants): a dry run reads the file and writes nothing.
   const permissions = targets.map((t) => planPermissions(t.store));
   if (!apply) {
@@ -852,8 +861,8 @@ export function migrate(store, { apply = false, force = false, name = "default",
       layoutError = firstLine(e);
       layoutText = `layout: ${layoutError}`;
     }
-    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l)), ...permissions.map((p) => formatPermissions(p)), layoutText].filter(Boolean).join("\n");
-    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language, permissions, layout, ...(layoutError ? { layoutError } : {}), ...(permissions.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}) } } : { out };
+    const out = [v1 ? formatMigration(v1) : null, ...ready.map((r) => formatReady(r.plan)), ...capacity.map((c) => formatCapacity(c)), ...language.map((l) => formatLanguage(l)), ...designReview.map((d) => formatDesignReview(d)), ...permissions.map((p) => formatPermissions(p)), layoutText].filter(Boolean).join("\n");
+    return json ? { json: { applied: false, ...(v1 ?? {}), ready: ready.map((r) => r.plan), capacity, language, designReview, permissions, layout, ...(layoutError ? { layoutError } : {}), ...(permissions.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}) } } : { out };
   }
   // The state rename first: the v1 import checks the config, which is invalid until the rename ran, and one failure
   // never stops the other.
@@ -881,6 +890,20 @@ export function migrate(store, { apply = false, force = false, name = "default",
       lines.push(formatLanguage(language[i], { applied: true }));
     } catch (e) {
       failed.push(String(e.message));
+    }
+  });
+  const designReviewDone = [];
+  targets.forEach((t, i) => {
+    if (designReviewIsEmpty(designReview[i]) && !designReview[i].blockers.length) return;
+    if (designReview[i].blockers.length) {
+      failed.push(`${designReview[i].repo}: ${designReview[i].blockers.join("; ")}`);
+      return;
+    }
+    try {
+      designReviewDone.push({ repo: designReview[i].repo, ...applyDesignReview(designReview[i], { store: t.store, gh: ready[i].ctx.gh, by }) });
+      lines.push(formatDesignReview(designReview[i], { applied: true }));
+    } catch (e) {
+      failed.push(`${designReview[i].repo}: ${firstLine(e)}`);
     }
   });
   const permissionsDone = [];
@@ -937,5 +960,5 @@ export function migrate(store, { apply = false, force = false, name = "default",
   if (!failed.length) lines.push("Next: apm-flow doctor, restart the agent sessions (they hold the old skills), then apm-flow resume (in each repository you paused).");
   else lines.push(`${failed.length} repository step(s) failed: fix the cause and run again; do not resume dispatch yet.`);
   const exit = failed.length ? 1 : 0;
-  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, language: languageDone, permissions: permissionsDone, layout: layoutDone && layoutDone.status !== "refused" ? { status: layoutDone.status, ...(layoutDone.status === "applied" ? { backup: layoutDone.backup, written: layoutDone.written, switched: layoutDone.switched, moved: layoutDone.moved, preferences: layoutDone.preferences, renamed: layoutDone.renamed } : {}) } : null, ...(permissionsDone.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}), failed }, exit } : { out: lines.join("\n"), exit };
+  return json ? { json: { applied: true, ...(v1 ?? {}), done, ready: results, capacity: capacityDone, language: languageDone, designReview: designReviewDone, permissions: permissionsDone, layout: layoutDone && layoutDone.status !== "refused" ? { status: layoutDone.status, ...(layoutDone.status === "applied" ? { backup: layoutDone.backup, written: layoutDone.written, switched: layoutDone.switched, moved: layoutDone.moved, preferences: layoutDone.preferences, renamed: layoutDone.renamed } : {}) } : null, ...(permissionsDone.some((p) => p.items.length) ? { warnings: [GRANT_MIGRATION_WARNING] } : {}), failed }, exit } : { out: lines.join("\n"), exit };
 }

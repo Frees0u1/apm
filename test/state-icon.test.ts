@@ -17,12 +17,12 @@ test("every kit state has its own icon shape, and the plain column names are Rea
   const shapes = kit.map((s) => stateShape(s));
   assert.equal(new Set(shapes).size, kit.length, shapes.join());
   assert.deepEqual(shapes, ["dashed", "ring", "half", "threeQuarter", "blocked", "dotted"] satisfies StateShape[]);
-  assert.equal(stateShape("PendingDesign"), "half");
+  assert.equal(stateShape("DesignReview"), "half");
   assert.equal(stateShape("NeedsUser", ["NeedsUser"]), "blocked"); // a repository's own blocked label
   assert.equal(stateShape("Shipping"), "ring");
   assert.equal(stateShape(null), "ring");
   assert.deepEqual(["Ready", "Working", "PendingReview"].map((s) => columnTitle(s, t)), ["Ready", "In progress", "In review"]);
-  assert.deepEqual(["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"].map((s) => columnTitle(s, t)),["Triage", "Blocked", "Backlog", "PendingDesign", "Shipping"]);
+  assert.deepEqual(["Triage", "Blocked", "Backlog", "DesignReview", "Shipping"].map((s) => columnTitle(s, t)),["Triage", "Blocked", "Backlog", "DesignReview", "Shipping"]);
 });
 
 test("each shape draws a different, valid, self-contained SVG, in either theme", () => {

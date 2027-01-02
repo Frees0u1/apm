@@ -71,6 +71,10 @@ function dockerfilePath(root, rel) {
 
 // What image to use: { image } for a configured image, or { dockerfile (text), tag } to build. The tag is a hash of the
 // text, so a later run finds the image again. A `testContainer.dockerfile` is read from the checkout.
+export const missingImage = (cfg, npm) => !npm && !cfg.image && !cfg.dockerfile
+  ? "No root package.json. Set testContainer.image or testContainer.dockerfile, or remove testContainer to use the host."
+  : null;
+
 export function imageSpec(root, cfg = {}) {
   if (cfg.image) return { image: cfg.image };
   let text;
@@ -182,9 +186,17 @@ function linkedHead(dirs, cwd, head) {
 // { ok: false, reason } when the run cannot happen in a container (the caller falls back to the host), else
 // { ok: true, name, start(), finish(code), stop() }. `start()` returns the child process of the run, with `pid`,
 // `exitCode`, `signalCode` and the events `exit` and `error`.
-export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env = process.env, runtime, pid = process.pid, signal, dirs, head, alive = isAlive }) {
+async function probeContainer(cwd, cfg, runtime, signal) {
+  const reason = missingImage(cfg, fs.existsSync(path.join(cwd, "package.json")));
+  if (reason) return { ok: false, reason };
   const probe = await runtime.probe({ timeoutMs: PROBE_MS, signal });
   if (!probe.ok) return { ok: false, reason: `no container runtime answers (${probe.reason})` };
+  return probe;
+}
+
+export async function prepareContainer({ command, setup = "", cwd, cfg = {}, env = process.env, runtime, pid = process.pid, signal, dirs, head, alive = isAlive }) {
+  const probe = await probeContainer(cwd, cfg, runtime, signal);
+  if (!probe.ok) return probe;
   let spec;
   try {
     spec = imageSpec(cwd, cfg);

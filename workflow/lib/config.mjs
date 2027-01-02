@@ -13,6 +13,7 @@ import { DEFAULT_ASSET_BRANCH, assetBranchErrors, applyRenamedKeys, DEFAULT_CRIT
 import { safeRelPath } from "../../shared/safe-rel-path.mjs";
 import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
+import { canonicalConfigStates } from "../../shared/state-alias.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
 import { oldLocation, pickRepoConfig } from "../../shared/repo-config.mjs";
@@ -147,6 +148,13 @@ export function validateConfig(input) {
   for (const k of ["commands", "dispatch", "quota", "schedule", "review", "coreContracts", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer", "supervisor"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   if (raw.engine === undefined || isObj(raw.engine)) {
     c.engine = { ...kitDefaults(SCHEMA.fields.engine), ...raw.engine };
+  }
+  // A state the kit renamed (shared/state-alias.mjs) is read under its new name, with a warning that names the migration.
+  const states = canonicalConfigStates({ labels: c.labels, unblockTo: c.board.unblockTo });
+  if (states.warnings.length) {
+    warnings.push(...states.warnings);
+    c.labels = states.labels;
+    c.board = { ...c.board, unblockTo: states.unblockTo };
   }
   const zone = resolveTimeZone(c.report.timeZone);
   c.report.timeZone = zone.timeZone;

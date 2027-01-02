@@ -39,14 +39,16 @@ import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
 import { hotUpdateNote, mcpSessionServersCheck, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
-import { checkEntries } from "../../shared/config-schema.mjs";
+import { depsState } from "./doctor-deps.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, coreContractsCheck, repoCommandChecks, repoPathChecks, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, verificationUiCheck } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, coreContractsCheck, repoCommandChecks, repoPathChecks, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, verificationCaptureCheck, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, coreContractsCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
+export { checksCheck, commandsTestCheck, coreContractsCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationCaptureCheck, verificationUiCheck };
+
+import { missingImage } from "./test-container.mjs";
 
 const SETUP = "run the apm-setup skill";
 
@@ -791,29 +793,13 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 
-// The dependency install of an npm repository, judged without running anything: stale when `node_modules` is
-// missing, was not installed from the lockfile (no `node_modules/.package-lock.json`), or the lockfile changed
-// after the last install. Only a repository whose test, setup or check commands actually run npm is judged; any
-// other stack's install is the repository's own `commands.setup`, which doctor cannot date. Returns null when
-// not applicable, else { stale, reason }.
-export function depsState(config, { root, exists, mtime }) {
-  if (!exists(path.join(root, "package.json"))) return null;
-  const commands = [config?.commands?.test, config?.commands?.setup, ...checkEntries(config?.checks).map((c) => c.command)];
-  if (!commands.some((c) => typeof c === "string" && /\bnpm\b/.test(c))) return null;
-  const nm = path.join(root, "node_modules");
-  if (!exists(nm)) return { stale: true, reason: "node_modules is missing" };
-  const lock = path.join(root, "package-lock.json");
-  if (exists(lock)) {
-    const marker = path.join(nm, ".package-lock.json");
-    if (!exists(marker)) return { stale: true, reason: "node_modules was not installed from package-lock.json (no .package-lock.json inside it)" };
-    if ((mtime(marker) ?? 0) < (mtime(lock) ?? 0)) return { stale: true, reason: "package-lock.json changed after the last install" };
-  }
-  return { stale: false, reason: "node_modules matches package-lock.json" };
-}
+export { depsState };
 
 // deps: the install the repository's own checks run against. A warning: CI installs from the lockfile itself,
 // so this only bites local runs (typecheck, lint, tests) on this machine.
 export function depsCheck(config, opts) {
+  const reason = config.testContainer && missingImage(config.testContainer, opts.exists(path.join(opts.root, "package.json")));
+  if (reason) return [check("testContainer", false, reason, "If the image needs a dependency install, set testContainer.setup or commands.setup.", "warn")];
   const state = depsState(config, opts);
   if (!state) return [];
   const setup = typeof config?.commands?.setup === "string" && config.commands.setup.trim() ? config.commands.setup.trim() : null;

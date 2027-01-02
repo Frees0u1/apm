@@ -24,6 +24,8 @@ import { editQueue, enqueueJobs } from "./queue.mjs";
 import { activeDispatchPause } from "./work-stops.mjs";
 
 import { stopForCancel } from "./stop.mjs";
+import { canonicalState, isLegacyState, MIGRATE_HINT } from "../../../shared/state-alias.mjs";
+import { rawLabelNames } from "../../../shared/queue-order.mjs";
 // The states a retry starts again from: the run ended without a result the engine could route.
 export const RETRYABLE = ["failed", "lost", "no_report", "cancelled"];
 
@@ -571,6 +573,16 @@ export function handOffQueued(engine, { job = null, pr = null, issue = null, to 
 // The config warnings of the engine's config (a renamed key is the usual one): they ride on health and never stop a tick.
 // The warning about an unreadable recorded commit has its own doctor check, so it is left out here.
 export const configWarningsOf = (config) => [...new Set((config?.v2?.warnings ?? []).filter((w) => !/recorded commit/.test(w)))];
+
+// One warning when a live issue or PR still carries an old state label (shared/state-alias.mjs), even with a current
+// config. [] when none does.
+export function legacyLabelWarnings(snap) {
+  const oldNames = (i) => rawLabelNames(i).filter(isLegacyState);
+  const legacy = [...(snap?.issues ?? []), ...(snap?.prs ?? [])].filter((i) => oldNames(i).length);
+  if (!legacy.length) return [];
+  const names = [...new Set(legacy.flatMap(oldNames).map((n) => `${n} -> ${canonicalState(n)}`))];
+  return [`${legacy.length} open item(s) carry an old state label (${names.join(", ")}); ${MIGRATE_HINT}`];
+}
 
 // The warning for a state directory that is older than this build but still readable (state/version.mjs), or null.
 export function stateWarningOf(engine) {

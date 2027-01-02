@@ -8,7 +8,7 @@ import { english, type EngineMessage, type Tr } from "./i18n/tr.ts";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 
 // The kit's seven workflow states (kept in sync with DEFAULT_STATES in contracts.ts).
-const KIT_STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"] as const;
+const KIT_STATES = ["Backlog", "Triage", "Ready", "Working", "DesignReview", "PendingReview", "Blocked"] as const;
 export const LIVE_RUN_STATES = ["queued", "starting", "running", "waiting"] as const;
 
 // Left-to-right order of the right-hand controls on a Tasks card's action row.
@@ -142,7 +142,7 @@ const inFlightRun = (state: string) => (LIVE_RUN_STATES as readonly string[]).in
 export type WorkControls = { pause: boolean; resume: boolean; close: boolean };
 
 // Which of Pause, Resume and Close a card or run sheet shows for an open issue of the kit's workflow. Resume when the work is
-// paused; Pause when it is in flight (a live run, a PR, or Working, PendingReview, PendingDesign); Close for any open issue.
+// paused; Pause when it is in flight (a live run, a PR, or Working, PendingReview, DesignReview); Close for any open issue.
 export function workControls(
   issue: Pick<Issue, "number" | "state">,
   states: readonly string[],
@@ -153,7 +153,7 @@ export function workControls(
   if (closingWorkFor(engine?.runtime, issue.number)) return { pause: false, resume: false, close: false };
   if (pausedWorkFor(engine?.runtime, issue.number)) return { pause: false, resume: true, close: true };
   const inFlight = (engine?.runs ?? []).some((r) => r.ref?.issue === issue.number && inFlightRun(r.state));
-  const pause = inFlight || hasPr || issue.state === "Working" || issue.state === "PendingReview" || issue.state === "PendingDesign";
+  const pause = inFlight || hasPr || issue.state === "Working" || issue.state === "PendingReview" || issue.state === "DesignReview";
   return { pause, resume: false, close: true };
 }
 
@@ -225,7 +225,7 @@ const PRIMARY_ACTIONS: Record<string, PrimaryRow> = {
     ? { kind: "open-agent", label: "Open agent" }
     : { kind: "start", label: "Start now", disabledReason: startWorkRefusal(issue.repo, issue.number, engine) }),
   Working: openAgentAction,
-  PendingDesign: () => ({ kind: "review-design", label: "Review design" }),
+  DesignReview: () => ({ kind: "review-design", label: "Review design" }),
   PendingReview: () => ({ kind: "review", label: "Review" }),
   Blocked: (issue, engine) => {
     if (issue.breakdown) return null; // a split parent: its children carry the work
@@ -237,7 +237,7 @@ const PRIMARY_ACTIONS: Record<string, PrimaryRow> = {
   },
 };
 
-// The PR linked to an issue on the Reviews board, preferring a draft for PendingDesign and a review-column PR for PendingReview.
+// The PR linked to an issue on the Reviews board, preferring a draft for DesignReview and a review-column PR for PendingReview.
 export function linkedPrForIssue(prs: readonly Pr[], repo: string, issueNumber: number, preferDraft = false): Pr | null {
   const matches = prs.filter((p) => sameName(p.repo, repo) && p.issues.includes(issueNumber));
   if (!matches.length) return null;

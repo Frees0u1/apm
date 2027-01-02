@@ -1,7 +1,8 @@
 import { latestVerifierVerdict, type Snapshot } from "./notices.ts";
 import { ignore } from "../shared/ignore.mjs";
 import { sameName } from "../shared/helpers.mjs";
-import { labelNames } from "../shared/queue-order.mjs";
+import { labelNames, rawLabelNames } from "../shared/queue-order.mjs";
+import { canonicalState } from "../shared/state-alias.mjs";
 import { blockedLabel, breakdownOf, epicItemNumbers, epicOf, EPIC_LABEL, MANUAL_LABEL, markerRegex, moveRefusal, STALE_DESIGN, STALE_HEAD, unblockTarget, DEFAULT_WORKFLOW, type Issue, type IssuePreview, type Pr, type Repo, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
 import { EPIC_PARKED_LABEL } from "../shared/epic-park.ts";
 import { MANUAL_LABEL_DEF } from "../shared/config-schema.mjs";
@@ -17,7 +18,8 @@ import { readPrImage } from "./pr-images.ts";
 import { groupedImagesOf } from "./pr-image-groups.ts";
 
 type Label = { name: string };
-const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => l.name === s)) ?? null;
+// An old state name (shared/state-alias.mjs) counts as the new one.
+const stateOf = (states: string[], labels: Label[]) => states.find((s) => labels.some((l) => canonicalState(l.name) === s)) ?? null;
 
 type RawIssue = { number: number; title: string; url: string; labels: Label[]; updatedAt: string; issueType?: { name: string } | string | null };
 const ISSUE_FIELDS = "number,title,url,labels,updatedAt";
@@ -37,13 +39,13 @@ const toIssue = (repo: string, config: Workflow, i: RawIssue): Issue => {
   const type = (typeof i.issueType === "string" ? i.issueType : i.issueType?.name) || null;
   return {
     repo, number: i.number, title: i.title, url: i.url, state, updatedAt: i.updatedAt, blocker: null, context: null, unblockTo: null, breakdown: null, epic: null, agents: [],
-    // The stage chip of a PendingDesign card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
-    chips: issueChips(labelNames(i), type, config.labels, state?.toLowerCase() === "pendingdesign" ? "Design" : null),
+    // The stage chip of a DesignReview card says "Design" (client Screen.tsx): a mode label of that name would repeat it.
+    chips: issueChips(labelNames(i), type, config.labels, state?.toLowerCase() === "designreview" ? "Design" : null),
     manual: i.labels.some((l) => l.name === MANUAL_LABEL), planned: false,
   };
 };
 
-// The cards of a fresh engine snapshot with `planned` set: an issue not yet dispatched (no Working, PendingDesign or
+// The cards of a fresh engine snapshot with `planned` set: an issue not yet dispatched (no Working, DesignReview or
 // PendingReview state) that holds a current plan. No GitHub call: the snapshot already holds the comments.
 const markPlanned = (repo: string, config: Workflow, issues: Issue[], snapIssues: CachedSnapshotIssue[]) => {
   const byNum = new Map(snapIssues.map((i) => [i.number, i]));
@@ -219,13 +221,15 @@ export async function replyBlocked(repo: string, number: number, body: string, u
   await checkRepo(repo);
   const config = (await repoWorkflow(repo)).workflow;
   const blocked = blockedLabel(config);
-  const have = labelNames(await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"]));
-  if (!blocked || !have.includes(blocked)) throw new Error(`#${number} is not blocked any more, so the reply was not sent. Refresh the board.`);
+  const fresh = await ghJson<{ labels: Label[] }>(["issue", "view", String(number), "-R", repo, "--json", "labels"]);
+  const have = labelNames(fresh);
+  const haveRaw = rawLabelNames(fresh);
+  if (!blocked ||!have.includes(blocked)) throw new Error(`#${number} is not blocked any more, so the reply was not sent. Refresh the board.`);
   const to = unblock ? unblockTarget(config) : null;
   if (unblock && !to) throw new Error(`No state to unblock to. Set board.unblockTo in ${repo}'s .github/apm.yml.`);
   await postComment(repo, number, body);
   if (to) {
-    const edits = labelEdits(config.stateLabels, have, to);
+    const edits = labelEdits(config.stateLabels, haveRaw, to);
     if (edits.length) await gh(["issue", "edit", String(number), "-R", repo, ...edits]);
   }
   return to;
@@ -239,7 +243,9 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
   const { stateLabels } = config;
   if (!stateLabels.includes(to)) throw new Error(`"${to}" is not a state in ${repo}'s workflow.`);
   const view = () => ghIssues<RawIssue>(["issue", "view", String(number), "-R", repo]);
-  const have = labelNames(await view());
+  const current = await view();
+  const have = labelNames(current);
+  const haveRaw = rawLabelNames(current);
   // Checked on the fresh labels, so a board that is behind cannot skip a step of the state machine.
   const refusal = moveRefusal(stateLabels, have, to);
   if (refusal) throw new Error(refusal);
@@ -248,7 +254,7 @@ export async function moveIssue(repo: string, number: number, to: string, note?:
     if (!reason || !needed) throw new Error("Reason and Needed are both required to block an issue.");
     await postComment(repo, number, renderTemplate(config.blocked.template, { reason, needed }));
   }
-  const edits = labelEdits(stateLabels, have, to);
+  const edits = labelEdits(stateLabels, haveRaw, to);
   if (edits.length) await gh(["issue", "edit", String(number), "-R", repo, ...edits]);
   return toIssue(repo, config, await view());
 }
@@ -347,8 +353,8 @@ async function repoPrs(repo: string, config: Workflow, me: string, live = false)
     const blockingIssue = issues.find((n) => blockedIssues.has(n));
     const isBlocked = !!blockedState && (p.labels.some((l) => l.name === blockedState) || blockingIssue !== undefined);
     const state = isBlocked ? blockedState : stateOf(stateLabels, p.labels);
-    // Columns read the kit's PendingReview/PendingDesign labels; a workflow without PendingReview is placed as unlabeled.
-    const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => l.name === s)) : [];
+    // Columns read the kit's PendingReview/DesignReview labels; a workflow without PendingReview is placed as unlabeled.
+    const states = stateLabels.includes(REVIEW_STATE) ? stateLabels.filter((s) => p.labels.some((l) => canonicalState(l.name) === s)) : [];
     if (isBlocked && !states.includes(BLOCKED_STATE)) states.push(BLOCKED_STATE);
     const shown = cardVerdict(config.labels, labelNames(p));
     const sp = snapPrs?.get(p.number);
@@ -477,7 +483,7 @@ export async function requestChangesPr(repo: string, number: number, headSha: st
 }
 
 // Accepting a design is marking its draft PR Ready for review (workflow/spec/states.md: the maintainer converts it;
-// agents never do). Refused unless it is an open draft labeled PendingDesign or PendingReview at the head the user saw,
+// agents never do). Refused unless it is an open draft labeled DesignReview or PendingReview at the head the user saw,
 // whose newest phase marker is apm:design-review: only then does the conversion count as accepting (design-ok).
 // A PR already Ready for review is refused too (logic.ts acceptRefusal), except an accepted design whose label move
 // failed: then only the label moves. `gh pr ready` takes no commit, so the head is read again after it: if a push
@@ -503,9 +509,9 @@ export async function acceptDesign(repo: string, number: number, headSha: string
       throw new Error(STALE_DESIGN);
     }
   }
-  // An accepted design is implemented next (states.md: PendingDesign -> Working), so it leaves To review now rather
-  // than showing as a code review while still labeled PendingDesign or PendingReview.
-  const edits = stateLabels.includes(WORKING_STATE) ? labelEdits(stateLabels, labelNames(pr), WORKING_STATE) : [];
+  // An accepted design is implemented next (states.md: DesignReview -> Working), so it leaves To review now rather
+  // than showing as a code review while still labeled DesignReview or PendingReview.
+  const edits = stateLabels.includes(WORKING_STATE) ? labelEdits(stateLabels, rawLabelNames(pr), WORKING_STATE) : [];
   if (edits.length) {
     const move = () => gh(["pr", "edit", String(number), "-R", repo, ...edits]);
     try {

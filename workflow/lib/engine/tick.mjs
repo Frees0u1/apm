@@ -29,7 +29,7 @@ import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lea
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
 import { stateFromAgent } from "./backend.mjs";
-import { buildHealth, configWarningsOf, hardOffTick, pauseSignalsFor, stateWarningOf } from "./control.mjs";
+import { buildHealth, configWarningsOf, hardOffTick, legacyLabelWarnings, pauseSignalsFor, stateWarningOf } from "./control.mjs";
 import { askTimeouts } from "./asktimeout.mjs";
 import { confineStale, confineWorktree, sharedFolders } from "./confine.mjs";
 import { editSession, readSession } from "../supervisor-session.mjs";
@@ -793,7 +793,7 @@ async function tickOnce(engine, meter) {
   const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engineState(engine))), { jobs: [], sent: [], stalled: [], released: [] });
   result.reviewers = { jobs: reviewers.jobs.map((j) => `${j.pr}/${j.review.slot}`), sent: reviewers.sent, stalled: reviewers.stalled, released: reviewers.released };
   result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []); // after the reviewers: held while they are out, then joins their review-fix turn
-  // A PR still Working while its issue waits in PendingDesign or PendingReview (a handover that missed it) gets the issue's label (handover-sync.mjs).
+  // A PR still Working while its issue waits in DesignReview or PendingReview (a handover that missed it) gets the issue's label (handover-sync.mjs).
   result.handoverSync = rateLimited ? [] : await step("handover-pr-sync", () => syncHandoverPrs(engine, snap), []);
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);
@@ -862,7 +862,7 @@ async function tickOnce(engine, meter) {
   const health = buildHealth({
     snapshotPolicy,
     host: engine.host ?? os.hostname(), ended, started, errors, steps, gh: meter?.record(), runs: counts, snapshotAt: snap?.at ?? null,
-    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors, stateWarning: stateWarningOf(engine), configWarnings: configWarningsOf(engine.config),
+    intervalSeconds: engine.intervalSeconds ?? DEFAULT_INTERVAL_SECONDS, minTickGapSeconds: engine.minTickGapSeconds, slowTickSeconds: engine.slowTickSeconds ?? DEFAULT_SLOW_TICK_SECONDS, skillsDrift: tickSkillsDrift, rateLimit, rateLimitBackoff, deliveryErrors, stateWarning: stateWarningOf(engine), configWarnings: [...new Set([...configWarningsOf(engine.config), ...legacyLabelWarnings(snap)])],
   });
   try {
     engineState(engine).health.set(health);

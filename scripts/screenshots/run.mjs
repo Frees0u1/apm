@@ -24,6 +24,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
+import { CONFIG_OPENERS, configCaptureResult } from "./config-opener.mjs";
 import { frameOutputBase, loadFrames, runFrameSteps } from "./frames.mjs";
 import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
@@ -66,8 +67,9 @@ let agentStates = views.includes("agents") ? list(args.states, AGENT_STATES.join
 const boardViews = views.filter((v) => v !== "agents" && v !== "sidebar");
 const LABEL = { tasks: "Tasks", reviews: "For you", apm: "APM", stats: "Stats", docs: "Docs" };
 const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm: "shell.tab.apm", stats: "shell.tab.stats", docs: "shell.tab.docs" };
-// settings opens the gear; apm-config and stats-checkout open from the APM and Stats views. Before a ref that predates them,
-// each falls back to where the same thing lived (the gear's APM pane, the Agent statistics group), so Before and After show one subject.
+// settings opens the gear; stats-checkout opens from the Stats view. Before a ref that predates it, it falls back to the Agent statistics group.
+// apm-config opens the APM configuration page from Agents > Lite > a role's Change button. A ref without it falls back to the Profile row of the APM view,
+// then to the gear's APM pane. The run fails, and saves no image, when neither the page heading nor the Settings APM tab shows.
 // in-flight, recently-merged: For you scrolled to that section (the base client has both). review-sheet: the sheet of the first PR to review; -confirm: after one press of Approve; -approved: right after confirming.
 // -revise: the Revise message box with a message typed. -images: the sheet scrolled to its Images thumbnails (the strip loads an image only when it is on screen);
 // -viewer: the image viewer open on the first image (`--open "Next image"` then shows the next one; the keys and the 100% button work in a real page).
@@ -195,6 +197,62 @@ const chrome = process.env.CHROME_PATH || ["/Applications/Google Chrome.app/Cont
 if (!chrome) { console.error("No Chrome found: install Google Chrome or set CHROME_PATH."); process.exit(1); }
 
 const failures = [];
+
+// The apm-config view. Each opener starts from a fresh page and returns true when it found and pressed its control.
+// openApmConfig runs them in the order of CONFIG_OPENERS and stops at the first that returns true. The last one always returns true.
+// agents-lite-change: Agents > Lite > a role's Change button. profile-row: the Profile row of the APM view (with the phone Details fold).
+// settings-pane: the gear's APM pane.
+const CONFIG_OPENER_STEPS = {
+  async "agents-lite-change"(page) {
+    await page.reload();
+    await page.waitForTimeout(800);
+    const changeRe = patternFromTemplate(await tr(page, "runs.role.changeA11y", "Change __ROLE__ capacity", { role: "__ROLE__" }), { __ROLE__: ".*" });
+    const changeBtn = page.getByRole("button", { name: changeRe });
+    await page.getByText(await tr(page, "shell.tab.agents", "Agents"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(400);
+    await page.getByText(await tr(page, "agents.mode.lite", "Lite"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(600);
+    if (!(await changeBtn.count())) return false;
+    await changeBtn.first().click({ timeout: 3000 });
+    return true;
+  },
+  async "profile-row"(page) {
+    await page.reload();
+    await page.waitForTimeout(800);
+    await page.getByText(await tr(page, LABEL_KEY.apm, LABEL.apm), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(400);
+    const profileOpen = patternFromTemplate(await tr(page, "engine.profile.openA11y", "Profile __NAME__, __OV__. Open the APM configuration", { name: "__NAME__", overrides: "__OV__" }), { __NAME__: ".*", __OV__: ".*" }, false);
+    const profile = page.getByLabel(new RegExp(`^(${profileOpen.source}|Profile .*\\. Open (Settings|the APM configuration))$`));
+    // On a phone the Profile row sits under the closed Details row.
+    if (!(await profile.count())) {
+      const detailsRe = patternFromTemplate(await tr(page, "engine.row.detailsA11y", "Details, __NAMES__", { names: "__NAMES__" }), { __NAMES__: ".*" });
+      await page.getByLabel(detailsRe).first().click({ timeout: 3000 }).catch(optionalStep);
+      await page.waitForTimeout(300);
+    }
+    if (!(await profile.count())) return false;
+    await profile.first().click({ timeout: 3000 });
+    return true;
+  },
+  async "settings-pane"(page) {
+    await page.reload();
+    await page.waitForTimeout(800);
+    await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(300);
+    await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(optionalStep);
+    return true;
+  },
+};
+
+// Returns "page", "legacy" or "missing" (configCaptureResult): "missing" fails the run and saves no image.
+async function openApmConfig(page) {
+  for (const name of CONFIG_OPENERS) if (await CONFIG_OPENER_STEPS[name](page)) break;
+  await page.waitForTimeout(400);
+  const titleRe = patternFromTemplate(await tr(page, "settings.apm.pageTitle", "APM configuration · __REPO__", { repo: "__REPO__" }), { __REPO__: ".*" });
+  const titleText = await tr(page, "settings.apm.title", "APM configuration");
+  const pageHeading = (await page.getByRole("heading", { name: titleRe }).count()) + (await page.getByText(titleText, { exact: true }).count()) > 0;
+  const legacyPane = (await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true, selected: true }).count()) > 0;
+  return configCaptureResult({ pageHeading, legacyPane });
+}
 
 // The agents-sheet and agent-profile views, from a fresh page: Tasks (on a phone its In progress column), then the agents list
 // of the fixture issue card with 4 agents, from its `+2` chip on wide or its agent row on a phone. agent-profile then opens
@@ -548,32 +606,29 @@ try {
         await page.waitForTimeout(600);
       } else if (view === "agents-sheet" || view === "agent-profile") {
         await openAgents(page, view, s.compact);
-      } else if (view === "apm-config" || view === "stats-checkout") {
-        // From a fresh page (an earlier view may have left a page open). The tab, then the control that opens the page; a ref
-        // that predates it has the old place instead (the gear's APM pane, the Agent statistics group of Settings).
+      } else if (view === "apm-config") {
+        if (await openApmConfig(page) === "missing") {
+          failures.push(`${view} ${size} ${theme}: neither the APM configuration heading nor the Settings APM pane shows after the opener; no image saved`);
+          // Lite mode and an open Settings panel must not reach the next view.
+          await page.reload();
+          await page.waitForTimeout(800);
+          continue;
+        }
+      } else if (view === "stats-checkout") {
+        // From a fresh page (an earlier view may have left a page open). The tab, then the control that opens the editor; a ref
+        // that predates it has the old place instead (the Agent statistics group of Settings).
         await page.reload();
         await page.waitForTimeout(800);
-        const tabLabel = view === "apm-config" ? await tr(page, LABEL_KEY.apm, LABEL.apm) : await tr(page, LABEL_KEY.stats, LABEL.stats);
-        await page.getByText(tabLabel, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+        await page.getByText(await tr(page, LABEL_KEY.stats, LABEL.stats), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
         await page.waitForTimeout(400);
-        const profileOpen = patternFromTemplate(await tr(page, "engine.profile.openA11y", "Profile __NAME__, __OV__. Open the APM configuration", { name: "__NAME__", overrides: "__OV__" }), { __NAME__: ".*", __OV__: ".*" }, false);
         const changeCk = await tr(page, "stats.checkout.changeA11y", "Change checkout");
         const chooseCk = await tr(page, "stats.chooseCheckout", "Choose checkout");
-        const opener = view === "apm-config"
-          ? page.getByLabel(new RegExp(`^(${profileOpen.source}|Profile .*\\. Open (Settings|the APM configuration))$`))
-          : page.getByRole("button", { name: new RegExp(`^(${patternFromTemplate(changeCk, {}, false).source}|${patternFromTemplate(chooseCk, {}, false).source})$`) });
-        // On a phone the Profile row sits under the closed Details row.
-        if (view === "apm-config" && !(await opener.count())) {
-          const detailsRe = patternFromTemplate(await tr(page, "engine.row.detailsA11y", "Details, __NAMES__", { names: "__NAMES__" }), { __NAMES__: ".*" });
-          await page.getByLabel(detailsRe).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.waitForTimeout(300);
-        }
+        const opener = page.getByRole("button", { name: new RegExp(`^(${patternFromTemplate(changeCk, {}, false).source}|${patternFromTemplate(chooseCk, {}, false).source})$`) });
         if (await opener.count()) await opener.first().click({ timeout: 3000 });
         else {
           await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
           await page.waitForTimeout(300);
-          if (view === "apm-config") await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(optionalStep);
-          else await page.getByLabel(/^Checkout path of /).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(optionalStep);
+          await page.getByLabel(/^Checkout path of /).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(optionalStep);
         }
         await page.waitForTimeout(400);
       } else if (SETTINGS.has(view)) {
@@ -645,6 +700,8 @@ try {
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
+      // The Agents Lite mode lives in memory until the page reloads: apm-config opens through it, so later views start fresh.
+      if (view === "apm-config") { await page.reload(); await page.waitForTimeout(800); }
       // --check links: the first Recently merged title link (For you) opens its PR once on Enter and once more on a click.
       // It runs after the screenshot, because it reloads the page. The shim of openExternalUrl records each call in window.__openedUrls.
       // A missing link, or a call count other than one per action, fails the run.

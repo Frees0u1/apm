@@ -31,6 +31,9 @@ test("depsCheck: a missing or stale npm install is a warning naming the setup co
   assert.match(stale.detail, /changed after the last install/);
   assert.equal(depsState({ commands: { test: "go test ./..." }, checks: {} }, files(all)), null, "a repository that never runs npm is not judged");
   assert.deepEqual(depsCheck({ commands: { test: "go test ./..." }, checks: {} }, files(new Set([]))), [], "no package.json: nothing to judge");
+  const warning = depsCheck({ testContainer: {} }, files(new Set(["go.mod", "web/package.json"])))[0];
+  assert.match(warning.detail, /testContainer.image.*testContainer.dockerfile.*host/);
+  assert.match(warning.fix, /testContainer.setup.*commands.setup/);
 });
 
 test("commandsTestCheck: an empty or blank commands.test is one warning with the fix; a set one is ok (#1850)", () => {
@@ -42,6 +45,20 @@ test("commandsTestCheck: an empty or blank commands.test is one warning with the
   const set = commandsTestCheck({ commands: { test: "go test ./..." } });
   assert.deepEqual([set.ok, set.level, set.fix], [true, "warn", null]);
   assert.match(set.detail, /go test \.\/\.\.\./);
+});
+
+test("#2834 AC-5: verificationCaptureCheck warns and names the key for a browser entry with no capture", async () => {
+  const { verificationCaptureCheck } = await import("../workflow/lib/doctor.mjs");
+  assert.equal(verificationCaptureCheck({}), null);
+  assert.equal(verificationCaptureCheck({ verification: [{ name: "a", browser: false }] }), null);
+  const entry = { name: "ok", browser: true, capture: { command: "npm run x", sources: ["a"] } };
+  const warn = verificationCaptureCheck({ verification: [{ name: "shots", browser: true }, entry] });
+  assert.equal(warn.id, "verification.capture");
+  assert.equal(warn.ok, false);
+  assert.equal(warn.level, "warn");
+  assert.match(warn.detail, /shots has browser: true and no capture key/);
+  assert.match(warn.fix, /init --propose/);
+  assert.equal(verificationCaptureCheck({ verification: [entry] }).ok, true);
 });
 
 test("verificationUiCheck: a web UI with no matching verification entry is a warning naming init --propose; a match or no UI passes (#2070 AC-3)", () => {

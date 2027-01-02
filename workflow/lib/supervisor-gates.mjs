@@ -7,7 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { applyRenamedKeys, validateHomeFile } from "../../shared/config-schema.mjs";
+import { applyRenamedKeys, coherence, validateHomeFile, validateValue } from "../../shared/config-schema.mjs";
 import { firstLine, sameName, shortSha } from "../../shared/helpers.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
@@ -377,42 +377,119 @@ function pendingTarget(state, run, request) {
 // checkout with `--no-replace-objects`. A browser verification entry alone cannot establish what a worker's script loads, and
 // a change on a branch is not reviewed yet. Host-side runner scripts stay behind the core-contract gate (core-contracts.mjs).
 // Fails closed: any error, a link, an extra or a missing file, or a changed byte gives false.
-const CAPTURE_DIRS = ["scripts/screenshots", "client", "shared"];
+// The command, the source globs and the options are not fixed here: each `browser: true` verification entry declares them
+// in `capture`, and they are read from the same recorded commit (`repoLayer` with `fromBase`), never from the worktree.
 
 const blobId = (content, oidLength) => createHash(oidLength === 64 ? "sha256" : "sha1").update(`blob ${content.length}\0`).update(content).digest("hex");
 
-function worktreeFiles(root) {
+const CAPTURE_SKIP = new Set([".git", ".apm", "node_modules"]);
+const globPrefix = (glob) => {
+  const parts = glob.split("/");
+  const fixed = parts.findIndex((seg) => /[*?[\]{}()!]/.test(seg));
+  return (fixed < 0 ? parts : parts.slice(0, fixed)).join("/");
+};
+const matchesSource = (file, globs) => globs.some((g) => path.matchesGlob(file, g));
+const relatedToSource = (file, globs) =>
+  globs.some((g) => {
+    const pre = globPrefix(g);
+    return !pre || file === pre || file.startsWith(`${pre}/`) || pre.startsWith(`${file}/`) || path.matchesGlob(file, g);
+  });
+
+// The files of the worktree that match a declared source glob. A link, or another non-regular entry, at or around a
+// declared source throws: it could point outside the reviewed tree.
+function worktreeFiles(root, globs) {
   const files = new Map();
-  function visit(file) {
+  function visit(file, rel) {
     const stat = fs.lstatSync(file);
-    if (stat.isDirectory()) {
-      for (const name of fs.readdirSync(file)) visit(path.join(file, name));
-    } else {
+    if (stat.isDirectory() && !stat.isSymbolicLink()) {
+      for (const name of fs.readdirSync(file)) {
+        if (!rel && CAPTURE_SKIP.has(name)) continue;
+        visit(path.join(file, name), rel ? `${rel}/${name}` : name);
+      }
+    } else if (relatedToSource(rel, globs)) {
       if (!stat.isFile() || stat.nlink !== 1) throw new Error("linked capture source");
-      files.set(path.relative(root, file).split(path.sep).join("/"), fs.readFileSync(file));
+      if (matchesSource(rel, globs)) files.set(rel, fs.readFileSync(file));
     }
   }
-  for (const dir of CAPTURE_DIRS) visit(path.join(root, dir));
+  visit(root, "");
   return files;
 }
 
-function reviewedCapture({ worktree, repo, state, defaultBranch }) {
+const CAPTURE_HEAD = /^(?:npm run [A-Za-z0-9:_-]+|node [A-Za-z0-9._/-]+|\.\/[A-Za-z0-9._/-]+)$/;
+const CAPTURE_FLAG = /^--[a-z][a-z0-9-]*$/;
+
+// The declarations of the recorded commit: { sha, git, captures } or null. Fails closed on a missing record, a transient
+// or warned layer, a legacy file, a bad entry or any read error. An `npm run <script>` head also takes the script line of
+// the base package.json as a head, so a repository that runs `node <file>` through the script can name either form.
+// A declared source names a reviewed tree: never a skipped folder (the walks skip them, so a file there is not compared).
+const safeGlob = (g) => typeof g === "string" && g !== "" && !g.startsWith("/") && !g.includes("\\") && !g.split("/").some((seg, i) => seg === ".." || seg === ".git" || (i === 0 && CAPTURE_SKIP.has(seg)));
+
+// One declared `capture` as { command, sources, flags }, or null for anything that is not a well-formed declaration.
+function declaredCapture(entry) {
+  const c = entry?.capture;
+  if (entry?.browser !== true || !c || typeof c !== "object") return null;
+  const flags = c.flags === undefined ? [] : c.flags;
+  if (typeof c.command !== "string" || !CAPTURE_HEAD.test(c.command)) return null;
+  if (!Array.isArray(c.sources) || !c.sources.length || !c.sources.every(safeGlob)) return null;
+  if (!Array.isArray(flags) || !flags.every((f) => typeof f === "string" && CAPTURE_FLAG.test(f) && f !== "--out")) return null;
+  return { command: c.command, sources: c.sources, flags };
+}
+
+// The `scripts` of package.json at the commit. A failed read throws: it is no absent manifest.
+function baseScripts(git, sha) {
+  const shown = git("show", `${sha}:package.json`);
+  if (shown.status !== 0) throw new Error("unreadable package.json at the base commit");
+  return JSON.parse(shown.stdout).scripts ?? {};
+}
+
+// The declarations of the verification list, or null when the list is invalid or any declared `capture` is malformed:
+// one bad declaration gives no approval for another one of the same file.
+function declarations(verification, git, sha) {
+  if (validateValue({ verification }).errors.length || coherence({ verification }).length) return null;
+  const declared = verification.filter((e) => e?.capture !== undefined).map(declaredCapture);
+  if (declared.some((c) => !c)) return null;
+  const scripts = declared.some((c) => c.command.startsWith("npm run ")) ? baseScripts(git, sha) : {};
+  return declared.map((c) => {
+    const script = /^npm run ([A-Za-z0-9:_-]+)$/.exec(c.command)?.[1];
+    const line = script ? scripts[script] : undefined;
+    const extra = typeof line === "string" && CAPTURE_HEAD.test(line) && !line.startsWith("npm ") ? [line] : [];
+    return { ...c, script: script ?? null, heads: [c.command, ...extra], baseScript: line };
+  });
+}
+
+function captureBase({ repo, state, defaultBranch }) {
   try {
-    if (!worktree || !repo || !state || !defaultBranch) return false;
+    if (!repo || !state || !defaultBranch) return null;
     const recorded = readRepoBase(state);
-    if (!recorded || recorded.branch !== defaultBranch) return false;
+    if (!recorded || recorded.branch !== defaultBranch) return null;
+    const layer = repoLayer(repo, state, { fromBase: true });
+    if (layer.transient || layer.warning || layer.warnings?.length || !Array.isArray(layer.raw?.verification)) return null;
     const git = (...args) => spawnSync("git", ["--no-replace-objects", "-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    if (git("cat-file", "-e", `${recorded.sha}^{commit}`).status !== 0) return false;
-    const listed = git("ls-tree", "-r", "-z", "--full-tree", recorded.sha, "--", ...CAPTURE_DIRS);
+    if (git("cat-file", "-e", `${recorded.sha}^{commit}`).status !== 0) return null;
+    const captures = declarations(layer.raw.verification, git, recorded.sha);
+    return captures?.length ? { sha: recorded.sha, git, captures } : null;
+  } catch (e) {
+    ignore("an unreadable capture declaration: not reviewed", e);
+    return null;
+  }
+}
+
+function reviewedCapture(worktree, { sha, git }, globs, entries) {
+  try {
+    const listed = git("ls-tree", "-r", "-z", "--full-tree", sha);
     if (listed.status !== 0) return false;
     const base = new Map();
     for (const entry of listed.stdout.split("\0").filter(Boolean)) {
-      const m = /^(100644|100755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/s.exec(entry);
+      const m = /^(\d{6}) (?:blob|commit|tree) ([0-9a-f]{40}|[0-9a-f]{64})\t(.+)$/s.exec(entry);
       if (!m) return false;
-      base.set(m[3], m[2]);
+      const [, mode, oid, file] = m;
+      if (CAPTURE_SKIP.has(file.split("/")[0]) || !relatedToSource(file, globs)) continue;
+      if (!matchesSource(file, globs)) continue;
+      if (mode !== "100644" && mode !== "100755") return false;
+      base.set(file, oid);
     }
-    const files = worktreeFiles(worktree);
-    if (base.size === 0 || files.size !== base.size) return false;
+    const files = worktreeFiles(worktree, globs);
+    if (base.size === 0 || files.size !== base.size || !entries.every((file) => base.has(file))) return false;
     for (const [file, oid] of base) {
       const content = files.get(file);
       if (!content || blobId(content, oid.length) !== oid) return false;
@@ -424,22 +501,32 @@ function reviewedCapture({ worktree, repo, state, defaultBranch }) {
   }
 }
 
-const CAPTURE_FILTERS = ["--views", "--scenarios", "--themes", "--sizes", "--states"];
 const CAPTURE_TAIL = /^(.*?)(?: (?:2>&1 )?\| tail (?:-\d{1,4}|-n \d{1,4}))?$/;
 
-// Parses one fixture capture command: a script head, then each allow-listed option at most once, then an optional
-// fixed log filter (`2>&1 | tail -15`). Returns { out } (the output directory, or undefined) or null for any other text.
-export function parseCapture(command) {
-  if (typeof command !== "string") return null;
+// Parses one fixture capture command against the declared captures: a declared script head, then each declared option at
+// most once, then the built-in `--out .apm/tmp/<name>` and an optional fixed log filter (`2>&1 | tail -15`). Returns
+// { out, capture, head } (the output directory or undefined, the declaration and the head that matched) or null for any
+// other text, and for no declaration.
+export function parseCapture(command, captures = []) {
+  if (typeof command !== "string" || !Array.isArray(captures)) return null;
   const tokens = CAPTURE_TAIL.exec(command)?.[1]?.split(" ");
   if (!tokens) return null;
-  let rest;
-  let open = true;
-  if (tokens[0] === "node" && tokens[1] === "scripts/screenshots/run.mjs") rest = tokens.slice(2);
-  else if (tokens.slice(0, 3).join(" ") === "npm run screenshots") {
-    open = tokens[3] === "--";
-    rest = tokens.slice(open ? 4 : 3);
-  } else return null;
+  for (const capture of captures) {
+    for (const head of capture.heads ?? [capture.command]) {
+      const parsed = parseAfterHead(tokens, head, capture.flags ?? []);
+      if (parsed) return { out: parsed.out, capture, head };
+    }
+  }
+  return null;
+}
+
+// The options after one head: { out } or null. An `npm run` head takes options only after `--`; a script head directly.
+function parseAfterHead(tokens, head, flags) {
+  const words = head.split(" ");
+  if (words.some((w, i) => tokens[i] !== w)) return null;
+  const npm = head.startsWith("npm run ");
+  const open = !npm || tokens[words.length] === "--";
+  const rest = tokens.slice(words.length + (npm && open ? 1 : 0));
   if (rest.length > 0 && !open) return null;
   const seen = new Set();
   let out;
@@ -450,13 +537,31 @@ export function parseCapture(command) {
     if (name === "--out") {
       if (!/^\.apm\/tmp\/[a-zA-Z0-9_-]+$/.test(value)) return null;
       out = value;
-    } else if (!CAPTURE_FILTERS.includes(name) || !/^(?:[a-z0-9][a-z0-9,-]*|""|'')$/.test(value)) return null;
+    } else if (!flags.includes(name) || !/^(?:[a-z0-9][a-z0-9,-]*|""|'')$/.test(value)) return null;
   }
   return { out };
 }
 
+const headFile = (head) => (head.startsWith("./") ? head.slice(2) : head.split(" ")[1]);
+
+// The files a capture runs, or null when the worktree may run something else. A declared `npm run` script must be the
+// script of the default branch, with no lifecycle script around it, whichever head the command used. The script must run
+// a file; a line that runs anything else runs unreviewed code. Each returned file must be one of the reviewed sources.
+function captureEntries(root, { capture, head }) {
+  const entries = head.startsWith("npm run ") ? [] : [headFile(head)];
+  if (capture.script) {
+    const line = capture.baseScript;
+    if (typeof line !== "string" || !CAPTURE_HEAD.test(line) || line.startsWith("npm ")) return null;
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    if (scripts?.[capture.script] !== line || scripts[`pre${capture.script}`] || scripts[`post${capture.script}`]) return null;
+    entries.push(headFile(line));
+  }
+  return entries.every((file) => file && matchesSource(file, capture.sources)) ? entries : null;
+}
+
 function safeCapture(root, command, host) {
-  const parsed = parseCapture(command);
+  const base = captureBase(host);
+  const parsed = base && parseCapture(command, base.captures);
   if (!parsed || !path.isAbsolute(root) || fs.realpathSync(root) !== path.resolve(root)) return false;
   const out = path.join(root, parsed.out ?? ".apm/tmp/shots");
   for (const file of ["package.json", "scripts", ".apm", ".apm/tmp", "node_modules", ".npmrc"]) {
@@ -464,9 +569,8 @@ function safeCapture(root, command, host) {
     if (stat?.isSymbolicLink() || (file === ".npmrc" && stat)) return false;
   }
   if (fs.lstatSync(out, { throwIfNoEntry: false })) return false;
-  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  if (scripts?.screenshots !== "node scripts/screenshots/run.mjs" || scripts.prescreenshots || scripts.postscreenshots) return false;
-  return reviewedCapture({ worktree: root, ...host });
+  const entries = captureEntries(root, parsed);
+  return Boolean(entries) && reviewedCapture(root, base, parsed.capture.sources, entries);
 }
 
 // Fails closed: an unreadable worktree or a throwing check is no eligible capture.
@@ -483,7 +587,7 @@ function eligibleCaptureUnsafe(engine, target, listed) {
   const { r, ask } = target;
   if (!r.backend?.agentId || !r.provider || !WORKER_ALLOW_ROLES.includes(r.role) || !captureDecision(ask, ask?.subject)) return false;
   if (ask.provider && ask.provider !== r.provider) return false;
-  if (!parseCapture(ask.subject) || (r.state && !["running", "waiting"].includes(r.state))) return false;
+  if (typeof ask.subject !== "string" || (r.state && !["running", "waiting"].includes(r.state))) return false;
   return captureRequest(listed, toolsFor(r.provider).shell, ask.subject) &&
     captureDecision(freshDecision(engine, r, listed), ask.subject) &&
     safeCapture(r.cwd, ask.subject, { repo: engine.config.root, state: engine.dir, defaultBranch: hostContext(engine.config.root).defaultBranch });
