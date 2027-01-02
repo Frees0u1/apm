@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Animated, Text, View, type LayoutChangeEvent } from "react-native";
 import type { Pr } from "../shared/contracts";
 import { useLiveAgentId } from "./Agents";
-import { fitTags, inFlightDetails, inFlightFacts, inFlightFullText, inFlightHasMore, inFlightTags, type InFlightFact, type InFlightGroup, type InFlightItem, type InFlightStage } from "./in-flight";
+import { fitTags, hasDot, inFlightDetails, inFlightFacts, inFlightFullText, inFlightHasMore, inFlightTags, isReportable, type InFlightFact, type InFlightGroup, type InFlightItem, type InFlightStage } from "./in-flight";
 import { open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { getLanguage, useT, type MessageKey, type Translate } from "./i18n";
@@ -206,21 +206,20 @@ function TagLine({ stage, primary, secondary, open, onHidden }: {
     <View onLayout={(e) => setLine(Math.floor(e.nativeEvent.layout.width))}
       style={{ flexDirection: "row", alignItems: "center", flexWrap: open ? "wrap" : "nowrap", overflow: "hidden", gap: space[1], minWidth: 0, minHeight: 24 }}>
       <ChipUnit stage={stage} term={primary?.term ?? null} maxWidth={hidden && fit.chip > 0 ? fit.chip : undefined} />
-      {secondary.slice(0, fit.shown).map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot={Boolean(primary?.term) || i > 0} />)}
+      {secondary.slice(0, fit.shown).map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot={hasDot(i, Boolean(primary?.term))} />)}
       {hidden ? <MetaText text={t("inFlight.more", { n: hidden })} dot={lead} /> : null}
       {secondary.length ? (
         <View key={measureKey} aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
           style={{ position: "absolute", left: 0, top: 0, opacity: 0, flexDirection: "row", gap: space[1] }}>
           <ChipUnit stage={stage} term={primary?.term ?? null} onLayout={measure("chip")} onTermLayout={measure("term")} />
-          {secondary.map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot={Boolean(primary?.term) || i > 0} onLayout={measure(i)} />)}
+          {secondary.map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot={hasDot(i, Boolean(primary?.term))} onLayout={measure(i)} />)}
           <MetaText text={t("inFlight.more", { n: 9 })} dot onLayout={measure("more")} />
         </View>
       ) : null}
     </View>
   );
 }
-const isReportable = (facts: number, measured: boolean, line: number): boolean => facts === 0 || (measured && line > 0);
-const withWidth =(old: Widths & { key: string }, k: "chip" | "term" | "more" | number, w: number): Widths & { key: string } => {
+const withWidth = (old: Widths & { key: string }, k: "chip" | "term" | "more" | number, w: number): Widths & { key: string } => {
   if (typeof k !== "number") return old[k] === w ? old : { ...old, [k]: w };
   if (old.tags[k] === w) return old;
   const tags = [...old.tags];

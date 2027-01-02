@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createI18n, t } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { actedCards, blockerTerm, fitTags, IN_FLIGHT_GROUP, inFlightDetails, inFlightFacts as factsWith, inFlightHasMore, inFlightShown, inFlightTags, primaryOf, type InFlightActed, type InFlightFact, type InFlightFactsInput } from "../client/in-flight.ts";
+import { actedCards, blockerTerm, fitTags, hasDot, IN_FLIGHT_GROUP, inFlightDetails, inFlightFacts as factsWith, inFlightHasMore, inFlightShown, isReportable, inFlightTags, primaryOf, type InFlightActed, type InFlightFact, type InFlightFactsInput } from "../client/in-flight.ts";
 import { dropNeeds, needsPrKeys, type NeedsYouModel } from "../client/needs-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { InFlightRow } from "../shared/panel.ts";
@@ -544,6 +544,7 @@ test("#2900 AC-4: the expand control shows only when the details add text", () =
   // The real fact builder: these rows show every fact in full, so they have no control.
   const queued = inFlightFacts("queued", null, NOW, { kind: "ci-fix", position: 2, why: null });
   assert.deepEqual(queued.map((f) => f.term), ["CI fix", "#2 in queue"]);
+  assert.ok(queued.every((f) => (f.detail ?? f.label) === f.term), "each full text is its term");
   assert.equal(inFlightHasMore(queued, 0), false, "a Queued row with a kind and a queue place");
   const moving = inFlightFacts("merging", merge({ step: { n: 3, of: 3, doing: "merging" } }), NOW);
   assert.equal(inFlightHasMore(moving, 0), false, "a merging row with its step");
@@ -562,9 +563,20 @@ test("#2900 AC-1/AC-2: one bordered chip; the facts are plain meta text", () => 
   assert.doesNotMatch(unit, /borderWidth/, "the primary term has no border");
   assert.match(unit, /fontWeight: "600", color: c\.foreground/, "the primary is 12/600 foreground");
   assert.equal(src.match(/borderWidth: 1/g)?.length, 1, "the stage chip is the only bordered element");
-  // The hidden copy of a fact has the same dot rule as the visible line, so a measured width never exceeds the drawn one.
-  assert.match(src, /text=\{f\.term \?\? ""\} dot=\{Boolean\(primary\?\.term\) \|\| i > 0\} onLayout=\{measure\(i\)\}/, "the copy of the first fact has no dot without a primary term");
-  // Row keeps the last measured count while the copies measure again, so the control does not unmount for those frames.
-  assert.match(src, /const isReportable = \(facts: number, measured: boolean, line: number\): boolean => facts === 0 \|\| \(measured && line > 0\);/);
+  // The wiring: the visible line and the hidden copy call the same rule, and only a reportable fit reaches Row.
+  assert.equal(src.match(/dot=\{hasDot\(i, Boolean\(primary\?\.term\)\)\}/g)?.length, 2, "the visible fact and its hidden copy use one dot rule");
   assert.match(src, /if \(reportable\) onHidden\?\.\(closedHidden\)/);
+});
+
+test("#2900 finding 2: the hidden count is reported only from a measured fit", () => {
+  assert.equal(isReportable(3, false, 300), false, "facts, copies not measured again: keep the last count");
+  assert.equal(isReportable(3, true, 0), false, "facts, line not known yet");
+  assert.equal(isReportable(3, true, 300), true, "a measured fit");
+  assert.equal(isReportable(0, false, 0), true, "no facts: nothing to measure, so the count is 0 at once");
+});
+
+test("#2900 finding 3: the first fact has no dot without a primary term, in the line and in its copy", () => {
+  assert.equal(hasDot(0, false), false);
+  assert.equal(hasDot(1, false), true);
+  assert.equal(hasDot(0, true), true);
 });

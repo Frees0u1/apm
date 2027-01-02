@@ -437,6 +437,14 @@ export function inFlightHasMore(facts: readonly InFlightFact[], hidden: number):
   return hidden > 0 || facts.some((f) => !f.term || (f.detail ?? f.label) !== f.term);
 }
 
+// Whether the tag line may report its hidden count to the row. Only a measured fit counts: while the hidden copies
+// measure again, the row keeps the last count. A row with no secondary fact has nothing to measure, so it reports at once.
+export const isReportable = (facts: number, measured: boolean, line: number): boolean => facts === 0 || (measured && line > 0);
+
+// Whether the secondary fact at `index` has the ` · ` joiner before it. Both the visible line and its hidden copies use
+// this one rule, so a measured width is the drawn width: the first fact has no joiner when no primary term precedes it.
+export const hasDot = (index: number, hasPrimary: boolean): boolean => hasPrimary || index > 0;
+
 // The details of an open row: one line for each group that has a fact, Blocker first. Each line holds the full texts of
 // its group, joined by ` · `. The Blocker line keeps the clears text apart, for its own muted line.
 type InFlightDetail ={ group: InFlightGroup; text: string; clears: string | null };
