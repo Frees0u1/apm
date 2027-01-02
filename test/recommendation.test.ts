@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
 import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, orderEngineOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
+import { allowsText, choiceBubbleA11y, choiceBubbleAria, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, orderEngineOptions, questionOptionA11y, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
 import { decisionSchema } from "../shared/panel.ts";
@@ -35,8 +35,11 @@ test("DecisionCard renders choices as pressable bubbles and one aligned action r
   const bubbles = readFileSync(new URL("../client/ChoiceBubbles.tsx", import.meta.url), "utf8");
   const kit = readFileSync(new URL("../client/kit.tsx", import.meta.url), "utf8");
   assert.match(src, /<ChoiceBubbles\s+choices=\{choices\}\s+marked=\{marked\}\s+labelOf=\{optionLabel\}\s+effectOf=\{renderedEffect\}\s+a11yOf=\{\(o\) => answerA11y\(o, marked\?\.option === o\.id\)\}\s+titleOf=\{renderedEffect\}\s+disabled=\{\(o\) => p\.locked \|\| !!busy \|\| \(ruleGap && !ruleGapDecideInput\(d, o\.id, patternDraft\)\)\}\s+onPress=\{answer\}/);
-  assert.match(bubbles, /accessibilityRole="button"/);
-  assert.match(bubbles, /accessibilityLabel=\{a11yOf\(o\)\}/);
+  assert.match(bubbles, /accessibilityRole=\{aria\.role\}/);
+  assert.match(bubbles, /accessibilityLabel=\{label\}/);
+  assert.match(bubbles, /accessibilityState=\{aria\.state\}/);
+  assert.match(bubbles, /choiceBubbleA11y\(a11yOf\(o\), isMarked \? marked : null, o\.pros, o\.cons, t\)/);
+  assert.match(bubbles, /choiceBubbleAria\(isSelected, multiSelect\)/);
   assert.doesNotMatch(src, /renderOptions|optionBody|decisionOptionParts/);
   assert.doesNotMatch(src, /<Meta text="Workflow" \/>/);
   // Engine options sit in the one action row as quiet buttons with no toggle and no Info icon, ordered with danger last.
@@ -179,6 +182,34 @@ test("orderEngineOptions puts drop and close last regardless of their position i
   }
   assert.deepEqual(orderEngineOptions([close, { id: "hold" }]).map((o) => o.id), ["hold", "close"]);
   assert.deepEqual(orderEngineOptions([drop, { id: "park" }]).map((o) => o.id), ["park", "drop"]);
+});
+
+test("questionOptionA11y appends non-empty option descriptions and leaves plain options unchanged", () => {
+  assert.equal(
+    questionOptionA11y("Select Patch in place for Which rollout?", "Update the existing handler directly"),
+    "Select Patch in place for Which rollout?: Update the existing handler directly",
+  );
+  assert.equal(questionOptionA11y("Select 8080 for Which port?", ""), "Select 8080 for Which port?");
+  assert.equal(questionOptionA11y("Select 8080 for Which port?", "   "), "Select 8080 for Which port?");
+  assert.equal(questionOptionA11y("Select 8080 for Which port?", null), "Select 8080 for Which port?");
+});
+
+test("choiceBubbleA11y includes recommendation attribution, reason, pros, and cons in the accessible label", () => {
+  const rec = { option: "A", why: "one store removes the drift risk", by: "supervisor", at: "2026-12-25T00:00:00Z" };
+  assert.equal(
+    choiceBubbleA11y("Answer d-1: A. Keep the new store (recommended), removes the old store", rec, ["one source of truth"], ["touches six files"], t),
+    "Answer d-1: A. Keep the new store (recommended), removes the old store. Supervisor recommends: one store removes the drift risk. Pro: one source of truth. Con: touches six files",
+  );
+  assert.equal(choiceBubbleA11y("Answer d-1: B. Keep both, copies theme", null, undefined, undefined, t), "Answer d-1: B. Keep both, copies theme");
+});
+
+test("choiceBubbleAria pairs checkbox and radio roles with checked state and keeps button stateless", () => {
+  assert.deepEqual(choiceBubbleAria(undefined, false), { role: "button", state: undefined });
+  assert.deepEqual(choiceBubbleAria(undefined, true), { role: "button", state: undefined });
+  assert.deepEqual(choiceBubbleAria(true, true), { role: "checkbox", state: { checked: true } });
+  assert.deepEqual(choiceBubbleAria(false, true), { role: "checkbox", state: { checked: false } });
+  assert.deepEqual(choiceBubbleAria(true, false), { role: "radio", state: { checked: true } });
+  assert.deepEqual(choiceBubbleAria(false, false), { role: "radio", state: { checked: false } });
 });
 
 test("DecisionCard uses pressable bubbles with no letter row, rule-gap Allow gate, Add note on asks only and one Reply other", () => {

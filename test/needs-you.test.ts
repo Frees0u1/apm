@@ -387,6 +387,8 @@ test("CardActions puts trailing controls right in fixed order, PermissionCard pu
   // QuestionCard uses ChoiceBubbles and CardActions.
   const qCard = needs.match(/function QuestionCard[\s\S]*?\n\}\n/);
   assert.ok(qCard, "QuestionCard exists");
+  assert.match(qCard[0], /accessibilityRole=\{item\.multiSelect \? undefined : "radiogroup"\}/);
+  assert.match(qCard[0], /questionOptionA11y\(/);
   assert.match(qCard[0], /<ChoiceBubbles[\s\S]*?multiSelect=\{item\.multiSelect\}/);
   assert.match(qCard[0], /<CardActions[\s\S]*?discuss=\{discussTrail\(p, <CardDiscussButton/);
   // MergeHoldCard, PrCard, FollowUpCard put primary button before CardDiscussButton in right slot.

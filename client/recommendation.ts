@@ -146,3 +146,38 @@ export function orderEngineOptions<T extends { id: string }>(options: readonly T
   };
   return [...options].sort((a, b) => rank(a.id) - rank(b.id));
 }
+
+// Accessible label of a worker question option bubble: keeps the base prompt label and appends the description when present.
+export function questionOptionA11y(base: string, description: string | null | undefined): string {
+  const text = description?.trim();
+  return text ? `${base}: ${text}` : base;
+}
+
+// Full accessible label of a choice bubble: starts with the base label, then appends the recommendation attribution and
+// reason (when this bubble is marked) plus every pro and con so screen readers hear all bubble content.
+export function choiceBubbleA11y(
+  base: string,
+  rec: Rec | null,
+  pros: readonly string[] | undefined,
+  cons: readonly string[] | undefined,
+  t: Translate,
+): string {
+  const parts: string[] = [base];
+  if (rec) {
+    const attr = recAttribution(rec.by, t);
+    parts.push(rec.why ? `${attr}: ${rec.why}` : attr);
+  }
+  for (const pro of pros ?? []) parts.push(t("needsYou.decision.pro", { text: pro }));
+  for (const con of cons ?? []) parts.push(t("needsYou.decision.con", { text: con }));
+  return parts.join(". ");
+}
+
+// Accessible role and state of a choice bubble: button for one-shot decision choices, checkbox for multi-select
+// questions, and radio for single-select questions (both checkbox and radio use `checked`, never `selected`).
+export function choiceBubbleAria(
+  selected: boolean | undefined,
+  multiSelect: boolean,
+): { role: "button" | "checkbox" | "radio"; state: { checked: boolean } | undefined } {
+  if (selected === undefined) return { role: "button", state: undefined };
+  return { role: multiSelect ? "checkbox" : "radio", state: { checked: selected } };
+}

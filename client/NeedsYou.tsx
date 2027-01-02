@@ -27,7 +27,7 @@ import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Se
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
-import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, orderEngineOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft } from "./recommendation";
+import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, orderEngineOptions, questionOptionA11y, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -209,18 +209,20 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
               {item.header ? <Meta text={item.header} /> : null}
               <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{shownQuestion(item.question)}</Text>
               {item.options.length ? (
-                <ChoiceBubbles
-                  choices={item.options.map((opt) => ({ id: opt.label, label: opt.label, description: opt.description ?? "" }))}
-                  marked={null}
-                  labelOf={(o) => o.label}
-                  effectOf={(o) => o.description}
-                  a11yOf={(o) => t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: o.label, question: shownQuestion(item.question) })}
-                  titleOf={(o) => o.description || undefined}
-                  selected={(o) => picked.includes(o.id)}
-                  multiSelect={item.multiSelect}
-                  disabled={p.locked || !!busy}
-                  onPress={(o) => toggleOption(item.question, o.id, item.multiSelect)}
-                />
+                <View accessibilityRole={item.multiSelect ? undefined : "radiogroup"} style={{ gap: space[1] }}>
+                  <ChoiceBubbles
+                    choices={item.options.map((opt) => ({ id: opt.label, label: opt.label, description: opt.description ?? "" }))}
+                    marked={null}
+                    labelOf={(o) => o.label}
+                    effectOf={(o) => o.description}
+                    a11yOf={(o) => questionOptionA11y(t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: o.label, question: shownQuestion(item.question) }), o.description)}
+                    titleOf={(o) => o.description || undefined}
+                    selected={(o) => picked.includes(o.id)}
+                    multiSelect={item.multiSelect}
+                    disabled={p.locked || !!busy}
+                    onPress={(o) => toggleOption(item.question, o.id, item.multiSelect)}
+                  />
+                </View>
               ) : null}
               {item.allowFreeText !== false ? (
                 <TextInput

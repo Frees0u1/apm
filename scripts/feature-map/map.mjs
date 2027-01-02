@@ -184,7 +184,7 @@ export const GROUPS = [
   {
     view: "Needs you", file: "ChoiceBubbles.tsx", component: "ChoiceBubbles",
     note: "One pressable bubble per option on decision cards and question cards.",
-    controls: [["Choice bubble", "{a11yOf(o)}"]],
+    controls: [["Choice bubble", "{label}"]],
   },
   { view: "Needs you", file: "NeedsYou.tsx", component: "EditEntryButton", controls: [["Edit entry", '{t("needsYou.permission.editEntryA11y", { pattern: q.pattern })}']] },
   {

@@ -5,7 +5,7 @@ import { Text, View } from "react-native";
 import { useT } from "./i18n";
 import { Meta } from "./panel-kit";
 import { Press, touchBox, useUi } from "./kit";
-import { allowsText, recAttribution, type Rec } from "./recommendation";
+import { allowsText, choiceBubbleA11y, choiceBubbleAria, recAttribution, type Rec } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 
 // The recommendation mark of one decision option: the attribution and the reason, shown one time under the marked
@@ -29,11 +29,6 @@ export function RecommendedMark({ rec, marked, option }: { rec: Rec; marked: boo
 }
 
 type Choice = { id: string; pros?: string[]; cons?: string[]; allows?: { pattern: string; run: string } };
-
-function bubbleState(selected: boolean | undefined, multiSelect: boolean) {
-  if (selected === undefined) return undefined;
-  return multiSelect ? { checked: selected } : { selected };
-}
 
 function MultiCheck({ checked }: { checked: boolean }) {
   const { c } = useUi();
@@ -85,12 +80,14 @@ export function ChoiceBubbles<T extends Choice>({
         const effect = effectOf(o);
         const title = titleOf ? titleOf(o) : (effect || undefined);
         const highlighted = Boolean(isSelected) || isMarked;
+        const label = choiceBubbleA11y(a11yOf(o), isMarked ? marked : null, o.pros, o.cons, t);
+        const aria = choiceBubbleAria(isSelected, multiSelect);
         return (
           <Press
             key={o.id}
-            accessibilityRole="button"
-            accessibilityLabel={a11yOf(o)}
-            accessibilityState={bubbleState(isSelected, multiSelect)}
+            accessibilityRole={aria.role}
+            accessibilityLabel={label}
+            accessibilityState={aria.state}
             title={title}
             disabled={isDisabled}
             onPress={() => onPress(o)}
