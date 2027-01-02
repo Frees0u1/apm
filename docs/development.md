@@ -189,7 +189,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    Keep environment variables such as `APM_CONFIG_HOME`, API fields such as `stateLabels` and shortcuts such as `Ctrl+Enter`.
    Preserve paths, placeholders, brand names (Paseo, GitHub, APM) and the glossary terms AI, Agent, For you, PR and Rebase.
    Follow the [label rules](../workflow/spec/labels.md) for literal and runtime names.
-   Keep `Backlog`, `Triage`, `Ready`, `Working`, `PendingDesign`, `PendingReview`, `Blocked`,
+   Keep `Backlog`, `Triage`, `Ready`, `Working`, `DesignReview`, `PendingReview`, `Blocked`,
    `Explore`, `Design`, `Manual`, `Epic` and `Epic:Parked` exactly as written.
    Keep the full names for `Priority:*`, `Size:*`, `Area:*`, `Verdict:*`, `Source:*` and repository labels.
    Use the actual suffix in place of `*`. Keep `PendingPick` only in historical quotes. The current name is `Ready`.

@@ -27,7 +27,7 @@
 //   new head is confirmed as GitHub's clean merge)
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { labelNames } from "../../../shared/queue-order.mjs";
+import { labelNames, rawLabelNames } from "../../../shared/queue-order.mjs";
 import { collectMemoryFile } from "../memory.mjs";
 import { hasManualLabel, isMaintainer, isRejectText, isSignalItem, issueFromBranch, marker, STATES } from "../protocol.mjs";
 import { signalOpts } from "../status.mjs";
@@ -261,7 +261,7 @@ export function ghMergedFacts(gh) {
         ignore("a failed count read keeps the 100 listed commits", e);
       }
     }
-    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null, ...(Array.isArray(p.labels) ? { labels: labelNames(p) } : {}), ...diffFactsOf(p) };
+    return { merged: p.state === "MERGED", sha: p.mergeCommit?.oid ?? null, title: p.title ?? null, body: p.body ?? null, closes: (p.closingIssuesReferences || []).map((c) => c.number), base: p.baseRefName ?? null, files, mergedAt: p.mergedAt ?? null, ...(Array.isArray(p.labels) ? { labels: rawLabelNames(p) } : {}), ...diffFactsOf(p) };
   };
 }
 const factsOf = async (engine, gh, pr) => (engine.mergedFacts ? engine.mergedFacts(pr) : ghMergedFacts(gh)(pr));
@@ -523,7 +523,7 @@ async function cleanUp(engine, gh, rec, facts) {
       if (stage && i?.state === "open") {
         const posted = gh.issueItems(rec.issue).some((c) => (c.body || "").includes(`Merged stage PR #${rec.pr} `) && /<!--\s*apm:stage-accepted\s*-->/.test(c.body || ""));
         if (!posted) gh.comment(rec.issue, `${marker("stage-accepted")}\nMerged stage PR #${rec.pr} at ${facts.sha ?? "(unknown)"} by the APM engine. It refers to #${rec.issue} without closing it: a planner plans the work that is left.`);
-        gh.setState(rec.issue, STATES, "Ready", { have: labelNames(i) }); // lifecycle: merge-stage
+        gh.setState(rec.issue, STATES, "Ready", { have: rawLabelNames(i) }); // lifecycle: merge-stage
         staged = true;
         return;
       }
@@ -533,7 +533,7 @@ async function cleanUp(engine, gh, rec, facts) {
       }
       // `i` was read in this step: closing the issue changes no label, so its labels are what setState needs. A missing
       // issue has none to pass, and setState reads for itself.
-      gh.setState(rec.issue, STATES, null, i ? { have: labelNames(i) } : {}); // lifecycle: merge-close
+      gh.setState(rec.issue, STATES, null, i ? { have: rawLabelNames(i) } : {}); // lifecycle: merge-close
     });
     if (!staged) await step(`close the tracker of #${rec.issue}`, () => closeFinishedTracker(gh, rec.issue));
   }

@@ -43,6 +43,6 @@ export const cardTags = (chips: Chips): Chip[] =>
 // The Planned chip: the issue holds a current plan (`Issue.planned`) and no work was dispatched yet. It clears at once when
 // the card moves to a working state (a Start now or a drag changes `state` before the list reads again), and a task
 // breakdown parent shows its progress line instead.
-export const DISPATCHED_STATES = ["Working", "PendingDesign", "PendingReview"];
+export const DISPATCHED_STATES = ["Working", "DesignReview", "PendingReview"];
 export const showPlannedTag = (issue: { planned: boolean; breakdown: unknown; state: string | null }): boolean =>
   issue.planned && issue.breakdown === null && !(issue.state !== null && DISPATCHED_STATES.includes(issue.state));

@@ -83,7 +83,7 @@ test("watch: a design draft waiting for the maintainer is a design-wait fact; ac
   const at = (ms) => new Date(T0 - ms).toISOString();
   const note = (body, ms) => ({ body, at: at(ms), login: "bot", bot: true });
   const draft = (number, over = {}) => ({
-    number, title: "Draft", isDraft: true, labels: [{ name: "PendingDesign" }], updated_at: at(0), complete: true,
+    number, title: "Draft", isDraft: true, labels: [{ name: "DesignReview" }], updated_at: at(0), complete: true,
     comments: [note("<!-- apm:design-review -->\n[claude] Design", 3 * H)], ...over,
   });
   const snap = (...prs) => ({ issues: [], prs });
@@ -97,6 +97,8 @@ test("watch: a design draft waiting for the maintainer is a design-wait fact; ac
   assert.deepEqual(waits(draft(62, { isDraft: false })), []);
   assert.deepEqual(waits(draft(63, { comments: [note("<!-- apm:design-review -->", 3 * H), note("<!-- apm:awaiting-approval -->", 2 * H)] })), []);
   assert.deepEqual(waits(draft(64, { labels: [{ name: "Working" }] })), []);
+  // A draft that still carries the old label name waits the same way.
+  assert.equal(waits(draft(90, { labels: [{ name: "PendingDesign" }] }))[0]?.pr, 90);
   assert.deepEqual(waits(draft(65, { comments: [note("LGTM. No change requested.", 2 * H)] })), [], "a plain comment is no marker");
   // No marker among the comments read (a cut list): no fact, so the key never follows updated_at.
   assert.deepEqual(waits(draft(66, { complete: false, comments: [], updated_at: at(5 * H) })), []);

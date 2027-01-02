@@ -369,7 +369,7 @@ test("publisher: an implementer's handover report is posted with its marker firs
   const publish = makePublisher({ config: base, gh });
   const run = (status, next, text) => ({ run: `r-${status}`, role: "implementer", ref: { issue: 12, pr: 30 }, result: { v: 1, run: `r-${status}`, role: "implementer", issue: 12, pr: 30, status, next, needs: null, summary: "s" }, delivery: { text } });
   await publish(run("design-review", "maintainer", "Draft."));
-  assert.deepEqual(events, ["comment 30", "label 12 PendingDesign", "label 30 PendingDesign"], "the comment first, then both labels");
+  assert.deepEqual(events, ["comment 30", "label 12 DesignReview", "label 30 DesignReview"], "the comment first, then both labels");
   events.length = 0;
   await publish(run("design-review", "maintainer", "Draft."));
   assert.deepEqual(events, ["comment 30"], "a state that is no longer Working is left alone");
@@ -397,7 +397,7 @@ function handoverGh(prs, labels = { 12: ["Working"], 30: ["Working"] }) {
 const nullPrRun = (status) => ({ run: `r-${status}`, role: "implementer", ref: { issue: 12, pr: null }, result: { v: 1, run: `r-${status}`, role: "implementer", issue: 12, pr: null, status, next: status === "design-review" ? "maintainer" : "verify", needs: null, summary: "s" }, delivery: { text: "Draft." } });
 
 test("publisher: a handover with pr null in the run and the report finds the PR by its branch, and posts and labels there (#2131)", async () => {
-  for (const [status, label] of [["design-review", "PendingDesign"], ["awaiting-approval", "PendingReview"]]) {
+  for (const [status, label] of [["design-review", "DesignReview"], ["awaiting-approval", "PendingReview"]]) {
     const gh = handoverGh([{ number: 29, headRefName: "other", isDraft: false, isCrossRepository: false }, { number: 30, headRefName: "agent/issue-12", isDraft: status === "design-review", isCrossRepository: false }, { number: 31, headRefName: "agent/issue-12", isDraft: false, isCrossRepository: true }]);
     const out = await makePublisher({ config: base, gh })(nullPrRun(status));
     assert.deepEqual(gh.events, ["comment 30", `label 12 ${label}`, `label 30 ${label}`], status);
@@ -1475,7 +1475,7 @@ test("collect: only a current structured model key error skips both re-asks", as
   }
 });
 
-// An accepted design (the PR is no longer a draft) never goes back to PendingDesign.
+// An accepted design (the PR is no longer a draft) never goes back to DesignReview.
 const implementerRun = async (s, run = "i1") => {
   const r = runs.createRun(s.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "implementer", run }, s.engine.now()), s.engine.now());
   runs.transition(s.dir, r.run, "starting", {}, s.engine.now());
@@ -1511,9 +1511,9 @@ test("collect: an implementer design-review report on a draft PR still stands (#
   assert.equal(runs.readRun(s.dir, r.run).result.status, "design-review");
 });
 
-test("publish: an awaiting-approval handover moves an accepted PendingDesign PR to PendingReview, a draft stays (#1089)", async (t) => {
-  for (const [isDraft, expected] of [[false, "PendingReview"], [true, "PendingDesign"]]) {
-    const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft, headRefOid: HEAD, labels: names(["PendingDesign"]) } } });
+test("publish: an awaiting-approval handover moves an accepted DesignReview PR to PendingReview, a draft stays (#1089)", async (t) => {
+  for (const [isDraft, expected] of [[false, "PendingReview"], [true, "DesignReview"]]) {
+    const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft, headRefOid: HEAD, labels: names(["DesignReview"]) } } });
     const json = gh.json.bind(gh);
     gh.setState = (n, states, to) => {
       const have = gh.json("api", `repos/{owner}/{repo}/issues/${n}`).labels.map((l) => l.name);
@@ -1529,6 +1529,21 @@ test("publish: an awaiting-approval handover moves an accepted PendingDesign PR 
     await makePublisher({ config, gh, backends: { memory: mem } })({ run: "h1", role: "implementer", ref: { pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(rep)).report, delivery: { text: block(rep) } });
     assert.deepEqual(gh.prs[30].labels.map((l) => l.name), [expected]);
   }
+});
+
+test("publish: an accepted draft that still carries the old PendingDesign label moves on, and setState gets the name on GitHub (#2860)", async (t) => {
+  const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(["PendingDesign"]) } } });
+  const json = gh.json.bind(gh);
+  gh.json = (...args) => (args[0] === "api" && /issues\/30$/.test(args[1]) ? { labels: gh.prs[30].labels } : json(...args));
+  const moves = [];
+  gh.setState = (n, _states, to, opts) => moves.push([n, to, opts?.have]);
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const handle = mem.create({ labels: { "apm.run": "h2" }, idempotencyKey: "h2" });
+  const rep = { role: "implementer", issue: null, pr: 30, status: "awaiting-approval", next: "verify" };
+  await makePublisher({ config, gh, backends: { memory: mem } })({ run: "h2", role: "implementer", ref: { pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(rep)).report, delivery: { text: block(rep) } });
+  assert.deepEqual(moves, [[30, "PendingReview", ["PendingDesign"]]]);
 });
 
 test("publish: a failed draft-state read still moves a Working target to PendingReview", async (t) => {

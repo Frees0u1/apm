@@ -187,6 +187,21 @@ test("merge step: the cleanup hands setState the labels it already read, the iss
   assert.deepEqual(given, [[12, null, ["PendingReview", "Size:M"]], [30, null, ["PendingReview"]]]);
 });
 
+test("merge step: the cleanup passes the old PendingDesign name on GitHub, so setState can remove it (#2860)", async (t) => {
+  const gh = fakeGh();
+  const json = gh.json;
+  gh.json = (...a) => {
+    const r = json(...a);
+    if (a[0] === "pr" && a[1] === "view") return { ...r, labels: [{ name: "PendingDesign" }] };
+    return a[0] === "api" && /issues\/12$/.test(a[1]) ? { ...r, labels: [{ name: "PendingDesign" }] } : r;
+  };
+  const given = [];
+  gh.setState = (n, _states, to, opts) => given.push([n, to, opts?.have]);
+  const { engine } = engineFor(t, gh);
+  await mergeStep(engine, snapOf([prOf()]));
+  assert.deepEqual(given, [[12, null, ["PendingDesign"]], [30, null, ["PendingDesign"]]]);
+});
+
 test("apm-flow merge: one batched read gives the items, the default branch and the closing issues, so no per-issue read (#2446 AC-5)", async (t) => {
   const gh = fakeGh();
   const { engine } = engineFor(t, gh);

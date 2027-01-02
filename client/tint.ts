@@ -12,7 +12,7 @@ const STATES: Record<string, Family> = {
   working: family(140), // green: an agent works on it
   blocked: family(2), // red: waits on the maintainer's answer
   pendingreview: family(270), // purple: waits on the maintainer's review
-  pendingdesign: family(322), // magenta: a design waits on the maintainer
+  designreview: family(322), // magenta: a design waits on the maintainer
   backlog: family(0, 0), // gray: deferred, nobody holds it
   triage: family(46), // amber: the maintainer decides
 };

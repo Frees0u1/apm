@@ -167,7 +167,7 @@ export function TaskBoard({ picked, onPick, openAgent, prs, onOpenReview }: { pi
       return keyOf({ repo: v.repo, number: v.issue });
     },
   });
-  // Columns in board order (shared/contracts.ts boardColumns), PendingDesign shown in Working.
+  // Columns in board order (shared/contracts.ts boardColumns), DesignReview shown in Working.
   const cols = useMemo(() => {
     const each = Object.values(q.data?.repoStates ?? {});
     return boardColumns(...(each.length ? each : [states]));

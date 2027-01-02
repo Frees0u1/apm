@@ -31,7 +31,7 @@ export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i
 // `<!-- apm:needs-user -->` from an agent that got stuck.
 export const BLOCKED_TEMPLATE = "<!-- apm:blocked -->\n**Reason**\n\n{reason}\n\n**Needed**\n\n{needed}\n";
 // The kit's default states, in catalog order (the board shows them in BOARD_ORDER).
-export const DEFAULT_STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"];
+export const DEFAULT_STATES = ["Backlog", "Triage", "Ready", "Working", "DesignReview", "PendingReview", "Blocked"];
 
 /* ---------- Tasks board: column order and the moves the state machine allows (workflow/spec/states.md) ---------- */
 
@@ -39,7 +39,7 @@ export const DEFAULT_STATES = ["Backlog", "Triage", "Ready", "Working", "Pending
 // Other state labels follow in config order.
 export const BOARD_ORDER = ["Ready", "Working", "Blocked", "PendingReview", "Backlog", "Triage"];
 // A design waiting on review is still the agent's work in progress: shown in Working, chipped Design.
-const FOLDED: Record<string, string> = { PendingDesign: "Working" };
+const FOLDED: Record<string, string> = { DesignReview: "Working" };
 // The column a state shows in, given its repository's states (the fold needs that repository to have Working).
 export const columnOf = (state: string, states: string[]) => (FOLDED[state] && states.includes(FOLDED[state]) ? FOLDED[state] : state);
 // The board's columns for one repository's states, or for several repositories' (each folded by its own states).
@@ -50,7 +50,7 @@ export function boardColumns(...repos: string[][]): string[] {
 }
 // The issue card's chip in the Working column: what the agent is on.
 export const issueStage = (state: string | null, states: string[]) =>
-  state === null || columnOf(state, states) !== "Working" ? null : state === "PendingDesign" ? "Design" : state === "Working" ? "Coding" : null;
+  state === null || columnOf(state, states) !== "Working" ? null : state === "DesignReview" ? "Design" : state === "Working" ? "Coding" : null;
 
 // Edges of the state diagram in states.md section 1, plus two steps from its table: any state to Blocked, and
 // PendingReview to Triage (/reject). null is an open issue with no state, which enters the workflow like a new one.
@@ -61,8 +61,8 @@ export const BOARD_TRANSITIONS: Record<string, string[]> = {
   Backlog: ["Ready"],
   Triage: ["Ready", "Backlog"],
   Ready: ["Working"],
-  Working: ["PendingDesign", "PendingReview"],
-  PendingDesign: ["Working"],
+  Working: ["DesignReview", "PendingReview"],
+  DesignReview: ["Working"],
   PendingReview: ["Working", "Triage"],
   Blocked: ["Working", "Ready"],
 };
@@ -75,7 +75,7 @@ export function canMove(from: string | null, to: string, states: string[]): bool
   return to === "Blocked" || BOARD_TRANSITIONS[from ?? ""].includes(to);
 }
 // A Move onto a column: one the repository shows as a column of its own (not folded, e.g. another repository's
-// PendingDesign column), allowed from the card's state. A PendingDesign card may move to Working, its own column
+// DesignReview column), allowed from the card's state. A DesignReview card may move to Working, its own column
 // (the design accepted, or feedback); a drop needs another column (dropTarget).
 export const canMoveTo = (from: string | null, column: string, states: string[]) =>
   states.includes(column) && columnOf(column, states) === column && canMove(from, column, states);

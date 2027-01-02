@@ -327,7 +327,7 @@ test("AC-4 (#2628): quiet period attaches localized note and noteMsg to waiting 
       { pr: 30, title: "in ledger", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
       { pr: 35, title: "not in ledger yet", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
       { pr: 36, title: "mine", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", mine: true },
-      { pr: 37, title: "draft", headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "pass", verdict: "none" },
+      { pr: 37, title: "draft", headSha: H1, isDraft: true, states: ["DesignReview"], checks: "pass", verdict: "none" },
     ],
   });
   const byPr = new Map(fy.needsYou.items.filter((i) => i.kind === "pr").map((i) => [i.pr, i.supervisorStatus]));

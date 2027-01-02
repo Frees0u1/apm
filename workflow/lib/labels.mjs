@@ -1,5 +1,6 @@
 // Label sync and check. Rules: workflow/spec/labels.md.
 import { KIT_GROUPS } from "./config.mjs";
+import { canonicalState, isLegacyState } from "../../shared/state-alias.mjs";
 import { isBlockerNote, MANUAL_LABEL, phaseOf, typeProblem } from "./protocol.mjs";
 
 const norm = (s) => (s || "").toLowerCase();
@@ -91,5 +92,14 @@ export function checkIssues(issues, config) {
 }
 
 // Live labels that differ from the catalog (missing or changed): these fail a check, unknown extras only warn.
-export const labelDrift = (live, catalog) =>
-  planSync(live, catalog).steps.map((s) => `label out of sync: ${describeStep(s)} (run apm-flow labels sync)`);
+// A repository that still has an old state label (shared/state-alias.mjs) is named with the migration command; this also
+// holds when both the old and the new label exist, where labels sync renames nothing.
+export const labelDrift = (live, catalog) => {
+  const { steps } = planSync(live, catalog);
+  const out = steps.map((s) => `label out of sync: ${describeStep(s)} (${isLegacyState(s.from) ? "run apm-flow migrate, or apm-flow labels sync" : "run apm-flow labels sync"})`);
+  const renamed = new Set(steps.filter((s) => s.op === "rename").map((s) => norm(s.from)));
+  for (const l of live) {
+    if (isLegacyState(l.name) && !renamed.has(norm(l.name))) out.push(`label out of sync: the state label ${l.name} is named ${canonicalState(l.name)} now (run apm-flow migrate: it moves the open items, then the old label can go)`);
+  }
+  return out;
+};

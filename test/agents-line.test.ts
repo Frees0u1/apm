@@ -248,8 +248,8 @@ test("lane state: R5 a Ready or Backlog item with a PR or an implement stamp res
   assert.equal(t(state({ ...crate(1, "implement", 0), prs: [4] }, li("Ready")).label!), "Idle");
 });
 
-test("lane state: R6 Working, PendingReview, PendingDesign and Blocked items are in progress at their station; a stalled first run too", () => {
-  for (const s of ["Working", "PendingReview", "PendingDesign", "Blocked"]) {
+test("lane state: R6 Working, PendingReview, DesignReview and Blocked items are in progress at their station; a stalled first run too", () => {
+  for (const s of ["Working", "PendingReview", "DesignReview", "Blocked"]) {
     assert.equal(state(crate(1, "implement", 0), li(s)).group, "progress");
     assert.equal(state(crate(1, "review", 0), li(s)).group, "progress");
   }

@@ -71,6 +71,6 @@ test("the chart marks each edge", () => {
   const out = chart(spec, code, exceptions);
   assert.match(out, /^stateDiagram-v2\n/);
   assert.match(out, /Backlog --> Ready: both/);
-  assert.match(out, /PendingDesign --> Blocked: code \(board step\)/);
+  assert.match(out, /DesignReview --> Blocked: code \(board step\)/);
   assert.match(chart([...spec, ["Backlog", "Working"]], code, exceptions), /Backlog --> Working: spec only/);
 });
