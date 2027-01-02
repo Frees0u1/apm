@@ -120,7 +120,7 @@ export const GROUPS = [
     controls: [["Cancel", '{t("common.cancel")}'], ["Save", '{t("followUp.editSchedule.saveA11y")}']],
   },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
-  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProvidersPanel", sheets: [["Profile picker", '{t("engine.providers.title")}']], controls: [["Run settings", '{t("engine.providers.runSettingsA11y", { repo })}'], ["Active profile", '{t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name })}']] },
+  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProfileMenu", controls: [["Profile menu", '{t("engine.providers.profileLinkA11y", { profile: name })}'], ["Profile menu list", '{t("engine.providers.profileMenu")}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name: n })}'], ["Run settings", '{t("engine.providers.runSettingsA11y", { repo: p.repo ?? "" })}']] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "AutoSwitch", controls: [["Auto switch", "{label}"]] },
   { view: "Machine page", file: "ProvidersPanel.tsx", component: "StateIndicator", controls: [["Provider state indicator", "{ind.a11y}"]] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdButtons", controls: [["Threshold (Session or Week)", '{t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, zone) })}']] },
