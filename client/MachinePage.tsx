@@ -26,7 +26,8 @@ export function MachinePage({ openAgent, repo, onRunSettings }: { openAgent?: (a
   const pad = compact ? space[3] : space[6];
   const sections = [
     { id: "decisions", title: t("shell.machine.decisions") },
-    { id: "providers", title: t("shell.machine.providers") },
+    // Providers draws its own heading row: the title, the tile count and the profile menu (client/ProvidersPanel.tsx).
+    { id: "providers", title: null },
     { id: "host", title: t("shell.machine.host") },
   ];
   return (
@@ -37,7 +38,7 @@ export function MachinePage({ openAgent, repo, onRunSettings }: { openAgent?: (a
           <FeedGate gate={gate} what={t("shell.machine.what")} skeleton={feed ? null : <Skeleton h={52} />} />
           {feed ? sections.map((s) => (
             <View key={s.id} testID={`machine-${s.id}`} style={{ gap: space[2] }}>
-              <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{s.title}</Text>
+              {s.title ? <Text accessibilityRole="header" style={{ fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{s.title}</Text> : null}
               {s.id === "providers" ? <ProvidersPanel feed={feed} repo={repo} onRunSettings={onRunSettings} /> : null}
               {s.id === "decisions" ? <MachineDecisions openAgent={openAgent} /> : null}
               {s.id === "host" ? <MachineHostPanel /> : null}

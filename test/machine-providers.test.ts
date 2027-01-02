@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createAnswered, MACHINE_SCOPE } from "../client/answered.ts";
 import { machinePauseError, machineProfileError, machineProfileKind, type Translate } from "../client/engine-text.ts";
@@ -120,4 +121,20 @@ test("profile button label opens the machine profile picker, not the APM configu
   }
   assert.match(msg(en, "engine.providers.profileLinkA11y"), /picker/);
   assert.match(msg(zh, "engine.providers.profileLinkA11y"), /选择器/);
+});
+
+test("Providers has one heading row: the profile menu on its right holds the profiles and Run settings", () => {
+  const page = readFileSync(new URL("../client/MachinePage.tsx", import.meta.url), "utf8");
+  const panel = readFileSync(new URL("../client/ProvidersPanel.tsx", import.meta.url), "utf8");
+  // The Machine page draws no second Providers heading above the panel's own.
+  assert.match(page, /id: "providers", title: null/);
+  // The profile is a menu on the heading row, not an underlined link, a sheet or a separate Run settings button.
+  assert.match(panel, /<Title text=\{t\("engine\.providers\.title"\)\} count=\{String\(tiles\.length\)\} right=\{\s*<ProfileMenu /);
+  assert.doesNotMatch(panel, /textDecorationLine: "underline"/);
+  assert.doesNotMatch(panel, /<Sheet /);
+  assert.match(panel, /<AnchoredMenu anchor=\{anchor\}/);
+  assert.match(panel, /label=\{t\("engine\.providers\.runSettings"\)\}/);
+  for (const table of [en, zh]) {
+    for (const key of ["engine.providers.profile", "engine.providers.profileA11y", "engine.providers.profileMenu"] as const) assert.ok(msg(table, key), `${key} is missing`);
+  }
 });

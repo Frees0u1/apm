@@ -35,23 +35,23 @@ test("holdTitle and holdMeta match English and translate to zh-CN", () => {
   const noIssue = mergeEntry({ issue: null, approvedHead: "bbbbbbb2222" });
 
   for (const e of [approved, stale, none, noIssue]) {
-    assert.equal(holdTitle(e, ENGLISH), holdTitle(e));
-    assert.equal(holdTitle(e, en), holdTitle(e));
     assert.equal(holdMeta(e, ENGLISH), holdMeta(e));
     assert.equal(holdMeta(e, en), holdMeta(e));
   }
 
-  assert.equal(holdTitle(approved), "PR #7 approved, held: blocked");
-  assert.equal(holdTitle(stale), "PR #7 held: blocked");
-  assert.equal(holdMeta(stale), "approved bbbbbbb (stale) · #70");
-  assert.equal(holdMeta(none), "#70");
+  // The title is `#<n> <title>`: no PR word, no state, and it does not change with the language.
+  assert.equal(holdTitle(approved), "#7");
+  assert.equal(holdTitle(approved, "Fix the row"), "#7 Fix the row");
+  assert.equal(holdTitle(mergeEntry({ title: "From the entry" })), "#7 From the entry");
+  assert.equal(holdMeta(approved), "approved, held: blocked · #70");
+  assert.equal(holdMeta(stale), "held: blocked · approved bbbbbbb (stale) · #70");
+  assert.equal(holdMeta(none), "held: blocked · #70");
 
-  assert.equal(holdTitle(approved, zh), "PR #7 已批准，已挂起：blocked");
-  assert.equal(holdTitle(stale, zh), "PR #7 已挂起：blocked");
-  assert.equal(holdMeta(stale, zh), "已批准 bbbbbbb（已过期） · #70");
-  assert.equal(holdMeta(noIssue, zh), "已批准 bbbbbbb（已过期）");
-  assert.equal(holdMeta(none, zh), "#70");
-  assert.equal(holdMeta(mergeEntry({ issue: null }), zh), "");
+  assert.equal(holdMeta(approved, zh), "已批准，已挂起：blocked · #70");
+  assert.equal(holdMeta(stale, zh), "已挂起：blocked · 已批准 bbbbbbb（已过期） · #70");
+  assert.equal(holdMeta(noIssue, zh), "已挂起：blocked · 已批准 bbbbbbb（已过期）");
+  assert.equal(holdMeta(none, zh), "已挂起：blocked · #70");
+  assert.equal(holdMeta(mergeEntry({ issue: null, approvedHead: "aaaaaaa1111" }), zh), "已批准，已挂起：blocked");
 });
 
 test("holdWho and holdRelease match English and translate every branch to zh-CN", () => {

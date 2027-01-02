@@ -334,11 +334,13 @@ const BREACH_RISE = 0.2;
 
 // The first match wins. The patterns read the verifier's `result.summary`, so the classes are an approximation.
 const FAIL_CAUSES = [
-  ["failed-before", /failed[- ]before|argued from the diff|argue[ds]? from the diff/i],
-  ["self-review", /self-review|ponytail/i],
-  ["final-head", /final (?:handover )?head|handover head/i],
+  ["failed-before", /failed[- ]before|argue[ds]?[- ]from[- ](?:the[- ])?diff|\bold[- ]head\b|\bold[- ]gate\b|\bconfirmed[- ]cause\b/i],
+  ["self-review", /self[- ]review|ponytail/i],
+  ["final-head", /final[- ](?:handover[- ])?head|handover[- ]head/i],
   ["unmet-ac", /unmet[- ](?:ac\b|acceptance)|acceptance criteri\w+ (?:is |are )?(?:not met|unmet)|\bAC-\d+ (?:is |are )?(?:not met|unmet)/i],
   ["docs-drift", /docs?[- ]drift|drift (?:between|from|in) (?:the )?(?:docs?|spec)|(?:docs?|spec)[^.]{0,40}(?:out of step|out of date|stale|does not match|no longer)/i],
+  ["deviations", /\bdeviations?\b/i],
+  ["corrections", /\bcorrections?\b/i],
 ];
 export const FAIL_CAUSE_NAMES = [...FAIL_CAUSES.map(([name]) => name), "other"];
 export const failCause = (summary) => FAIL_CAUSES.find(([, re]) => re.test(String(summary ?? "")))?.[0] ?? "other";

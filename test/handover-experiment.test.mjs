@@ -315,8 +315,29 @@ test("failCause gives the first matching class and other for the rest", () => {
   assert.equal(failCause("The docs drift from the code"), "docs-drift");
   assert.equal(failCause("Something else"), "other");
   assert.equal(failCause(undefined), "other");
-  assert.deepEqual(FAIL_CAUSE_NAMES, ["failed-before", "self-review", "final-head", "unmet-ac", "docs-drift", "other"]);
+  assert.deepEqual(FAIL_CAUSE_NAMES, ["failed-before", "self-review", "final-head", "unmet-ac", "docs-drift", "deviations", "corrections", "other"]);
   assert.equal(RULES_TARGET_PER_ARM, 83);
+});
+
+test("failCause classifies the six missed verifier summaries and hyphen/space variants", () => {
+  assert.equal(failCause("multi-case tests lack a per-case old-gate or argued-from-diff statement"), "failed-before");
+  assert.equal(failCause("Reviewer test claims lack old-head evidence"), "failed-before");
+  assert.equal(failCause("AC-7 lacks phone pairs and final-head captures"), "final-head");
+  assert.equal(failCause("images missing without confirmed cause"), "failed-before");
+  assert.equal(failCause("outside the plan and has no Deviations entry"), "deviations");
+  assert.equal(failCause("Blank line splits the Corrections table"), "corrections");
+  assert.equal(failCause("argued from the diff is missing"), "failed-before");
+  assert.equal(failCause("argued-from-diff is missing"), "failed-before");
+  assert.equal(failCause("The final head is stale"), "final-head");
+  assert.equal(failCause("The final-head is stale"), "final-head");
+  assert.equal(failCause("The handover head is stale"), "final-head");
+  assert.equal(failCause("The handover-head is stale"), "final-head");
+  assert.equal(failCause("Self review ran on a stale head"), "self-review");
+  assert.equal(failCause("The old head is stale"), "failed-before");
+  assert.equal(failCause("The old-head is stale"), "failed-before");
+  assert.equal(failCause("The old gate is missing"), "failed-before");
+  assert.equal(failCause("The old-gate is missing"), "failed-before");
+  assert.equal(failCause("images missing without confirmed-cause"), "failed-before");
 });
 
 test("rulesReport enrolls, matures and counts pending and mixed issues, with a known z", () => {
