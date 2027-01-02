@@ -6,7 +6,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { check } from "./doctor.mjs";
 import { ignore } from "../../shared/ignore.mjs";
-import { DEFAULT_DOMAINS, checkEntries } from "../../shared/config-schema.mjs";
+import { DEFAULT_DOC_PATHS, DEFAULT_DOMAINS, assetBranchErrors, checkEntries } from "../../shared/config-schema.mjs";
 import { pathsOverlap } from "./plan.mjs";
 import { detectWebUi, uiSample } from "./stack.mjs";
 
@@ -200,12 +200,74 @@ export function coreContractsCheck(config) {
   );
 }
 
+// core-contracts.globs: a `coreContracts.paths`, `coreContracts.tests` or `docPaths` glob that matches no tracked file.
+// Such a glob has no effect, often because it came from another repository. `docPaths` is checked only when the
+// repository sets it (the kit default lists globs for many layouts on purpose). A warning; `files` is the
+// `git ls-files` list, or null when it could not be read (no check then). No result when no glob is left to check.
+export function coreContractGlobsCheck(config, files) {
+  if (!Array.isArray(files)) return null;
+  const list = (v) => (Array.isArray(v) ? v.filter((g) => typeof g === "string" && g.trim()) : []);
+  const docs = JSON.stringify(config?.docPaths) === JSON.stringify(DEFAULT_DOC_PATHS) ? [] : list(config?.docPaths);
+  const all = [
+    ...list(config?.coreContracts?.paths).map((g) => ({ key: "coreContracts.paths", g })),
+    ...list(config?.coreContracts?.tests).map((g) => ({ key: "coreContracts.tests", g })),
+    ...docs.map((g) => ({ key: "docPaths", g })),
+  ];
+  if (!all.length) return null;
+  const dead = all.filter(({ g }) => !files.some((f) => pathsOverlap(f, g)));
+  return check(
+    "core-contracts.globs",
+    !dead.length,
+    dead.length ? `no tracked file matches ${dead.map(({ key, g }) => `${key} \`${g}\``).join(", ")}` : `every coreContracts and docPaths glob matches a tracked file (${all.length})`,
+    "fix or remove the glob in .github/apm/config.yml (`apm-flow init --propose` prints globs from the files of this repository)",
+    "warn",
+  );
+}
+
+// verification.captureCommand: a `verification[].capture.command` that names nothing in this checkout: a `./` script or a
+// `node <file>` file that is missing, or an `npm run <script>` that package.json does not define. A warning; no result
+// when no entry declares a capture command.
+export function verificationCaptureCommandCheck(config, root) {
+  const entries = (Array.isArray(config?.verification) ? config.verification : []).filter((e) => typeof e?.capture?.command === "string");
+  if (!entries.length) return null;
+  let scripts = null;
+  try {
+    scripts = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")).scripts ?? {};
+  } catch (e) {
+    ignore(`no readable package.json in ${root}: npm capture commands cannot resolve`, e);
+  }
+  const unresolved = (command) => {
+    const npm = /^npm run ([^\s]+)/.exec(command.trim());
+    if (npm) return !(scripts && typeof scripts[npm[1]] === "string");
+    const file = command.trim().replace(/^node\s+/, "").split(/\s+/)[0];
+    return file ? !fs.existsSync(path.resolve(root, file)) : false;
+  };
+  const bad = entries.filter((e) => unresolved(e.capture.command));
+  return check(
+    "verification.captureCommand",
+    !bad.length,
+    bad.length ? `verification entry ${bad.map((e) => `${e.name}: capture command \`${e.capture.command}\` does not resolve`).join(", ")}: the implementer has no capture command to run` : `every verification capture command resolves (${entries.map((e) => e.name).join(", ")})`,
+    "add the script, or the package.json script, that the capture command names, or fix capture.command in .github/apm/config.yml",
+    "warn",
+  );
+}
+
+// assetBranch: a value that is no valid branch name. The schema refuses it on load, so this names the fix. No result
+// when the key is absent.
+export function assetBranchCheck(config) {
+  if (config?.assetBranch === undefined) return null;
+  const errors = assetBranchErrors(config.assetBranch);
+  return check("assetBranch", !errors.length, errors.length ? `assetBranch \`${String(config.assetBranch)}\`: ${errors[0]}` : `assetBranch is a valid branch name (${config.assetBranch})`, "set assetBranch in .github/apm/config.yml to a valid branch name (the default is pr-assets)", "warn");
+}
+
 // Grouped repository setup/command checks in doctor's fixed order.
 export function repoCommandChecks(config, p, { root, read }) {
   return [
     commandsTestCheck(config),
     verificationUiCheck(config, root),
     verificationCaptureCheck(config),
+    verificationCaptureCommandCheck(config, root),
+    assetBranchCheck(config),
     toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }),
     ...checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) }),
   ];
@@ -213,9 +275,11 @@ export function repoCommandChecks(config, p, { root, read }) {
 
 // Grouped repository path-glob checks (review paths and core contracts) in doctor's fixed order.
 export function repoPathChecks(config, p, root) {
+  const files = (p.trackedFiles || trackedFiles)(root);
   return [
-    reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)),
+    reviewPathsCheck(config.review, files),
     coreContractsCheck(config),
+    coreContractGlobsCheck(config, files),
   ];
 }
 

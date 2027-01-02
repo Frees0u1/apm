@@ -43,10 +43,10 @@ import { depsState } from "./doctor-deps.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, coreContractsCheck, repoCommandChecks, repoPathChecks, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, verificationCaptureCheck, verificationUiCheck } from "./doctor-commands.mjs";
+import { assetBranchCheck, checksCheck, commandsTestCheck, coreContractGlobsCheck, coreContractsCheck, repoCommandChecks, repoPathChecks, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, verificationCaptureCheck, verificationCaptureCommandCheck, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, coreContractsCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationCaptureCheck, verificationUiCheck };
+export { assetBranchCheck, checksCheck, commandsTestCheck, coreContractGlobsCheck, coreContractsCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationCaptureCheck, verificationCaptureCommandCheck, verificationUiCheck };
 
 import { missingImage } from "./test-container.mjs";
 

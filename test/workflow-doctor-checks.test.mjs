@@ -602,3 +602,65 @@ test("minimum Node.js version: MIN_NODE matches package.json engines.node, docto
   );
   assert.deepEqual(accepted, ["Node.js 22.6.0"]);
 });
+
+test("#2843 AC-3: coreContractGlobsCheck warns for a coreContracts or docPaths glob that matches no tracked file", async () => {
+  const { coreContractGlobsCheck } = await import("../workflow/lib/doctor.mjs");
+  const files = ["api/a.proto", "test/a.test.mjs", "docs/a.md"];
+  const ok = coreContractGlobsCheck({ coreContracts: { paths: ["**/*.proto"], tests: ["test/**"] }, docPaths: ["docs/**"] }, files);
+  assert.deepEqual([ok.id, ok.ok, ok.level], ["core-contracts.globs", true, "warn"]);
+  const bad = coreContractGlobsCheck({ coreContracts: { paths: ["workflow/lib/x.mjs", "api/**"], tests: ["tests/**"] }, docPaths: ["manual/**"] }, files);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.level, "warn");
+  assert.match(bad.detail, /coreContracts\.paths `workflow\/lib\/x\.mjs`/);
+  assert.match(bad.detail, /coreContracts\.tests `tests\/\*\*`/);
+  assert.match(bad.detail, /docPaths `manual\/\*\*`/);
+  assert.doesNotMatch(bad.detail, /`api\/\*\*`/);
+  // The kit default for docPaths lists globs for many layouts, so it is not checked; nothing to check or no file list gives no line.
+  assert.equal(coreContractGlobsCheck({ docPaths: ["docs/**", "README*", "CONTRIBUTING*"] }, files), null);
+  assert.equal(coreContractGlobsCheck({}, files), null);
+  assert.equal(coreContractGlobsCheck({ coreContracts: { paths: ["x/**"] } }, null), null);
+});
+
+test("#2843 AC-4: verificationCaptureCommandCheck warns for a missing ./ script or npm script and passes when they exist", async () => {
+  const { verificationCaptureCommandCheck } = await import("../workflow/lib/doctor.mjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-capture-"));
+  try {
+    const entry = (name, command) => ({ name, browser: true, capture: { command, sources: ["x/**"], flags: [] } });
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { shots: "node a.mjs" } }));
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.writeFileSync(path.join(root, "scripts", "shots.sh"), "");
+    const pass = verificationCaptureCommandCheck({ verification: [entry("a", "npm run shots"), entry("b", "./scripts/shots.sh")] }, root);
+    assert.deepEqual([pass.id, pass.ok, pass.level], ["verification.captureCommand", true, "warn"]);
+    const bad = verificationCaptureCommandCheck({ verification: [entry("a", "npm run nope"), entry("b", "./scripts/none.sh"), entry("c", "npm run shots")] }, root);
+    assert.equal(bad.ok, false);
+    assert.match(bad.detail, /a: capture command `npm run nope`/);
+    assert.match(bad.detail, /b: capture command `\.\/scripts\/none\.sh`/);
+    assert.doesNotMatch(bad.detail, /c:/);
+    fs.rmSync(path.join(root, "package.json"));
+    assert.equal(verificationCaptureCommandCheck({ verification: [entry("a", "npm run shots")] }, root).ok, false, "no package.json: the npm script does not resolve");
+    assert.equal(verificationCaptureCommandCheck({ verification: [{ name: "n", command: "x" }] }, root), null, "no capture declared");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("#2843 AC-4: assetBranchCheck warns for an invalid branch name and passes a valid one", async () => {
+  const { assetBranchCheck } = await import("../workflow/lib/doctor.mjs");
+  assert.equal(assetBranchCheck({}), null);
+  const ok = assetBranchCheck({ assetBranch: "ci/pr-assets" });
+  assert.deepEqual([ok.id, ok.ok, ok.level], ["assetBranch", true, "warn"]);
+  for (const bad of ["pr assets", "a..b", "x.lock", "/x", 7]) {
+    const r = assetBranchCheck({ assetBranch: bad });
+    assert.equal(r.ok, false, String(bad));
+    assert.match(r.detail, /assetBranch/);
+  }
+});
+
+test("#2843 AC-8: the repository's own coreContracts, docPaths and capture command raise no new warning", async () => {
+  const { coreContractGlobsCheck, verificationCaptureCommandCheck } = await import("../workflow/lib/doctor.mjs");
+  const YAML = (await import("yaml")).default;
+  const config = YAML.parse(fs.readFileSync(path.join(PACKAGE_ROOT, ".github", "apm", "config.yml"), "utf8"));
+  const files = spawnSync("git", ["ls-files", "-z"], { cwd: PACKAGE_ROOT, encoding: "utf8" }).stdout.split("\0").filter(Boolean);
+  assert.equal(coreContractGlobsCheck(config, files).ok, true, coreContractGlobsCheck(config, files).detail);
+  assert.equal(verificationCaptureCommandCheck(config, PACKAGE_ROOT).ok, true);
+});
