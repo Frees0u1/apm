@@ -4,6 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { repoAssetBranch } from "../config.mjs";
+import { stateDirOf } from "./paths.mjs";
 import { guidanceErrors, keysOfHome, joinKey, nodeAt, splitKey, toJsonSchema, validateHomeFile } from "../../../shared/config-schema.mjs";
 import { resolveTimeZone } from "../../../shared/time-zone.mjs";
 import { firstLine } from "../../../shared/helpers.mjs";
@@ -85,6 +87,10 @@ export function configGet(store, key, { json = false, primary } = {}) {
   if (!key) throw usage("config get <key>");
   // `guidance` reaches agent prompts, so it is read from the recorded default-branch commit even in a linked worktree
   // (a PR branch cannot set its own guidance), and a value that fails its check reads as empty, as on the board.
+  if (key === "assetBranch") {
+    const branch = repoAssetBranch(store.root, stateDirOf(store.slug, store.env));
+    return json ? { json: branch } : { out: branch };
+  }
   const guidance = key === "guidance";
   const r = resolveConfig(store, { primary, fromBase: guidance });
   const read = getIn(r.config, key);
