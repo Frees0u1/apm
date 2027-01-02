@@ -12,6 +12,27 @@ const REPO = "Acme/Widgets";
 const asset = (file: string, n = 7) => `https://github.com/acme/widgets/blob/pr-assets/pr-${n}/${file}?raw=true`;
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex").toString("base64");
 
+test("custom asset branch", async () => {
+  const branch = "ci/pr-assets";
+  const url = asset("a.png").replace("pr-assets", branch);
+  const body = `![image](${url})`;
+  assert.equal(assetPath(url, REPO, 7, branch), "a.png");
+  assert.equal(groupedImagesOf(body, REPO, 7, branch)[0].kind, "asset");
+  for (const invalid of [asset("a.png"), url.replace("acme", "other"), url.replace("pr-7", "pr-8"), url.replace("a.png", "../a.png"), url + "&x=1"]) {
+    assert.equal(assetPath(invalid, REPO, 7, branch), null);
+  }
+  const result = await readPrImage({
+    checkRepo: async () => {},
+    readAssetBranch: async () => branch,
+    readBody: async () => body,
+    ghJson: async <T,>(args: string[]) => {
+      assert.equal(args[1], `repos/${REPO}/contents/pr-7/a.png?ref=ci%2Fpr-assets`);
+      return { type: "file", size: 16, encoding: "base64", content: PNG } as T;
+    },
+  }, { repo: REPO, number: 7, index: 0 });
+  assert.equal(result.ok, true);
+});
+
 test("imagesOf lists every image of a long body in order, after the 1,500 character cut", () => {
   const body = `${"x".repeat(2000)}\n![One](${asset("a.png")})\n![Two](${asset("b.png")} "title")\n![Three](https://github.com/user-attachments/assets/abc)`;
   const images = imagesOf(body, REPO, 7);

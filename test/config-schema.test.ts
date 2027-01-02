@@ -117,6 +117,14 @@ test("config schema: submit.language is a repository default that a profile or a
   assert.ok(validateRuntimeEntry({ ...base, value: "Chinese" }).length);
 });
 
+test("asset branch names", () => {
+  assert.deepEqual([scopeOf("assetBranch"), homeOf("assetBranch"), kitDefaults().assetBranch], ["repo", "repo", "pr-assets"]);
+  for (const assetBranch of ["ci/pr-assets", "A.b_2", "pr-assets"]) assert.deepEqual(validateValue({ assetBranch }).errors, []);
+  for (const assetBranch of ["", "HEAD", "-x", "a..b", "a.", "a.lock/b", "a.lock", "x y", "x\n", "x?", "x#", "a//b", "a/%", null]) {
+    assert.ok(validateValue({ assetBranch }).errors.length);
+  }
+});
+
 test("config schema: guidance is a repository string of at most 4000 characters with no control characters but newline and tab (#2682)", () => {
   assert.deepEqual([scopeOf("guidance"), homeOf("guidance"), kitDefaults().guidance], ["repo", "repo", ""]);
   assert.deepEqual(validateValue({ guidance: "Prefer small PRs.\n\tKeep tests next to code." }), { errors: [], warnings: [] });
@@ -280,7 +288,7 @@ test("config schema: workflow/spec/config.schema.json is generated from the sche
 const P2: Record<string, Home> = {
   maintainers: "repo", labels: "repo", issueTypes: "repo", commands: "repo", checks: "repo", verification: "repo",
   docSkills: "repo", designSkills: "repo", selfReview: "repo", coreContracts: "repo", submit: "repo", intake: "repo",
-  branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
+  assetBranch: "repo", branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
   approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo", guidance: "repo",
   handoverPreflight: "repo", skillPreflight: "repo", promptLayoutExperiment: "repo",
   handoverRulesExperiment: "repo",

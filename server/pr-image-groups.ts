@@ -215,8 +215,8 @@ function places(images: Scanned[], tables: Table[], labels: { at: number; label:
 
 // Every image of the body, in body order, with its group. A table image also has its column and row labels and its cell.
 // The first column of a table labels the rows when none of its cells holds an image.
-export function groupedImagesOf(body: string, repo: string, number: number): GroupedImage[] {
-  const { text, images } = scanImages(body, repo, number);
+export function groupedImagesOf(body: string, repo: string, number: number, branch?: string): GroupedImage[] {
+  const { text, images } = scanImages(body, repo, number, branch);
   const { tables, labels } = structure(body, text);
   const where = places(images, tables, labels);
   const imageInFirst = new Set(where.filter((p) => p.cell?.column === 0).map((p) => p.table));

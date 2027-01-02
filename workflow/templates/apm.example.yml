@@ -22,6 +22,7 @@ board:
   unblockTo: Ready          # where "Reply & unblock" moves a blocked card
   verdictPattern: "verdict|review"  # newest PR comment matching this near its start = the verdict
 
+assetBranch: pr-assets
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
 # Optional repo-relative directories to clone from the primary checkout into new implementer worktrees with copy-on-write.

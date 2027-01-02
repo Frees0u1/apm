@@ -9,7 +9,7 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, guidanceErrors, KNOWN_PROVIDERS, kitDefaults, SCHEMA } from "../../shared/config-schema.mjs";
+import { DEFAULT_ASSET_BRANCH, assetBranchErrors, applyRenamedKeys, DEFAULT_CRITICAL_PATHS, guidanceErrors, KNOWN_PROVIDERS, kitDefaults, SCHEMA } from "../../shared/config-schema.mjs";
 import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
@@ -57,6 +57,7 @@ const DEFAULTS = {
   handoverRulesExperiment: false,
   // Repository guidance for agents (workflow/spec/config.md, "Delivery of `guidance`").
   guidance: "",
+  assetBranch: DEFAULT_ASSET_BRANCH,
   branchPrefix: "agent/issue-",
   worktreeDir: ".worktrees",
   worktreeSeeds: [],
@@ -209,6 +210,7 @@ function checkScalars(c, raw, errors) {
   if (typeof c.handoverRulesExperiment !== "boolean") errors.push("handoverRulesExperiment: use true or false");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
   if (c.identity === "app" && (typeof c.appSlug !== "string" || !/^[a-z0-9][a-z0-9-]*$/i.test(c.appSlug))) errors.push("appSlug: the GitHub App's slug (its bot login is <appSlug>[bot]), required with identity: app");
+  errors.push(...assetBranchErrors(c.assetBranch));
   if (typeof c.branchPrefix !== "string" || !c.branchPrefix) errors.push("branchPrefix: required");
   try {
     if (!/\(/.test(c.dependsPattern)) throw new Error();
@@ -576,6 +578,16 @@ export function activeProfile(root, env = process.env) {
 export const NO_PROFILE = `no active local profile for this repository: run apm-flow migrate (imports ${CONFIG_PATH} once; dry run first, then --apply), or apm-flow profile new <name> [--from repo:<template>] and apm-flow profile use <name>`;
 
 const noProfileInSettings = (slug, env) => `no profile is selected for ${slug}: use apm-flow profile use <name> --repo ${slug} or set profiles.default or profiles.repos.${slug} in ${settingsPath(env)}, and put that profile in ${machineProfilesDir(env)}`;
+
+// Read the push destination without loading a machine profile or trusting a linked worktree.
+export function repoAssetBranch(top, stateDir) {
+  const layer = repoLayer(primaryRoot(top), stateDir, { fromBase: true });
+  if (layer.transient) throw new Error("assetBranch: cannot read the recorded default branch");
+  const branch = layer.raw?.assetBranch === undefined ? DEFAULT_ASSET_BRANCH : layer.raw.assetBranch;
+  const errors = assetBranchErrors(branch);
+  if (errors.length) throw new Error(errors[0]);
+  return branch;
+}
 
 // Only the identity setting, read straight from the layers: no schema validation, so a newer or older config (an
 // unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
