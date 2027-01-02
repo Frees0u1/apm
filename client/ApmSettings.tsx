@@ -15,6 +15,7 @@ import {
   type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type SaveFile, type Source,
 } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
+import { rowLabel, showsSourceBadge } from "./setting-labels";
 import { useBoardTimeZone } from "./language";
 import { localDate } from "../shared/time-zone.mjs";
 import { AnchoredMenu, Banner, Btn, CommandRow, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
@@ -463,8 +464,8 @@ function ValueRow({ row, gen, edit, onEdit, onMenu }: { row: ConfigRow; gen: num
     <SettingInput key={`${gen}:${showValue(row.value)}`} label={row.key} value={showValue(value)} mono={mono} onChangeText={(s) => onEdit(parseValue(s, row.key))} invalid={!!errors.length} />
   );
   return (
-    <SettingRow label={row.key} mono wrapLabel inline={bool && row.editable} error={errors.length ? errors.join("; ") : null}
-      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
+    <SettingRow {...rowLabel(row.key, t)} wrapLabel inline={bool && row.editable} error={errors.length ? errors.join("; ") : null}
+      badge={showsSourceBadge(row.source) ? <SourceBadge source={row.source} /> : undefined} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
       note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>{t("settings.apm.edited")}</Text> : null}>
       {control}
     </SettingRow>
@@ -488,8 +489,8 @@ function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow
     </Press>
   );
   return (
-    <SettingRow label={row.key} mono wrapLabel error={errors.length ? errors.join("; ") : null}
-      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
+    <SettingRow {...rowLabel(row.key, t)} wrapLabel error={errors.length ? errors.join("; ") : null}
+      badge={showsSourceBadge(row.source) ? <SourceBadge source={row.source} /> : undefined} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
       note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>{t("settings.apm.edited")}</Text> : null}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], alignSelf: compact ? "stretch" : "flex-start" }}>
         <View role="group" accessibilityLabel={t("settings.apm.stepperGroup", { key: row.key, min })} style={{ flexDirection: "row", alignItems: "center", height: size, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
