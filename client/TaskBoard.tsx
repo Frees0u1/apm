@@ -4,7 +4,8 @@ import { type QueryClient, useMutation, useMutationState, useQueryClient } from 
 import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Platform, Pressable, Text, View } from "react-native";
 import { splitTrackers } from "../shared/trackers";
-import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, PRIMARY_ACTION_KEYS, refusalText, SHEET_ACTION_KEYS, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr } from "../shared/contracts";
+import { visibleAgents } from "../shared/agents";
+import { boardColumns, canMoveTo, DEFAULT_STATES, columnOf, commentIssue, dropTarget, issuePrimaryAction, issueStage, PRIMARY_ACTION_KEYS, refusalText, SHEET_ACTION_KEYS, keyOf, linkedPrForIssue, LIVE_RUN_STATES, closingWorkFor, issueSheetActions, pausedWorkFor, workControls, moveIssue, startWork, toggleManual, workPause, workResume, workingRunForIssue, type Issue, type Pr, type Waiting } from "../shared/contracts";
 import { applied } from "./applied";
 import { dragReducer, mustCloseSheets, noDrag, noOverlays, overlaysReducer } from "./task-overlays";
 import { AlreadyRunningDialog } from "./AlreadyRunningDialog";
@@ -19,7 +20,8 @@ import { Meta, StateMark } from "./Marks";
 import { epicPark as epicParkRpc, epicSwitchMode } from "../shared/epic-park";
 import { BreakdownLine, EpicLine, useIssueWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, OpenRunsContext, RepoEnginesContext } from "./RepoEngines";
-import { AgentRow, AgentsProvider, useLiveAgentId } from "./Agents";
+import { AgentRow, AgentsProvider, useCardAgents, useLiveAgentId } from "./Agents";
+import { defaultCardInnerWidth, footerFitsAgents, widerLabel } from "./footer-fit";
 import { CloseWorkDialog } from "./WorkClose";
 import { useHandBack } from "./HandBack";
 import { age, firstLine, neededPreview } from "./format";
@@ -355,12 +357,15 @@ export function Multiline({ label, initial, onChange, hideLabel, mono, minHeight
   label: string; initial?: string; onChange(v: string): void; hideLabel?: boolean; mono?: boolean; minHeight?: number; autoFocus?: boolean;
 }) {
   const { c, compact } = useUi();
+  let fontSize: number = type.title.fontSize;
+  if (mono) fontSize = type.meta.fontSize;
+  else if (compact) fontSize = INPUT_FONT_COMPACT;
   return (
     <View style={{ gap: space[1] + optical, alignSelf: "stretch" }}>
       {hideLabel ? null : <Text style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{label}</Text>}
       <TextInput multiline defaultValue={initial} onChangeText={onChange} scrollEnabled accessibilityLabel={label} textAlignVertical="top" autoFocus={autoFocus}
         style={{ minHeight, padding: space[3], borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, color: c.foreground,
-          fontSize: mono ? type.meta.fontSize : compact ? INPUT_FONT_COMPACT : type.title.fontSize, fontFamily: mono ? MONO : undefined }} />
+          fontSize, fontFamily: mono ? MONO : undefined }} />
     </View>
   );
 }
@@ -391,14 +396,18 @@ function IssueCard(p: {
   const primaryDisabled = p.moving || p.starting || p.pausing || Boolean(disabledReason);
   const actionLabel = action ? t.message({ key: PRIMARY_ACTION_KEYS[action.kind] }, action.label) : "";
   const disabledText = disabledReason ? refusalText(disabledReason, t.message) : null;
-  const primaryLabel = action ? (action.kind === "start" && p.starting ? t("tasks.card.starting") : actionLabel) : null;
-  const primaryA11y = action
-    ? disabledText
+  let primaryLabel: string | null = null;
+  if (action) primaryLabel = action.kind === "start" && p.starting ? t("tasks.card.starting") : actionLabel;
+  let primaryA11y = "";
+  if (action) {
+    primaryA11y = disabledText
       ? t("tasks.card.disabledA11y", { label: actionLabel, number: issue.number, reason: disabledText })
-      : `${actionLabel} #${issue.number}`
-    : "";
+      : `${actionLabel} #${issue.number}`;
+  }
   // The one emphasised control: what waits on the maintainer (Review, Answer) is filled, Triage's Ready is outlined, the rest is quiet.
-  const emphasis = action?.kind === "review" || action?.kind === "review-design" || action?.kind === "answer" ? "filled" : action?.kind === "ready" || action?.kind === "resume" ? "outline" : "quiet";
+  let emphasis: "filled" | "outline" | "quiet" = "quiet";
+  if (action?.kind === "review" || action?.kind === "review-design" || action?.kind === "answer") emphasis = "filled";
+  else if (action?.kind === "ready" || action?.kind === "resume") emphasis = "outline";
   const onPrimary = () => {
     if (!action || primaryDisabled) return;
     switch (action.kind) {
@@ -433,8 +442,41 @@ function IssueCard(p: {
         return;
     }
   };
+  const [footerWidth, setFooterWidth] = useState<number | null>(null);
+  const onFooterLayout = (e: { nativeEvent: { layout: { width: number } } }) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    if (w > 0 && w !== footerWidth) setFooterWidth(w);
+  };
+  const { list: cardAgentList } = useCardAgents(issue, !p.working);
+  const { shown: shownAgents, hidden: hiddenAgents } = visibleAgents(cardAgentList);
+  // Measure the wider of the two Move labels, so the AgentRow placement does not change while a move runs.
+  let moveLabel: string | null = null;
+  if (!p.readOnly) moveLabel = widerLabel(t("tasks.card.move"), t("tasks.card.moving"));
+  let detailBlock: ReactNode = null;
+  if (issue.epic) {
+    detailBlock = (
+      <>
+        <EpicLine epic={issue.epic} number={issue.number} mode={epicSwitchMode(p.readOnly, p.parking)} onPark={p.onPark} />
+        {p.blocked && issue.blocker ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
+      </>
+    );
+  } else if ((p.blocked || p.readOnly) && issue.breakdown) {
+    detailBlock = <BreakdownLine breakdown={issue.breakdown} />;
+  } else if (p.blocked) {
+    detailBlock = <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} />;
+  }
+  const agentsInFooter = footerFitsAgents({
+    innerWidth: footerWidth ?? defaultCardInnerWidth(compact),
+    numberText: `#${issue.number}`,
+    moveLabel,
+    primaryLabel: action && primaryLabel ? primaryLabel : null,
+    shownAgents: shownAgents.length,
+    hiddenAgents: hiddenAgents.length,
+    touch,
+    compact,
+  });
   const footerTarget = touch ? touchBox : { height: 24 };
-  const quiet = { ...footerTarget, paddingHorizontal: space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", gap: space[1] } as const;
+  const quiet = { ...footerTarget, paddingHorizontal: touch ? space[2] : space[1], borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space[1] } as const;
   return (
     <Draggable id={keyOf(issue)} disabled={p.readOnly} onStart={p.onDragStart} onEnd={p.onDragEnd}>
       <Card board outlined={highlight === keyOf(issue)}>
@@ -442,19 +484,22 @@ function IssueCard(p: {
           <View style={{ paddingTop: optical }}><StateMark shape={p.icon.shape} family={p.icon.family} label={p.icon.label} /></View>
           <View style={{ flex: 1 }}><TitleLink title={issue.title} url={issue.url} label={t("tasks.card.openIssue", { ref: refOf(issue, multi) })} /></View>
         </View>
-        <IssueTags issue={issue} />
-        {issue.epic ? <><EpicLine epic={issue.epic} number={issue.number} mode={epicSwitchMode(p.readOnly, p.parking)} onPark={p.onPark} />{p.blocked && issue.blocker ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}</> : (p.blocked || p.readOnly) && issue.breakdown ? <BreakdownLine breakdown={issue.breakdown} /> : p.blocked ? <BlockedPreview issue={issue} onOpen={p.onOpenBlocked} /> : null}
-        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
-          <Meta shrink label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
-          {stage ? <Chip label={stage} /> : null}
-          <WaitingChip waiting={waiting} />
-          <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto", flexShrink: 1, maxWidth: "100%" }}>
+        <IssueTags issue={issue} stage={stage} waiting={waiting} />
+        {detailBlock}
+        {shownAgents.length > 0 && !agentsInFooter ? (
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
             <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} />
+          </View>
+        ) : null}
+        <View onLayout={onFooterLayout} style={{ flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
+          <Meta label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
+          <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto", flexShrink: 1, minWidth: 0 }}>
+            {agentsInFooter ? <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} /> : null}
             {p.readOnly ? null : (
               <Press accessibilityRole="button" accessibilityLabel={t("tasks.card.moveA11y", { number: issue.number })} disabled={p.moving} onPress={p.onMove}
                 hitSlop={touch ? undefined : 4}
                 style={{ ...quiet, gap: optical }}>
-                <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{p.moving ? t("tasks.card.moving") : t("tasks.card.move")}</Text>
+                <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, flexShrink: 1 }}>{p.moving ? t("tasks.card.moving") : t("tasks.card.move")}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
             )}
@@ -464,7 +509,7 @@ function IssueCard(p: {
                 title={disabledText ?? undefined}
                 style={{ ...footerTarget, alignItems: "center", justifyContent: "center" }}>
                 <View style={{
-                  height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2] + optical, borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
+                  height: compact ? 32 : 24, paddingHorizontal: compact ? space[3] : space[2], borderRadius: radius.control, flexDirection: "row", alignItems: "center", justifyContent: "center",
                   backgroundColor: emphasis === "filled" ? c.foreground : "transparent",
                   borderWidth: emphasis === "outline" ? 1 : 0, borderColor: c.foregroundMuted,
                 }}>
@@ -490,18 +535,32 @@ function EmptyTasks() {
   );
 }
 
-// The tags under the title (docs/design.md "Design direction", Copy): Manual, every priority, the size and Design; no type or other labels.
-function IssueTags({ issue }: { issue: Issue }) {
+// The tags under the title (docs/design.md 2.2.2): Manual, every priority, size, Design, Planned, stage and wait.
+function IssueTags({ issue, stage, waiting }: { issue: Issue; stage: string | null; waiting: Waiting | null }) {
   const t = useT();
-  const tags = cardTags(issue.chips);
+  const tags = cardTags(issue.chips, stage);
   const planned = showPlannedTag(issue);
-  if (!issue.manual && !tags.length && !planned) return null;
+  const hasStaticTags = Boolean(issue.manual || tags.length || planned || stage);
+  const staticLabel = [
+    ...tags.map((x) => `${x.kind} ${x.text}`),
+    ...(planned ? [t("tasks.tags.planned")] : []),
+    ...(stage ? [stage] : []),
+    ...(issue.manual ? [t("tasks.tags.manualA11y")] : []),
+  ].join(", ");
+  // One stable tree: WaitingChip is always the second child of this wrapper, so it never remounts when the static tags appear or
+  // clear (no second entry spring, and its exit fade still runs). With nothing to show, the wrapper cancels the card's row gap.
   return (
-    <View accessible accessibilityLabel={[...tags.map((x) => `${x.kind} ${x.text}`), ...(planned ? [t("tasks.tags.planned")] : []), ...(issue.manual ? [t("tasks.tags.manualA11y")] : [])].join(", ")}
-      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
-      {issue.manual ? <ManualBadge /> : null}
-      {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
-      {planned ? <Chip label={t("tasks.tags.planned")} /> : null}
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical, marginTop: hasStaticTags || waiting ? 0 : -(space[2] + optical) }}>
+      {hasStaticTags ? (
+        <View accessible accessibilityLabel={staticLabel}
+          style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
+          {issue.manual ? <ManualBadge /> : null}
+          {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
+          {planned ? <Chip label={t("tasks.tags.planned")} /> : null}
+          {stage ? <Chip label={stage} /> : null}
+        </View>
+      ) : null}
+      <WaitingChip waiting={waiting} />
     </View>
   );
 }

@@ -37,8 +37,11 @@ export function issueChips(labels: readonly string[], issueType: string | null, 
 }
 
 // The chips the Tasks card draws: every priority, the size and Design. Issue type and other modes stay off the card.
-export const cardTags = (chips: Chips): Chip[] =>
-  [...chips.shown, ...chips.more].filter((x) => x.kind === "priority" || x.kind === "size" || (x.kind === "mode" && x.text === "Design"));
+// When a stage chip is shown (e.g. Design during an optimistic move to DesignReview), omit any matching tag to avoid duplicates.
+export const cardTags = (chips: Chips, stage: string | null = null): Chip[] =>
+  [...chips.shown, ...chips.more].filter((x) =>
+    (x.kind === "priority" || x.kind === "size" || (x.kind === "mode" && x.text === "Design")) &&
+    (stage === null || x.text !== stage));
 
 // The Planned chip: the issue holds a current plan (`Issue.planned`) and no work was dispatched yet. It clears at once when
 // the card moves to a working state (a Start now or a drag changes `state` before the list reads again), and a task
