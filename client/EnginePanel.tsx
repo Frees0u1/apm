@@ -126,11 +126,12 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
       right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
   const { chips, subtitle, tick } = engineChips(p.data, null, null, p.now, { timeZone, tr: t });
-  const label = [p.h.line, tick].filter(Boolean).join(" · ");
+  // A running engine's header line already starts with the tick age; the other states' lines do not.
+  const label = [p.h.line, p.h.state === "running" ? null : tick].filter(Boolean).join(" · ");
   const names: Record<FoldKey, string> = { provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
-      {chips.length || subtitle ? <Row first><EngineChips chips={chips} subtitle={subtitle} label={label} onAction={(action) => { if (action === "attention") openRuns(p.repo, undefined, "attention"); }} /></Row> : <Row first icon="Info" title={p.h.line} />}
+      {chips.length || subtitle ? <Row first><EngineChips chips={chips} subtitle={subtitle} tick={tick} label={label} onAction={(action) => { if (action === "attention") openRuns(p.repo, undefined, "attention"); }} /></Row> : <Row first icon="Info" title={p.h.line} />}
       {p.actions}
       {p.h.state !== "unset" ? (
         <Row icon="Bot" title={t("common.supervisor")} right={

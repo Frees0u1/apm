@@ -177,6 +177,13 @@ test("booth: the chips carry the facts as labels, with the tone for need of acti
   assert.ok((maintainer.facts[0] ?? "").startsWith("off since"), "the accessible text keeps the full line");
 });
 
+test("booth: the head carries the tick age, and the facts keep it, so a pressable chip cannot hide it (#2928)", () => {
+  const b = booth(status({ panel: { attention: 1, health: { lastTick: new Date(NOW - 12_000).toISOString(), error: null } } }), [], null, NOW);
+  assert.equal(b.tick, "Tick 12 s ago");
+  assert.ok(b.facts.includes("tick 12 s ago"), "facts keep the tick");
+  assert.deepEqual((b.chips ?? []).map((c) => c.key), ["attention"], "the tick is not a chip");
+});
+
 test("booth: a running engine's accessible facts include the slow tick and the attention count", () => {
   const b = booth(status({ panel: { attention: 2, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] } }), [], null, NOW);
   assert.deepEqual(b.facts.slice(0, 2), ["last tick took 41 s (limit 60 s)", "2 need attention"]);

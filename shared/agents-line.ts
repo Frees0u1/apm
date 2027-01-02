@@ -91,7 +91,7 @@ export type StationState = z.infer<typeof stationStateSchema>;
 // (shared/panel.ts `engineChips`). A line with chips draws them; a line with none (the engine's own output, before the status
 // feed speaks) draws its facts as muted chips.
 const engineChipSchema = z.object({ key: z.string(), label: z.string(), icon: z.string().optional(), tone: toneSchema, action: z.enum(["attention"]).optional() });
-export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), chips: z.array(engineChipSchema).optional(), subtitle: z.string().nullable().optional(), running: z.boolean() });
+export const engineHeadSchema = z.object({ word: z.string(), tone: toneSchema, facts: z.array(z.string()), chips: z.array(engineChipSchema).optional(), subtitle: z.string().nullable().optional(), tick: z.string().nullable().optional(), running: z.boolean() });
 export type EngineHead = z.infer<typeof engineHeadSchema>;
 
 // The repository's supervisor, drawn in the control booth: its Paseo agent (null for no agent id), provider, mode and, live,

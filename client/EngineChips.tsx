@@ -10,7 +10,7 @@ const ACTION_A11Y: Record<EngineChipAction, MessageKey> = {
   attention: "engine.chips.attentionA11y",
 };
 
-export function EngineChips({ chips, label, subtitle, onAction }: { chips: readonly EngineChip[]; label: string; subtitle?: string | null; onAction?(action: EngineChipAction): void }) {
+export function EngineChips({ chips, label, subtitle, tick, onAction }: { chips: readonly EngineChip[]; label: string; subtitle?: string | null; tick?: string | null; onAction?(action: EngineChipAction): void }) {
   const { c, compact } = useUi();
   const t = useT();
   const color: Record<EngineChipTone, string> = { ok: c.statusSuccess, warn: c.statusWarning, danger: c.statusDanger, muted: c.foregroundMuted };
@@ -21,7 +21,10 @@ export function EngineChips({ chips, label, subtitle, onAction }: { chips: reado
   const hasButton = Boolean(onAction && shown.some((x) => x.action));
   return (
     <View {...(hasButton ? null : { accessible: true })} accessibilityLabel={label} style={{ gap: space[1], flexShrink: 1, maxWidth: "100%" }}>
-      {subtitle ? <Text numberOfLines={compact ? 2 : 1} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foreground }}>{subtitle}</Text> : null}
+      {/* The subtitle wraps and is never cut: a long reason must not hide what clears the pause. */}
+      {subtitle ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foreground }}>{subtitle}</Text> : null}
+      {/* A pressable chip turns the group label off, so the tick age is then drawn, and read as its own text. */}
+      {hasButton && tick ? <Text style={{ fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted }}>{tick}</Text> : null}
       {shown.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1], maxWidth: "100%" }}>
           {shown.map((x) => {
