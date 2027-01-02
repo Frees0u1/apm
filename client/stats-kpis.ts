@@ -244,7 +244,7 @@ const ROLE_ORDER: RoleKey[] = ["planner", "implementer", "reviewer", "verifier",
 
 // One cell. A null cost is "–", never $0.00; an unpriced row carries the star.
 export function roleCell(col: RoleCol, r: RoleModelRow): string {
-  if (col.kind === "count") return String(r[col.field] ?? 0);
+  if (col.kind === "count") return r[col.field] === undefined ? "–" : String(r[col.field]);
   if (col.kind === "cost") {
     const v = r[col.field];
     return v == null ? "–" : money(v, r.unpriced);
