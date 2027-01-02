@@ -41,7 +41,7 @@ export const providerModeMessages = {
   "engine.indicator.probeRun": "Probe run #{issue}",
   "engine.indicator.probePermission": "Waits for permission",
   "engine.indicator.readFailed": "Quota read failed: {error}",
-  "engine.indicator.a11y": "{key} state: {parts}. Press for details",
+  "engine.indicator.a11y": "{key} state: {parts}",
   "engine.indicator.sep": ", ",
   // The quota thresholds of a provider card (docs/design.md 14).
   "engine.thresholds.title": "Thresholds:",

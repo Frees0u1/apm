@@ -30,7 +30,16 @@ const webDoc = (globalThis as { document?: { addEventListener(type: string, fn: 
 
 // The state mark (docs/design.md 15.2): an 8 px dot in the state colour (a 2 px ring when hollow), and a 3/4 arc in the same
 // colour that turns around it while runs run on the provider. Reduced motion stops the arc.
-function StateMark({ color, hollow, turning }: { color: string; hollow: boolean; turning: boolean }) {
+// Each state has its own shape as well as its colour (docs/design.md 15.2, WCAG 1.4.1): a circle for green, a diamond for
+// yellow, a square for red and a bar for grey. Hollow draws the outline of the same shape.
+function markShape(tone: IndicatorTone, hollow: boolean) {
+  if (tone === "yellow") return { width: 7, height: 7, borderRadius: optical / 2, borderWidth: hollow ? 2 : 0, transform: [{ rotate: "45deg" }] };
+  if (tone === "red") return { width: 8, height: 8, borderRadius: optical, borderWidth: hollow ? 2 : 0 };
+  if (tone === "gray") return hollow ? { width: 10, height: 5, borderRadius: radius.pill, borderWidth: 1 } : { width: 8, height: 3, borderRadius: radius.pill, borderWidth: 0 };
+  return { width: 8, height: 8, borderRadius: radius.pill, borderWidth: hollow ? 2 : 0 };
+}
+
+function StateMark({ color, tone, hollow, turning }: { color: string; tone: IndicatorTone; hollow: boolean; turning: boolean }) {
   const { reduceMotion } = useUi();
   const turn = useAnimatedValue(0);
   useEffect(() => {
@@ -45,7 +54,7 @@ function StateMark({ color, hollow, turning }: { color: string; hollow: boolean;
       {turning ? (
         <Animated.View style={{ position: "absolute", width: 16, height: 16, borderRadius: radius.pill, borderWidth: 2, borderColor: "transparent", borderTopColor: color, borderRightColor: color, borderBottomColor: color, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }} />
       ) : null}
-      <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: hollow ? "transparent" : color, borderWidth: hollow ? 2 : 0, borderColor: color }} />
+      <View style={{ ...markShape(tone, hollow), backgroundColor: hollow ? "transparent" : color, borderColor: color }} />
     </View>
   );
 }
@@ -60,19 +69,33 @@ function toneColor(tone: IndicatorTone, c: ReturnType<typeof useUi>["c"]): strin
 const TIP_INK = "#fafafa";
 const tipSurface = (dark: boolean) => (dark ? "#3f3f46" : "#27272a");
 
+// After the mouse leaves the indicator and the tooltip, a hover tooltip stays this long, so the pointer can cross the gap.
+const HOVER_CLOSE_MS = 150;
+type HoverEvent = { nativeEvent?: { pointerType?: string } };
+
 // The state indicator at the right of the bottom row (docs/design.md 15.2, 15.3, 15.6), and its tooltip inside the card. A press
-// opens and closes the tooltip; Escape and a press outside close it. On web a mouse hover opens it, and it closes when the pointer
-// leaves, unless a press holds it open. One tooltip on the page is open at a time (the InfoTip store).
+// opens the tooltip and pins it; a press on a pinned tooltip, Escape or a press outside closes it. A mouse hover (not touch) opens
+// it too, and it stays open while the mouse is on the indicator or on the tooltip (WCAG 1.4.13). One tooltip on the page is open
+// at a time (the InfoTip store).
 function StateIndicator({ ind, width }: { ind: Indicator; width: number }) {
   const { c, touch, reduceMotion } = useUi();
   const tipId = `state-${useId()}`;
   const open = useSyncExternalStore(tipStore.subscribe, tipStore.current, tipStore.current) === tipId;
   const held = useRef(false);
   const box = useRef<unknown>(null);
+  const leave = useRef<ReturnType<typeof setTimeout> | null>(null);
   const k = useAnimatedValue(0);
-  const close = () => { held.current = false; tipStore.close(tipId); };
+  const stay = () => { if (leave.current) clearTimeout(leave.current); leave.current = null; };
+  const close = () => { stay(); held.current = false; tipStore.close(tipId); };
   const closeRef = useLatest(close);
-  useEffect(() => () => { tipStore.close(tipId); }, [tipId]);
+  useEffect(() => () => { if (leave.current) clearTimeout(leave.current); tipStore.close(tipId); }, [tipId]);
+  const mouse = (e: HoverEvent) => e.nativeEvent?.pointerType !== "touch";
+  const hoverIn = (e: HoverEvent) => { if (!mouse(e)) return; stay(); tipStore.open(tipId); };
+  const hoverOut = (e: HoverEvent) => {
+    if (!mouse(e) || held.current) return;
+    stay();
+    leave.current = setTimeout(() => { leave.current = null; if (!held.current) tipStore.close(tipId); }, HOVER_CLOSE_MS);
+  };
   useEffect(() => {
     if (!open || Platform.OS !== "web" || !webDoc) return;
     const onKey = (e: { key?: string }) => { if (e.key === "Escape") closeRef.current(); };
@@ -91,26 +114,26 @@ function StateIndicator({ ind, width }: { ind: Indicator; width: number }) {
   }, [open, reduceMotion, k]);
   const color = toneColor(ind.tone, c);
   const surface = tipSurface(isDarkSurface(c.surface0));
-  const describedBy: Record<string, string> = Platform.OS === "web" ? { "aria-describedby": tipId } : {};
-  // The tooltip sits right above the indicator, right-aligned to it, at most as wide as the bottom row (`width`).
+  // The tooltip sits right above the indicator, right-aligned to it, at most as wide as the bottom row (`width`). The label is
+  // the one accessible source of the facts (15.6): the tooltip repeats it for the eye only and stays hidden from assistive
+  // technology. The hover handlers are on the wrapper, which holds the indicator and the tooltip.
   return (
-    <View ref={(el) => { box.current = el; }} style={{ marginLeft: "auto" }}>
+    <View ref={(el) => { box.current = el; }} onPointerEnter={hoverIn} onPointerLeave={hoverOut} style={{ marginLeft: "auto" }}>
       {/* On touch, the press target grows to 44 px with a negative margin, so the row keeps its height (react-native-web ignores hitSlop). */}
-      <Press accessibilityRole="button" accessibilityLabel={ind.a11y} aria-expanded={open} accessibilityState={{ expanded: open }} {...describedBy} hover={false}
-        onHoverIn={() => { if (!open) tipStore.open(tipId); }}
-        onHoverOut={() => { if (!held.current) tipStore.close(tipId); }}
+      <Press accessibilityRole="button" accessibilityLabel={ind.a11y} aria-expanded={open} accessibilityState={{ expanded: open }} hover={false}
         onPress={() => {
           if (open && held.current) return close();
+          stay();
           held.current = true;
           tipStore.open(tipId);
         }}
         style={{ minHeight: touch ? 44 : 28, minWidth: 28, marginVertical: touch ? -space[2] : 0, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[1], paddingHorizontal: optical, borderRadius: radius.control }}>
-        <StateMark color={color} hollow={ind.hollow} turning={ind.turning} />
+        <StateMark color={color} tone={ind.tone} hollow={ind.hollow} turning={ind.turning} />
         {ind.count > 0 ? <Text style={{ ...type.caption, color: c.foreground, fontVariant: TABULAR }}>{ind.count}</Text> : null}
       </Press>
-      <Animated.View pointerEvents="box-none" aria-hidden={!open}
+      <Animated.View pointerEvents="box-none" aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
         style={{ position: "absolute", right: 0, bottom: "100%", width, marginBottom: space[1], alignItems: "flex-end", opacity: k, transform: [{ translateY: k.interpolate({ inputRange: [0, 1], outputRange: [2, 0] }) }] }}>
-        <View nativeID={tipId} role="tooltip" pointerEvents={open ? "auto" : "none"}
+        <View pointerEvents={open ? "auto" : "none"}
           style={{ maxWidth: "100%", paddingVertical: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: surface }}>
           <Text style={{ ...type.meta, fontWeight: "600", color: TIP_INK }}>{ind.state}</Text>
           {ind.lines.map((line) => <Text key={line} style={{ ...type.meta, color: TIP_INK }}>{line}</Text>)}

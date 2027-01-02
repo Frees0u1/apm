@@ -2633,7 +2633,7 @@ The build under #2681 (PR #2700) adds: the panel field and the RPC of 14.6 with 
 
 ## 15. Provider card state indicator (issue #2876)
 
-Status: **built** (#2876). The provider card on the Machine page (9.3, 14) shows its state with one colour indicator at the bottom right. The long status line under the dials moves into a tooltip on that indicator. The Auto switch is smaller and shows its word. The dial centre always shows the session percent. This design replaces the status line and the running indicator of 9.3 and 14.2. Sources: `oil-ui` (visual) and `oil-motion-effect` (motion, 15.5). Prototype: [`provider-state.html`](design/provider-state.html) (`?lang=zh|en|both&theme=light|dark|both&tips=1&motion=reduce`). Each of the 12 states in 15.2 shows three times: wide (208 px), compact (168 px), and wide with an open tooltip. All figures in the prototype are fixture data.
+Status: **built** (#2876). The provider card on the Machine page (9.3, 14) shows its state with one indicator at the bottom right. The indicator has a state colour and a state shape. The long status line under the dials moves into a tooltip on that indicator. The Auto switch is smaller and shows its word. The dial centre always shows the session percent. This design replaces the status line and the running indicator of 9.3 and 14.2. Sources: `oil-ui` (visual) and `oil-motion-effect` (motion, 15.5). Prototype: [`provider-state.html`](design/provider-state.html) (`?lang=zh|en|both&theme=light|dark|both&tips=1&motion=reduce`). Each of the 12 states in 15.2 shows three times: wide (208 px), compact (168 px), and wide with an open tooltip. All figures in the prototype are fixture data.
 
 ### 15.1 Auto switch
 
@@ -2645,17 +2645,19 @@ Status: **built** (#2876). The provider card on the Machine page (9.3, 14) shows
 
 ### 15.2 State indicator
 
-The indicator is one button at the right of the bottom row. Its feature map name is **Machine page › Provider state indicator** (`StateIndicator` in `client/ProvidersPanel.tsx`). It takes the place of the running mark of 14.2. `providerIndicator` in `client/engine-text.ts` gives its colour, count, tooltip text and label. It is an 8 px dot in a state colour inside a 16 px box, and an optional count after the dot (11/500, tabular, `foreground`). The bottom row keeps the indicator at the right of the last line of threshold chips. On a narrow card the chips wrap inside their own box, and the indicator stays on the same line as the last chip.
+The indicator is one button at the right of the bottom row. Its feature map name is **Machine page › Provider state indicator** (`StateIndicator` in `client/ProvidersPanel.tsx`). It takes the place of the running mark of 14.2. `providerIndicator` in `client/engine-text.ts` gives its colour, count, tooltip text and label. It is a mark of about 8 px in a state colour and a state shape inside a 16 px box. An optional count (11/500, tabular, `foreground`) follows the mark. The bottom row keeps the indicator at the right of the last line of threshold chips. On a narrow card the chips wrap inside their own box, and the indicator stays on the same line as the last chip.
 
-| Colour | Dot | Count | State |
+| Colour | Shape | Count | State |
 |---|---|---|---|
-| Green (`statusSuccess`) | Filled | Runs on the provider, when more than 0 | Auto, quota available |
-| Yellow (`statusWarning`) | Filled | Runs that wait for quota, when more than 0 | Auto, quota pause: the session threshold, the weekly threshold, or a recovery check |
-| Red (`statusDanger`) | Filled | Runs that wait for quota, when more than 0 | Auto, quota wall: the provider refused work (`status.available` is false and no pause holds) |
-| Grey (`autoSwitchColors(c).off`) | Filled | Runs on the provider, when more than 0 | The provider takes no new work: Off, or not in the active profile |
-| The colour of the state | Hollow (a 2 px ring) | as above | The usage of the provider is unknown, or the quota read failed |
+| Green (`statusSuccess`) | Circle, 8 px | Runs on the provider, when more than 0 | Auto, quota available |
+| Yellow (`statusWarning`) | Diamond: a 7 px square turned 45° | Runs that wait for quota, when more than 0 | Auto, quota pause: the session threshold, the weekly threshold, or a recovery check |
+| Red (`statusDanger`) | Square, 8 px, 2 px corners | Runs that wait for quota, when more than 0 | Auto, quota wall: the provider refused work (`status.available` is false and no pause holds) |
+| Grey (`autoSwitchColors(c).off`) | Bar, 8 × 3 px | Runs on the provider, when more than 0 | The provider takes no new work: Off, or not in the active profile |
+| The colour of the state | The outline of the same shape (2 px edge, 1 px for the bar) | as above | The usage of the provider is unknown, or the quota read failed |
 
-- **Arc.** A turning 3/4 arc in the dot colour goes around the dot while one or more runs run on the provider, in every colour. A pause stops only new work, so runs can still run on a yellow, red or grey provider (for example Off with drain).
+- **Shape.** Each state has its own shape, so the state does not depend on colour alone (WCAG 1.4.1). A reader who cannot tell green from red still tells the circle from the square.
+- **Precedence.** More than one case can hold at the same time. The first case in this order wins: Off, not in the active profile, recovery check, quota pause, quota wall, green. The winning case gives the colour, the shape, the state line and the count. Hollow adds to any case. The fact lines show every fact that holds, except a reset time, which comes from the winning case only. Example: a provider is not in the active profile and has a quota pause. It shows the grey bar and `Auto · Not in profile`, because the engine gives it no work in this repository.
+- **Arc.** A turning 3/4 arc in the state colour goes around the mark while one or more runs run on the provider, in every colour. A pause stops only new work, so runs can still run on a yellow, red or grey provider (for example Off with drain).
 - **Count.** Green and grey count the runs on the provider. Yellow and red count the runs that wait for quota, because that is the number the reader needs while quota is short. The tooltip gives both numbers when both are more than 0.
 
 The colours are graphics, not text, so each colour has at least 3:1 to the card (WCAG 1.4.11). The board moves each colour towards `foreground` until it reads at 3:1 on `surface1` (`edgeOn` in `client/tint.ts`). In light, the prototype moves the yellow to `#c26a05` for this reason.
@@ -2673,7 +2675,7 @@ The 12 rows of the issue map as follows. Rows 6, 9, 10, 11 and 12 are design dec
 | 7 | Off, no expiry | Grey | |
 | 8 | Off, with an expiry | Grey | |
 | 9 | Pool tile that inherits the base pause | The colour of the base state (grey when the base is Off) | The pool takes work only when its base does. The tooltip names the base. |
-| 10 | Usage unknown or quota read error | The colour of the state, hollow | The engine state is known. Only the quota figures are not known. A hollow dot says "figures missing" and keeps the state colour. |
+| 10 | Usage unknown or quota read error | The colour and shape of the state, hollow | The engine state is known. Only the quota figures are not known. A hollow mark says "figures missing" and keeps the state colour and shape. |
 | 11 | Provider not in the active profile | Grey | Grey means "takes no new work". The switch still shows Auto, and the tooltip says why the provider takes no work. |
 | 12 | Quota guard off | The colour of the state | The guard changes no state. The tooltip adds `No auto-pause`, and the threshold figures use `foregroundMuted` (14.2). |
 
@@ -2681,7 +2683,9 @@ The 12 rows of the issue map as follows. Rows 6, 9, 10, 11 and 12 are design dec
 
 ### 15.3 Tooltip
 
-- **Open and close.** A press on the indicator opens the tooltip. A second press, a press outside the tooltip, or Escape closes it. On web, a mouse hover also opens it, and it closes when the pointer leaves. Focus stays on the indicator. After Escape, focus returns to the indicator. Only one tooltip on the page is open at a time.
+- **Press.** A press on the indicator opens the tooltip and pins it. A press also pins a tooltip that a hover opened. A press on a pinned tooltip, a press outside the indicator and the tooltip, or Escape closes it. Focus stays on the indicator. After Escape, focus returns to the indicator.
+- **Hover.** A mouse hover also opens the tooltip. A touch tap sends no hover, so a tap opens the tooltip only through the press. A hover tooltip stays open while the mouse is on the indicator or on the tooltip. Then the reader can move the mouse onto a long reason (WCAG 1.4.13). It closes 150 ms after the mouse leaves both. A pinned tooltip does not close on a mouse leave.
+- **One at a time.** Only one tooltip on the page is open at a time.
 - **Place and look.** The tooltip sits inside the card, right above the indicator, aligned to the right edge of the indicator, with an arrow to the indicator. It can cover the threshold chips while it is open. Its maximum width is the width of the bottom row. Light theme: background `#27272a`, text `#fafafa`. Dark theme: background `#3f3f46`, text `#fafafa`. Text `type.meta` (12/16), padding 6 px by 8 px, corner 6 px.
 - **Text.** The first line is the state in bold. Each fact after it has its own line. The tooltip has no line that repeats a figure of the dials. The engine writes the pause reason. The tooltip shows it as it is, in the language of the engine. Times use the board time zone (`whenText`).
 
@@ -2734,7 +2738,7 @@ Each gauge has two lines under it, so the two faces have the same height. The di
 
 | Trigger | Object | Purpose | Feel |
 |---|---|---|---|
-| One or more runs on the provider | The arc around the green dot | Shows work in progress | One turn in 1200 ms, linear, no end (the `RunningMark` loop of 14.2) |
+| One or more runs on the provider | The arc around the mark, in every colour | Shows work in progress | One turn in 1200 ms, linear, no end (the `RunningMark` loop of 14.2) |
 | Tooltip opens | The tooltip | Connects the text to the indicator | Opacity and a 2 px rise from the indicator side, 120 ms, ease-out |
 | Tooltip closes | The tooltip | Clears the card | The reverse, 80 ms, ease-in |
 | Switch press | The switch | Confirms the new mode | None: the switch redraws at once, because its width follows the word (15.1) |
@@ -2743,8 +2747,8 @@ Reduced motion: the arc stops and stays still, and the tooltip shows and hides a
 
 ### 15.6 Accessibility
 
-- The indicator has `accessibilityRole="button"`, `aria-expanded` and a label that says the state and its facts in words: `codex state: Auto, Quota pause, Resets 18:00, 1 run waits for quota. Press for details` (zh-CN `codex 状态：自动，额度暂停，18:00 重置，1 个运行等待额度。按下查看详情`). A screen reader user gets the full text without an open tooltip.
-- On web, the tooltip has `role="tooltip"`, and the indicator names it with `aria-describedby`. The closed tooltip stays in the tree with `aria-hidden` and takes no press, so its close can fade out.
+- The indicator has `accessibilityRole="button"`, `aria-expanded` and a label that says the state and its facts in words: `codex state: Auto, Quota pause, Resets 18:00, 1 run waits for quota` (zh-CN `codex 状态：自动，额度暂停，18:00 重置，1 个运行等待额度`). The label is the one accessible source of the facts. A screen reader user gets the full text without an open tooltip, and hears each fact once.
+- The tooltip repeats the label for the eye only. It is always hidden from assistive technology (`aria-hidden`), and the indicator has no `aria-describedby`. The closed tooltip stays in the tree and takes no press, so its close can fade out.
 - The press target of the indicator is 44 px high (`hitSlop`).
 - The switch and the threshold chips keep their labels and hints (14.2, 14.7).
 

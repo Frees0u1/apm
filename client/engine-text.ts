@@ -109,6 +109,8 @@ export function providerIndicator(x: ProviderBlock, key: string, now: number, t:
   let from: string[] = [];
   let reset: string[] = [];
   let probe: string[] = [];
+  // One state wins, in this order (docs/design.md 15.2): Off, not in profile, recovery check, quota pause, quota wall,
+  // green. The winner gives the colour, the state line and the count. Hollow adds to any colour.
   if (providerMode(x.pause) === "off") {
     tone = "gray";
     const until = future(typeof x.pause?.until === "string" ? x.pause.until : null);
@@ -118,6 +120,10 @@ export function providerIndicator(x: ProviderBlock, key: string, now: number, t:
       ...(x.pause?.provider && x.pause.provider !== key ? [t("engine.indicator.from", { base: x.pause.provider })] : []),
       ...(x.pause?.reason ? [t("engine.indicator.reason", { reason: x.pause.reason })] : []),
     ];
+  } else if (!x.allowed) {
+    // the engine gives this provider no work in this repository, so a pause or a wall of it changes nothing here
+    tone = "gray";
+    state = [auto, t("engine.indicator.notInProfile")];
   } else if (probeHeld(x)) {
     tone = "yellow";
     state = [auto, t("engine.indicator.probe")];
@@ -134,9 +140,6 @@ export function providerIndicator(x: ProviderBlock, key: string, now: number, t:
     tone = "red";
     state = [auto, t("engine.indicator.wall")];
     reset = resets(x.status.resetsAt);
-  } else if (!x.allowed) {
-    tone = "gray";
-    state = [auto, t("engine.indicator.notInProfile")];
   } else {
     tone = "green";
     state = [auto, t(hollow ? "engine.indicator.quotaUnknown" : "engine.indicator.normal")];

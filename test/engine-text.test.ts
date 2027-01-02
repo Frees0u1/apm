@@ -104,11 +104,18 @@ test("the state indicator maps each provider state to one colour, a count and th
   // 11: not in the active profile
   const out = ind({ ...base, allowed: false });
   assert.deepEqual([out.tone, out.state], ["gray", "Auto · Not in profile"]);
+  // Precedence: Off, not in profile, recovery check, quota pause, quota wall, green. The winner gives the colour and the count.
+  const outPaused = ind({ ...base, allowed: false, pause: quotaPause(session), running: [run("r1")], waiting });
+  assert.deepEqual([outPaused.tone, outPaused.state, outPaused.count], ["gray", "Auto · Not in profile", 1], "not in profile wins over a quota pause and counts the running runs");
+  const offOut = ind({ ...base, allowed: false, pause: { id: "p", kind: "pause", by: "ann", at: "" } });
+  assert.equal(offOut.state, "Off", "Off wins over not in profile");
+  const pauseWall = ind({ ...base, pause: quotaPause(session), status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: session } });
+  assert.deepEqual([pauseWall.tone, pauseWall.state], ["yellow", "Auto · Quota pause"], "a quota pause wins over the quota wall");
   // 12: the quota guard off changes no colour and adds one line
   const guard = ind(base, "codex", true);
   assert.deepEqual([guard.tone, guard.lines], ["green", ["No auto-pause"]]);
-  // The label says the state and the facts in words.
-  assert.equal(s.a11y, "codex state: Auto, Quota pause, Resets Dec 19, 12:00 PM, 1 run waits for quota. Press for details");
+  // The label is the one accessible source: it says the state and every fact in words, with no promise of more.
+  assert.equal(s.a11y, "codex state: Auto, Quota pause, Resets Dec 19, 12:00 PM, 1 run waits for quota");
   // A past reset shows no reset line.
   assert.deepEqual(providerIndicator({ ...base, pause: quotaPause(session) }, "codex", Date.parse(session), t, zone).lines, []);
 });
@@ -127,7 +134,7 @@ test("the speed line gives the exhaustion estimate in one unit, Lasts to reset, 
   try {
     assert.equal(speedLine(18, 3 * 3_600_000, t).text, "预计 3h 用完");
     assert.equal(speedLine(18, null, t).text, "撑到重置");
-    assert.equal(providerIndicator({ name: "codex", running: [], allowed: true, pause: null, quota: null, status: null }, "codex", NOW, t).a11y, "codex 状态：自动，额度未知。按下查看详情");
+    assert.equal(providerIndicator({ name: "codex", running: [], allowed: true, pause: null, quota: null, status: null }, "codex", NOW, t).a11y, "codex 状态：自动，额度未知");
   } finally {
     setLanguage(before);
   }

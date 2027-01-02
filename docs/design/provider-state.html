@@ -55,12 +55,17 @@
   .chip { height: 20px; padding: 0 4px; border-radius: 999px; display: inline-flex; align-items: center; gap: 2px; font: 500 11px/14px var(--font); }
   .chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
 
-  /* The state indicator: a 8 px dot in the state colour; a turning 3/4 arc around it while runs run; a count after it. */
+  /* The state indicator: a mark in the state colour and shape (circle, diamond, square, bar); a turning 3/4 arc around it while runs run; a count after it. */
   .ind { margin-left: auto; min-height: 28px; min-width: 28px; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 2px; border: 0; background: none; cursor: pointer; border-radius: 6px; position: relative; font: 500 11px/14px var(--font); font-variant-numeric: tabular-nums; }
   .ind::after { content: ""; position: absolute; inset: -8px -4px; } /* 44 px press target */
   .mark { position: relative; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
   .dot { width: 8px; height: 8px; border-radius: 999px; }
   .dot.hollow { background: transparent !important; border: 2px solid; }
+  /* Shape per state, so the state does not depend on colour alone (WCAG 1.4.1). Green keeps the circle. */
+  .dot.t-yellow { width: 7px; height: 7px; border-radius: 1px; transform: rotate(45deg); }
+  .dot.t-red { border-radius: 2px; }
+  .dot.t-gray { height: 3px; }
+  .dot.t-gray.hollow { width: 10px; height: 5px; border-width: 1px; }
   .arc { position: absolute; inset: 0; border-radius: 999px; border: 2px solid transparent; animation: turn 1200ms linear infinite; }
   @keyframes turn { to { transform: rotate(360deg); } }
   .reduce .arc { animation: none; }
@@ -110,7 +115,7 @@ const T = {
     normal: "Normal", quotaPause: "Quota pause", weekPause: "Weekly threshold pause", wall: "Quota wall", probe: "Recovery check", quotaUnknown: "Quota unknown", notInProfile: "Not in profile",
     offUntil: (t) => `Off until ${t}`, runs: (n) => n === 1 ? "1 run" : `${n} runs`, waiting: (n) => n === 1 ? "1 run waits for quota" : `${n} runs wait for quota`,
     resets: (t) => `Resets ${t}`, reason: (r) => `Reason: ${r}`, from: (b) => `From ${b}`, readFailed: (e) => `Quota read failed: ${e}`, noAutoPause: "No auto-pause", probeRun: (n) => `Probe run #${n}`,
-    a11y: (key, parts) => `${key} state: ${parts}. Press for details`, fable: (n) => `fable: ${n}`,
+    a11y: (key, parts) => `${key} state: ${parts}`, fable: (n) => `fable: ${n}`,
     swA11y: (key) => `${key} Auto`,
   },
   zh: { auto: "自动", off: "关闭", thresholds: "门限：", session: "会话", week: "周", noSpeed: "暂无速度", unknown: "用量未知",
@@ -118,7 +123,7 @@ const T = {
     normal: "正常", quotaPause: "额度暂停", weekPause: "周门限暂停", wall: "撞额度墙", probe: "恢复检查", quotaUnknown: "额度未知", notInProfile: "不在配置中",
     offUntil: (t) => `关闭至 ${t}`, runs: (n) => `${n} 个运行`, waiting: (n) => `${n} 个运行等待额度`,
     resets: (t) => `${t} 重置`, reason: (r) => `原因：${r}`, from: (b) => `来自 ${b}`, readFailed: (e) => `额度读取失败：${e}`, noAutoPause: "无自动暂停", probeRun: (n) => `检查运行 #${n}`,
-    a11y: (key, parts) => `${key} 状态：${parts}。按下查看详情`, fable: (n) => `fable：${n}`,
+    a11y: (key, parts) => `${key} 状态：${parts}`, fable: (n) => `fable：${n}`,
     swA11y: (key) => `${key} 自动`,
   },
 };
@@ -222,11 +227,12 @@ function card(row, lang, themeName, size, pinned = false) {
   // waiting runs on yellow and red (a quota pause stops only new work, so runs can still run while others wait).
   const count = row.tone === "yellow" || row.tone === "red" ? row.waiting : row.running;
   const arcEl = row.running > 0 ? `<span class="arc" style="border-top-color:${toneColor};border-right-color:${toneColor};border-bottom-color:${toneColor}"></span>` : "";
-  const dot = `<span class="dot${row.hollow ? " hollow" : ""}" style="background:${toneColor};border-color:${toneColor}"></span>`;
+  const dot = `<span class="dot t-${row.tone}${row.hollow ? " hollow" : ""}" style="background:${toneColor};border-color:${toneColor}"></span>`;
   const state = row.state(t, lang), lines = row.lines(t, lang);
   const a11y = t.a11y(row.key, [...state, ...lines].join(lang === "zh" ? "，" : ", "));
-  const ind = `<button class="ind" aria-label="${esc(a11y)}" aria-describedby="${id}-tip" aria-expanded="false" data-tip="${id}-tip"${pinned ? " data-pinned" : ""} style="color:${th.muted}"><span class="mark">${arcEl}${dot}</span>${count ? `<span style="color:${th.fg}">${count}</span>` : ""}</button>`;
-  const tip = `<div class="tip" id="${id}-tip" role="tooltip" style="background:${th.tipBg};color:${th.tipFg}"><div class="s">${esc(state.join(" · "))}</div>${lines.map((x) => `<div>${esc(x)}</div>`).join("")}</div>`;
+  // The label is the one accessible source of the facts (15.6). The tooltip repeats them for the eye only: aria-hidden.
+  const ind = `<button class="ind" aria-label="${esc(a11y)}" aria-expanded="false" data-tip="${id}-tip"${pinned ? " data-pinned" : ""} style="color:${th.muted}"><span class="mark">${arcEl}${dot}</span>${count ? `<span style="color:${th.fg}">${count}</span>` : ""}</button>`;
+  const tip = `<div class="tip" id="${id}-tip" aria-hidden="true" style="background:${th.tipBg};color:${th.tipFg}"><div class="s">${esc(state.join(" · "))}</div>${lines.map((x) => `<div>${esc(x)}</div>`).join("")}</div>`;
   return `<div class="card ${size}" style="background:${th.card};color:${th.fg};--accent:${th.accent}">`
     + `<div class="head"><div class="name"><span class="vm" style="background:${vc}" aria-hidden="true">${vl}</span><span class="title">${row.key}</span>${row.plan ? `<span class="plan" style="background:${th.s2};color:${th.muted}">${row.plan}</span>` : ""}</div>${sw}</div>`
     + `<div class="meters">${dial}${speed}</div>`
@@ -235,21 +241,23 @@ function card(row, lang, themeName, size, pinned = false) {
 
 function legend(lang, themeName) {
   const th = THEMES[themeName], t = T[lang];
-  const m = (tone, opts = {}) => `<span class="mark">${opts.arc ? `<span class="arc" style="border-top-color:${th[tone]};border-right-color:${th[tone]};border-bottom-color:${th[tone]}"></span>` : ""}<span class="dot${opts.hollow ? " hollow" : ""}" style="background:${th[tone]};border-color:${th[tone]}"></span></span>${opts.n ? ` <b style="font:500 11px var(--font)">${opts.n}</b>` : ""}`;
+  const m = (tone, opts = {}) => `<span class="mark">${opts.arc ? `<span class="arc" style="border-top-color:${th[tone]};border-right-color:${th[tone]};border-bottom-color:${th[tone]}"></span>` : ""}<span class="dot t-${tone}${opts.hollow ? " hollow" : ""}" style="background:${th[tone]};border-color:${th[tone]}"></span></span>${opts.n ? ` <b style="font:500 11px var(--font)">${opts.n}</b>` : ""}`;
   const rows = lang === "zh" ? [
-    [m("green", { arc: true, n: 2 }), "自动，有额度，有运行在跑（转圈 + 运行数）"],
-    [m("green"), "自动，有额度，没有运行"],
-    [m("yellow", { n: 1 }), "自动，额度暂停（会话或周门限）或恢复检查；数字 = 等待额度的运行"],
-    [m("red", { n: 2 }), "自动，撞额度墙（服务商拒绝）；数字 = 等待额度的运行"],
-    [m("gray"), "不接新活：关闭，或不在当前配置中"],
-    [m("green", { hollow: true }), "空心：额度读不到，颜色仍按状态"],
+    [m("green", { arc: true, n: 2 }), "圆点：自动，有额度，有运行在跑（转圈 + 运行数）"],
+    [m("green"), "圆点：自动，有额度，没有运行"],
+    [m("yellow", { n: 1 }), "菱形：自动，额度暂停（会话或周门限）或恢复检查；数字 = 等待额度的运行"],
+    [m("red", { n: 2 }), "方块：自动，撞额度墙（服务商拒绝）；数字 = 等待额度的运行"],
+    [m("gray"), "横条：不接新活：关闭，或不在当前配置中"],
+    [`${m("green", { hollow: true })} ${m("yellow", { hollow: true })} ${m("red", { hollow: true })} ${m("gray", { hollow: true })}`, "空心：额度读不到，颜色和形状仍按状态"],
+    ["", "同时满足多条时，按这个顺序取第一条：关闭 > 不在配置中 > 恢复检查 > 额度暂停 > 额度墙 > 正常"],
   ] : [
-    [m("green", { arc: true, n: 2 }), "Auto, quota available, runs on the provider (turning arc + run count)"],
-    [m("green"), "Auto, quota available, no run"],
-    [m("yellow", { n: 1 }), "Auto, quota pause (session or weekly threshold) or recovery check; count = runs that wait for quota"],
-    [m("red", { n: 2 }), "Auto, quota wall (the provider refused work); count = runs that wait for quota"],
-    [m("gray"), "Takes no new work: Off, or not in the active profile"],
-    [m("green", { hollow: true }), "Hollow: quota figures unknown; the colour still follows the state"],
+    [m("green", { arc: true, n: 2 }), "Circle: Auto, quota available, runs on the provider (turning arc + run count)"],
+    [m("green"), "Circle: Auto, quota available, no run"],
+    [m("yellow", { n: 1 }), "Diamond: Auto, quota pause (session or weekly threshold) or recovery check; count = runs that wait for quota"],
+    [m("red", { n: 2 }), "Square: Auto, quota wall (the provider refused work); count = runs that wait for quota"],
+    [m("gray"), "Bar: takes no new work: Off, or not in the active profile"],
+    [`${m("green", { hollow: true })} ${m("yellow", { hollow: true })} ${m("red", { hollow: true })} ${m("gray", { hollow: true })}`, "Hollow: quota figures unknown; the colour and the shape still follow the state"],
+    ["", "When more than one case holds, the first in this order wins: Off > not in profile > recovery check > quota pause > quota wall > normal"],
   ];
   return `<div class="legend" style="color:${th.fg}">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join("")}</div>`;
 }
@@ -281,13 +289,20 @@ function setTip(btn, open) {
   const tip = document.getElementById(btn.dataset.tip);
   tip.classList.toggle("open", open);
   btn.setAttribute("aria-expanded", String(open));
+  if (!open) delete btn.dataset.held;
 }
 function setAll(open) { document.querySelectorAll(".ind").forEach((b) => setTip(b, open || b.hasAttribute("data-pinned"))); }
+const closeOthers = (keep) => document.querySelectorAll(".ind[aria-expanded=true]:not([data-pinned])").forEach((b) => b !== keep && setTip(b, false));
 
+// 15.3: a press opens the tooltip and pins it, also after a hover opened it. A press on a pinned tooltip closes it.
 document.addEventListener("click", (e) => {
   const ind = e.target.closest(".ind");
   const sw = e.target.closest(".sw");
-  if (ind) { const open = ind.getAttribute("aria-expanded") !== "true"; document.querySelectorAll(".ind[aria-expanded=true]:not([data-pinned])").forEach((b) => b !== ind && setTip(b, false)); setTip(ind, open); return; }
+  if (ind) {
+    clearTimeout(leaveTimer);
+    if (ind.getAttribute("aria-expanded") === "true" && ind.dataset.held) { setTip(ind, false); return; }
+    closeOthers(ind); setTip(ind, true); ind.dataset.held = "1"; return;
+  }
   if (sw) { const langOf = sw.closest("[data-lang]").dataset.lang, t = T[langOf], theme = THEMES[sw.closest("[data-theme]").dataset.theme];
     const on = sw.getAttribute("aria-checked") !== "true";
     sw.setAttribute("aria-checked", String(on)); sw.className = `sw ${on ? "on" : "off"}`;
@@ -301,9 +316,28 @@ document.addEventListener("keydown", (e) => {
   document.querySelectorAll(".ind[aria-expanded=true]:not([data-pinned])").forEach((b) => setTip(b, false));
   if (open) open.focus();
 });
-// Mouse: hover shows the tooltip of that indicator while "open every tooltip" is off.
-document.addEventListener("mouseover", (e) => { const ind = e.target.closest(".ind"); if (ind && !document.getElementById("tips").checked) setTip(ind, true); });
-document.addEventListener("mouseout", (e) => { const ind = e.target.closest(".ind"); if (ind && !ind.hasAttribute("data-pinned") && !document.getElementById("tips").checked && !ind.contains(e.relatedTarget)) setTip(ind, false); });
+// Mouse only (a touch tap sends no hover): a hover opens the tooltip while "open every tooltip" is off. The tooltip stays open
+// while the mouse is on the indicator or on its open tooltip, and closes 150 ms after the mouse leaves both (WCAG 1.4.13).
+let leaveTimer = null;
+const hoverOwner = (el) => {
+  const ind = el?.closest?.(".ind");
+  if (ind) return ind;
+  const tip = el?.closest?.(".tip.open");
+  return tip ? document.querySelector(`.ind[data-tip="${tip.id}"]`) : null;
+};
+const mouseHover = (e) => e.pointerType === "mouse" && !document.getElementById("tips").checked;
+document.addEventListener("pointerover", (e) => {
+  const ind = mouseHover(e) && hoverOwner(e.target);
+  if (!ind) return;
+  clearTimeout(leaveTimer);
+  if (ind.getAttribute("aria-expanded") !== "true") { closeOthers(ind); setTip(ind, true); }
+});
+document.addEventListener("pointerout", (e) => {
+  const ind = mouseHover(e) && hoverOwner(e.target);
+  if (!ind || ind.dataset.held || ind.hasAttribute("data-pinned") || hoverOwner(e.relatedTarget) === ind) return;
+  clearTimeout(leaveTimer);
+  leaveTimer = setTimeout(() => { if (!ind.dataset.held) setTip(ind, false); }, 150);
+});
 
 const q = new URLSearchParams(location.search);
 if (q.get("lang")) document.getElementById("lang").value = q.get("lang");

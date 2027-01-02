@@ -47,7 +47,7 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.indicator.probeRun": "检查运行 #{issue}",
   "engine.indicator.probePermission": "等待授权",
   "engine.indicator.readFailed": "额度读取失败：{error}",
-  "engine.indicator.a11y": "{key} 状态：{parts}。按下查看详情",
+  "engine.indicator.a11y": "{key} 状态：{parts}",
   "engine.indicator.sep": "，",
   "engine.control.noNew": "停止领取",
   "engine.control.noNewState": "已停止领取",
