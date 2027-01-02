@@ -82,7 +82,7 @@ test("provider card: the state indicator is yellow for the probe, not red, and i
 });
 
 test("chips: the booth names the probe, the usage state and the runs", () => {
-  const labels = (tr: Translate, s: EngineStatus) => engineChips(s, null, null, NOW, { tr }).map((c) => c.label);
+  const labels = (tr: Translate, s: EngineStatus) => engineChips(s, null, null, NOW, { tr }).chips.map((c) => c.label);
   const s = status([probing(fact({ awaiting: "permission", usage: "below" }))], { counts: { runs: 2 } });
   assert.deepEqual(labels(ENGLISH, s).slice(0, 4), ["Checking claude #2600", "Waiting for permission", "Quota restored, verifying", "2 runs active"]);
   assert.deepEqual(labels(en, s).slice(0, 4), labels(ENGLISH, s).slice(0, 4));

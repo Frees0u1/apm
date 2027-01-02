@@ -113,12 +113,39 @@ test("AC-2: validateCase rejects a missing field, free text, an unknown field an
 });
 
 test("compatibility: a later minor version may add an ID-valued top-level field; the current minor may not", () => {
-  const later = { ...goodCase(), v: "1.1", extra: "flag-1" };
+  const later = { ...goodCase(), v: `1.${CASE_VERSION.minor + 1}`, extra: "flag-1" };
   const r = validateCase(later, OPTS);
   assert.equal(r.ok, true);
   assert.equal(r.case.extra, "flag-1");
   assert.match(errorsOf({ ...later, extra: "free text here" }), /extra: free-text/);
   assert.match(errorsOf({ ...goodCase(), extra: "flag-1" }), /extra: unknown-field/);
+});
+
+test("AC-3 (#2940): freezeCases writes the class, 1.0 records without class stay valid, and the id does not change", () => {
+  assert.equal(CASE_VERSION.minor, 1);
+  const r = freeze();
+  assert.ok(r.cases.every((c) => c.v === "1.1" && (c.class === "churn" || c.class === "slow")));
+  const c = r.cases[0];
+  assert.equal(validateCase(c, OPTS).ok, true);
+  assert.equal(validateCase(c, OPTS).case.class, c.class);
+  // A 1.0 record has no class: it validates and keeps its id.
+  const v10 = { ...c, v: "1.0" };
+  delete v10.class;
+  const ok = validateCase(v10, OPTS);
+  assert.equal(ok.ok, true);
+  assert.equal(ok.case.class, undefined);
+  assert.equal(ok.case.id, c.id);
+  assert.equal(caseId(v10), caseId(c));
+  assert.match(errorsOf({ ...c, class: "free text" }), /class: bad-value/);
+});
+
+test("AC-3 (#2940): a failure case stores the class of its candidate", () => {
+  const sha = "a".repeat(40);
+  const ctrl = "b".repeat(40);
+  const evidence = { records: [{ kind: "eva.revert", pr: 5, evidence: `sha:${ctrl}` }] };
+  const r = freezeCases({ repository: REPO, environment: ENV, failures: [{ class: "regression", evidence: [`sha:${sha}`, "pr-5"] }], evidence, privacy: PRIVACY });
+  assert.equal(r.cases.length, 2);
+  assert.ok(r.cases.every((c) => c.class === "regression"));
 });
 
 test("AC-3: each failure case has a paired clean control, and the counts reconcile", () => {

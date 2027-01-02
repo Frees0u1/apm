@@ -35,7 +35,7 @@ type ActionsIn = { state: string; canControl: boolean; isOffOrDraining: boolean;
 function EngineActions(i: ActionsIn) {
   const t = useT();
   const out: ReactNode[] = [];
-  if (i.canControl) out.push(<Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={t(controlLabel(i.state, i.isOffOrDraining))} a11y={t("engine.control.menuA11y")} expanded={i.menuOpen} disabled={i.busy} onPress={i.onControl} />);
+  if (i.canControl) out.push(<Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={t(controlLabel(i.state, i.isOffOrDraining))} a11y={t("engine.control.menuA11y")} title={i.state === "no-new" ? t("engine.control.noNewStateHint") : undefined} expanded={i.menuOpen} disabled={i.busy} onPress={i.onControl} />);
   if (i.state === "error") out.push(<Btn key="retry" kind="secondary" label={t("engine.action.retryNow")} a11y={t("engine.action.retryNowA11y")} disabled={i.busy} onPress={i.onTick} />);
   if (i.state === "supervisor-missing") out.push(<Btn key="start" kind="accent" label={t("engine.action.startSupervisor")} a11y={t("engine.action.startSupervisorA11y")} disabled={i.busy} onPress={i.onStart} />);
   if (i.state === "unset") out.push(<Btn key="setup" kind="secondary" label={t("engine.action.setUp")} a11y={t("engine.action.setUpA11y")} onPress={i.onSetup} />);
@@ -125,11 +125,13 @@ function EngineRows(p: Props & { data: EngineStatus; h: ReturnType<typeof engine
     <Row key="provider" dense icon="Shuffle" title={t("engine.row.supervisorProvider")} meta={headroom ? panel?.supervisor?.provider ?? headroom.target : `${panel?.supervisor?.provider ?? ""} · ${reason}`}
       right={headroomLabel ? <EngineChips label={headroomLabel} chips={[{ key: "headroom", label: headroomLabel, tone: "muted" }]} /> : undefined} />
   ) : null;
-  const chips = engineChips(p.data, null, null, p.now, { timeZone, tr: t });
+  const { chips, subtitle, tick } = engineChips(p.data, null, null, p.now, { timeZone, tr: t });
+  // A running engine's header line already starts with the tick age; the other states' lines do not.
+  const label = [p.h.line, p.h.state === "running" ? null : tick].filter(Boolean).join(" · ");
   const names: Record<FoldKey, string> = { provider: t("engine.row.supervisorProvider") };
   return (
     <Group>
-      {chips.length ? <Row first><EngineChips chips={chips} label={p.h.line} onAction={(action) => { if (action === "attention") openRuns(p.repo, undefined, "attention"); }} /></Row> : <Row first icon="Info" title={p.h.line} />}
+      {chips.length || subtitle ? <Row first><EngineChips chips={chips} subtitle={subtitle} tick={tick} label={label} onAction={(action) => { if (action === "attention") openRuns(p.repo, undefined, "attention"); }} /></Row> : <Row first icon="Info" title={p.h.line} />}
       {p.actions}
       {p.h.state !== "unset" ? (
         <Row icon="Bot" title={t("common.supervisor")} right={
