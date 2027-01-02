@@ -19,14 +19,14 @@ guidance: |
   This rule adds no approval step. Do not ask for a decision on this rule alone.
 
   For APM design drafts, use the local prototype host first.
-  Put static HTML, CSS, JS and images in the worktree's .apm/tmp/proto/ with index.html as entry.
+  Put static HTML, CSS, JS and images in .apm/tmp/proto/ with index.html as entry.
   If no draft exists, call create_draft with the PR number. Default slug: pr-<n>.
-  For each change, call push_revision with the absolute path to .apm/tmp/proto/ or inline files for a small prototype.
+  For each change, call push_revision with the absolute path to .apm/tmp/proto/ or inline files.
   In the PR body, use the returned reference: Prototype: design-draft-host <slug>/r<N>.
   Never call delete_revision or delete_draft unless a maintainer asks.
   Omit preview URLs, host names and network addresses from PRs, comments and commits.
-  If the tool is missing or the connection or host fails, report it at handover.
-  Then use Figma per workflow/spec/design-review.md. Never upload elsewhere.
+  After a successful push, make no Figma file and write no Capture line.
+  Use Figma (workflow/spec/design-review.md) only if the host tool, connection or push fails. Report it at handover.
 
 # Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
 handoverPreflight: true
@@ -224,7 +224,7 @@ labels:
   - {name: Triage, group: state, color: "F9D0C4", description: "A maintainer must decide first"}
   - {name: Ready, group: state, color: "0E8A16", description: "Ready for an agent to pick up"}
   - {name: Working, group: state, color: "FBCA04", description: "An agent is working on it"}
-  - {name: PendingDesign, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept"}
+  - {name: DesignReview, group: state, color: "C5DEF5", description: "Design draft on a draft PR; convert to Ready for review to accept", aliases: [PendingDesign]}
   - {name: PendingReview, group: state, color: "1D76DB", description: "PR waits for approval, or a merged change is being verified"}
   - {name: Blocked, group: state, color: "B60205", description: "Waiting on a maintainer; see the blocker comment"}
   - {name: "Priority:P0", group: priority, color: "B60205", description: "Broken or losing data"}

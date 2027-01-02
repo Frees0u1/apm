@@ -4,6 +4,7 @@
 // client and shared code come from that commit (for the Before images) and this checkout's script and fixtures render it.
 // --lang <tag> sets the board language before the render (canonical BCP 47 tag, e.g. zh-CN) for both the main harness and agents.html.
 // The agents page (--views agents, --frames agents) is built from the ref's own client, shared, harness, fixtures and shims.
+// The steps of each board view are data in views.json (step kinds of frames.mjs); a view with logic that they cannot express names a builtin below.
 // Views: tasks, reviews, in-flight (For you › In flight), recently-merged (For you › Recently merged), apm, stats, docs, stats-checkout (Stats with the checkout editor open), apm-config (the APM configuration page), settings, settings-about, settings-live (the Live updates flow), settings-notifications (the notifications page), request (the New request sheet), review-sheet*, agents-sheet (the agents list of a card), agent-profile (one agent's profile from that list), agents, sidebar.
 // --check links (with --views reviews) focuses the first Recently merged title link, presses Enter and clicks it; each action must make exactly one openExternalUrl call with the PR URL, or the run fails.
 // --motion reduce opens every page with the system "reduce motion" setting on (Playwright reducedMotion, the media query the client's
@@ -26,6 +27,7 @@ import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./r
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
 import { CONFIG_OPENERS, configCaptureResult } from "./config-opener.mjs";
 import { frameOutputBase, loadFrames, runFrameSteps } from "./frames.mjs";
+import { loadViews, runViewSteps } from "./views.mjs";
 import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
 import { launchBrowser } from "./launch.mjs";
@@ -84,9 +86,13 @@ const langParam = lang ? `&lang=${encodeURIComponent(lang)}` : "";
 const badFrames = FRAMES.filter((n) => !FRAME_NAMES.includes(n));
 if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; use ${FRAME_NAMES.join(",")}.`); process.exit(1); }
 const reduce = args.motion === "reduce";
-const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise", "review-sheet-images", "review-sheet-viewer"];
-const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
-const SETTINGS = new Set(["settings", "settings-repo", "settings-kit", "settings-about", "settings-live", "settings-notifications", "settings-discard", ...PERMISSIONS]);
+// The steps that open each board view are data (views.json, the step kinds of frames.mjs); a view with logic that the step kinds cannot
+// express names a builtin of this file. An invalid views.json or an unknown --views name stops the run before the browser starts.
+let VIEW_NAMES, VIEW_DEFS;
+try { ({ names: VIEW_NAMES, views: VIEW_DEFS } = loadViews()); } catch (e) { console.error(`Invalid scripts/screenshots/views.json: ${firstLine(e)}`); process.exit(1); }
+const PAGE_VIEWS = ["agents", "sidebar"];
+const badViews = views.filter((v) => !VIEW_NAMES.includes(v) && !PAGE_VIEWS.includes(v));
+if (badViews.length) { console.error(`Unknown --views ${badViews.join(",")}; use ${[...VIEW_NAMES, ...PAGE_VIEWS].join(",")}.`); process.exit(1); }
 
 // In a compact window the first PR card is far down the Needs you list: the PRs filter chip brings the PR cards up.
 async function pickPrFilter(page, compact) {
@@ -155,58 +161,19 @@ async function setSheetWidth(page, width, what) {
   console.log(`dialog ${what}: ${Math.round((await dialog.boundingBox().catch(() => null))?.width ?? 0)}px`);
 }
 
-async function openSettings(page, view, scenario) {
-  if (PERMISSIONS.has(view) || view === "settings-discard") { await page.reload(); await page.waitForTimeout(800); }
-  const settingsTitle = await tr(page, "settings.board.title", "Settings");
-  // A previous About view left its page open; Back shows the Settings form again.
-  await page.getByLabel(await tr(page, "settings.about.backA11y", "Back to Settings")).first().click({ timeout: 1000 }).catch(optionalStep);
-  // The gear toggles: open Settings only when it is not open yet (a previous settings view left it open).
-  if (!(await page.getByRole("heading", { name: settingsTitle, exact: true }).first().isVisible().catch(() => false))) {
-    await page.getByLabel(settingsTitle, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-    await page.waitForTimeout(300);
-  }
-  if (view === "settings-repo" || view === "settings-kit") {
-    const name = view === "settings-repo" ? await tr(page, "settings.level.repo", "Repository") : await tr(page, "settings.level.kit", "Kit");
-    await page.getByRole("tab", { name, exact: true }).click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-  }
-  if (view === "settings-live") { await page.getByLabel(await tr(page, "settings.live.actionSetUpA11y", "Set up live updates")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
-  // A base without the notifications page keeps showing Settings, so Before and After share the entry point.
-  if (view === "settings-notifications") {
-    const notifRe = patternFromTemplate(await tr(page, "settings.board.openNotifications", "Open the notifications of __REPO__", { repo: "__REPO__" }), { __REPO__: ".+" });
-    await page.getByLabel(notifRe).first().click({ timeout: 3000 }).catch(optionalStep);
-    await page.waitForTimeout(600);
-  }
-  if (PERMISSIONS.has(view)) await openPermissions(page, view, scenario);
-  if (view === "settings-about") { await page.getByLabel(await tr(page, "settings.board.aboutA11y", "Open About")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
-  if (view === "settings-discard") {
-    await page.getByRole("switch", { name: await tr(page, "settings.board.richSidebar", "Rich sidebar") }).first().click({ timeout: 3000 });
-    await page.waitForTimeout(200);
-    await page.getByText(await tr(page, LABEL_KEY.tasks, LABEL.tasks), { exact: true }).first().click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-  }
-}
-
-async function openPermissions(page, view, scenario) {
-  const click = (name) => page.getByRole("button", { name, exact: true }).first().click({ timeout: 3000 });
-  // The Permissions tab of This machine (this tree); a base that predates it has a Permissions button on the form.
-  const permissions = await tr(page, "settings.apm.group.permissions", "Permissions");
-  const tab = page.getByRole("tab", { name: permissions, exact: true });
-  if (await tab.count()) await tab.first().click({ timeout: 3000 });
-  else await click(permissions);
+// The review-sheet-images and review-sheet-viewer builtins: from a fresh page, open Reviews, press Review on the first card and
+// wait for the sheet. A sheet that did not open fails the run: the picture would show the page behind it.
+async function openReviewSheet(page, failures, what, s, sizeTheme) {
+  await page.reload();
+  await page.waitForTimeout(800);
+  await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
   await page.waitForTimeout(400);
-  if (view !== "settings-picker") {
-    // The old button asked for a repository first; in this tree the repository is the one selected above the groups.
-    if (scenario === "repos") await click("acme/docs-site").catch(optionalStep);
-    await page.waitForTimeout(600);
-    if (view === "settings-details") await click("command npm test");
-    if (view === "settings-add") await click(await tr(page, "settings.perm.add", "Add entry"));
-    if (view === "settings-edit" || view === "settings-remove") {
-      const action = view === "settings-edit" ? "edit" : "remove";
-      await page.getByRole("button", { name: new RegExp(await tr(page, `settings.perm.${action}`, action), "i") }).first().click({ timeout: 3000 });
-    }
-    await page.waitForTimeout(500);
-  }
+  await pickPrFilter(page, s.compact);
+  const reviewRe = patternFromTemplate(await tr(page, "needsYou.reviewPr", "Review PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
+  await page.getByRole("button", { name: reviewRe }).first().click({ timeout: 3000 }).catch(optionalStep);
+  await page.waitForTimeout(600);
+  await requireDialog(page, failures, what);
+  await setSheetWidth(page, s.sheet, sizeTheme);
 }
 
 const chrome = process.env.CHROME_PATH || ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find((p) => fs.existsSync(p));
@@ -260,7 +227,7 @@ const CONFIG_OPENER_STEPS = {
 };
 
 // Returns "page", "legacy" or "missing" (configCaptureResult): "missing" fails the run and saves no image.
-async function openApmConfig(page, view = "apm-config") {
+async function openApmConfig(page) {
   for (const name of CONFIG_OPENERS) if (await CONFIG_OPENER_STEPS[name](page)) break;
   await page.waitForTimeout(400);
   const titleRe = patternFromTemplate(await tr(page, "settings.apm.pageTitle", "APM configuration · __REPO__", { repo: "__REPO__" }), { __REPO__: ".*" });
@@ -269,37 +236,50 @@ async function openApmConfig(page, view = "apm-config") {
   const legacyPane = (await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true, selected: true }).count()) > 0;
   const runsTab = await tr(page, "settings.section.runs", "Run settings");
   const settingsRuns = (await page.getByRole("tab", { name: runsTab, exact: true, selected: true }).count()) > 0;
-  const status = configCaptureResult({ settingsRuns, pageHeading, legacyPane });
-  if (status !== "missing" && view === "apm-config-save") {
-    await page.getByLabel(await tr(page, "settings.apm.increase", "Increase {key}", { key: "dispatch.capacity.planner" })).first().click({ timeout: 3000 });
-    await page.getByLabel("quota.pausePercent", { exact: true }).first().fill("85");
-    await page.getByLabel("dispatch.permissionMode", { exact: true }).first().fill("auto");
-    await page.waitForTimeout(200);
-    await page.getByRole("button", { name: await tr(page, "settings.apm.reviewA11y", "Review and save the changes") }).first().click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-  }
-  return status;
+  return configCaptureResult({ settingsRuns, pageHeading, legacyPane });
 }
 
-// The agents-sheet and agent-profile views, from a fresh page: Tasks (on a phone its In progress column), then the agents list
-// of the fixture issue card with 4 agents, from its `+2` chip on wide or its agent row on a phone. agent-profile then opens
-// the first agent's profile from the list. A missing control fails the run.
-async function openAgents(page, view, compact) {
-  await page.reload();
-  await page.waitForTimeout(800);
-  await page.getByText(await tr(page, LABEL_KEY.tasks, LABEL.tasks), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-  await page.waitForTimeout(400);
-  if (compact) { await page.getByText(await tr(page, "tasks.column.working", "In progress"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
-  const showAll = await tr(page, "agents.countShowAll", "4 agents on #44, show all", { count: 4, ref: "#44" });
-  const onRef = await tr(page, "agents.onRef", "Agents on #44", { ref: "#44" });
-  const openBtn = new RegExp(`^(${patternFromTemplate(showAll, {}, false).source}|${patternFromTemplate(onRef, {}, false).source}[:：].*|Agents on #44: .*)`);
-  await page.getByRole("button", { name: openBtn }).first().click({ timeout: 3000 });
-  await page.waitForTimeout(600);
-  if (view !== "agent-profile") return;
-  const profileRe = patternFromTemplate(await tr(page, "agents.profile.a11y", "Profile of __WHO__", { who: "__WHO__" }), { __WHO__: ".+" }, false);
-  await page.getByRole("dialog").getByRole("button", { name: profileRe }).first().click({ timeout: 3000 });
-  await page.waitForTimeout(600);
+// One board view: a fresh page when its definition says so, then its builtin (code here), then its data steps (views.json).
+// Returns false when the builtin did not find its page: the failure is recorded and no image is saved.
+async function openBoardView(page, view, s, { size, theme, scenario }) {
+  const def = VIEW_DEFS[view];
+  const what = `${view} ${size} ${theme}`;
+  if (def.fresh) { await page.reload(); await page.waitForTimeout(800); }
+  if (def.builtin === "in-flight" || def.builtin === "recently-merged") {
+    await openForYouSection(page, failures, what, def.builtin);
+  } else if (def.builtin === "review-sheet-images" || def.builtin === "review-sheet-viewer") {
+    await openReviewSheet(page, failures, what, s, `${size} ${theme}`);
+    await showImages(page, view, failures, what);
+  } else if (def.builtin === "apm-config" && await openApmConfig(page) === "missing") {
+    failures.push(`${what}: neither the APM configuration heading nor the Settings APM pane shows after the opener; no image saved`);
+    // Lite mode and an open Settings panel must not reach the next view.
+    await page.reload();
+    await page.waitForTimeout(800);
+    return false;
+  }
+  await runViewSteps(page, def, {
+    args, compact: s.compact, scenario, tr, tab: pageTab(page), ensureNewRequest: pageEnsureNewRequest(page),
+    fail: (message) => failures.push(`${what}: ${message}`),
+    setSheetWidth: () => setSheetWidth(page, s.sheet, `${size} ${theme}`),
+  });
+  return true;
 }
+
+// The Tab and New request helpers of a page, for the steps of views and frames.
+const pageTab = (page) => async (n) => {
+  const key = tabKeyFor(n);
+  const label = key ? await tr(page, key, n) : n;
+  await page.getByText(label, { exact: true }).first().click({ timeout: 3000 });
+};
+const pageEnsureNewRequest = (page) => async () => {
+  const newReq = await tr(page, "requests.compose.title", "New request");
+  if (!(await page.getByRole("button", { name: newReq }).count())) {
+    const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
+    await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+  }
+  return newReq;
+};
 
 // The report-day switch (docs/board.md "Report day"): the host saves another time zone, so the report midnight moves and both
 // views count from the new one. Two sequences: the rich sidebar (Today) and For you (Supervisor today).
@@ -359,11 +339,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
-  const tab = async (n) => {
-    const key = tabKeyFor(n);
-    const label = key ? await tr(page, key, n) : n;
-    await page.getByText(label, { exact: true }).first().click({ timeout: 3000 });
-  };
+  const tab = pageTab(page);
   const base = frameOutputBase(out, name, def, { args, size, theme, reduce });
   const times = [];
   let t0 = 0, i = 0;
@@ -375,15 +351,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
       await page.waitForTimeout(25);
     }
   };
-  const ensureNewRequest = async () => {
-    const newReq = await tr(page, "requests.compose.title", "New request");
-    if (!(await page.getByRole("button", { name: newReq }).count())) {
-      const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
-      await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
-      await page.waitForTimeout(400);
-    }
-    return newReq;
-  };
+  const ensureNewRequest = pageEnsureNewRequest(page);
   if (def.builtin === "image-viewer") {
     // The image viewer of the review sheet: open on the first image, Next, zoom in, then Escape. Each step is filmed. The run also checks
     // that Escape closes only the viewer, that focus returns to the thumbnail, and that the sheet keeps its scroll position (a failure fails the run).
@@ -487,7 +455,11 @@ async function recordFrames(browser, tmp, name, size, theme) {
     const after = await moveBtn.boundingBox({ timeout: 3000 }).catch(() => null);
     if (!after || (!s.compact && after.x === before?.x)) failures.push(`move-${size}-${theme}: card #${MOVE_FRAME.number} did not reach ${toCol}`);
   } else {
-    await runFrameSteps(page, def, { args, compact: s.compact, shoot, tab, ensureNewRequest, tr });
+    await runFrameSteps(page, def, {
+      args, compact: s.compact, scenario: def.scenario ?? "", shoot, tab, ensureNewRequest, tr,
+      fail: (message) => failures.push(`${name} ${size} ${theme}: ${message}`),
+      setSheetWidth: () => setSheetWidth(page, s.sheet, `${size} ${theme}`),
+    });
   }
   fs.writeFileSync(`${base}-frames.json`, JSON.stringify(times));
   console.log(`${base}-NN.png (${i} frames)`);
@@ -563,104 +535,21 @@ try {
   if (FRAMES.length) {
     for (const name of FRAMES) for (const size of wanted) for (const theme of FRAME_DEFS[name].page === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
+    await captureBoardPage(browser, tmp, { scenario, size, theme });
+  }
+  async function captureBoardPage(browser, tmp, { scenario, size, theme }) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
     page.on("pageerror", (e) => failures.push(e.stack || String(e)));
     await page.goto(`file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${scenario ? `&scenario=${scenario}` : ""}${langParam}`);
     await page.waitForTimeout(800);
     // Onboarding has no tabs: one picture is the whole screen.
-    for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : boardViews) {
-      if (!view) {
-        // no tab to open
-      } else if (SHEETS.includes(view)) {
-        // Each review-sheet view starts from a fresh page: open Reviews, press Review on the first card, then go as far as the view says.
-        await page.reload();
-        await page.waitForTimeout(800);
-        await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-        await page.waitForTimeout(400);
-        await pickPrFilter(page, s.compact);
-        const reviewRe = patternFromTemplate(await tr(page, "needsYou.reviewPr", "Review PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
-        await page.getByRole("button", { name: reviewRe }).first().click({ timeout: 3000 }).catch(optionalStep);
-        await page.waitForTimeout(600);
-        // A size with `sheet` sets the dialog width (the dialog stops at 560 px otherwise) and prints the width it got.
-        await requireDialog(page, failures, `${view} ${size} ${theme}`);
-        await setSheetWidth(page, s.sheet, `${size} ${theme}`);
-        if (view === "review-sheet-images" || view === "review-sheet-viewer") {
-          await showImages(page, view, failures, `${view} ${size} ${theme}`);
-        } else if (view === "review-sheet-revise") {
-          const reviseRe = patternFromTemplate(await tr(page, "review.sheet.reviseA11y", "Request changes on PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
-          await page.getByRole("button", { name: reviseRe }).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.getByLabel(await tr(page, "review.sheet.message", "Message"), { exact: true }).first().fill("Rename the flag and keep the old name as an alias.").catch(optionalStep);
-          await page.waitForTimeout(300);
-        } else if (view !== "review-sheet") {
-          const approveRe = patternFromTemplate(await tr(page, "review.sheet.approveA11y", "Approve PR #__NUM__", { n: "__NUM__" }), { __NUM__: "\\d+" });
-          await page.getByRole("button", { name: approveRe }).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.waitForTimeout(300);
-        }
-        if (view === "review-sheet-approved") {
-          const confirmRe = patternFromTemplate(await tr(page, "review.approval.approveA11y", "Approve PR #__NUM__ at commit __SHA__", { n: "__NUM__", sha: "__SHA__" }), { __NUM__: "\\d+", __SHA__: ".+" });
-          await page.getByRole("button", { name: confirmRe }).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.waitForTimeout(50); // the shot follows 600 ms later, inside the old sheet's 800 ms result line
-        }
-      } else if (SECTIONS[view]) {
-        await openForYouSection(page, failures, `${view} ${size} ${theme}`, view);
-      } else if (view === "request") {
-        // From a fresh page (an earlier view may have left Settings or a sheet open); a missing button fails the run.
-        await page.reload();
-        await page.waitForTimeout(800);
-        const newReq = await tr(page, "requests.compose.title", "New request");
-        const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
-        // The button sits in the Requests sheet when no sidebar shows it.
-        if (!(await page.getByRole("button", { name: newReq }).count())) {
-          await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
-          await page.waitForTimeout(400);
-        }
-        await page.getByRole("button", { name: newReq }).first().click({ timeout: 3000 });
-        await page.waitForTimeout(600);
-      } else if (view === "request-preview") {
-        await page.reload();
-        await page.waitForTimeout(800);
-        const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
-        await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
-        await page.waitForTimeout(400);
-        await page.getByRole("button", { name: await tr(page, "requests.previewA11y", "Preview draft before filing") }).first().click({ timeout: 3000 });
-        await page.waitForTimeout(600);
-      } else if (view === "requests-list") {
-        await page.reload();
-        await page.waitForTimeout(800);
-        const reqsRe = patternFromTemplate(`${await tr(page, "requests.indicator.idle", "Requests")}__ANY__`, { __ANY__: ".*" });
-        await page.getByRole("button", { name: reqsRe }).first().click({ timeout: 3000 });
-        await page.waitForTimeout(600);
-      } else if (view === "agents-sheet" || view === "agent-profile") {
-        await openAgents(page, view, s.compact);
-      } else if (view === "apm-config" || view === "apm-config-save") {
-        if (await openApmConfig(page, view) === "missing") {
-          failures.push(`${view} ${size} ${theme}: neither the APM configuration heading nor the Settings APM pane shows after the opener; no image saved`);
-          // Lite mode and an open Settings panel must not reach the next view.
-          await page.reload();
-          await page.waitForTimeout(800);
-          continue;
-        }
-      } else if (view === "stats-checkout") {
-        // From a fresh page (an earlier view may have left a page open). The tab, then the control that opens the editor; a ref
-        // that predates it has the old place instead (the Agent statistics group of Settings).
-        await page.reload();
-        await page.waitForTimeout(800);
-        await page.getByText(await tr(page, LABEL_KEY.stats, LABEL.stats), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-        await page.waitForTimeout(400);
-        const changeCk = await tr(page, "stats.checkout.changeA11y", "Change checkout");
-        const chooseCk = await tr(page, "stats.chooseCheckout", "Choose checkout");
-        const opener = page.getByRole("button", { name: new RegExp(`^(${patternFromTemplate(changeCk, {}, false).source}|${patternFromTemplate(chooseCk, {}, false).source})$`) });
-        if (await opener.count()) await opener.first().click({ timeout: 3000 });
-        else {
-          await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-          await page.waitForTimeout(300);
-          await page.getByLabel(/^Checkout path of /).first().scrollIntoViewIfNeeded({ timeout: 3000 }).catch(optionalStep);
-        }
-        await page.waitForTimeout(400);
-      } else if (SETTINGS.has(view)) {
-        await openSettings(page, view, scenario);
-      } else await page.getByText(await tr(page, LABEL_KEY[view], LABEL[view]), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    for (const view of scenario === "onboarding" || scenario === "signedout" ? [""] : boardViews) await captureView(page, view, s, { size, theme, scenario });
+    await page.close();
+  }
+  async function captureView(page, view, s, { size, theme, scenario }) {
+      // An empty view (onboarding) has no tab to open. A view whose opener did not find its page saves no image.
+      if (view && !(await openBoardView(page, view, s, { size, theme, scenario }))) return;
       for (const text of openText ? openText.split(">") : []) {
         // The label keeps its 3 s wait for a control that renders late; only then does the exact text count.
         const byLabel = page.getByLabel(text.trim()).first();
@@ -680,8 +569,14 @@ try {
         }
         if (!found) throw new Error(`No screenshot scroll target in ${view}: ${scrollTargets.join(", ")}`);
       }
-      // --check-overflow "<first text>,<last text>": fails the run when an element inside the smallest container that holds both texts
-      // sticks out of the right edge of the viewport (a line that needs a sideways scroll).
+      await checkOverflow(page, { size, theme });
+      await checkReviewsLayout(page, view, { size, theme });
+      await shootView(page, view, { size, theme, scenario });
+      await checkLinks(page, view, { size, theme });
+  }
+  // --check-overflow "<first text>,<last text>": fails the run when an element inside the smallest container that holds both texts
+  // sticks out of the right edge of the viewport (a line that needs a sideways scroll).
+  async function checkOverflow(page, { size, theme }) {
       if (args["check-overflow"]) {
         const [first, last] = args["check-overflow"].split(",").map((t) => t.trim());
         const wide = await page.evaluate(([x, y]) => {
@@ -696,9 +591,11 @@ try {
         console.log(`overflow ${size} ${theme}: ${wide.length ? wide.join("; ") : "none"}`);
         if (wide.length) failures.push(`overflow ${size} ${theme}: ${wide.join("; ")}`);
       }
-      // --check-layout reviews: the For you Follow-up button against the Needs you heading and its card group. Both edges of the
-      // button, and the left edge of its label, match within 1 px; the button is at least 44 px high; its chevron sits in the
-      // rightmost 44 px. Use it with --scenarios follow-ups. A missing element, or a difference, fails the run.
+  }
+  // --check-layout reviews: the For you Follow-up button against the Needs you heading and its card group. Both edges of the
+  // button, and the left edge of its label, match within 1 px; the button is at least 44 px high; its chevron sits in the
+  // rightmost 44 px. Use it with --scenarios follow-ups. A missing element, or a difference, fails the run.
+  async function checkReviewsLayout(page, view, { size, theme }) {
       if (args["check-layout"] === "reviews" && view === "reviews") {
         const entryRe = patternFromTemplate(await tr(page, "followUp.entryA11y", "Open the follow-up list, __N__ items", { count: "__N__" }), { __N__: "\\d+" });
         const heading = page.getByRole("heading", { name: await tr(page, "needsYou.title", "Needs you"), exact: true }).first();
@@ -724,14 +621,18 @@ try {
         console.log(`layout ${size} ${theme}: ${problems.length ? problems.join("; ") : "ok"}`);
         if (problems.length) failures.push(`layout ${size} ${theme}: ${problems.join("; ")}`);
       }
+  }
+  async function shootView(page, view, { size, theme, scenario }) {
       const file = path.join(out, `${[scenario, view].filter(Boolean).join("-")}-${size}-${theme}${openText ? "-open" : ""}${reduce ? "-reduce" : ""}.png`);
       await page.screenshot({ path: file });
       console.log(file);
-      // The Agents Lite mode lives in memory until the page reloads: apm-config opens through it, so later views start fresh.
-      if (view === "apm-config" || view === "apm-config-save" || view === "settings-discard") { await page.reload(); await page.waitForTimeout(800); }
-      // --check links: the first Recently merged title link (For you) opens its PR once on Enter and once more on a click.
-      // It runs after the screenshot, because it reloads the page. The shim of openExternalUrl records each call in window.__openedUrls.
-      // A missing link, or a call count other than one per action, fails the run.
+      // A view that leaves a page open (the Agents Lite mode of apm-config lives in memory until the page reloads) reloads, so later views start fresh.
+      if (view && VIEW_DEFS[view].resetAfter) { await page.reload(); await page.waitForTimeout(800); }
+  }
+  // --check links: the first Recently merged title link (For you) opens its PR once on Enter and once more on a click.
+  // It runs after the screenshot, because it reloads the page. The shim of openExternalUrl records each call in window.__openedUrls.
+  // A missing link, or a call count other than one per action, fails the run.
+  async function checkLinks(page, view, { size, theme }) {
       if (args.check === "links" && view === "reviews") {
         const problems = [];
         await openForYouSection(page, problems, `links ${size} ${theme}`, "recently-merged");
@@ -758,9 +659,6 @@ try {
         console.log(`links ${size} ${theme}: ${problems.length ? problems.join("; ") : "ok"}`);
         if (problems.length) failures.push(`links ${size} ${theme}: ${problems.join("; ")}`);
       }
-      if (view === "request" || view === "request-preview" || view === "requests-list") { await page.reload(); await page.waitForTimeout(800); } // closes the sheet for the next view
-    }
-    await page.close();
   }
   // The rich sidebar entry on its own, at the host's default, narrowest and phone widths.
   for (const scenario of views.includes("sidebar") ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) for (const width of size === "phone" ? [390] : [320, 200]) {

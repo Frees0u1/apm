@@ -308,6 +308,18 @@ test("design review: docs, spec, skills and verifier state the same requirements
     for (const term of ["send_code_to_figma", "get_design_context", "get_screenshot", "get_metadata", "generate_image", "send_prompt"]) assert.ok(text.includes(term), `${rel} names ${term}`);
   }
   for (const rel of ["skills/apm-work-issue/SKILL.md", "agents/apm-verifier.md", "docs/workflow.md"]) assert.match(read(rel), /Capture: none|HTML path|HTML import/, `${rel} gates the no-Figma fallback on the HTML path`);
+  // The review link has one order: a Prototype line, else a Figma link, else a recorded fallback.
+  for (const rel of ["workflow/spec/design-review.md", "skills/apm-work-issue/SKILL.md", "agents/apm-verifier.md"]) {
+    assert.match(read(rel), /`Prototype: <server> <slug>\/r<N>`[^]*?(?:else|step 2|Figma)/, `${rel} states the Prototype line first`);
+    assert.ok(read(rel).indexOf("Prototype:") < read(rel).indexOf("Capture: none"), `${rel} names Prototype before Capture: none`);
+  }
+  assert.match(read("workflow/spec/design-review.md"), /After a successful push, the agent makes no Figma file/, "the spec makes no Figma file after a prototype push");
+  assert.match(read("skills/apm-work-issue/SKILL.md"), /After a successful push, make no Figma file/, "the skill makes no Figma file after a prototype push");
+  assert.match(read("agents/apm-verifier.md"), /valid `Prototype:` line with no `Capture:` line passes/, "the verifier accepts a Prototype-only body");
+  assert.match(read("workflow/spec/states.md"), /review link: a valid `Prototype: <server> <slug>\/r<N>` line, else a Figma link/, "states.md accepts a Prototype-only draft");
+  assert.match(read("docs/figma-design-review.md"), /checks the `Prototype:` and `Capture:` lines/, "the Figma guide says the design check reads both lines");
+  assert.match(read("workflow/spec/design-review.md"), /inspects the prototype from the `Prototype:` line/, "the spec intro sends the maintainer to the prototype first");
+  assert.ok(!/agent also creates a Figma file/.test(read("docs/workflow.md")), "docs/workflow.md no longer says the agent also creates a Figma file");
 });
 
 test("planner and verifier rules: repository rules override plan non-goals across skill, agent, spec and docs", () => {

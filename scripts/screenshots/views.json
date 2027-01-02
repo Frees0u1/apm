@@ -1,0 +1,466 @@
+{
+  "v": 1,
+  "views": {
+    "tasks": {
+      "page": "board",
+      "steps": [{ "op": "tab", "name": "Tasks", "optional": true }]
+    },
+    "reviews": {
+      "page": "board",
+      "steps": [{ "op": "tab", "name": "For you", "optional": true }]
+    },
+    "in-flight": { "page": "board", "builtin": "in-flight" },
+    "recently-merged": { "page": "board", "builtin": "recently-merged" },
+    "apm": {
+      "page": "board",
+      "steps": [{ "op": "tab", "name": "APM", "optional": true }]
+    },
+    "stats": {
+      "page": "board",
+      "steps": [{ "op": "tab", "name": "Stats", "optional": true }]
+    },
+    "docs": {
+      "page": "board",
+      "steps": [{ "op": "tab", "name": "Docs", "optional": true }]
+    },
+    "review-sheet": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "tab", "name": "For you", "optional": true },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "needsYou.filter.prs", "fallback": "PRs" }, "match": "prefix" }, "optional": true, "when": "compact" },
+        { "op": "wait", "ms": 300, "when": "compact" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "needsYou.reviewPr", "fallback": "Review PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 600 },
+        { "op": "require", "role": "dialog", "message": "the review sheet did not open" },
+        { "op": "sheetWidth" }
+      ]
+    },
+    "review-sheet-confirm": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "tab", "name": "For you", "optional": true },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "needsYou.filter.prs", "fallback": "PRs" }, "match": "prefix" }, "optional": true, "when": "compact" },
+        { "op": "wait", "ms": 300, "when": "compact" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "needsYou.reviewPr", "fallback": "Review PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 600 },
+        { "op": "require", "role": "dialog", "message": "the review sheet did not open" },
+        { "op": "sheetWidth" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "review.sheet.approveA11y", "fallback": "Approve PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 300 }
+      ]
+    },
+    "review-sheet-approved": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "tab", "name": "For you", "optional": true },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "needsYou.filter.prs", "fallback": "PRs" }, "match": "prefix" }, "optional": true, "when": "compact" },
+        { "op": "wait", "ms": 300, "when": "compact" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "needsYou.reviewPr", "fallback": "Review PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 600 },
+        { "op": "require", "role": "dialog", "message": "the review sheet did not open" },
+        { "op": "sheetWidth" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "review.sheet.approveA11y", "fallback": "Approve PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 300 },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "review.sheet.approveA11y", "fallback": "Approve PR #", "vars": { "n": "" } }, "match": "prefix" }, "optional": true },
+        { "op": "wait", "ms": 50 }
+      ]
+    },
+    "review-sheet-revise": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "tab", "name": "For you", "optional": true },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "needsYou.filter.prs", "fallback": "PRs" }, "match": "prefix" }, "optional": true, "when": "compact" },
+        { "op": "wait", "ms": 300, "when": "compact" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "needsYou.reviewPr", "fallback": "Review PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 600 },
+        { "op": "require", "role": "dialog", "message": "the review sheet did not open" },
+        { "op": "sheetWidth" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "review.sheet.reviseA11y", "fallback": "Request changes on PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "fillLabel", "label": { "i18n": { "key": "review.sheet.message", "fallback": "Message" }, "match": "exact" }, "value": "Rename the flag and keep the old name as an alias.", "optional": true },
+        { "op": "wait", "ms": 300 }
+      ]
+    },
+    "review-sheet-images": { "page": "board", "builtin": "review-sheet-images" },
+    "review-sheet-viewer": { "page": "board", "builtin": "review-sheet-viewer" },
+    "request": {
+      "page": "board",
+      "fresh": true,
+      "resetAfter": true,
+      "steps": [
+        { "op": "ensureNewRequest" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "requests.compose.title", "fallback": "New request" } } },
+        { "op": "wait", "ms": 600 }
+      ]
+    },
+    "request-preview": {
+      "page": "board",
+      "fresh": true,
+      "resetAfter": true,
+      "steps": [
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "requests.indicator.idle", "fallback": "Requests" }, "match": "prefix" } },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "requests.previewA11y", "fallback": "Preview draft before filing" } } },
+        { "op": "wait", "ms": 600 }
+      ]
+    },
+    "requests-list": {
+      "page": "board",
+      "fresh": true,
+      "resetAfter": true,
+      "steps": [
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "requests.indicator.idle", "fallback": "Requests" }, "match": "prefix" } },
+        { "op": "wait", "ms": 600 }
+      ]
+    },
+    "agents-sheet": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "tab", "name": "Tasks", "optional": true },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickText", "text": { "i18n": { "key": "tasks.column.working", "fallback": "In progress" }, "match": "exact" }, "optional": true, "when": "compact" },
+        { "op": "wait", "ms": 800, "when": "compact" },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": {
+            "anyOf": [
+              { "i18n": { "key": "agents.countShowAll", "fallback": "4 agents on #44, show all", "vars": { "count": 4, "ref": "#44" } }, "match": "prefix" },
+              { "i18n": { "key": "agents.onRef", "fallback": "Agents on #44", "vars": { "ref": "#44" } }, "match": "prefix" },
+              { "text": "Agents on #44: ", "match": "prefix" }
+            ]
+          }
+        },
+        { "op": "wait", "ms": 600 }
+      ]
+    },
+    "agent-profile": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "tab", "name": "Tasks", "optional": true },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickText", "text": { "i18n": { "key": "tasks.column.working", "fallback": "In progress" }, "match": "exact" }, "optional": true, "when": "compact" },
+        { "op": "wait", "ms": 800, "when": "compact" },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": {
+            "anyOf": [
+              { "i18n": { "key": "agents.countShowAll", "fallback": "4 agents on #44, show all", "vars": { "count": 4, "ref": "#44" } }, "match": "prefix" },
+              { "i18n": { "key": "agents.onRef", "fallback": "Agents on #44", "vars": { "ref": "#44" } }, "match": "prefix" },
+              { "text": "Agents on #44: ", "match": "prefix" }
+            ]
+          }
+        },
+        { "op": "wait", "ms": 600 },
+        { "op": "clickRole", "role": "button", "within": "dialog", "name": { "i18n": { "key": "agents.profile.a11y", "fallback": "Profile of __WHO__", "vars": { "who": "__WHO__" } }, "slots": { "__WHO__": "any" }, "anchored": false } },
+        { "op": "wait", "ms": 600 }
+      ]
+    },
+    "apm-config": { "page": "board", "resetAfter": true, "builtin": "apm-config" },
+    "apm-config-save": {
+      "page": "board",
+      "resetAfter": true,
+      "builtin": "apm-config",
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.apm.increase", "fallback": "Increase {key}", "vars": { "key": "dispatch.capacity.planner" } } } },
+        { "op": "fillLabel", "label": { "text": "quota.pausePercent", "match": "exact" }, "value": "85" },
+        { "op": "fillLabel", "label": { "text": "dispatch.permissionMode", "match": "exact" }, "value": "auto" },
+        { "op": "wait", "ms": 200 },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.apm.reviewA11y", "fallback": "Review and save the changes" } } },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "stats-checkout": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "tab", "name": "Stats", "optional": true },
+        { "op": "wait", "ms": 400 },
+        {
+          "op": "ifPresent",
+          "role": "button",
+          "name": {
+            "anyOf": [
+              { "i18n": { "key": "stats.checkout.changeA11y", "fallback": "Change checkout" }, "match": "exact" },
+              { "i18n": { "key": "stats.chooseCheckout", "fallback": "Choose checkout" }, "match": "exact" }
+            ]
+          },
+          "then": [
+            {
+              "op": "clickRole",
+              "role": "button",
+              "name": {
+                "anyOf": [
+                  { "i18n": { "key": "stats.checkout.changeA11y", "fallback": "Change checkout" }, "match": "exact" },
+                  { "i18n": { "key": "stats.chooseCheckout", "fallback": "Choose checkout" }, "match": "exact" }
+                ]
+              }
+            }
+          ],
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 },
+            { "op": "scrollLabel", "label": { "text": "Checkout path of ", "match": "prefix" }, "optional": true }
+          ]
+        },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "settings": {
+      "page": "board",
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        }
+      ]
+    },
+    "settings-repo": {
+      "page": "board",
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        { "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.level.repo", "fallback": "Repository" }, "match": "exact" } },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "settings-kit": {
+      "page": "board",
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        { "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.level.kit", "fallback": "Kit" }, "match": "exact" } },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "settings-about": {
+      "page": "board",
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.aboutA11y", "fallback": "Open About" } } },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "settings-live": {
+      "page": "board",
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.live.actionSetUpA11y", "fallback": "Set up live updates" } } },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "settings-notifications": {
+      "page": "board",
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.openNotifications", "fallback": "Open the notifications of __REPO__", "vars": { "repo": "__REPO__" } }, "slots": { "__REPO__": "any" } }, "optional": true },
+        { "op": "wait", "ms": 600 }
+      ]
+    },
+    "settings-discard": {
+      "page": "board",
+      "fresh": true,
+      "resetAfter": true,
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        { "op": "clickRole", "role": "switch", "name": { "i18n": { "key": "settings.board.richSidebar", "fallback": "Rich sidebar" } } },
+        { "op": "wait", "ms": 200 },
+        { "op": "clickText", "text": { "i18n": { "key": "shell.tab.tasks", "fallback": "Tasks" }, "match": "exact" } },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "settings-picker": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        {
+          "op": "ifPresent", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" },
+          "then": [{ "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }],
+          "else": [{ "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }]
+        },
+        { "op": "wait", "ms": 400 }
+      ]
+    },
+    "settings-permissions": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        {
+          "op": "ifPresent", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" },
+          "then": [{ "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }],
+          "else": [{ "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }]
+        },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "button", "name": { "text": "acme/docs-site", "match": "exact" }, "optional": true, "whenScenario": "repos" },
+        { "op": "wait", "ms": 600 },
+        { "op": "wait", "ms": 500 }
+      ]
+    },
+    "settings-details": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        {
+          "op": "ifPresent", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" },
+          "then": [{ "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }],
+          "else": [{ "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }]
+        },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "button", "name": { "text": "acme/docs-site", "match": "exact" }, "optional": true, "whenScenario": "repos" },
+        { "op": "wait", "ms": 600 },
+        { "op": "clickRole", "role": "button", "name": { "text": "command npm test", "match": "exact" } },
+        { "op": "wait", "ms": 500 }
+      ]
+    },
+    "settings-add": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        {
+          "op": "ifPresent", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" },
+          "then": [{ "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }],
+          "else": [{ "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }]
+        },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "button", "name": { "text": "acme/docs-site", "match": "exact" }, "optional": true, "whenScenario": "repos" },
+        { "op": "wait", "ms": 600 },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.perm.add", "fallback": "Add entry" }, "match": "exact" } },
+        { "op": "wait", "ms": 500 }
+      ]
+    },
+    "settings-edit": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        {
+          "op": "ifPresent", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" },
+          "then": [{ "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }],
+          "else": [{ "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }]
+        },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "button", "name": { "text": "acme/docs-site", "match": "exact" }, "optional": true, "whenScenario": "repos" },
+        { "op": "wait", "ms": 600 },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.perm.edit", "fallback": "edit" }, "match": "contains" } },
+        { "op": "wait", "ms": 500 }
+      ]
+    },
+    "settings-remove": {
+      "page": "board",
+      "fresh": true,
+      "steps": [
+        { "op": "clickLabel", "label": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" } }, "optional": true },
+        {
+          "op": "ifPresent", "role": "heading", "name": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "visible": true,
+          "else": [
+            { "op": "clickLabel", "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }, "optional": true },
+            { "op": "wait", "ms": 300 }
+          ]
+        },
+        {
+          "op": "ifPresent", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" },
+          "then": [{ "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }],
+          "else": [{ "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" }, "match": "exact" } }]
+        },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "button", "name": { "text": "acme/docs-site", "match": "exact" }, "optional": true, "whenScenario": "repos" },
+        { "op": "wait", "ms": 600 },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "settings.perm.remove", "fallback": "remove" }, "match": "contains" } },
+        { "op": "wait", "ms": 500 }
+      ]
+    }
+  }
+}

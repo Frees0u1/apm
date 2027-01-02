@@ -264,7 +264,7 @@ test("contractChanges reports the host-side capture runner scripts but not the b
     contractChanges({ files: [{ filename: "scripts/screenshots/y.mjs", previous_filename: "scripts/screenshots/x.mjs", status: "renamed" }], ...APM_CORE }).map((c) => c.file),
     ["scripts/screenshots/x.mjs", "scripts/screenshots/y.mjs"],
   );
-  for (const filename of ["scripts/screenshots/frames.json", "scripts/screenshots/harness.tsx", "scripts/screenshots/fixtures.ts", "scripts/screenshots/sub/x.mjs", "client/app.mjs"]) {
+  for (const filename of ["scripts/screenshots/frames.json", "scripts/screenshots/views.json", "scripts/screenshots/harness.tsx", "scripts/screenshots/fixtures.ts", "scripts/screenshots/sub/x.mjs", "client/app.mjs"]) {
     assert.deepEqual(contractChanges({ files: [{ filename, status: "modified" }], ...APM_CORE }), [], filename);
   }
 });
@@ -393,6 +393,31 @@ test("#2829: approvePrGated approves a frames.json-only PR and refuses runner sc
       files: [{ filename: runnerFile, status: "modified" }],
       calls: callsRunner,
     });
+    assert.throws(
+      () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghRunner, now: T0 + 300 }),
+      (err) => err.gateCode === "core-contract" && err.message.includes(runnerFile),
+      runnerFile,
+    );
+    assert.ok(!callsRunner.some((a) => a.includes("event=APPROVE")));
+  }
+});
+
+test("#2874: approvePrGated approves a views.json-only PR and refuses a run.mjs or views.mjs change with core-contract", (t) => {
+  const { dir, agentId, pr, head } = setupApproveEnv(t, { pr: 45 });
+
+  const callsViews = [];
+  const ghViewsOnly = makeGh({
+    files: [{ filename: "scripts/screenshots/views.json", status: "modified" }],
+    calls: callsViews,
+  });
+  const approved = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], reason: "new view", paseoAgentId: agentId, ghExec: ghViewsOnly, now: T0 + 200 });
+  assert.equal(approved.pr, pr);
+  assert.equal(approved.head, head);
+  assert.ok(callsViews.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
+
+  for (const runnerFile of ["scripts/screenshots/run.mjs", "scripts/screenshots/views.mjs", "scripts/screenshots/frames.mjs"]) {
+    const callsRunner = [];
+    const ghRunner = makeGh({ files: [{ filename: runnerFile, status: "modified" }], calls: callsRunner });
     assert.throws(
       () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghRunner, now: T0 + 300 }),
       (err) => err.gateCode === "core-contract" && err.message.includes(runnerFile),
