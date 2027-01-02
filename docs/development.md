@@ -317,6 +317,8 @@ Three views show parts of For you that the default `reviews` shot does not show.
 | `review-sheet-images` | `review-sheet-images-<size>-<theme>.png` shows the sheet scrolled to its Images thumbnails. | `Review sheet images` |
 | `review-sheet-viewer` | `review-sheet-viewer-<size>-<theme>.png` shows the image viewer open on the first image. | `Image viewer` |
 
+The `--frames` names and fixed step sequences live in `scripts/screenshots/frames.json`, and `scripts/screenshots/frames.mjs` validates and runs them. `scripts/screenshots/frames.json` is pure data and is not a core contract file, while `scripts/screenshots/*.mjs` stay core contract files. The capture gate still compares `scripts/screenshots/frames.json` with `repo-base` as part of `scripts/screenshots`.
+
 `--frames image-viewer` films the viewer: open, Next, Zoom in, 100% and Escape. It also checks that Escape closes only the viewer, that focus returns to the thumbnail, and that the sheet keeps its scroll position. A failed check fails the run.
 
 `--frames in-flight-details` films the expand control of In flight row #63: the details open, then close. Add `--motion reduce` to film the fade without the move.
@@ -684,7 +686,7 @@ See [workflow/spec/context-experiment.md](../workflow/spec/context-experiment.md
 
 ### Measuring the handover preflight
 
-The 2x2 handover preflight and stable-prefix layout study concluded on 2026-12-22 (#1373): `handoverPreflight` passed the adoption criterion (`z = -2.59`) and is now rolled out to 100% of eligible implementer turns by default (`handoverPreflight: true`), while `promptLayoutExperiment` is retired as a no-op (original layout retained). See [the experiment report](reports/context-experiment-handover-and-layout.md). The key `skillPreflight` (default on since #1799, needs `handoverPreflight: true`) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight. With `selfReview.enabled: true`, the preflight also checks that `ponytail-review` ran on the Self-review range, and that the entry records the `git show --remerge-diff` result of each merge commit in that range.
+The 2x2 handover preflight and stable-prefix layout study concluded on 2026-12-22 (#1373): `handoverPreflight` passed the adoption criterion (`z = -2.59`) and is now rolled out to 100% of eligible implementer turns by default (`handoverPreflight: true`), while `promptLayoutExperiment` is retired as a no-op (original layout retained). See [the experiment report](reports/context-experiment-handover-and-layout.md). The key `skillPreflight` (default on since #1799, needs `handoverPreflight: true`) adds the skill pre-check (`apm-flow skills check <pr>`) to the preflight. With `selfReview.enabled: true`, the preflight also checks that the selected skill ran on the Self-review range, and that the entry records the `git show --remerge-diff` result of each merge commit in that range.
 
 To inspect historical study runs from local engine logs and Claude transcripts:
 

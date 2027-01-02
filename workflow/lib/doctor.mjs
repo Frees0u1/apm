@@ -18,7 +18,7 @@ import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { COMMIT, CONTRACT, installed, readableProblem, VERSION } from "./skills.mjs";
-import { skillAllowOverridden } from "./skill-names.mjs";
+import { selfReviewSkill, skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { identityScopeCheck } from "./doctor-identity-scope.mjs";
@@ -43,10 +43,10 @@ import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationCaptureCheck, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
+export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationCaptureCheck, verificationUiCheck };
 
 const SETUP = "run the apm-setup skill";
 
@@ -126,18 +126,19 @@ export function docSkillsCheck(provider, entries, find) {
   );
 }
 
-// Configured self-review skill (selfReview.enabled): when enabled, ponytail-review must be installed for every participating provider.
-export function selfReviewSkillCheck(provider, enabled, find) {
+// Configured self-review skill (selfReview.enabled): when enabled, the selected skill must be installed for every participating provider.
+export function selfReviewSkillCheck(provider, enabled, find, skill = selfReviewSkill()) {
   if (!enabled) return null;
-  const found = find("ponytail-review");
+  if (!skill) return check(`self-review.skill.${provider}`, false, "invalid selfReview.skill");
+  const found = find(skill);
   if (found === null) {
-    return check(`self-review.skill.${provider}`, true, `self-review skill not checked for ${provider}: ponytail-review`);
+    return check(`self-review.skill.${provider}`, true, `self-review skill not checked for ${provider}: ${skill}`);
   }
   return check(
     `self-review.skill.${provider}`,
     found === true,
-    found === true ? `self-review skill installed for ${provider}: ponytail-review` : `configured self-review skill not installed for ${provider}: ponytail-review`,
-    `install ponytail-review for ${provider} (user or repository skills), or set selfReview.enabled: false in your local profile (apm-flow profile set)`,
+    found === true ? `self-review skill installed for ${provider}: ${skill}` : `configured self-review skill not installed for ${provider}: ${skill}`,
+    `install ${skill} for ${provider} (user or repository skills), or set selfReview.enabled: false in the repository config`,
   );
 }
 
@@ -493,10 +494,10 @@ function providerChecks(config, p, { root, read, dir, now }) {
     const find = finderFor(name);
     add(designSkillsCheck(name, designNames, find));
     add(docSkillsCheck(name, docEntries, find));
-    add(selfReviewSkillCheck(name, selfReviewEnabled, find));
+    add(selfReviewSkillCheck(name, selfReviewEnabled, find, selfReviewSkill(config)));
   }
   // The kit's own skills are installed by the skills.<provider> checks; only the configured design, writing and self-review skills are looked up here.
-  const configuredNames = [...new Set([...designNames, ...docEntries.map((e) => e.skill), ...(selfReviewEnabled ? ["ponytail-review"] : [])].filter(Boolean))];
+  const configuredNames = [...new Set([...designNames, ...docEntries.map((e) => e.skill), ...(selfReviewEnabled ? [selfReviewSkill(config)] : [])].filter(Boolean))];
   for (const name of participating.filter((x) => COMPILED_PROVIDERS.includes(x) && providerFor(x)?.settingsFiles && !skillAllowOverridden(config, "implementer"))) {
     const compiledAllow = compile(config, "implementer", name, {}).settings?.permissions?.allow || [];
     const fileAllow = providerFor(name).settingsFiles(root, os.homedir()).flatMap((f) => {
@@ -662,7 +663,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   add(fseventsdCheck(config, p));
   add(sessionTmpCheck(p));
   add(commandsTestCheck(config));
-  add(verificationUiCheck(config, root));
+  for (const r of [verificationUiCheck(config, root), verificationCaptureCheck(config)]) add(r);
   add(toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);

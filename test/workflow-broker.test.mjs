@@ -18,6 +18,8 @@ import { readEvents } from "../workflow/lib/engine/store.mjs";
 import { rolePolicy } from "../workflow/lib/policy.mjs";
 
 const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test", setup: "npm ci" }, checks: { typecheck: "npm run typecheck", "lint-skills": "npm run lint:skills" }, verification: [{ paths: ["client/**"], artifact: "screenshots", command: "npm run screenshots" }] };
+// The kit's own apm-flow script: the only script the node form of apm-flow trusts.
+const KIT = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
 const bash = (command, id = "p1") => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
 const edit = (file) => ({ id: "p2", provider: "claude", name: "Edit", kind: "tool", input: { file_path: file } });
 const ask = (role, request, grants = []) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants, request, ctx });
@@ -133,9 +135,9 @@ test("broker: apm-flow commands follow the command manifest", () => {
   assert.equal(ask("supervisor", bash("apm-flow profile use frugal")).decision, "pending");
   assert.equal(ask("verifier", bash("apm-flow frobnicate")).decision, "pending");
   // `notify log` is a read for the implementer; `notify emit` stays the maintainer's, and other roles may not read it.
-  assert.deepEqual([ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("implementer", bash("node bin/apm-flow.mjs notify log --json")).rule], ["approve", "manifest:notify log"]);
+  assert.deepEqual([ask("implementer", bash(`node ${KIT} notify log --json`)).decision, ask("implementer", bash(`node ${KIT} notify log --json`)).rule], ["approve", "manifest:notify log"]);
   assert.deepEqual([ask("implementer", bash("apm-flow notify emit pr.ready")).decision, ask("implementer", bash("apm-flow notify emit pr.ready")).rule], ["deny", "manifest:notify emit"]);
-  assert.deepEqual([ask("verifier", bash("node bin/apm-flow.mjs notify log --json")).decision, ask("verifier", bash("node bin/apm-flow.mjs notify log --json")).rule], ["deny", "manifest:notify log"]);
+  assert.deepEqual([ask("verifier", bash(`node ${KIT} notify log --json`)).decision, ask("verifier", bash(`node ${KIT} notify log --json`)).rule], ["deny", "manifest:notify log"]);
 });
 
 test("broker: a grant approves what it covers, for its role (or *) and provider; grants come first", () => {
@@ -615,7 +617,7 @@ test("broker: a help or version lookup is a read for every role (#1709)", () => 
   const askc = (role, cmd, c = npmc) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(cmd), ctx: c }).decision;
   const helps = ["apm-flow --help", "apm-flow help", "apm-flow engine --help", "git help log", "git log --help", "npm help run", "gh pr create --help", "man ls", "node --help", "paseo --help",
     "apm-flow -h", "git --help", "git help", "gh help pr", "gh --version", "gh issue --help", "gh api --help","npm --version", "npm install --help", "man 1 ls", "node --version",
-    "gh pr create --help 2>&1", "gh pr create --help > /dev/null", "node bin/apm-flow.mjs engine --help"];
+    "gh pr create --help 2>&1", "gh pr create --help > /dev/null", `node ${KIT} engine --help`];
   for (const role of roles) for (const cmd of helps) assert.equal(askc(role, cmd), "approve", `${role}: ${cmd}`);
   // A joined line: each unit keeps its own decision.
   for (const role of ["planner", "reviewer", "verifier"]) {
@@ -1066,6 +1068,10 @@ test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push
   chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
   const original = Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
   for (const name of ["a.png", "b.png"]) fs.writeFileSync(path.join(work, "shots", name), original);
+  const custom = { cwd: work, pr: 6, files: ["shots/a.png"], branch: "ci/pr-assets" };
+  assert.throws(() => pushPrAssets({ ...custom, branch: "../main" }), /assetBranch/);
+  assert.deepEqual(pushPrAssets(custom), ["https://github.com/acme/widgets/blob/ci/pr-assets/pr-6/a.png?raw=true"]);
+  assert.ok(sh(remote, "rev-parse", "refs/heads/ci/pr-assets"));
   const read = (pr, name) => execFileSync("git", ["show", `pr-assets:pr-${pr}/${name}`], { cwd: remote });
   const marker = path.join(remote, "rejected");
   // The test git config has an empty template, so a new repository has no hooks folder.
@@ -3120,13 +3126,13 @@ test("contract: a literal heredoc body is the gh message, so text at Tier 0 (#17
 });
 
 // A scratch profiling line of the implementer.
-const LINE = "node bin/apm-flow.mjs engine line --at 1";
+const LINE = `node ${KIT} engine line --at 1`;
 const verdict = (cmd, role = "implementer") => ask(role, bash(cmd)).decision;
 
 test("broker: scratch state variables, `time -p`, profiler options and an apm-flow redirect into .apm/tmp are approved (#1196)", () => {
   for (const cmd of [
     `XDG_STATE_HOME=.apm/tmp/xdg /usr/bin/time -p ${LINE} > .apm/tmp/base-at.json`,
-    `XDG_STATE_HOME=.apm/tmp/xdg /usr/bin/time -p node --cpu-prof --cpu-prof-dir=.apm/tmp/prof bin/apm-flow.mjs engine line --at 1 > .apm/tmp/base-at.json`,
+    `XDG_STATE_HOME=.apm/tmp/xdg /usr/bin/time -p node --cpu-prof --cpu-prof-dir=.apm/tmp/prof ${KIT} engine line --at 1 > .apm/tmp/base-at.json`,
     `${LINE} --output .apm/tmp/x.json`,
     `${LINE} > .apm/tmp/x.json`,
     `XDG_CACHE_HOME=.apm/tmp/c XDG_DATA_HOME=.apm/tmp/d ${LINE}`,
@@ -3155,7 +3161,7 @@ test("broker: only a plain `time` or `time -p` is looked through by the classifi
 });
 
 test("broker: only --cpu-prof and --cpu-prof-dir in .apm/tmp are looked through in front of bin/apm-flow.mjs (#1196)", () => {
-  assert.equal(verdict("node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs engine line --at 1"), "approve");
+  assert.equal(verdict(`node --cpu-prof --cpu-prof-dir=.apm/tmp/p ${KIT} engine line --at 1`), "approve");
   // The profile is a file: a role without `write` waits, and a bare --cpu-prof (it writes into the working directory) is not looked through.
   assert.notEqual(verdict("node --cpu-prof --cpu-prof-dir=.apm/tmp/p bin/apm-flow.mjs status", "reviewer"), "approve");
   assert.notEqual(verdict("node --cpu-prof bin/apm-flow.mjs status", "reviewer"), "approve");
@@ -3286,7 +3292,7 @@ test("git revert and a git --output file inside the worktree are writes; outside
 test("stdin fold and version reads", () => {
   const allowed = [
     "gh pr diff 1 --repo o/r | grep x | fold -w 200",
-    "apm-flow --version", "node bin/apm-flow.mjs --version",
+    "apm-flow --version", `node ${KIT} --version`,
     ...["", " -b", " -s", " -w 200", " -w200", " -bsw 200", " --bytes",
       " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
   ];
@@ -3297,7 +3303,8 @@ test("stdin fold and version reads", () => {
     "node /outside/bin/apm-flow.mjs --version", "node ../bin/apm-flow.mjs --version",
     "node ~/bin/apm-flow.mjs --version",
   ];
-  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file"];
+  // A worktree bin/apm-flow.mjs is not the kit: a writer may run it as a local node script, other roles wait.
+  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file", "node bin/apm-flow.mjs --version"];
   for (const role of ROLES) {
     const decision = (line) => ask(role, bash(line)).decision;
     for (const line of allowed) assert.equal(decision(line), "approve", role + " " + line);
@@ -3306,34 +3313,68 @@ test("stdin fold and version reads", () => {
   }
 });
 
-test("the node form of apm-flow counts only for the kit script or the worktree script by real path (#2112)", () => {
-  const kit = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
+test("the node form of apm-flow counts only for the kit script by real path (#2112)", () => {
+  const kitRoot = path.dirname(path.dirname(KIT));
   const own = "/r/.worktrees/issue-1/bin/apm-flow.mjs";
   const run = (role, line, extra = {}) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(line), ctx: { ...ctx, ...extra } });
   for (const role of ["reviewer", "verifier", "planner"]) {
     for (const line of ["node /path/x/bin/apm-flow.mjs version", "node /path/x/bin/apm-flow.mjs --version", "node /path/x/bin/apm-flow.mjs --help", "node /path/x/bin/apm-flow.mjs engine --help", "node ./sub/bin/apm-flow.mjs version"]) {
       assert.notEqual(run(role, line).decision, "approve", `${role}: ${line}`);
     }
-    for (const line of ["node bin/apm-flow.mjs version", "node bin/apm-flow.mjs --version", "node bin/apm-flow.mjs engine --help", `node ${kit} version`, `node ${own} version`]) {
+    for (const line of [`node ${KIT} version`, `node ${KIT} --version`, `node ${KIT} engine --help`, "apm-flow version"]) {
       assert.equal(run(role, line).decision, "approve", `${role}: ${line}`);
     }
+    // A relative script path that is the kit script counts (a checkout of the installed kit).
+    assert.equal(run(role, "node bin/apm-flow.mjs version", { worktree: kitRoot }).decision, "approve", role);
     // After `cd sub` the relative script is another file.
-    assert.notEqual(run(role, "cd sub && node bin/apm-flow.mjs version").decision, "approve", role);
+    assert.notEqual(run(role, "cd sub && node bin/apm-flow.mjs version", { worktree: kitRoot }).decision, "approve", role);
   }
   assert.equal(run("reviewer", "node /path/x/bin/apm-flow.mjs version").rule === "manifest:version", false);
   // The whole script argument counts, and what the line writes must be what runs (reviewer findings).
   for (const line of ["node bin/apm-flow.mjs.bak version", "npx node /path/x/bin/apm-flow.mjs version", "node 'bin/apm-flow.mjs version'",
     "env -C sub node bin/apm-flow.mjs version", "env --chdir=sub node bin/apm-flow.mjs version", "cd sub && node bin/apm-flow.mjs version || true",
     'B=bin; node "$B/apm-flow.mjs" version', "node {bin,x}/apm-flow.mjs version"]) {
-    assert.notEqual(run("reviewer", line).decision, "approve", line);
-    assert.notEqual(run("reviewer", line).rule, "manifest:version", line);
+    assert.notEqual(run("reviewer", line, { worktree: kitRoot }).decision, "approve", line);
+    assert.notEqual(run("reviewer", line, { worktree: kitRoot }).rule, "manifest:version", line);
   }
-  // A symlinked script: only its real path counts.
+  // A symlinked script: only its real path counts. A link to the kit script is the kit; a link to another file is not.
   const real = (map) => (p) => map[p] ?? p;
+  assert.equal(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({ [own]: KIT }) }).decision, "approve");
   assert.notEqual(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({ [own]: "/elsewhere/evil.mjs" }) }).decision, "approve");
-  assert.equal(run("reviewer", "node bin/apm-flow.mjs version", { realpath: real({}) }).decision, "approve");
+  assert.equal(run("reviewer", "node bin/apm-flow.mjs version", { worktree: kitRoot, realpath: real({}) }).decision, "approve");
   // The deny of an untrusted script path stays.
   assert.deepEqual([run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").decision, run("supervisor", "node /path/x/bin/apm-flow.mjs merge 5").rule], ["deny", "invariant:merge-engine-only"]);
+  assert.deepEqual([run("supervisor", "node bin/apm-flow.mjs merge 5").decision, run("supervisor", "node bin/apm-flow.mjs merge 5").rule], ["deny", "invariant:merge-engine-only"]);
+});
+
+test("a bin/apm-flow.mjs in the worktree and the npx form are not the kit: no manifest decision for any role", () => {
+  const own = "/r/.worktrees/issue-1/bin/apm-flow.mjs";
+  const run = (role, line, extra = {}) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants: [], request: bash(line), ctx: { ...ctx, ...extra } });
+  // The worker can write this file, so the manifest entry of an apm-flow command does not approve it. The same subcommand of
+  // the kit still does. The implementer may run a local node script (rule:local-command), so only the rule is checked for it.
+  for (const [role, sub] of [["implementer", "notify log --json"], ["reviewer", "status --json"], ["verifier", "status --json"], ["planner", "version"], ["supervisor", "memory collect --pr 5"]]) {
+    for (const line of [`node bin/apm-flow.mjs ${sub}`, `node ./bin/apm-flow.mjs ${sub}`, `node ${own} ${sub}`, `npx node bin/apm-flow.mjs ${sub}`]) {
+      const d = run(role, line);
+      if (role !== "implementer") assert.notEqual(d.decision, "approve", `${role}: ${line}`);
+      assert.ok(!String(d.rule).startsWith("manifest:"), `${role}: ${line} -> ${d.rule}`);
+    }
+    assert.equal(run(role, `node ${KIT} ${sub}`).decision, "approve", `${role}: kit ${sub}`);
+  }
+  // npx runs a node_modules/.bin/<name> of the directory or a parent first (a worker can write one), else it can fetch a
+  // package of that name: no npx form is the kit, and none gets a manifest decision. Tier 0 still reads its words.
+  for (const role of ["reviewer", "verifier", "planner", "supervisor", "implementer"]) {
+    for (const line of ["npx apm-flow status --json", "npx apm-flow version", "npx apm-flow --version", "npx apm-flow engine --help", `npx node ${KIT} version`, "npx --no-install apm-flow status"]) {
+      const d = run(role, line);
+      assert.notEqual(d.decision, "approve", `${role}: ${line}`);
+      assert.ok(!String(d.rule).startsWith("manifest:"), `${role}: ${line} -> ${d.rule}`);
+    }
+    assert.equal(run(role, "npx apm-flow merge 5").rule, "invariant:merge-engine-only", role);
+  }
+  // Also when the real path check runs: the worktree file is not the kit file.
+  const realpath = (p) => p;
+  assert.notEqual(run("reviewer", "node bin/apm-flow.mjs version", { realpath }).decision, "approve");
+  assert.notEqual(run("reviewer", `node ${own} version`, { realpath }).decision, "approve");
+  assert.equal(run("reviewer", `node ${KIT} version`, { realpath }).decision, "approve");
 });
 
 test("a role without write gets deny and a pipe hint for a read saved to a file outside every worktree (#2130)", () => {

@@ -27,7 +27,10 @@ const reqFor = (provider, command, id = "p1") => {
 const decideFor = (role, command, extra = {}, provider = "claude") => decide({ run: { role, provider }, policy: rolePolicy({}, role), grants: [], request: reqFor(provider, command), ctx: { ...ctx, ...extra } });
 const FILE = "apm-flow request file --file .apm/tmp/draft.json";
 const INLINE = "apm-flow request file --title 'Fix parser' --body 'Details' --type Bug --state Triage";
-const INLINE_NODE = "node bin/apm-flow.mjs request file --title 'Fix parser' --body 'Details' --type Bug --state Triage --label Area:Kit";
+const KIT = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
+const INLINE_NODE = `node ${KIT} request file --title 'Fix parser' --body 'Details' --type Bug --state Triage --label Area:Kit`;
+// A bin/apm-flow.mjs in the worktree is not the kit script: it is no apm-flow command for the inline approval.
+const INLINE_WORKTREE = "node bin/apm-flow.mjs request file --title 'Fix parser' --body 'Details' --type Bug --state Triage --label Area:Kit";
 
 test("intake ask: implementer, setup, verifier, reviewer and brokered supervisor wait for every form; unattended-allow does not settle it", () => {
   for (const role of WAIT_ROLES) {
@@ -54,6 +57,11 @@ test("intake ask: planner approves inline filings for claude, codebuddy, codex a
     }
   }
   assert.equal(decideFor("planner", "apm-flow request check --title t --body b --type Bug --state Triage").decision, "approve");
+  for (const provider of ["claude", "codebuddy", "codex", "agy"]) {
+    const d = decideFor("planner", INLINE_WORKTREE, {}, provider);
+    assert.notEqual(d.decision, "approve", provider);
+    assert.notEqual(d.rule, "rule:intake-file inline", provider);
+  }
 });
 
 test("intake ask: planner keeps the intake-file card for --file, --upstream, Epic label, redirect or substitution (#1697 AC-2)", () => {

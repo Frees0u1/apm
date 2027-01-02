@@ -10,7 +10,7 @@ import { needsRule } from "../workflow/lib/needs-rule.mjs";
 const config = { designSkills: { primary: "oil-ui", secondary: ["figma:figma-use"] }, docSkills: { en: "asd-ste100" } };
 const names = configuredSkills(config);
 const skill = (name) => ({ id: "s", provider: "claude", name: "Skill", kind: "tool", input: { skill: name } });
-const ask = (role, name) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: skill(name), ctx: { worktree: "/r/w", repo: "/r", skills: names } });
+const ask = (role, name, skills = names) => decide({ run: { role, provider: "claude" }, policy: rolePolicy({}, role), grants: [], request: skill(name), ctx: { worktree: "/r/w", repo: "/r", skills } });
 
 test("configuredSkills: design, writing, selfReview and kit skills, de-duplicated", () => {
   assert.ok(["oil-ui", "figma:figma-use", "asd-ste100", "apm-work-issue"].every((n) => names.includes(n)));
@@ -19,6 +19,17 @@ test("configuredSkills: design, writing, selfReview and kit skills, de-duplicate
   assert.ok(!names.includes("ponytail-review"));
   const withSelfReview = configuredSkills({ ...config, selfReview: { enabled: true } });
   assert.ok(withSelfReview.includes("ponytail-review"));
+  const custom = { selfReview: { enabled: true, skill: "team:review" } };
+  const skills = configuredSkills(custom);
+  assert.ok(skills.includes("team:review"));
+  assert.equal(ask("implementer", "team:review", skills).decision, "approve");
+  assert.equal(ask("implementer", "ponytail-review", skills).decision, "pending");
+  assert.match(skillPermissionCheck("claude", ["team:review"], () => true, []).detail, /team:review/);
+  assert.ok(!skills.includes("ponytail-review"));
+  const allow = compile(custom, "implementer", "claude", { worktree: "/w", repo: "/r", home: "/h" }).settings.permissions.allow;
+  assert.ok(allow.includes("Skill(team:review)"));
+  assert.ok(!allow.includes("Skill(ponytail-review)"));
+  assert.ok(!configuredSkills({ selfReview: { enabled: true, skill: "*" } }).includes("*"));
 });
 
 test("compiled Claude and CodeBuddy policies of every role allow Skill(<name>) and never a bare Skill", () => {
