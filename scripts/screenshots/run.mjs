@@ -456,7 +456,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
     if (!after || (!s.compact && after.x === before?.x)) failures.push(`move-${size}-${theme}: card #${MOVE_FRAME.number} did not reach ${toCol}`);
   } else {
     await runFrameSteps(page, def, {
-      args, compact: s.compact, shoot, tab, ensureNewRequest, tr,
+      args, compact: s.compact, scenario: def.scenario ?? "", shoot, tab, ensureNewRequest, tr,
       fail: (message) => failures.push(`${name} ${size} ${theme}: ${message}`),
       setSheetWidth: () => setSheetWidth(page, s.sheet, `${size} ${theme}`),
     });

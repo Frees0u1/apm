@@ -31,7 +31,8 @@ function validateViewDef(def, ctx) {
   if ("builtin" in def && !VIEW_BUILTINS.includes(def.builtin)) {
     throw new Error(`${ctx}.builtin: unsupported builtin "${String(def.builtin)}"`);
   }
-  if ("steps" in def) validateSteps(def.steps, def.page, `${ctx}.steps`);
+  // A view takes no pictures of its own (shoot, holdButton): run.mjs takes the one picture of a view.
+  if ("steps" in def) validateSteps(def.steps, def.page, `${ctx}.steps`, { deny: ["shoot", "holdButton"] });
 }
 
 export function validateViews(data) {
@@ -59,5 +60,5 @@ export function loadViews(filePath = VIEWS_PATH) {
 // Runs the data steps of one view. The caller runs the builtin first (if the view has one) and handles `fresh` and `resetAfter`
 // with `reloadPage`, because it owns the page.
 export async function runViewSteps(page, def, options) {
-  if (def.steps) await runSteps(page, def.steps, options);
+  if (def.steps) await runSteps(page, def.steps, { ...options, patient: true });
 }

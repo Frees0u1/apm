@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { STEP_OPS } from "../scripts/screenshots/frames.mjs";
+import { STEP_OPS, runSteps, validateSteps } from "../scripts/screenshots/frames.mjs";
 import { loadViews, runViewSteps, validateViews } from "../scripts/screenshots/views.mjs";
 
 const EXPECTED_VIEWS = [
@@ -155,10 +155,9 @@ test("anyOf joins escaped parts; whenScenario and sheetWidth run from the contex
   assert.ok(log2.some((e) => e[0] === "click" && e[2] === "repos only"));
 });
 
-test("a step that needs a missing control fails, and an optional one does not", async () => {
-  const log = [];
-  await run(mockPage(log), { steps: [{ op: "clickRole", role: "button", name: { text: "Gone" }, optional: true }] });
-  assert.deepEqual(log, []);
+test("an optional click on a control that never shows is skipped after the wait, with no error", async () => {
+  const page = { getByRole: () => ({ first: () => ({ count: async () => 0, click: async () => { throw new Error("timeout"); } }) }) };
+  await run(page, { steps: [{ op: "clickRole", role: "button", name: { text: "Gone" }, optional: true }] });
 });
 
 test("run.mjs exits 1 on an unknown --views name and lists the known names, before any browser starts", () => {
@@ -167,6 +166,36 @@ test("run.mjs exits 1 on an unknown --views name and lists the known names, befo
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Unknown --views no-such-view; use tasks,reviews,/);
   assert.match(result.stderr, /settings-remove,agents,sidebar\./);
+});
+
+test("a view refuses shoot and holdButton, also inside ifPresent", () => {
+  reject(view([{ op: "shoot", count: 1 }]), /step op "shoot" is not allowed here/);
+  reject(view([{ op: "holdButton", name: { text: "A" }, downFrames: 1, upFrames: 1 }]), /step op "holdButton" is not allowed here/);
+  reject(view([{ op: "ifPresent", role: "button", name: { text: "A" }, then: [{ op: "shoot", count: 1 }] }]), /"shoot" is not allowed here/);
+  // The refusal does not leak to the next validation: frames still take shoot.
+  validateSteps([{ op: "shoot", count: 1 }], "board", "frames.x.steps");
+});
+
+test("the steps of a whole view, ifPresent lists included, are at most 50", () => {
+  const wait = { op: "wait", ms: 1 };
+  const nest = (n) => ({ op: "ifPresent", role: "button", name: { text: "A" }, then: Array(n).fill(wait), else: Array(n).fill(wait) });
+  validateViews(view([nest(10), nest(10)]));
+  reject(view([nest(20), nest(20)]), /at most 50 steps in total/);
+  reject(view([{ op: "ifPresent", role: "button", name: { text: "A" }, then: [nest(50)], else: Array(50).fill(wait) }]), /at most 50 steps in total|expected 0\.\.50 steps/);
+});
+
+test("a view waits for an optional control that renders late; a frame skips at once", async () => {
+  const late = (log) => ({
+    waitForTimeout: async () => {},
+    getByRole: () => ({ first: () => ({ count: async () => 0, click: async () => log.push("click") }) }),
+  });
+  const steps = [{ op: "clickRole", role: "button", name: { text: "Review" }, optional: true }];
+  const inView = [];
+  await run(late(inView), { steps });
+  assert.deepEqual(inView, ["click"]);
+  const inFrame = [];
+  await runSteps(late(inFrame), steps, { tr: async (_p, _k, fb) => fb });
+  assert.deepEqual(inFrame, []);
 });
 
 test("every view of views.json validates its steps with the shared validator and has no raw code", () => {

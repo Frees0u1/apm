@@ -281,6 +281,7 @@ function validateStep(step, page, ctx, depth = 0) {
   if (typeof step.op !== "string" || !Object.prototype.hasOwnProperty.call(STEP_KEYS, step.op)) {
     throw new Error(`${ctx}: unknown step op "${String(step.op)}"`);
   }
+  if (deniedOps.has(step.op)) throw new Error(`${ctx}: step op "${step.op}" is not allowed here`);
   assertAllowedKeys(step, STEP_KEYS[step.op], ctx);
   if ("when" in step) assertEnum(step.when, ALLOWED_WHEN, `${ctx}.when`, 'must be "compact" or "wide"');
   if ("whenArg" in step) assertEnum(step.whenArg, ALLOWED_ARGS, `${ctx}.whenArg`, 'must be "from" or "to"');
@@ -293,9 +294,24 @@ function validateStep(step, page, ctx, depth = 0) {
   STEP_VALIDATORS[step.op](step, page, ctx, depth);
 }
 
-// Validates a list of steps of a frame or a view. `page` is "board" or "agents".
-export function validateSteps(steps, page, ctx) {
-  validateStepList(steps, page, ctx, 0);
+// The step ops that the list being validated must not use (validation is synchronous, so one module variable is enough).
+let deniedOps = new Set();
+
+// Counts every step of a tree, the steps of the `then` and `else` lists included.
+function countSteps(steps) {
+  return steps.reduce((n, step) => n + 1 + countSteps(step.then ?? []) + countSteps(step.else ?? []), 0);
+}
+
+// Validates a list of steps of a frame or a view. `page` is "board" or "agents". `deny` names ops that this list refuses.
+// The whole tree holds at most MAX_STEPS steps, so nesting does not multiply the run time.
+export function validateSteps(steps, page, ctx, { deny = [] } = {}) {
+  deniedOps = new Set(deny);
+  try {
+    validateStepList(steps, page, ctx, 0);
+  } finally {
+    deniedOps = new Set();
+  }
+  if (countSteps(steps) > MAX_STEPS) throw new Error(`${ctx}: at most ${MAX_STEPS} steps in total, with the steps of ifPresent lists`);
 }
 
 function assertPageIdent(def, field, requiredPage, ctx) {
@@ -408,9 +424,11 @@ async function resolveMatcher(page, matcher, tr) {
   return { pattern: base, exact: false };
 }
 
-async function clickLocator(locator, optional) {
+// An optional click skips a control that is not there. A frame skips at once. A view (`patient`) waits up to STEP_TIMEOUT_MS
+// for a control that renders late, as the old view code did, and then skips.
+async function clickLocator(locator, optional, patient = false) {
   if (optional) {
-    if (await locator.count()) await locator.click({ timeout: STEP_TIMEOUT_MS }).catch(optionalStep);
+    if (patient || await locator.count()) await locator.click({ timeout: STEP_TIMEOUT_MS }).catch(optionalStep);
     return;
   }
   await locator.click({ timeout: STEP_TIMEOUT_MS });
@@ -460,7 +478,7 @@ const STEP_HANDLERS = {
   clickRole: async (step, ctx) => {
     const scope = step.within ? ctx.page.getByRole(step.within) : ctx.page;
     const loc = await roleLocator(ctx.page, step.role, step.name, ctx.tr, scope);
-    await clickLocator(loc, step.optional);
+    await clickLocator(loc, step.optional, ctx.patient);
   },
   scrollLabel: async (step, ctx) => scrollLocator(await labelLocator(ctx.page, step.label, ctx.tr), step.optional),
   reload: (_step, ctx) => ctx.page.reload(),
@@ -479,7 +497,7 @@ const STEP_HANDLERS = {
   scrollRole: async (step, ctx) => scrollLocator(await roleLocator(ctx.page, step.role, step.name, ctx.tr), step.optional),
   clickLabel: async (step, ctx) => {
     const loc = await labelLocator(ctx.page, step.label, ctx.tr);
-    await clickLocator(loc, step.optional);
+    await clickLocator(loc, step.optional, ctx.patient);
   },
   waitLabel: async (step, ctx) => {
     const loc = await labelLocator(ctx.page, step.label, ctx.tr);
@@ -491,7 +509,7 @@ const STEP_HANDLERS = {
     else await loc.fill(step.value, { timeout: STEP_TIMEOUT_MS });
   },
   clickText: async (step, ctx) => {
-    await clickLocator(await textLocator(ctx.page, step.text, ctx.tr), step.optional);
+    await clickLocator(await textLocator(ctx.page, step.text, ctx.tr), step.optional, ctx.patient);
   },
   holdButton: async (step, ctx) => {
     const loc = await roleLocator(ctx.page, "button", step.name, ctx.tr);
@@ -526,9 +544,9 @@ async function runStepList(steps, ctx) {
 // Runs validated steps. `fail(message)` collects a failure of a `require` step; `setSheetWidth()` sets the dialog width of the current size.
 export async function runSteps(page, steps, {
   args = {}, compact = false, scenario = "", shoot, tab, ensureNewRequest, tr = trPage,
-  fail = (message) => { throw new Error(message); }, setSheetWidth = async () => {},
+  fail = (message) => { throw new Error(message); }, setSheetWidth = async () => {}, patient = false,
 }) {
-  await runStepList(steps, { page, args, compact, scenario, shoot, tab, ensureNewRequest, tr, fail, setSheetWidth });
+  await runStepList(steps, { page, args, compact, scenario, shoot, tab, ensureNewRequest, tr, fail, setSheetWidth, patient });
 }
 
 export function runFrameSteps(page, def, options) {

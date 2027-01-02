@@ -335,6 +335,9 @@ Views and frames use one closed set of step kinds, from `frames.mjs`. The kinds 
 - `require` waits for a control. When the control is missing, it adds a failure that names the view, the size and the theme, and the run goes on. The run then exits with code 1.
 - `ifPresent` runs its `then` steps when the control is present (or visible, with `visible`). Otherwise it runs its `else` steps. It nests at most two levels.
 - `sheetWidth` sets the dialog width of the current size. The data gives no width.
+- A view refuses `shoot` and `holdButton`. `run.mjs` takes the one picture of a view. A frame can use both.
+- The steps of one view or frame are at most 50 in total. The steps in `then` and `else` lists count.
+- An optional click in a view waits up to 3 seconds for a control that shows late, and then skips it. An optional click in a frame skips at once when the control is not there.
 - The step key `whenScenario` limits a step to one `--scenarios` name.
 - No step kind navigates to a URL, runs `evaluate`, or uses a file, the network or a process. An unknown kind or key makes the run exit with code 1 before the browser starts. An unknown `--views` name also exits with code 1 and lists the known names.
 
