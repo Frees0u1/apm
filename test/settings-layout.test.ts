@@ -74,3 +74,15 @@ test("each shortcut opens its group", () => {
   assert.deepEqual(placeOf("permissions"), { group: "machine", section: "permissions" });
   assert.equal(placeOf("repository").group, "repo");
 });
+
+test("viewFor and readsDiffer: a read for another repository is dropped; reads of one resolve agree", async () => {
+  const { viewFor, readsDiffer, configViewKey } = await import("../client/settings-layout.ts");
+  assert.equal(viewFor({ repo: "Acme/Tool", revision: "a" }, "acme/tool")?.revision, "a");
+  assert.equal(viewFor({ repo: "acme/other", revision: "a" }, "acme/tool"), undefined);
+  assert.deepEqual(configViewKey("acme/tool"), ["apm", "config", "acme/tool"]);
+  assert.equal(readsDiffer({ revision: "a" }, { revision: "b" }), true);
+  assert.equal(readsDiffer({ revision: "a" }, { revision: "a" }), false);
+  // A read that could not resolve has an empty revision, and a read that is not there yet has nothing to compare.
+  assert.equal(readsDiffer({ revision: "a" }, { revision: "" }), false);
+  assert.equal(readsDiffer(undefined, { revision: "b" }), false);
+});

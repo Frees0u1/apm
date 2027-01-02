@@ -127,6 +127,13 @@ function RepoSwitch({ repo, repos, onRepo }: { repo: string; repos: string[]; on
   );
 }
 
+// Back to the opener of Settings, or to the About page that opened the Repository group.
+function BackButton({ onPress, toAbout }: { onPress: (() => void) | null; toAbout: boolean }) {
+  const t = useT();
+  if (!onPress) return null;
+  return <Btn kind="quiet" icon="ChevronLeft" label={toAbout ? t("settings.backAbout") : t("settings.back")} a11y={toAbout ? t("settings.backAboutA11y") : t("settings.backA11y")} onPress={onPress} />;
+}
+
 type Place = ReturnType<typeof placeOf>;
 const paneOf = (p: Place): string => (p.group === "machine" ? p.section : p.group);
 const GROUPS: Group[] = ["machine", "repo", "kit"];
@@ -146,7 +153,8 @@ export function SettingsView({ data, onRetry, repo, repos, onRepo, target, onBac
     const id = paneOf(to);
     return { place: to, seen: w.seen.includes(id) ? w.seen : [...w.seen, id] };
   });
-  const profile = target?.target === "profile" ? { nonce: target.nonce } : undefined;
+  // Run settings scrolls to the selected profile (Machine page) or to Capacity (Runs › Change), again on each shortcut.
+  const runsFocus = target?.target === "profile" || target?.target === "runs" ? { nonce: target.nonce, to: target.target === "profile" ? "profile" as const : "capacity" as const } : undefined;
   const paneId = paneOf(place);
   const mounted = (id: string) => id === "board" || seen.includes(id);
   const active = (id: string) => paneId === id;
@@ -157,23 +165,31 @@ export function SettingsView({ data, onRetry, repo, repos, onRepo, target, onBac
     </ScrollView>
   );
   // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
-  const [about, setAbout] = useState(false); const [live, setLive] = useState(false);
-  const away = about || live; const remember = useFocusReturn(away);
-  // About's Fix in Settings: close About, then scroll to the target group and focus it (no return to the About button).
+  // About's Repository values opens the Repository group and parks About (mounted, hidden): Back there shows About again, with focus on the
+  // button that opened the group.
+  const [about, setAbout] = useState<false | "open" | "parked">(false); const [live, setLive] = useState(false);
+  const aboutOpen = about === "open";
+  const away = aboutOpen || live;
+  const remember = useFocusReturn(about !== false || live);
+  const rememberParked = useFocusReturn(about === "parked");
+  // About's Fix in Settings: close About, show Board preferences, then scroll to the target group and focus it (no return to the About button).
   const [showGitHub, setShowGitHub] = useState(false);
   const [showWeb, setShowWeb] = useState(false);
-  const fixGitHub = () => { remember.skip(); setAbout(false); setShowGitHub(true); };
-  const fixWeb = () => { remember.skip(); setAbout(false); setShowWeb(true); };
+  const toBoard = () => go((p) => ({ ...p, group: "machine", section: "board" }));
+  const fixGitHub = () => { remember.skip(); setAbout(false); toBoard(); setShowGitHub(true); };
+  const fixWeb = () => { remember.skip(); setAbout(false); toBoard(); setShowWeb(true); };
+  // Back: a parked About first, then the opener of Settings.
+  const back = about === "parked" ? () => setAbout("open") : onBack;
   return (
     <View style={{ flex: 1 }}>
-      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onFixWeb={fixWeb} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} onRepository={() => { remember.skip(); setAbout(false); go(() => placeOf("repository")); }} /></View> : null}
+      {about !== false ? <View style={{ flex: aboutOpen ? 1 : 0, display: aboutOpen ? "flex" : "none" }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onFixWeb={fixWeb} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} onRepository={() => { rememberParked(); setAbout("parked"); go(() => placeOf("repository")); }} /></View> : null}
       {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
       <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: contentWidth.panel + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
-          {onBack ? <Btn kind="quiet" icon="ChevronLeft" label={t("settings.back")} a11y={t("settings.backA11y")} onPress={onBack} /> : null}
+          <BackButton onPress={back} toAbout={about === "parked"} />
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{t("settings.board.title")}</Text>
-          <Btn kind="quiet" icon="Info" label={t("settings.board.about")} a11y={t("settings.board.aboutA11y")} onPress={() => { remember(); setAbout(true); }} />
+          <Btn kind="quiet" icon="Info" label={t("settings.board.about")} a11y={t("settings.board.aboutA11y")} onPress={() => { remember(); setAbout("open"); }} />
         </View>
         <RepoSwitch repo={repo} repos={repos} onRepo={onRepo} />
         <Tabs a11y={t("settings.level.a11y")} value={place.group} onChange={(group) => go((p) => ({ ...p, group }))}
@@ -187,7 +203,7 @@ export function SettingsView({ data, onRetry, repo, repos, onRepo, target, onBac
         {pane("board", <BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} />)}
         {repo ? (
           <>
-            {pane("runs", <ApmConfigPage key={repo} repo={repo} focus={profile} onDirty={onDirty} />)}
+            {pane("runs", <ApmConfigPage key={repo} repo={repo} focus={runsFocus} onDirty={onDirty} />)}
             {pane("permissions", <PermissionsPage key={repo} repo={repo} />)}
             {pane("sources", column(<MachineKeys key={repo} repo={repo} />))}
             {pane("repo", column(<LevelKeys key={repo} repo={repo} level="repo" />))}
@@ -211,24 +227,27 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
   const githubY = useRef(0);
   const webBox = useRef<View>(null);
   const webY = useRef(0);
+  // Board preferences can be hidden when the request comes (About opened from another group): both groups sit below the first
+  // rows, so an offset of 0 means the pane has not been laid out yet. `laid` runs the effect again when a layout arrives.
+  const [laid, setLaid] = useState(0);
   useEffect(() => {
-    if (!showGitHub) return;
+    if (!showGitHub || githubY.current <= 0) return;
     const frame = requestAnimationFrame(() => {
       scroller.current?.scrollTo({ y: githubY.current, animated: false });
       if (Platform.OS === "web") (githubBox.current as unknown as { focus?(o?: { preventScroll: boolean }): void } | null)?.focus?.({ preventScroll: true });
       onShownGitHub();
     });
     return () => cancelAnimationFrame(frame);
-  }, [showGitHub, onShownGitHub]);
+  }, [showGitHub, onShownGitHub, laid]);
   useEffect(() => {
-    if (!showWeb) return;
+    if (!showWeb || webY.current <= 0) return;
     const frame = requestAnimationFrame(() => {
       scroller.current?.scrollTo({ y: webY.current, animated: false });
       if (Platform.OS === "web") (webBox.current as unknown as { focus?(o?: { preventScroll: boolean }): void } | null)?.focus?.({ preventScroll: true });
       onShownWeb();
     });
     return () => cancelAnimationFrame(frame);
-  }, [showWeb, onShownWeb]);
+  }, [showWeb, onShownWeb, laid]);
   const qc = useQueryClient();
   const toast = useToast();
   const save = useSaveSettings(data);
@@ -358,7 +377,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
           </SettingGroup>
           <View ref={webBox} tabIndex={-1} role="group" accessibilityLabel={t("settings.web.title")}
             // Settings is display:none while About is open and measures 0 x 0 then: keep the last real offset.
-            onLayout={(e) => { if (e.nativeEvent.layout.height > 0) webY.current = e.nativeEvent.layout.y; }}>
+            onLayout={(e) => { if (e.nativeEvent.layout.height > 0) { webY.current = e.nativeEvent.layout.y; setLaid((n) => n + 1); } }}>
             <SettingGroup title={t("settings.web.title")}>
               <SettingRow label={t("settings.web.enable")} inline>
                 <Switch label={t("settings.web.enable")} value={web.enabled} onValueChange={(v) => dispatch({ type: "edit", field: "web", value: { ...web, enabled: v } })} />
@@ -380,7 +399,7 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
           <RequestSettings value={requests} onChange={(v) => dispatch({ type: "edit", field: "requests", value: v })} />
           <View ref={githubBox} tabIndex={-1} role="group" accessibilityLabel={t("settings.board.githubSettings")}
             // Settings is display:none while About is open and measures 0 x 0 then: keep the last real offset.
-            onLayout={(e) => { if (e.nativeEvent.layout.height > 0) githubY.current = e.nativeEvent.layout.y; }} style={{ gap: space[6] }}>
+            onLayout={(e) => { if (e.nativeEvent.layout.height > 0) { githubY.current = e.nativeEvent.layout.y; setLaid((n) => n + 1); } }} style={{ gap: space[6] }}>
             <GitHubGroup data={data} ghUser={ghUser} ghPath={ghPath} gen={gen} errors={errors}
               onUser={(v) => dispatch({ type: "edit", field: "ghUser", value: v })}
               onPath={(v) => dispatch({ type: "edit", field: "ghPath", value: v })} onRetry={onRetry} />

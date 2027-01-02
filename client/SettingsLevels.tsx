@@ -2,15 +2,16 @@
 // effective value, the level and layer, the file label and key path, and the change path. The rows are read-only: a write
 // goes through the controls of Board preferences and Run settings, never through a row.
 import { useRpc } from "@getpaseo/plugin/client";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { Text, View } from "react-native";
-import { configGet, configKeys, configRows, showValue } from "../shared/contracts";
-import type { ConfigKeyRow } from "../shared/panel.ts";
+import { configGet, configRows, showValue } from "../shared/contracts";
+import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
 import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { useT, type MessageKey } from "./i18n";
-import { LoadError, MONO, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
-import { changePathOf, configKeysKey, keysFor, machineGroups, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
+import { Banner, LoadError, MONO, msg, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
+import { useConfigReads } from "./settings-reads";
+import { changePathOf, machineGroups, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
 import { radius, space, type } from "./tokens";
 
 const CHANGE_TEXT: Record<ChangePath, MessageKey> = {
@@ -21,15 +22,23 @@ const LAYER_TEXT: Record<MachineLayer, MessageKey> = {
   settings: "settings.layer.settings", repoSettings: "settings.layer.repoSettings", profile: "settings.layer.profile", runtime: "settings.layer.runtime",
 };
 
-// The key read of one repository. An answer for another repository is never used (`keysFor`), and the read runs again.
+// The key read of one repository. An answer for another repository is never used (`keysFor`), and the read runs again. A list
+// that the configuration read contradicts (another revision) waits until both read again (client/settings-reads.ts).
 function useKeyRows(repo: string) {
-  const get = useRpc(configKeys);
-  const q = useQuery({ queryKey: configKeysKey(repo), queryFn: () => get({ repo }) });
-  const keys = keysFor(q.data, repo);
-  const stale = !!q.data && !keys;
+  const { keys: q, k, blocked } = useConfigReads(repo, "keys");
+  const stale = !!q.data && !k;
   const { refetch } = q;
   useEffect(() => { if (stale) void refetch(); }, [stale, refetch]);
-  return { q, keys };
+  return { q, keys: blocked ? undefined : k, waiting: blocked || stale };
+}
+
+// What the read reports: the errors of the key list (for example a configuration that cannot resolve, which names the migration)
+// and a failed refresh that leaves the cached rows on screen. Each comes with a Retry.
+function Problems({ q, keys, repo }: { q: UseQueryResult<ConfigKeys>; keys: ConfigKeys | undefined; repo: string }) {
+  const t = useT();
+  const texts = [...(keys?.errors ?? [])];
+  if (q.error && keys) texts.push(t("settings.key.refreshFailed", { repo, error: msg(q.error) }));
+  return <>{texts.map((text) => <Banner key={text} text={text} onRetry={() => void q.refetch()} />)}</>;
 }
 
 function KeyRow({ row }: { row: ConfigKeyRow }) {
@@ -74,27 +83,31 @@ function Empty() {
 // Kit: the defaults in force and the built-in rules. Repository: the values of the shared file. Both are read-only.
 export function LevelKeys({ repo, level }: { repo: string; level: "kit" | "repo" }) {
   const t = useT();
-  const { q, keys } = useKeyRows(repo);
+  const { q, keys, waiting } = useKeyRows(repo);
   const rows = useMemo(() => (keys ? rowsOfLevel(keys.rows, level) : []), [keys, level]);
-  if (q.isLoading || (q.data && !keys)) return <Skeleton h={56} />;
+  if (q.isLoading || waiting) return <Skeleton h={56} />;
   // An older apm-flow has no key list: the repository values still show from the configuration read.
   if (!keys) return <>{q.error ? <LoadError what={t("settings.key.what", { repo })} error={q.error} onRetry={() => void q.refetch()} /> : null}{level === "repo" ? <LegacyRepositoryValues repo={repo} /> : null}</>;
   return (
-    <SettingGroup title={t(LEVEL_TEXT[level])}>
-      {rows.length ? rows.map((r) => <KeyRow key={r.key} row={r} />) : <Empty />}
-    </SettingGroup>
+    <View style={{ gap: space[3] }}>
+      <Problems q={q} keys={keys} repo={repo} />
+      <SettingGroup title={t(LEVEL_TEXT[level])}>
+        {rows.length ? rows.map((r) => <KeyRow key={r.key} row={r} />) : <Empty />}
+      </SettingGroup>
+    </View>
   );
 }
 
 // This machine › Sources: where each machine-level value comes from, by layer.
 export function MachineKeys({ repo }: { repo: string }) {
   const t = useT();
-  const { q, keys } = useKeyRows(repo);
+  const { q, keys, waiting } = useKeyRows(repo);
   const groups = useMemo(() => (keys ? machineGroups(keys.rows) : []), [keys]);
-  if (q.isLoading || (q.data && !keys)) return <Skeleton h={56} />;
+  if (q.isLoading || waiting) return <Skeleton h={56} />;
   if (!keys) return <LoadError what={t("settings.key.what", { repo })} error={q.error} onRetry={() => void q.refetch()} />;
   return (
     <View style={{ gap: space[6] }}>
+      <Problems q={q} keys={keys} repo={repo} />
       {groups.length ? groups.map((g) => (
         <SettingGroup key={g.layer} title={t(LAYER_TEXT[g.layer])}>
           {g.rows.map((r) => <KeyRow key={r.key} row={r} />)}

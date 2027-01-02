@@ -73,3 +73,16 @@ export function keysFor(keys: ConfigKeys | undefined, repo: string): ConfigKeys 
 
 // The query key of the key list: under ["apm", "config"], so a refresh of the configuration reads it again.
 export const configKeysKey = (repo: string) => ["apm", "config", "keys", repo] as const;
+// The query key of the configuration read that Run settings and Permissions use.
+export const configViewKey = (repo: string) => ["apm", "config", repo] as const;
+
+// The configuration read counts only for the repository on screen, like the key list.
+export function viewFor<T extends { repo: string }>(view: T | undefined, repo: string): T | undefined {
+  return view && sameName(view.repo, repo) ? view : undefined;
+}
+
+// Two reads of one repository (the configuration and the key list) come from one resolve, so their revisions agree. A profile
+// switch between the two reads leaves them apart. An empty revision (a read that could not resolve) has nothing to compare.
+export function readsDiffer(view: { revision: string } | undefined, keys: { revision: string } | undefined): boolean {
+  return !!view && !!keys && view.revision !== "" && keys.revision !== "" && view.revision !== keys.revision;
+}

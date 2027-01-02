@@ -2,12 +2,15 @@
 // value, the sticky save footer and its confirm dialog, and the override dialog. Writes go to a local profile or the runtime layer, never to a committed file.
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { configKeysKey, configViewKey } from "./settings-layout";
+import { useConfigReads } from "./settings-reads";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ScrollFocus } from "./scroll-focus";
 import { createRequestGuard } from "./requestGuard";
-import { Platform, Pressable, Text, View, type ScrollView as NativeScrollView } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 import {
-  canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configGet, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, permissionsGet, profileDiff, profileExport,
+  canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, permissionsGet, profileDiff, profileExport,
   profileNew, profileSave, profileUse, repoFileOf, resetLayerOf, runtimeRelease, runtimeWhat, saveTargetOf, settingsSave, showValue, sourceBadge, splitSave, stepMin, stepText, stepValue, untilText, valueAt,
   type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
 } from "../shared/contracts";
@@ -49,28 +52,34 @@ const GROUP_TITLE: Record<ConfigGroup, MessageKey> = {
   "Engine and notify": "settings.apm.group.engine",
   "From the repository": "settings.apm.group.repository",
 };
-const KEY = (repo: string) => ["apm", "config", repo];
+const KEY = configViewKey;
 const PERMISSIONS_KEY = (repo: string) => ["apm", "permissions", repo];
+// After a write: the configuration, the rule lists and the key list (Settings › Sources, Repository and Kit) read again.
+const refreshConfig = (qc: QueryClient, repo: string) => Promise.all([
+  qc.invalidateQueries({ queryKey: KEY(repo) }), qc.invalidateQueries({ queryKey: PERMISSIONS_KEY(repo) }), qc.invalidateQueries({ queryKey: configKeysKey(repo) }),
+]);
 
 // The configuration page of one repository (opened from the APM view). `onDirty` reports the number of unsaved edits, which
 // the screen checks before anything leaves the page; Back asks through `onBack`, which the screen guards the same way.
-// It is the Run settings section of Settings (client/SettingsView.tsx). `focus` scrolls to the selected profile, again on each new nonce.
-export function ApmConfigPage({ repo, focus, onDirty }: { repo: string; focus?: { nonce: number }; onDirty(n: number): void }) {
+// It is the Run settings section of Settings (client/SettingsView.tsx). `focus` scrolls to the selected profile or to Capacity, again on each new nonce.
+type FocusTo = "profile" | "capacity";
+export function ApmConfigPage({ repo, focus, onDirty }: { repo: string; focus?: { nonce: number; to: FocusTo }; onDirty(n: number): void }) {
   const { c, compact } = useUi();
   const t = useT();
-  const scroller = useRef<NativeScrollView | null>(null);
-  const profileY = useRef(0);
+  // A shortcut scrolls to its part on the first real layout of that part (client/scroll-focus.ts): Settings hides this section while
+  // another shows (it measures 0 then), and a cold read shows skeletons first.
+  const [scroll] = useState(() => new ScrollFocus<FocusTo>());
+  const laidOut = (to: FocusTo) => (e: { nativeEvent: { layout: { y: number; height: number } } }) => scroll.laid(to, e.nativeEvent.layout.y + space[2], e.nativeEvent.layout.height);
   const focusNonce = focus?.nonce;
-  // Settings hides this section while another shows (it measures 0 then): the last real offset stays, and the scroll waits a frame.
+  const focusTo = focus?.to;
   useEffect(() => {
-    if (focusNonce === undefined) return;
-    const frame = requestAnimationFrame(() => scroller.current?.scrollTo({ y: profileY.current, animated: false }));
+    if (focusNonce === undefined || !focusTo) return;
+    const frame = requestAnimationFrame(() => scroll.want(focusTo));
     return () => cancelAnimationFrame(frame);
-  }, [focusNonce]);
+  }, [focusNonce, focusTo, scroll]);
   const toast = useToast();
   const qc = useQueryClient();
-  const get = useRpc(configGet);
-  const q = useQuery({ queryKey: KEY(repo), queryFn: () => get({ repo }) });
+  const { view: q, v: viewOf, blocked } = useConfigReads(repo, "view");
   const [edits, setEdits] = useState<Edits>({});
   const dirtyCount = Object.keys(edits).length;
   useEffect(() => { onDirty(dirtyCount); }, [dirtyCount, onDirty]);
@@ -83,8 +92,9 @@ export function ApmConfigPage({ repo, focus, onDirty }: { repo: string; focus?: 
   // The key being overridden and the draft value a stepper put there (undefined: the dialog starts from the current value).
   const [overriding, setOverriding] = useState<{ row: ConfigRow; initial?: unknown } | null>(null);
   const [explaining, setExplaining] = useState<string | null>(null);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: KEY(repo) }), qc.invalidateQueries({ queryKey: PERMISSIONS_KEY(repo) })]);
-  const v = q.data;
+  const refresh = () => refreshConfig(qc, repo);
+  // No value shows from a read that the key list contradicts (a profile switch between the two reads) until both read again.
+  const v = blocked ? undefined : viewOf;
   const rows = useMemo(() => (v ? configRows(v) : null), [v]);
   const pad = compact ? space[3] : space[6];
   const column = { width: "100%", maxWidth: contentWidth.panel, alignSelf: "center" } as const;
@@ -100,22 +110,23 @@ export function ApmConfigPage({ repo, focus, onDirty }: { repo: string; focus?: 
     else next[r.key] = val;
     return next;
   });
-  // The repository's own values show in Settings › Repository and the rules in Settings › Permissions; this section holds what the profile and overrides change.
-  const groups = CONFIG_GROUPS.filter((g) => g !== REPOSITORY_GROUP && g !== "Permissions" && (rows.get(g)?.length ?? 0) > 0);
+  // The repository's own values show in Settings › Repository and the rule lists in Settings › Permissions; this section holds what the
+  // profile and overrides change, including the permission settings (such as the permission mode), which keep their controls here.
+  const groups = CONFIG_GROUPS.filter((g) => g !== REPOSITORY_GROUP && (rows.get(g)?.length ?? 0) > 0);
   return (
     <View style={{ flex: 1 }}>
-      <ScrollView ref={scroller} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+      <ScrollView ref={(node) => scroll.attach(node)} style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
         <View style={{ ...column, gap: space[6] }}>
           {v.errors.map((e) => <Banner key={e} text={e} />)}
           {v.warnings.filter((w) => / renamed to /.test(w)).map((w) => <MigrationWarningBanner key={w} warning={w} toast={toast} />)}
-          <View onLayout={(e) => { if (e.nativeEvent.layout.height > 0) profileY.current = e.nativeEvent.layout.y + space[2]; }}>
+          <View onLayout={laidOut("profile")}>
             <Profiles view={v} toast={toast} onChanged={refresh} edits={dirtyCount} onDiscard={clear} />
           </View>
           <OverridesStrip repo={repo} view={v} toast={toast} onChanged={refresh} />
           {groups.map((g) => {
             const { steppers, rest } = g === "Capacity" ? capacityRows(rows.get(g) ?? []) : { steppers: [], rest: rows.get(g) ?? [] };
             return (
-              <View key={g}>
+              <View key={g} onLayout={g === "Capacity" ? laidOut("capacity") : undefined}>
               <SettingGroup title={t(GROUP_TITLE[g])}>
                 {steppers.map((r) => (
                   <CapacityRow key={r.key} row={r} edit={r.key in edits ? edits[r.key] : undefined} onEdit={(val) => editKey(r, val)}
@@ -584,13 +595,12 @@ export function PermissionsPage({ repo }: { repo: string }) {
   const t = useT();
   const toast = useToast();
   const qc = useQueryClient();
-  const get = useRpc(configGet);
-  const q = useQuery({ queryKey: KEY(repo), queryFn: () => get({ repo }) });
+  const { view: q, v, blocked } = useConfigReads(repo, "view");
   const pad = compact ? space[3] : space[6];
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: KEY(repo) }), qc.invalidateQueries({ queryKey: PERMISSIONS_KEY(repo) })]);
+  const refresh = () => refreshConfig(qc, repo);
   let body: ReactNode = <Skeleton h={88} r={radius.panel} />;
-  if (q.error && !q.data) body = <Banner text={t("settings.apm.readFailed", { repo, error: msg(q.error) })} onRetry={() => void q.refetch()} />;
-  else if (q.data) body = <SettingGroup title={t("settings.apm.group.permissions")}><PermissionsGroup repo={repo} view={q.data} toast={toast} onChanged={refresh} /></SettingGroup>;
+  if (q.error && !v) body = <Banner text={t("settings.apm.readFailed", { repo, error: msg(q.error) })} onRetry={() => void q.refetch()} />;
+  else if (v && !blocked) body = <SettingGroup title={t("settings.apm.group.permissions")}><PermissionsGroup repo={repo} view={v} toast={toast} onChanged={refresh} /></SettingGroup>;
   return (
     <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
       <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center" }}>{body}</View>

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-166 views, 436 sites.
+167 views, 436 sites.
 
 ## Board
 
@@ -1365,14 +1365,21 @@ Component `RichSidebar` in `client/Sidebar.tsx`.
 
 Component `SettingsView` in `client/SettingsView.tsx`.
 
-Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows only after a shortcut opened Settings.
+Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).
 
 | Name | Kind |
 |---|---|
 | Settings › Open About | control |
-| Settings › Back | control |
 | Settings › Groups | control |
 | Settings › Machine sections | control |
+
+## Settings
+
+Component `BackButton` in `client/SettingsView.tsx`.
+
+| Name | Kind |
+|---|---|
+| Settings › Back | control |
 
 ## Settings
 

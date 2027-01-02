@@ -178,7 +178,6 @@ function EntrySheet(p: { repo: string; file: string; role: string; entry: Permis
   const errors = formErrors(form);
   const editing = !!p.entry;
   const preview = useReplayPreview(p.repo, form, previewable(form, editing));
-  const scopeNote = form.scope === "local" ? "settings.perm.scopeLocalNote" : "settings.perm.scopeRepoNote";
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -213,7 +212,8 @@ function EntrySheet(p: { repo: string; file: string; role: string; entry: Permis
       {group(t("settings.perm.roles"), pick.roles.map((r) => <Chip key={r} on={form.role === r} label={r === "*" ? t("settings.perm.allRoles") : r} onPress={() => set({ role: r })} />))}
       {label(t("settings.perm.scope"))}
       {group(t("settings.perm.scope"), pick.scopes.map((s) => <Chip key={s} on={form.scope === s} label={t(s === "local" ? "settings.perm.scopeLocal" : "settings.perm.scopeRepo")} onPress={() => set({ scope: s })} />))}
-      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t(p.entry ? "settings.perm.fixedNote" : scopeNote, { file: p.file })}</Text>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t(p.entry ? "settings.perm.fixedNote" : "settings.perm.scopeLocalNote", { file: p.file })}</Text>
+      {p.entry ? null : <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("settings.perm.scopePrNote", { file: p.file })}</Text>}
       {label(t("settings.perm.pattern"))}
       <SettingInput value={form.match} onChangeText={(v) => set({ match: v })} label={t("settings.perm.pattern")} mono autoFocus />
       {errors.includes("match") && form.match.length ? <InlineError text={t("settings.perm.err.match")} /> : null}
