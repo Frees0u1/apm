@@ -286,6 +286,8 @@ function assertNoBlockingChangeRequests({ prNum, slug, head, reviewDecision, rev
   }
 
   const { text: verifierText, verifiedAt } = verifierReportForProof({ prNum, head, proof, allRuns, snap, maintainers });
+  const commitCounts = new Map();
+  for (const r of active) commitCounts.set(r.commit, (commitCounts.get(r.commit) ?? 0) + 1);
   let designAcceptedAt;
   const getDesignAcceptedAt = () => {
     if (designAcceptedAt === undefined) designAcceptedAt = liveDesignAcceptedAt(prNum, slug, maintainers, ghExec);
@@ -293,7 +295,7 @@ function assertNoBlockingChangeRequests({ prNum, slug, head, reviewDecision, rev
   };
 
   for (const r of [...active].reverse()) {
-    if (reviewRespectedByVerifier(r, verifierText, verifiedAt)) continue;
+    if (reviewRespectedByVerifier(r, verifierText, verifiedAt, { allowCommitMatch: commitCounts.get(r.commit) === 1 })) continue;
     const submittedMs = Date.parse(r.submittedAt ?? "");
     if (!Number.isFinite(submittedMs)) throw changeRequestError(prNum, r);
     const acceptedAt = getDesignAcceptedAt();

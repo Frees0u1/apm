@@ -948,4 +948,37 @@ test("approvePrGated evaluates live reviews for changes-requested (#2864 AC-1, A
   const resCleared = approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: clearedByApprove.ghExec, now: T0 + 1600 });
   assert.equal(resCleared.pr, 283);
   assert.ok(!clearedByApprove.calls.some((a) => String(a[1] || "").endsWith("/timeline")));
+
+  // Two active change requests on the same older commit do not clear via shared commit SHA,
+  // and any negated matching entry blocks clearance even when an earlier matching entry says respected.
+  setVerifier(`### Maintainer comments\n- ${oldHead1.slice(0, 7)} "rename X": respected\n- ${oldHead1.slice(0, 7)} "drop Y": not respected\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const sharedCommit = makeGh({
+    reviews: [
+      { id: 112, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "rename X" },
+      { id: 113, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview2, body: "drop Y" },
+    ],
+    timeline: [],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: sharedCommit.ghExec, now: T0 + 1650 }), /alice.*d50b92a/);
+
+  // Contradictory entries for the same review (positive first, negated second) refuse.
+  setVerifier(`### Maintainer comments\n- Review 114: respected\n- Review 114: not respected\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const contradictory = makeGh({
+    reviews: [{ id: 114, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "check logic" }],
+    timeline: [],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: contradictory.ghExec, now: T0 + 1680 }), /alice.*d50b92a/);
+
+  // Short unquoted review bodies (< 20 chars) and backtick code spans do not falsely clear unrelated reviews.
+  setVerifier(`### Maintainer comments\n- "please cover the fallback": respected; tests added in \`supervisor-gates.mjs\`.\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  for (const [label, body] of [
+    ["short unquoted body", "tests"],
+    ["backtick path in body", "please check supervisor-gates.mjs error path"],
+  ]) {
+    const gh = makeGh({
+      reviews: [{ id: 115, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body }],
+      timeline: [],
+    });
+    assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: gh.ghExec, now: T0 + 1700 }), /alice.*d50b92a/, label);
+  }
 });

@@ -168,12 +168,14 @@ function splitSectionEntries(section) {
   return entries;
 }
 
-function entryMatchesReview(entry, review) {
+const MIN_UNQUOTED_BODY_LEN = 20;
+
+function entryMatchesReview(entry, review, { allowCommitMatch = true } = {}) {
   if (review.id) {
     const idRe = new RegExp(`(?:^|[^0-9A-Za-z_])${escapeRe(String(review.id))}(?:$|[^0-9A-Za-z_])`);
     if (idRe.test(entry)) return true;
   }
-  if (typeof review.commit === "string" && HEX_SHA.test(review.commit)) {
+  if (allowCommitMatch && typeof review.commit === "string" && HEX_SHA.test(review.commit)) {
     const lowerCommit = review.commit.toLowerCase();
     for (const m of entry.matchAll(/\b[0-9a-f]{7,40}\b/gi)) {
       if (lowerCommit.startsWith(m[0].toLowerCase())) return true;
@@ -181,30 +183,32 @@ function entryMatchesReview(entry, review) {
   }
   const normBody = normSpace(review.body);
   if (normBody.length >= 3) {
-    const normEntry = normSpace(entry);
-    if (normEntry.includes(normBody)) return true;
-    for (const m of entry.matchAll(/"([^"]+)"|“([^”]+)”|`([^`]+)`/g)) {
-      const q = normSpace(m[1] ?? m[2] ?? m[3] ?? "");
-      if (q.length >= 8 && normBody.includes(q)) return true;
+    if (normBody.length >= MIN_UNQUOTED_BODY_LEN && normSpace(entry).includes(normBody)) return true;
+    for (const m of entry.matchAll(/"([^"]+)"|“([^”]+)”/g)) {
+      const q = normSpace(m[1] ?? m[2] ?? "");
+      if (q && (q === normBody || (q.length >= 8 && normBody.includes(q)))) return true;
     }
   }
   return false;
 }
 
 // True when `review` was submitted at or before `verifiedAt` and an entry in the verifier's `### Maintainer comments`
-// section identifies `review` (by id, 7+ char commit SHA prefix, or quoted body) and marks it `respected` without negation.
-export function reviewRespectedByVerifier(review, verifierText, verifiedAt) {
+// section identifies `review` (by id, unique 7+ char commit SHA prefix, or quoted body) and marks it `respected`,
+// with no matching entry negated.
+export function reviewRespectedByVerifier(review, verifierText, verifiedAt, { allowCommitMatch = true } = {}) {
   if (!review || typeof review !== "object") return false;
   const submittedMs = Date.parse(review.submittedAt ?? "");
   const verifiedMs = Date.parse(verifiedAt ?? "");
   if (!Number.isFinite(submittedMs) || !Number.isFinite(verifiedMs) || submittedMs > verifiedMs) return false;
   const section = maintainerCommentsSection(verifierText);
   if (!section) return false;
+  let matchedPositive = false;
   for (const entry of splitSectionEntries(section)) {
-    if (!entryMatchesReview(entry, review)) continue;
-    if (/\brespected\b/i.test(entry) && !NEGATED_RESPECTED.test(entry)) return true;
+    if (!entryMatchesReview(entry, review, { allowCommitMatch })) continue;
+    if (NEGATED_RESPECTED.test(entry)) return false;
+    if (/\brespected\b/i.test(entry)) matchedPositive = true;
   }
-  return false;
+  return matchedPositive;
 }
 
 function parseTimelineOutput(prNum, raw) {
