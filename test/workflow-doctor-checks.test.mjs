@@ -31,6 +31,9 @@ test("depsCheck: a missing or stale npm install is a warning naming the setup co
   assert.match(stale.detail, /changed after the last install/);
   assert.equal(depsState({ commands: { test: "go test ./..." }, checks: {} }, files(all)), null, "a repository that never runs npm is not judged");
   assert.deepEqual(depsCheck({ commands: { test: "go test ./..." }, checks: {} }, files(new Set([]))), [], "no package.json: nothing to judge");
+  const warning = depsCheck({ testContainer: {} }, files(new Set(["go.mod", "web/package.json"])))[0];
+  assert.match(warning.detail, /testContainer.image.*testContainer.dockerfile.*host/);
+  assert.match(warning.fix, /testContainer.setup.*commands.setup/);
 });
 
 test("commandsTestCheck: an empty or blank commands.test is one warning with the fix; a set one is ok (#1850)", () => {

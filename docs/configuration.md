@@ -305,18 +305,20 @@ engine:
 
 `testSlots` does not affect the guard. It limits the full test runs of the implementers: `apm-flow test` runs `commands.test` in the checkout root, and it first waits for a free slot that all checkouts of the host share. Use a whole number of 0 or more. `0` turns the slot off. `null` gives one slot for each 6 cores, and at least 1. `CI` set also turns the slot off. When `commands.test` is empty, `apm-flow test` prints a warning, takes no slot and exits 0. See [Test slots](development.md#test-slots).
 
-The repository key `testContainer` in `.github/apm/config.yml` selects where `apm-flow test` runs `commands.test`. With the key, it runs the command in a Linux container, on a copy of the checkout that lives in the container. An empty mapping (`testContainer: {}`) is valid and uses the default image. Without the key, it runs the command on the host. The tests of some repositories cannot run in a Linux container, for example tests that need macOS or a host service. Such a repository sets no `testContainer`. The container runtime is a Docker-compatible CLI (`docker`). If no runtime answers, or the container does not start, `apm-flow test` prints one warning line that names the reason and runs the command on the host. The keys of `testContainer` tune the container:
+The repository key `testContainer` in `.github/apm/config.yml` selects where `apm-flow test` runs `commands.test`. With the key, it runs the command in a Linux container, on a copy of the checkout that lives in the container. An empty mapping (`testContainer: {}`) uses the default image if the root has a `package.json`. Without the key, it runs the command on the host. The tests of some repositories cannot run in a Linux container, for example tests that need macOS or a host service. Such a repository sets no `testContainer`. The container runtime is a Docker-compatible CLI (`docker`). If no runtime answers, or the container does not start, `apm-flow test` prints one warning line that names the reason and runs the command on the host. The keys of `testContainer` tune the container:
 
 ```yaml
 testContainer:
   image: node:22         # an image; or `dockerfile: path/in/repo/Dockerfile`, never both
-  setup: npm ci          # the install command; default: commands.setup, else `npm ci`
+  setup: npm ci          # the install command; default: commands.setup, else `npm ci` for a root package only
   outputs: [coverage]    # repository-relative paths that the kit copies back after the run
 ```
 
 The machine key `engine.hostLoad.testRunner` is removed and has no effect. While a machine file still holds it, the config gives a warning. Add `testContainer` to the repository config by PR. Then remove `engine.hostLoad.testRunner` with `apm-flow settings unset engine.hostLoad.testRunner` or `apm-flow profile unset <profile> engine.hostLoad.testRunner`. `apm-flow migrate` does not copy the key.
 
-With no `image` and no `dockerfile`, the kit builds `node:<major>` (from `engines.node` in `package.json`) with `git` and `python3`. See the container runner in [Test slots](development.md#test-slots).
+With a root `package.json` and no `image` and no `dockerfile`, the kit builds `node:<major>` (from `engines.node` in `package.json`) with `git` and `python3`. See the container runner in [Test slots](development.md#test-slots).
+
+Other roots, including those with only a nested package, need `testContainer.image` or `testContainer.dockerfile`. If you relied on Node, set the image explicitly. Set `testContainer.setup` or `commands.setup` if the image needs a dependency install. Otherwise the runner skips setup. Without an image or Dockerfile, doctor warns and the runner uses the host with a warning.
 
 Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: CPU 93% busy (limit 85%)`. The engine removes the pause when the CPU share and the load are back at 80% of their limits or less. The CPU share is the main limit: a test run starts many short processes, and they raise the load average far above the number of cores on a CPU that is not full. When the pause has held for 30 minutes, the engine tells you one time (`engine.host-overloaded`). A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 

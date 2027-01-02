@@ -258,11 +258,12 @@ export function commandArgv(command) {
 // The container options of `runTest` from a resolved config. The repository key `testContainer` (an empty mapping is
 // valid) selects the container runner: only the repository knows whether its tests can run in a Linux container. The
 // config fills `commands.setup` with "", so an empty value counts as not set: the install command is
-// `testContainer.setup`, else `commands.setup`, else `npm ci`.
-export function containerSettings(config) {
+// Only a root package.json selects the npm default.
+export function containerSettings(config, root = process.cwd()) {
   const own = config.testContainer;
   const container = own ?? {};
-  return { runner: own === undefined ? "host" : "container", container, setup: container.setup || config.commands?.setup || "npm ci" };
+  const fallback = fs.existsSync(path.join(root, "package.json")) ? "npm ci" : "";
+  return { runner: own === undefined ? "host" : "container", container, setup: container.setup || config.commands?.setup || fallback };
 }
 
 // The prepared container, or null after one warning line that names why the run goes on the host. `fell(reason)` gets the reason.
