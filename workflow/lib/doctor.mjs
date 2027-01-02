@@ -638,7 +638,7 @@ function quotaChecks(config, { dir, now }) {
     const lowWeekly = lowWeeklyThresholdTargets(config, targets);
     if (lowWeekly.length) {
       const list = lowWeekly.map((x) => `${x.target} (weekly ${x.weeklyAskPercent}% < session ${x.pausePercent}%)`).join(", ");
-      add(check("quota.weekly-threshold", false, `quota.weeklyAskPercent now pauses the provider until weekly reset: ${list}`, "raise quota.weeklyAskPercent (or quota.providers.<p>.weeklyAskPercent) via `apm-flow quota set` or the Machine page provider card to keep using the provider", "warn"));
+      add(check("quota.weekly-threshold", false, `quota.weeklyAskPercent now pauses the provider until weekly reset: ${list}`, "raise quota.weeklyAskPercent (or quota.providers.<p>.weeklyAskPercent) in settings.yml, via `apm-flow settings set`, or on the Machine page provider card to keep using the provider", "warn"));
     }
   }
   return results;

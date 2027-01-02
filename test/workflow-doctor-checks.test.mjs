@@ -226,6 +226,10 @@ test("runDoctor warns when weeklyAskPercent is below pausePercent (#2872)", () =
     assert.match(w.detail, /quota\.weeklyAskPercent now pauses the provider/);
     assert.match(w.detail, /claude \(weekly 50% < session 90%\)/);
     assert.match(w.fix, /raise quota\.weeklyAskPercent/);
+    assert.match(w.fix, /settings\.yml/);
+    assert.match(w.fix, /apm-flow settings set/);
+    assert.match(w.fix, /Machine page provider card/);
+    assert.doesNotMatch(w.fix, /quota set/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
