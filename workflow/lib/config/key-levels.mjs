@@ -7,7 +7,7 @@
 // config gives a fixed message, never the text of the exception.
 import os from "node:os";
 import path from "node:path";
-import { SCHEMA, HOME_FILES, homeOf, joinKey, nodeAt, splitKey } from "../../../shared/config-schema.mjs";
+import { SCHEMA, HOME_FILES, homeOf, isBelow, joinKey, nodeAt, splitKey } from "../../../shared/config-schema.mjs";
 import { ENV_NAME_PATTERN } from "../../../shared/mcp-config.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { configHome } from "../../../server/apm-paths.mjs";
@@ -171,7 +171,7 @@ function* repoLeaves(node = SCHEMA, parts = []) {
 function addRepoRows(rows, store, repoFile, rejected) {
   const byKey = new Map(rows.map((row) => [row.key, row]));
   for (const key of repoLeaves()) {
-    if (byKey.has(key)) continue;
+    if (byKey.has(key) || rows.some((row) => isBelow(row.key, key))) continue;
     const row = { ...baseRow(key, null, { layer: "repo", file: repoFile }, store), note: cleanText("not set", store, rejected) };
     rows.push(row);
     byKey.set(key, row);
@@ -183,7 +183,13 @@ function addRepoRows(rows, store, repoFile, rejected) {
       row.note = cleanText("This value is not from the default branch. The gates use no value.", store, rejected);
       continue;
     }
-    row.value = cleanValue(getIn(base.raw, key) ?? nodeAt(key).default, store, rejected);
+    const value = getIn(base.raw, key);
+    const source = value === undefined ? { layer: "kit" } : { layer: "repo", file: base.file };
+    Object.assign(row, baseRow(key, cleanValue(value ?? nodeAt(key).default, store, rejected), source, store));
+    row.file = cleanText(row.file, store, rejected);
+    if (key === "verification" && base.warnings?.length) {
+      row.note = cleanText("The capture gate ignores the base file while warnings remain.", store, rejected);
+    }
   }
 }
 

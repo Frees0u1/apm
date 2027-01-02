@@ -53,12 +53,22 @@ test("unset repository leaves and trust defaults without a recorded commit", () 
   assert.equal(m.keys().repoFile, ".github/apm.example.yml");
 });
 
+test("populated repository maps have child rows and no unset parent", () => {
+  const m = setup({ repoFile: REPO_FILE + "docSkills: {en: plain}\nchecks: {lint: npm run lint}\npermissions: {rules: {implementer: []}}\n" });
+  const result = m.keys();
+  for (const child of ["docSkills.en", "checks.lint", "permissions.rules.implementer"]) {
+    assert.ok(rowOf(result, child), child);
+    assert.equal(rowOf(result, child.slice(0, child.lastIndexOf("."))), undefined);
+  }
+});
+
 test("trust keys use the recorded commit even when the checkout differs", () => {
   const m = setup();
   const file = path.join(m.root, ".github/apm/config.yml");
   const git = (...args) => execFileSync("git", ["-c", "user.name=alice", "-c", "user.email=alice@example.org", ...args], { cwd: m.root, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
   fs.writeFileSync(file, REPO_FILE + "coreContracts: {paths: [base/**], tests: [test/**]}\nverification: [{name: base, paths: [src/**], artifact: proof, command: npm test}]\n");
+  fs.writeFileSync(path.join(m.root, ".github/apm.example.yml"), REPO_FILE);
   git("add", ".");
   git("commit", "-qm", "base");
   const sha = git("rev-parse", "HEAD");
@@ -69,14 +79,32 @@ test("trust keys use the recorded commit even when the checkout differs", () => 
   assert.deepEqual(rowOf(result, "coreContracts.paths").value, ["base/**"]);
   assert.deepEqual(rowOf(result, "coreContracts.tests").value, ["test/**"]);
   assert.equal(rowOf(result, "verification").value[0].name, "base");
+  assert.match(rowOf(result, "verification").note, /capture gate ignores the base file/);
+  assert.equal(rowOf(result, "coreContracts.paths").note, undefined);
   const linked = path.join(m.root, "linked");
   git("worktree", "add", "-q", "--detach", linked, sha);
-  fs.copyFileSync(file, path.join(linked, ".github/apm/config.yml"));
+  const linkedFile = path.join(linked, ".github/apm/config.yml");
+  fs.writeFileSync(linkedFile, REPO_FILE);
   const store = new ConfigStore({ root: linked, slug: SLUG, env: m.env });
   const local = configKeys(store);
   assert.equal(local.repoFile, ".github/apm/config.yml");
   for (const key of ["verification", "coreContracts.paths", "coreContracts.tests"]) {
-    assert.deepEqual(rowOf(local, key).value, rowOf(result, key).value);
+    assert.deepEqual(rowOf(local, key), rowOf(result, key));
+    assert.equal(rowOf(local, key).file, result.repoFile);
+    assert.equal(rowOf(local, key).level, "repo");
+    assert.equal(rowOf(local, key).layer, "repo");
+  }
+  fs.writeFileSync(file, REPO_FILE);
+  git("rm", "-q", ".github/apm.example.yml");
+  git("commit", "-qam", "empty base");
+  writeRepoBase(stateDirOf(SLUG, m.env), { branch: "main", sha: git("rev-parse", "HEAD") });
+  fs.writeFileSync(linkedFile, REPO_FILE + "coreContracts: {paths: [local/**]}\nverification: []\n");
+  const defaults = configKeys(store);
+  for (const key of ["verification", "coreContracts.paths"]) {
+    const row = rowOf(defaults, key);
+    assert.deepEqual(row.value, []);
+    assert.deepEqual([row.level, row.layer, row.file], ["kit", "kit", "kit"]);
+    assert.equal(row.note, undefined);
   }
   for (const secret of [m.root, os.homedir(), os.hostname()]) {
     if (secret.length > 3) assert.equal(JSON.stringify(result).includes(secret), false);
