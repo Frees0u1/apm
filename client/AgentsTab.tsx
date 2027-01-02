@@ -101,6 +101,8 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   // shows it. A feed that is not live shows no line (no old values, no error card); the host sample is optional.
   const [host, setHost] = useState<HostSample | null>(null);
   const hostFeed = useBoardSubscription(hostSample, { repo }, (e) => setHost(e));
+  // A feed that drops forgets its sample, so a reconnect shows nothing until the next push, never an old value.
+  if (hostFeed.status !== "live" && host !== null) setHost(null);
   const hostShown = hostFeed.status === "live" ? host : null;
 
   // The line before the one shown, so what is new between the two (a crate, a robot, a stamp, a shipped item) animates.

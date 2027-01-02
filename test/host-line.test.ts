@@ -33,6 +33,9 @@ test("sizes and rates round to a short figure", () => {
   assert.equal(value({ diskFree: 512e6 }, "disk"), "512 MB free");
   assert.equal(value({ diskFree: 45.67e9 }, "disk"), "45.7 GB free");
   assert.equal(value({ netIn: 12.6e6, netOut: 0 }, "net"), "↓13 ↑0.0 MB/s");
+  // The figure rounds before it picks its form: no "10.0" or "100.0".
+  assert.equal(value({ netIn: 9.96e6, netOut: 9.94e6 }, "net"), "↓10 ↑9.9 MB/s");
+  assert.equal(value({ diskFree: 99.96e9 }, "disk"), "100 GB free");
   assert.equal(value({ cpu: 100.4 }, "cpu"), "100%");
   assert.equal(value({ memUsed: 17e9 }, "mem"), "100%");
 });

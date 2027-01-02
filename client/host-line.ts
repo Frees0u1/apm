@@ -7,13 +7,14 @@ export type HostItem = { key: "cpu" | "mem" | "disk" | "net" | "io"; label: stri
 
 const MB = 1e6;
 const GB = 1e9;
-// A rate in MB/s: one decimal below 10, none above.
-const rate = (bytes: number) => { const v = bytes / MB; return v < 10 ? v.toFixed(1) : String(Math.round(v)); };
-// A size: GB with one decimal below 100, none above; MB below 1 GB.
+// A figure with one decimal below `limit` and none from it. It rounds first, so 9.96 is "10", not "10.0".
+const short = (v: number, limit: number) => { const r = Math.round(v * 10) / 10; return r < limit ? r.toFixed(1) : String(Math.round(r)); };
+// A rate in MB/s: one decimal below 10.
+const rate = (bytes: number) => short(bytes / MB, 10);
+// A size: GB with one decimal below 100; MB below 1 GB.
 const size = (bytes: number) => {
   if (bytes < GB) return `${Math.round(bytes / MB)} MB`; // eslint-disable-line apm/no-ui-literal -- SI unit symbol, the same in every language
-  const v = bytes / GB;
-  return `${v < 100 ? v.toFixed(1) : Math.round(v)} GB`; // eslint-disable-line apm/no-ui-literal -- SI unit symbol, the same in every language
+  return `${short(bytes / GB, 100)} GB`; // eslint-disable-line apm/no-ui-literal -- SI unit symbol, the same in every language
 };
 const pct = (v: number) => `${Math.round(Math.min(100, Math.max(0, v)))}%`;
 const both = (a: number | null, b: number | null): a is number => a !== null && b !== null;
