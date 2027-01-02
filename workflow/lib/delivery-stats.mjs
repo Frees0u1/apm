@@ -125,9 +125,9 @@ function addCosts({ get, keyOf, byRun }, transcripts) {
     const main = mainModel(t) ?? "unknown";
     const role = rec?.role ?? (CLASSES.includes(t.role) ? t.role : "unknown");
     const provider = rec?.provider ?? t.provider ?? "unknown";
-    const mainRow = rec ? keyOf(rec) : get(role, provider, main);
-    if (!rec) mainRow.runs++;
     const models = Object.entries(t.models ?? {});
+    const mainRow = rec && !models.length ? keyOf(rec) : get(role, provider, main);
+    if (!rec) mainRow.runs++;
     if (!models.length && t.costUsd != null) mainRow.costUsd = (mainRow.costUsd ?? 0) + t.costUsd;
     for (const [m, v] of models) {
       const row = m === main ? mainRow : get(role, provider, m);
