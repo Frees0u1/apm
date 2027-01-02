@@ -222,8 +222,8 @@ type CountField = "runs" | "plans" | "prs" | "merged" | "reviseRounds" | "review
 type CostField = "costUsd" | "costPerPlan" | "costPerMerged" | "costPerFinding" | "costPerBlocking";
 type RateField = "firstPass" | "rework" | "findingsPerReview" | "firstVerdictFail";
 // The id names the message keys stats.rm.col.<id> (the head) and stats.rm.say.<id> (the spoken name).
-export type ColId = "runs" | "plans" | "prs" | "merged" | "cost" | "costPerPlan" | "costPerMerged" | "costPerFinding" | "costPerBlocking" | "firstPass" | "rework" | "revise" | "reviews" | "findings" | "perReview" | "verifications" | "blocking" | "failRate";
-export type RoleCol =
+type ColId = "runs" | "plans" | "prs" | "merged" | "cost" | "costPerPlan" | "costPerMerged" | "costPerFinding" | "costPerBlocking" | "firstPass" | "rework" | "revise" | "reviews" | "findings" | "perReview" | "verifications" | "blocking" | "failRate";
+type RoleCol =
   | { id: ColId; kind: "count"; field: CountField }
   | { id: ColId; kind: "cost"; field: CostField }
   | { id: ColId; kind: "rate"; field: RateField; mean?: boolean };
@@ -240,7 +240,7 @@ export const ROLE_COLUMNS: Record<RoleKey, RoleCol[]> = {
   verifier: [C("verifications", "verifications"), M("cost", "costUsd"), M("costPerBlocking", "costPerBlocking"), C("blocking", "blocking"), R("failRate", "firstVerdictFail")],
   unknown: [C("runs", "runs"), M("cost", "costUsd")],
 };
-export const ROLE_ORDER: RoleKey[] = ["planner", "implementer", "reviewer", "verifier", "unknown"];
+const ROLE_ORDER: RoleKey[] = ["planner", "implementer", "reviewer", "verifier", "unknown"];
 
 // One cell. A null cost is "–", never $0.00; an unpriced row carries the star.
 export function roleCell(col: RoleCol, r: RoleModelRow): string {
@@ -253,7 +253,7 @@ export function roleCell(col: RoleCol, r: RoleModelRow): string {
 }
 
 // The same figure for a screen reader: a rate names its sample count, a missing figure is "none".
-export function roleSpoken(col: RoleCol, r: RoleModelRow, t: Translate): string {
+function roleSpoken(col: RoleCol, r: RoleModelRow, t: Translate): string {
   const text = roleCell(col, r);
   if (col.kind === "count") return text;
   if (col.kind === "cost") return text === "–" ? t("stats.agent.none") : text.replace("*", "");
