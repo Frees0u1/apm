@@ -5,13 +5,14 @@ import { privateContent } from "../../../server/github-privacy.mjs";
 import { COLLECTOR_ID as FAILURES_ID, FAILURES_VERSION } from "../failures.mjs";
 import { validateSample } from "../sample.mjs";
 import { ID, REPO, SAFE_PATH, SHA } from "../snapshot.mjs";
+import { replayable } from "./sources.mjs";
 
 export const CASE_VERSION = { major: 1, minor: 1 };
 export const CASE_KIND = "eva.case";
 export const CASES_KIND = "eva.cases";
 export const EXPECTED = ["detect", "clean"];
 export const SPLITS = ["train", "holdout"];
-export const EXCLUSION_REASONS = ["duplicate", "invalid", "no-control", "no-revision", "other-repository", "private-content"];
+export const EXCLUSION_REASONS = ["duplicate", "invalid", "no-control", "no-revision", "not-replayable", "other-repository", "private-content"];
 export const DEFAULT_HOLDOUT_PERCENT = 20;
 
 const VERSION = /^(\d{1,4})\.(\d{1,4})$/;
@@ -285,9 +286,10 @@ function groupsOf(entries) {
 // Freezes replay cases from Phase 1 output. Input:
 // - repository, environment: { node }. The caller gives the Node major version, so the freeze reads no process state.
 // - samples: delivery samples in any order (see sampleItems).
+// - canReplay: the replay source check, `replayable` from sources.mjs. A test passes another to cover a class that replay cannot run yet.
 // - failures: the result of rankFailures, or its candidates (see failureItems), and evidence: the result of parseRegressionEvidence.
 // Returns { v, kind, repository, cases, exclusions, counts }. The same input in any order gives the same result.
-export function freezeCases({ repository, environment, samples = [], failures = null, evidence = null, holdoutPercent = DEFAULT_HOLDOUT_PERCENT, privacy } = {}) {
+export function freezeCases({ repository, environment, samples = [], failures = null, evidence = null, holdoutPercent = DEFAULT_HOLDOUT_PERCENT, privacy, canReplay = replayable } = {}) {
   if (typeof repository !== "string" || !REPO.test(repository)) throw new Error("repository must be owner/name");
   if (!posInt(environment?.node)) throw new Error("environment.node must be a positive integer");
   splitOf("", { holdoutPercent });
@@ -296,7 +298,12 @@ export function freezeCases({ repository, environment, samples = [], failures = 
   const exclude = (raw, reason) => exclusions.push({ ref: `x-${hash(raw).slice(0, 16)}`, reason });
   const list = Array.isArray(failures) ? failures : failures?.candidates;
   const candidates = Array.isArray(list) ? list : [];
-  const items = [...sampleItems(readSamples(samples, repository, privacy, exclude), environment), ...failureItems(candidates, evidence, environment, exclude)];
+  // Replay reads the same list (replay.mjs, replayableCase): an item that replay cannot run is no case.
+  const items = [...sampleItems(readSamples(samples, repository, privacy, exclude), environment), ...failureItems(candidates, evidence, environment, exclude)].filter((it) => {
+    if (canReplay({ detector: it.environment.detector.id, input: it.input.kind, class: it.class }) === null) return true;
+    exclude(it.raw, "not-replayable");
+    return false;
+  });
   const entries = claimCases(items, repository, exclude);
   const groups = groupsOf(entries);
 

@@ -17,7 +17,7 @@ const AT = ["2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00
 function sample(path, cls, r, over = {}) {
   const rec = {
     v: "1.0", kind: "eva.sample", source: "snapshot", domain: "backend", size: "M", repository: REPO,
-    detector: { id: "hotspot", version: "0.1.0" }, class: cls, target: { path }, evidence: [],
+    detector: { id: "doc-links", version: "0.1.0" }, class: cls, target: { path }, evidence: [],
     observation: { at: AT[r], revision: R[r] }, input: { kind: "eva.snapshot", v: 1 }, ...over,
   };
   rec.id = sampleId(rec);
@@ -37,6 +37,8 @@ const SAMPLES = [
   symSample("b.mjs", "g", "slow", 2, { evidence: ["issue-7"] }),
 ];
 const freeze = (over = {}) => freezeCases({ repository: REPO, environment: ENV, samples: SAMPLES, privacy: PRIVACY, ...over });
+// The failure pairing tests use a check that replays every class: the `failures` entry of the source list has no class yet.
+const ANY = () => null;
 const detects = (r) => r.cases.filter((c) => c.expected === "detect");
 
 function goodCase() {
@@ -52,7 +54,7 @@ const errorsOf = (rec) => {
 test("AC-1: the module imports no engine code and reads no file, network, clock or process state", () => {
   const src = fs.readFileSync(new URL("../scripts/eva/experiments/cases.mjs", import.meta.url), "utf8");
   const specs = [...src.matchAll(/^import\s[^;]*?from\s*["']([^"']+)["']/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(specs, ["../../../server/github-privacy.mjs", "../failures.mjs", "../sample.mjs", "../snapshot.mjs", "node:crypto"]);
+  assert.deepEqual(specs, ["../../../server/github-privacy.mjs", "../failures.mjs", "../sample.mjs", "../snapshot.mjs", "./sources.mjs", "node:crypto"]);
   assert.doesNotMatch(src, /node:(fs|net|http|https|child_process|os)|\bfetch\(|Date\.now|new Date\(|process\.|import\(/);
   assert.doesNotMatch(src, /workflow\/lib/);
 });
@@ -61,7 +63,7 @@ test("AC-2: a frozen case pins repository, base, environment, input and expected
   const c = goodCase();
   assert.equal(c.repository, REPO);
   assert.match(c.base, /^[0-9a-f]{40}$/);
-  assert.deepEqual(c.environment, { node: 22, detector: { id: "hotspot", version: "0.1.0" }, input: { kind: "eva.snapshot", v: 1 } });
+  assert.deepEqual(c.environment, { node: 22, detector: { id: "doc-links", version: "0.1.0" }, input: { kind: "eva.snapshot", v: 1 } });
   assert.equal(c.input.kind, "eva.sample");
   assert.deepEqual(EXPECTED, ["detect", "clean"]);
   assert.deepEqual(SPLITS, ["train", "holdout"]);
@@ -143,7 +145,7 @@ test("AC-3 (#2940): a failure case stores the class of its candidate", () => {
   const sha = "a".repeat(40);
   const ctrl = "b".repeat(40);
   const evidence = { records: [{ kind: "eva.revert", pr: 5, evidence: `sha:${ctrl}` }] };
-  const r = freezeCases({ repository: REPO, environment: ENV, failures: [{ class: "regression", evidence: [`sha:${sha}`, "pr-5"] }], evidence, privacy: PRIVACY });
+  const r = freezeCases({ repository: REPO, environment: ENV, failures: [{ class: "regression", evidence: [`sha:${sha}`, "pr-5"] }], evidence, privacy: PRIVACY, canReplay: ANY });
   assert.equal(r.cases.length, 2);
   assert.ok(r.cases.every((c) => c.class === "regression"));
 });
@@ -203,7 +205,7 @@ test("AC-3: a failure candidate needs a sha: evidence ID, and a control comes fr
     { class: "ci-repeated", issues: [8], evidence: ["issue-8", "pr-8", sha(6)] },
   ];
   const evidence = { records: [{ kind: "eva.revert", pr: 4, evidence: sha(7), at: "2026-12-05T00:00:00.000Z" }, { kind: "eva.regression", pr: 8, evidence: sha(9), at: "2026-12-05T00:00:00.000Z" }] };
-  const r = freezeCases({ repository: REPO, environment: ENV, samples: [], failures, evidence, privacy: PRIVACY });
+  const r = freezeCases({ repository: REPO, environment: ENV, samples: [], failures, evidence, privacy: PRIVACY, canReplay: ANY });
   assert.equal(detects(r).length, 1, "only the candidate with a revert record has a control");
   const d = detects(r)[0];
   assert.equal(d.base, rev(5));
@@ -258,11 +260,11 @@ test("AC-5: two freezes of the same input, also in shuffled order, are byte-iden
   ];
   const evidence = { records: [{ kind: "eva.revert", pr: 8, evidence: `sha:${rev(9)}`, at: "2026-12-05T00:00:00.000Z" }, { kind: "eva.revert", pr: 4, evidence: `sha:${rev(8)}`, at: "2026-12-05T00:00:00.000Z" }] };
   const junk = [{ nonsense: true }, undefined, symSample("a.mjs", "f", "churn", 0, { evidence: ["pr-9"] })];
-  const run = (samples, f, ev) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples: [...samples, ...junk], failures: f, evidence: ev, privacy: PRIVACY }));
+  const run = (samples, f, ev) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples: [...samples, ...junk], failures: f, evidence: ev, privacy: PRIVACY, canReplay: ANY }));
   const a = run(SAMPLES, failures, evidence);
   assert.equal(run(SAMPLES, failures, evidence), a);
   assert.equal(a.length > 100, true);
-  const ordered = (samples) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples, failures: [...failures].reverse(), evidence: { records: [...evidence.records].reverse() }, privacy: PRIVACY }));
+  const ordered = (samples) => JSON.stringify(freezeCases({ repository: REPO, environment: ENV, samples, failures: [...failures].reverse(), evidence: { records: [...evidence.records].reverse() }, privacy: PRIVACY, canReplay: ANY }));
   assert.equal(ordered([...SAMPLES, ...junk]), ordered([...SAMPLES, ...junk].reverse()));
   assert.equal(ordered([...SAMPLES, ...junk]), a);
   // Control: a different input gives different bytes.
@@ -292,7 +294,7 @@ test("a failure candidate with more than one PR has no control, so no pair compa
   const records = [{ kind: "eva.revert", pr: 4, evidence: sha(8), at: "2026-12-05T00:00:00.000Z" }];
   const two = { class: "ci-repeated", issues: [4, 8], evidence: ["issue-4", "issue-8", "pr-4", "pr-8", sha(1), sha(9)] };
   const one = { class: "ci-repeated", issues: [4], evidence: ["issue-4", "pr-4", sha(1)] };
-  const run = (c) => freezeCases({ repository: REPO, environment: ENV, failures: [c], evidence: { records }, privacy: PRIVACY });
+  const run = (c) => freezeCases({ repository: REPO, environment: ENV, failures: [c], evidence: { records }, privacy: PRIVACY, canReplay: ANY });
   assert.equal(run(two).counts.byReason["no-control"], 1);
   assert.equal(run(two).cases.length, 0);
   assert.equal(detects(run(one)).length, 1, "control: one PR with its own revert record gives a pair");
@@ -302,7 +304,7 @@ test("a failure keeps its ref, case ids and split when a later window adds an is
   const sha = (n) => `sha:${rev(n)}`;
   const records = [{ kind: "eva.revert", pr: 4, evidence: sha(8), at: "2026-12-05T00:00:00.000Z" }];
   const freezeOf = (issues) => freezeCases({
-    repository: REPO, environment: ENV, failures: [{ class: "ci-repeated", issues, evidence: ["pr-4", ...issues.map((i) => `issue-${i}`), sha(1)] }], evidence: { records }, privacy: PRIVACY,
+    repository: REPO, environment: ENV, failures: [{ class: "ci-repeated", issues, evidence: ["pr-4", ...issues.map((i) => `issue-${i}`), sha(1)] }], evidence: { records }, privacy: PRIVACY, canReplay: ANY,
   });
   const a = detects(freezeOf([4]))[0];
   const b = detects(freezeOf([4, 12]))[0];
@@ -310,6 +312,27 @@ test("a failure keeps its ref, case ids and split when a later window adds an is
   assert.equal(a.id, b.id);
   assert.equal(a.pair, b.pair);
   assert.equal(a.split, b.split);
+});
+
+test("AC-2 (#2944): a sample of a detector that replay cannot run gives no case and a counted not-replayable exclusion", () => {
+  assert.ok(EXCLUSION_REASONS.includes("not-replayable"));
+  const other = SAMPLES.map((s) => sample(s.target.path, s.class, R.indexOf(s.observation.revision), { target: s.target, evidence: s.evidence, detector: { id: "review-outcomes", version: "0.1.0" } }));
+  const r = freeze({ samples: other });
+  assert.equal(r.cases.length, 0);
+  assert.equal(r.counts.byReason["not-replayable"], r.exclusions.length);
+  assert.ok(r.exclusions.length > 0 && r.exclusions.every((x) => x.reason === "not-replayable"));
+  assert.equal(r.counts.candidates, r.counts.cases + r.counts.excluded);
+  assert.ok(freeze().cases.length > 0, "a doc-links sample still gives cases");
+});
+
+test("AC-3 (#2944): a failure candidate with a sha: base is not-replayable while the failures entry replays no class", () => {
+  const sha = `sha:${rev(5)}`;
+  const records = [{ kind: "eva.revert", pr: 5, evidence: `sha:${rev(6)}` }];
+  const args = { repository: REPO, environment: ENV, failures: [{ class: "regression", evidence: [sha, "pr-5"] }], evidence: { records }, privacy: PRIVACY };
+  const r = freezeCases(args);
+  assert.equal(r.cases.length, 0);
+  assert.deepEqual(r.exclusions.map((x) => x.reason), ["not-replayable"]);
+  assert.equal(freezeCases({ ...args, canReplay: ANY }).cases.length, 2, "the pairing code works when a class replays");
 });
 
 test("the freeze needs a repository and a Node major version from the caller", () => {
