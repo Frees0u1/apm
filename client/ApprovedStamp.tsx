@@ -10,7 +10,7 @@ import { useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue } from "./motion";
 import { radius, space, type } from "./tokens";
 
-export const STAMP_TILT = -8; // degrees at rest
+const STAMP_TILT = -8; // degrees at rest
 
 // The stamp and the one text that names the approver for a screen reader; put it first in a relatively positioned, clipped
 // container, so the content draws over it.
@@ -23,7 +23,7 @@ export function StampLayer({ stamp, label, animate }: { stamp: Stamp; label: str
   );
 }
 
-export function ApprovedStamp({ stamp, animate = false }: { stamp: Stamp; animate?: boolean }) {
+function ApprovedStamp({ stamp, animate = false }: { stamp: Stamp; animate?: boolean }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
   const progress = useAnimatedValue(animate ? 0 : 1);
