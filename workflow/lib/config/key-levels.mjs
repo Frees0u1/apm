@@ -172,7 +172,7 @@ export function configKeys(store, { primary, env = process.env } = {}) {
     const win = chain.at(-1);
     if (win.replaced) continue;
     const value = getIn(r.config, key);
-    const made = rowsOf(key, key === "maintainers" ? resolveMaintainers(value ?? [], store.slug) : value, win, store, ctx);
+    const made = rowsOf(key, key === "maintainers" && Array.isArray(value) ? resolveMaintainers(value, store.slug) : value, win, store, ctx);
     // The row shows the logins; the note tells a reader that the file keeps the placeholder.
     if (key === "maintainers" && Array.isArray(value) && value.includes("@owner")) for (const row of made) row.note = MAINTAINERS_NOTE;
     rows.push(...made);
