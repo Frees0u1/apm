@@ -46,6 +46,13 @@ export function quietRow(quiet: QuietState, t: Translate, timeZone?: string): { 
   return { title, meta, chip: reason, a11y: t("engine.quietReasonA11y", { reason: meta ? `${reason}, ${meta}` : reason }) };
 }
 
+// A Supervisor says part with no content: blank, a leading word "nothing", or a whole value of none, -, 无, 没有 or 暂无.
+// "no autopilot rights" and "没有自动驾驶权限" say something, so they stay.
+export function saysNothing(text: string): boolean {
+  const v = text.trim().toLowerCase();
+  return v === "" || /^nothing(?![\p{L}\p{N}_])/u.test(v) || ["none", "-", "无", "没有", "暂无"].includes(v);
+}
+
 export type FoldKey = "provider";
 
 // The Engine rows that fold into the Details row on compact. Wide folds nothing. Machine rows

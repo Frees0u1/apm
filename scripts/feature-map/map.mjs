@@ -254,7 +254,7 @@ export const GROUPS = [
 
   // ── APM ──────────────────────────────────────────────────────
   { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", '{t("supervisor.outbox.title")}']] },
-  { view: "APM row", file: "panel-kit.tsx", component: "Row", controls: [["Row", "{p.label}"]] },
+  { view: "APM row", file: "panel-kit.tsx", component: "Row", note: "**APM › Supervisor says** uses this row for `Now`, `Stuck` and `Needs you`, with the label first. Parts with no content fold into one **Nothing** row.", controls: [["Row", "{p.label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", '{t("engine.banner.copyFix")}'], ["Create new supervisor", '{t("engine.banner.createSupervisorA11y")}'], ["Bind this chat", '{t("engine.banner.bindChatA11y")}']] },
   { view: "Engine control", file: "EngineChips.tsx", component: "EngineChips", controls: [["Attention chip", '{t(ACTION_A11Y[action], { label: x.label })}']] },
   {

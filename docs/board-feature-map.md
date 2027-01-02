@@ -819,6 +819,8 @@ Component `SupervisorOutbox` in `client/SupervisorOutbox.tsx`.
 
 Component `Row` in `client/panel-kit.tsx`.
 
+**APM › Supervisor says** uses this row for `Now`, `Stuck` and `Needs you`, with the label first. Parts with no content fold into one **Nothing** row.
+
 | Name | Kind |
 |---|---|
 | APM row › Row | control |
