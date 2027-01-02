@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { readRepoBase } from "../workflow/lib/config/repo-base.mjs";
+import { resetGuessWarnings } from "../workflow/lib/default-branch.mjs";
 import { checkoutDir, checkoutState, ensureCheckout, pruneCheckouts } from "../workflow/lib/engine/checkouts.mjs";
 import { createLauncher } from "../workflow/lib/engine/launcher.mjs";
 import { createRun, newRun } from "../workflow/lib/engine/runs.mjs";
@@ -200,6 +201,8 @@ test("checkout: stale detached checkout is refreshed to the requested head and u
 test("checkout: a call with a base and no branch writes no guess warning; with neither it reads origin/HEAD", (t) => {
   const { root, dir, main } = repo(t);
   const lines = [];
+  // Earlier cases may have warned already; the once-per-place memory would hide a false warning here.
+  resetGuessWarnings();
   t.mock.method(process.stderr, "write", (s) => { lines.push(String(s)); return true; });
   ensureCheckout(root, dir, "w1", { pr: 30, base: "main" });
   assert.deepEqual(lines, []);

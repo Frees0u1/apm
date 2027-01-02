@@ -14,6 +14,9 @@ export function originHead(root) {
   return heads.get(root);
 }
 
+// Forget which places already warned, so a test sees each warning again.
+export const resetGuessWarnings = () => warned.clear();
+
 // `known` when set. Otherwise "main", with one warning on stderr for each `where`.
 export function branchOrGuess(known, where) {
   if (known) return known;
