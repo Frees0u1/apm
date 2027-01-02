@@ -29,12 +29,16 @@ const statusOf = (state, note = null, at = null, extra = null) => ({
 // is `kit.forYou.supervisor.skipped` after a skip ack, else `kit.forYou.supervisor.approveFailed.<code>` of the gate code (`other` for a
 // code that is unknown or missing, as in an older outcome).
 export const SUPERVISOR_SKIP_NOTE = { key: "kit.forYou.supervisor.skipped", text: "The supervisor did not approve: {reason}. Review this PR." };
+export const SUPERVISOR_CHANGES_REQUESTED_REVIEW_NOTE = {
+  key: "kit.forYou.supervisor.approveFailed.changes-requested-review",
+  text: "{reviewer} requested changes on {head}. Approve this head, or dismiss the review.",
+};
 export const SUPERVISOR_FAILED_NOTES = {
   "verifier-proof": "The verifier proof is stale. Review this PR or wait for a new verifier run.",
   "head-moved": "The PR head moved while the supervisor approved it. Review the new head.",
   checks: "A check is not green. Wait for the checks, or review this PR.",
   "not-mergeable": "The PR has a conflict and cannot merge. Resolve it, then review this PR.",
-  "changes-requested": "The PR has requested changes. Resolve them, then review this PR.",
+  "changes-requested": "The PR has a change request. Approve this head, or dismiss the review.",
   "already-approved": "A maintainer approved this head already. The engine merges it.",
   "self-authored": "The supervisor account wrote this PR and cannot approve it. Approve it yourself.",
   "core-contract": "The core-contract check failed. See the details for the reason and review this PR.",
@@ -73,6 +77,17 @@ function skipStatus(skipApproval, ackReason, at) {
 
 function failedPrStatus(outcome) {
   const code = Object.hasOwn(SUPERVISOR_FAILED_NOTES, outcome.code) ? outcome.code : "other";
+  if (code === "changes-requested" && typeof outcome.vars?.reviewer === "string" && outcome.vars.reviewer && typeof outcome.vars?.head === "string" && outcome.vars.head) {
+    const reviewer = outcome.vars.reviewer;
+    const head = outcome.vars.head;
+    const text = SUPERVISOR_CHANGES_REQUESTED_REVIEW_NOTE.text
+      .replace("{reviewer}", () => reviewer)
+      .replace("{head}", () => head);
+    return statusOf("failed", text, outcome.at ?? null, {
+      noteMsg: { key: SUPERVISOR_CHANGES_REQUESTED_REVIEW_NOTE.key, vars: { reviewer, head } },
+      details: outcome.note ?? null,
+    });
+  }
   return statusOf("failed", SUPERVISOR_FAILED_NOTES[code], outcome.at ?? null, {
     noteMsg: { key: `kit.forYou.supervisor.approveFailed.${code}` },
     details: outcome.note ?? null,
