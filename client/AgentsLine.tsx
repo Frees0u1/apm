@@ -238,7 +238,7 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
           <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>{t("agents.booth.engine")}</Text>
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneText(tone) }}>{word}</Text>
         </View>
-        {chips.length ? <EngineChips chips={chips} label={facts} onAction={onAction} /> : null}
+        <EngineChips chips={chips} subtitle={head?.subtitle} tick={head?.tick} label={facts} onAction={onAction} />
       </View>
       {repo.length || supervisor ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
