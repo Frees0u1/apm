@@ -29,16 +29,28 @@ strong{display:block;font-weight:600}
 em{font-style:normal;color:var(--blue)}
 summary{cursor:pointer;color:var(--blue);padding:10px 0}
 footer{justify-content:flex-end;margin:24px 0}
-output{margin-right:auto}
+.editor{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.editor select{max-width:170px}
+.editor input{max-width:110px;min-width:0;font:inherit;color:inherit; background:var(--soft);border:1px solid var(--line);padding:8px;border-radius:8px}
+.editor input[type=number]{width:50px;text-align:center}
+.editor input[type=range]{accent-color:var(--blue);padding:0}
+.editor button{min-width:36px}
+.editor [role=switch]{width:44px;height:26px;border-radius:20px;padding:3px;background:var(--muted)}
+.editor [role=switch]::before{content:"";display:block;width:20px;height:20px;background:white;border-radius:50%;transition:transform 150ms ease-out}
+.editor [aria-checked=true]{background:var(--blue)}
+.editor [aria-checked=true]::before{transform:translateX(18px)}
+.editor+small{margin-top:5px}
+article:has([data-dirty]) strong{color:var(--blue)}
 #save{background:var(--blue);color:var(--paper)}
 button:disabled{color:var(--muted);background:var(--soft);cursor:default}
 @media(max-width:650px){
  main{padding:16px}nav{gap:0}a{padding:9px}
- article{grid-template-columns:1fr auto;gap:8px}
+ article{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:8px}
  article>div:nth-child(2){grid-column:1/-1;grid-row:2}
- header{padding:12px 16px}select{font-size:16px}
+ header{padding:12px 16px}select,.editor input{font-size:16px}
+ .editor input[type=number]{width:44px}
 }
-@media(prefers-reduced-motion:reduce){*{transition:none!important;transform:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::before{transition:none!important}button:active{transform:none}}
 </style>
 <header><b id="project">acme/widgets</b><span>Proposal</span></header>
 <main>
@@ -66,27 +78,65 @@ const file = '.github/apm/config.yml'
 const settings = 'settings.yml'
 const profile = 'profiles/claude-only.yml'
 const kit = 'shared/config-schema.mjs'
-const row = (name,value,source,key,action='Read only',target='') => `
+const choices = {
+ 'report.language':['English','简体中文'],
+ 'report.timeZone':['Asia/Tokyo','UTC','Europe/Berlin','Host default'],
+ Profile:['claude-only','default','balanced']
+}
+function editor(name,key,value){
+ const draft = changes.get(key) ?? value
+ const attrs = 'data-key="'+key+'" aria-label="'+name+'"'
+ const options = choices[key] || choices[name]
+ if(options) return `<select ${attrs}>${options.map(option=>`<option ${draft===option?'selected':''}>${option}</option>`).join('')}</select>`
+ if(value==='Off') return `<button role="switch" ${attrs} aria-checked="${draft==='On'}"></button>`
+ if(key.startsWith('dispatch.capacity.')){
+   return `<button data-step="-1" aria-label="Decrease ${name}">−</button>
+   <input type="number" min="0" step="1" ${attrs} value="${draft}">
+   <button data-step="1" aria-label="Increase ${name}">+</button>`
+ }
+ if(key==='quota.pausePercent') return `<input type="range" min="1" max="100" ${attrs} value="${draft}"><output>${draft}%</output>`
+ const safe = draft.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
+ return `<input ${attrs} value="${safe}">`
+}
+const row = (name,value,source,key,action='Read only',target='',initial=value) => `
 <article><div><strong>${name}</strong>${value}</div>
 <div><small>${source}</small><code>${key}</code></div>
-<div>${target ? '<button data-key="'+key+'">Edit</button><small>Save to '+target+'</small>' : action}</div></article>`
+<div>${target ? '<div class="editor" '+(changes.has(key)?'data-dirty':'')+'>'+editor(name,key,initial)+'</div><small>Save to '+target+'</small>' : action}</div></article>`
 const routes = {settings:'machine','apm-config':'runs','settings-about':'repository','settings-permissions':'permissions'}
 const state = new URLSearchParams(location.search).get('state') || ''
 document.documentElement.toggleAttribute('data-dark',state.endsWith('-dark'))
 const changes = new Map()
-document.addEventListener('click',event=>{
- const key = event.target.dataset.key
- if(!key) return
- const target = event.target.nextElementSibling.textContent
- const value = prompt(key+' — '+target,changes.get(key)||'')
- if(value?.trim()) changes.set(key,value)
+function stage(control,value){
+ const key = control.dataset.key
+ changes.set(key,value)
+ control.closest('.editor').setAttribute('data-dirty','')
  get('save').disabled = get('discard').disabled = !changes.size
  get('save').textContent = 'Review and save ('+changes.size+')'
+}
+document.addEventListener('click',event=>{
+ const button = event.target
+ if(button.matches('[role=switch]')){
+   const on = button.getAttribute('aria-checked') !== 'true'
+   button.setAttribute('aria-checked',on)
+   stage(button,on?'On':'Off')
+ }
+ if(button.dataset.step){
+   const input = button.parentElement.querySelector('input')
+   input.stepUp(Number(button.dataset.step))
+   stage(input,input.value)
+ }
+})
+document.addEventListener('input',event=>{
+ const control = event.target
+ if(!control.dataset.key) return
+ if(control.type==='range') control.nextElementSibling.textContent = control.value+'%'
+ if(control.validity.valid && control.value.trim()) stage(control,control.value)
 })
 get('discard').onclick = ()=>{
  changes.clear()
  get('save').disabled = get('discard').disabled = true
  get('save').textContent = 'Review and save'
+ render()
 }
 get('save').onclick = ()=>alert([...changes].map(([key,value])=>key+' → '+value).join('\n')+'\nPreview only')
 function render(){
@@ -108,9 +158,9 @@ function render(){
    row('Webhook secret','Not set','Paseo · Board','webhook.secret')
  const runs = '<h2>Run settings</h2>'+
    row('Profile','claude-only',settings,'profiles.repos.'+repo,'','settings.yml')+
-   row('Implementers','2 <small>Override until 18:00 · Profile 5</small>',dir+'runtime.json','dispatch.capacity.implementer','',profile)+
+   row('Implementers','2 <small>Override until 18:00 · Profile 5</small>',dir+'runtime.json','dispatch.capacity.implementer','',profile,'5')+
    row('Planner','1',profile,'dispatch.capacity.planner','',profile)+
-   row('Quota pause','90%',settings,'quota.pausePercent','',settings)+
+   row('Quota pause','90%',settings,'quota.pausePercent','',settings,'90')+
    row('Eva','Off',settings,scope+'experiments.eva','Edit by hand')
  get('content').innerHTML = level==='kit' ? '<h2>Kit defaults</h2>'+
    row('Implementers','5',kit,'dispatch.capacity.implementer')+
@@ -120,7 +170,7 @@ function render(){
    focus==='runs'||focus==='profile' ? runs+board : board+runs
  get('permissions').hidden = level !== 'machine'
  get('permissions').open = focus==='permissions'
- if(focus==='profile') get('content').querySelector('button').focus()
+ if(focus==='profile') get('content').querySelector('select').focus()
  if(focus==='permissions') get('content').innerHTML = ''
  get('permissions').querySelector('summary').textContent = focus==='permissions' ? 'Rules for '+repo : 'Permissions'
  get('rules').innerHTML = ['Allow','Ask','Deny'].map((decision,index)=>{

@@ -40,6 +40,14 @@ Show rules by role and decision. Keep broker order within each owner. Show Allow
 - This machine holds local entries, grants and rules in permissions.yml, legacy profile rules and temporary runtime decisions. Show the actual source. Keep Revoke and confirmation for grants. Use the override controls for temporary decisions.
 - Add entry, Edit and Remove apply to local entries. Confirm removal. The sheet keeps decision, role, scope, pattern, expiry, reason, match preview, Cancel and Save. For a shared scope show the PR route. Keep the existing restrictions on each field.
 
+## Control choices
+
+Use switches for the sidebar, notifications, web board and public access. Use a list for language, time zone and profile. Offer the host default in the time zone list. Use a text field for a path or a rule pattern and a number field for a port.
+
+For capacity, use a number field with minus and plus buttons. A slider would impose a maximum. For quota, use a slider with the percentage next to it. The range is 1 to 100.
+
+Keep the effective value on the left. The control on the right shows the draft. For example, an override can keep two implementers active while the profile field shows five. The prototype stages sample changes for review. The live board keeps the save actions in the control map.
+
 ## Layout and motion
 
-The main view is 1280 × 800. The maintainer can compare the source and save target in one row. At 390 × 844 the path wraps below the value and action. Use system text, muted paths in monospace and the board's blue accent for the active group. Keep the page still on entry. The group underline changes in 130 ms and the button press takes 120 ms. Reduced motion removes both transitions and the press scale.
+The main view is 1280 × 800. The maintainer can compare the source and save target in one row. At 390 × 844 the path wraps below the value and action. Use system text, muted paths in monospace and the board's blue accent for the active group. Keep the page still on entry. The group underline changes in 130 ms. The button press takes 120 ms. The switch moves in 150 ms. Reduced motion applies each state at once and removes the press scale.
