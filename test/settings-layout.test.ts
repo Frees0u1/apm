@@ -167,6 +167,21 @@ test("groupLevelRows groups Repository and Kit keys by purpose and routes unknow
   assert.equal(groupOfKey("unmappedFutureKey"), "other");
 });
 
+test("bare map keys group into their purpose group with localized labels in en and zh-CN", () => {
+  const i18n = createI18n([en, zhCN]);
+  assert.equal(groupOfKey("checks"), "verification");
+  assert.equal(groupOfKey("docSkills"), "docs");
+  assert.equal(groupOfKey("permissions.rules"), "permissions");
+  assert.equal(keyLabel("checks", i18n.t), "Repository checks");
+  assert.equal(keyLabel("docSkills", i18n.t), "Document writing skills");
+  assert.equal(keyLabel("permissions.rules", i18n.t), "Permission rules");
+
+  i18n.setLanguage("zh-CN");
+  assert.equal(keyLabel("checks", i18n.t), "仓库检查");
+  assert.equal(keyLabel("docSkills", i18n.t), "文档写作技能");
+  assert.equal(keyLabel("permissions.rules", i18n.t), "权限规则");
+});
+
 test("groupTipContent and keyLabel localize in en and zh-CN including dynamic keys and Other group", () => {
   const i18n = createI18n([en, zhCN]);
   const repoTipEn = groupTipContent("contracts", "repo", ".github/apm/config.yml", i18n.t);
@@ -177,6 +192,8 @@ test("groupTipContent and keyLabel localize in en and zh-CN including dynamic ke
   const otherTipEn = groupTipContent("other", "kit", undefined, i18n.t);
   assert.equal(otherTipEn.title, "Other");
   assert.equal(otherTipEn.rows.length, 2);
+  assert.doesNotMatch(otherTipEn.rows[1][1], /Override in This machine/);
+  assert.match(otherTipEn.rows[1][1], /no change path/i);
 
   assert.equal(keyLabel("coreContracts.paths", i18n.t), "Core contract paths");
   assert.equal(keyLabel("checks.lint", i18n.t), "Check: lint");
@@ -228,10 +245,24 @@ test("formatReadOnlyValue formats lists, empty values, objects, booleans, and re
     formatReadOnlyValue({ key: "docPaths", value: ["docs/**", "README*"] }, i18n.t),
     { kind: "chips", items: ["docs/**", "README*"], mono: true },
   );
-  // Object lists render as readable lines without JSON braces.
+  // Object lists render as readable lines without JSON braces or dropped fields.
   assert.deepEqual(
     formatReadOnlyValue({ key: "verification", value: [{ name: "screenshots", paths: ["client/**"], command: "npm run screenshots" }] }, i18n.t),
-    { kind: "lines", items: ["screenshots (client/**)"] },
+    { kind: "lines", items: ["screenshots (client/**) · command: npm run screenshots"] },
+  );
+  assert.deepEqual(
+    formatReadOnlyValue({
+      key: "labels",
+      value: [{ name: "Backlog", group: "state", color: "cfd3d7", description: "OK to schedule", aliases: ["Icebox"] }],
+    }, i18n.t),
+    { kind: "lines", items: ["Backlog (state) · color: cfd3d7 · description: OK to schedule · aliases: Icebox"] },
+  );
+  assert.deepEqual(
+    formatReadOnlyValue({
+      key: "review.domains",
+      value: [{ name: "frontend", paths: ["client/**"], focus: "UI and a11y" }],
+    }, i18n.t),
+    { kind: "lines", items: ["frontend (client/**) · focus: UI and a11y"] },
   );
   assert.deepEqual(
     formatReadOnlyValue({ key: "worktreeSeeds", value: [{ path: "node_modules", lockfiles: ["package-lock.json"] }] }, i18n.t),

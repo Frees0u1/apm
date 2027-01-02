@@ -10,7 +10,7 @@ import { bannerRoles, MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-acti
 import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
 import { linkKeyHandler, type KeyEv } from "./link-key";
-import { issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipData } from "./info-tip";
+import { infoTipRows, issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipData } from "./info-tip";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { clampPercent, PERCENT_ACTION_STEP, PERCENT_MAX, PERCENT_MIN, percentAt, percentStep, SLIDER_THUMB, thumbCenter } from "./thresholds";
 import { hoverStep, linkColor } from "./tint";
@@ -746,14 +746,7 @@ export function InfoTip({ id, content }: { id?: string; content: InfoTipData }) 
   const panelC = ui.c;
   const tipTouchReach = space[2] + optical;
   const label = t("kit.definitionA11y", { title: content.title });
-  const rows: readonly (readonly [string, string])[] = "rows" in content
-    ? content.rows
-    : [
-      [t("kit.tipCounts"), content.counts],
-      [t("kit.tipSource"), content.source],
-      [t("kit.tipWindow"), content.window],
-      [t("kit.tipDenominator"), content.denominator],
-    ];
+  const rows = infoTipRows(content, t);
   return (
     <View ref={triggerRef} collapsable={false}>
       {/* On touch (phone web and native), expand Press to 44 x 44 with -10 margin so layout and the drawn 24 x 24 circle stay unchanged; react-native-web ignores hitSlop. */}

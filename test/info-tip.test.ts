@@ -151,11 +151,8 @@ test("client/kit.tsx exports InfoTip and IssueLink with the required accessibili
   assert.match(tipSrc, /removeEventListener\("keydown", onKeyDown\)/);
   assert.match(tipSrc, /menuPlacement\(anchor, size, win, 4, TIP_MARGIN\)/);
   assert.match(tipSrc, /backgroundColor: panelC\.surface2/);
-  assert.match(tipSrc, /kit\.tipCounts/);
-  assert.match(tipSrc, /kit\.tipSource/);
-  assert.match(tipSrc, /kit\.tipWindow/);
-  assert.match(tipSrc, /kit\.tipDenominator/);
-  assert.match(tipSrc, /"rows" in content/);
+  assert.match(tipSrc, /infoTipRows\(content, t\)/);
+  assert.doesNotMatch(tipSrc, /kit\.tipCounts/);
 
   const groupIdx = src.indexOf("export function SettingGroup(");
   const rowIdx = src.indexOf("export function SettingRow(");

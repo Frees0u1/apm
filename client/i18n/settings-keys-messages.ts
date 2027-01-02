@@ -24,7 +24,7 @@ export const settingsKeysMessages = {
   "settings.tip.controls": "Controls",
   "settings.tip.where": "Where to change",
   "settings.tip.whereRepo": "Change by PR in {file}.",
-  "settings.tip.whereKit": "Built-in kit default. Override in This machine (Run settings or settings.yml), or by PR for repository keys.",
+  "settings.tip.whereKit": "Built-in kit defaults. Each row names whether it can be changed in settings.yml, in a profile, or has no change path.",
 
   // Purpose group titles.
   "settings.group.people": "People",
@@ -171,6 +171,17 @@ export const settingsKeysMessages = {
   "settings.keyLabel.permissions.repeatedDenials.threshold": "Repeated denial threshold",
   "settings.keyLabel.permissions.repeatedDenials.window": "Repeated denial window",
   "settings.keyLabel.labels": "Repository labels",
+  "settings.keyLabel.checks": "Repository checks",
+  "settings.keyLabel.docSkills": "Document writing skills",
+  "settings.keyLabel.permissions.rules": "Permission rules",
+  "settings.keyLabel.permissions.policies": "Role policies",
+  "settings.keyLabel.dispatch.capacity": "Role capacity",
+  "settings.keyLabel.dispatch.roles": "Role providers",
+  "settings.keyLabel.quota.providers": "Provider quotas",
+  "settings.keyLabel.providers": "Providers",
+  "settings.keyLabel.mcp.servers": "MCP servers",
+  "settings.keyLabel.notifications.events": "Notification events",
+  "settings.keyLabel.stats.prices": "Model prices",
 
   // Dynamic map key templates.
   "settings.keyLabel.checks.item": "Check: {name}",

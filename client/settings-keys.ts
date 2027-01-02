@@ -139,7 +139,7 @@ export function groupOfKey(key: string): SettingsGroupId {
   const exact = EXACT_GROUPS[key];
   if (exact) return exact;
   for (const [prefix, group] of PREFIX_GROUPS) {
-    if (key.startsWith(prefix)) return group;
+    if (key.startsWith(prefix) || key === prefix.slice(0, -1)) return group;
   }
   return "other";
 }
@@ -296,6 +296,17 @@ const STATIC_KEY_LABELS: Record<string, MessageKey> = {
   "permissions.repeatedDenials.threshold": "settings.keyLabel.permissions.repeatedDenials.threshold",
   "permissions.repeatedDenials.window": "settings.keyLabel.permissions.repeatedDenials.window",
   labels: "settings.keyLabel.labels",
+  checks: "settings.keyLabel.checks",
+  docSkills: "settings.keyLabel.docSkills",
+  "permissions.rules": "settings.keyLabel.permissions.rules",
+  "permissions.policies": "settings.keyLabel.permissions.policies",
+  "dispatch.capacity": "settings.keyLabel.dispatch.capacity",
+  "dispatch.roles": "settings.keyLabel.dispatch.roles",
+  "quota.providers": "settings.keyLabel.quota.providers",
+  providers: "settings.keyLabel.providers",
+  "mcp.servers": "settings.keyLabel.mcp.servers",
+  "notifications.events": "settings.keyLabel.notifications.events",
+  "stats.prices": "settings.keyLabel.stats.prices",
 };
 
 function humanizeSegment(key: string): string {
@@ -390,32 +401,54 @@ function plainScalar(value: unknown, t: Translate): string {
   return String(value);
 }
 
+function isEmptyValue(v: unknown): boolean {
+  if (v === null || v === undefined) return true;
+  if (typeof v === "string") return v.trim() === "";
+  if (Array.isArray(v)) return v.length === 0;
+  if (typeof v === "object") return Object.keys(v as Record<string, unknown>).length === 0;
+  return false;
+}
+
 function formatObjectItem(item: Record<string, unknown>, t: Translate): string {
+  const used = new Set<string>();
+  let head: string | null = null;
   if (typeof item.name === "string") {
+    used.add("name");
     if (Array.isArray(item.paths) && item.paths.length > 0) {
-      return `${item.name} (${item.paths.map((p) => plainScalar(p, t)).join(", ")})`;
+      used.add("paths");
+      head = `${item.name} (${item.paths.map((p) => plainScalar(p, t)).join(", ")})`;
+    } else if (typeof item.group === "string") {
+      used.add("group");
+      head = `${item.name} (${item.group})`;
+    } else {
+      head = item.name;
     }
-    if (typeof item.group === "string") {
-      return `${item.name} (${item.group})`;
-    }
-    return item.name;
-  }
-  if (typeof item.path === "string") {
+  } else if (typeof item.path === "string") {
+    used.add("path");
     if (Array.isArray(item.lockfiles) && item.lockfiles.length > 0) {
-      return `${item.path} (${item.lockfiles.map((l) => plainScalar(l, t)).join(", ")})`;
+      used.add("lockfiles");
+      head = `${item.path} (${item.lockfiles.map((l) => plainScalar(l, t)).join(", ")})`;
+    } else {
+      head = item.path;
     }
-    return item.path;
-  }
-  if (typeof item.decision === "string" && typeof item.match === "string") {
-    return `${item.decision}: ${item.match}`;
-  }
-  if (typeof item.command === "string") {
+  } else if (typeof item.decision === "string" && typeof item.match === "string") {
+    used.add("decision");
+    used.add("match");
+    head = `${item.decision}: ${item.match}`;
+  } else if (typeof item.command === "string") {
+    used.add("command");
     if (Array.isArray(item.paths) && item.paths.length > 0) {
-      return `${item.command} (${item.paths.map((p) => plainScalar(p, t)).join(", ")})`;
+      used.add("paths");
+      head = `${item.command} (${item.paths.map((p) => plainScalar(p, t)).join(", ")})`;
+    } else {
+      head = item.command;
     }
-    return item.command;
   }
-  return plainScalar(item, t);
+  if (head === null) return plainScalar(item, t);
+  const extras = Object.entries(item)
+    .filter(([k, v]) => !used.has(k) && !isEmptyValue(v))
+    .map(([k, v]) => `${k}: ${plainScalar(v, t)}`);
+  return extras.length > 0 ? [head, ...extras].join(" · ") : head;
 }
 
 const MONO_KEYS = new Set([

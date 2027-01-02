@@ -125,11 +125,14 @@ function ValueView({ formatted }: { formatted: FormattedValue }) {
 
 // Read-only summary row for Repository and Kit tabs: plain localized label, muted selectable mono key,
 // formatted non-JSON value with no field borders, and a single-language source badge.
-function SummaryRow({ row }: { row: ConfigKeyRow }) {
+// On the Kit tab, each row also keeps its per-row change path (settings.yml, profile, or No change path).
+function SummaryRow({ row, level }: { row: ConfigKeyRow; level: "kit" | "repo" }) {
   const { c, compact } = useUi();
   const t = useT();
   const formatted = formatReadOnlyValue(row, t);
-  const note = rowNote(row);
+  const engineNote = rowNote(row);
+  const kitChange = level === "kit" ? t(CHANGE_TEXT[changePathOf(row)]) : null;
+  const noteText = [kitChange, engineNote].filter(Boolean).join(" · ") || null;
   const badge = <Pill text={sourceBadgeText(row, t)} />;
   const labelBlock = (
     <View style={{ gap: optical }}>
@@ -140,7 +143,7 @@ function SummaryRow({ row }: { row: ConfigKeyRow }) {
   const valueBlock = (
     <View style={{ gap: space[1], alignItems: "flex-start" }}>
       <ValueView formatted={formatted} />
-      {note ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{note}</Text> : null}
+      {noteText ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{noteText}</Text> : null}
     </View>
   );
   if (compact) {
@@ -192,7 +195,7 @@ export function LevelKeys({ repo, level }: { repo: string; level: "kit" | "repo"
       <LevelHeader level={level} repoFile={keys.repoFile} />
       {groups.length ? groups.map((g) => (
         <SettingGroup key={g.id} title={t(groupTitleKey(g.id))} tip={<GroupTip group={g.id} level={level} repoFile={keys.repoFile} />}>
-          {g.rows.map((r) => <SummaryRow key={r.key} row={r} />)}
+          {g.rows.map((r) => <SummaryRow key={r.key} row={r} level={level} />)}
         </SettingGroup>
       )) : (
         <SettingGroup title={t(LEVEL_TEXT[level])}><Empty /></SettingGroup>
