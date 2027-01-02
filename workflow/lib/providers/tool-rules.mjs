@@ -6,6 +6,7 @@
 // every file read (Grep, Glob, LS) against Read(path) rules only; a path rule on another tool never matches and warns at
 // every start. So the tables below name Edit and Read only for a path.
 import path from "node:path";
+import { originHead } from "../default-branch.mjs";
 import { GUARDED } from "../rules.mjs";
 import { configuredSkills, skillAllowOverridden } from "../skill-names.mjs";
 import { bash, checkCommands, hasOption, ruleLists } from "./common.mjs";
@@ -72,8 +73,9 @@ export function guardedGlobs(entry) {
 
 // What no role may do (Tier 0, rules.mjs): the provider's own deny rules say it before the broker is asked. A deny wins
 // over every allow, so no grant or mode lifts them. protectedFiles: the providers' local settings files in a worktree.
+const pushDeny = (b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`);
 export const tier0ToolDeny = (protectedFiles, guarded = GUARDED) => [
-  ...["main", "master"].flatMap((b) => bash(`git push origin ${b}`, `git push origin HEAD:${b}`, `git push origin +${b}`, `git push origin --delete ${b}`)),
+  ...["main", "master"].flatMap(pushDeny),
   ...bash("git push --mirror", "git push --all"),
   ...guarded.flatMap(guardedGlobs).flatMap((g) => [`Read(${g})`, `Edit(${g})`]),
   ...protectedFiles.map((f) => `Edit(**/${f})`),
@@ -85,6 +87,9 @@ export const tier0ToolDeny = (protectedFiles, guarded = GUARDED) => [
 // list; apm: the role's apm-flow commands from the manifest).
 export function compileToolRules({ role, caps, config, apm, tier0 }) {
   const apmRule = (c) => `Bash(apm-flow ${c}:*)`;
+  const head = originHead(config?.root);
+  // Tier 0 already denies main and master; the repository's own default branch is added when it is another name.
+  const headDeny = head && !["main", "master"].includes(head) ? pushDeny(head) : [];
   return {
     allow: [
       ...caps.flatMap((c) => [...(TOOL_RULES[c] || []), ...(c === "test" ? bash(...checkCommands(config)) : [])]),
@@ -93,7 +98,7 @@ export function compileToolRules({ role, caps, config, apm, tier0 }) {
       // A maintainer rule that denies or asks for `skill configured` removes them: the provider would otherwise load the skill before the broker is asked.
       ...(skillAllowOverridden(config, role) ? [] : configuredSkills(config).map((n) => `Skill(${n})`)),
     ],
-    deny: [...tier0, ...Object.entries(TOOL_DENY).filter(([c]) => !caps.includes(c)).flatMap(([, r]) => r), ...apm.deny.map(apmRule)],
+    deny: [...tier0, ...headDeny,...Object.entries(TOOL_DENY).filter(([c]) => !caps.includes(c)).flatMap(([, r]) => r), ...apm.deny.map(apmRule)],
     // The commands the maintainer answers a card for (`apm-flow request file`): the provider asks, Paseo relays it to the broker. An ask rule outranks an allow rule.
     ask: (apm.ask || []).map(apmRule),
   };
