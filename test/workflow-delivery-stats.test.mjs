@@ -168,3 +168,103 @@ test("days: cycle time, first-pass rate and findings fill the day row", () => {
   const d = deliveryStats(runs, [merged(1, T0 + 3600_000)], { ...win, timeZone: "UTC" });
   assert.deepEqual(d.days.rows[0], { day: "2026-12-01", merged: 1, cycleMedianMs: 3599_000, firstPassRate: 0, findingsPerPr: 0 });
 });
+
+// byRoleModel fixture: one issue planned by codex, implemented by claude, revised by codex, reviewed and verified twice.
+const rec = (run, role, provider, model, start, extra = {}) => ({ run, role, provider, model, phase: role === "implementer" ? "implement" : null, profile: provider, ref: { issue: 1, pr: role === "planner" ? null : 1 }, times: { started: iso(start) }, ...extra });
+const fixtureRuns = () => [
+  rec("p1", "planner", "codex", "gpt-a", T0 + 1e6, { result: { status: "planned" } }),
+  rec("i1", "implementer", "claude", "opus", T0 + 2e6),
+  rec("i2", "implementer", "codex", "gpt-a", T0 + 3e6, { phase: "revise" }),
+  rec("r1", "reviewer", "claude", "opus", T0 + 4e6, { result: { status: "reviewed", findings: [{}, {}, {}] } }),
+  rec("v1", "verifier", "claude", "opus", T0 + 5e6, { result: { status: "fail" }, blocking: 2 }),
+  rec("v2", "verifier", "claude", "opus", T0 + 6e6, { result: { status: "pass" } }),
+  rec("r2", "reviewer", "codex", undefined, T0 + 7e6, { result: { status: "reviewed", findings: [] } }),
+];
+const mt = (extra) => ({ provider: "claude", tokens: {}, unpriced: [], ...extra });
+const fixtureTranscripts = () => [
+  mt({ run: "i1", role: "implementer", costUsd: 1.5, models: { opus: { tokens: { output: 100 }, costUsd: 1 }, haiku: { tokens: { output: 10 }, costUsd: 0.5 } } }),
+  mt({ run: "r1", role: "reviewer", costUsd: 0.25, models: { opus: { tokens: { output: 5 }, costUsd: 0.25 } } }),
+  mt({ role: "verifier", costUsd: 0.125, models: { opus: { tokens: { output: 5 }, costUsd: 0.125 } } }), // no record
+  mt({ role: "other", costUsd: 2, models: { opus: { tokens: { output: 5 }, costUsd: 2 } } }),
+];
+const rows = (runs, ts = [], ev = [merged(1, T0 + 5 * DAY)]) => deliveryStats(runs, ev, win, ts).byRoleModel;
+const pick = (rs, role, provider, model) => rs.find((r) => r.role === role && r.provider === provider && r.model === model);
+
+test("byRoleModel: planner, implementer, reviewer and verifier figures on one fixture", () => {
+  const rs = rows(fixtureRuns(), fixtureTranscripts());
+  const planner = pick(rs, "planner", "codex", "gpt-a");
+  assert.deepEqual([planner.plans, planner.firstPass, planner.rework, planner.costUsd, planner.costPerPlan], [1, { rate: 0, n: 1 }, { rate: 1, n: 1 }, null, null]);
+  const claude = pick(rs, "implementer", "claude", "opus");
+  assert.deepEqual([claude.prs, claude.merged, claude.sharedPrs, claude.firstPass, claude.rework, claude.reviseRounds, claude.costUsd, claude.costPerMerged], [1, 1, 1, { rate: 0, n: 1 }, { rate: 0, n: 1 }, 0, 1, 1]);
+  const codex = pick(rs, "implementer", "codex", "gpt-a");
+  assert.deepEqual([codex.merged, codex.sharedPrs, codex.rework, codex.reviseRounds], [1, 1, { rate: 1, n: 1 }, 1]);
+  const rev = pick(rs, "reviewer", "claude", "opus");
+  assert.deepEqual([rev.reviews, rev.findings, rev.findingsPerReview, rev.costUsd, rev.costPerFinding], [1, 3, { rate: 3, n: 1 }, 0.25, 0.0833]);
+  const ver = pick(rs, "verifier", "claude", "opus");
+  assert.deepEqual([ver.verifications, ver.blocking, ver.blockingN, ver.firstVerdictFail, ver.costPerBlocking], [2, 2, 1, { rate: 1, n: 1 }, 0.0625]);
+});
+
+test("byRoleModel: a run counts for its main model, the cost of the other models goes to their rows, and the row costs add up", () => {
+  const ts = fixtureTranscripts();
+  const rs = rows(fixtureRuns(), ts);
+  const haiku = pick(rs, "implementer", "claude", "haiku");
+  assert.deepEqual([haiku.runs, haiku.costUsd, haiku.merged], [0, 0.5, 0]);
+  assert.equal(pick(rs, "implementer", "claude", "opus").runs, 1);
+  assert.equal(rs.reduce((n, r) => n + (r.costUsd ?? 0), 0), ts.reduce((n, t) => n + t.costUsd, 0));
+});
+
+test("byRoleModel: a transcript with no record uses its role or unknown; a record with no model and no transcript has model unknown", () => {
+  const rs = rows(fixtureRuns(), fixtureTranscripts());
+  assert.equal(pick(rs, "verifier", "claude", "opus").costUsd, 0.125);
+  assert.deepEqual([pick(rs, "unknown", "claude", "opus").runs, pick(rs, "unknown", "claude", "opus").costUsd], [1, 2]);
+  assert.equal(pick(rs, "reviewer", "codex", "unknown").reviews, 1);
+});
+
+test("byRoleModel: rows sort by role, provider and model; an empty denominator gives rate null; a verifier run without blocking is no sample", () => {
+  const rs = rows(fixtureRuns(), [], []);
+  assert.deepEqual(rs.map((r) => [r.role, r.provider, r.model]), [["planner", "codex", "gpt-a"], ["implementer", "claude", "opus"], ["implementer", "codex", "gpt-a"], ["reviewer", "claude", "opus"], ["reviewer", "codex", "unknown"], ["verifier", "claude", "opus"]]);
+  const ver = pick(rs, "verifier", "claude", "opus");
+  assert.deepEqual([ver.firstVerdictFail, ver.blockingN, ver.blocking], [{ rate: null, n: 0 }, 1, 2]);
+  assert.equal(pick(rs, "implementer", "claude", "opus").firstPass.rate, null);
+  assert.equal(pick(rs, "reviewer", "claude", "opus").costUsd, null);
+});
+
+test("byRoleModel: the main model of the joined transcript wins over the record's model name, and byAgent does not change", () => {
+  const alias = fixtureRuns().map((r) => (r.run === "i1" ? { ...r, model: "alias" } : r));
+  const rs = rows(alias, fixtureTranscripts());
+  assert.ok(pick(rs, "implementer", "claude", "opus"));
+  assert.equal(pick(rs, "implementer", "claude", "alias"), undefined);
+});
+
+test("byAgent keeps its figures, cost path included, next to byRoleModel", () => {
+  const ts = [mt({ issue: 1, pr: 1, costUsd: 1.5, tokens: { output: 7 }, models: { opus: { tokens: { output: 7 }, costUsd: 1.5 } } })];
+  const d = deliveryStats(fixtureRuns(), [merged(1, T0 + 5 * DAY)], win, ts);
+  assert.ok(d.byRoleModel.length);
+  assert.deepEqual(d.byAgent, [{ agent: "claude", prs: 1, merged: 1, reviseRounds: 1, medianMs: 5 * DAY - 2e6, costUsd: 1.5, tokens: 7, unpriced: false }]);
+});
+
+test("byRoleModel: a record with provider null takes the provider of its transcript, so its runs and its cost share one row", () => {
+  const runs = [rec("i1", "implementer", null, "opus", T0 + 2e6)];
+  const ts = [mt({ run: "i1", provider: "claude", costUsd: 1, models: { opus: { tokens: { output: 5 }, costUsd: 1 } } })];
+  const rs = rows(runs, ts, [merged(1, T0 + 5 * DAY)]);
+  assert.deepEqual(rs.map((r) => [r.provider, r.runs, r.merged, r.costUsd, r.costPerMerged]), [["claude", 1, 1, 1, 1]]);
+});
+
+test("byRoleModel: the main model of a run ID sums the output tokens of all its transcripts, and every transcript uses it", () => {
+  const runs = [rec("i1", "implementer", "claude", "x", T0 + 2e6)];
+  // The first transcript is mostly sonnet (60 > 10), but over both transcripts opus leads (110 > 60): the run is opus.
+  const one = mt({ run: "i1", costUsd: 1.25, models: { sonnet: { tokens: { output: 60 }, costUsd: 1 }, opus: { tokens: { output: 10 }, costUsd: 0.25 } } });
+  const two = mt({ run: "i1", costUsd: 2, models: { opus: { tokens: { output: 100 }, costUsd: 2 } } });
+  const rs = rows(runs, [one, two], []);
+  assert.deepEqual(rs.map((r) => [r.model, r.runs, r.costUsd]), [["opus", 1, 2.25], ["sonnet", 0, 1]]);
+});
+
+test("byRoleModel: the first verdict is the earliest report, not the earliest start; a cost-per figure with zero cost is null", () => {
+  const runs = [
+    rec("v1", "verifier", "claude", "opus", T0 + 1e6, { result: { status: "fail" }, times: { started: iso(T0 + 1e6), reported: iso(T0 + 9e6) } }),
+    rec("v2", "verifier", "claude", "opus", T0 + 2e6, { result: { status: "pass" }, times: { started: iso(T0 + 2e6), reported: iso(T0 + 3e6) } }),
+  ];
+  const ts = [mt({ run: "v1", costUsd: 0, models: { opus: { tokens: { output: 1 }, costUsd: 0 } } })];
+  const ver = pick(rows(runs, ts), "verifier", "claude", "opus");
+  assert.deepEqual([ver.firstVerdictFail, ver.costUsd, ver.costPerBlocking], [{ rate: 0, n: 1 }, 0, null]);
+});

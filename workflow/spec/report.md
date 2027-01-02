@@ -174,6 +174,26 @@ The current window starts at `--since` (default `30d`) and ends at the current t
 - **By agent**: grouped by the `profile` of each issue's first implementer run, tracking merges, cycle time, and `revise` rounds. Total PRs includes issues whose first implementer run started in the window plus those merged in it, so merged never exceeds PRs.
 - A `--since` timestamp in the future yields an empty window (`delivery: null`).
 
+### By role, provider and model
+
+`delivery.byRoleModel` is an array with one row for each role, provider and model. It reads the run records and the transcript runs of the local machine. It makes no GitHub call and writes no file. It has no regression rate. An older CLI prints no `byRoleModel`. A reader that does not know the key ignores it. `byAgent` does not change.
+
+- **Join.** Each transcript run has `run`, the engine run ID of its record. It is `null` when no record matches. A transcript run with a `run` joins the record with that ID. A subagent of a session that has a record carries the run ID of that record.
+- **Main model.** The main model of a transcript run is its model with the most output tokens (a tie goes to the first model). When several transcript runs join one record, the main model is the model with the most output tokens over all of them, and the record and each of those transcript runs use it. The run counts under its main model. The cost of each other model (`models[m].costUsd`) goes to the row with the same role and provider and that model. That cost adds no run. The costs of the rows add up to the cost of the transcript run.
+- **Row key.**
+  - `role`: the `role` of the joined record. Without a record, the classified role of the transcript run when it is `planner`, `implementer`, `reviewer` or `verifier`. Every other run is `unknown`.
+  - `provider`: `record.provider`, else the provider of a joined transcript run, else the provider of the transcript run, else `unknown`. The record and its transcript runs use the same rule.
+  - `model`: the main model of a joined transcript run, else `record.model`, else `unknown`.
+- **Window.** A record counts when `times.started`, else `times.admitted`, is in `[since, until)`. The quality figures use the PRs merged in the window. The transcript runs are already cut to the window.
+- **Every row.** `role`, `provider`, `model`, `runs` (records in the window, and transcript runs with no record), `costUsd` (`null` when no transcript cost reached the row) and `unpriced`. A cost-per figure is `null` when its cost or its denominator is `null` or 0.
+- **Rates.** A rate is `{ rate, n }`. `rate` is `null` when `n` is 0, never 0 or `NaN`.
+- **Planner.** `plans` (runs with `result.status` `planned`) and `costPerPlan`. `firstPass` and `rework` are over the merged PRs of the window whose issue has a planned run with this key. A PR is first-pass when it has no verifier `fail`. A PR is rework when it has a `revise` run.
+- **Implementer.** `prs` (keys `issue`, else `pr`, as in `byAgent`), `merged`, `sharedPrs`, `reviseRounds` and `costPerMerged`. A PR that more than one key worked on counts once for each key, and adds 1 to `sharedPrs` in each row. `firstPass` is the share of merged PRs with no verifier `fail`. `rework` is the share with at least one `revise` run of this key. `reviseRounds` counts the `revise` runs of this key on the merged PRs.
+- **Reviewer.** `reviews` (reviewer runs), `findings` (sum of `result.findings`), `findingsPerReview` and `costPerFinding`.
+- **Verifier.** `verifications` (runs with result `pass` or `fail`), `blocking` (sum of `blocking`), `blockingN` (runs that have the `blocking` field) and `costPerBlocking`. A run without `blocking` is no sample. `firstVerdictFail` uses, for each merged PR, the verifier run with the earliest verdict. The time of a verdict is `times.reported`, else `times.ended`, else the start of the run. It is the share of those first verdicts that are `fail`.
+- **Unknown.** A row with role `unknown` has only the fields of every row.
+- **Order.** Role (`planner`, `implementer`, `reviewer`, `verifier`, `unknown`), then provider, then model.
+
 ## Delivery snapshot
 
 `npm run eva:snapshot` ([`scripts/eva/snapshot.mjs`](../../scripts/eva/snapshot.mjs)) reads run records, decision records, `merged` events, `implementer.event` records, allowlisted intervention events and broker permission events of one fixed UTC window from the engine state directory. It writes one JSON document to stdout. Later Eva scripts read this document and not the engine state. The reader is offline and read-only. It makes no GitHub call. It does not migrate, lock or write the state directory. It imports no engine code.

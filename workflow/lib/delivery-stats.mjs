@@ -80,6 +80,139 @@ function zoneDays(facts, since, until, timeZone) {
   return { timeZone, rows };
 }
 
+const ROLE_ORDER = ["planner", "implementer", "reviewer", "verifier", "unknown"];
+const rate = (hits, n) => ({ rate: n ? Number((hits / n).toFixed(3)) : null, n });
+const per = (cost, n) => (!cost || !n ? null : Number((cost / n).toFixed(4)));
+const findingsOf = (r) => (Array.isArray(r.result?.findings) ? r.result.findings.length : Number(r.result?.findings) || 0);
+const startOf = (r) => ms(r.times?.started ?? r.times?.admitted);
+// When the verdict came in: the report time, else the end time, else the start.
+const verdictAt = (r) => ms(r.times?.reported ?? r.times?.ended) || startOf(r);
+
+// The main model of some transcript runs: the model with the most output tokens over all of them (ties: the first one).
+function mainModel(...ts) {
+  const out = new Map();
+  for (const t of ts) for (const [m, v] of Object.entries(t.models ?? {})) out.set(m, (out.get(m) ?? 0) + (v?.tokens?.output || 0));
+  let best = null;
+  let most = -1;
+  for (const [m, n] of out) if (n > most) [best, most] = [m, n];
+  return best;
+}
+
+const VERDICTS = ["pass", "fail"];
+const isVerdict = (r) => r.role === "verifier" && VERDICTS.includes(r.result?.status);
+const isPlanned = (r) => r.role === "planner" && r.result?.status === "planned";
+const CLASSES = ["planner", "implementer", "reviewer", "verifier"];
+const newRow = (role, provider, model) => ({ role, provider, model, runs: 0, costUsd: null, unpriced: false, _prs: new Set(), _m: { merged: 0, shared: 0, fp: 0, rw: 0, rounds: 0, plans: 0, pfp: 0, pn: 0, prw: 0, reviews: 0, findings: 0, ver: 0, blocking: 0, blockingN: 0, fv: 0, fvn: 0 } });
+
+// The row table: get(role, provider, model), keyOf(record), which keys a record by the main model of all its joined
+// transcripts, and providerOf(record, transcript), the one provider rule for both.
+function rowIndex(runs, transcripts) {
+  const joined = new Map(); // run ID -> its transcripts
+  for (const t of transcripts) if (t.run) joined.set(t.run, [...(joined.get(t.run) ?? []), t]);
+  const mainOf = new Map([...joined].map(([id, ts]) => [id, mainModel(...ts)]));
+  const providerOf = (rec, t) => rec?.provider ?? joined.get(rec?.run)?.find((x) => x.provider)?.provider ?? t?.provider ?? "unknown";
+  const rows = new Map();
+  const get = (role, provider, model) => {
+    const r = ROLE_ORDER.includes(role) ? role : "unknown";
+    const k = `${r}\u0000${provider}\u0000${model}`;
+    if (!rows.has(k)) rows.set(k, newRow(r, provider, model));
+    return rows.get(k);
+  };
+  const keyOf = (rec) => get(rec.role, providerOf(rec), mainOf.get(rec.run) ?? (rec.model || "unknown"));
+  return { rows, get, keyOf, providerOf, mainOf, byRun: new Map(runs.filter((r) => r.run).map((r) => [r.run, r])) };
+}
+
+// Transcript cost: the main model's row holds the run, each other model's row gets its cost only. A joined transcript uses
+// the main model of its run ID, so all transcripts of one record put the run in the same row.
+function addCosts({ get, keyOf, providerOf, mainOf, byRun }, transcripts) {
+  for (const t of transcripts) {
+    const rec = t.run ? byRun.get(t.run) : null;
+    const main = (rec ? mainOf.get(t.run) : mainModel(t)) ?? "unknown";
+    const role = rec?.role ?? (CLASSES.includes(t.role) ? t.role : "unknown");
+    const provider = providerOf(rec, t);
+    const models = Object.entries(t.models ?? {});
+    const mainRow = rec && !models.length ? keyOf(rec) : get(role, provider, main);
+    if (!rec) mainRow.runs++;
+    if (!models.length) addCost(mainRow, t.costUsd);
+    for (const [m, v] of models) addCost(m === main ? mainRow : get(role, provider, m), v.costUsd, true);
+  }
+}
+
+// A null cost adds nothing; in a per-model call it marks the row unpriced.
+function addCost(row, cost, perModel = false) {
+  if (cost != null) row.costUsd = (row.costUsd ?? 0) + cost;
+  else if (perModel) row.unpriced = true;
+}
+
+// The figures of one record in the window.
+function addRunFigures(row, r) {
+  const m = row._m;
+  const k = r.ref?.issue ?? r.ref?.pr;
+  if (isPlanned(r)) m.plans++;
+  if (r.role === "implementer" && k != null) row._prs.add(k);
+  if (r.role === "reviewer") {
+    m.reviews++;
+    m.findings += findingsOf(r);
+  }
+  if (!isVerdict(r)) return;
+  m.ver++;
+  if (Number.isSafeInteger(r.blocking) && r.blocking >= 0) {
+    m.blocking += r.blocking;
+    m.blockingN++;
+  }
+}
+
+// The quality figures of one merged PR, credited to each planner and implementer key that worked on it, and to the key of
+// its first verdict.
+function addPrFigures({ keyOf }, runs, { e, f }) {
+  const mine = runsOf(runs, e);
+  const impl = new Map();
+  for (const r of mine.filter((x) => x.role === "implementer")) {
+    const row = keyOf(r);
+    impl.set(row, (impl.get(row) ?? 0) + (r.phase === "revise" ? 1 : 0));
+  }
+  for (const [row, rev] of impl) {
+    const m = row._m;
+    row._prs.add(f.key);
+    m.merged++;
+    m.shared += impl.size > 1 ? 1 : 0;
+    m.fp += f.firstPass ? 1 : 0;
+    m.rw += rev > 0 ? 1 : 0;
+    m.rounds += rev;
+  }
+  for (const row of new Set(mine.filter(isPlanned).map(keyOf))) {
+    row._m.pn++;
+    row._m.pfp += f.firstPass ? 1 : 0;
+    row._m.prw += f.revise > 0 ? 1 : 0;
+  }
+  const first = mine.filter(isVerdict).sort((a, b) => verdictAt(a) - verdictAt(b))[0];
+  if (!first) return;
+  const row = keyOf(first);
+  row._m.fvn++;
+  row._m.fv += first.result.status === "fail" ? 1 : 0;
+}
+
+// One row for each role, provider and model (workflow/spec/report.md, "Delivery metrics"). Pure.
+// runs: the engine run records. pairs: [{ e, f }] for the merged PRs of the window (`e` the event, `f` its prFacts).
+// transcripts: the transcript runs of the window; one with a `run` ID joins the record of that ID.
+export function roleModelRows(runs, pairs, transcripts, { since, until }) {
+  const ctx = rowIndex(runs, transcripts);
+  const inWin = runs.filter((r) => startOf(r) >= since && startOf(r) < until);
+  for (const r of inWin) ctx.keyOf(r).runs++;
+  addCosts(ctx, transcripts);
+  for (const r of inWin) addRunFigures(ctx.keyOf(r), r);
+  for (const pair of pairs) addPrFigures(ctx, runs, pair);
+  const out = [...ctx.rows.values()].map(({ _prs, _m: m, ...row }) => {
+    const c = row.costUsd;
+    if (row.role === "planner") return { ...row, plans: m.plans, costPerPlan: per(c, m.plans), firstPass: rate(m.pfp, m.pn), rework: rate(m.prw, m.pn) };
+    if (row.role === "implementer") return { ...row, prs: _prs.size, merged: m.merged, sharedPrs: m.shared, firstPass: rate(m.fp, m.merged), rework: rate(m.rw, m.merged), reviseRounds: m.rounds, costPerMerged: per(c, m.merged) };
+    if (row.role === "reviewer") return { ...row, reviews: m.reviews, findings: m.findings, findingsPerReview: rate(m.findings, m.reviews), costPerFinding: per(c, m.findings) };
+    if (row.role === "verifier") return { ...row, verifications: m.ver, blocking: m.blocking, blockingN: m.blockingN, firstVerdictFail: rate(m.fv, m.fvn), costPerBlocking: per(c, m.blocking) };
+    return row;
+  });
+  return out.sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
+}
+
 const delta = (a, b) => (a == null || b == null ? null : Number((a - b).toFixed(3)));
 
 // since, until: epoch ms. The window is [since, until); the previous one defaults to
@@ -135,6 +268,7 @@ export function deliveryStats(runs, mergedEvents, { since, until, previous, prev
     change: { merged: delta(a.merged, b.merged), cycleMedianMs: delta(a.cycleMedianMs, b.cycleMedianMs), firstPassRate: delta(a.firstPassRate, b.firstPassRate), findingsPerPr: delta(a.findingsPerPr, b.findingsPerPr) },
     series: series(cur, since, until),
     ...(timeZone ? { days: zoneDays(cur, since, until, timeZone) } : {}),
+    byRoleModel: roleModelRows(runs, all.filter(({ f }) => f.at >= since && f.at < until), transcripts, { since, until }),
     byAgent: [...agents.values()].map(({ prs, cycles, ...r }) => ({ ...r, prs: prs.size, reviseRounds: [...prs].reduce((n, k) => n + (owner.get(k)?.revise ?? 0), 0), medianMs: median(cycles) })).sort((x, y) => y.merged - x.merged || x.agent.localeCompare(y.agent)),
   };
 }
