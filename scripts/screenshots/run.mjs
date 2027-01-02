@@ -24,7 +24,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
-import { configCaptureResult } from "./config-opener.mjs";
+import { CONFIG_OPENERS, configCaptureResult } from "./config-opener.mjs";
 import { frameOutputBase, loadFrames, runFrameSteps } from "./frames.mjs";
 import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
@@ -198,46 +198,60 @@ if (!chrome) { console.error("No Chrome found: install Google Chrome or set CHRO
 
 const failures = [];
 
-// The apm-config view, from a fresh page. Openers, newest first (CONFIG_OPENERS); each runs only when the one before it is missing:
-// Agents > Lite > a role's Change button; the Profile row of the APM view (with the phone Details fold); the gear's APM pane.
+// The apm-config view. Each opener starts from a fresh page and returns true when it found and pressed its control.
+// openApmConfig runs them in the order of CONFIG_OPENERS and stops at the first that returns true. The last one always returns true.
+// agents-lite-change: Agents > Lite > a role's Change button. profile-row: the Profile row of the APM view (with the phone Details fold).
+// settings-pane: the gear's APM pane.
+const CONFIG_OPENER_STEPS = {
+  async "agents-lite-change"(page) {
+    await page.reload();
+    await page.waitForTimeout(800);
+    const changeRe = patternFromTemplate(await tr(page, "runs.role.changeA11y", "Change __ROLE__ capacity", { role: "__ROLE__" }), { __ROLE__: ".*" });
+    const changeBtn = page.getByRole("button", { name: changeRe });
+    await page.getByText(await tr(page, "shell.tab.agents", "Agents"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(400);
+    await page.getByText(await tr(page, "agents.mode.lite", "Lite"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(600);
+    if (!(await changeBtn.count())) return false;
+    await changeBtn.first().click({ timeout: 3000 });
+    return true;
+  },
+  async "profile-row"(page) {
+    await page.reload();
+    await page.waitForTimeout(800);
+    await page.getByText(await tr(page, LABEL_KEY.apm, LABEL.apm), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(400);
+    const profileOpen = patternFromTemplate(await tr(page, "engine.profile.openA11y", "Profile __NAME__, __OV__. Open the APM configuration", { name: "__NAME__", overrides: "__OV__" }), { __NAME__: ".*", __OV__: ".*" }, false);
+    const profile = page.getByLabel(new RegExp(`^(${profileOpen.source}|Profile .*\\. Open (Settings|the APM configuration))$`));
+    // On a phone the Profile row sits under the closed Details row.
+    if (!(await profile.count())) {
+      const detailsRe = patternFromTemplate(await tr(page, "engine.row.detailsA11y", "Details, __NAMES__", { names: "__NAMES__" }), { __NAMES__: ".*" });
+      await page.getByLabel(detailsRe).first().click({ timeout: 3000 }).catch(optionalStep);
+      await page.waitForTimeout(300);
+    }
+    if (!(await profile.count())) return false;
+    await profile.first().click({ timeout: 3000 });
+    return true;
+  },
+  async "settings-pane"(page) {
+    await page.reload();
+    await page.waitForTimeout(800);
+    await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
+    await page.waitForTimeout(300);
+    await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(optionalStep);
+    return true;
+  },
+};
+
 // Returns "page", "legacy" or "missing" (configCaptureResult): "missing" fails the run and saves no image.
 async function openApmConfig(page) {
-  await page.reload();
-  await page.waitForTimeout(800);
-  const changeRe = patternFromTemplate(await tr(page, "runs.role.changeA11y", "Change __ROLE__ capacity", { role: "__ROLE__" }), { __ROLE__: ".*" });
-  const changeBtn = page.getByRole("button", { name: changeRe });
-  await page.getByText(await tr(page, "shell.tab.agents", "Agents"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-  await page.waitForTimeout(400);
-  await page.getByText(await tr(page, "agents.mode.lite", "Lite"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-  await page.waitForTimeout(600);
-  if (await changeBtn.count()) await changeBtn.first().click({ timeout: 3000 });
-  else await openApmConfigFallback(page);
+  for (const name of CONFIG_OPENERS) if (await CONFIG_OPENER_STEPS[name](page)) break;
   await page.waitForTimeout(400);
   const titleRe = patternFromTemplate(await tr(page, "settings.apm.pageTitle", "APM configuration · __REPO__", { repo: "__REPO__" }), { __REPO__: ".*" });
   const titleText = await tr(page, "settings.apm.title", "APM configuration");
   const pageHeading = (await page.getByRole("heading", { name: titleRe }).count()) + (await page.getByText(titleText, { exact: true }).count()) > 0;
   const legacyPane = (await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true, selected: true }).count()) > 0;
   return configCaptureResult({ pageHeading, legacyPane });
-}
-
-// The two older openers: the Profile row of the APM view, then the gear's APM pane.
-async function openApmConfigFallback(page) {
-  await page.reload();
-  await page.waitForTimeout(800);
-  await page.getByText(await tr(page, LABEL_KEY.apm, LABEL.apm), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-  await page.waitForTimeout(400);
-  const profileOpen = patternFromTemplate(await tr(page, "engine.profile.openA11y", "Profile __NAME__, __OV__. Open the APM configuration", { name: "__NAME__", overrides: "__OV__" }), { __NAME__: ".*", __OV__: ".*" }, false);
-  const profile = page.getByLabel(new RegExp(`^(${profileOpen.source}|Profile .*\\. Open (Settings|the APM configuration))$`));
-  // On a phone the Profile row sits under the closed Details row.
-  if (!(await profile.count())) {
-    const detailsRe = patternFromTemplate(await tr(page, "engine.row.detailsA11y", "Details, __NAMES__", { names: "__NAMES__" }), { __NAMES__: ".*" });
-    await page.getByLabel(detailsRe).first().click({ timeout: 3000 }).catch(optionalStep);
-    await page.waitForTimeout(300);
-  }
-  if (await profile.count()) return profile.first().click({ timeout: 3000 });
-  await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
-  await page.waitForTimeout(300);
-  await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true }).click({ timeout: 3000 }).catch(optionalStep);
 }
 
 // The agents-sheet and agent-profile views, from a fresh page: Tasks (on a phone its In progress column), then the agents list
@@ -595,6 +609,9 @@ try {
       } else if (view === "apm-config") {
         if (await openApmConfig(page) === "missing") {
           failures.push(`${view} ${size} ${theme}: neither the APM configuration heading nor the Settings APM pane shows after the opener; no image saved`);
+          // Lite mode and an open Settings panel must not reach the next view.
+          await page.reload();
+          await page.waitForTimeout(800);
           continue;
         }
       } else if (view === "stats-checkout") {
