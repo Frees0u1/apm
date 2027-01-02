@@ -110,7 +110,6 @@ export const ALLOW = [
   { file: "workflow/spec/permissions.md", token: "APM_KEEP_BUILD", when: /\(but `APM_KEEP_BUILD`\)/, reason: "lists the variable that the broker reads as data (workflow/lib/broker-vars.mjs); it does not tell agents to set it" },
   { file: "workflow/spec/permissions.md", token: "npm run policy-diff", reason: "names the command of this repository's policy-diff verification entry as the example of a required artifact" },
   { file: "workflow/spec/permissions.md", token: "npm run lint", reason: "example of a command in a tested provider behavior note, not an instruction" },
-  { file: "workflow/spec/supervisor.md", token: "npm run screenshots", reason: "describes the broker rule for the reviewed screenshot script; agents run their own configured command" },
   { file: "workflow/spec/engine.md", token: "npm run screenshots", reason: "example of a verification command in the browser-plan gate; the gate reads the command from config" },
   { file: "workflow/spec/config.md", token: "npm run screenshots", reason: "example value of a verification entry in the config reference" },
   { file: "workflow/spec/config.md", token: "npm run typecheck", reason: "example value of a checks entry in the config reference" },
