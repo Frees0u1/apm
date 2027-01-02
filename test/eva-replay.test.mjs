@@ -165,6 +165,9 @@ test("AC-4 (#2940): counts.notReplayableByClass uses the stored case class, or u
   const { result } = await run({ cases: [d1, c1, d2, c2] });
   assert.deepEqual(result.counts.notReplayableByClass, { "detector-not-replayable": { regression: 2, unknown: 2 }, "input-not-replayable": {} });
   assert.ok(result.cases.some((c) => c.class === "regression"));
+  const [dp, cp] = pair({ detector: "failures", kind: "eva.failure", cls: "__proto__" });
+  const proto = (await run({ cases: [dp, cp] })).result.counts.notReplayableByClass["detector-not-replayable"];
+  assert.equal(Object.getOwnPropertyDescriptor(proto, "__proto__").value, 2);
   const [d3, c3] = pair({ kind: "eva.failure" });
   const second = (await run({ cases: [d3, c3] })).result;
   assert.deepEqual(second.counts.notReplayableByClass, { "detector-not-replayable": {}, "input-not-replayable": { unknown: 2 } });

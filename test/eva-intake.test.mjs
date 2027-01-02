@@ -90,6 +90,11 @@ test("AC-2 (#2940): counts.notReplayedByClass counts the not-replayed rejections
   const out = checkIntake(input({ proposals: proposalsOf(...ps) }));
   assert.deepEqual(out.counts.notReplayedByClass, { regression: 2, flaky: 1, "complex-uncovered-branch": 1 });
   assert.deepEqual(checkIntake(input()).counts.notReplayedByClass, {});
+  // A class named "__proto__" is an ID, and stays an own key of the count.
+  const p = proposal({ detector: "failures", class: "__proto__", kind: "diagnosis", revision: null });
+  const counts = checkIntake(input({ proposals: proposalsOf(p) })).counts.notReplayedByClass;
+  assert.equal(Object.keys(counts).length, 1);
+  assert.equal(Object.getOwnPropertyDescriptor(counts, "__proto__").value, 1);
 });
 
 test("AC-5 (#2940): an old replay.json without notReplayableByClass gives the same verdicts", () => {

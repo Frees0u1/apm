@@ -240,8 +240,10 @@ export function checkIntake(args = {}) {
 
   rejections.sort((a, b) => cmpStr(a.reason, b.reason) || cmpStr(a.class ?? "", b.class ?? "") || cmpStr(a.key, b.key));
   const byReason = Object.fromEntries(REJECTION_REASONS.map((r) => [r, rejections.filter((x) => x.reason === r).length]));
-  const notReplayedByClass = {};
-  for (const r of rejections) if (r.reason === "not-replayed") notReplayedByClass[r.class ?? "unknown"] = (notReplayedByClass[r.class ?? "unknown"] ?? 0) + 1;
+  // A Map and Object.fromEntries keep a class such as "__proto__" as an own key; plain assignment would drop it.
+  const notReplayed = new Map();
+  for (const r of rejections) if (r.reason === "not-replayed") notReplayed.set(r.class ?? "unknown", (notReplayed.get(r.class ?? "unknown") ?? 0) + 1);
+  const notReplayedByClass = Object.fromEntries(notReplayed);
   return {
     v: INTAKE_VERSION,
     kind: INTAKE_KIND,

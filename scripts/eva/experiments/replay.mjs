@@ -183,9 +183,13 @@ export function summarize(rows) {
 
 // Counts the rows that replay cannot replay, by reason and then by class.
 function notReplayableByClass(rows) {
-  const out = { "detector-not-replayable": {}, "input-not-replayable": {} };
-  for (const r of rows) if (r.reason in out) out[r.reason][r.class] = (out[r.reason][r.class] ?? 0) + 1;
-  return out;
+  // Object.fromEntries keeps a class such as "__proto__" as an own key; plain assignment would drop it.
+  const countOf = (reason) => {
+    const n = new Map();
+    for (const r of rows) if (r.reason === reason) n.set(r.class, (n.get(r.class) ?? 0) + 1);
+    return Object.fromEntries(n);
+  };
+  return { "detector-not-replayable": countOf("detector-not-replayable"), "input-not-replayable": countOf("input-not-replayable") };
 }
 
 function parseWorker(stdout) {
