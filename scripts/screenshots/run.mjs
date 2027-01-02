@@ -178,10 +178,15 @@ async function openSettings(page, view, scenario) {
 
 async function openPermissions(page, view, scenario) {
   const click = (name) => page.getByRole("button", { name, exact: true }).first().click({ timeout: 3000 });
-  await click(await tr(page, "settings.apm.group.permissions", "Permissions"));
+  // The Permissions tab of This machine (this tree); a base that predates it has a Permissions button on the form.
+  const permissions = await tr(page, "settings.apm.group.permissions", "Permissions");
+  const tab = page.getByRole("tab", { name: permissions, exact: true });
+  if (await tab.count()) await tab.first().click({ timeout: 3000 });
+  else await click(permissions);
   await page.waitForTimeout(400);
   if (view !== "settings-picker") {
-    if (scenario === "repos") await click("acme/docs-site");
+    // The old button asked for a repository first; in this tree the repository is the one selected above the groups.
+    if (scenario === "repos") await click("acme/docs-site").catch(optionalStep);
     await page.waitForTimeout(600);
     if (view === "settings-details") await click("command npm test");
     if (view === "settings-add") await click(await tr(page, "settings.perm.add", "Add entry"));
@@ -251,7 +256,9 @@ async function openApmConfig(page) {
   const titleText = await tr(page, "settings.apm.title", "APM configuration");
   const pageHeading = (await page.getByRole("heading", { name: titleRe }).count()) + (await page.getByText(titleText, { exact: true }).count()) > 0;
   const legacyPane = (await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true, selected: true }).count()) > 0;
-  return configCaptureResult({ pageHeading, legacyPane });
+  const runsTab = await tr(page, "settings.section.runs", "Run settings");
+  const settingsRuns = (await page.getByRole("tab", { name: runsTab, exact: true, selected: true }).count()) > 0;
+  return configCaptureResult({ settingsRuns, pageHeading, legacyPane });
 }
 
 // The agents-sheet and agent-profile views, from a fresh page: Tasks (on a phone its In progress column), then the agents list

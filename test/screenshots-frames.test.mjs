@@ -17,6 +17,8 @@ const EXPECTED_FRAMES = [
   "count",
   "settings",
   "permissions",
+  "settings-groups",
+  "settings-shortcuts",
   "agents",
   "exit-ship",
   "exit-plan",

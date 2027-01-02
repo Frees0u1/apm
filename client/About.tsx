@@ -1,10 +1,9 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { Text, View } from "react-native";
-import { aboutView, configGet, configRows, repoFormats, repoWorkflows, showValue, unblockTarget, type AboutGroup, type AboutRepair, type AboutRow, type AboutSource } from "../shared/contracts";
-import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
+import { aboutView, repoFormats, repoWorkflows, unblockTarget, type AboutGroup, type AboutRepair, type AboutRow, type AboutSource } from "../shared/contracts";
 import { Btn, LoadError, MONO, open, SettingGroup, SettingRow, Skeleton, TABULAR, useUi } from "./kit";
 import { useT, type MessageKey } from "./i18n";
 import { describeTabOpen, formatTabTimingsText, tabTimings, type TabOpenRecord } from "./tab-timings.ts";
@@ -14,7 +13,7 @@ import { ABOUT_KEY, FORMATS_KEY, refreshAbout, takeFresh, useUserRefresh, WORKFL
 // About (docs/design.md 2.4.2): one step from Settings, read-only. What is in effect on this host, where each value comes
 // from, what is wrong and which flow repairs it. Settings keeps its form mounted behind this view, so Back returns to an
 // unsaved draft. A problem's button opens its repair: Settings (the GitHub or Web board group in view), the Live updates flow or Stats.
-export function About({ onBack, onFixGitHub, onFixWeb, onLive, onStats, pad, repo }: { onBack(): void; onFixGitHub(): void; onFixWeb(): void; onLive(): void; onStats(): void; pad: number; repo: string }) {
+export function About({ onBack, onFixGitHub, onFixWeb, onLive, onStats, onRepository, pad, repo }: { onBack(): void; onFixGitHub(): void; onFixWeb(): void; onLive(): void; onStats(): void; onRepository(): void; pad: number; repo: string }) {
   const { c, compact } = useUi();
   const t = useT();
   const onRepair = (to: AboutRepair) => {
@@ -58,7 +57,9 @@ export function About({ onBack, onFixGitHub, onFixWeb, onLive, onStats, pad, rep
           </View>
           {groups}
           <Workflows />
-          <RepositoryValues repo={repo} />
+          <SettingGroup title={t("settings.about.repoValuesTitle", { repo })}>
+            <SettingRow label={t("settings.about.repoValuesOpen")} trailing={<Btn kind="secondary" label={t("common.open")} a11y={t("settings.about.repoValuesOpenA11y", { repo })} onPress={onRepository} />} />
+          </SettingGroup>
           <TabOpens opens={opens} />
         </View>
       </ScrollView>
@@ -120,26 +121,6 @@ function OriginBadge({ source }: { source: AboutSource }) {
     <View accessibilityLabel={t("common.source", { origin: t(ORIGIN[source]) })} style={{ alignSelf: "center", height: 20, paddingHorizontal: space[2], borderRadius: radius.pill, justifyContent: "center", backgroundColor: c.surface2 }}>
       <Text numberOfLines={1} style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: source === "user" ? c.foreground : c.foregroundMuted }}>{t(ORIGIN[source])}</Text>
     </View>
-  );
-}
-
-// The values the selected repository sets in its shared config, read-only, each with where it comes from. They change by PR.
-function RepositoryValues({ repo }: { repo: string }) {
-  const { c } = useUi();
-  const t = useT();
-  const get = useRpc(configGet);
-  const q = useQuery({ queryKey: ["apm", "config", repo], queryFn: () => get({ repo }) });
-  const rows = useMemo(() => (q.data ? configRows(q.data).get(REPOSITORY_GROUP) ?? [] : []), [q.data]);
-  if (q.isLoading) return <Skeleton h={56} />;
-  if (!q.data) return <LoadError what={t("settings.about.repoValuesWhat", { repo })} error={q.error} onRetry={() => void q.refetch()} />;
-  return (
-    <SettingGroup title={t("settings.about.repoValuesTitle", { repo })}>
-      {rows.length ? rows.map((r) => (
-        <SettingRow key={r.key} label={r.key} mono wrapLabel badge={<SourceBadge source={r.source} />}>
-          <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{showValue(r.value)}</Text>
-        </SettingRow>
-      )) : <SettingRow label={t("settings.about.values")}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("common.none")}</Text></SettingRow>}
-    </SettingGroup>
   );
 }
 

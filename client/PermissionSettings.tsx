@@ -10,7 +10,7 @@ import { localDate, localDateTime } from "../shared/time-zone.mjs";
 import { useT, type MessageKey } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
-import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, type Expiry, type Form, type PanelRow } from "./permission-settings";
+import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, writableOwner, type Expiry, type Form, type PanelRow } from "./permission-settings";
 import { createRequestGuard } from "./requestGuard";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
@@ -65,7 +65,7 @@ export function PermissionSettings({ repo, view, perm, toast, onChanged }: { rep
                 </Text>
                 {owner === "repo" ? <Text style={{ color: c.foregroundMuted }}>{t("settings.perm.shared")}</Text> : null}
                 {owner !== "kit" || showBuiltIn ? rows.map((r) => (
-                  <RuleLine key={r.row.order} item={r} expiry={runtimeExpiry(r.row)} decision={d} roleText={roleText} busyId={busy} armed={confirm.armed === r.entry?.id}
+                  <RuleLine key={r.row.order} item={r} writable={writableOwner(owner)} expiry={runtimeExpiry(r.row)} decision={d} roleText={roleText} busyId={busy} armed={confirm.armed === r.entry?.id}
                     onEdit={(e) => setSheet({ entry: e })} onRemove={drop} />
                 )) : null}
               </View>
@@ -95,12 +95,11 @@ export function Chip({ on, label, onPress, disabled }: { on: boolean; label: str
 }
 
 // While any remove runs, no row can start another one: a second confirm on a row whose remove is still running would send it twice.
-function RuleLine({ item, expiry, decision, roleText, busyId, armed, onEdit, onRemove }: { item: PanelRow; expiry?: string; decision: PermissionDecision; roleText(r: string): string; busyId: string | null; armed: boolean; onEdit(e: PermissionEntry): void; onRemove(e: PermissionEntry): void }) {
+function RuleLine({ item, writable, expiry, decision, roleText, busyId, armed, onEdit, onRemove }: { item: PanelRow; writable: boolean; expiry?: string; decision: PermissionDecision; roleText(r: string): string; busyId: string | null; armed: boolean; onEdit(e: PermissionEntry): void; onRemove(e: PermissionEntry): void }) {
   const { c } = useUi();
   const t = useT();
   const timeZone = useBoardTimeZone();
   const { row, entry } = item;
-  const busy = busyId !== null;
   const decisionText = t(DECISION_TEXT[decision]);
   const [expanded, setExpanded] = useState(false);
   const unavailable = t("settings.perm.unavailable");
@@ -120,13 +119,21 @@ function RuleLine({ item, expiry, decision, roleText, busyId, armed, onEdit, onR
           {row.note && row.note !== note ? `\n${row.note}` : null}
         </Text> : null}
       </Pressable>
-      {entry ? (
-        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] }}>
-          <Btn kind="quiet" label={t("settings.perm.edit")} a11y={t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })} disabled={busy} onPress={() => onEdit(entry)} />
-          <Btn kind={armed ? "secondary" : "quiet"} label={armed ? t("settings.perm.confirmRemove") : t("settings.perm.remove")} a11y={t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}
-            state={busyId === entry.id ? "busy" : undefined} disabled={busy} onPress={() => onRemove(entry)} />
-        </View>
-      ) : null}
+      {writable ? <EntryActions entry={entry} pattern={row.pattern} decisionText={decisionText} who={who} busyId={busyId} armed={armed} onEdit={onEdit} onRemove={onRemove} /> : null}
+    </View>
+  );
+}
+
+// Edit and Remove of one local entry. While any remove runs, no row can start another one.
+function EntryActions({ entry, pattern, decisionText, who, busyId, armed, onEdit, onRemove }: { entry: PermissionEntry | null; pattern: string; decisionText: string; who: string; busyId: string | null; armed: boolean; onEdit(e: PermissionEntry): void; onRemove(e: PermissionEntry): void }) {
+  const t = useT();
+  if (!entry) return null;
+  const busy = busyId !== null;
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] }}>
+      <Btn kind="quiet" label={t("settings.perm.edit")} a11y={t("settings.perm.editA11y", { decision: decisionText, role: who, pattern })} disabled={busy} onPress={() => onEdit(entry)} />
+      <Btn kind={armed ? "secondary" : "quiet"} label={armed ? t("settings.perm.confirmRemove") : t("settings.perm.remove")} a11y={t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern })}
+        state={busyId === entry.id ? "busy" : undefined} disabled={busy} onPress={() => onRemove(entry)} />
     </View>
   );
 }
@@ -171,7 +178,6 @@ function EntrySheet(p: { repo: string; file: string; role: string; entry: Permis
   const errors = formErrors(form);
   const editing = !!p.entry;
   const preview = useReplayPreview(p.repo, form, previewable(form, editing));
-  const scopeNote = form.scope === "local" ? "settings.perm.scopeLocalNote" : "settings.perm.scopeRepoNote";
   const submit = async () => {
     setBusy(true);
     setError(null);
@@ -206,7 +212,8 @@ function EntrySheet(p: { repo: string; file: string; role: string; entry: Permis
       {group(t("settings.perm.roles"), pick.roles.map((r) => <Chip key={r} on={form.role === r} label={r === "*" ? t("settings.perm.allRoles") : r} onPress={() => set({ role: r })} />))}
       {label(t("settings.perm.scope"))}
       {group(t("settings.perm.scope"), pick.scopes.map((s) => <Chip key={s} on={form.scope === s} label={t(s === "local" ? "settings.perm.scopeLocal" : "settings.perm.scopeRepo")} onPress={() => set({ scope: s })} />))}
-      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t(p.entry ? "settings.perm.fixedNote" : scopeNote, { file: p.file })}</Text>
+      <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t(p.entry ? "settings.perm.fixedNote" : "settings.perm.scopeLocalNote", { file: p.file })}</Text>
+      {p.entry ? null : <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("settings.perm.scopePrNote", { file: p.file })}</Text>}
       {label(t("settings.perm.pattern"))}
       <SettingInput value={form.match} onChangeText={(v) => set({ match: v })} label={t("settings.perm.pattern")} mono autoFocus />
       {errors.includes("match") && form.match.length ? <InlineError text={t("settings.perm.err.match")} /> : null}
