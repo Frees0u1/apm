@@ -52,6 +52,8 @@ export const runtimeEntrySchema = z.object({
   title: z.string().nullable().optional(),
   release: z.object({ signal: z.string(), target: z.number().nullable().optional(), since: z.string().optional() }).optional(),
   decision: z.string().optional(), stall: z.unknown().optional(),
+  // The numbers behind an engine pause reason (kind "host" or "quota"); the other keys depend on the kind.
+  cause: z.object({ kind: z.string() }).passthrough().optional(),
 });
 export type RuntimeEntry = z.infer<typeof runtimeEntrySchema>;
 

@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { checkManifest, checkProjection, checkShard, loadProjection, PROJECTION_VERSION } from "../shared/line-history.mjs";
 import { activityInventory, activitySource, hotBody, readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 import { filesState, retention } from "../workflow/lib/engine/state/index.mjs";
+import { deliverySource } from "../workflow/lib/engine/state/files.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { setup } from "./engine-tick-helper.mjs";
 
@@ -244,7 +245,7 @@ test("both writer paths rebuild unusable caches, treat v2 as old and preserve a 
   assert.deepEqual(readActivity(dir), { status: "old" });
   assert.equal(updateActivity(dir), "published");
   assert.equal(readActivity(dir).status, "valid");
-  assert.equal(updateActivity(dir), "unchanged", "v2 is rebuilt once into v3");
+  assert.equal(updateActivity(dir), "unchanged", "v2 is rebuilt once into v4");
   assert.equal(checkProjection(JSON.parse(fs.readFileSync(path.join(dir, "line", "hot.json"), "utf8")), sha256), "valid");
   const shardEntry = readActivity(dir).manifest.meta.shards[0];
   assert.equal(checkShard(JSON.parse(fs.readFileSync(path.join(shardsDir(dir), shardEntry.name), "utf8")), sha256), "valid");
@@ -263,6 +264,36 @@ test("both writer paths rebuild unusable caches, treat v2 as old and preserve a 
     assert.equal(fs.readFileSync(activity(dir), "utf8"), newer);
   }
   for (const cache of rebuilt) assert.deepEqual(cache, rebuilt[0]);
+});
+
+test("a real v3 projection reads as old, delivery falls back to the runs, and the next update rewrites it at v4", (t) => {
+  const dir = temp(t);
+  write(dir, today, `${event}\n`);
+  write(dir, record, JSON.stringify({ ...run, providerSessionKey: "k", cwd: "/p/w1" }));
+  assert.equal(updateActivity(dir), "published");
+  // Rewrite the published v4 projection as a valid, checksummed v3 one: the data a user holds at upgrade.
+  const manifest = readActivity(dir).manifest;
+  const shards = manifest.meta.shards.map((entry) => {
+    const { meta: shardMeta, runs, events } = JSON.parse(fs.readFileSync(path.join(shardsDir(dir), entry.name), "utf8"));
+    const old = { meta: { ...shardMeta, v: 3 }, runs, events };
+    const text = JSON.stringify({ ...old, checksum: sha256(JSON.stringify(old)) });
+    const checksum = sha256(text);
+    write(dir, `line/shards/${entry.key}.${checksum}.json`, text);
+    return { ...entry, name: `${entry.key}.${checksum}.json`, checksum };
+  });
+  const meta = { ...manifest.meta, v: 3, shards };
+  write(dir, "line/activity.json", JSON.stringify({ meta, checksum: sha256(JSON.stringify({ meta })) }));
+  assert.equal(readActivity(dir).status, "old");
+  const fallback = deliverySource(dir);
+  assert.equal(fallback.projection, false);
+  assert.deepEqual(fallback.runs().map((r) => r.run), ["r"]);
+  assert.equal(updateActivity(dir), "published");
+  const read = readActivity(dir);
+  assert.equal(read.status, "valid");
+  assert.equal(read.manifest.meta.v, 4);
+  const projected = deliverySource(dir);
+  assert.equal(projected.projection, true);
+  assert.deepEqual(projected.runs().map((r) => [r.run, r.providerSessionKey, r.cwd]), [["r", "k", "/p/w1"]]);
 });
 
 test("a source race and a listing error both preserve the previous publication", (t) => {

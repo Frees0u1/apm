@@ -5,7 +5,8 @@ import { ConfigStore } from "../workflow/lib/config/store.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
 import { pause } from "../workflow/lib/config/commands.mjs";
 import { admit, gatherAdmitContext } from "../workflow/lib/engine/admit.mjs";
-import { cpuWindow, hostFseventsd, hostOverload, hostLoadConfig, hostThrottle, isHostLoadPause, parseFseventsdRss, readFseventsdRss, startBudget, syncHostLoadPause } from "../workflow/lib/engine/host-load.mjs";
+import { validateRuntimeEntry } from "../shared/config-schema.mjs";
+import { cpuWindow, hostCause, hostFseventsd, hostOverload, hostLoadConfig, hostThrottle, isHostLoadPause, parseFseventsdRss, readFseventsdRss, startBudget, syncHostLoadPause } from "../workflow/lib/engine/host-load.mjs";
 import { liveStatusPart } from "../workflow/lib/engine/panel.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
 import { readNotifyLog } from "../workflow/lib/notify.mjs";
@@ -219,6 +220,34 @@ test("hostOverload names each limit that is passed; unreadable values pass", () 
   assert.deepEqual(hostOverload({ cpuPercent: 32, load5: 18.2, cores: 12, memoryPressure: 1 }, cfg), []);
   assert.deepEqual(hostOverload({ cpuPercent: null, load5: NaN, cores: 12, memoryPressure: null }, cfg), []);
   assert.deepEqual(hostOverload(null, cfg), []);
+});
+
+test("hostCause holds the numbers that hostOverload states, for each measure", () => {
+  const cfg = hostLoadConfig({});
+  assert.deepEqual(hostCause({ cpuPercent: 91.4, load5: 18, cores: 12, memoryPressure: 1 }, cfg), { kind: "host", cpuPercent: 91, cpuLimit: 85 });
+  assert.deepEqual(hostCause({ cpuPercent: 20, load5: 60, cores: 12, memoryPressure: 1 }, cfg), { kind: "host", load5: 60, loadLimit: 48, cores: 12 });
+  assert.deepEqual(hostCause({ cpuPercent: 20, load5: 3, cores: 12, memoryPressure: 4 }, cfg), { kind: "host", memory: "critical" });
+  assert.deepEqual(hostCause({ cpuPercent: 91.4, load5: 60, cores: 12, memoryPressure: 4 }, cfg), { kind: "host", cpuPercent: 91, cpuLimit: 85, load5: 60, loadLimit: 48, cores: 12, memory: "critical" });
+  assert.deepEqual(hostCause(calm, cfg), { kind: "host" });
+  assert.deepEqual(hostCause(null, cfg), { kind: "host" });
+});
+
+test("a host pause entry carries the cause, keeps it on an extend, and an old entry with only a reason still matches", (t) => {
+  const { engine, advance, store } = guarded(t, { ...calm, cpuPercent: 95 });
+  syncHostLoadPause(engine, engine.now());
+  const [entry] = dispatchPauses(store);
+  assert.equal(entry.reason, "host: CPU 95% busy (limit 85%)");
+  assert.deepEqual(entry.cause, { kind: "host", cpuPercent: 95, cpuLimit: 85 });
+  assert.deepEqual(validateRuntimeEntry(entry), []);
+  advance(400_000);
+  engine.hostReading = () => ({ ...calm, cpuPercent: 99 });
+  syncHostLoadPause(engine, engine.now());
+  const [extended] = dispatchPauses(store);
+  assert.equal(extended.id, entry.id);
+  assert.deepEqual(extended.cause, { kind: "host", cpuPercent: 95, cpuLimit: 85 });
+  const old = { id: "x", kind: "pause", at: entry.at, by: "engine", noNew: true, reason: "host: CPU 95% busy (limit 85%)" };
+  assert.ok(isHostLoadPause(old));
+  assert.deepEqual(validateRuntimeEntry(old), []);
 });
 
 test("after a resume the next tick writes the pause again while the host is overloaded", (t) => {
