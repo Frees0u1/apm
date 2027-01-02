@@ -64,6 +64,16 @@ export const SUPERVISOR_STATUS_TAG: Record<SupervisorCardState, { labelKey: Mess
   failed: { labelKey: "supervisor.status.failed", icon: "CircleX", tone: "statusDanger", emphasis: true },
 };
 
+// Tier 2 of the row tags (docs/design.md 2.3): the category shows as muted text only when the row icon does not already
+// name it. The PR icon names a PR, and a merge hold is a PR too, so a PR row shows no category tag.
+export const showsCategoryTag = (category: NeedsCategory): boolean => category !== "pr";
+
+// A PR row whose supervisor status is Handled shows the approved state: a tier 1 label "Approved", no Review button
+// (a quiet Open stays), and no "Awaiting approval" reason in the meta line, which the label now says.
+export const prRowApproved = (status: SupervisorCardStatus | undefined): boolean => status?.state === "handled";
+export const prRowReason = (it: { reason: string; code?: string | null }, status: SupervisorCardStatus | undefined): string =>
+  prRowApproved(status) && (it.code === "awaiting-approval" || it.code === "stale-approval") ? "" : it.reason;
+
 // The note of a status in the language of the board: the localized `noteMsg` when the server sent one, else `note`.
 export const supervisorNoteText = (status: SupervisorCardStatus, t: Translate | Translator): string | null => {
   if (!status.note) return null;
@@ -80,9 +90,9 @@ export const handledMeta = (summary: string | null, showSummary: boolean, status
   return [showSummary ? summary : null, note].filter((p): p is string => !!p);
 };
 
-// The accessible name of a tag: the label, then the note when there is one.
-export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate | Translator): string => {
-  const state = t(SUPERVISOR_STATUS_TAG[status.state].labelKey);
+// The accessible name of a tag: the label, then the note when there is one. `approved` names a handled PR row "Approved".
+export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate | Translator, approved = false): string => {
+  const state = t(approved ? "supervisor.status.approved" : SUPERVISOR_STATUS_TAG[status.state].labelKey);
   const note = supervisorNoteText(status, t);
   return note ? t("supervisor.tag.aboutNote", { state, note }) : t("supervisor.tag.about", { state });
 };

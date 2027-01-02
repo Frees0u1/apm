@@ -119,8 +119,9 @@ function RowText({ title, strike, expanded, tag, tagColor, statusTag, meta, meta
         {typeof title === "string"
           ? <Text numberOfLines={expanded ? undefined : 2} style={{ flexShrink: 1, fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: strike ? c.foregroundMuted : c.foreground, textDecorationLine: strike ? "line-through" : "none" }}>{title}</Text>
           : title}
-        {tag ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "500", color: tagColor ?? c.foregroundMuted }}>{tag}</Text> : null}
+        {/* Tier 1, the status: the one tag with color and weight. Tier 2, the category: muted plain text. */}
         {statusTag}
+        {tag ? <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "400", color: tagColor ?? c.foregroundMuted }}>{tag}</Text> : null}
       </View>
       {meta ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: metaColor ?? c.foregroundMuted }}>{meta}</Text> : null}
     </View>

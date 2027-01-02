@@ -816,6 +816,7 @@ const clientMessages = {
   "supervisor.status.pending": "Pending",
   "supervisor.status.outOfScope": "Out of scope",
   "supervisor.status.handled": "Handled",
+  "supervisor.status.approved": "Approved",
   "supervisor.status.escalated": "Escalated",
   "supervisor.status.failed": "Failed",
   "supervisor.day.title": "Supervisor today",

@@ -131,7 +131,7 @@ test("zh-CN panel text keeps one term for hold, suspended run, provider and prof
       assert.doesNotMatch(form, /搁置/, `${key}: a hold reads 挂起`);
       assert.doesNotMatch(form, /Provider|配置(?!档)/, `${key}: use 提供方 and 配置档`);
     }
-    if (key.startsWith("kit.panel.holds.title")) {
+    if (key.startsWith("kit.panel.holds.why")) {
       assert.match(String(text), /已挂起/, key);
       assert.doesNotMatch(String(text), /休眠|等你处理/, `${key}: a hold is not a suspended run`);
     }
