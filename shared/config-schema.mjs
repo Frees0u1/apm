@@ -819,7 +819,7 @@ export function coherence(config, env = process.env) {
         const c = v.capture;
         if (typeof c?.command === "string" && /[&;|`<>()\n]|\$\(/.test(c.command)) errors.push(`verification[${i}].capture.command: "${c.command}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
         if (Array.isArray(c?.sources)) c.sources.forEach((g, j) => {
-          if (typeof g === "string" && (!safeRelPath(g) || g.includes("\\") || /^(?:\.apm|node_modules)(?:\/|$)/.test(g))) errors.push(`verification[${i}].capture.sources[${j}]: "${g}" must be a relative glob inside the repository (no absolute paths, .., .git, .apm, node_modules or backslash)`);
+          if (typeof g === "string" && (!safeRelPath(g) || g.includes("\\") || /^\.apm(?:\/|$)/.test(g))) errors.push(`verification[${i}].capture.sources[${j}]: "${g}" must be a relative glob inside the repository (no absolute paths, .., .git, .apm or backslash)`);
         });
       }
     });
