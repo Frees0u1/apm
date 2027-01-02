@@ -5,7 +5,7 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 ## Design mode
 
 - `apm-flow config` can list `designSkills`. Load the primary skill before your first edit. Use each secondary skill for a second opinion or for its aspect. Use only an installed skill. Design on your own without a skill that is not installed, and name the missing skills in the draft.
-- Open a **draft** PR with the design: `gh pr create --draft … --reviewer <first maintainer>`. The description must let the maintainer review without a checkout. See `workflow/spec/design-review.md`.
+- Open a **draft** PR with the design: `gh pr create --draft … --reviewer <first maintainer>`. The description must let the maintainer review without a checkout. See `<kit>/workflow/spec/design-review.md` (`<kit>` is the package root of the installed kit; `apm-flow version --root` prints it).
 - Name the design skill you used in the hand-back, or the reason there was none.
 - The engine adds the `<!-- apm:design-review -->` marker and moves the issue and the PR to `PendingDesign`. Hand back `design-review`. Do not move the labels yourself.
 - The maintainer accepts the draft by converting it to Ready for review. Never convert the draft yourself.
@@ -15,7 +15,7 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 
 - Label the screenshots **Before** and **After**. Use the same views, the same states and comparable viewport sizes for both sets.
 - Name the files `.apm/tmp/<short sha>-before-<view>.png` and `.apm/tmp/<short sha>-after-<view>.png`.
-- Push them with `apm-flow pr-assets push <PR> <file...>`. The push goes to `assetBranch` (default `pr-assets`), path `pr-<PR>/` (`workflow/spec/design-review.md`, section 2). Embed each screenshot by URL, and give its commit.
+- Push them with `apm-flow pr-assets push <PR> <file...>`. The push goes to `assetBranch` (default `pr-assets`), path `pr-<PR>/` (`<kit>/workflow/spec/design-review.md`, section 2). Embed each screenshot by URL, and give its commit.
 - Never commit a screenshot to the branch of the PR. `gh --attach` refuses GitHub App tokens: do not use it.
 - The push to the asset branch can fail. Block after such a failure and say the failure in the block.
 - The verifier fails a UI PR without the images.
@@ -24,7 +24,7 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 
 ## Figma link
 
-- If the setup has the Figma MCP server, build a Figma link with the free HTML path of `workflow/spec/design-review.md`, section 3.
+- If the setup has the Figma MCP server, build a Figma link with the free HTML path of `<kit>/workflow/spec/design-review.md`, section 3.
 - If the tool list names `generate_figma_design`, capture the running UI with it. Otherwise use the `verification` entry whose `paths` match the change. If its `command` can keep the page that it builds, keep the page under `.apm/tmp/` as the guide of the repository says, and import it with `send_code_to_figma`. If no entry matches, or the command keeps no page, or makes only images, use a static HTML prototype in the diff: archive the file and its local assets under `.apm/tmp/` and import the archive. Remove the kept page at the end of the run.
 - Use only `whoami`, `generate_figma_design`, `send_code_to_figma` and file creation. Never use a generative tool (`generate_image`, `send_prompt`). Never use a read-metered tool (`get_design_context`, `get_screenshot`, `get_metadata`).
 - A missing `generate_figma_design` is no reason for `Capture: none`. Write `Capture: none` only after a failed HTML path try, or with no Figma setup. Name the path and the reason in that line.
@@ -34,4 +34,4 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 
 - The PR stays a draft. Update the description first: the **Before** and **After** screenshots and the Figma link must show the current proposal. Rebuild the link with the free HTML path, or use `Capture: none` with the path tried and the reason it failed.
 - Hand back `design-review`. Only the `apm:design-review` marker makes the accept count.
-- After the maintainer accepts the design, the PR is no longer a draft. Never hand back `design-review` on a PR that is not a draft: the engine refuses that report. With no code left to write, hand back `awaiting-approval` on the same PR, and end the PR body with `Closes #<n>`. When the accepted design still asks for implementation that this PR does not do, build it on the same PR. This is the default. A turn that only merges the default branch or fixes a conflict is not the build: build the design in that turn too. Hand back design-only only for a stated reason, for example a build too large for one PR that needs a split. Then end the PR body with `Refs #<n>` (no closing keyword), name the design section that lists the work, and add a `Design-only reason: <reason>` line to the PR body. Give the same reason in your report. The verifier fails an accepted design PR with `Refs #<n>` and no such line. The engine then keeps the issue open when it merges the PR, and a planner plans that work. Use `Closes #<n>` only when no implementation is left. The same rule holds for every PR, not only a design PR: see "Proposed work stays tracked" in `skills/apm-work-issue/SKILL.md`.
+- After the maintainer accepts the design, the PR is no longer a draft. Never hand back `design-review` on a PR that is not a draft: the engine refuses that report. With no code left to write, hand back `awaiting-approval` on the same PR, and end the PR body with `Closes #<n>`. When the accepted design still asks for implementation that this PR does not do, build it on the same PR. This is the default. A turn that only merges the default branch or fixes a conflict is not the build: build the design in that turn too. Hand back design-only only for a stated reason, for example a build too large for one PR that needs a split. Then end the PR body with `Refs #<n>` (no closing keyword), name the design section that lists the work, and add a `Design-only reason: <reason>` line to the PR body. Give the same reason in your report. The verifier fails an accepted design PR with `Refs #<n>` and no such line. The engine then keeps the issue open when it merges the PR, and a planner plans that work. Use `Closes #<n>` only when no implementation is left. The same rule holds for every PR, not only a design PR: see "Proposed work stays tracked" in [SKILL.md](../SKILL.md).

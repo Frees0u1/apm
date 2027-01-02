@@ -15,7 +15,7 @@ import { expandsInWords, parseCommand, simples } from "../parse-cmd.mjs";
 import { draftFacts, draftOf, fileFlags, kitRepo, readPackage } from "../request.mjs";
 import { repoSlug } from "../state.mjs";
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { originHead } from "../default-branch.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,16 +41,7 @@ import { assertPublicText } from "../../../server/github-privacy.mjs";
 export { denialMessage, isQuestionAsk } from "./answer-target.mjs";
 
 
-const defaultBranches = new Map();
-// The repository's default branch (origin/HEAD), read once per checkout; null when it cannot be told.
-function defaultBranchOf(repo) {
-  if (!repo) return null;
-  if (!defaultBranches.has(repo)) {
-    const r = spawnSync("git", ["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { encoding: "utf8" });
-    defaultBranches.set(repo, r.status === 0 ? r.stdout.trim().replace(/^origin\//, "") || null : null);
-  }
-  return defaultBranches.get(repo);
-}
+const defaultBranchOf = originHead;
 
 // The host facts the broker and the policy compiler need but never read themselves (they do no IO): the home
 // directory, the repository's default branch and a disk check for a worktree's installed bins. Spread it into the

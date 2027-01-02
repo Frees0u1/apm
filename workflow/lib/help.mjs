@@ -520,7 +520,7 @@ Work
 
 Maintenance
   lint                                      lint the kit's own skills and agents
-  version`;
+  version [--root]                          print the version; --root prints the kit's package root (<kit> in skills)`;
 
 // The HELP lines for one command, with their continuation lines.
 export function usage(cmd) {

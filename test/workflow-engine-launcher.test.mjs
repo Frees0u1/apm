@@ -292,7 +292,8 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // The time zone rule changes the prompt again. Fix the zone so the hashes are independent of the host.
   // The handover evidence rules moved into the implementer prompt, so template, layout and preflightTemplate moved
   // once more; the preflight hash did not.
-  const PINNED = { template: "3cabbfb2ef8bb830", layout: "3cabbfb2ef8bb830", preflightTemplate: "6bfd184123671384", preflight: "0b56ff8213fe0fbf" };
+  // Shipped text then cited kit files as <kit>/workflow/...: the report-spec line, the language rule and the merge line moved all four.
+  const PINNED = { template: "cfd56c4648535fa5", layout: "cfd56c4648535fa5", preflightTemplate: "fc1ae32f1959bfe3", preflight: "4912ad49589c9ea6" };
   const cfg = { ...config, report: { ...config.report, timeZone: "UTC" }, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,
@@ -314,7 +315,7 @@ test("the preflight hash and both variants use the selected review skill", () =>
 
 test("the preflight checks the ponytail-review run and the remerge-diff result only with selfReview on (#1799)", () => {
   const ponytail = /`ponytail-review` ran on the range of the latest Self-review entry.*names the tool, the range and the head.*run it in this turn/;
-  const remerge = /Self-review range holds a merge commit.*`git show --remerge-diff <merge commit>` result.*`workflow\/spec\/merge\.md`, section 2/;
+  const remerge = /Self-review range holds a merge commit.*`git show --remerge-diff <merge commit>` result.*`<kit>\/workflow\/spec\/merge\.md`, section 2/;
   for (const findings of [false, true]) {
     const on = PREFLIGHT_LINES(findings, { selfReview: true }).join("\n");
     assert.match(on, ponytail);
@@ -616,6 +617,22 @@ test("implementer prompt: the skill line names only configured and installed ski
   const revise = { pr: 30, phase: "revise", turn: { kind: "revise", events: [] } };
   assert.doesNotMatch(build(cfg, ["Working"], revise, { phase: "revise" }), /Load before the first edit/);
   assert.match(build(cfg, ["Working", "Design"], revise, { phase: "revise" }), /Load before the first edit/);
+});
+
+test("implementer prompt: skill line names effective docPaths for default, custom and empty lists (AC-3)", (t) => {
+  const root = skillRoot(t, ["zz-design-2837", "zz-doc-2837"]);
+  const baseCfg = { ...config, root, designSkills: { primary: "zz-design-2837", secondary: [] }, docSkills: { en: "zz-doc-2837" } };
+  const build = (c, issueLabels = ["Working"]) => createLauncher(c, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap({ issues: [{ number: 12, title: "T", body: "", labels: issueLabels.map((name) => ({ name })), items: [], complete: true }] }), checkout: () => "/tmp/c" })
+    .build({ role: "implementer", issue: 12 }, { provider: "claude", job: { phase: "implement" } }, { run: "r1" }).prompt;
+  // Default docPaths.
+  assert.match(build(baseCfg), /for a repository document \(docs\/\*\*, README\*, CONTRIBUTING\*\) in en, the `zz-doc-2837` skill/);
+  // Custom docPaths.
+  assert.match(build({ ...baseCfg, docPaths: ["handbook/**", "guides/*.md"] }), /for a repository document \(handbook\/\*\*, guides\/\*\.md\) in en, the `zz-doc-2837` skill/);
+  // Empty docPaths omits document skills (and omits the line altogether for non-Design work).
+  assert.doesNotMatch(build({ ...baseCfg, docPaths: [] }), /Load before the first edit/);
+  const designEmpty = build({ ...baseCfg, docPaths: [] }, ["Working", "Design"]);
+  assert.match(designEmpty, /for design work, the `zz-design-2837` skill/);
+  assert.doesNotMatch(designEmpty, /for a repository document/);
 });
 
 test("promptHashes do not change with configured skills (AC-4)", (t) => {

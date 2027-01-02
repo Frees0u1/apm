@@ -16,6 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { shortSha } from "../../../shared/helpers.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
 import { pausedWork } from "../config/runtime.mjs";
+import { branchOrGuess } from "../default-branch.mjs";
 import { emitNotify } from "../notify.mjs";
 import { VERDICT_LABELS } from "../protocol.mjs";
 import { allParticipatingTargets } from "../providers.mjs";
@@ -127,7 +128,7 @@ export function recoverableStaleTarget(proof, panel, snap) {
     && proof.issue > 0
     && pr?.headRefOid === proof.head
     && pr.complete
-    && pr.baseRefName === (snap?.defaultBranch || "main")
+    && pr.baseRefName === branchOrGuess(snap?.defaultBranch, "supervisor stale-target check")
     && pr.isCrossRepository === false
     && pr.checkState === "SUCCESS"
     && pr.mergeable === "MERGEABLE"

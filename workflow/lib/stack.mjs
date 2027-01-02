@@ -5,6 +5,7 @@
 // the root does not have gets path-scoped checks ({command, paths: ["<dir>/**"]}) that run from the root.
 import fs from "node:fs";
 import path from "node:path";
+import { originHead } from "./default-branch.mjs";
 import { pickRepoConfig, REPO_CONFIG_PATH } from "../../shared/repo-config.mjs";
 
 export const CI_PATH = ".github/workflows/apm-checks.yml";
@@ -167,8 +168,10 @@ function mergeChecks(parts) {
   return out;
 }
 
-export function ciTemplate(stacks, checks, repoConfig = REPO_CONFIG_PATH) {
-  const lines = [`# Runs the same commands as \`checks\` in ${repoConfig}. Proposed by \`apm-flow init --ci\`; edit freely.`, "name: apm-checks", "on:", "  pull_request:", "  push:", "    branches: [main]", "jobs:", "  checks:", "    runs-on: ubuntu-latest", "    steps:", "      - uses: actions/checkout@v4"];
+export function ciTemplate(stacks, checks, repoConfig = REPO_CONFIG_PATH, branch = null) {
+  // An unknown default branch is guessed as main; the comment tells the user to set the real one.
+  const branchLines = branch ? [`    branches: [${branch}]`] : ["    # The default branch is unknown here: main is a guess. Set your default branch.", "    branches: [main]"];
+  const lines = [`# Runs the same commands as \`checks\` in ${repoConfig}. Proposed by \`apm-flow init --ci\`; edit freely.`, "name: apm-checks", "on:", "  pull_request:", "  push:", ...branchLines, "jobs:", "  checks:", "    runs-on: ubuntu-latest", "    steps:", "      - uses: actions/checkout@v4"];
   const seen = new Set();
   for (const { stack, dir } of stacks)
     for (const step of STACKS[stack].setup(dir)) {
@@ -262,7 +265,7 @@ export function proposeBaseline(root) {
   const presets = stacks.filter(({ stack }) => !seen.has(stack) && seen.add(stack)).flatMap(({ stack }) => STACKS[stack].presets.map((p) => ({ stack, ...p })));
   // The repository file the checkout has (new path, then old path), or the new path when it has none yet.
   const repoConfig = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel))).path ?? REPO_CONFIG_PATH;
-  return { stacks, checks, repoConfig, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks, repoConfig) : "" }, presets, verification: proposeVerification(root, stacks), permissions: proposePermissions(root, stacks) };
+  return { stacks, checks, repoConfig, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks, repoConfig, originHead(root)) : "" }, presets, verification: proposeVerification(root, stacks), permissions: proposePermissions(root, stacks) };
 }
 
 export const NO_STACK = "No stack detected (no go.mod, pom.xml, build.gradle, package.json, Cargo.toml or pyproject.toml): nothing to propose.";
