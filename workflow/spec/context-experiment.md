@@ -111,7 +111,16 @@ Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `
 - False block: the evidence check refuses a PR body that meets the rule. One confirmed case stops the experiment.
 - Stalls: new stalls or Blocked issues that the treatment causes.
 
-**Stop rule.** The primary measure H1 is verifier fails for each mature issue. The target is the sample size for each arm: n = 2 · (1.96 + 0.8416)² · 0.69² / 0.3² = 82.9, so 83 mature issues. The inputs are α = 0.05 (two-sided), power 0.8, σ = 0.69 (from the #1373 study) and Δ = 0.3. Adopt the treatment only when every arm has at least 83 mature issues and the H1 effect has z < −1.96. No automatic action happens at the target.
+**Stop rule.** The primary measure H1 is verifier fails for each mature issue. The target is the sample size for each arm: n = 2 · (1.96 + 0.8416)² · 0.69² / 0.3² = 82.9, so 83 mature issues. The inputs are α = 0.05 (two-sided), power 0.8, σ = 0.69 (from the #1373 study) and Δ = 0.3. Adopt the treatment at the target only when every arm has at least 83 mature issues and the H1 effect has a confidence of 95% (z < −1.96). No automatic action happens at the target.
+
+**Early adoption.** The maintainer can adopt the treatment before the target. This needs all four conditions:
+
+1. The study is at least 3 days old. The study started at 2027-01-01T14:03Z (the deploy), so the first possible time is 2027-01-04T14:03Z.
+2. Each arm has at least 30 mature issues.
+3. The H1 effect has a confidence of 99.7% (z < −3, two-sided).
+4. No guardrail has a real breach. A breach that comes from one event in an arm (one decision or one stall) is not a real breach. The report shows the numerators, so the maintainer can see the events.
+
+Each daily look adds a chance of a false result. For this reason the early limit is z < −3 (the Haybittle-Peto limit) and not z < −1.96. No automatic action happens. The maintainer records the decision on #2801. When the four conditions are not all true, the 83-issue target and the 95% limit (z < −1.96) stay the rule.
 
 **Freeze.** Do not change these items during the study: the key, `RULES_VERSION`, the salt, the text of `handover-evidence.md`, `EVIDENCE_PHRASES` in `workflow/lib/corrections.mjs` and the verifier text. A change to one of them starts a new study. The `rules` hash in `experimentVersion` shows drift in the reference text. The `failCause` classifier is not part of the freeze.
 
@@ -121,6 +130,7 @@ Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `
 - Maturity and mixed issues follow the rules above. A merge inside the 48 hours ends the window. An issue is mixed when an implementer run in its window has another arm or no arm.
 - Per arm, the report gives the counts (enrolled, mature, pending, mixed, merged), verifier fails for each mature issue with the sample SD, and the first verifier pass rate. A verifier fail is a verifier run on the issue or its PR with the result `fail` and no reconciliation mismatch, that ended inside the issue window. Each run counts once.
 - H1: `z = (mean_t − mean_c) / sqrt(sd_t² / n_t + sd_c² / n_c)`. The `z` is null when an arm has fewer than 2 mature issues or the denominator is 0. The report shows the target status against 83 mature issues for each arm.
+- Early adoption: the report has an `early` field with `minDays` (3), `minMature` (30), `zLimit` (−3), `days`, `met` (`days`, `mature`, `z`) and `ready`. `days` is the time from the study start to `asOf`. The study start is `--since` when given. If not, it is the first start of the earliest enrolled issue. `days` is null when no issue is enrolled. `ready` is true only when `met.days`, `met.mature` and `met.z` are all true. The field does not decide the guardrail condition. The maintainer checks each breach by hand. See [Stop rule](#handover-rules-experiment) above.
 - Fail causes: `failCause` reads the verifier `result.summary` and gives the first match of `failed-before`, `self-review`, `final-head`, `unmet-ac`, `docs-drift`, `deviations`, `corrections`, then `other`. The cause counts add up to the fail count. `failCause` reads the raw `result.summary` each time the report runs. It reclassifies all runs in both arms. It does not affect H1. A change to the classifier does not start a new study.
 - Drift: the report warns when the treatment arm shows more than one `rules` hash.
 

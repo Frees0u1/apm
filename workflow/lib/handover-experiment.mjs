@@ -329,6 +329,10 @@ export function handoverReport(runs, mergedEvents, usageRows, { since = 0, now =
 
 // Mature issues needed in each arm (spec "Stop rule").
 export const RULES_TARGET_PER_ARM = 83;
+// Early adoption (spec "Early adoption"): days of study, mature issues in each arm, and the H1 z limit (confidence 99.7%).
+export const RULES_EARLY_MIN_DAYS = 3;
+export const RULES_EARLY_MIN_MATURE = 30;
+export const RULES_EARLY_Z = -3;
 const REVERT_WINDOW_MS = 7 * 864e5;
 const BREACH_RISE = 0.2;
 
@@ -465,6 +469,7 @@ function addIssue(arms, issue, records, ctx) {
   if (!w) return;
   const a = arms[w.arm];
   a.enrolled++;
+  ctx.firstStart = Math.min(ctx.firstStart, time(w.first));
   for (const r of w.eligible) if (rulesArmOf(r) === w.arm && r.experimentVersion?.rules) a.rules.add(r.experimentVersion.rules);
   if (w.deadline > ctx.now && !w.merge) return void a.pending++;
   if (w.eligible.some((r) => rulesArmOf(r) !== w.arm)) return void a.mixed++;
@@ -513,10 +518,23 @@ function guardrailsOf(arms) {
   return { ...Object.fromEntries(entries), falseBlock: { manual: true, treatment: { num: null, den: arms.treatment.withPr } } };
 }
 
+// Early adoption status. The study start is `since` when given, else the first start of the earliest enrolled issue.
+// The guardrail condition is not decided here: the maintainer checks each breach by hand.
+function earlyOf(summary, h1, { since, firstStart, now }) {
+  const start = since > 0 ? since : firstStart;
+  const days = Number.isFinite(start) ? (now - start) / 864e5 : null;
+  const met = {
+    days: days != null && days >= RULES_EARLY_MIN_DAYS,
+    mature: RULES_ARMS.every((name) => summary[name].mature >= RULES_EARLY_MIN_MATURE),
+    z: h1.z != null && h1.z < RULES_EARLY_Z,
+  };
+  return { minDays: RULES_EARLY_MIN_DAYS, minMature: RULES_EARLY_MIN_MATURE, zLimit: RULES_EARLY_Z, days, met, ready: met.days && met.mature && met.z };
+}
+
 // `commits`: [{sha, at, subject, body}] of the default branch, or null when git history is unavailable.
 export function rulesReport(runs, { events = [], usage: usageRows = [], decisions = [], commits = null, since = 0, now = Date.now() } = {}) {
   const ctx = {
-    ...indexRuns(runs, now), ...indexEvents(events, { since, now }), since, now, decisions, commits,
+    ...indexRuns(runs, now), ...indexEvents(events, { since, now }), since, now, decisions, commits, firstStart: Infinity,
     usage: new Map(usageRows.filter((r) => !r.excluded && Number.isFinite(r.usd)).map((r) => [r.run, r])),
   };
   const arms = { control: emptyRulesArm(), treatment: emptyRulesArm() };
@@ -527,13 +545,15 @@ export function rulesReport(runs, { events = [], usage: usageRows = [], decision
   const hashes = summary.treatment.rulesHashes;
   if (hashes.length > 1) warnings.push(`The handover rules text changed during the study: ${hashes.length} rules hashes in the treatment arm (${hashes.join(", ")})`);
   if (!commits) warnings.push("Git history was not available: the revert guardrail has no data");
+  const h1 = h1Of(summary.control, summary.treatment);
   return {
     version: RULES_VERSION, since: new Date(since).toISOString(), asOf: new Date(now).toISOString(), followUpHours: FOLLOW_UP_HOURS,
     target: {
       perArm: RULES_TARGET_PER_ARM, arms: { control: summary.control.mature, treatment: summary.treatment.mature },
       reached: RULES_ARMS.every((name) => summary[name].mature >= RULES_TARGET_PER_ARM),
     },
-    arms: summary, h1: h1Of(summary.control, summary.treatment), guardrails,
+    early: earlyOf(summary, h1, ctx),
+    arms: summary, h1, guardrails,
     breaches: Object.entries(guardrails).filter(([, v]) => v.breach).map(([k]) => k), warnings,
   };
 }
