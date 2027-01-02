@@ -36,6 +36,10 @@ import { applyStageAnswer, isStageCard } from "./stage-accept.mjs";
 import { applyVerifierLoopAnswer, isVerifierLoopCard } from "./verifier-loop.mjs";
 import { applyHandbackAnswer, dismissHandbackCards, isHandbackCard } from "./handback.mjs";
 import { isDuplicateCard, recordDuplicateWaiver } from "./duplicate-work.mjs";
+import { EPIC_EXIT_ANSWERED, finishTracker, readableIsClosed } from "./trackers.mjs";
+
+// The card of an epic whose items are all closed and whose body has exit criteria (trackers.mjs, epicExitCheck).
+const isEpicExitCard = (d) => d.kind === "ask" && d.context?.epicExit === true;
 export { stageAcceptStep } from "./stage-accept.mjs";
 export { handbackHold, handedBack, isHandbackCard, postQueuedEvent } from "./handback.mjs";
 
@@ -194,7 +198,7 @@ export function dismissAsks(engine, snap, now = engine.now()) {
     const pr = snap.prs.find((p) => p.number === d.ref?.pr);
     return !pr || Boolean(d.context?.head && pr.headRefOid && pr.headRefOid !== d.context.head);
   }, "the PR closed or its head moved", now);
-  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && !isHandbackCard(d) && !isGrantCard(d) && !isDuplicateCard(d) && replied(d), "the maintainer replied on GitHub", now);
+  const spoke = dismissDecisions(engineState(engine), (d) => isAsk(d) && !onPr(d) && !isStageCard(d) && !isHandbackCard(d) && !isEpicExitCard(d) && !isGrantCard(d) && !isDuplicateCard(d) && replied(d), "the maintainer replied on GitHub", now);
   return [...runOver, ...closed, ...prGone, ...spoke, ...dismissHandbackCards(engine, snap, now)];
 }
 
@@ -364,6 +368,22 @@ export async function askStep(engine, snap) {
       }
       if (isHandbackCard(d)) {
         await applyHandbackAnswer(engine, gh, d, o, now);
+        continue;
+      }
+      if (isEpicExitCard(d)) {
+        // Close: the tracker close path (completed, state cleared); an issue already closed is skipped, so a retry is safe.
+        // Keep: nothing changes. Neither lifts Blocked or wakes a worker.
+        if (o.id === "close-epic") {
+          finishTracker(gh, issue, { force: true, isClosed: readableIsClosed(gh) });
+          // An item reopened or added since the card opened, or an unreadable item: nothing closed, so ask again.
+          if (gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)?.state === "open") {
+            reopenDecision(engineState(engine), d.id, "the epic did not close: an item is not closed", now);
+            continue;
+          }
+        } else if (!gh.issueItems(issue).some((c) => (c.body || "").includes(EPIC_EXIT_ANSWERED))) {
+          gh.comment(issue, `${EPIC_EXIT_ANSWERED}\nThe maintainer kept this epic open. The engine opens no new card for it.`);
+        }
+        markApplied(engineState(engine), d.id, o.id, now);
         continue;
       }
       if (!done.has("comment")) {

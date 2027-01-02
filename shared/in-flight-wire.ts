@@ -68,6 +68,16 @@ export const inFlightMergeSchema = z.object({
   inbox: inFlightInboxSchema.nullable().optional(),
 });
 export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
+// The Approved stamp fact (shared/for-you.mjs approvalOf): present only while the approval holds at the current head.
+// `by` is the approver's login and `via` who approved; both are null while the record lacks them. Optional, so a feed of an
+// older engine still parses and shows no stamp.
+export const approvalFactSchema = z.object({
+  by: z.string().nullable().default(null),
+  via: z.enum(["maintainer", "supervisor"]).nullable().default(null),
+  // The head the fact holds at: the review sheet uses the fact only for the head it shows.
+  head: z.string().nullable().optional(),
+});
+export type ApprovalFact = z.infer<typeof approvalFactSchema>;
 export const inFlightRowSchema = z.object({
   pr: z.number(),
   title: z.string().nullable(),
@@ -80,6 +90,7 @@ export const inFlightRowSchema = z.object({
   wait: inFlightWaitSchema.nullable().default(null),
   issues: z.array(z.number()),
   updatedAt: z.string().nullable().default(null),
+  approval: approvalFactSchema.optional(),
 });
 export type InFlightRow = z.infer<typeof inFlightRowSchema>;
 export const inFlightIssueRowSchema = z.object({

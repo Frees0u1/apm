@@ -27,14 +27,14 @@ import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { WORKTREE_SETTINGS } from "../providers/index.mjs";
 import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
 import { commentBody } from "./comment-body.mjs";
-import { blockingItems } from "../corrections.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
+import { blockingItems } from "../corrections.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verdictInfoFor, COMPLETED } from "../verdict.mjs";
 import { askOpenOf, askSettledOf } from "./decisions.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, strictQuotaRejection, suspendRun } from "./recovery.mjs";
 import { readBinding } from "./implementers.mjs";
-import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
+import { ACTIVE_STATES, hasHandle, OPEN_STATES, readRun, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { subscriptionOf } from "./subscription.mjs";
 import { closesOpenIssue, openPrForIssue, prLink } from "./link.mjs";
@@ -245,6 +245,52 @@ export function initialFindingOutcomes(run, report, text) {
   return ids ? ids.map((id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null })) : undefined;
 }
 
+// The source run record that a finding ID `<run>:<f|b><n>` names (split at the last `:`, as run IDs can hold one), when the
+// implementer run `r` may answer it; else null. The source is a reviewer run for `f`, a verifier run for `b`, holds the ID in
+// its `findingOutcomes`, and is on the same PR as `r` (or, when neither run has a PR, on the same issue).
+function findingSource(st, r, id) {
+  const cut = id.lastIndexOf(":");
+  const source = cut > 0 ? readRun(st, id.slice(0, cut)) : null;
+  if (!source || source.role !== (id[cut + 1] === "f" ? "reviewer" : "verifier") || !source.findingOutcomes?.some((o) => o.id === id)) return null;
+  if (r.ref?.pr || source.ref?.pr) return source.ref?.pr === r.ref?.pr ? source : null;
+  return r.ref?.issue && source.ref?.issue === r.ref.issue ? source : null;
+}
+
+// Records an implementer's `findingResults` on the source run records. The patch is a function under the source run's
+// lock, so a concurrent writer's change to the record is kept. An archived record is updated too. A later answer to the
+// same ID replaces the earlier one. An ID that fails a test is skipped; one `finding.results-skipped` event names the
+// skipped IDs. Never throws: a failed write also counts as skipped. Returns { recorded, skipped }.
+export function recordFindingResults(engine, r, res, now) {
+  const recorded = [];
+  const skipped = [];
+  const list = Array.isArray(res?.findingResults) ? res.findingResults : [];
+  const st = engineState(engine);
+  for (const x of list) {
+    try {
+      const id = String(x?.id ?? "");
+      const source = findingSource(st, r, id);
+      if (!source) {
+        skipped.push(id);
+        continue;
+      }
+      const at = new Date(now).toISOString();
+      // The record can change between the read above and the lock: the patch then finds no entry and writes nothing.
+      let wrote = false;
+      updateRun(st, source.run, (cur) => {
+        if (!cur.findingOutcomes?.some((o) => o.id === id)) return null;
+        wrote = true;
+        return { findingOutcomes: cur.findingOutcomes.map((o) => (o.id === id ? { ...o, status: x.status, reason: x.status === "rejected" ? x.reason : null, resolvedByRun: r.run, resolvedAt: at } : o)) };
+      }, now);
+      (wrote ? recorded : skipped).push(id);
+    } catch (e) {
+      skipped.push(String(x?.id ?? ""));
+      ignore("a finding answer that cannot be recorded only leaves its entry open", e);
+    }
+  }
+  if (skipped.length) st.events.append({ kind: "finding.results-skipped", run: r.run, ids: skipped }, now);
+  return { recorded, skipped };
+}
+
 // Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then
 // no_report with the sources checked.
 export async function collect(engine, runs) {
@@ -313,7 +359,11 @@ export async function collect(engine, runs) {
       if (!privacyRefusal && !designRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
         const findingOutcomes = initialFindingOutcomes(r, found.report, found.text);
-        transition(engineState(engine), r.run, "reported", { result: found.report, findingOutcomes, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+        // A verifier pass or fail with report text keeps its Blocking count. Any other report is no sample: the key
+        // stays in the patch with no value, so a count from an earlier report of the same run is dropped.
+        const blocking = r.role === "verifier" && ["pass", "fail"].includes(found.report.status) && found.text
+          ? blockingItems(found.text).length : undefined;
+        transition(engineState(engine), r.run, "reported", { blocking, result: found.report, findingOutcomes, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
         continue;
       }
@@ -338,7 +388,7 @@ export async function collect(engine, runs) {
         currentError && /^failed to construct executor: unknown model key\b/i.test(turn.error)) {
       const lastError = "The executor could not start because the session model key is unknown.";
       transition(engineState(engine), r.run, "no_report", {
-        note: lastError, skills: await readSkills(engine, backend, r),
+        blocking: undefined, note: lastError, skills: await readSkills(engine, backend, r),
         delivery: { ...r.delivery, checked, lastError, stallCause: UNKNOWN_MODEL_KEY },
       }, now);
       out.push({ run: r.run, to: "no_report", checked });
@@ -382,7 +432,7 @@ export async function collect(engine, runs) {
       transition(engineState(engine), r.run, "reported", { result: unknownReport(r.run, error), skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source: "none", path: null, at: new Date(now).toISOString(), text: "", checked, lastError: error } }, now);
       out.push({ run: r.run, to: "reported", source: "none", unknown: true });
     } else {
-      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
+      transition(engineState(engine), r.run, "no_report", { blocking: undefined, note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }

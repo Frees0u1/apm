@@ -83,6 +83,11 @@ export default {
     "kit.decision.handback.suggest.label": "Use agent {agentId}",
     "kit.decision.handback.suggestTitled.label": "Use agent {agentId} ({title})",
     "kit.decision.handback.suggest.effect": "agent {agentId}, working in the worktree of #{issue}, becomes the implementer and takes the waiting events",
+    "kit.decision.epicExit.question": "Every item of epic #{issue} is closed ({items}). The epic has exit criteria that need a check. Close the epic, or keep it open?",
+    "kit.decision.epicExit.close.label": "Close the epic",
+    "kit.decision.epicExit.close.effect": "closes #{issue} as completed and clears its state labels",
+    "kit.decision.epicExit.keep.label": "Keep it open",
+    "kit.decision.epicExit.keep.effect": "changes nothing: #{issue} stays open until you record evidence or file follow-up work and close it",
     // Legacy-only: kept so stored `kind: "quota"` decisions from older engines still render.
     "kit.decision.quota.question": "{provider} is at {quota} of its weekly quota. Pause it until the reset?",
     "kit.decision.quota.questionUntil": "{provider} is at {quota} of its weekly quota, reset {until}. Pause it until the reset?",

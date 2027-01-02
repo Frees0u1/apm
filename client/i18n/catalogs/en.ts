@@ -10,6 +10,7 @@ import { inFlightMessages } from "../in-flight-messages.ts";
 import { providerModeMessages } from "../provider-mode-messages.ts";
 import { prImageMessages } from "../pr-image-messages.ts";
 import { reviewSummaryMessages } from "../review-summary-messages.ts";
+import { stampMessages } from "../stamp-messages.ts";
 
 export type { Message };
 const clientMessages = {
@@ -21,7 +22,7 @@ const clientMessages = {
   ...decisionNoteMessages,
   ...permissionEntryMessages,
   ...prImageMessages,
-  ...reviewSummaryMessages,
+  ...reviewSummaryMessages, ...stampMessages,
   "i18n.sample.title": "Board",
   "i18n.sample.greeting": "Hello, {name}",
   "i18n.sample.items": { one: "{count} item", other: "{count} items" },

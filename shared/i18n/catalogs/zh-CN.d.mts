@@ -19,6 +19,11 @@ type Messages = {
   readonly "kit.decision.option.replyWorker.effect": string;
   readonly "kit.decision.duplicate.issue.question": string;
   readonly "kit.decision.duplicate.pr.question": string;
+  readonly "kit.decision.epicExit.close.effect": string;
+  readonly "kit.decision.epicExit.close.label": string;
+  readonly "kit.decision.epicExit.keep.effect": string;
+  readonly "kit.decision.epicExit.keep.label": string;
+  readonly "kit.decision.epicExit.question": string;
   readonly "kit.decision.option.giveUp.label": string;
   readonly "kit.decision.option.giveUpVerifier.effect": string;
   readonly "kit.decision.option.giveUpWorker.effect": string;

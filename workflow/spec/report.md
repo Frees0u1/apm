@@ -33,8 +33,9 @@ The worker's final message ends with one fenced `apm-report` block. Readers take
 | `recommend` | `id` of one entry in `options`; requires `options`. |
 | `recommendWhy` | Optional non-empty string, `needs-user` only: the decisive trade-off behind `recommend`; requires `recommend`. The engine stores it as the reason of the recommendation. Without it, the reason is "the <role> recommends it". |
 | `sameAs` | Optional decision id (`d-<n>`), `needs-user` only, for the `implementer` and the `verifier`. It says that this question is the same as the question on that open `ask` card, on the same PR or issue. The brief of each of these roles lists the open worker cards with their ids. The engine opens no second card. It links the run to the named card, and one answer settles both runs ([engine.md](engine.md#decision-requests)). The engine ignores the link, and opens the run's own card, when the card is closed, is not a worker card, or is on another PR or issue. Leave `sameAs` out for a different question. |
+| `findingResults` | Optional, `implementer` only, on `awaiting-approval` and `design-review`: the answer for each finding ID that the engine sent. An array of `{ "id", "status", "reason" }`. `id` is `<run>:f<n>` (a reviewer finding) or `<run>:b<n>` (a verifier Blocking item), as in the turn text. `status` is `fixed` or `rejected`. `reason` is a string. It is required and non-empty when `status` is `rejected`, and optional otherwise. An `id` appears once. A missing or `null` `findingResults` is valid. After it routes the report, the engine records each valid answer on the matching `findingOutcomes` entry of the source run ([engine.md](engine.md#run-record)). An ID with no answer stays `open`. Any other role or status with this key is invalid. |
 
-No other keys are allowed. Under lenient parsing (used by the engine and `report parse`), `null` values for `head`, `focus`, `findings`, `options`, `recommend`, `recommendWhy`, `subscribe`, `sameAs`, or option `subscribe`, `allows`, `pros` or `cons` (and empty `options: []`, `recommend: ""`, `recommendWhy: ""`, or an empty `pros` or `cons` list) are treated as absent for strict-schema providers such as Codex.
+No other keys are allowed. Under lenient parsing (used by the engine and `report parse`), `null` values for `head`, `focus`, `findings`, `findingResults` (and a `null` `reason` in one of its entries), `options`, `recommend`, `recommendWhy`, `subscribe`, `sameAs`, or option `subscribe`, `allows`, `pros` or `cons` (and empty `options: []`, `recommend: ""`, `recommendWhy: ""`, or an empty `pros` or `cons` list) are treated as absent for strict-schema providers such as Codex.
 
 Example:
 
@@ -640,9 +641,10 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 [`scripts/eva/experiments/cases.mjs`](../../scripts/eva/experiments/cases.mjs) defines the replay case format and the deterministic freeze of Phase 1 output into cases. The module is pure. It reads no file, makes no network call, reads no clock and no `process` state, and imports no engine code. It stores nothing. Only the [Replay case store](#replay-case-store) loads it, and only after the replay grant. No engine tick, no Stats read and no other command loads the module.
 
-**Format.** `{ v, kind, id, repository, base, environment, input, expected, pair, group, split, source }`.
+**Format.** `{ v, kind, id, repository, base, environment, input, expected, pair, group, split, source, class? }`.
 
-- `v` is a string `"<major>.<minor>"`. The current version is `"1.0"`. `kind` is `"eva.case"`.
+- `v` is a string `"<major>.<minor>"`. The current version is `"1.1"`. `kind` is `"eva.case"`.
+- `class` is optional (minor version 1.1). It is an ID: the class of the sample, or of the failure candidate. `freezeCases` writes it. A record of version 1.0 has no `class`, and stays valid. `class` is not part of `id`, so the ids of stored cases do not change. A reader of version 1.0 keeps `class` as a later-minor field. A stored case keeps no `class` until it expires and a later freeze stores it again.
 - `repository` is `owner/name`. `base` is the git SHA that the case pins.
 - `environment` is `{ node, detector: { id, version }, input: { kind, v } }`. `node` is the Node major version, a positive integer that the caller gives. `detector` and `input` name the detector and the input version that made the case.
 - `input` is `{ kind, ref, path? }`. `ref` is an ID: the sample `id` of a delivery sample, or the ID of a failure candidate. `path` is the canonical safe path of the sample target.
@@ -753,16 +755,18 @@ The source repository gets no worktree, ref, hook, config entry or file. The lib
 
 | Outcome | Reason |
 |---|---|
-| `unreplayable` | `detector-not-replayable` (a detector other than `doc-links` or `eslint-suppressions`), `input-not-replayable` (an input kind other than `eva.sample`), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget`, `yielded` |
+| `unreplayable` | `detector-not-replayable` (a detector that is not in the replay source list of this section), `input-not-replayable` (an input kind or class that the source list does not give for the detector), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget`, `yielded` |
 | `unstable` | `detector-error`, `worker-exit`, `clone-failed`, `scan-failed`, `attempts-differ` |
 
 A case that the detector could not check is never `missed`. If the worker reports `rule-unavailable` and does not find the finding, the case is `unreplayable` (`config-unloadable`). An `unreplayable` case stops its attempts.
 
 **Attempts and quarantine.** Each case runs `attempts` times, each in a new clone. Equal answers give the outcome of the table. Answers that differ, a detector error or a non-zero worker exit give `unstable`. `quarantine` lists the ids of the `unstable` cases.
 
-**Class.** The class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is `unknown`.
+**Replay source list.** [`scripts/eva/experiments/sources.mjs`](../../scripts/eva/experiments/sources.mjs) is the one list of replayable sources. It is pure. Each entry is `{ detector, input, classes? }`. The entries are `doc-links` and `eslint-suppressions` (input kind `eva.sample`), and `failures` (input kind `eva.failure`, an empty `classes` list, so nothing of it replays yet). `REPLAYABLE_DETECTORS` is the list of detectors that replay something. Replay and [Issue intake](#issue-intake) both read it, so the two cannot differ. `replayable({ detector, input, class })` returns `null`, `detector-not-replayable` or `input-not-replayable`. An entry with `classes` replays only those classes. A missing `input` or `class` skips that check.
 
-**Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null`, `"budget"` or `"yielded"`. `limit` is the name of the spent limit when `stopped` is `"budget"` and the meter named one. Otherwise it is `null`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`.
+**Class.** The class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is `unknown`. A case with the reason `detector-not-replayable` or `input-not-replayable` has no attempt. It takes the `class` that it stores, or `unknown` when it stores none.
+
+**Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null`, `"budget"` or `"yielded"`. `limit` is the name of the spent limit when `stopped` is `"budget"` and the meter named one. Otherwise it is `null`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit, notReplayableByClass }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`. `notReplayableByClass` is `{ "detector-not-replayable": { <class>: n }, "input-not-replayable": { <class>: n } }`. It counts the cases with that reason by their class. A reader must accept a `replay.json` without this field.
 
 - `detectionRate` is `detected / (detected + missed)`. `falseAlarmRate` is `falseAlarm / (falseAlarm + cleanPass)`.
 - A rate with a denominator of 0 is `null`.
@@ -857,7 +861,7 @@ A missing list, or a list that is not a list, throws before any decision.
 | Reason | The proposal is rejected when |
 |---|---|
 | `invalid` | The record fails validation. |
-| `not-replayed` | The detector is not `doc-links` or `eslint-suppressions`. This covers every failure class and every diagnosis. |
+| `not-replayed` | The [replay source list](#replay-runs) has no replay for the detector and class. Today this covers every failure class and every diagnosis. |
 | `replay-missing` | `replay` is `null`, has another kind, version or repository, is damaged, or has an `at` later than `now`. |
 | `replay-stopped` | `replay.stopped` is not `null`. |
 | `replay-outdated` | `replay.at` is older than the newest `storedAt` in `cases`. |
@@ -880,7 +884,7 @@ A missing list, or a list that is not a list, throws before any decision.
 - `budget` is `{ slots, human, generated, free, selected }`.
 - `eligible` holds the proposal records, in the order of the input.
 - `rejections` holds `{ key, reason, class, detector }`. The list is sorted by reason, then class, then key.
-- `counts` is `{ proposals, eligible, rejected, byReason }`. `proposals` equals `eligible` plus `rejected`. `rejected` equals the sum of `byReason`. `byReason` has a key for each reason.
+- `counts` is `{ proposals, eligible, rejected, byReason, notReplayedByClass }`. `proposals` equals `eligible` plus `rejected`. `rejected` equals the sum of `byReason`. `byReason` has a key for each reason. `notReplayedByClass` maps each class to the number of its `not-replayed` rejections.
 
 The order of `cases`, `lineage`, `openWork`, `decisions` and the rows of `replay` does not change the output. The order of `proposals.proposals` decides only who gets a free slot.
 
@@ -967,6 +971,8 @@ When a limit is spent, the run stops and exits 0. The output names the limit in 
 **Day ledger.** `quota.json` in the `issueIntake` folder holds `{ v: 1, kind: "eva.intake-quota", repository, day, published }`. `day` is the UTC date from the clock. The command takes one slot for each `publishProposal` call that reaches `create`. It writes the ledger with an atomic write just before the first `create` of the call, after the journal saved the `intent`. A crash during the call still counts the slot. A retry of `create` in the same call takes no second slot. A call that ends before `create` takes no slot: an `intent` key that the recheck rejects, or an `intent` whose issue is found by key. The gate and the signal are checked again before the rename. A new UTC day starts at 0. A damaged ledger, or a ledger of another repository, refuses the run before any write and stays as it is.
 
 **Candidates.** The command checks the eligibility of all proposals with the journal entries as open work and lineage. The keys with an `intent` entry come first, so that the journal reconciles them by key. The eligible proposals follow, in the order of the proposals. `publishProposal` reads the inputs again, with a fresh `now`, before each attempt. If a result is `paused`, the run stops and exits 0. The output names the reason. A standing `paused.json` stops the run before the first slot is reserved, so a paused run does not use the ledger of the day.
+
+**Rejections.** The command prints the proposals that are not candidates. Before the first publication, it prints one line for each rejected proposal: `not eligible <key>: <reason>`. An empty key prints as `(no key)`. A key that is not a plain one-line string prints as JSON. A key with an `intent` entry is a candidate, so it has no such line. After the summary line `published <n> <kind> issue(s) of <m> candidate(s); stopped: <x>`, it prints one line for each reason with a count above 0: `rejected <reason>: <n>`. The count lines follow the order of the reasons in [Issue intake](#issue-intake). For example, `rejected not-replayed: 2`. The lines hold only keys, reason IDs and counts. The summary line does not change. A run that stops on a standing pause, and `--prune-only`, print no rejection line, because they do not check eligibility.
 
 **Supervisor mode.** The command reads the mode with `supervisorModeOf` from the state folder of the repository at three points: before the lock, before each `publishProposal` call, and inside the publisher just before each `create`. `idle` stops the run with exit 1 and no further write. A stop before `create` aborts the run, so the journal keeps the `intent` entry and writes no pause. The next run reconciles it. `copilot` and `autopilot` allow simulated publication. A missing or unreadable mode record reads as the default, `copilot`. With `--live`, only `autopilot` passes. Any other mode stops the run with exit 1 and no further write.
 
