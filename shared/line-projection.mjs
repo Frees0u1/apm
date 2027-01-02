@@ -164,7 +164,7 @@ export function checkProjection(cache, digest) {
   return "valid";
 }
 
-// Validates a single shard body ({ meta: { v: 3, files }, runs, events, checksum }).
+// Validates a single shard body ({ meta: { v: 4, files }, runs, events, checksum }).
 export function checkShard(body, digest) {
   return checkProjection(body, digest);
 }
