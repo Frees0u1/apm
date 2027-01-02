@@ -300,6 +300,9 @@ if (q.get("lang")) document.getElementById("lang").value = q.get("lang");
 if (q.get("theme")) document.getElementById("theme").value = q.get("theme");
 if (q.get("tips") === "1") document.getElementById("tips").checked = true;
 if (q.get("motion") === "reduce") document.getElementById("reduce").checked = true;
+// ?state=<any>-<zh|en>-<light|dark>[-reduce] picks one sheet, for captures that name each file by its state.
+const st = /(zh|en)-(light|dark)(-reduce)?$/.exec(q.get("state") ?? "");
+if (st) { document.getElementById("lang").value = st[1]; document.getElementById("theme").value = st[2]; if (st[3]) document.getElementById("reduce").checked = true; }
 ["tips", "reduce", "lang", "theme"].forEach((id) => document.getElementById(id).addEventListener("change", render));
 render();
 </script>
