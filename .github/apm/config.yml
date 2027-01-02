@@ -25,8 +25,9 @@ guidance: |
   In the PR body, use the returned reference: Prototype: design-draft-host <slug>/r<N>.
   Never call delete_revision or delete_draft unless a maintainer asks.
   Omit preview URLs, host names and network addresses from PRs, comments and commits.
-  If the tool is missing or the connection or host fails, report it at handover.
-  Then use Figma per workflow/spec/design-review.md. Never upload elsewhere.
+  After a successful push, make no Figma file and write no Capture line.
+  Use Figma per workflow/spec/design-review.md only when the tool is missing or the connection, the host or the push fails. Report the failure at handover.
+  Never upload elsewhere.
 
 # Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
 handoverPreflight: true
