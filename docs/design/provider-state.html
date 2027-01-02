@@ -38,8 +38,7 @@
   .sw:focus-visible, .ind:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   .meters { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px; row-gap: 8px; }
-  .face { width: 64px; display: flex; flex-direction: column; align-items: center; }
-  .face.wide { width: 108px; }
+  .face { min-width: 64px; display: flex; flex-direction: column; align-items: center; }
   .ring { position: relative; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; }
   .ring svg { position: absolute; inset: 0; width: 52px; height: 52px; }
   .ring .c { position: relative; font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums; max-width: 44px; white-space: nowrap; }
@@ -106,7 +105,8 @@ const THEMES = {
 };
 
 const T = {
-  en: { auto: "Auto", off: "Off", thresholds: "Thresholds:", session: "Session", week: "Week", noSpeed: "No speed", unknown: "Usage unknown",
+  en: { auto: "Auto", off: "Off", thresholds: "Thresholds:", session: "Session", week: "Week", noSpeed: "No speed", unknown: "Unknown",
+    eta: (d) => `Empty in ${d}`, lastsReset: "Lasts to reset",
     normal: "Normal", quotaPause: "Quota pause", weekPause: "Weekly threshold pause", wall: "Quota wall", probe: "Recovery check", quotaUnknown: "Quota unknown", notInProfile: "Not in profile",
     offUntil: (t) => `Off until ${t}`, runs: (n) => n === 1 ? "1 run" : `${n} runs`, waiting: (n) => n === 1 ? "1 run waits for quota" : `${n} runs wait for quota`,
     resets: (t) => `Resets ${t}`, reason: (r) => `Reason: ${r}`, from: (b) => `From ${b}`, readFailed: (e) => `Quota read failed: ${e}`, noAutoPause: "No auto-pause", probeRun: (n) => `Probe run #${n}`,
@@ -114,6 +114,7 @@ const T = {
     swA11y: (key) => `${key} Auto`,
   },
   zh: { auto: "自动", off: "关闭", thresholds: "门限：", session: "会话", week: "周", noSpeed: "暂无速度", unknown: "用量未知",
+    eta: (d) => `预计 ${d} 用完`, lastsReset: "撑到重置",
     normal: "正常", quotaPause: "额度暂停", weekPause: "周门限暂停", wall: "撞额度墙", probe: "恢复检查", quotaUnknown: "额度未知", notInProfile: "不在配置中",
     offUntil: (t) => `关闭至 ${t}`, runs: (n) => `${n} 个运行`, waiting: (n) => `${n} 个运行等待额度`,
     resets: (t) => `${t} 重置`, reason: (r) => `原因：${r}`, from: (b) => `来自 ${b}`, readFailed: (e) => `额度读取失败：${e}`, noAutoPause: "无自动暂停", probeRun: (n) => `检查运行 #${n}`,
@@ -125,30 +126,32 @@ const WHEN = { en: { "18:00": "18:00", "19:30": "19:30", "21:00": "21:00", "mon"
 const VENDOR = { codex: ["#10a37f", "C"], claude: ["#d97757", "A"], agy: ["#4285f4", "G"], muse: ["#8b5cf6", "M"], opencode: ["#52525b", "O"] };
 
 // The 12 rows of the issue's state table. tone: green | yellow | red | gray. hollow: the quota figures are unknown.
+// reset: the session reset countdown (under the speed gauge). wReset: the weekly reset countdown (under the dial).
+// eta: the exhaustion estimate, shown only when the speed is above zero; none means the window resets first.
 const ROWS = [
-  { n: 1, key: "codex", plan: "pro", mode: "auto", tone: "green", running: 2, waiting: 0, s: 62, w: 45, sTone: "success", wTone: "success", reset: "2h 10m", speed: "18",
+  { n: 1, key: "codex", plan: "pro", mode: "auto", tone: "green", running: 2, waiting: 0, s: 62, w: 45, sTone: "success", wTone: "success", reset: "4h 10m", wReset: "5d 18h", speed: "18", eta: "3h",
     state: (t) => [t.auto, t.normal], lines: (t) => [t.runs(2)], caseText: "Auto, quota OK, 2 runs" },
-  { n: 2, key: "claude", plan: "max", mode: "auto", tone: "green", running: 0, waiting: 0, s: 88, w: 71, sTone: "success", wTone: "success", reset: "4h 05m", speed: "0", fable: "62%",
+  { n: 2, key: "claude", plan: "max", mode: "auto", tone: "green", running: 0, waiting: 0, s: 88, w: 71, sTone: "success", wTone: "success", reset: "4h 05m", wReset: "3d 2h", speed: "0", fable: "62%",
     state: (t) => [t.auto, t.normal], lines: () => [], caseText: "Auto, quota OK, no run (speed 0)" },
-  { n: 3, key: "codex", plan: "pro", mode: "auto", tone: "yellow", running: 0, waiting: 1, s: 8, w: 40, sTone: "warning", wTone: "success", reset: "1h 20m", speed: "44",
+  { n: 3, key: "codex", plan: "pro", mode: "auto", tone: "yellow", running: 0, waiting: 1, s: 8, w: 40, sTone: "warning", wTone: "success", reset: "1h 20m", wReset: "4d 6h", speed: "44", eta: "11m",
     state: (t) => [t.auto, t.quotaPause], lines: (t, l) => [t.resets(WHEN[l]["18:00"]), t.waiting(1)], caseText: "Auto, session window at pausePercent" },
-  { n: 4, key: "codex", plan: "pro", mode: "auto", tone: "yellow", running: 0, waiting: 3, s: 70, w: 2, sTone: "success", wTone: "warning", reset: "3h 40m", speed: null,
+  { n: 4, key: "codex", plan: "pro", mode: "auto", tone: "yellow", running: 0, waiting: 3, s: 70, w: 2, sTone: "success", wTone: "warning", reset: "3h 40m", wReset: "2d 21h", speed: null,
     state: (t) => [t.auto, t.weekPause], lines: (t, l) => [t.resets(WHEN[l].mon), t.waiting(3)], caseText: "Auto, weekly window at the weekly threshold" },
-  { n: 5, key: "claude", plan: "max", mode: "auto", tone: "red", running: 0, waiting: 2, s: 0, w: 30, sTone: "danger", wTone: "success", reset: "50m", speed: null, fable: "40%",
+  { n: 5, key: "claude", plan: "max", mode: "auto", tone: "red", running: 0, waiting: 2, s: 0, w: 30, sTone: "danger", wTone: "success", reset: "50m", wReset: "6d 1h", speed: null, fable: "40%",
     state: (t) => [t.auto, t.wall], lines: (t, l) => [t.resets(WHEN[l]["19:30"]), t.waiting(2)], caseText: "Auto, provider reports no quota (quota wall)" },
-  { n: 6, key: "agy:gemini", plan: null, mode: "auto", tone: "yellow", running: 0, waiting: 0, s: 0, w: 55, sTone: "danger", wTone: "success", reset: "12m", speed: null,
+  { n: 6, key: "agy:gemini", plan: null, mode: "auto", tone: "yellow", running: 0, waiting: 0, s: 0, w: 55, sTone: "danger", wTone: "success", reset: "12m", wReset: "1d 9h", speed: null,
     state: (t) => [t.auto, t.probe], lines: (t) => [t.probeRun(2841)], caseText: "Auto, recovery probe: yellow (the engine waits, no wall yet)" },
-  { n: 7, key: "codex", plan: "pro", mode: "off", tone: "gray", running: 0, waiting: 0, s: 64, w: 48, sTone: "success", wTone: "success", reset: "2h 30m", speed: null,
+  { n: 7, key: "codex", plan: "pro", mode: "off", tone: "gray", running: 0, waiting: 0, s: 64, w: 48, sTone: "success", wTone: "success", reset: "2h 30m", wReset: "5d 4h", speed: null,
     state: (t) => [t.off], lines: (t) => [t.reason("paused codex from machine decision")], caseText: "Off, pause with no expiry" },
-  { n: 8, key: "muse", plan: null, mode: "off", tone: "gray", running: 0, waiting: 0, s: 91, w: 80, sTone: "success", wTone: "success", reset: "4h 50m", speed: null,
+  { n: 8, key: "muse", plan: null, mode: "off", tone: "gray", running: 0, waiting: 0, s: 91, w: 80, sTone: "success", wTone: "success", reset: "4h 50m", wReset: "3d 12h", speed: null,
     state: (t, l) => [t.offUntil(WHEN[l]["21:00"])], lines: (t) => [t.reason("quota hand-off")], caseText: "Off, pause with an expiry (--for / --until)" },
-  { n: 9, key: "agy:claude", plan: null, mode: "off", tone: "gray", running: 0, waiting: 0, s: 77, w: 66, sTone: "success", wTone: "success", reset: "3h 00m", speed: null,
+  { n: 9, key: "agy:claude", plan: null, mode: "off", tone: "gray", running: 0, waiting: 0, s: 77, w: 66, sTone: "success", wTone: "success", reset: "3h 00m", wReset: "4d 20h", speed: null,
     state: (t) => [t.off], lines: (t) => [t.from("agy"), t.reason("paused agy from the CLI")], caseText: "Pool tile inherits the base pause: colour of the base state" },
   { n: 10, key: "muse", plan: null, mode: "auto", tone: "green", hollow: true, running: 0, waiting: 0, s: null, w: null, reset: null, speed: null, unknown: true,
     state: (t) => [t.auto, t.quotaUnknown], lines: (t) => [t.readFailed("usage request timed out")], caseText: "Usage unknown or quota read error: state colour, hollow dot" },
-  { n: 11, key: "opencode", plan: null, mode: "auto", tone: "gray", running: 0, waiting: 0, s: 93, w: 88, sTone: "success", wTone: "success", reset: "4h 40m", speed: null,
+  { n: 11, key: "opencode", plan: null, mode: "auto", tone: "gray", running: 0, waiting: 0, s: 93, w: 88, sTone: "success", wTone: "success", reset: "4h 40m", wReset: "2d 3h", speed: null,
     state: (t) => [t.auto, t.notInProfile], lines: () => [], caseText: "Provider not in the active profile: grey (takes no work)" },
-  { n: 12, key: "claude", plan: "max", mode: "auto", tone: "green", running: 0, waiting: 0, s: 54, w: 61, sTone: "success", wTone: "success", reset: "1h 55m", speed: "9", fable: "58%", guardOff: true,
+  { n: 12, key: "claude", plan: "max", mode: "auto", tone: "green", running: 0, waiting: 0, s: 54, w: 61, sTone: "success", wTone: "success", reset: "1h 55m", wReset: "6d 7h", speed: "9", fable: "58%", guardOff: true,
     state: (t) => [t.auto, t.normal], lines: (t) => [t.noAutoPause], caseText: "Quota guard off: colour of the state, muted threshold figures" },
 ];
 
@@ -189,22 +192,28 @@ function card(row, lang, themeName, size, pinned = false) {
   const sw = on
     ? `<button class="sw on" role="switch" aria-checked="true" aria-label="${esc(t.swA11y(row.key))}" style="background:${th.swOn};color:${th.swInk}"><span>${t.auto}</span><span class="th" style="background:${th.swInk}"></span></button>`
     : `<button class="sw off" role="switch" aria-checked="false" aria-label="${esc(t.swA11y(row.key))}" style="border-color:${th.swOff};color:${th.muted}"><span>${t.off}</span><span class="th" style="background:${th.swOffThumb}"></span></button>`;
-  // Dial: the centre is always the session percent; the line under it is the weekly percent with its word; then the reset.
+  // Two lines under each gauge: weekly facts under the dial, session facts under the speed gauge.
+  // Dial: the centre is always the session percent. Line 1: the weekly percent with its word. Line 2: the weekly reset.
   let dial;
   if (row.unknown) {
-    dial = `<div class="face"><div class="ring">${dialSvg(null, null, null, null, th.ring)}<span class="c" style="color:${th.muted}">–</span></div><div class="l2" style="color:${th.muted}">${t.unknown}</div></div>`;
+    dial = `<div class="face"><div class="ring">${dialSvg(null, null, null, null, th.ring)}<span class="c" style="color:${th.muted}">–</span></div><div class="l1" style="color:${th.muted}">${t.unknown}</div></div>`;
   } else {
     const centreColor = row.sTone === "danger" ? th.red : row.sTone === "warning" ? th.warnText : th.fg;
     const weekColor = row.wTone === "warning" ? th.warnText : row.wTone === "danger" ? th.red : th.fg;
     const fable = row.fable ? `<div class="l3" style="color:${th.muted}">${t.fable(row.fable)}</div>` : "";
-    dial = `<div class="face${row.fable ? " wide" : ""}"><div class="ring">${dialSvg(row.w, row.s, row.wTone, row.sTone, th.ring)}<span class="c" style="color:${centreColor}">${row.s}<small>%</small></span></div>`
+    dial = `<div class="face"><div class="ring">${dialSvg(row.w, row.s, row.wTone, row.sTone, th.ring)}<span class="c" style="color:${centreColor}">${row.s}<small>%</small></span></div>`
       + `<div class="l1" style="color:${weekColor}">${t.week} ${row.w}%</div>`
-      + (row.reset ? `<div class="l2" style="color:${th.muted}">↻ ${row.reset}</div>` : "") + fable + `</div>`;
+      + (row.wReset ? `<div class="l2" style="color:${th.muted}">↻ ${row.wReset}</div>` : "") + fable + `</div>`;
   }
+  // Speed gauge: the centre is the session speed. Line 1: the exhaustion estimate, "Lasts to reset" when the session
+  // window resets first, or "No speed" when the speed is zero or unknown. Line 2: the session reset.
   const sp = row.speed == null || row.speed === "0" ? null : Number(row.speed);
   const pos = sp ? Math.min(1, Math.log(sp / 4) / Math.log(5) / 3) : 0;
   const spColor = sp ? (sp > 30 ? th.ring.warning : th.ring.success) : th.muted;
-  const speed = row.unknown ? "" : `<div class="face"><div class="ring">${speedSvg(pos, spColor, th.ring.track, th.muted)}<span class="c" style="color:${sp ? th.fg : th.muted}">${sp ? `${sp}<small>%/h</small>` : "–"}</span></div>${sp ? "" : `<div class="l2" style="color:${th.muted}">${t.noSpeed}</div>`}</div>`;
+  const spLine = sp ? (row.eta ? t.eta(row.eta) : t.lastsReset) : t.noSpeed;
+  const speed = `<div class="face"><div class="ring">${speedSvg(pos, spColor, th.ring.track, th.muted)}<span class="c" style="color:${sp ? th.fg : th.muted}">${sp ? `${sp}<small>%/h</small>` : "–"}</span></div>`
+    + `<div class="l1" style="color:${sp ? th.fg : th.muted}">${spLine}</div>`
+    + (row.reset ? `<div class="l2" style="color:${th.muted}">↻ ${row.reset}</div>` : "") + `</div>`;
   const chipFig = row.guardOff ? th.muted : th.fg;
   const chips = `<div class="chips"><span class="t" style="color:${th.muted}" aria-hidden="true">${t.thresholds}</span>`
     + `<span class="chip" style="background:${th.s2}"><span style="color:${th.muted}">${t.session}</span><b style="color:${chipFig}">90%</b></span>`

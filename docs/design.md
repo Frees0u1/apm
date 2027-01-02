@@ -2712,11 +2712,23 @@ The 12 rows of the issue map as follows. Rows 6, 9, 10, 11 and 12 are design dec
 
 ### 15.4 Dial and speed gauge
 
+Each gauge has two lines under it, so the two faces have the same height. The dial lines give weekly facts. The speed gauge lines give session facts. The maintainer set this layout on the issue.
+
+| Face | Centre | Line 1 | Line 2 |
+|---|---|---|---|
+| Dial (left) | Session percent left | `Week 45%` (zh-CN `周 45%`) | Weekly reset countdown: `↻ 5d 18h` |
+| Speed gauge (right) | Session speed (`18%/h`) | Exhaustion estimate: `Empty in 3h` (zh-CN `预计 3h 用完`) | Session reset countdown: `↻ 2h 10m` |
+
 - **Dial centre.** The centre always shows the percent left of the session window, with no word. A dial with no session window shows `–` in the centre.
-- **Line under the dial.** The weekly percent left with its word: `Week 45%` (zh-CN `周 45%`). A bare `Week` or `周` never shows. The colour follows the weekly ring: `foreground`, amber text when the ring is amber, `statusDanger` when it is red. The reset countdown (`↻ 2h 10m`) stays on the next line and names the reset of the session window.
-- **No word "left".** The card shows no `left` and no `剩余`: not under the dial, not in the Fable row (`fable: 62%`) and not in the status text. The dial keeps its accessible label (`dialLabel`), which still says `left`, because that label is not visible text.
-- **Unknown usage.** The grey dial shows `–` and one line `Usage unknown` (zh-CN `用量未知`).
-- **Speed.** A speed of zero and an unknown speed both show `–` in the gauge and the line `No speed` (zh-CN `暂无速度`). The gauge never shows `0%/h`.
+- **Dial line 1.** The weekly percent left with its word. A bare `Week` or `周` never shows. The colour follows the weekly ring: `foreground`, amber text when the ring is amber, `statusDanger` when it is red.
+- **Dial line 2.** The time to the reset of the weekly window, in `foregroundMuted`. The line does not show when the weekly window has no reset time.
+- **Speed line 1.** The exhaustion estimate (`exhaustionEstimate`, the same source as today), in `foreground`. The estimate uses one unit: whole hours from 1 h, else whole minutes. When the speed is above zero and the window resets before it runs out, the estimate is null. Then the line reads `Lasts to reset` (zh-CN `撑到重置`). This text is a design decision. When the speed is zero or unknown, the line reads `No speed` (zh-CN `暂无速度`) in `foregroundMuted`, and the gauge shows `–`. The gauge never shows `0%/h`.
+- **Speed line 2.** The time to the reset of the session window, in `foregroundMuted`. The line does not show when the session window has no reset time. Today the dial shows the reset of its centre ring. With this design, the dial shows only the weekly reset.
+- **No absolute speed.** The card shows no token/h figure. The quota data has no token counts.
+- **Fable row.** On a Claude card, the Fable row (`fable: 62%`) stays as a third line under the dial. It is the only face with three lines.
+- **No word "left".** The card shows no `left` and no `剩余`: not under the dial, not in the Fable row and not in the status text. The dial keeps its accessible label (`dialLabel`), which still says `left`, because that label is not visible text.
+- **Unknown usage.** The grey dial shows `–` and one line `Unknown` (zh-CN `用量未知`). The speed gauge shows `–` and `No speed`. Neither face has a reset line.
+- **Width.** Each face is at least 64 px wide and grows with its longest line. On a 168 px compact card, the two faces stay side by side for every row of 15.2.
 
 ### 15.5 Motion
 
