@@ -11,6 +11,7 @@ import { useT } from "./i18n";
 import { Btn, InlineError, MONO, Press, Skeleton, msg, useUi } from "./kit";
 import { Row } from "./panel-kit";
 import { decisionTitleText } from "./recommendation";
+import { SupervisorNote, useSupervisorRow } from "./SupervisorStatus";
 import { radius, space, type } from "./tokens";
 
 export function FollowUpMissingCard({ p, decision }: { p: CardEnv; decision: Decision }) {
@@ -40,6 +41,7 @@ const labelOf = (item: { pattern: string | null; shape: string }) => item.patter
 function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   const t = useT();
   const { c } = useUi();
+  const sup = useSupervisorRow(p.status);
   const read = useRpc(followUpMissingGet);
   const write = useRpc(followUpMissingAnswer);
   const cache = useQueryClient();
@@ -80,8 +82,9 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
     return <Skeleton h={88} r={radius.card} />;
   };
   return (
-    <Row first={p.first} icon="TriangleAlert" iconColor={c.statusWarning} tag={p.tag}
+    <Row first={p.first} icon="TriangleAlert" iconColor={c.statusWarning} tag={p.tag} {...sup}
       title={p.strong(title)} meta={p.tagged(id ?? decision.id)}>
+      <SupervisorNote p={p} />
       {!id || list.error || !list.data ? <>{notice()}<CardDiscussError p={p} /><CardActions discuss={discussTrail(p, <CardDiscussButton p={p} subject={title} />)} /></> : (
         <>
           <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>

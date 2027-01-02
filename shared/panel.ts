@@ -800,13 +800,15 @@ export function inboxItems(i: Pick<Inbox, "decisions" | "permissions"> & { merge
 /* ---------- Merge holds ---------- */
 
 const shortSha = (s: string | null | undefined) => rawShortSha(s) || "-";
-// The hold card's title and meta. "approved" only when the approval covers the current head: a Blocked hold is
-// checked before any approval, so the entry can carry an older approval or none.
-export const holdTitle = (e: MergeEntry, tr: Translate = ENGLISH) => e.approvedHead && e.approvedHead === e.head
-  ? say(tr, "kit.panel.holds.titleApproved", `PR #${e.pr} approved, held: ${e.why}`, { pr: e.pr, why: e.why })
-  : say(tr, "kit.panel.holds.titleHeld", `PR #${e.pr} held: ${e.why}`, { pr: e.pr, why: e.why });
-// The meta shows only what the title does not say: a stale approval, and the issue.
+// The hold card's title is `#<n> <title>`, with no state prefix: the icon and the meta line say that it is a held PR.
+// `title` is the title of the PR when the card knows it, else the one of the entry.
+export const holdTitle = (e: MergeEntry, title: string | null | undefined = e.title) => `#${e.pr}${title ? ` ${title}` : ""}`;
+// The hold card's meta: the held reason, a stale approval, and the issue. "approved" shows only when the approval covers
+// the current head: a Blocked hold is checked before any approval, so the entry can carry an older approval or none.
 export const holdMeta = (e: MergeEntry, tr: Translate = ENGLISH) => [
+  e.approvedHead && e.approvedHead === e.head
+    ? say(tr, "kit.panel.holds.whyApproved", `approved, held: ${e.why}`, { why: e.why })
+    : say(tr, "kit.panel.holds.whyHeld", `held: ${e.why}`, { why: e.why }),
   e.approvedHead && e.approvedHead !== e.head
     ? say(tr, "kit.panel.holds.staleApproval", `approved ${shortSha(e.approvedHead)} (stale)`, { sha: shortSha(e.approvedHead) })
     : null,

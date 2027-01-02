@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { APPLIED_TTL_MS, createApplied } from "../client/applied.ts";
-import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, handledMeta, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, showLegacySupervisorNote, SUPERVISOR_STATUS_TAG, sumCounts, supervisorNoteText, supervisorTagLabel } from "../client/needs-you.ts";
+import { actionsLocked, CATEGORY_TAG, dropNeeds, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, handledMeta, patchEntryForm, hideNoteForMark, needsFilter, needsPrKeys, NO_COUNTS, prKey, prRowApproved, prRowReason, showLegacySupervisorNote, showsCategoryTag, SUPERVISOR_STATUS_TAG, sumCounts, supervisorNoteText, supervisorTagLabel } from "../client/needs-you.ts";
 import { createI18n, t } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
 import { decisionTitleText, ruleGapDecideInput, ruleGapDraft } from "../client/recommendation.ts";
 import forYouZhCN from "../client/i18n/zh-CN/for-you.ts";
 import { classifyForYou, countNeedsYou } from "../shared/for-you.mjs";
-import { decisionSchema, type ForYou } from "../shared/panel.ts";
+import { decisionSchema, type ForYou, type SupervisorCardStatus } from "../shared/panel.ts";
 
 test("A refused permission answer clears the selection and reads the current items", () => {
   const source = readFileSync(new URL("../client/FollowUpMissingCard.tsx", import.meta.url), "utf8");
@@ -404,4 +404,50 @@ test("CardActions puts trailing controls right in fixed order, PermissionCard pu
   assert.match(dec[0], /meta=\{p\.tagged\(ago\(d\.at, p\.now, t\)\)\}/);
   assert.match(panelKit, /function RowIcon[\s\S]*?accessibilityLabel=\{label\}/);
   assert.match(panelKit, /title: label/);
+});
+
+test("Tier 2: a PR row shows no category tag, every other category does", () => {
+  assert.equal(showsCategoryTag("pr"), false);
+  for (const category of ["question", "approval", "run", "followUp"] as const) assert.equal(showsCategoryTag(category), true, category);
+});
+
+test("A handled PR row shows Approved, no Awaiting approval reason and a quiet Open; other states keep Review", () => {
+  const handled = { state: "handled" } as SupervisorCardStatus;
+  const pending = { state: "pending" } as SupervisorCardStatus;
+  assert.equal(prRowApproved(handled), true);
+  assert.equal(prRowApproved(pending), false);
+  assert.equal(prRowApproved(undefined), false);
+  const it = { reason: "Awaiting approval", code: "awaiting-approval" };
+  assert.equal(prRowReason(it, handled), "");
+  assert.equal(prRowReason(it, pending), "Awaiting approval");
+  assert.equal(prRowReason({ reason: "Approved an older commit", code: "stale-approval" }, handled), "", "a stale approval also waits for approval");
+  assert.equal(prRowReason({ reason: "Checks failed", code: "checks-failed" }, handled), "Checks failed", "another reason stays");
+  assert.equal(t("supervisor.status.approved"), "Approved");
+  const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  const card = src.match(/function PrCard[\s\S]*?\n\}\n/);
+  assert.ok(card, "PrCard exists");
+  assert.match(card[0], /approved\s*\?\s*<Btn kind="quiet" label=\{t\("common\.open"\)\}/);
+  assert.doesNotMatch(src.match(/function (?:PrCard|MergeHoldCard)[\s\S]*?\n\}\n/g)!.join(""), /holdTitle\(e, t\)|PR #/);
+});
+
+test("Escalated and Failed keep the accent bar and the border; the status tag outweighs the category tag", () => {
+  assert.equal(SUPERVISOR_STATUS_TAG.escalated.emphasis, true);
+  assert.equal(SUPERVISOR_STATUS_TAG.failed.emphasis, true);
+  assert.equal(SUPERVISOR_STATUS_TAG.handled.emphasis, false);
+  const status = readFileSync(new URL("../client/SupervisorStatus.tsx", import.meta.url), "utf8");
+  assert.match(status, /fontWeight: "600"/);
+  assert.match(status, /accentColor: look\.emphasis/);
+  const kit = readFileSync(new URL("../client/panel-kit.tsx", import.meta.url), "utf8");
+  assert.ok(kit.indexOf("{statusTag}") < kit.indexOf("{tag ?"), "tier 1 comes before tier 2");
+  assert.match(kit, /fontWeight: "400", color: tagColor/);
+});
+
+test("The accessible label of an approved PR tag names one state: Approved", () => {
+  const status = { state: "handled", note: "The supervisor approved this PR." } as SupervisorCardStatus;
+  assert.equal(supervisorTagLabel(status, t, true), "Supervisor: Approved. The supervisor approved this PR.");
+  assert.equal(supervisorTagLabel(status, t), "Supervisor: Handled. The supervisor approved this PR.");
+  const zhI18n = createI18n(CATALOGS);
+  zhI18n.setLanguage("zh-CN");
+  const zh = zhI18n.t;
+  assert.equal(supervisorTagLabel(status, zh, true), "监督者：已批准。The supervisor approved this PR.");
 });
