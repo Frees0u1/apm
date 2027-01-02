@@ -21,7 +21,7 @@ Figma MCP setup is recommended, never required. Configure the Figma MCP server i
 - Design review uses only write tools: `whoami`, `generate_figma_design`, `send_code_to_figma`, and `create_new_file`.
 - Figma lists `whoami`, `generate_figma_design`, and `create_new_file` as exempt from rate limits. Figma does not confirm whether `send_code_to_figma` counts against rate limits (unverified), only that its first upload spends no AI credits.
 - A draft PR with a valid `Prototype:` line needs no `Capture:` line. Without one, the draft PR says `Capture: none` with the reason only when Figma is not set up or when both capture paths were tried and failed. Write `Capture: none. <path tried> failed: <reason>` or `Capture: none. Figma not set up (<what is missing>)`; "I did not make a Figma link" is invalid.
-- `apm-flow artifacts --design --body-file <f>` (or `apm-flow artifacts --design <pr>`) checks the `Capture:` line and exits 1 on a missing or invalid one. The implementer must get `ok` before it posts the design-review report.
+- `apm-flow artifacts --design --body-file <f>` (or `apm-flow artifacts --design <pr>`) checks the `Prototype:` and `Capture:` lines. It exits 1 when both are missing, or when a supplied line is invalid. The implementer must get `ok` before it posts the design-review report.
 - The kit allows the implementer to call the four free tools above on a Figma server without a question. Other Figma tools keep their decision.
 
 ## Screenshot renderer of this repository

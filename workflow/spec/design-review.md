@@ -1,6 +1,6 @@
 # Design review: inline UI comparisons and Figma Capture
 
-`Design` mode requires a design draft on a draft PR (`DesignReview`, marker `<!-- apm:design-review -->`) before implementation ([states.md](states.md)). The maintainer reviews the draft from the rendered PR description on GitHub without checking out the branch and, when Figma is configured, inspects the captured UI in Figma Design.
+`Design` mode requires a design draft on a draft PR (`DesignReview`, marker `<!-- apm:design-review -->`) before implementation ([states.md](states.md)). The maintainer reviews the draft from the rendered PR description on GitHub without checking out the branch and inspects the prototype from the `Prototype:` line. With no prototype, the maintainer inspects the captured UI in Figma Design when Figma is configured.
 
 ## 1. Acceptance requirements
 

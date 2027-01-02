@@ -316,6 +316,9 @@ test("design review: docs, spec, skills and verifier state the same requirements
   assert.match(read("workflow/spec/design-review.md"), /After a successful push, the agent makes no Figma file/, "the spec makes no Figma file after a prototype push");
   assert.match(read("skills/apm-work-issue/SKILL.md"), /After a successful push, make no Figma file/, "the skill makes no Figma file after a prototype push");
   assert.match(read("agents/apm-verifier.md"), /valid `Prototype:` line with no `Capture:` line passes/, "the verifier accepts a Prototype-only body");
+  assert.match(read("workflow/spec/states.md"), /review link: a valid `Prototype: <server> <slug>\/r<N>` line, else a Figma link/, "states.md accepts a Prototype-only draft");
+  assert.match(read("docs/figma-design-review.md"), /checks the `Prototype:` and `Capture:` lines/, "the Figma guide says the design check reads both lines");
+  assert.match(read("workflow/spec/design-review.md"), /inspects the prototype from the `Prototype:` line/, "the spec intro sends the maintainer to the prototype first");
   assert.ok(!/agent also creates a Figma file/.test(read("docs/workflow.md")), "docs/workflow.md no longer says the agent also creates a Figma file");
 });
 
