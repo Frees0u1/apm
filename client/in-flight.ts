@@ -282,11 +282,13 @@ function emitCapacity(ctx: FactCtx): void {
 const sameFactProvider = (paused: AdmissionFact, quota: AdmissionFact): boolean =>
   !paused || !quota || !paused.provider || !quota.provider || paused.provider === quota.provider;
 type TagCtx = Pick<FactCtx, "t" | "timeZone" | "locale">;
+const displayQuotaPercent = (quota: NonNullable<AdmissionFact>) => Math.round(quota.percent ?? 0);
+
 // The quota tag in the board language. A quota without a reset time shows no time segment.
 function quotaTagLabel(ctx: TagCtx, quota: NonNullable<AdmissionFact>): string {
   const provider = quota.provider ?? "";
   const window = quota.window ?? "";
-  const percent = quota.percent ?? 0;
+  const percent = displayQuotaPercent(quota);
   if (!quota.resetsAt) return ctx.t("inFlight.fact.tag.quotaNoTime", { provider, window, percent });
   const time = whenText(quota.resetsAt, ctx.timeZone, ctx.locale);
   return ctx.t("inFlight.fact.tag.quota", { provider, window, percent, time });
@@ -302,7 +304,7 @@ function pausedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>): string
 function mergedTagLabel(ctx: TagCtx, paused: NonNullable<AdmissionFact>, quota: NonNullable<AdmissionFact>): string {
   const provider = quota.provider ?? paused.provider ?? "";
   const window = quota.window ?? "";
-  const percent = quota.percent ?? 0;
+  const percent = displayQuotaPercent(quota);
   const time = quota.resetsAt ? whenText(quota.resetsAt, ctx.timeZone, ctx.locale) : null;
   const by = paused.by;
   if (time && by) return ctx.t("inFlight.fact.tag.pausedQuota", { provider, window, percent, time, by });
@@ -318,7 +320,7 @@ function emitMergedPausedQuota(ctx: FactCtx, detail: string | null): boolean {
     class: "paused",
     label: mergedTagLabel(ctx, paused, quota),
     detail,
-    term: ctx.t("inFlight.term.pausedQuota", { provider, percent: quota.percent ?? 0 }),
+    term: ctx.t("inFlight.term.pausedQuota", { provider, percent: displayQuotaPercent(quota) }),
   });
   return true;
 }
@@ -339,7 +341,7 @@ function emitQuotaOnly(ctx: FactCtx, detail: string | null): void {
     class: "quota",
     label: quotaTagLabel(ctx, quota),
     detail,
-    term: ctx.t("inFlight.term.quota", { provider: quota.provider ?? "", percent: quota.percent ?? 0 }),
+    term: ctx.t("inFlight.term.quota", { provider: quota.provider ?? "", percent: displayQuotaPercent(quota) }),
   });
 }
 function emitPausedQuota(ctx: FactCtx): void {
