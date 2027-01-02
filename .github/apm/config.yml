@@ -167,6 +167,16 @@ docSkills:
   en: asd-ste100
   zh: stc
 
+# Repository-relative globs that count as repository documents for docSkills. Replaces the kit default
+# (docs/**, README*, CONTRIBUTING*). An empty list selects no documents.
+docPaths:
+  - "docs/**"
+  - "workflow/spec/**"
+  - "[Rr][Ee][Aa][Dd][Mm][Ee]*"
+  - "[Cc][Oo][Nn][Tt][Rr][Ii][Bb][Uu][Tt][Ii][Nn][Gg]*.[Mm][Dd]"
+  - "skills/*/SKILL.md"
+  - "agents/*.md"
+
 # Enable review before handover. Doctor checks the selected skill for each provider.
 selfReview:
   skill: ponytail-review

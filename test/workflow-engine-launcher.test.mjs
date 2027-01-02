@@ -619,6 +619,22 @@ test("implementer prompt: the skill line names only configured and installed ski
   assert.match(build(cfg, ["Working", "Design"], revise, { phase: "revise" }), /Load before the first edit/);
 });
 
+test("implementer prompt: skill line names effective docPaths for default, custom and empty lists (AC-3)", (t) => {
+  const root = skillRoot(t, ["zz-design-2837", "zz-doc-2837"]);
+  const baseCfg = { ...config, root, designSkills: { primary: "zz-design-2837", secondary: [] }, docSkills: { en: "zz-doc-2837" } };
+  const build = (c, issueLabels = ["Working"]) => createLauncher(c, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap({ issues: [{ number: 12, title: "T", body: "", labels: issueLabels.map((name) => ({ name })), items: [], complete: true }] }), checkout: () => "/tmp/c" })
+    .build({ role: "implementer", issue: 12 }, { provider: "claude", job: { phase: "implement" } }, { run: "r1" }).prompt;
+  // Default docPaths.
+  assert.match(build(baseCfg), /for a repository document \(docs\/\*\*, README\*, CONTRIBUTING\*\) in en, the `zz-doc-2837` skill/);
+  // Custom docPaths.
+  assert.match(build({ ...baseCfg, docPaths: ["handbook/**", "guides/*.md"] }), /for a repository document \(handbook\/\*\*, guides\/\*\.md\) in en, the `zz-doc-2837` skill/);
+  // Empty docPaths omits document skills (and omits the line altogether for non-Design work).
+  assert.doesNotMatch(build({ ...baseCfg, docPaths: [] }), /Load before the first edit/);
+  const designEmpty = build({ ...baseCfg, docPaths: [] }, ["Working", "Design"]);
+  assert.match(designEmpty, /for design work, the `zz-design-2837` skill/);
+  assert.doesNotMatch(designEmpty, /for a repository document/);
+});
+
 test("promptHashes do not change with configured skills (AC-4)", (t) => {
   const root = skillRoot(t, ["zz-design-1027", "zz-doc-1027"]);
   const cfg = { ...config, root, designSkills: { primary: "zz-design-1027", secondary: [] }, docSkills: { en: "zz-doc-1027" } };
