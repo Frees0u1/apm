@@ -388,12 +388,12 @@ test("CardActions puts trailing controls right in fixed order, PermissionCard pu
   const qCard = needs.match(/function QuestionCard[\s\S]*?\n\}\n/);
   assert.ok(qCard, "QuestionCard exists");
   assert.match(qCard[0], /<ChoiceBubbles[\s\S]*?multiSelect=\{item\.multiSelect\}/);
-  assert.match(qCard[0], /<CardActions[\s\S]*?discuss=\{<CardDiscussButton/);
+  assert.match(qCard[0], /<CardActions[\s\S]*?discuss=\{discussTrail\(p, <CardDiscussButton/);
   // MergeHoldCard, PrCard, FollowUpCard put primary button before CardDiscussButton in right slot.
   for (const fn of ["MergeHoldCard", "PrCard", "FollowUpCard"]) {
     const block = needs.match(new RegExp(`function ${fn}[\\s\\S]*?\\n\\}\\n`));
     assert.ok(block, `${fn} exists`);
-    assert.match(block[0], /right=\{<>\{(?:open|review)\}<View style=\{\{ marginLeft: "auto" \}\}><CardDiscussButton/);
+    assert.match(block[0], /right=\{<>\{(?:open|review)\}\{discussTrail\(p, <View style=\{\{ marginLeft: "auto" \}\}><CardDiscussButton/);
   }
   // Maintainer only is on Row iconLabel, not in the DecisionCard meta line.
   const dec = needs.match(/export function DecisionCard[\s\S]*?\n\}\n/);

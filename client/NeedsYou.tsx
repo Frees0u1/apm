@@ -122,6 +122,9 @@ export type CardEnv = Rpcs & {
 
 const waitingMeta = (q: Ask, now: number, t: Translator) => [q.provider, q.model, q.at ? t("needsYou.waiting", { age: age(q.at, now, t) }) : null];
 
+// Wrap a discussion control only when the board can open an agent, so rows omit empty trailing wrappers.
+export const discussTrail = (p: CardEnv, node: ReactNode) => (p.openAgent ? node : null);
+
 // One aligned action row for every Needs you card: primary actions on the left in a fixed order (danger last), and the
 // trailing controls (Details, Open chat, Start discussion) pushed to the right edge so Start discussion sits at the same x.
 export function CardActions({ primary, details, chat, discuss }: { primary?: ReactNode; details?: ReactNode; chat?: ReactNode; discuss?: ReactNode }) {
@@ -246,7 +249,7 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
             })} />
         }
         chat={q.agentId && p.openAgent ? <Btn kind="quiet" icon="SquareArrowOutUpRight" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: who })} onPress={() => p.openAgent!(q.agentId!)} /> : null}
-        discuss={<CardDiscussButton p={p} subject={who} />}
+        discuss={discussTrail(p, <CardDiscussButton p={p} subject={who} />)}
       />
     </Row>
   );
@@ -350,7 +353,7 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
       <CardDiscussError p={p} />
       <CardActions
         primary={<IntakeButtons p={p} q={q} d={d} st={st} stale={stale} />}
-        discuss={<CardDiscussButton p={p} subject={who} />}
+        discuss={discussTrail(p, <CardDiscussButton p={p} subject={who} />)}
       />
     </Row>
   );
@@ -399,7 +402,7 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
             <Btn kind="danger" label={t("needsYou.permission.deny")} a11y={t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), t("needsYou.permission.denied"))} />
           </>
         }
-        discuss={<CardDiscussButton p={p} subject={permissionSubject(q, who)} />}
+        discuss={discussTrail(p, <CardDiscussButton p={p} subject={permissionSubject(q, who)} />)}
       />
       <EntryEditor p={p} q={q} />
     </Row>
@@ -724,7 +727,7 @@ function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
   const t = useT();
   const open = <Btn kind="quiet" label={t("needsYou.openReview")} a11y={t("needsYou.openReviewOf", { n: e.pr })} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, t))} meta={p.tagged(holdMeta(e, t))} right={<>{open}<View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${e.pr}`} /></View></>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
+  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, t))} meta={p.tagged(holdMeta(e, t))} right={<>{open}{discussTrail(p, <View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${e.pr}`} /></View>)}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A PR that waits on the maintainer's review: `#n title`, the server's reason and issue, and Review. The reason already covers a hold.
@@ -733,7 +736,7 @@ function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const t = useT();
   const review = <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={<>{review}<View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${it.pr}`} /></View></>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={<>{review}{discussTrail(p, <View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${it.pr}`} /></View>)}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A follow-up report that needs the maintainer: the follow-up's title, its status and age, the action, and Report. Report takes
@@ -746,7 +749,7 @@ function FollowUpCard({ p, it }: { p: CardEnv; it: FollowUpItem }) {
   const open = <Btn kind="secondary" label={t("needsYou.followUp.report")} a11y={t("needsYou.followUp.reportA11y", { title: it.followUp.title })} onPress={() => p.openFollowUp(p.repo, it.followUp.id, it.key, it.report.at)} />;
   return (
     <Row first={p.first} icon={done ? "CircleCheck" : "TriangleAlert"} iconColor={done ? c.statusSuccess : c.statusWarning} tag={p.tag} {...sup} title={p.strong(it.followUp.title)}
-      meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={<>{open}<View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={it.followUp.title} /></View></>}>
+      meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={<>{open}{discussTrail(p, <View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={it.followUp.title} /></View>)}</>}>
       {it.report.action ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={it.report.action} /></View> : null}
       <CardDiscussError p={p} />
     </Row>

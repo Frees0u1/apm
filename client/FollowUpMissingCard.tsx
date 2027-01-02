@@ -6,7 +6,7 @@ import { followUpMissingAnswer, followUpMissingGet } from "../shared/follow-up-m
 import type { Decision } from "../shared/panel";
 import { CardDiscussButton, CardDiscussError } from "./CardDiscussButton";
 import { EditFollowUpSheet } from "./FollowUpForms";
-import { CardActions, type CardEnv } from "./NeedsYou";
+import { CardActions, discussTrail, type CardEnv } from "./NeedsYou";
 import { useT } from "./i18n";
 import { Btn, InlineError, MONO, Press, Skeleton, msg, useUi } from "./kit";
 import { Row } from "./panel-kit";
@@ -82,7 +82,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   return (
     <Row first={p.first} icon="TriangleAlert" iconColor={c.statusWarning} tag={p.tag}
       title={p.strong(title)} meta={p.tagged(id ?? decision.id)}>
-      {!id || list.error || !list.data ? <>{notice()}<CardDiscussError p={p} /><CardActions discuss={<CardDiscussButton p={p} subject={title} />} /></> : (
+      {!id || list.error || !list.data ? <>{notice()}<CardDiscussError p={p} /><CardActions discuss={discussTrail(p, <CardDiscussButton p={p} subject={title} />)} /></> : (
         <>
           <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
             {items.map((item) => {
@@ -118,7 +118,7 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
                   disabled={disabled} onPress={() => setEditing(true)} />
               </>
             }
-            discuss={<CardDiscussButton p={p} subject={title} />}
+            discuss={discussTrail(p, <CardDiscussButton p={p} subject={title} />)}
           />
         </>
       )}
