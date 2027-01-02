@@ -2,8 +2,9 @@
 // fallback, the read-only repository label, and the contract of the new RPC and the optional fields.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runSaves, saveTargets } from "../client/apm-config-actions.ts";
-import { configViewSchema, configRows, groupOf, profileEntrySchema, repoFileOf, saveTargetOf, settingsSave, splitSave, type ConfigView } from "../shared/contracts.ts";
+import { isHandEditKey, runSaves, saveTargets } from "../client/apm-config-actions.ts";
+import { EXPERIMENTS_REFUSAL } from "../shared/config-schema.mjs";
+import { configViewSchema, configRows, groupOf, profileEntrySchema, repoFileOf, resetLayerOf, saveFileOf, saveTargetOf, settingsSave, splitSave, type ConfigView } from "../shared/contracts.ts";
 
 const REPO = "acme/widgets";
 const machine = { name: "top3", layout: "machine", selectedBy: `profiles.repos.${REPO}` } as const;
@@ -141,4 +142,61 @@ test("idle snapshot rows save to the active profile or the winning settings sect
       ? { profile: draft, settings: {} }
       : { profile: {}, settings: { "": { [first]: 20 }, [REPO]: { [second]: 10 } } });
   }
+});
+
+test("runSaves refuses experiments and repos.<owner/repo>.experiments with no RPC call and keeps them in the draft", async () => {
+  const r = rpcs();
+  const handKeys = {
+    "experiments.eva.enabled": true,
+    [`repos.${REPO}.experiments.eva.enabled`]: true,
+  };
+  const done = await runSaves(view(machine), handKeys, r.out, (e) => (e as Error).message);
+  assert.deepEqual(r.calls, [], "refused hand-edit keys must make no RPC call");
+  assert.deepEqual(done.saved, []);
+  assert.deepEqual(done.targets, []);
+  assert.deepEqual(done.failed, [
+    { target: "experiments.eva.enabled", keys: ["experiments.eva.enabled"], error: EXPERIMENTS_REFUSAL },
+    { target: `repos.${REPO}.experiments.eva.enabled`, keys: [`repos.${REPO}.experiments.eva.enabled`], error: EXPERIMENTS_REFUSAL },
+  ]);
+
+  const mixedWithHand = rpcs();
+  const partial = await runSaves(view(machine), { "quota.pausePercent": 80, [`repos.${REPO}.experiments.eva.replay`]: true }, mixedWithHand.out, (e) => (e as Error).message);
+  assert.deepEqual(mixedWithHand.calls, [["apm.settings.save", { "quota.pausePercent": 80 }, undefined]]);
+  assert.deepEqual(partial.saved, ["quota.pausePercent"]);
+  assert.deepEqual(partial.failed, [
+    { target: `repos.${REPO}.experiments.eva.replay`, keys: [`repos.${REPO}.experiments.eva.replay`], error: EXPERIMENTS_REFUSAL },
+  ]);
+  assert.equal(isHandEditKey("experiments"), true);
+  assert.equal(isHandEditKey("experiments.eva.enabled"), true);
+  assert.equal(isHandEditKey(`repos.${REPO}.experiments.eva.enabled`), true);
+  assert.equal(isHandEditKey("providers.claude.experiments"), false);
+  assert.equal(isHandEditKey("dispatch.experiments"), false);
+});
+
+test("saveFileOf returns the file label and key path for profile, top-level settings, repo settings, timeZone and old layout", () => {
+  assert.deepEqual(saveFileOf(view(machine), "dispatch.provider"), { file: "profiles/top3.yml", keyPath: "dispatch.provider" });
+  assert.deepEqual(saveFileOf({ ...view(machine), profile: "repo:fast" }, "dispatch.provider"), { file: "templates/fast.yml", keyPath: "dispatch.provider" });
+  assert.deepEqual(saveFileOf(view(machine), "quota.pausePercent"), { file: "settings.yml", keyPath: "quota.pausePercent" });
+  assert.deepEqual(saveFileOf(view(machine), "dispatch.permissionMode"), { file: "settings.yml", keyPath: `repos.${REPO}.dispatch.permissionMode` });
+  assert.deepEqual(saveFileOf(view(machine), "report.timeZone"), { file: "settings.yml", keyPath: "report.timeZone" });
+  for (const selection of [legacy, undefined]) {
+    assert.deepEqual(saveFileOf(view(selection), "dispatch.provider"), { file: "profiles/top3.yml", keyPath: "dispatch.provider" });
+    assert.deepEqual(saveFileOf(view(selection), "quota.pausePercent"), { file: "profiles/top3.yml", keyPath: "quota.pausePercent" });
+    assert.deepEqual(saveFileOf(view(selection), "dispatch.permissionMode"), { file: "profiles/top3.yml", keyPath: "dispatch.permissionMode" });
+    assert.deepEqual(saveFileOf(view(selection), "report.timeZone"), { file: "settings.yml", keyPath: "report.timeZone" });
+  }
+});
+
+test("resetLayerOf covers runtime, profile, repository settings, top-level settings, kit, repo and read-only rows", () => {
+  const v = view(machine);
+  assert.equal(resetLayerOf(v, { key: "dispatch.capacity.implementer", editable: true, source: { layer: "runtime", id: "ov-1" } }), "runtime");
+  assert.equal(resetLayerOf(v, { key: "dispatch.provider", editable: true, source: { layer: "profile", profile: "top3" } }), "profile");
+  assert.equal(resetLayerOf(v, { key: "dispatch.permissionMode", editable: true, source: { layer: "settings", repo: REPO } }), "settings");
+  assert.equal(resetLayerOf(v, { key: "quota.pausePercent", editable: true, source: { layer: "settings" } }), "settings");
+  assert.equal(resetLayerOf(v, { key: "dispatch.capacity.planner", editable: true, source: { layer: "kit" } }), null);
+  assert.equal(resetLayerOf(v, { key: "maintainers", editable: true, source: { layer: "repo" } }), null);
+  assert.equal(resetLayerOf(v, { key: "dispatch.provider", editable: false, source: { layer: "runtime", id: "ov-1" } }), null);
+  assert.equal(resetLayerOf(v, { key: "dispatch.provider", editable: false, source: { layer: "profile", profile: "top3" } }), null);
+  assert.equal(resetLayerOf(v, { key: "quota.pausePercent", editable: false, source: { layer: "settings" } }), null);
+  assert.equal(resetLayerOf(view(legacy), { key: "quota.pausePercent", editable: true, source: { layer: "settings" } }), null);
 });

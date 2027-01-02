@@ -1,6 +1,6 @@
 // Settings helpers for the APM status panel (effective config with sources).
 // Extracted from shared/panel.ts and re-exported there so panel.ts stays within the line limit.
-import { DISPATCH_ROLES, nodeAt, notAKey, splitKey, validateValue } from "./config-schema.mjs";
+import { DISPATCH_ROLES, joinKey, nodeAt, notAKey, splitKey, validateValue } from "./config-schema.mjs";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 import { untilText, type ConfigView, type Source } from "./panel.ts";
@@ -91,6 +91,20 @@ export function saveTargetOf(view: Pick<ConfigView, "selection" | "sources">, ke
   if (view.selection?.layout !== "machine" || homeOfKey(key) !== "settings") return { to: "profile" };
   const s = view.sources[key];
   return s?.layer === "settings" && s.repo ? { to: "settings", repo: s.repo } : { to: "settings" };
+}
+// The file label and key path that a save writes, matching the key list labels (workflow/lib/config/key-levels.mjs).
+export type SaveFile = { file: string; keyPath: string };
+export function saveFileOf(view: Pick<ConfigView, "profile" | "selection" | "sources">, key: string): SaveFile {
+  const target = saveTargetOf(view, key);
+  if (target.to === "profile") {
+    const profile = view.profile || "?";
+    const file = profile.startsWith("repo:") ? `templates/${profile.slice(5)}.yml` : `profiles/${profile}.yml`;
+    return { file, keyPath: key };
+  }
+  return {
+    file: "settings.yml",
+    keyPath: target.repo ? joinKey(["repos", target.repo, ...splitKey(key)]) : key,
+  };
 }
 // The layer that "Reset to base" removes a key from: the override, the profile, or settings.yml (new layout only). null when
 // the row is read-only or its winning layer holds no value that a reset can remove.

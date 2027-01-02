@@ -102,6 +102,8 @@ export const RUNTIME_ENTRY: SchemaNode;
 export const RUNTIME_REQUIRED: Record<string, string[]>;
 export const GRANT: SchemaNode;
 export function splitKey(key: string | string[]): string[];
+export const EXPERIMENTS_KEY: string;
+export const EXPERIMENTS_REFUSAL: string;
 export const STALE_KEYS: Record<string, string>;
 export const RETIRED_KEYS: Record<string, string>;
 export const RENAMED_KEYS: Record<string, string>;

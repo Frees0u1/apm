@@ -1,5 +1,6 @@
 // The Settings layout (client/settings-layout.ts): levels, machine layers, change paths, secrets and the repository check.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
 import { changePathOf, configKeysKey, keysFor, machineGroups, machineLayerOf, placeOf, rowsOfLevel, shownValue, uniqueRows } from "../client/settings-layout.ts";
@@ -104,4 +105,10 @@ test("viewFor and readsDiffer: a read for another repository is dropped; reads o
   // A read that could not resolve has an empty revision, and a read that is not there yet has nothing to compare.
   assert.equal(readsDiffer({ revision: "a" }, { revision: "" }), false);
   assert.equal(readsDiffer(undefined, { revision: "b" }), false);
+});
+
+test("Sources rows (including change: hand) have no write controls in SettingsLevels", () => {
+  const src = readFileSync(new URL("../client/SettingsLevels.tsx", import.meta.url), "utf8");
+  const keyRow = src.slice(src.indexOf("function KeyRow("), src.indexOf("function Pill("));
+  assert.doesNotMatch(keyRow, /\b(Btn|Switch|TextInput|onPress|onChangeText)\b/);
 });

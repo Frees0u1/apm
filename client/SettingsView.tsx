@@ -1,7 +1,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, preferencesSet, repoName, requestProviders, settingsSchema, webBoardUrl, type Settings } from "../shared/contracts";
 import { availableLanguages, getLanguage, setLanguage, useT, type MessageKey } from "./i18n";
@@ -21,7 +21,7 @@ import { type ConfigData } from "./login";
 import { enterChoice, matchesRepo } from "./format";
 import { ApmLockup } from "./brand";
 import { LiveUpdatesFlow, LiveUpdatesRow } from "./LiveUpdates";
-import { draftReducer, initialDraft, isValidTimeZone, timeZonePatch, type TimeZoneDraft, type TimeZonePatch } from "./settings-draft";
+import { boardDraftCount, draftReducer, initialDraft, isValidTimeZone, settingsDirtyCounts, timeZonePatch, type SettingsDirty, type TimeZoneDraft, type TimeZonePatch } from "./settings-draft";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 
 /* ---------- Onboarding and Settings ---------- */
@@ -105,7 +105,7 @@ type SettingsProps = {
   data: ConfigData; onRetry(): void; repo: string; repos: string[]; onRepo(repo: string): void;
   // A shortcut's group (a nonce, so the same group opens again) and the Back to its opener; a plain open has neither.
   target: { target: SettingsTarget; nonce: number } | null; onBack: (() => void) | null;
-  onDirty(n: number): void; onStats(): void; onNotifications(): void;
+  onDirty(dirty: SettingsDirty): void; onStats(): void; onNotifications(): void;
 };
 
 // The repository the groups show. One saved repository shows as text; several open a list. A switch goes through the screen's guard.
@@ -180,6 +180,13 @@ export function SettingsView({ data, onRetry, repo, repos, onRepo, target, onBac
   const fixWeb = () => { remember.skip(); setAbout(false); toBoard(); setShowWeb(true); };
   // Back: a parked About first, then the opener of Settings.
   const back = about === "parked" ? () => setAbout("open") : onBack;
+  // Unsaved edits in Board preferences + Time zone and in Run settings; Settings reports both leave and repository-switch counts.
+  const boardDirtyRef = useRef(0);
+  const runsDirtyRef = useRef(0);
+  const syncDirty = useCallback(() => { onDirty(settingsDirtyCounts(boardDirtyRef.current, runsDirtyRef.current)); }, [onDirty]);
+  const onBoardDirty = useCallback((n: number) => { boardDirtyRef.current = n; syncDirty(); }, [syncDirty]);
+  const onRunsDirty = useCallback((n: number) => { runsDirtyRef.current = n; syncDirty(); }, [syncDirty]);
+  useEffect(() => () => onDirty(settingsDirtyCounts(0, 0)), [onDirty]);
   return (
     <View style={{ flex: 1 }}>
       {about !== false ? <View style={{ flex: aboutOpen ? 1 : 0, display: aboutOpen ? "flex" : "none" }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onFixWeb={fixWeb} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} onRepository={() => { rememberParked(); setAbout("parked"); go(() => placeOf("repository")); }} /></View> : null}
@@ -200,10 +207,10 @@ export function SettingsView({ data, onRetry, repo, repos, onRepo, target, onBac
         ) : null}
       </View>
       <View style={{ flex: 1 }}>
-        {pane("board", <BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} />)}
+        {pane("board", <BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onDirty={onBoardDirty} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} />)}
         {repo ? (
           <>
-            {pane("runs", <ApmConfigPage key={repo} repo={repo} focus={runsFocus} onDirty={onDirty} />)}
+            {pane("runs", <ApmConfigPage key={repo} repo={repo} focus={runsFocus} onDirty={onRunsDirty} />)}
             {pane("permissions", <PermissionsPage key={repo} repo={repo} />)}
             {pane("sources", column(<MachineKeys key={repo} repo={repo} />))}
             {pane("repo", column(<LevelKeys key={repo} repo={repo} level="repo" />))}
@@ -218,7 +225,7 @@ export function SettingsView({ data, onRetry, repo, repos, onRepo, target, onBac
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 // Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
-function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, showGitHub, onShownGitHub, showWeb, onShownWeb }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void; showWeb: boolean; onShownWeb(): void }) {
+function BoardSettings({ data, onRetry, pad, repo, onDirty, onNotifications, onLive, showGitHub, onShownGitHub, showWeb, onShownWeb }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onDirty(n: number): void; onNotifications(): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void; showWeb: boolean; onShownWeb(): void }) {
   const { c } = useUi();
   const t = useT();
   // The GitHub and Web board groups' wrappers: their layout offsets to scroll to and elements to focus (web), once Settings shows again.
@@ -264,7 +271,10 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, show
   const tzCurrent = tzHost && tzZone ? { zone: tzZone, host: tzHost, stored: tzStored } : null;
   const boardDirty = boardSettingsDirty(data.settings, draft);
   const tzPatch = timeZonePatch(timeZone, tzCurrent);
+  const dirtyCount = boardDraftCount(data.settings, form, tzCurrent);
   const dirty = boardDirty || tzPatch !== null;
+  useEffect(() => { onDirty(dirtyCount); }, [dirtyCount, onDirty]);
+  useEffect(() => () => onDirty(0), [onDirty]);
   const webUrl = webBoardUrl(web);
   const copyWebUrl = () => void copyText(webUrl).then(() => toast.show(t("common.copied")), () => toast.error(t("common.copyFailed")));
   const mut = useMutation({

@@ -31,6 +31,7 @@ import { space } from "./tokens";
 import { useBoardSubscription } from "./board-subscription";
 import { usePrs, usePrPreview, HighlightContext, LiveContext, ReposContext, FocusPrContext, OpenNeedsContext } from "./board-context";
 import { Onboarding, SettingsView } from "./SettingsView";
+import type { SettingsDirty } from "./settings-draft";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
@@ -88,12 +89,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   if (place !== lastPlace) { setLastPlace(place); setAgentsFull(false); }
   const full = agentsFullOn(agentsFull, view, panel !== null);
   const settingsOpen = panel === "settings";
-  // Unsaved profile edits on the configuration page: every way off the page goes through `guard`, which asks first.
-  const dirtyRef = useRef(0);
-  const reportDirty = useCallback((n: number) => { dirtyRef.current = n; }, []);
-  const [leaving, setLeaving] = useState<{ n: number; go(): void } | null>(null);
-  const guard = (go: () => void) => {
-    if (dirtyRef.current > 0) setLeaving({ n: dirtyRef.current, go });
+  // Unsaved edits in Settings: leaving Settings asks about Board preferences, Time zone and Run settings; a repository switch asks only about Run settings.
+  const dirtyRef = useRef<SettingsDirty>({ leave: 0, repoSwitch: 0 });
+  const reportDirty = useCallback((d: SettingsDirty) => { dirtyRef.current = d; }, []);
+  const [leaving, setLeaving] = useState<{ n: number; scope: "leave" | "repoSwitch"; go(): void } | null>(null);
+  const guard = (go: () => void, scope: "leave" | "repoSwitch" = "leave") => {
+    const n = dirtyRef.current[scope];
+    if (n > 0) setLeaving({ n, scope, go });
     else go();
   };
   // The toolbar's Machine button opens the page, or closes it when it is open.
@@ -101,7 +103,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const toggleMachine = () => guard(() => dispatch(machineOpen ? { type: "closePanel" } : { type: "openMachine" }));
   const discardAndGo = () => {
     const go = leaving?.go;
-    dirtyRef.current = 0;
+    dirtyRef.current = leaving?.scope === "repoSwitch"
+      ? { leave: Math.max(0, dirtyRef.current.leave - dirtyRef.current.repoSwitch), repoSwitch: 0 }
+      : { leave: 0, repoSwitch: 0 };
     setLeaving(null);
     go?.();
   };
@@ -119,7 +123,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
   // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
   // Choosing the repository already selected moves nothing, so it asks about no edits (the page would stay mounted with them).
-  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { dispatch({ type: "switchRepo" }); choose(name); }) : choose(name));
+  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { dispatch({ type: "switchRepo" }); choose(name); }, "repoSwitch") : choose(name));
   const select = (name: string | undefined) => {
     const own = name ? repos.find((r) => sameName(r, name)) : undefined;
     if (own) switchRepo(own);

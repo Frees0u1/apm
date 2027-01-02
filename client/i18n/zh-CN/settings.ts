@@ -97,7 +97,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.apm.review": "检查并保存",
   "settings.apm.reviewA11y": "检查并保存更改",
   "settings.apm.discardTitle": { other: "放弃 {count} 项更改？" },
-  "settings.apm.discardBody": "此页面上对配置档的编辑尚未保存。",
+  "settings.apm.discardBody": "此页面上的编辑尚未保存。",
   "settings.apm.keepEditing": "继续编辑",
   "settings.apm.discardLeave": "放弃更改并离开",
   "settings.apm.discardSwitch": "放弃更改并切换",

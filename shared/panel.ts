@@ -14,8 +14,8 @@ import { permissionEntrySchema, ruleListSchema } from "./permission-panel.ts";
 import { ENGLISH, type Translate, type Values } from "./i18n/render.mjs";
 import type { KitMessageKey } from "./i18n/catalogs/en.mjs";
 export {
-  CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, homeOfKey, isStepperKey, overrideUntil, parseValue, REPO_FILE, repoFileOf, resetLayerOf, saveTargetOf, showValue, splitSave, stepMin, stepText, stepValue, valueAt,
-  type ConfigGroup, type ConfigRow, type KeyHome, type OverrideFor, type SaveSplit, type SaveTarget,
+  CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, homeOfKey, isStepperKey, overrideUntil, parseValue, REPO_FILE, repoFileOf, resetLayerOf, saveFileOf, saveTargetOf, showValue, splitSave, stepMin, stepText, stepValue, valueAt,
+  type ConfigGroup, type ConfigRow, type KeyHome, type OverrideFor, type SaveFile, type SaveSplit, type SaveTarget,
 } from "./panel-settings.ts";
 import { inFlightIssueRowSchema, inFlightRowSchema, probeFactSchema } from "./in-flight-wire.ts";
 import { PROBE_WAIT_DETAIL, probeHeld, probeOf, recoveringLine } from "./probe-view.ts";
