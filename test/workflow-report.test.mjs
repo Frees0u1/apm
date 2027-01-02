@@ -169,6 +169,31 @@ test("report: a lenient read treats null or empty pros, cons and recommendWhy as
   assert.equal("recommendWhy" in nul.report, false);
 });
 
+test("report: findingResults on an implementer handover (#2916 AC-1)", () => {
+  const ok = (r) => validateReport(r);
+  const fr = (findingResults, extra = {}) => ({ ...base, findingResults, ...extra });
+  assert.deepEqual(ok(base), [], "absent is valid");
+  assert.deepEqual(ok(fr([{ id: "r1:f1", status: "fixed" }, { id: "run:with:colons:b2", status: "rejected", reason: "the scenario is wrong" }])), []);
+  assert.deepEqual(ok(fr([{ id: "r1:f1", status: "fixed", reason: "done" }])), []);
+  assert.deepEqual(ok(fr([], { status: "design-review", next: "maintainer" })), []);
+  assert.match(ok(fr([{ id: "r1:f1", status: "rejected" }])).join(), /needs a non-empty reason/);
+  assert.match(ok(fr([{ id: "r1:f1", status: "rejected", reason: "  " }])).join(), /needs a non-empty reason/);
+  assert.match(ok(fr([{ id: "r1:f1", status: "fixed" }, { id: "r1:f1", status: "fixed" }])).join(), /repeats id r1:f1/);
+  for (const bad of [{ id: "r1:x1", status: "fixed" }, { id: "r1:f0", status: "fixed" }, { id: "f1", status: "fixed" }, { id: "r1:f1", status: "open" }, { id: "r1:f1", status: "fixed", reason: 3 }, { id: "r1:f1", status: "fixed", extra: 1 }, "r1:f1"]) assert.equal(ok(fr([bad])).length, 1, JSON.stringify(bad));
+  assert.match(ok(fr("x")).join(), /findingResults is a list/);
+  // Only an implementer awaiting-approval or design-review report carries it.
+  assert.match(ok(fr([], { status: "needs-user", next: "maintainer", needs: "Which?" })).join(), /only on an awaiting-approval or design-review/);
+  assert.match(ok({ ...base, role: "verifier", status: "pass", next: "maintainer", head: "a".repeat(40), findingResults: [] }).join(), /only on an awaiting-approval or design-review/);
+  // completeReport: Codex's strict schema sends nulls.
+  const done = completeReport({ ...fr(null) });
+  assert.equal("findingResults" in done, false);
+  assert.equal("findingResults" in completeReport(fr([])), false);
+  const raw = JSON.stringify(fr([{ id: "r1:f1", status: "fixed", reason: null }, { id: "r1:f2", status: "rejected", reason: "no" }]));
+  const { report, errors } = extractReport(raw, { lenient: true });
+  assert.deepEqual(errors, []);
+  assert.deepEqual(report.findingResults, [{ id: "r1:f1", status: "fixed" }, { id: "r1:f2", status: "rejected", reason: "no" }]);
+});
+
 test("report: the committed JSON Schema is generated from the routing table", () => {
   const file = JSON.parse(fs.readFileSync(path.join(KIT_ROOT, "spec", "report.schema.json"), "utf8"));
   assert.deepEqual(file, reportSchema());

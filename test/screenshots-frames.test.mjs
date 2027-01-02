@@ -10,6 +10,7 @@ const EXPECTED_FRAMES = [
   "press",
   "view",
   "sheet",
+  "approve-stamp",
   "move",
   "move-sheet",
   "follow-up-report",
@@ -31,7 +32,7 @@ const EXPECTED_FRAMES = [
   "provider-state",
 ];
 
-test("loadFrames validates scripts/screenshots/frames.json and matches all 19 existing frame names", () => {
+test("loadFrames validates scripts/screenshots/frames.json and matches all 20 existing frame names", () => {
   const { names, frames } = loadFrames();
   assert.deepEqual(names, EXPECTED_FRAMES);
   assert.equal(frames["day-change"].builtin, "day-change");

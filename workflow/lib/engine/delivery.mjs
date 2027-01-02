@@ -34,7 +34,7 @@ import { verdictInfoFor, COMPLETED } from "../verdict.mjs";
 import { askOpenOf, askSettledOf } from "./decisions.mjs";
 import { assistantQuotaRejection, clearQuotaRejection, deliverMessage, messageId, quotaRejection, strictQuotaRejection, suspendRun } from "./recovery.mjs";
 import { readBinding } from "./implementers.mjs";
-import { ACTIVE_STATES, hasHandle, OPEN_STATES, transition, updateRun } from "./runs.mjs";
+import { ACTIVE_STATES, hasHandle, OPEN_STATES, readRun, transition, updateRun } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { subscriptionOf } from "./subscription.mjs";
 import { closesOpenIssue, openPrForIssue, prLink } from "./link.mjs";
@@ -243,6 +243,52 @@ export function initialFindingOutcomes(run, report, text) {
   if (run.role === "reviewer" && report.status === "reviewed") ids = (report.findings || []).map((_, i) => `${run.run}:f${i + 1}`);
   else if (run.role === "verifier" && report.status === "fail") ids = blockingItems(text).map((_, i) => `${run.run}:b${i + 1}`);
   return ids ? ids.map((id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null })) : undefined;
+}
+
+// The source run record that a finding ID `<run>:<f|b><n>` names (split at the last `:`, as run IDs can hold one), when the
+// implementer run `r` may answer it; else null. The source is a reviewer run for `f`, a verifier run for `b`, holds the ID in
+// its `findingOutcomes`, and is on the same PR as `r` (or, when neither run has a PR, on the same issue).
+function findingSource(st, r, id) {
+  const cut = id.lastIndexOf(":");
+  const source = cut > 0 ? readRun(st, id.slice(0, cut)) : null;
+  if (!source || source.role !== (id[cut + 1] === "f" ? "reviewer" : "verifier") || !source.findingOutcomes?.some((o) => o.id === id)) return null;
+  if (r.ref?.pr || source.ref?.pr) return source.ref?.pr === r.ref?.pr ? source : null;
+  return r.ref?.issue && source.ref?.issue === r.ref.issue ? source : null;
+}
+
+// Records an implementer's `findingResults` on the source run records. The patch is a function under the source run's
+// lock, so a concurrent writer's change to the record is kept. An archived record is updated too. A later answer to the
+// same ID replaces the earlier one. An ID that fails a test is skipped; one `finding.results-skipped` event names the
+// skipped IDs. Never throws: a failed write also counts as skipped. Returns { recorded, skipped }.
+export function recordFindingResults(engine, r, res, now) {
+  const recorded = [];
+  const skipped = [];
+  const list = Array.isArray(res?.findingResults) ? res.findingResults : [];
+  const st = engineState(engine);
+  for (const x of list) {
+    try {
+      const id = String(x?.id ?? "");
+      const source = findingSource(st, r, id);
+      if (!source) {
+        skipped.push(id);
+        continue;
+      }
+      const at = new Date(now).toISOString();
+      // The record can change between the read above and the lock: the patch then finds no entry and writes nothing.
+      let wrote = false;
+      updateRun(st, source.run, (cur) => {
+        if (!cur.findingOutcomes?.some((o) => o.id === id)) return null;
+        wrote = true;
+        return { findingOutcomes: cur.findingOutcomes.map((o) => (o.id === id ? { ...o, status: x.status, reason: x.status === "rejected" ? x.reason : null, resolvedByRun: r.run, resolvedAt: at } : o)) };
+      }, now);
+      (wrote ? recorded : skipped).push(id);
+    } catch (e) {
+      skipped.push(String(x?.id ?? ""));
+      ignore("a finding answer that cannot be recorded only leaves its entry open", e);
+    }
+  }
+  if (skipped.length) st.events.append({ kind: "finding.results-skipped", run: r.run, ids: skipped }, now);
+  return { recorded, skipped };
 }
 
 // Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then

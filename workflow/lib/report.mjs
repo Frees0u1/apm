@@ -59,7 +59,14 @@ const KEYS = ["v", "role", "issue", "pr", "status", "next", "needs", "summary"];
 // trade-off behind `recommend`). The engine stores them on the decision card.
 // The optional `sameAs` (an implementer's or verifier's needs-user report): the id of an open ask card on the same PR
 // or issue that holds the same question. The engine opens no second card and one answer settles both.
-const OPTIONAL = ["head", "run", "focus", "findings", "options", "recommend", "recommendWhy", "subscribe", "sameAs"];
+// The implementer's optional `findingResults` ([{ id, status: "fixed" | "rejected", reason? }]): its answer for each
+// finding ID the engine sent (`<run>:f<n>` reviewer finding, `<run>:b<n>` verifier Blocking item). Only on its
+// `awaiting-approval` and `design-review` reports. The engine records each answer on the source run record.
+const OPTIONAL = ["head", "run", "focus", "findings", "findingResults", "options", "recommend", "recommendWhy", "subscribe", "sameAs"];
+export const FINDING_RESULT_STATUSES = ["fixed", "rejected"];
+export const FINDING_RESULT_ID = /^[\w.:-]+:[fb][1-9]\d*$/;
+const FINDING_RESULT_KEYS = ["id", "status", "reason"];
+export const allowsFindingResults = (r) => r?.role === "implementer" && (r.status === "awaiting-approval" || r.status === "design-review");
 export const SAME_AS_ROLES = ["implementer", "verifier"];
 export const SAME_AS = /^d-\d+$/;
 const allowsSameAs = (r) => SAME_AS_ROLES.includes(r?.role) && r.status === "needs-user";
@@ -113,6 +120,22 @@ export function findingErrors(findings) {
       ? [`findings[${i}] is { file, line (a positive integer or null), scenario, suggestion }`]
       : [],
   );
+}
+
+export function findingResultErrors(r) {
+  if (!allowsFindingResults(r)) return ["findingResults is only on an awaiting-approval or design-review report of the implementer"];
+  const list = r.findingResults;
+  if (!Array.isArray(list)) return ["findingResults is a list of { id, status (fixed or rejected), reason }"];
+  const errors = [];
+  const seen = new Set();
+  list.forEach((x, i) => {
+    if (!x || typeof x !== "object" || Array.isArray(x) || Object.keys(x).some((k) => !FINDING_RESULT_KEYS.includes(k)) || typeof x.id !== "string" || !FINDING_RESULT_ID.test(x.id) || !FINDING_RESULT_STATUSES.includes(x.status)) errors.push(`findingResults[${i}] is { id (<run>:f<n> or <run>:b<n>), status (${FINDING_RESULT_STATUSES.join(" or ")}), reason }`);
+    else if ("reason" in x && typeof x.reason !== "string") errors.push(`findingResults[${i}].reason is a string`);
+    else if (x.status === "rejected" && !str(x.reason)) errors.push(`findingResults[${i}] needs a non-empty reason when its status is rejected`);
+    else if (seen.has(x.id)) errors.push(`findingResults[${i}] repeats id ${x.id}`);
+    else seen.add(x.id);
+  });
+  return errors;
 }
 
 export function optionErrors(r) {
@@ -181,6 +204,7 @@ export function validateReport(r) {
     if ("focus" in r && typeof r.focus !== "string") errors.push("focus is the reviewer's focus from the plan");
     if (r.status === "reviewed" || "findings" in r) errors.push(...findingErrors(r.findings));
   }
+  if ("findingResults" in r) errors.push(...findingResultErrors(r));
   errors.push(...optionErrors(r));
   if ("sameAs" in r) {
     if (!allowsSameAs(r)) errors.push("sameAs is only on a needs-user report of the implementer or the verifier");
@@ -193,19 +217,29 @@ export function validateReport(r) {
   return errors;
 }
 
+// A null or empty findingResults is none, and so is a null reason on an entry (Codex's strict schema makes every key
+// required). Returns the fragment to spread into the report. Anything else stays as given, for validateReport to refuse.
+function cleanFindingResults(list) {
+  if (list == null || (Array.isArray(list) && !list.length)) return {};
+  if (!Array.isArray(list)) return { findingResults: list };
+  const clean = (x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).filter(([k, v]) => !(k === "reason" && (v === null || v === "")))) : x);
+  return { findingResults: list.map(clean) };
+}
+
 // What `report parse` derives instead of rejecting: a missing `v` is 1, a missing `next` follows from role and status.
 // A `next` that is given still has to match. The publisher posts the completed block, so strict readers parse it.
 export function completeReport(r) {
   if (!r || typeof r !== "object" || Array.isArray(r)) return r;
   const route = ROUTES[r.role]?.[r.status];
-  const { head, focus, findings, options, recommend, recommendWhy, subscribe, sameAs, ...rest } = r;
+  const { head, focus, findings, findingResults, options, recommend, recommendWhy, subscribe, sameAs, ...rest } = r;
+  const results = cleanFindingResults(findingResults);
   // A null head, focus, findings, options, recommend or recommendWhy (Codex's strict schema makes every key required) is
   // none, and so is an empty options list or recommend string, which Codex may send instead of null. The same holds for an
   // option's null or empty subscribe, pros and cons.
   const set = (k, v) => (v === null || v === undefined || (k === "options" && Array.isArray(v) && !v.length) || ((k === "recommend" || k === "recommendWhy") && v === "") ? {} : { [k]: v });
   const absent = (k, v) => v == null || (k === "subscribe" || k === "allows" ? false : Array.isArray(v) ? !v.length : v === "");
   const cleanOption = (o) => (o && typeof o === "object" && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !(["subscribe", "allows", ...OPTION_LISTS].includes(k) && absent(k, v)))) : o);
-  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...set("options", Array.isArray(options) ? options.map(cleanOption) : options), ...set("recommend", recommend), ...set("recommendWhy", recommendWhy), ...set("subscribe", subscribe), ...(sameAs === null || sameAs === undefined || sameAs === "" ? {} : { sameAs }) };
+  return { v: 1, ...(route ? { next: route.next } : {}), ...rest, ...set("head", head), ...set("focus", focus), ...set("findings", findings), ...results, ...set("options", Array.isArray(options) ? options.map(cleanOption) : options), ...set("recommend", recommend), ...set("recommendWhy", recommendWhy), ...set("subscribe", subscribe), ...(sameAs === null || sameAs === undefined || sameAs === "" ? {} : { sameAs }) };
 }
 
 // A valid block to fill in, for `apm-flow report template`. A verifier's pass or fail carries `head`: the given SHA,
@@ -392,6 +426,15 @@ export function reportSchema() {
           properties: { file: { type: "string", minLength: 1 }, line: { anyOf: [{ type: "integer", minimum: 1 }, { type: "null" }] }, scenario: { type: "string", minLength: 1 }, suggestion: { type: "string", minLength: 1 } },
         },
       },
+      findingResults: {
+        type: "array",
+        items: {
+          type: "object", additionalProperties: false, required: ["id", "status"],
+          properties: { id: { type: "string", pattern: FINDING_RESULT_ID.source }, status: { enum: FINDING_RESULT_STATUSES }, reason: { type: "string" } },
+          if: { properties: { status: { const: "rejected" } } },
+          then: { required: ["reason"], properties: { reason: { type: "string", pattern: "\\S" } } },
+        },
+      },
       options: {
         type: "array", minItems: OPTIONS_MIN, maxItems: OPTIONS_MAX,
         items: {
@@ -425,12 +468,16 @@ export function reportSchema() {
           const barred = [...(OPTION_ROLES.includes(role) ? [] : ["subscribe"]), ...(ALLOWS_ROLES.includes(role) ? [] : ["allows"])];
           return barred.length ? { properties: { options: { items: { not: { anyOf: barred.map((k) => ({ required: [k] })) } } } } } : {};
         })(),
-        ...(role === "reviewer" ? {} : { not: { anyOf: [{ required: ["head"] }, { required: ["focus"] }, { required: ["findings"] }].slice(HEAD_ROLES.includes(role) ? 1 : 0) } }),
+        ...(() => {
+          // The reviewer has focus, findings and head. Every role but the implementer has no findingResults.
+          const barred = [...(role === "reviewer" ? [] : [{ required: ["head"] }, { required: ["focus"] }, { required: ["findings"] }].slice(HEAD_ROLES.includes(role) ? 1 : 0)), ...(role === "implementer" ? [] : [{ required: ["findingResults"] }])];
+          return barred.length ? { not: { anyOf: barred } } : {};
+        })(),
         oneOf: Object.entries(ROUTES[role]).map(([status, r]) => ({
           properties: { status: { const: status }, next: { const: r.next }, needs: status === "needs-user" ? { type: "string", minLength: 1 } : { type: "null" } },
           ...(needsHead({ role, status }) ? { required: role === "reviewer" ? ["head", "findings"] : ["head"] } : {}),
           ...(() => {
-            const barred = [...(allowsOptions({ role, status }) ? [] : ["options", "recommend", "recommendWhy"]), ...(allowsSubscribe({ role, status }) ? [] : ["subscribe"]), ...(allowsSameAs({ role, status }) ? [] : ["sameAs"])];
+            const barred = [...(allowsOptions({ role, status }) ? [] : ["options", "recommend", "recommendWhy"]), ...(allowsSubscribe({ role, status }) ? [] : ["subscribe"]), ...(allowsSameAs({ role, status }) ? [] : ["sameAs"]), ...(role !== "implementer" || allowsFindingResults({ role, status }) ? [] : ["findingResults"])];
             return barred.length ? { not: { anyOf: barred.map((k) => ({ required: [k] })) } } : {};
           })(),
         })),
