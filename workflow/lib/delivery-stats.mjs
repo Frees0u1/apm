@@ -82,18 +82,19 @@ function zoneDays(facts, since, until, timeZone) {
 
 const ROLE_ORDER = ["planner", "implementer", "reviewer", "verifier", "unknown"];
 const rate = (hits, n) => ({ rate: n ? Number((hits / n).toFixed(3)) : null, n });
-const per = (cost, n) => (cost == null || !n ? null : Number((cost / n).toFixed(4)));
+const per = (cost, n) => (!cost || !n ? null : Number((cost / n).toFixed(4)));
 const findingsOf = (r) => (Array.isArray(r.result?.findings) ? r.result.findings.length : Number(r.result?.findings) || 0);
 const startOf = (r) => ms(r.times?.started ?? r.times?.admitted);
+// When the verdict came in: the report time, else the end time, else the start.
+const verdictAt = (r) => ms(r.times?.reported ?? r.times?.ended) || startOf(r);
 
-// The main model of a transcript run: the model with the most output tokens (ties: the first one).
-function mainModel(t) {
+// The main model of some transcript runs: the model with the most output tokens over all of them (ties: the first one).
+function mainModel(...ts) {
+  const out = new Map();
+  for (const t of ts) for (const [m, v] of Object.entries(t.models ?? {})) out.set(m, (out.get(m) ?? 0) + (v?.tokens?.output || 0));
   let best = null;
   let most = -1;
-  for (const [m, v] of Object.entries(t.models ?? {})) {
-    const out = v?.tokens?.output || 0;
-    if (out > most) [best, most] = [m, out];
-  }
+  for (const [m, n] of out) if (n > most) [best, most] = [m, n];
   return best;
 }
 
@@ -103,10 +104,13 @@ const isPlanned = (r) => r.role === "planner" && r.result?.status === "planned";
 const CLASSES = ["planner", "implementer", "reviewer", "verifier"];
 const newRow = (role, provider, model) => ({ role, provider, model, runs: 0, costUsd: null, unpriced: false, _prs: new Set(), _m: { merged: 0, shared: 0, fp: 0, rw: 0, rounds: 0, plans: 0, pfp: 0, pn: 0, prw: 0, reviews: 0, findings: 0, ver: 0, blocking: 0, blockingN: 0, fv: 0, fvn: 0 } });
 
-// The row table: get(role, provider, model) and keyOf(record), which keys a record by its joined transcript's main model.
+// The row table: get(role, provider, model), keyOf(record), which keys a record by the main model of all its joined
+// transcripts, and providerOf(record, transcript), the one provider rule for both.
 function rowIndex(runs, transcripts) {
-  const mainOf = new Map(); // run ID -> main model of its first joined transcript
-  for (const t of transcripts) if (t.run && !mainOf.has(t.run)) mainOf.set(t.run, mainModel(t));
+  const joined = new Map(); // run ID -> its transcripts
+  for (const t of transcripts) if (t.run) joined.set(t.run, [...(joined.get(t.run) ?? []), t]);
+  const mainOf = new Map([...joined].map(([id, ts]) => [id, mainModel(...ts)]));
+  const providerOf = (rec, t) => rec?.provider ?? joined.get(rec?.run)?.find((x) => x.provider)?.provider ?? t?.provider ?? "unknown";
   const rows = new Map();
   const get = (role, provider, model) => {
     const r = ROLE_ORDER.includes(role) ? role : "unknown";
@@ -114,17 +118,18 @@ function rowIndex(runs, transcripts) {
     if (!rows.has(k)) rows.set(k, newRow(r, provider, model));
     return rows.get(k);
   };
-  const keyOf = (rec) => get(rec.role, rec.provider ?? "unknown", mainOf.get(rec.run) ?? (rec.model || "unknown"));
-  return { rows, get, keyOf, byRun: new Map(runs.filter((r) => r.run).map((r) => [r.run, r])) };
+  const keyOf = (rec) => get(rec.role, providerOf(rec), mainOf.get(rec.run) ?? (rec.model || "unknown"));
+  return { rows, get, keyOf, providerOf, mainOf, byRun: new Map(runs.filter((r) => r.run).map((r) => [r.run, r])) };
 }
 
-// Transcript cost: the main model's row holds the run, each other model's row gets its cost only.
-function addCosts({ get, keyOf, byRun }, transcripts) {
+// Transcript cost: the main model's row holds the run, each other model's row gets its cost only. A joined transcript uses
+// the main model of its run ID, so all transcripts of one record put the run in the same row.
+function addCosts({ get, keyOf, providerOf, mainOf, byRun }, transcripts) {
   for (const t of transcripts) {
     const rec = t.run ? byRun.get(t.run) : null;
-    const main = mainModel(t) ?? "unknown";
+    const main = (rec ? mainOf.get(t.run) : mainModel(t)) ?? "unknown";
     const role = rec?.role ?? (CLASSES.includes(t.role) ? t.role : "unknown");
-    const provider = rec?.provider ?? t.provider ?? "unknown";
+    const provider = providerOf(rec, t);
     const models = Object.entries(t.models ?? {});
     const mainRow = rec && !models.length ? keyOf(rec) : get(role, provider, main);
     if (!rec) mainRow.runs++;
@@ -180,7 +185,7 @@ function addPrFigures({ keyOf }, runs, { e, f }) {
     row._m.pfp += f.firstPass ? 1 : 0;
     row._m.prw += f.revise > 0 ? 1 : 0;
   }
-  const first = mine.filter(isVerdict).sort((a, b) => startOf(a) - startOf(b))[0];
+  const first = mine.filter(isVerdict).sort((a, b) => verdictAt(a) - verdictAt(b))[0];
   if (!first) return;
   const row = keyOf(first);
   row._m.fvn++;

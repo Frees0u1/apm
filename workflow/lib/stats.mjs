@@ -188,7 +188,7 @@ function claudeRunsFromDigest(digest, base, prices = {}, since = 0, until = null
     const c = supervisor ? null : (row[1] ?? null);
     const u = row[2] ?? null;
     // base.fixed: the run registry named this session's role, so its first prompt does not override it.
-    if (!cur) open(c && !base.fixed ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr } : base);
+    if (!cur) open(c && !base.fixed ? { ...c, issue: c.issue ?? base.issue, pr: c.pr ?? base.pr, run: base.run } : base);
     // A new role or phase starts a new run; a passing mention of another issue does not.
     else if (startsNewClaudeRun(cur, c)) open({ ...c, issue: c.issue ?? cur.issue, pr: c.pr ?? cur.pr });
     // Prompts outside the window still classify, so a session that started before `since` keeps its role.
@@ -387,7 +387,7 @@ export function readClaude(root, worktreeDir, { since = 0, until = null, prices 
           // The supervisor is a long session in the primary checkout: one run for all of it, whatever it was asked.
           runs.push(...claudeRunsFromDigest(digest, sessionBase(session, { isSupervisor: digest.isSupervisor, record, dirIssue }), prices, since, until));
         }
-        runs.push(...subagentRuns(path.join(dir, session, "subagents"), { fallbackIssue: record?.issue ?? dirIssue, prices, since, until, cache: store, onParse }));
+        runs.push(...subagentRuns(path.join(dir, session, "subagents"), { fallbackIssue: record?.issue ?? dirIssue, run: record?.run ?? null, prices, since, until, cache: store, onParse }));
       }
     }
   } finally {
@@ -397,7 +397,7 @@ export function readClaude(root, worktreeDir, { since = 0, until = null, prices 
 }
 
 // The runs of one session's subagents. fallbackIssue: the session's issue, for a subagent that names none.
-function subagentRuns(subDir, { fallbackIssue, prices, since, until = null, cache, onParse }) {
+function subagentRuns(subDir, { fallbackIssue, run = null, prices, since, until = null, cache, onParse }) {
   if (!fs.existsSync(subDir)) return [];
   const runs = [];
   const subs = fs
@@ -422,7 +422,7 @@ function subagentRuns(subDir, { fallbackIssue, prices, since, until = null, cach
     if (!st) continue;
     // A subagent of a subagent is a reviewer, or a helper of one (code-review fans out).
     const role = x.fromMeta?.role || ((x.meta.spawnDepth || 1) >= 2 ? "reviewer" : "other");
-    const base = { id: x.id, role, issue: issueOf(x) ?? fallbackIssue, pr: x.fromMeta?.pr ?? null, label: x.meta.description || "" };
+    const base = { id: x.id, role, issue: issueOf(x) ?? fallbackIssue, pr: x.fromMeta?.pr ?? null, run, label: x.meta.description || "" };
     const digest = readClaudeDigest(x.file, st, cache, onParse);
     runs.push(...claudeRunsFromDigest(digest, base, prices, since, until));
   }

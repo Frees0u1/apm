@@ -234,7 +234,36 @@ test("byRoleModel: the main model of the joined transcript wins over the record'
   const rs = rows(alias, fixtureTranscripts());
   assert.ok(pick(rs, "implementer", "claude", "opus"));
   assert.equal(pick(rs, "implementer", "claude", "alias"), undefined);
-  const { byRoleModel, ...rest } = deliveryStats(fixtureRuns(), [merged(1, T0 + 5 * DAY)], win, fixtureTranscripts());
-  assert.ok(byRoleModel.length);
-  assert.deepEqual(rest.byAgent, deliveryStats(fixtureRuns(), [merged(1, T0 + 5 * DAY)], win, []).byAgent.map((r) => ({ ...r })));
+});
+
+test("byAgent keeps its figures, cost path included, next to byRoleModel", () => {
+  const ts = [mt({ issue: 1, pr: 1, costUsd: 1.5, tokens: { output: 7 }, models: { opus: { tokens: { output: 7 }, costUsd: 1.5 } } })];
+  const d = deliveryStats(fixtureRuns(), [merged(1, T0 + 5 * DAY)], win, ts);
+  assert.ok(d.byRoleModel.length);
+  assert.deepEqual(d.byAgent, [{ agent: "claude", prs: 1, merged: 1, reviseRounds: 1, medianMs: 5 * DAY - 2e6, costUsd: 1.5, tokens: 7, unpriced: false }]);
+});
+
+test("byRoleModel: a record with provider null takes the provider of its transcript, so its runs and its cost share one row", () => {
+  const runs = [rec("i1", "implementer", null, "opus", T0 + 2e6)];
+  const ts = [mt({ run: "i1", provider: "claude", costUsd: 1, models: { opus: { tokens: { output: 5 }, costUsd: 1 } } })];
+  const rs = rows(runs, ts, [merged(1, T0 + 5 * DAY)]);
+  assert.deepEqual(rs.map((r) => [r.provider, r.runs, r.merged, r.costUsd, r.costPerMerged]), [["claude", 1, 1, 1, 1]]);
+});
+
+test("byRoleModel: the main model of a run ID sums the output tokens of all its transcripts, and every transcript uses it", () => {
+  const runs = [rec("i1", "implementer", "claude", "x", T0 + 2e6)];
+  const one = mt({ run: "i1", costUsd: 1, models: { opus: { tokens: { output: 60 }, costUsd: 1 } } });
+  const two = mt({ run: "i1", costUsd: 2, models: { sonnet: { tokens: { output: 50 }, costUsd: 1.5 }, opus: { tokens: { output: 50 }, costUsd: 0.5 } } });
+  const rs = rows(runs, [one, two], []);
+  assert.deepEqual(rs.map((r) => [r.model, r.runs, r.costUsd]), [["opus", 1, 1.5], ["sonnet", 0, 1.5]]);
+});
+
+test("byRoleModel: the first verdict is the earliest report, not the earliest start; a cost-per figure with zero cost is null", () => {
+  const runs = [
+    rec("v1", "verifier", "claude", "opus", T0 + 1e6, { result: { status: "fail" }, times: { started: iso(T0 + 1e6), reported: iso(T0 + 9e6) } }),
+    rec("v2", "verifier", "claude", "opus", T0 + 2e6, { result: { status: "pass" }, times: { started: iso(T0 + 2e6), reported: iso(T0 + 3e6) } }),
+  ];
+  const ts = [mt({ run: "v1", costUsd: 0, models: { opus: { tokens: { output: 1 }, costUsd: 0 } } })];
+  const ver = pick(rows(runs, ts), "verifier", "claude", "opus");
+  assert.deepEqual([ver.firstVerdictFail, ver.costUsd, ver.costPerBlocking], [{ rate: 0, n: 1 }, 0, null]);
 });
