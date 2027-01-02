@@ -13,8 +13,8 @@ type Node = { t: string; fields?: Record<string, Node>; values?: Node; keys?: st
 function leafKeys(n: Node, at: string[] = []): string[] {
   if (n.t === "object" && n.fields) return Object.entries(n.fields).flatMap(([k, v]) => leafKeys(v, [...at, k]));
   if (n.t === "map" && n.values) {
-    const entry = leafKeys(n.values, [...at, n.keys?.[0] ?? "sample"]);
-    return n.values.t === "object" || n.values.t === "map" ? entry : [joinKey(at), ...entry];
+    // The key of a map itself has no row: its entries do. The bare key of `permissions.rules` is tested by name below.
+    return leafKeys(n.values, [...at, n.keys?.[0] ?? "sample"]);
   }
   if (n.t === "union") {
     const obj = n.variants?.find((v) => v.t === "object");
@@ -42,6 +42,35 @@ test("a label reads as words, not as the key, in en and zh-CN", () => {
   setLanguage("zh-CN");
   assert.equal(settingLabel("dispatch.capacity.planner", t), "同时运行的 Planner Agent 数");
   assert.equal(settingLabel("quota.pausePercent", t), "暂停提供方的用量（%）");
+});
+
+// The keys that the key list (workflow/lib/config/key-levels.mjs) emits and the schema walk above cannot reach.
+test("keys of the key list that the schema walk misses have a label with no open placeholder", () => {
+  const { t } = createI18n(CATALOGS);
+  const keys = [
+    "permissions.rules", "repos.acme/widgets.experiments.eva", ...["enabled", "replay", "issueIntake", "strategyTrials", "rollout"].map((l) => `repos.acme/widgets.experiments.eva.${l}`),
+    "mcp.servers.x.headers.Authorization",
+  ];
+  for (const key of keys) {
+    assert.equal(hasSettingLabel(key), true, key);
+    for (const lang of ["en", "zh-CN"]) {
+      const { t: tl, setLanguage } = createI18n(CATALOGS);
+      setLanguage(lang);
+      assert.doesNotMatch(settingLabel(key, tl), /[{}]/, `${lang} ${key}`);
+    }
+  }
+  assert.equal(settingLabel("mcp.servers.x.headers.Authorization", t), "x: header Authorization");
+  assert.equal(settingLabel("permissions.rules", t), "Permission rules");
+});
+
+test("a map key with no name or an unknown pool key shows the raw key, and a dotted model name stays whole", () => {
+  const { t } = createI18n(CATALOGS);
+  for (const key of ["dispatch.capacity", "dispatch.roles", "permissions.policies", "providers.codex.tiers", "providers.codex.models"]) {
+    assert.equal(settingLabel(key, t), key, key);
+  }
+  assert.equal(hasSettingLabel("providers.codex.pools.alt.custom"), false);
+  assert.equal(settingLabel("providers.codex.pools.alt.custom", t), "providers.codex.pools.alt.custom");
+  assert.equal(settingLabel('providers.claude.pools.alt.models["claude-4.5"]', t), "claude: model for claude-4.5 (pool alt)");
 });
 
 test("a key with no label keeps the raw key as a mono label", () => {

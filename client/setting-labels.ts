@@ -9,7 +9,17 @@ type Hit = { id: string; values: Values };
 type Rule = (p: string[]) => Hit | null;
 
 const has = (id: string): id is MessageKey => Object.hasOwn(en.messages, id);
-const at = (id: string, values: Values = {}): Hit | null => (has(`settings.keyLabel.${id}`) ? { id: `settings.keyLabel.${id}`, values } : null);
+// A message with a placeholder that the rule did not fill is no hit: it would show "{role}" to the user.
+const fills = (id: MessageKey, values: Values) => {
+  const text = en.messages[id];
+  return typeof text !== "string" || [...text.matchAll(/\{(\w+)\}/g)].every((m) => m[1] in values);
+};
+const at = (id: string, values: Values = {}): Hit | null => {
+  const full = `settings.keyLabel.${id}`;
+  return has(full) && fills(full, values) ? { id: full, values } : null;
+};
+// A key whose parameterized message id is taken by the entries of its map: the key itself has its own message.
+const BARE: Record<string, string> = { "permissions.rules": "permissions.rulesAll" };
 const rest = (p: string[], from: number) => p.slice(from).join(".");
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -17,23 +27,29 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const RULES: Rule[] = [
   // repos.<owner/repo>.<key> holds the key for one repository: it reads as the key.
   (p) => (p[0] === "repos" && p[2] ? hitOf(joinKey(p.slice(2))) : null),
-  (p) => (p[0] === "experiments" && p[1] && p[2] === "enabled" && p.length === 3 ? at("experiments.enabled", { name: p[1] }) : null),
   (p) => (p[0] === "dispatch" && p[1] === "capacity" && p.length === 3 ? at("dispatch.capacity", { role: cap(p[2]) }) : null),
   (p) => (p[0] === "dispatch" && p[1] === "roles" && p.length === 3 ? at("dispatch.roles", { role: p[2] }) : null),
   (p) => (p[0] === "quota" && p[1] === "providers" && p[3] ? at(`quota.providers.${rest(p, 3)}`, { provider: p[2] }) : null),
   (p) => (p[0] === "permissions" && p[1] === "rules" && p[2] ? at("permissions.rules", { role: p[2] }) : null),
   (p) => (p[0] === "permissions" && p[1] === "policies" && p[2] ? at("permissions.policies", { name: p[2] }) : null),
   (p) => (p[0] === "stats" && p[1] === "prices" && p[3] ? at(`stats.prices.${rest(p, 3)}`, { model: p[2] }) : null),
-  (p) => (p[0] === "mcp" && p[1] === "servers" && p[3] ? at(`mcp.servers.${rest(p, 3)}`, { name: p[2] }) : null),
+  (p) => (p[0] === "mcp" && p[1] === "servers" && p[3] === "headers" && p[4] ? at("mcp.servers.headerEntry", { name: p[2], header: p[4] }) : null),
+  (p) => (p[0] === "mcp" && p[1] === "servers" && p[3] ?at(`mcp.servers.${rest(p, 3)}`, { name: p[2] }) : null),
   (p) => (p[0] === "notifications" && p[1] === "events" && p[3] === "modes" && p[4] ? at("notifications.events.modes", { event: p[2], mode: p[4] }) : null),
   (p) => (p[0] === "notifications" && p[1] === "events" && p[3] ? at(`notifications.events.${p[3]}`, { event: p[2] }) : null),
   // providers.<p>.pools.<pool>.<rest> reads as providers.<p>.<rest>, with the pool named.
-  (p) => (p[0] === "providers" && p[2] === "pools" && p[3] && p.length > 4 ? { id: "settings.keyLabel.providers.pools", values: { pool: p[3], inner: `providers.${p[1]}.${rest(p, 4)}` } } : null),
+  (p) => (p[0] === "providers" && p[2] === "pools" && p[3] && p.length > 4 ? poolHit(p) : null),
   (p) => (p[0] === "providers" && ["tiers", "models", "roles", "efforts"].includes(p[2]) && p[3] ? at(`providers.${p[2]}`, { provider: p[1], name: p[3] }) : null),
   (p) => (p[0] === "providers" && p[2] ? at(`providers.${rest(p, 2)}`, { provider: p[1] }) : null),
   // A map of plain values (checks, docSkills) has one label for all its entries.
   (p) => ((p[0] === "checks" || p[0] === "docSkills") && p[1] ? at(p[0]) : null),
 ];
+
+// A pool key reads as the key of the provider itself, with the pool named. An unknown key in a pool has no label.
+function poolHit(p: string[]): Hit | null {
+  const inner = joinKey(["providers", p[1], ...p.slice(4)]);
+  return hasSettingLabel(inner) ? { id: "settings.keyLabel.providers.pools", values: { pool: p[3], inner } } : null;
+}
 
 // The message id and values of a key, or null.
 function hitOf(key: string): Hit | null {
@@ -42,7 +58,7 @@ function hitOf(key: string): Hit | null {
     const hit = rule(p);
     if (hit) return hit;
   }
-  return at(key);
+  return at(BARE[key] ?? key);
 }
 
 // Whether the catalog has a label for the key.

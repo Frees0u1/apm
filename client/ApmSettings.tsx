@@ -421,7 +421,7 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
   return (
     <SettingGroup title={t("settings.apm.overrides")}>
       {entries.map((e) => (
-        <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
+        <SettingRow key={e.id} {...rowLabel(e.key ?? "", t)} wrapLabel
           trailing={<Btn kind="quiet" label={t("settings.apm.remove")} a11y={t("settings.apm.removeA11y", { key: e.key ?? "" })} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
             onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show(t("settings.apm.overrideRemoved"), { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
           <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e, t), untilText(e.until, now, t, timeZone), t("settings.apm.by", { name: e.by }), e.reason].filter(Boolean).join(" · ")}</Text>

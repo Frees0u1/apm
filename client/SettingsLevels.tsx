@@ -129,7 +129,7 @@ function LegacyRepositoryValues({ repo }: { repo: string }) {
   return (
     <SettingGroup title={t("settings.about.repoValuesTitle", { repo })}>
       {rows.length ? rows.map((r) => (
-        <SettingRow key={r.key} label={r.key} mono wrapLabel badge={<SourceBadge source={r.source} />}>
+        <SettingRow key={r.key} {...rowLabel(r.key, t)} wrapLabel badge={<SourceBadge source={r.source} />}>
           <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{showValue(r.value)}</Text>
         </SettingRow>
       )) : <Empty />}
