@@ -80,6 +80,8 @@ A repository with a web UI and no `verification` entry gets a proposal from `apm
 
 An entry can set `browser: true` (default `false`) when its command starts a browser. New implementer work whose plan touches the paths of such an entry does not start on a provider that cannot run a browser. A plan can also carry the mark itself. A plan whose acceptance criterion names the command of such an entry counts as browser work too. Codex runs a browser command outside its sandbox after the broker approves the request. A config without the key keeps working. It gets no routing by `paths` until it sets the key, but a plan marked `browser: true` is still routed. See [headless permissions](headless-permissions.md#browser-work-and-codex).
 
+An entry with `browser: true` can declare `capture` with three keys. `command` is the script head (`npm run <script>`, `node <file>` or `./<file>`). `sources` lists the globs of the files that must equal the default branch byte for byte. `flags` lists the long options that the command can carry (default none). The Autopilot capture gate reads `capture` from the default branch only ([supervisor](supervisor.md)). Without `capture`, the gate refuses the capture command, and `apm-flow doctor` warns (`verification.capture`). `apm-flow init --propose` prints a `capture` block that matches the proposed command.
+
 This repository's `verification` list has five entries. `screenshots` and `motion` set `browser: true`:
 
 - `screenshots` (`client/**`): before and after screenshots (`npm run screenshots`).
