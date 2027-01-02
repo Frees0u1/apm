@@ -52,7 +52,7 @@ export function renameInDoc(doc) {
 }
 
 // The config files of this checkout and the local profiles that name the old state: [{ file, kind, count }].
-export function configTargets(store) {
+function configTargets(store) {
   const out = [];
   const add = (file, kind) => {
     let original;
