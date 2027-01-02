@@ -1,5 +1,5 @@
 // The layout of the Settings page (docs/design/settings-layout.md): the key list of one repository (`apm.config.keys`) grouped by
-// level (Kit, Repository, This machine) and, on this machine, by layer; the change path of each row; and the check that a read
+// home and level and, on this machine, by layer; the change path of each row; and the check that a read
 // belongs to the repository on screen. Pure, so node tests it.
 import { sameName } from "../shared/helpers.mjs";
 import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
@@ -39,7 +39,18 @@ export function uniqueRows(rows: readonly ConfigKeyRow[]): ConfigKeyRow[] {
 }
 
 export function rowsOfLevel(rows: readonly ConfigKeyRow[], level: Level): ConfigKeyRow[] {
-  return uniqueRows(rows).filter((r) => r.level === level);
+  return uniqueRows(rows).filter((row) => {
+    if (row.level === "machine") return level === "machine";
+    if (row.home === "repo") return level === "repo";
+    return level === "kit" && row.level === "kit";
+  });
+}
+
+export function rowFile(row: ConfigKeyRow, repoFile?: string): string {
+  if (row.home === "repo" && row.level !== "machine" && (row.layer === "kit" || row.note === "not set")) {
+    return repoFile ?? row.file;
+  }
+  return row.file;
 }
 
 export function machineGroups(rows: readonly ConfigKeyRow[]): { layer: MachineLayer; rows: ConfigKeyRow[] }[] {
