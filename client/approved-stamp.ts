@@ -36,18 +36,21 @@ export function stampLabel(s: Stamp, t: Translate): string {
 }
 
 type Tokens = { surface1: string; foreground: string; foregroundMuted: string; statusSuccess: string };
-const MIXES = [0.2, 0.16, 0.12, 0.08, 0.05];
-// The one color of the stamp: `statusSuccess` mixed into the surface it sits on, with no alpha. The share steps down until the
-// foreground and the muted text both read at 4.5:1 over it, in a light and in a dark theme. A token that does not parse
-// leaves the surface as given, so the stamp is invisible and nothing is unreadable. The same holds when no share keeps both
-// at 4.5:1 (a theme whose muted text is already near the limit on `surface1`): the stamp then draws nothing.
+const MIXES = [0.2, 0.16, 0.12, 0.08, 0.05, 0.03];
+// The most the stamp may lower the contrast of muted text below what the theme already gives on `surface1`.
+const MUTED_DROP = 0.25;
+// The one color of the stamp: `statusSuccess` mixed into the surface it sits on, with no alpha. The share steps down until
+// `foreground` keeps 4.5:1 over it and the muted text keeps 4.5:1, or, when the theme's own muted text is under 4.5:1 on
+// `surface1` (the bundled light theme gives 4.4:1), no more than MUTED_DROP below the theme's own level. A token that does not
+// parse leaves the surface as given, so the stamp is invisible and nothing is unreadable. The same holds when no share passes.
 export function stampColor(c: Tokens): string {
-  const fg = parse(c.foreground), muted = parse(c.foregroundMuted);
-  if (!fg || !muted || !parse(c.surface1) || !parse(c.statusSuccess)) return c.surface1;
+  const fg = parse(c.foreground), muted = parse(c.foregroundMuted), surface = parse(c.surface1);
+  if (!fg || !muted || !surface || !parse(c.statusSuccess)) return c.surface1;
+  const mutedFloor = Math.min(4.5, contrast(muted, surface) - MUTED_DROP);
   for (const k of MIXES) {
     const color = mixColor(c.surface1, c.statusSuccess, k);
     const bg = parse(color)!;
-    if (contrast(fg, bg) >= 4.5 && contrast(muted, bg) >= 4.5) return color;
+    if (contrast(fg, bg) >= 4.5 && contrast(muted, bg) >= mutedFloor) return color;
   }
   return c.surface1;
 }

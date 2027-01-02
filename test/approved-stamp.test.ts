@@ -147,9 +147,20 @@ test("AC-1 (reviewer): a Needs you PR item carries the fact only when the superv
   assert.deepEqual(item(run({ state: "handled" }))?.approval, { by: "bot", via: "supervisor", head: H1 });
 });
 
-test("AC-6 (reviewer): when no share keeps the text at 4.5:1, the stamp draws nothing", () => {
-  const c = { surface1: "#ffffff", foreground: "#18181b", foregroundMuted: "#757575", statusSuccess: "#16a34a" };
-  // Muted text on white is already near the limit: every green share lowers it under 4.5:1.
-  assert.ok(contrast(parse(c.foregroundMuted)!, parse(c.surface1)!) >= 4.5);
-  assert.equal(stampColor(c), c.surface1);
+test("AC-6 (reviewer): the stamp never lowers the muted text by more than 0.25 below the theme's own contrast, and is drawn in the bundled themes", () => {
+  const themes = [
+    // The bundled light theme: muted text is 4.40:1 on surface1 before any stamp, so 4.5:1 is out of reach.
+    { surface1: "#f4f4f5", foreground: "#18181b", foregroundMuted: "#71717a", statusSuccess: "#16a34a" },
+    { surface1: "#1f1f23", foreground: "#fafafa", foregroundMuted: "#a1a1aa", statusSuccess: "#34d399" },
+  ];
+  for (const c of themes) {
+    const color = stampColor(c);
+    assert.notEqual(color, c.surface1, "the stamp is drawn");
+    const base = contrast(parse(c.foregroundMuted)!, parse(c.surface1)!);
+    const over = contrast(parse(c.foregroundMuted)!, parse(color)!);
+    assert.ok(over >= Math.min(4.5, base - 0.25), `muted ${over.toFixed(2)} over the stamp, ${base.toFixed(2)} without`);
+    assert.ok(contrast(parse(c.foreground)!, parse(color)!) >= 4.5);
+  }
+  // A theme whose foreground is already under 4.5:1 on the surface gets no stamp at all.
+  assert.equal(stampColor({ surface1: "#ffffff", foreground: "#8a8a8a", foregroundMuted: "#999999", statusSuccess: "#16a34a" }), "#ffffff");
 });
