@@ -949,6 +949,14 @@ test("publisher: workPending is true for feedback in the binding inbox, and fals
   assert.equal(workPending(engine, 13, 31), false, "another issue is not affected");
 });
 
+test("publisher: workPending is true for a queued job of the issue or of its PR, and false for another issue (#2859)", (t) => {
+  const { engine } = setup(t, { issues: [issue(12, ["Working"])], prs: [] });
+  stateOf(engine.dir).queue.set({ v: 1, jobs: [{ key: "k", job: { role: "implementer", issue: 12, pr: null }, at: new Date(0).toISOString(), reasons: [] }, { key: "p", job: { role: "reviewer", issue: null, pr: 40 }, at: new Date(0).toISOString(), reasons: [] }] });
+  assert.equal(workPending(engine, 12, 30), true, "a job of the issue");
+  assert.equal(workPending(engine, 99, 40), true, "a job of the PR");
+  assert.equal(workPending(engine, 13, 31), false, "a job of another issue and PR");
+});
+
 test("tick: an issue that still carries the old PendingDesign label syncs its Working PR like DesignReview (#2860)", async (t) => {
   const { engine } = setup(t, {
     issues: [issue(12, ["PendingDesign"])],

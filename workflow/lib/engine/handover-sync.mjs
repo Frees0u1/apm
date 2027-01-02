@@ -45,7 +45,7 @@ function unlabeledNow(gh, number) {
   return { have: rawLabelNames(live) };
 }
 
-const driftReason =(issue, label, pr, phase) => {
+const driftReason = (issue, label, pr, phase) => {
   const want = EXPECTED[label];
   const has = `${pr.isDraft ? "a draft" : "ready for review"}, and its newest phase marker is ${phase ? `apm:${phase}` : "missing"}`;
   const now = labelNames(pr).includes("Working") ? "is still Working" : "has no state label";
