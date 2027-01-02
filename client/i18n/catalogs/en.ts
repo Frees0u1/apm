@@ -9,6 +9,7 @@ import { shellMessages } from "../shell-messages.ts";
 import { inFlightMessages } from "../in-flight-messages.ts";
 import { providerModeMessages } from "../provider-mode-messages.ts";
 import { prImageMessages } from "../pr-image-messages.ts";
+import { reviewSummaryMessages } from "../review-summary-messages.ts";
 
 export type { Message };
 const clientMessages = {
@@ -20,6 +21,7 @@ const clientMessages = {
   ...decisionNoteMessages,
   ...permissionEntryMessages,
   ...prImageMessages,
+  ...reviewSummaryMessages,
   "i18n.sample.title": "Board",
   "i18n.sample.greeting": "Hello, {name}",
   "i18n.sample.items": { one: "{count} item", other: "{count} items" },
@@ -852,15 +854,6 @@ const clientMessages = {
   "review.rec.recommended": "Recommended",
   "review.rec.supervisor": "Supervisor",
   "review.rec.recommends": "{who} recommends",
-  "review.verdict.pass": "Pass",
-  "review.verdict.fail": "Fail",
-  "review.verdict.none": "None",
-  "review.checks.passed": "Checks passed",
-  "review.checks.failed": "Checks failed",
-  "review.checks.running": "Checks running",
-  "review.checks.wordPassed": "Passed",
-  "review.checks.wordFailed": "Failed",
-  "review.checks.wordRunning": "Running",
   "review.epic.chip": "Epic",
   "review.epic.summary": "Epic: {done} of {total} items closed, {pct} percent",
   "review.epic.done": "done",
