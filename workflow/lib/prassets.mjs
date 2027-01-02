@@ -57,15 +57,11 @@ function validPixels(data, pixels) {
   return raw.length === stride * data.readUInt32BE(20);
 }
 
-function sameDimensions(data, original) {
-  return data.length >= 45 && original.length >= 24 &&
-    data.subarray(16, 24).equals(original.subarray(16, 24)) &&
-    data.readUInt32BE(16) && data.readUInt32BE(20);
-}
-
 // Check the complete chunk stream, including the compressed data and the end marker.
 function validPng(data, original) {
-  if (!imageKind(data, ".png") || !sameDimensions(data, original)) return false;
+  if (!imageKind(data, ".png") || data.length < 45 || original.length < 24 ||
+      !data.subarray(16, 24).equals(original.subarray(16, 24)) ||
+      !data.readUInt32BE(16) || !data.readUInt32BE(20)) return false;
   const pixels = [];
   for (let offset = 8; offset + 12 <= data.length;) {
     const size = data.readUInt32BE(offset);
