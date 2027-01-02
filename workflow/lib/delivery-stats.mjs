@@ -128,13 +128,15 @@ function addCosts({ get, keyOf, byRun }, transcripts) {
     const models = Object.entries(t.models ?? {});
     const mainRow = rec && !models.length ? keyOf(rec) : get(role, provider, main);
     if (!rec) mainRow.runs++;
-    if (!models.length && t.costUsd != null) mainRow.costUsd = (mainRow.costUsd ?? 0) + t.costUsd;
-    for (const [m, v] of models) {
-      const row = m === main ? mainRow : get(role, provider, m);
-      if (v.costUsd == null) row.unpriced = true;
-      else row.costUsd = (row.costUsd ?? 0) + v.costUsd;
-    }
+    if (!models.length) addCost(mainRow, t.costUsd);
+    for (const [m, v] of models) addCost(m === main ? mainRow : get(role, provider, m), v.costUsd, true);
   }
+}
+
+// A null cost adds nothing; in a per-model call it marks the row unpriced.
+function addCost(row, cost, perModel = false) {
+  if (cost != null) row.costUsd = (row.costUsd ?? 0) + cost;
+  else if (perModel) row.unpriced = true;
 }
 
 // The figures of one record in the window.
