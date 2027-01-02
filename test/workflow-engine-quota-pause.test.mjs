@@ -59,6 +59,23 @@ test("the engine-wide and the provider quota pauses carry a structured cause; th
   assert.deepEqual(validateRuntimeEntry(old), []);
 });
 
+test("the provider pause cause takes window, used and limit from the same window when two windows are over", (t) => {
+  const { engine, store } = guarded(t);
+  const now = engine.now();
+  const at = new Date(now).toISOString();
+  const two = normalizeUsage({
+    fetchedAt: at,
+    providers: [{ providerId: "claude", status: "available", fetchedAt: at, windows: [
+      { id: "5h", label: "5h", usedPct: 92, resetsAt: inAnHour(engine) },
+      { id: "7d", label: "7d", usedPct: 99, resetsAt: inAnHour(engine, 7_200_000) },
+    ] }],
+  }, now);
+  syncQuotaPauses(engine.config, store, two, now);
+  const one = store.runtime({ kind: "pause" }).find((e) => e.provider === "claude");
+  assert.match(one.reason, /5h 92% >= 90%, 7d 99% >= /);
+  assert.deepEqual(one.cause, { kind: "quota", providers: ["claude"], window: "5h", usedPct: 92, limitPct: 90 });
+});
+
 test("a provider without a quota pause leaves the engine unpaused", (t) => {
   const { engine, store } = guarded(t);
   assert.equal(syncEngineQuotaPause(engine, engine.now()), null);

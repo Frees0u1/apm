@@ -306,7 +306,7 @@ export function quotaCheck(config, usage, target, pct, nowOrOpts = Date.now()) {
   if (over.length) {
     const resets = over.map((w) => Date.parse(w.resetsAt)).filter(Number.isFinite);
     const resetsAt = resets.length === over.length ? Math.max(...resets) : null;
-    return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct: limitOf(over[0]), resetsAt, window: firstLabelOf(over), detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${limitOf(w)}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
+    return { over: true, used: Math.max(...over.map((w) => w.usedPct)), pct: limitOf(over[0]), resetsAt, window: firstLabelOf(over), windowUsed: over[0].usedPct, detail: `${over.map((w) => `${w.label} ${Math.round(w.usedPct)}% >= ${limitOf(w)}%`).join(", ")}${resetsAt ? `, resets ${iso(resetsAt)}` : ""}` };
   }
   if (estimate) {
     const next = estimate.perTurn ?? TURN_ESTIMATE_PCT;
@@ -414,7 +414,7 @@ export function syncQuotaPauses(config, store, usage, now = Date.now()) {
       if (mine.some((e) => (e.until ?? null) === (until ?? null))) continue;
       // Only when no other pause of the provider stands: a maintainer's pause is theirs.
       if (entries.some((e) => e.kind === "pause" && e.provider === target && !isQuotaPause(e, target))) continue;
-      const cause = { kind: "quota", providers: [target], ...(c.window ? { window: c.window } : {}), ...(Number.isFinite(c.used) ? { usedPct: Math.round(c.used) } : {}), ...(Number.isFinite(c.pct) ? { limitPct: c.pct } : {}) };
+      const cause = { kind: "quota", providers: [target], ...(c.window ? { window: c.window } : {}), ...(Number.isFinite(c.windowUsed) ? { usedPct: Math.round(c.windowUsed) } : {}), ...(Number.isFinite(c.pct) ? { limitPct: c.pct } : {}) };
       store.addRuntime({ kind: "pause", provider: target, until, reason, cause, by: "engine" },{ replace: (e) => isQuotaPause(e, target), by: "engine", replaceReason: "quota changed" });
       out.push({ provider: target, action: "pause", detail: c.detail });
     } else if (mine.length && c.detail !== "usage unknown") {
