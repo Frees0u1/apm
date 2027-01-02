@@ -325,11 +325,11 @@ The section keeps the groups of the PR body
 - An older server sends no groups. The section then shows one flat list.
 
 An image that is not on a thumbnail yet does not load when you open the sheet.
-An image on a link that is not in the `pr-assets` files of the PR shows as a link.
+The board shows images from the PR folder on `assetBranch` (default `pr-assets`). It shows links for images on other branches.
 Select the link to open it on GitHub.
 
 Select a thumbnail to open the viewer over the sheet. The server reads the image
-with your GitHub login from the PR's own folder on `pr-assets`.
+with your GitHub login from the PR's own folder on the configured branch.
 
 - The viewer starts at **Fit**, which shows the whole image. **100%** shows one
   image pixel for each screen pixel. **Zoom in** and **Zoom out** change the

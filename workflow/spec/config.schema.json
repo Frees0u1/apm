@@ -104,6 +104,13 @@
       "x-apm-home": "repo",
       "description": "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host"
     },
+    "assetBranch": {
+      "type": "string",
+      "pattern": "^(?!HEAD$)(?!.*\\.\\.)(?!.*\\.lock(?:/|$))(?!.*\\.(?:/|$))[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$",
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo",
+      "default": "pr-assets"
+    },
     "branchPrefix": {
       "type": "string",
       "minLength": 1,

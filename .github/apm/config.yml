@@ -50,6 +50,7 @@ board:
   unblockTo: Ready          # where "Reply & unblock" moves a blocked card
   verdictPattern: "verdict|review"  # newest PR comment matching this near its start = the verdict
 
+assetBranch: pr-assets
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
 # Copy-on-write dependency seeding from the primary checkout into new implementer worktrees (workflow/spec/config.md).
@@ -103,7 +104,7 @@ verification:
   - name: screenshots
     paths: ["client/**"]
     artifact: >-
-      labeled Before and After screenshots of the views the change affects, hosted on pr-assets, each captioned with the
+      labeled Before and After screenshots of the views the change affects, hosted on the configured asset branch, each captioned with the
       names of the views and controls it shows from the board feature map (`docs/board-feature-map.md`, as
       `View › Name`). Before comes from the
       base (`npm run screenshots -- --ref origin/main --out .apm/tmp/before`), After from the tree
@@ -119,7 +120,7 @@ verification:
       the motion of the change, designed with the `oil-motion-effect` skill (a motion inventory), the output of its
       `motion_check.mjs` with 0 severe findings (`npm run motion-check`; `--page <repo-relative html>` checks a
       docs/design prototype; a failure is quoted as it is), and the frame-by-frame screenshots
-      (`npm run screenshots -- --frames <names>`, and again with `--motion reduce`), hosted on pr-assets
+      (`npm run screenshots -- --frames <names>`, and again with `--motion reduce`), hosted on the configured asset branch
     command: npm run motion-check
   - name: engine-trace
     paths: ["workflow/lib/engine/**", "workflow/lib/broker*.mjs"]
