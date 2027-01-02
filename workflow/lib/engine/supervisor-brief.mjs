@@ -51,13 +51,21 @@ function modeInstruction(mode, authorized, language) {
   return "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ", report.language) and notify the maintainer.";
 }
 
-function coreContractPathsNotice(empty, language = "en") {
-  if (!empty) return null;
-  return `Core-contract gate: coreContracts.paths is empty, so no files have path protection before Autopilot approves a PR (any configured coreContracts.tests globs still apply). Include this notice in your report to the maintainer in ${language} (report.language), and note that setting coreContracts.paths in .github/apm/config.yml enables path protection.`;
+const LEGACY_CONTRACT_TESTS_GLOB = "test/**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}";
+
+function coreContractsNotice(pathsEmpty, testsEmpty, language = "en") {
+  if (!pathsEmpty && !testsEmpty) return null;
+  if (pathsEmpty && testsEmpty) {
+    return `Core-contract gate: coreContracts.paths and coreContracts.tests are empty, so no files have path protection and no contract: tests are checked before Autopilot approves a PR. Include this notice in your report to the maintainer in ${language} (report.language), and note that setting coreContracts.paths and coreContracts.tests (use \`${LEGACY_CONTRACT_TESTS_GLOB}\` to restore the previous test/ coverage) in .github/apm/config.yml enables protection.`;
+  }
+  if (pathsEmpty) {
+    return `Core-contract gate: coreContracts.paths is empty, so no files have path protection before Autopilot approves a PR (any configured coreContracts.tests globs still apply). Include this notice in your report to the maintainer in ${language} (report.language), and note that setting coreContracts.paths in .github/apm/config.yml enables path protection.`;
+  }
+  return `Core-contract gate: coreContracts.tests is empty, so no contract: tests are checked before Autopilot approves a PR. Include this notice in your report to the maintainer in ${language} (report.language), and note that setting coreContracts.tests (use \`${LEGACY_CONTRACT_TESTS_GLOB}\` to restore the previous test/ coverage) in .github/apm/config.yml enables contract-test protection.`;
 }
 
-function hasCoreContractPaths(config) {
-  return Array.isArray(config?.coreContracts?.paths) && config.coreContracts.paths.some((g) => typeof g === "string" && g.trim());
+function hasCoreContractGlobs(list) {
+  return Array.isArray(list) && list.some((g) => typeof g === "string" && g.trim());
 }
 
 function briefWatchSections(facts, fresh) {
@@ -73,9 +81,9 @@ function briefWatchSections(facts, fresh) {
 }
 
 // The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true, guidanceDelta = [], coreContractPathsEmpty = false }) {
+export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true, guidanceDelta = [], coreContractPathsEmpty = false, coreContractTestsEmpty = false }) {
   const notice = pauseNotice(pause, liveRuns);
-  const coreNotice = coreContractPathsNotice(coreContractPathsEmpty, language);
+  const coreNotice = coreContractsNotice(coreContractPathsEmpty, coreContractTestsEmpty, language);
   return [
     `APM decisions for ${repo}.`,
     languageRule({ submit: { language: submitLanguage }, report: { language } }),
@@ -92,13 +100,13 @@ export function supervisorBrief({ repo, rules = [], decisions = [], pause = null
 }
 
 // The first prompt of a new supervisor agent: its role, the repository guidance (the config text, when set), then the brief.
-export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized, guidance, coreContractPathsEmpty = false }) {
+export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized, guidance, coreContractPathsEmpty = false, coreContractTestsEmpty = false }) {
   const guide = guidanceLines({ guidance });
   return [
     `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
     ...(guide.length ? [guide.join("\n")] : []),
-    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized, coreContractPathsEmpty }),
+    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized, coreContractPathsEmpty, coreContractTestsEmpty }),
   ].join("\n\n");
 }
 export function permissionBrief(agentId, request, text, now) {
@@ -340,7 +348,8 @@ function buildNewBriefEntry(ctx, newIds, newEvents) {
     timeZone: engine.config.report?.timeZone,
     submitLanguage: engine.config.submit?.language ?? "en",
     authorized: supMode !== "autopilot" || authorizePending || isAuthorizedAgent(engine.dir, agentId),
-    coreContractPathsEmpty: !hasCoreContractPaths(engine.config),
+    coreContractPathsEmpty: !hasCoreContractGlobs(engine.config.coreContracts?.paths),
+    coreContractTestsEmpty: !hasCoreContractGlobs(engine.config.coreContracts?.tests),
     ...(guidanceDelta.length ? { guidanceDelta } : {}),
   });
   return {
@@ -487,7 +496,7 @@ export async function createSupervisorStep(ctx) {
     worktree: null,
     worktreeKey: SUPERVISOR_KEY,
     primaryProject: true,
-    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, timeZone: engine.config.report?.timeZone, language: engine.config.report?.language ?? "en", submitLanguage: engine.config.submit?.language ?? "en", guidance: engine.config.guidance, coreContractPathsEmpty: !hasCoreContractPaths(engine.config) }),
+    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, timeZone: engine.config.report?.timeZone, language: engine.config.report?.language ?? "en", submitLanguage: engine.config.submit?.language ?? "en", guidance: engine.config.guidance, coreContractPathsEmpty: !hasCoreContractGlobs(engine.config.coreContracts?.paths), coreContractTestsEmpty: !hasCoreContractGlobs(engine.config.coreContracts?.tests) }),
     ...(attachments ? { attachments } : {}),
     outputSchema: null,
     provider: choice.paseo.provider,

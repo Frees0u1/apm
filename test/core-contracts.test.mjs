@@ -664,3 +664,48 @@ test("#2835 AC-4 & AC-5: custom globs protect renames and tests outside test/; e
   const ok = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], reason: "clean", paseoAgentId: agentId, ghExec: ghOtherFile, now: T0 + 310 });
   assert.equal(ok.pr, pr);
 });
+
+test("reviewer finding #1: trailing-space glob matches filename with trailing space", () => {
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "policy.json ", status: "modified" }],
+      paths: ["policy.json "],
+    }),
+    [{ kind: "file", file: "policy.json ", name: "policy.json " }],
+  );
+  assert.equal(isCoreContractFile("policy.json", ["policy.json "]), false);
+  assert.equal(isCoreContractFile("a.txt", ["   "]), false);
+});
+
+test("reviewer finding #2: core-contract card note reports check failure and directs to details in en and zh-CN", (t) => {
+  const { dir, st, agentId, pr, head } = setupApproveEnv(t, { pr: 58, repoBase: { record: false } });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: makeGh({ files: [{ filename: "README.md", status: "modified" }] }), now: T0 + 400 }),
+    (err) => err.gateCode === "core-contract",
+  );
+  const inbox = buildSupervisorInbox({ mode: "autopilot", supervisorDoc: st.doc("supervisor").get(), now: T0 + 450 });
+  const card = inbox.byKey[`pr:${pr}:${head}`];
+  assert.equal(card.note, SUPERVISOR_FAILED_NOTES["core-contract"]);
+  assert.match(card.note, /core-contract check failed/i);
+  assert.match(card.note, /details/i);
+  assert.doesNotMatch(card.note, /changes a core contract/i);
+  assert.equal(enCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], SUPERVISOR_FAILED_NOTES["core-contract"]);
+  assert.match(zhCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], /核心契约检查未通过/);
+  assert.match(zhCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], /详情/);
+  assert.doesNotMatch(zhCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], /修改了核心契约/);
+});
+
+test("reviewer finding #3: old config without coreContracts allows test/ edit under empty defaults", (t) => {
+  const { dir, agentId, pr, head } = setupApproveEnv(t, {
+    pr: 59,
+    repoBase: { configText: YAML.stringify({ maintainers: ["alice"] }) },
+  });
+  const baseTest = `test("contract: legacy guard", () => {\n  assert.equal(1, 1);\n});\n`;
+  const ghLegacy = makeGh({
+    files: [{ filename: "test/legacy.test.mjs", status: "modified" }],
+    baseContents: { "test/legacy.test.mjs": baseTest },
+    headContents: { "test/legacy.test.mjs": baseTest.replace("1, 1", "1, 2") },
+  });
+  const res = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], reason: "old config", paseoAgentId: agentId, ghExec: ghLegacy, now: T0 + 500 });
+  assert.equal(res.pr, pr);
+});

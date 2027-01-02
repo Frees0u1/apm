@@ -11,7 +11,7 @@ import { pathsOverlap } from "./plan.mjs";
 import { detectWebUi, uiSample } from "./stack.mjs";
 
 // The workflow files of the repository, [{ file, text }].
-export function listWorkflows(root, read) {
+function listWorkflows(root, read) {
   const dir = path.join(root, ".github", "workflows");
   let names = [];
   try {
@@ -149,25 +149,67 @@ export function reviewPathsCheck(review, files) {
   );
 }
 
-// core-contracts: with no coreContracts.paths declared, Autopilot approves PRs with no path-level core-contract
-// protection. A warning, not a failure; a nonempty coreContracts.paths list suppresses the warning.
+const LEGACY_CONTRACT_TESTS_GLOB = "test/**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}";
+
+// core-contracts: with no coreContracts.paths or coreContracts.tests declared, Autopilot approves PRs without path or
+// contract-test protection. A warning, not a failure; nonempty lists for both keys suppress the warning.
 export function coreContractsCheck(config) {
   const paths = Array.isArray(config?.coreContracts?.paths)
     ? config.coreContracts.paths.filter((g) => typeof g === "string" && g.trim())
     : [];
+  const tests = Array.isArray(config?.coreContracts?.tests)
+    ? config.coreContracts.tests.filter((g) => typeof g === "string" && g.trim())
+    : [];
+  if (paths.length > 0 && tests.length > 0) {
+    return check("core-contracts", true, `core-contract gate protects ${paths.length} path glob(s) and ${tests.length} contract-test glob(s)`, "", "warn");
+  }
+  if (paths.length === 0 && tests.length === 0) {
+    return check(
+      "core-contracts",
+      false,
+      "coreContracts.paths and coreContracts.tests are empty: the Autopilot core-contract gate has no protected paths and scans no contract tests",
+      `set coreContracts.paths and coreContracts.tests in .github/apm/config.yml (to restore the previous test/ coverage, set coreContracts.tests to ["${LEGACY_CONTRACT_TESTS_GLOB}"])`,
+      "warn",
+    );
+  }
+  if (paths.length === 0) {
+    return check(
+      "core-contracts",
+      false,
+      "coreContracts.paths is empty: the Autopilot core-contract gate has no protected paths",
+      "set coreContracts.paths in .github/apm/config.yml to list repository-relative globs that require maintainer review before Autopilot approves a PR",
+      "warn",
+    );
+  }
   return check(
     "core-contracts",
-    paths.length > 0,
-    paths.length > 0
-      ? `core-contract gate protects ${paths.length} path glob(s)`
-      : "coreContracts.paths is empty: the Autopilot core-contract gate has no protected paths",
-    "set coreContracts.paths in .github/apm/config.yml to list repository-relative globs that require maintainer review before Autopilot approves a PR",
+    false,
+    "coreContracts.tests is empty: the Autopilot core-contract gate scans no contract tests",
+    `set coreContracts.tests in .github/apm/config.yml (to restore the previous test/ coverage, set ["${LEGACY_CONTRACT_TESTS_GLOB}"])`,
     "warn",
   );
 }
 
+// Grouped repository setup/command checks in doctor's fixed order.
+export function repoCommandChecks(config, p, { root, read }) {
+  return [
+    commandsTestCheck(config),
+    verificationUiCheck(config, root),
+    toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }),
+    ...checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) }),
+  ];
+}
+
+// Grouped repository path-glob checks (review paths and core contracts) in doctor's fixed order.
+export function repoPathChecks(config, p, root) {
+  return [
+    reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)),
+    coreContractsCheck(config),
+  ];
+}
+
 // The tracked files of the checkout, or null when git cannot list them.
-export function trackedFiles(root) {
+function trackedFiles(root) {
   try {
     return execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
   } catch (e) {

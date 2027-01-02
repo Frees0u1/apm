@@ -41,8 +41,8 @@ function matchesAnyGlob(filePath, globs) {
   const file = normalizeRepoPath(filePath);
   if (!file || !Array.isArray(globs) || globs.length === 0) return false;
   for (const raw of globs) {
-    if (typeof raw !== "string") continue;
-    const glob = normalizeRepoPath(raw.trim());
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    const glob = normalizeRepoPath(raw);
     if (glob && path.posix.matchesGlob(file, glob)) return true;
   }
   return false;

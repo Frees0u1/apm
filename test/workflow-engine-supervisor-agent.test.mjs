@@ -2413,8 +2413,8 @@ test("supervisor initial prompt and later briefs warn when coreContracts.paths i
   assert.match(laterText, /coreContracts\.paths is empty/);
   assert.match(laterText, /zh-CN \(report\.language\)/);
 
-  // Nonempty coreContracts.paths suppresses the notice in later briefs and fresh initial prompts.
-  engine.config.coreContracts = { paths: ["src/core/**"], tests: [] };
+  // Nonempty coreContracts.paths with nonempty coreContracts.tests suppresses the notice.
+  engine.config.coreContracts = { paths: ["src/core/**"], tests: ["specs/**/*.ts"] };
   idle(mem, first.agentId);
   decisions.requestDecision(dir, {
     kind: "stalled", key: "stall:cc3", target: "issue-3", ref: { issue: 3 }, question: "Stuck 3?",
@@ -2422,4 +2422,34 @@ test("supervisor initial prompt and later briefs warn when coreContracts.paths i
   }, T0 + 2000);
   await briefSupervisor(engine);
   assert.doesNotMatch(mem.sent.at(-1).text, /coreContracts\.paths is empty/);
+  assert.doesNotMatch(mem.sent.at(-1).text, /coreContracts\.tests is empty/);
+});
+
+test("reviewer finding #3: supervisor prompt and brief warn when coreContracts.tests is empty and name the restoring glob", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  engine.config.report = { ...engine.config.report, language: "zh-CN" };
+  engine.config.coreContracts = { paths: [], tests: [] };
+  const opts = [{ id: "retry", label: "Retry", effect: "retries" }, { id: "hold", label: "Hold", effect: "holds" }];
+  decisions.requestDecision(dir, {
+    kind: "stalled", key: "stall:cct1", target: "issue-1", ref: { issue: 1 }, question: "Stuck?",
+    options: opts,
+  }, T0);
+  const first = await briefSupervisor(engine);
+  const firstPrompt = mem.agents.get(first.agentId).spec.prompt;
+  assert.match(firstPrompt, /coreContracts\.paths/);
+  assert.match(firstPrompt, /coreContracts\.tests/);
+  assert.match(firstPrompt, /test\/\*\*\/\*\.\{js,mjs,cjs,ts,mts,cts,jsx,tsx\}/);
+  assert.match(firstPrompt, /zh-CN \(report\.language\)/);
+
+  // With paths set but tests empty, later brief still warns about coreContracts.tests.
+  engine.config.coreContracts = { paths: ["src/core/**"], tests: [] };
+  idle(mem, first.agentId);
+  decisions.requestDecision(dir, {
+    kind: "stalled", key: "stall:cct2", target: "issue-2", ref: { issue: 2 }, question: "Stuck 2?",
+    options: opts,
+  }, T0 + 1000);
+  await briefSupervisor(engine);
+  const laterText = mem.sent.at(-1).text;
+  assert.match(laterText, /coreContracts\.tests is empty/);
+  assert.match(laterText, /test\/\*\*\/\*\.\{js,mjs,cjs,ts,mts,cts,jsx,tsx\}/);
 });

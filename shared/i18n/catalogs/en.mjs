@@ -336,7 +336,7 @@ export default {
     "kit.forYou.supervisor.approveFailed.changes-requested": "The PR has requested changes. Resolve them, then review this PR.",
     "kit.forYou.supervisor.approveFailed.already-approved": "A maintainer approved this head already. The engine merges it.",
     "kit.forYou.supervisor.approveFailed.self-authored": "The supervisor account wrote this PR and cannot approve it. Approve it yourself.",
-    "kit.forYou.supervisor.approveFailed.core-contract": "This PR changes a core contract. Review it yourself.",
+    "kit.forYou.supervisor.approveFailed.core-contract": "The core-contract check failed. See the details for the reason and review this PR.",
     "kit.forYou.supervisor.approveFailed.other": "The supervisor could not approve this PR. Review this PR.",
     "kit.forYou.supervisor.quiet.paused": "Supervisor is paused.",
     "kit.forYou.supervisor.quiet.pausedUntil": "Supervisor is paused until {time}.",

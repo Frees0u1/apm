@@ -43,7 +43,7 @@ import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, coreContractsCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, coreContractsCheck, repoCommandChecks, repoPathChecks, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
 export { checksCheck, commandsTestCheck, coreContractsCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
@@ -662,13 +662,9 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   const add = (r) => r && results.push(r);
   add(fseventsdCheck(config, p));
   add(sessionTmpCheck(p));
-  add(commandsTestCheck(config));
-  add(verificationUiCheck(config, root));
-  add(toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }));
-  for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
+  for (const r of repoCommandChecks(config, p, { root, read })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
-  add(reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)));
-  add(coreContractsCheck(config));
+  for (const r of repoPathChecks(config, p, root)) add(r);
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir, probe: p, now, force: true });
