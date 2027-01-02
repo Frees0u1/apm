@@ -414,7 +414,8 @@ export function syncQuotaPauses(config, store, usage, now = Date.now()) {
       if (mine.some((e) => (e.until ?? null) === (until ?? null))) continue;
       // Only when no other pause of the provider stands: a maintainer's pause is theirs.
       if (entries.some((e) => e.kind === "pause" && e.provider === target && !isQuotaPause(e, target))) continue;
-      store.addRuntime({ kind: "pause", provider: target, until, reason, by: "engine" }, { replace: (e) => isQuotaPause(e, target), by: "engine", replaceReason: "quota changed" });
+      const cause = { kind: "quota", providers: [target], ...(c.window ? { window: c.window } : {}), ...(Number.isFinite(c.used) ? { usedPct: Math.round(c.used) } : {}), ...(Number.isFinite(c.pct) ? { limitPct: c.pct } : {}) };
+      store.addRuntime({ kind: "pause", provider: target, until, reason, cause, by: "engine" },{ replace: (e) => isQuotaPause(e, target), by: "engine", replaceReason: "quota changed" });
       out.push({ provider: target, action: "pause", detail: c.detail });
     } else if (mine.length && c.detail !== "usage unknown") {
       store.removeRuntime((e) => isQuotaPause(e, target), { by: "engine", reason: "quota reset" });
@@ -475,7 +476,7 @@ export function syncEngineQuotaPause(engine, now = engine.now?.() ?? Date.now())
     if (next.suppressOpen || (next.suppressUntil && Date.parse(next.suppressUntil) > now)) return null;
   }
   const detail = `every provider of the profile is quota-paused (${providers.join(", ")})`;
-  const entry = store.addRuntime({ kind: "pause", noNew: true, until, reason: `${QUOTA_REASON} ${detail}`, by: "engine" }, { replace: (e) => e.id === mine?.id || isHostLoadPause(e), by: "engine", replaceReason: "quota changed" });
+  const entry = store.addRuntime({ kind: "pause", noNew: true, until, reason: `${QUOTA_REASON} ${detail}`, cause: { kind: "quota", providers }, by: "engine" }, { replace: (e) => e.id === mine?.id || isHostLoadPause(e), by: "engine", replaceReason: "quota changed" });
   doc.set({ id: entry.id, ...(until ? { until } : {}) });
   events.append({ kind: "engine.quota_pause", pauseId: entry.id, until: until ?? null, providers }, now);
   return { action: "pause", detail };

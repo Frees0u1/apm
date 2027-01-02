@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { pause, resume } from "../workflow/lib/config/commands.mjs";
+import { validateRuntimeEntry } from "../shared/config-schema.mjs";
 import { normalizeUsage, readUsage, refreshProviderUsage, syncEngineQuotaPause, syncQuotaPauses, writeUsage } from "../workflow/lib/engine/quota.mjs";
 import { supervisorQuiet } from "../workflow/lib/engine/supervisor-agent.mjs";
 import { tick } from "../workflow/lib/engine/tick.mjs";
@@ -39,6 +40,23 @@ test("every provider quota-paused writes one dispatch-wide noNew pause until the
   const last = await tick(engine);
   assert.equal(last.enginePause.action, "clear");
   assert.equal(dispatchPauses(store).length, 0);
+});
+
+test("the engine-wide and the provider quota pauses carry a structured cause; the reason text stays", async (t) => {
+  const { mem, engine, store } = guarded(t);
+  mem.setUsage(usage(engine, 95, inAnHour(engine)));
+  await tick(engine);
+  const [all] = dispatchPauses(store);
+  assert.match(all.reason, /^quota: every provider of the profile is quota-paused \(/);
+  assert.equal(all.cause.kind, "quota");
+  assert.ok(all.cause.providers.includes("claude"));
+  assert.deepEqual(validateRuntimeEntry(all), []);
+  const one = store.runtime({ kind: "pause" }).find((e) => e.provider === "claude");
+  assert.ok(one.reason.startsWith("quota:"));
+  assert.deepEqual(one.cause, { kind: "quota", providers: ["claude"], window: "5h", usedPct: 95, limitPct: 90 });
+  assert.deepEqual(validateRuntimeEntry(one), []);
+  const old = { id: "x", kind: "pause", at: one.at, by: "engine", provider: "claude", reason: one.reason };
+  assert.deepEqual(validateRuntimeEntry(old), []);
 });
 
 test("a provider without a quota pause leaves the engine unpaused", (t) => {

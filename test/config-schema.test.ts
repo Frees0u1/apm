@@ -163,6 +163,8 @@ test("config schema: runtime entries are typed by kind", () => {
   assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "maintainers", value: [] })[0].includes("repository fact"));
   assert.ok(validateRuntimeEntry({ ...base, kind: "defer" }).some((e) => e.includes("issue is required")));
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "defer", issue: 3, until: { labelled: "Size:*" } }), []);
+  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "pause", reason: "host: CPU 95% busy (limit 85%)", cause: { kind: "host", cpuPercent: 95, cpuLimit: 85 } }), []);
+  assert.ok(validateRuntimeEntry({ ...base, kind: "pause", cause: { kind: 5 } }).length, "a cause kind is a string");
   assert.ok(validateRuntimeEntry({ ...base, kind: "pause", until: "soon" }).some((e) => e.includes("not a time")));
   assert.ok(validateRuntimeEntry({ ...base, kind: "nope" }).length);
   // A cooldown is a provider pause with an end; the fleet hold is gone.
