@@ -89,7 +89,7 @@ Read [references/blocked.md](references/blocked.md) for the comment template and
    ```
    [<agent>] Ready for review at <short sha>; CI judges on the PR. Approve this head (or comment `/approve` if you opened this PR yourself) and the engine merges it once the verifier passed it and its checks are green. Comment and I revise. `/reject` closes it. Skills: <the skill used for each kind of work (design, repository documents per language), or the reason there was none>
    ```
-   Do not move the labels yourself: after the engine posts the marked report, it moves the issue and the PR to `PendingReview`. A label moved first would show the maintainer a PR whose comments still count as old input.
+   Do not move the labels yourself: after the engine posts the marked report, it moves the issue and the PR to `PendingReview`. A label moved first would show the maintainer a PR whose comments still count as old input. **Finding IDs:** when the turn lists reviewer finding IDs (`<run>:f<n>`) or verifier Blocking item IDs (`<run>:b<n>`), answer every ID in `findingResults` of the report: `[{ "id": "<id>", "status": "fixed" }, { "id": "<id>", "status": "rejected", "reason": "<why>" }]`. A `rejected` answer needs a non-empty `reason`. An ID with no answer stays open. Leave the key out when the turn lists no ID.
 
 ## Phase 2: revise #<pr>
 

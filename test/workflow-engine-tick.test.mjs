@@ -87,6 +87,66 @@ test("tick: the report's PR, then the binding's PR, win over the branch match; w
   assert.equal(none.verifiers.length, 0);
 });
 
+test("tick: an implementer's findingResults land on the source reviewer and verifier records; the rest stay open or are skipped (#2916)", async (t) => {
+  const { dir, mem, engine, advance, snapshot } = setup(t, { issues: [issue(12, ["Ready"])] });
+  const run = (await tick(engine)).started[0].run;
+  snapshot.prs.push(branchPr(30, 12));
+  const open = (id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null });
+  const source = (id, role, pr, ids, extra = {}) => runs.createRun(dir, { ...runs.newRun({ run: id, role, issue: 12, pr }, engine.now()), state: "reported", findingOutcomes: ids.map(open), ...extra }, engine.now());
+  source("rv1", "reviewer", 30, ["rv1:f1", "rv1:f2", "rv1:f3"]);
+  source("vf:1", "verifier", 30, ["vf:1:b1"], { archived: true });
+  source("rv-other", "reviewer", 31, ["rv-other:f1"]);
+  source("vf2", "verifier", 30, ["vf2:b1"]);
+  const answers = [
+    { id: "rv1:f1", status: "fixed" },
+    { id: "rv1:f2", status: "rejected", reason: "the scenario cannot happen" },
+    { id: "vf:1:b1", status: "fixed" },
+    { id: "rv-other:f1", status: "fixed" }, // another PR
+    { id: "vf2:f1", status: "fixed" }, // the wrong role for its kind
+    { id: "vf2:b9", status: "fixed" }, // not an ID of that record
+    { id: "nope:f1", status: "fixed" }, // no such run
+  ];
+  mem.finish(run, report({ role: "implementer", issue: 12, pr: 30, status: "awaiting-approval", next: "verify", findingResults: answers }));
+  advance(30_000);
+  assert.deepEqual((await tick(engine)).errors, []);
+  const done = runs.readRun(dir, run);
+  assert.equal(done.state, "reported");
+  assert.equal(done.routed.next, "verify");
+  const by = (id) => Object.fromEntries(runs.readRun(dir, id).findingOutcomes.map((o) => [o.id, o]));
+  assert.deepEqual(by("rv1")["rv1:f1"], { id: "rv1:f1", status: "fixed", reason: null, resolvedByRun: run, resolvedAt: by("rv1")["rv1:f1"].resolvedAt });
+  assert.ok(Number.isFinite(Date.parse(by("rv1")["rv1:f1"].resolvedAt)));
+  assert.equal(by("rv1")["rv1:f2"].status, "rejected");
+  assert.equal(by("rv1")["rv1:f2"].reason, "the scenario cannot happen");
+  assert.deepEqual(by("rv1")["rv1:f3"], open("rv1:f3"), "an unanswered finding stays open");
+  assert.equal(by("vf:1")["vf:1:b1"].status, "fixed", "a run ID with a colon, on an archived record");
+  assert.equal(by("vf:1")["vf:1:b1"].resolvedByRun, run);
+  assert.deepEqual(by("rv-other")["rv-other:f1"], open("rv-other:f1"));
+  assert.deepEqual(by("vf2")["vf2:b1"], open("vf2:b1"));
+  const skipped = filesState(dir).events.read().filter((e) => e.kind === "finding.results-skipped");
+  assert.equal(skipped.length, 1);
+  assert.deepEqual(skipped[0].ids, ["rv-other:f1", "vf2:f1", "vf2:b9", "nope:f1"]);
+});
+
+test("recordFindingResults: a record that loses the entry before the lock is skipped and logged, not counted as recorded", async (t) => {
+  const { recordFindingResults } = await import("../workflow/lib/engine/delivery.mjs");
+  const { dir, engine } = setup(t, { issues: [] });
+  const real = filesState(dir);
+  const open = (id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null });
+  runs.createRun(dir, { ...runs.newRun({ run: "rv9", role: "reviewer", issue: 12, pr: 30 }, engine.now()), state: "reported", findingOutcomes: [open("rv9:f1"), open("rv9:f2")] }, engine.now());
+  // Another writer drops f1 after the answer read the record and before it takes the lock.
+  const racy = Object.create(real);
+  racy.runLock = (run, fn) => {
+    real.runs.update(run, (cur) => ({ ...cur, findingOutcomes: cur.findingOutcomes.filter((o) => o.id !== "rv9:f1") }));
+    return real.runLock(run, fn);
+  };
+  const impl = { run: "i9", ref: { issue: 12, pr: 30 } };
+  const res = { findingResults: [{ id: "rv9:f1", status: "fixed" }, { id: "rv9:f2", status: "fixed" }] };
+  const out = recordFindingResults({ state: racy }, impl, res, engine.now());
+  assert.deepEqual(out, { recorded: ["rv9:f2"], skipped: ["rv9:f1"] });
+  assert.equal(runs.readRun(dir, "rv9").findingOutcomes.find((o) => o.id === "rv9:f2").status, "fixed");
+  assert.deepEqual(real.events.read().filter((e) => e.kind === "finding.results-skipped").map((e) => e.ids), [["rv9:f1"]]);
+});
+
 test("tick: the broker answers an agent's permission requests; a pending one waits for the maintainer (A6)", async (t) => {
   const { dir, mem, engine, advance } = setup(t, { issues: [issue(12, ["Ready"])] });
   const run = (await tick(engine)).started[0].run;
