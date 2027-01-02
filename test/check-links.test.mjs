@@ -1,10 +1,21 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkLinks, headingAnchors } from "../scripts/check-links.mjs";
 
-const run = (obj, exclude = []) => {
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const run = (obj, exclude = [], options = {}) => {
   const files = new Map(Object.entries(obj));
-  return checkLinks({ files, exists: (p) => files.has(p), exclude });
+  const extraExists = new Set(options.extraExists ?? []);
+  return checkLinks({
+    files,
+    exists: (p) => files.has(p) || extraExists.has(p),
+    exclude,
+    ...(options.packagedFiles !== undefined ? { packagedFiles: options.packagedFiles } : {}),
+  });
 };
 
 test("a link to a missing file is reported with its line", () => {
@@ -59,4 +70,120 @@ test("an excluded file is not scanned but can be a target", () => {
 
 test("external links are skipped", () => {
   assert.deepEqual(run({ "a.md": "[x](https://example.com/a#b)" }), []);
+});
+
+test("workflow/spec links outside package.json files are reported as unshipped", () => {
+  const packagedFiles = ["workflow/", "shared/", "OVERVIEW.md", "OVERVIEW.*.md", "CHANGELOG.md"];
+  const p = run(
+    {
+      "workflow/spec/config.md": [
+        "[doc](../../docs/configuration.md#single-claude-subscription)",
+        "[contrib](../../CONTRIBUTING.md)",
+        "[sec](../../SECURITY.md)",
+        "[gh](../../.github/apm/post-merge.md)",
+      ].join("\n"),
+      "docs/configuration.md": "## Single Claude subscription\n",
+      "CONTRIBUTING.md": "# Contributing\n",
+      "SECURITY.md": "# Security\n",
+      ".github/apm/post-merge.md": "# Post-merge\n",
+    },
+    [],
+    { packagedFiles },
+  );
+  assert.deepEqual(p, [
+    { file: "workflow/spec/config.md", line: 1, link: "../../docs/configuration.md#single-claude-subscription", problem: "unshipped" },
+    { file: "workflow/spec/config.md", line: 2, link: "../../CONTRIBUTING.md", problem: "unshipped" },
+    { file: "workflow/spec/config.md", line: 3, link: "../../SECURITY.md", problem: "unshipped" },
+    { file: "workflow/spec/config.md", line: 4, link: "../../.github/apm/post-merge.md", problem: "unshipped" },
+  ]);
+});
+
+test("workflow/spec links to packaged directories, exact files and wildcards pass", () => {
+  const packagedFiles = ["workflow/", "shared/", "scripts/eva/", "OVERVIEW.md", "OVERVIEW.*.md", "CHANGELOG.md"];
+  const p = run(
+    {
+      "workflow/spec/a.md": [
+        "# Top",
+        "[spec](b.md#ok)",
+        "[dir](../lib/engine/)",
+        "[file](../../shared/markers.mjs)",
+        "[eva](../../scripts/eva/report.mjs)",
+        "[exact](../../CHANGELOG.md)",
+        "[wild](../../OVERVIEW.zh-CN.md)",
+        "[self](#top)",
+        "[ext](https://example.com)",
+      ].join("\n"),
+      "workflow/spec/b.md": "## Ok\n",
+      "OVERVIEW.zh-CN.md": "# Overview\n",
+      "CHANGELOG.md": "# Changelog\n",
+    },
+    [],
+    {
+      packagedFiles,
+      extraExists: ["workflow/lib/engine", "shared/markers.mjs", "scripts/eva/report.mjs"],
+    },
+  );
+  assert.deepEqual(p, []);
+});
+
+test("wildcard package entries do not cross directory boundaries", () => {
+  const packagedFiles = ["workflow/", "OVERVIEW.*.md"];
+  const p = run(
+    {
+      "workflow/spec/a.md": "[ok](../../OVERVIEW.zh-CN.md)\n[bad](../../OVERVIEW.a/b.md)\n",
+      "OVERVIEW.zh-CN.md": "# Overview\n",
+      "OVERVIEW.a/b.md": "# Nested\n",
+    },
+    [],
+    { packagedFiles },
+  );
+  assert.deepEqual(p, [{ file: "workflow/spec/a.md", line: 2, link: "../../OVERVIEW.a/b.md", problem: "unshipped" }]);
+});
+
+test("workflow/spec out-of-tree links are reported as unshipped", () => {
+  const p = run(
+    { "workflow/spec/a.md": "[escape](../../../outside.md)\n" },
+    [],
+    { packagedFiles: ["workflow/"] },
+  );
+  assert.deepEqual(p, [{ file: "workflow/spec/a.md", line: 1, link: "../../../outside.md", problem: "unshipped" }]);
+});
+
+test("non-spec files may still link to unshipped targets when packagedFiles is set", () => {
+  const p = run(
+    {
+      "docs/a.md": "[contrib](../CONTRIBUTING.md)\n[b](b.md)\n",
+      "docs/b.md": "# B\n",
+      "CONTRIBUTING.md": "# Contributing\n",
+    },
+    [],
+    { packagedFiles: ["workflow/"] },
+  );
+  assert.deepEqual(p, []);
+});
+
+test("checkLinks omits package-boundary checks when packagedFiles is not passed", () => {
+  const p = run({
+    "workflow/spec/a.md": "[doc](../../docs/b.md)\n",
+    "docs/b.md": "# B\n",
+  });
+  assert.deepEqual(p, []);
+});
+
+test("real repository workflow/spec/*.md links stay inside package.json files", () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(REPO, "package.json"), "utf8"));
+  const specDir = path.join(REPO, "workflow/spec");
+  const files = new Map();
+  for (const name of fs.readdirSync(specDir).filter((f) => f.endsWith(".md")).sort()) {
+    const rel = `workflow/spec/${name}`;
+    files.set(rel, fs.readFileSync(path.join(REPO, rel), "utf8"));
+  }
+  assert.ok(files.size > 0);
+  const problems = checkLinks({
+    files,
+    exists: (p) => fs.existsSync(path.join(REPO, p)),
+    exclude: [],
+    packagedFiles: pkg.files,
+  });
+  assert.deepEqual(problems, []);
 });
