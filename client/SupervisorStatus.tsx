@@ -18,7 +18,7 @@ function SupervisorStatusTag({ status, approved }: { status: SupervisorCardStatu
   const color = c[look.tone];
   const label = t(approved ? "supervisor.status.approved" : look.labelKey);
   return (
-    <View accessible accessibilityLabel={approved ? `${label}. ${supervisorTagLabel(status, t)}` : supervisorTagLabel(status, t)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: look.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
+    <View accessible accessibilityLabel={supervisorTagLabel(status, t, approved)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: look.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
       <Icon name={look.icon} size={12} color={color} />
       <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color }}>{label}</Text>
     </View>

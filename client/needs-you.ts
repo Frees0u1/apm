@@ -90,9 +90,9 @@ export const handledMeta = (summary: string | null, showSummary: boolean, status
   return [showSummary ? summary : null, note].filter((p): p is string => !!p);
 };
 
-// The accessible name of a tag: the label, then the note when there is one.
-export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate | Translator): string => {
-  const state = t(SUPERVISOR_STATUS_TAG[status.state].labelKey);
+// The accessible name of a tag: the label, then the note when there is one. `approved` names a handled PR row "Approved".
+export const supervisorTagLabel = (status: SupervisorCardStatus, t: Translate | Translator, approved = false): string => {
+  const state = t(approved ? "supervisor.status.approved" : SUPERVISOR_STATUS_TAG[status.state].labelKey);
   const note = supervisorNoteText(status, t);
   return note ? t("supervisor.tag.aboutNote", { state, note }) : t("supervisor.tag.about", { state });
 };

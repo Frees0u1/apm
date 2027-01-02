@@ -406,3 +406,13 @@ test("Escalated and Failed keep the accent bar and the border; the status tag ou
   assert.ok(kit.indexOf("{statusTag}") < kit.indexOf("{tag ?"), "tier 1 comes before tier 2");
   assert.match(kit, /fontWeight: "400", color: tagColor/);
 });
+
+test("The accessible label of an approved PR tag names one state: Approved", () => {
+  const status = { state: "handled", note: "The supervisor approved this PR." } as SupervisorCardStatus;
+  assert.equal(supervisorTagLabel(status, t, true), "Supervisor: Approved. The supervisor approved this PR.");
+  assert.equal(supervisorTagLabel(status, t), "Supervisor: Handled. The supervisor approved this PR.");
+  const zhI18n = createI18n(CATALOGS);
+  zhI18n.setLanguage("zh-CN");
+  const zh = zhI18n.t;
+  assert.equal(supervisorTagLabel(status, zh, true), "监督者：已批准。The supervisor approved this PR.");
+});
