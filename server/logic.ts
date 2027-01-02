@@ -4,6 +4,7 @@ import { hasMarker, phaseOf, planBlockOf, reportBlockOf } from "../shared/marker
 import { type Pr, type Repo, STALE_DESIGN, STALE_HEAD, VERDICT_LABELS, type Workflow } from "../shared/contracts.ts";
 import { placePrReview, type PrPlacementEngine } from "../shared/review-placement.mjs";
 import { compareQueue, labelNames } from "../shared/queue-order.mjs";
+import { canonicalState } from "../shared/state-alias.mjs";
 import { KNOWN_PROVIDERS } from "../shared/config-schema.mjs";
 
 // The columns the engine takes work from, in the order it takes it (workflow/spec/states.md 1.1).
@@ -46,8 +47,9 @@ export const checksOf = (rollup: Check[]): Pr["checks"] => {
   return rollup.every((c) => ["SUCCESS", "NEUTRAL", "SKIPPED"].includes(result(c))) ? "pass" : "pending";
 };
 
+// `have` holds the names as GitHub has them: an old state name (shared/state-alias.mjs) is removed like any other state.
 export function labelEdits(states: string[], have: string[], to: string): string[] {
-  const drop = states.filter((s) => s !== to && have.includes(s));
+  const drop = have.filter((h) => h !== to && states.includes(canonicalState(h) as string));
   return [...(have.includes(to) ? [] : ["--add-label", to]), ...(drop.length ? ["--remove-label", drop.join(",")] : [])];
 }
 
@@ -55,7 +57,7 @@ export function labelEdits(states: string[], have: string[], to: string): string
 // design draft. A draft carrying either one is a design review.
 export const REVIEW_STATE = "PendingReview";
 export const BLOCKED_STATE = "Blocked";
-export const DESIGN_STATE = "PendingDesign";
+export const DESIGN_STATE = "DesignReview";
 export const WORKING_STATE = "Working";
 
 // Issue numbers linked to a PR: from its branch name (matching branchPrefix) and closing keywords in its body
@@ -128,13 +130,13 @@ export const cardVerdict = (repoLabels: { group: string }[], labels: string[]) =
 // Pending merge: approved at the head commit, by my Approve review or, on my own PR, my approve comment (selfOk). An
 // approval covers the commit it was given on (workflow/spec/states.md §3.1): once the head moves, the PR waits on
 // review again. Without a head, or a review without a commit field (older data), an approval counts as before.
-// Drafts: a draft labeled PendingDesign or PendingReview is a design review (To review), any other is Working; the
+// Drafts: a draft labeled DesignReview or PendingReview is a design review (To review), any other is Working; the
 // verdict does not move them.
 // The verdict (its Verdict:* label, which the workflow keeps to the head commit) places a PR that waits on review or
 // on a revision: one labeled PendingReview or Working, or with no state label. Fail: Revise. Pass: To review, unless
 // my change request is on the head. Neither: PendingReview or no state label is To review. A Changes requested
 // verdict does not hold a PR labeled PendingReview back: the label says when it waits again. Otherwise it waits on
-// the author until new commits arrive. Other labels (Blocked, PendingDesign after Accept) keep their meaning:
+// the author until new commits arrive. Other labels (Blocked, DesignReview after Accept) keep their meaning:
 // Working.
 // A PR placed to review while its implementer runs a turn on it (a ci-fix, a review fix, a sync) is not ready for the
 // maintainer: it is being revised. Only the review column changes; a PR to merge stays where it is.
@@ -322,7 +324,7 @@ export function designSinceOf(comments: { body: string; createdAt: string; login
   return comments.some((c) => c.createdAt > last.createdAt && c.login && isMaintainer(c.login)) ? null : last.createdAt;
 }
 
-// Whether a PR can show the design wait at all: an open design draft (draft, PendingDesign) that is not Blocked and that
+// Whether a PR can show the design wait at all: an open design draft (draft, DesignReview) that is not Blocked and that
 // no engine work covers: a live, queued or suspended run on it or its issues, or a bound turn, wait or queued message.
 export function designMayWait(p: {
   isDraft: boolean; blocked: boolean; labels: string[]; pr: number; issues: number[];
@@ -330,7 +332,7 @@ export function designMayWait(p: {
   queued: { issue?: number | null; pr?: number | null; job?: { issue?: number | null; pr?: number | null } | null }[];
   binding?: { turn?: unknown; wait?: unknown; inbox?: unknown[] } | null;
 }): boolean {
-  if (!p.isDraft || p.blocked || !p.labels.includes("PendingDesign")) return false;
+  if (!p.isDraft || p.blocked || !p.labels.includes("DesignReview")) return false;
   const mentions = (ref: { issue?: number | null; pr?: number | null } | null | undefined) => ref?.pr === p.pr || (ref?.issue != null && p.issues.includes(ref.issue));
   const busy = p.runs.some((r) => ["starting", "running", "waiting-permission", "awaiting-decision", "suspended"].includes(r.state) && mentions(r.ref))
     || p.queued.some((j) => mentions(j.job ?? j))
@@ -341,7 +343,7 @@ export function designMayWait(p: {
 // Why Accept on a design review is refused, or null (board.ts acceptDesign). Accepting is marking the draft Ready for
 // review, which counts only when the newest phase marker is apm:design-review (design-ok). A PR that is no longer a
 // draft is accepted already, or an ordinary code review: refused, except an accepted design whose label move failed
-// (still labeled PendingDesign or PendingReview, newest marker still apm:design-review), where only the label moves.
+// (still labeled DesignReview or PendingReview, newest marker still apm:design-review), where only the label moves.
 // An ordinary code review's newest marker is apm:awaiting-approval, so Accept never relabels it.
 export function acceptRefusal(
   pr: { number: number; isDraft: boolean; state: string; headRefOid: string; labels: string[]; comments: { body: string }[] },
@@ -351,7 +353,7 @@ export function acceptRefusal(
   if (pr.state !== "OPEN") return `#${n} is no longer open.`;
   const designed = newestPhase(pr.comments) === "design-review";
   if (!pr.isDraft && !designed) {
-    // Ready for review but still labeled PendingDesign: the design was accepted already; only the agent's handover or an approval moves it on.
+    // Ready for review but still labeled DesignReview: the design was accepted already; only the agent's handover or an approval moves it on.
     return pr.labels.includes(DESIGN_STATE)
       ? `#${n} was already accepted (it is ready for review). It waits for the agent's handover or for your approval.`
       : `#${n} is already ready for review.`;

@@ -241,7 +241,7 @@ test("publisher: a snapshot taken before the run reported answers nothing: the P
   const out = await makePublisher({ config: base, gh })(before(handover("awaiting-approval")), { snap: snapOf([{ ...snapPr, number: 29 }]) });
   assert.equal(out.pr, 30);
   assert.ok(gh.reads.includes("openPrs"));
-  const labels = { 12: ["PendingDesign"], 30: ["PendingDesign"] };
+  const labels = { 12: ["DesignReview"], 30: ["DesignReview"] };
   const draft = publishGh({ labels, draft: true });
   await makePublisher({ config: base, gh: draft })(before(handover("awaiting-approval", 30)), { snap: snapOf([snapPr]) });
   assert.ok(draft.reads.includes("draft"), "a snapshot that says Ready for review may predate a return to draft");
@@ -256,7 +256,7 @@ test("publisher: a snapshot taken before the run reported answers nothing: the P
   assert.ok(none.reads.includes("openPrs"));
 });
 
-test("publisher: each issue is read once, the draft state only for PendingDesign, and setState gets the known labels (AC-4)", async () => {
+test("publisher: each issue is read once, the draft state only for DesignReview, and setState gets the known labels (AC-4)", async () => {
   const gh = publishGh();
   await makePublisher({ config: base, gh })(handover("awaiting-approval", 30), { snap: snapOf([snapPr]) });
   // The other `pr view` is the verdict sync's own read of the head.
@@ -264,12 +264,12 @@ test("publisher: each issue is read once, the draft state only for PendingDesign
   assert.deepEqual(gh.events, ["comment 30", "label 12 PendingReview have=Working", "label 30 PendingReview have=Working"]);
 });
 
-test("publisher: PendingDesign asks for the draft state, which a snapshot answers only when it says Ready for review (AC-4)", async () => {
-  const labels = { 12: ["PendingDesign"], 30: ["PendingDesign"] };
+test("publisher: DesignReview asks for the draft state, which a snapshot answers only when it says Ready for review (AC-4)", async () => {
+  const labels = { 12: ["DesignReview"], 30: ["DesignReview"] };
   const answered = publishGh({ labels });
   await makePublisher({ config: base, gh: answered })(handover("awaiting-approval", 30), { snap: snapOf([snapPr]) });
   assert.ok(!answered.reads.includes("draft"));
-  assert.deepEqual(answered.events.slice(1), ["label 12 PendingReview have=PendingDesign", "label 30 PendingReview have=PendingDesign"]);
+  assert.deepEqual(answered.events.slice(1), ["label 12 PendingReview have=DesignReview", "label 30 PendingReview have=DesignReview"]);
   // The snapshot says draft: the maintainer may have changed it since, so GitHub is asked; a draft stays.
   const draft = publishGh({ labels, draft: true });
   await makePublisher({ config: base, gh: draft })(handover("awaiting-approval", 30), { snap: snapOf([{ ...snapPr, isDraft: true }]) });
@@ -278,7 +278,7 @@ test("publisher: PendingDesign asks for the draft state, which a snapshot answer
   const accepted = publishGh({ labels, draft: false });
   await makePublisher({ config: base, gh: accepted })(handover("awaiting-approval", 30), { snap: snapOf([{ ...snapPr, isDraft: true }]) });
   assert.equal(accepted.events.length, 3);
-  // Nothing PendingDesign: no draft read at all, even with no snapshot.
+  // Nothing DesignReview: no draft read at all, even with no snapshot.
   const plain = publishGh();
   await makePublisher({ config: base, gh: plain })(handover("awaiting-approval", 30));
   assert.ok(!plain.reads.includes("draft"));

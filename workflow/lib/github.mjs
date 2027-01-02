@@ -6,7 +6,8 @@ import path from "node:path";
 import { assertPublicText, privateContent } from "../../server/github-privacy.mjs";
 import { checkGhWrite } from "../../server/gh-write-privacy.mjs";
 import { ignore } from "../../shared/ignore.mjs";
-import { labelNames } from "../../shared/queue-order.mjs";
+import { rawLabelNames } from "../../shared/queue-order.mjs";
+import { canonicalLabels, canonicalState } from "../../shared/state-alias.mjs";
 
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
@@ -186,9 +187,13 @@ export function makeGh(root, { env, runner = execFileSync } = {}) {
   // so a failure halfway never leaves an open issue without a state.
   // `opts.have`: the labels the caller read a moment ago; with an array the issues/<n> pre-read is skipped.
   const setState = (n, states, to, opts = {}) => {
-    const have = Array.isArray(opts?.have) ? opts.have.map((l) => (typeof l === "string" ? l : l?.name)).filter(Boolean) : labelNames(json("api", `repos/{owner}/{repo}/issues/${n}`));
+    // The names as GitHub holds them: an old state name (shared/state-alias.mjs) is removed like any other state, and
+    // only the current name is written, so an item never keeps two states.
+    const have = rawLabelNames({ labels: Array.isArray(opts?.have) ? opts.have : json("api", `repos/{owner}/{repo}/issues/${n}`)?.labels });
+    // An old spelling in any letter case counts as its state; the exact name on GitHub is what gets deleted.
+    const wanted = new Set(states.map(canonicalState));
     if (to && !have.includes(to)) gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
-    for (const l of have.filter((l) => states.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
+    for (const l of have.filter((l) => wanted.has(canonicalState(l)) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
   };
   const comment = (n, body) => {
     assertPublicText(body);
@@ -205,8 +210,8 @@ export function makeGh(root, { env, runner = execFileSync } = {}) {
     }
     return labelers.get(key);
   };
-  const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request);
+  const openIssues = () => list("repos/{owner}/{repo}/issues?state=open&per_page=100").filter((i) => !i.pull_request).map((i) => ({ ...i, labels: canonicalLabels(i.labels) }));
   const defaultBranch = () => json("api", "repos/{owner}/{repo}")?.default_branch;
-  const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,reviewDecision,author,labels,statusCheckRollup,mergeable,closingIssuesReferences") || [];
+  const openPrs = () => json("pr", "list", "--state", "open", "--limit", "200", "--json", "number,title,headRefName,headRefOid,baseRefName,isCrossRepository,isDraft,reviewDecision,author,labels,statusCheckRollup,mergeable,closingIssuesReferences")?.map((p) => ({ ...p, labels: canonicalLabels(p.labels) })) || [];
   return { gh, ghInput, json, list, graphql, issueItems, prItems, prBundle, headAt, setState, comment, labeler, openIssues, openPrs, defaultBranch };
 }

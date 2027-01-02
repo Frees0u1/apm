@@ -4,8 +4,8 @@ import { hasMarker, PHASES, phaseOf } from "../../shared/markers.mjs";
 import { sameName } from "../../shared/helpers.mjs";
 import { compareQueue, inGroup, labelNames } from "../../shared/queue-order.mjs";
 
-export const STATES = ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"];
-export const PR_STATES = ["Working", "PendingDesign", "PendingReview", "Blocked"];
+export const STATES = ["Backlog", "Triage", "Ready", "Working", "DesignReview", "PendingReview", "Blocked"];
+export const PR_STATES = ["Working", "DesignReview", "PendingReview", "Blocked"];
 // The verifier's verdict on a PR's current head (group verdict, workflow/spec/labels.md); fixed names, like the states.
 export const VERDICT_LABELS = { pass: "Verdict:Pass", fail: "Verdict:Fail" };
 // Mode label for maintainer-managed lifecycles: the APM engine starts no automatic workers on items carrying it.
@@ -406,7 +406,7 @@ export function agyEffortProblem(provider) {
 
 // The state an issue ends in after a work-issue run (null: closed, no state).
 export const stateAfter = (result) =>
-  result === "done" ? null : { "awaiting-approval": "PendingReview", split: "PendingReview", "design-review": "PendingDesign" }[result] || "Blocked";
+  result === "done" ? null : { "awaiting-approval": "PendingReview", split: "PendingReview", "design-review": "DesignReview" }[result] || "Blocked";
 
 export const branchFor = (prefix, issue) => `${prefix}${issue}`;
 export function issueFromBranch(prefix, ref = "") {

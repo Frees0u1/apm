@@ -7,7 +7,7 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 - `apm-flow config` can list `designSkills`. Load the primary skill before your first edit. Use each secondary skill for a second opinion or for its aspect. Use only an installed skill. Design on your own without a skill that is not installed, and name the missing skills in the draft.
 - Open a **draft** PR with the design: `gh pr create --draft … --reviewer <first maintainer>`. The description must let the maintainer review without a checkout. See `<kit>/workflow/spec/design-review.md` (`<kit>` is the package root of the installed kit; `apm-flow version --root` prints it).
 - Name the design skill you used in the hand-back, or the reason there was none.
-- The engine adds the `<!-- apm:design-review -->` marker and moves the issue and the PR to `PendingDesign`. Hand back `design-review`. Do not move the labels yourself.
+- The engine adds the `<!-- apm:design-review -->` marker and moves the issue and the PR to `DesignReview`. Hand back `design-review`. Do not move the labels yourself.
 - The maintainer accepts the draft by converting it to Ready for review. Never convert the draft yourself.
 - Run the full suite before the hand-back.
 

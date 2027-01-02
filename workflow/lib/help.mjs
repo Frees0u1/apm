@@ -417,7 +417,7 @@ Work
   webhook status [--url <payload url>] [--repo <owner/name>]... [--json]
                                             per repository: its hook, whether it is set up right, the newest delivery;
                                             exits 1 when a repository has no hook or a wrong one
-  pr-label <pr> <Working|PendingDesign|PendingReview|Blocked|none>
+  pr-label <pr> <Working|DesignReview|PendingReview|Blocked|none>
                                             set the PR's state label, then its verdict label (Verdict:Pass or
                                             Verdict:Fail only for a verifier report on its current head)
   verdict [<pr>]                            set the PR's verdict label from the verifier reports on its

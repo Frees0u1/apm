@@ -174,7 +174,7 @@ test("modelFor: a mode label decides alone (its model or default); else size by 
 test("results and branches", () => {
   assert.equal(stateAfter("done"), null);
   assert.equal(stateAfter("awaiting-approval"), "PendingReview");
-  assert.equal(stateAfter("design-review"), "PendingDesign");
+  assert.equal(stateAfter("design-review"), "DesignReview");
   assert.equal(stateAfter("whatever"), "Blocked");
   assert.equal(branchFor("agent/issue-", 12), "agent/issue-12");
   assert.equal(issueFromBranch("agent/issue-", "agent/issue-12"), 12);

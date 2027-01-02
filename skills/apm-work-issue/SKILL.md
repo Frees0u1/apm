@@ -11,8 +11,8 @@ One implementer session writes the code for one issue, alone, until the issue re
 
 | Phase | Starts when | Ends with |
 |---|---|---|
-| `implement #<issue>` | the issue is `Ready`, or a maintainer accepted a design draft | a PR, issue `PendingReview` (or `PendingDesign`), or `Blocked` |
-| `revise #<pr>` | a follow-up turn: a maintainer's feedback, a verifier fail or a red CI | pushed changes, issue and PR back in `PendingReview` (`PendingDesign` for a design draft) |
+| `implement #<issue>` | the issue is `Ready`, or a maintainer accepted a design draft | a PR, issue `PendingReview` (or `DesignReview`), or `Blocked` |
+| `revise #<pr>` | a follow-up turn: a maintainer's feedback, a verifier fail or a red CI | pushed changes, issue and PR back in `PendingReview` (`DesignReview` for a design draft) |
 
 No agent merges a PR. The engine merges after three facts hold: a maintainer approved the current head, the verifier passed the PR and the checks are green (`<kit>/workflow/spec/merge.md`). The permission rules refuse `gh pr merge` and `apm-flow merge` for every agent.
 

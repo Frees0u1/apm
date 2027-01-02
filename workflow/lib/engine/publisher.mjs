@@ -20,13 +20,13 @@
 //      Ready, where the engine would start it again and again;
 //   3c. for an implementer's `awaiting-approval` or `design-review` report, the comment carries the phase marker
 //      (comment-body.mjs) and, once posted, the issue and the PR that are still Working move to PendingReview or
-//      PendingDesign: the label never shows before the marker that makes later maintainer input count;
+//      DesignReview: the label never shows before the marker that makes later maintainer input count;
 //   4. archives the agent when the role's policy says so (ARCHIVE), and then removes its outbox folder.
 // The engine then records `published`. Every GitHub write goes through the injected gh layer (github.mjs shape:
 // issueItems, comment, json, gh, list); tests pass a fake.
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { labelNames } from "../../../shared/queue-order.mjs";
+import { labelNames, rawLabelNames } from "../../../shared/queue-order.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
@@ -128,7 +128,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
       const known = (n) => {
         const live = reads.get(n);
         reads.delete(n);
-        return live ? { have: labelNames(live) } : {};
+        return live ? { have: rawLabelNames(live) } : {};
       };
       let pr = run.ref?.pr ?? report.pr;
       // A handover with no PR on the run or in the report (the first turn starts with none): the open PR of the issue
@@ -191,7 +191,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
         const issue = run.ref?.issue ?? report.issue;
         // After the marked comment, so a maintainer who sees the new label has a comment whose marker is older than
         // theirs. Only a state that is still Working moves: a retry, or a worker that already moved it, changes nothing.
-        const handover = run.role === "implementer" ? { "awaiting-approval": "PendingReview", "design-review": "PendingDesign" }[report.status] : null;
+        const handover = run.role === "implementer" ? { "awaiting-approval": "PendingReview", "design-review": "DesignReview" }[report.status] : null;
         if (handover && missingPr) {
           // The draft cannot be accepted from a comment on the issue: the issue stays Working, and the engine stalls the
           // binding on this error (tick.mjs), so the board shows a card instead of a silent success.
@@ -199,9 +199,9 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
           out.stateError = `no open PR found for #${issue}: the design-review comment is on the issue, so the draft cannot be accepted`;
         } else if (handover) {
           try {
-            // An awaiting-approval handover also moves a PendingDesign target when the PR is no longer a draft: the
+            // An awaiting-approval handover also moves a DesignReview target when the PR is no longer a draft: the
             // design was accepted (Ready for review) and nothing else moves it on.
-            // The draft state is read only when a target holds PendingDesign. A snapshot that says "not a draft" answers
+            // The draft state is read only when a target holds DesignReview. A snapshot that says "not a draft" answers
             // it; one that says "draft" may predate the maintainer's Ready for review, so GitHub is asked.
             let accepted = null;
             const draftAccepted = () => {
@@ -219,8 +219,9 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               }
               return accepted;
             };
-            const hasLabel = (n, name) => (issueOf(n)?.labels || []).some((l) => (l.name ?? l) === name);
-            const working = (n) => hasLabel(n, "Working") || (hasLabel(n, "PendingDesign") && draftAccepted());
+            // labelNames reads an old state name as the new one; known() keeps the name on GitHub so setState removes it.
+            const hasLabel = (n, name) => labelNames(issueOf(n)).includes(name);
+            const working = (n) => hasLabel(n, "Working") || (hasLabel(n, "DesignReview") && draftAccepted());
             if (issue && working(issue)) {
               g.setState(issue, STATES, handover, known(issue)); // lifecycle: publish-handover
               out.state = handover;

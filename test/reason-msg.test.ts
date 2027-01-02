@@ -68,7 +68,7 @@ const PATHS: [string, PrPlacementInput][] = [
   ["awaiting verification", { ...base, verdict: "none" }],
   ["changes requested", { ...base, states: [], changesRequested: true, verdict: "pass" }],
   ["agent working", { ...base, states: ["Working"], verdict: "none", checks: "none" } as never],
-  ["in progress", { ...base, states: ["PendingDesign"] }],
+  ["in progress", { ...base, states: ["DesignReview"] }],
   ["awaiting approval", base],
 ];
 
