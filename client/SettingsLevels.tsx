@@ -11,6 +11,7 @@ import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { useT, type MessageKey } from "./i18n";
 import { Banner, LoadError, MONO, msg, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { useConfigReads } from "./settings-reads";
+import { rowLabel } from "./setting-labels";
 import { changePathOf, keyProblems, machineGroups, rowFile, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
 import { radius, space, type } from "./tokens";
 
@@ -51,7 +52,7 @@ function KeyRow({ row, repoFile }: { row: ConfigKeyRow; repoFile?: string }) {
   else if (shown.kind === "value") text = showValue(shown.value);
   const meta = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   return (
-    <SettingRow label={row.key} mono wrapLabel
+    <SettingRow {...rowLabel(row.key, t)} wrapLabel
       badge={<Pill text={t("settings.key.pill", { level, layer: row.layer })} />}
       note={(
         <View style={{ gap: space[1] }}>
@@ -128,7 +129,7 @@ function LegacyRepositoryValues({ repo }: { repo: string }) {
   return (
     <SettingGroup title={t("settings.about.repoValuesTitle", { repo })}>
       {rows.length ? rows.map((r) => (
-        <SettingRow key={r.key} label={r.key} mono wrapLabel badge={<SourceBadge source={r.source} />}>
+        <SettingRow key={r.key} {...rowLabel(r.key, t)} wrapLabel badge={<SourceBadge source={r.source} />}>
           <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{showValue(r.value)}</Text>
         </SettingRow>
       )) : <Empty />}

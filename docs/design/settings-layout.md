@@ -30,6 +30,8 @@ Keep the repository selector above the groups. Repositories, Search, Add and Don
 | This machine · profiles | Roles and models (`dispatch.roles.*`), capacity, review providers and limits. Profile choice, Compare, Compare with, New profile, name, empty, template, create, suggest as template, cancel, switch and let dropped providers finish. Show the selection source separately from the profile file. |
 | This machine · runtime | Overrides strip, step value, override for a while, new value, duration, custom duration, reason, apply, cancel and remove override. Show the end time and the value that returns. |
 
+Each row of Run settings, Sources, Repository and Kit shows a plain label in the board language. The label comes from `settingLabel` in `client/setting-labels.ts`, so a key has the same words in all three groups. The config key shows below the label as a muted monospace line. You can select and copy it. A key with no label shows the raw key as its label. The accessible names of the controls keep the key. Run settings hide the source badge for a value from the kit default. The badge shows for each other source: repository, `settings.yml`, profile, override, grant and host time zone.
+
 For each key use the winning layer for the source and the declared home for the target. An override can hide the saved profile value. Keep the value sheet, menu, Change in settings.yml or profile, reset and Explain together. Keep the board Save and Discard separate from Review and save for run settings. Show old and new values, targets, errors and Retry. Keep Cancel, Save, Close, Keep editing and Discard. Show loading, missing profile and migration warnings at the affected section.
 
 ## Permissions

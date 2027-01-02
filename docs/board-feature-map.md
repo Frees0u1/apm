@@ -1152,7 +1152,7 @@ Component `AlreadyRunningBody` in `client/AlreadyRunningDialog.tsx`.
 
 Component `ApmConfigPage` in `client/ApmSettings.tsx`.
 
-The Run settings section of Settings.
+The Run settings section of Settings. Each row shows a plain label with the config key below it as a muted monospace line. The source badge does not show for a value from the kit default.
 
 | Name | Kind |
 |---|---|
