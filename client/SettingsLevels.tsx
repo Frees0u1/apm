@@ -9,10 +9,14 @@ import { configGet, configRows, showValue } from "../shared/contracts";
 import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
 import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { useT, type MessageKey } from "./i18n";
-import { Banner, LoadError, MONO, msg, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
+import { Banner, InfoTip, LoadError, MONO, msg, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { useConfigReads } from "./settings-reads";
+import {
+  formatReadOnlyValue, groupLevelRows, groupTipContent, groupTitleKey, keyLabel, repoConfigFile, rowNote, sourceBadgeText,
+  type FormattedValue, type SettingsGroupId,
+} from "./settings-keys";
 import { changePathOf, keyProblems, machineGroups, rowFile, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
-import { radius, space, type } from "./tokens";
+import { optical, radius, space, type } from "./tokens";
 
 const CHANGE_TEXT: Record<ChangePath, MessageKey> = {
   pr: "settings.key.pr", settings: "settings.key.settings", profile: "settings.key.profile", override: "settings.key.override", hand: "settings.key.hand", none: "settings.key.none",
@@ -79,20 +83,120 @@ function Empty() {
   return <SettingRow label={t("settings.key.empty")}><Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("common.none")}</Text></SettingRow>;
 }
 
+function GroupTip({ group, level, repoFile }: { group: SettingsGroupId; level: "repo" | "kit"; repoFile?: string }) {
+  const t = useT();
+  return <InfoTip id={`settings-${level}-${group}`} content={groupTipContent(group, level, repoFile, t)} />;
+}
+
+function ValueView({ formatted }: { formatted: FormattedValue }) {
+  const { c } = useUi();
+  if (formatted.kind === "none") {
+    return <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foregroundMuted }}>{formatted.text}</Text>;
+  }
+  if (formatted.kind === "secret") {
+    return <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: formatted.state === "set" ? c.foreground : c.foregroundMuted }}>{formatted.text}</Text>;
+  }
+  if (formatted.kind === "text") {
+    return (
+      <Text selectable style={{ fontFamily: formatted.mono ? MONO : undefined, fontSize: formatted.mono ? type.meta.fontSize : type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>
+        {formatted.text}
+      </Text>
+    );
+  }
+  if (formatted.kind === "chips") {
+    return (
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1] }}>
+        {formatted.items.map((item, i) => (
+          <View key={`${item}-${i}`} style={{ paddingHorizontal: space[2], paddingVertical: optical, borderRadius: radius.pill, backgroundColor: c.surface2 }}>
+            <Text selectable style={{ fontFamily: formatted.mono ? MONO : undefined, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foreground }}>{item}</Text>
+          </View>
+        ))}
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: space[1] }}>
+      {formatted.items.map((item, i) => (
+        <Text key={`${item}-${i}`} selectable style={{ fontFamily: formatted.mono ? MONO : undefined, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foreground }}>{item}</Text>
+      ))}
+    </View>
+  );
+}
+
+// Read-only summary row for Repository and Kit tabs: plain localized label, muted selectable mono key,
+// formatted non-JSON value with no field borders, and a single-language source badge.
+function SummaryRow({ row }: { row: ConfigKeyRow }) {
+  const { c, compact } = useUi();
+  const t = useT();
+  const formatted = formatReadOnlyValue(row, t);
+  const note = rowNote(row);
+  const badge = <Pill text={sourceBadgeText(row, t)} />;
+  const labelBlock = (
+    <View style={{ gap: optical }}>
+      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground }}>{keyLabel(row.key, t)}</Text>
+      <Text selectable style={{ fontFamily: MONO, fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted }}>{row.key}</Text>
+    </View>
+  );
+  const valueBlock = (
+    <View style={{ gap: space[1], alignItems: "flex-start" }}>
+      <ValueView formatted={formatted} />
+      {note ? <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>{note}</Text> : null}
+    </View>
+  );
+  if (compact) {
+    return (
+      <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[3], gap: space[2] }}>
+        <View style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+          <View style={{ flex: 1, minWidth: 0 }}>{labelBlock}</View>
+          {badge}
+        </View>
+        {valueBlock}
+      </View>
+    );
+  }
+  return (
+    <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[3], flexDirection: "row", alignItems: "center", gap: space[4] }}>
+      <View style={{ width: 240, flexShrink: 0 }}>{labelBlock}</View>
+      <View style={{ flex: 1, minWidth: 0 }}>{valueBlock}</View>
+      {badge}
+    </View>
+  );
+}
+
+function LevelHeader({ level, repoFile }: { level: "kit" | "repo"; repoFile?: string }) {
+  const { c } = useUi();
+  const t = useT();
+  const meta = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
+  if (level === "repo") {
+    return (
+      <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
+        <Text style={meta}>{t("settings.level.repoSummary")}</Text>
+        <Text selectable style={{ ...meta, fontFamily: MONO }}>{repoConfigFile(repoFile)}</Text>
+      </View>
+    );
+  }
+  return <Text style={meta}>{t("settings.level.kitSummary")}</Text>;
+}
+
 // Kit: the defaults in force and the built-in rules. Repository: the values of the shared file. Both are read-only.
 export function LevelKeys({ repo, level }: { repo: string; level: "kit" | "repo" }) {
   const t = useT();
   const { q, keys, waiting } = useKeyRows(repo);
-  const rows = useMemo(() => (keys ? rowsOfLevel(keys.rows, level) : []), [keys, level]);
+  const groups = useMemo(() => (keys ? groupLevelRows(rowsOfLevel(keys.rows, level)) : []), [keys, level]);
   if (q.isLoading || waiting) return <Skeleton h={56} />;
   // An older apm-flow has no key list: the repository values still show from the configuration read.
   if (!keys) return <>{q.error ? <LoadError what={t("settings.key.what", { repo })} error={q.error} onRetry={() => void q.refetch()} /> : null}{level === "repo" ? <LegacyRepositoryValues repo={repo} /> : null}</>;
   return (
-    <View style={{ gap: space[3] }}>
+    <View style={{ gap: space[5] }}>
       <Problems q={q} keys={keys} repo={repo} />
-      <SettingGroup title={t(LEVEL_TEXT[level])}>
-        {rows.length ? rows.map((r) => <KeyRow key={r.key} row={r} repoFile={keys?.repoFile} />) : <Empty />}
-      </SettingGroup>
+      <LevelHeader level={level} repoFile={keys.repoFile} />
+      {groups.length ? groups.map((g) => (
+        <SettingGroup key={g.id} title={t(groupTitleKey(g.id))} tip={<GroupTip group={g.id} level={level} repoFile={keys.repoFile} />}>
+          {g.rows.map((r) => <SummaryRow key={r.key} row={r} />)}
+        </SettingGroup>
+      )) : (
+        <SettingGroup title={t(LEVEL_TEXT[level])}><Empty /></SettingGroup>
+      )}
     </View>
   );
 }

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import en from "../client/i18n/catalogs/en.ts";
 import zhCN from "../client/i18n/catalogs/zh-CN.ts";
 import { createI18n } from "../client/i18n/index.ts";
-import { createTipStore, issueLinkLabel, issueUrl, tipPanelWidth, tipStore, type InfoTipContent } from "../client/info-tip.ts";
+import { createTipStore, infoTipRows, issueLinkLabel, issueUrl, tipPanelWidth, tipStore, type InfoTipContent, type InfoTipData } from "../client/info-tip.ts";
 import type { InfoTip, IssueLink } from "../client/kit.tsx";
 import { contrast, linkColor, parse } from "../client/tint.ts";
 import { menuPlacement } from "../client/tokens.ts";
@@ -103,6 +103,34 @@ test("issueUrl and issueLinkLabel format GitHub issue links and missing-title fa
   assert.equal(i18n.t("kit.definitionA11y", { title: "已合并 PR" }), "定义：已合并 PR");
 });
 
+test("infoTipRows supports both the four-field Stats shape and generic rows", () => {
+  const i18n = createI18n([en, zhCN]);
+  const statsContent: InfoTipContent = {
+    title: "Merged PRs",
+    counts: "Merged PRs",
+    source: "GitHub",
+    window: "30d",
+    denominator: "None",
+  };
+  assert.deepEqual(infoTipRows(statsContent, i18n.t), [
+    ["Counts", "Merged PRs"],
+    ["Source", "GitHub"],
+    ["Window", "30d"],
+    ["Denominator", "None"],
+  ]);
+  const genericContent: InfoTipData = {
+    title: "Contracts",
+    rows: [
+      ["Controls", "Protected paths"],
+      ["Where to change", "Change by PR"],
+    ],
+  };
+  assert.deepEqual(infoTipRows(genericContent, i18n.t), [
+    ["Controls", "Protected paths"],
+    ["Where to change", "Change by PR"],
+  ]);
+});
+
 test("client/kit.tsx exports InfoTip and IssueLink with the required accessibility and motion contracts", () => {
   const src = fs.readFileSync(new URL("../client/kit.tsx", import.meta.url), "utf8");
   const tipIdx = src.indexOf("export function InfoTip(");
@@ -127,6 +155,12 @@ test("client/kit.tsx exports InfoTip and IssueLink with the required accessibili
   assert.match(tipSrc, /kit\.tipSource/);
   assert.match(tipSrc, /kit\.tipWindow/);
   assert.match(tipSrc, /kit\.tipDenominator/);
+  assert.match(tipSrc, /"rows" in content/);
+
+  const groupIdx = src.indexOf("export function SettingGroup(");
+  const rowIdx = src.indexOf("export function SettingRow(");
+  assert.ok(groupIdx >= 0 && rowIdx > groupIdx, "SettingGroup is exported");
+  assert.match(src.slice(groupIdx, rowIdx), /\btip\?: ReactNode\b/);
 
   const linkSrc = src.slice(linkIdx);
   assert.match(linkSrc, /accessibilityRole="link"/);

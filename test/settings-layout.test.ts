@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
+import en from "../client/i18n/catalogs/en.ts";
+import zhCN from "../client/i18n/catalogs/zh-CN.ts";
+import { createI18n } from "../client/i18n/index.ts";
+import { formatReadOnlyValue, groupLevelRows, groupOfKey, groupTipContent, keyLabel, rowNote, sourceBadgeText } from "../client/settings-keys.ts";
 import { changePathOf, configKeysKey, keysFor, machineGroups, machineLayerOf, placeOf, rowFile, rowsOfLevel, shownValue, uniqueRows } from "../client/settings-layout.ts";
 
 const row = (over: Partial<ConfigKeyRow> & { key: string }): ConfigKeyRow => ({
@@ -126,4 +130,127 @@ test("Sources rows (including change: hand) have no write controls in SettingsLe
   const src = readFileSync(new URL("../client/SettingsLevels.tsx", import.meta.url), "utf8");
   const keyRow = src.slice(src.indexOf("function KeyRow("), src.indexOf("function Pill("));
   assert.doesNotMatch(keyRow, /\b(Btn|Switch|TextInput|onPress|onChangeText)\b/);
+  const summaryRow = src.slice(src.indexOf("function SummaryRow("), src.indexOf("function LevelHeader("));
+  assert.ok(summaryRow.length > 0, "SummaryRow exists");
+  assert.doesNotMatch(summaryRow, /\b(Btn|Switch|TextInput|onPress|onChangeText)\b/);
+});
+
+test("groupLevelRows groups Repository and Kit keys by purpose and routes unknown keys to Other", () => {
+  const sample: ConfigKeyRow[] = [
+    row({ key: "brandNewKey.alpha", level: "repo", layer: "repo", home: "repo", change: "pr" }),
+    row({ key: "assetBranch", value: "pr-assets", level: "kit", layer: "kit", home: "repo", change: "pr" }),
+    row({ key: "coreContracts.tests", value: [], level: "kit", layer: "kit", home: "repo", change: "pr" }),
+    row({ key: "maintainers", value: ["alice"], level: "repo", layer: "repo", home: "repo", change: "pr" }),
+    row({ key: "coreContracts.paths", value: [], level: "kit", layer: "kit", home: "repo", change: "pr" }),
+    row({ key: "selfReview.skill", value: "ponytail-review", level: "kit", layer: "kit", home: "repo", change: "pr" }),
+    row({ key: "docPaths", value: ["docs/**"], level: "kit", layer: "kit", home: "repo", change: "pr" }),
+    row({ key: "verification", value: [], level: "kit", layer: "kit", home: "repo", change: "pr" }),
+    row({ key: "testContainer.image", value: null, level: "repo", layer: "repo", home: "repo", change: "pr", note: "not set" }),
+  ];
+  const groups = groupLevelRows(sample);
+  assert.deepEqual(
+    groups.map((g) => [g.id, g.rows.map((r) => r.key)]),
+    [
+      ["people", ["maintainers"]],
+      ["review", ["selfReview.skill"]],
+      ["docs", ["docPaths"]],
+      ["contracts", ["coreContracts.tests", "coreContracts.paths"]],
+      ["verification", ["verification"]],
+      ["testContainer", ["testContainer.image"]],
+      ["assets", ["assetBranch"]],
+      ["other", ["brandNewKey.alpha"]],
+    ],
+  );
+  assert.equal(groupOfKey("checks.typecheck"), "verification");
+  assert.equal(groupOfKey("docSkills.zh"), "docs");
+  assert.equal(groupOfKey("permissions.rules.implementer"), "permissions");
+  assert.equal(groupOfKey("unmappedFutureKey"), "other");
+});
+
+test("groupTipContent and keyLabel localize in en and zh-CN including dynamic keys and Other group", () => {
+  const i18n = createI18n([en, zhCN]);
+  const repoTipEn = groupTipContent("contracts", "repo", ".github/apm/config.yml", i18n.t);
+  assert.equal(repoTipEn.title, "Contracts");
+  assert.equal(repoTipEn.rows.length, 2);
+  assert.match(repoTipEn.rows[1][1], /\.github\/apm\/config\.yml/);
+
+  const otherTipEn = groupTipContent("other", "kit", undefined, i18n.t);
+  assert.equal(otherTipEn.title, "Other");
+  assert.equal(otherTipEn.rows.length, 2);
+
+  assert.equal(keyLabel("coreContracts.paths", i18n.t), "Core contract paths");
+  assert.equal(keyLabel("checks.lint", i18n.t), "Check: lint");
+  assert.equal(keyLabel("docSkills.en", i18n.t), "Writing skill (en)");
+  assert.equal(keyLabel("permissions.rules.implementer", i18n.t), "Permission rules (implementer)");
+  assert.equal(keyLabel("custom.futureFlag", i18n.t), "Future flag");
+
+  i18n.setLanguage("zh-CN");
+  const repoTipZh = groupTipContent("contracts", "repo", ".github/apm/config.yml", i18n.t);
+  assert.equal(repoTipZh.title, "核心契约");
+  assert.match(repoTipZh.rows[1][1], /PR/);
+  assert.equal(keyLabel("coreContracts.paths", i18n.t), "核心契约路径");
+  assert.equal(keyLabel("checks.lint", i18n.t), "检查：lint");
+  assert.equal(keyLabel("docSkills.zh", i18n.t), "写作技能（zh）");
+  assert.equal(keyLabel("permissions.rules.implementer", i18n.t), "权限规则（implementer）");
+});
+
+test("sourceBadgeText uses one language matching report.language", () => {
+  const i18n = createI18n([en, zhCN]);
+  assert.equal(sourceBadgeText({ level: "repo", layer: "repo" }, i18n.t), "Repository");
+  assert.equal(sourceBadgeText({ level: "kit", layer: "kit" }, i18n.t), "Kit default");
+
+  i18n.setLanguage("zh-CN");
+  const repoBadge = sourceBadgeText({ level: "repo", layer: "repo" }, i18n.t);
+  const kitBadge = sourceBadgeText({ level: "kit", layer: "kit" }, i18n.t);
+  assert.equal(repoBadge, "仓库");
+  assert.equal(kitBadge, "套件默认");
+  assert.doesNotMatch(repoBadge, /[A-Za-z]/);
+  assert.doesNotMatch(kitBadge, /[A-Za-z]/);
+});
+
+test("formatReadOnlyValue formats lists, empty values, objects, booleans, and redacted secrets without raw JSON", () => {
+  const i18n = createI18n([en, zhCN]);
+  // Secrets always redact first and never leak values.
+  assert.deepEqual(
+    formatReadOnlyValue({ key: "mcp.servers.x.env[0]", value: "SECRET_TOKEN", secret: "set" }, i18n.t),
+    { kind: "secret", state: "set", text: "Set" },
+  );
+  assert.deepEqual(
+    formatReadOnlyValue({ key: "mcp.servers.x.env[0]", value: "SECRET_TOKEN", secret: "not set" }, i18n.t),
+    { kind: "secret", state: "not set", text: "Not set" },
+  );
+  // Empty and unset values render as localized None.
+  for (const empty of [null, undefined, "", "   ", [], {}]) {
+    assert.deepEqual(formatReadOnlyValue({ key: "docPaths", value: empty }, i18n.t), { kind: "none", text: "None" });
+  }
+  // Short string lists render as chips without JSON quotes or brackets.
+  assert.deepEqual(
+    formatReadOnlyValue({ key: "docPaths", value: ["docs/**", "README*"] }, i18n.t),
+    { kind: "chips", items: ["docs/**", "README*"], mono: true },
+  );
+  // Object lists render as readable lines without JSON braces.
+  assert.deepEqual(
+    formatReadOnlyValue({ key: "verification", value: [{ name: "screenshots", paths: ["client/**"], command: "npm run screenshots" }] }, i18n.t),
+    { kind: "lines", items: ["screenshots (client/**)"] },
+  );
+  assert.deepEqual(
+    formatReadOnlyValue({ key: "worktreeSeeds", value: [{ path: "node_modules", lockfiles: ["package-lock.json"] }] }, i18n.t),
+    { kind: "lines", items: ["node_modules (package-lock.json)"] },
+  );
+  // Booleans and plain objects render without raw JSON.
+  assert.deepEqual(formatReadOnlyValue({ key: "selfReview.enabled", value: true }, i18n.t), { kind: "text", text: "On" });
+  assert.deepEqual(formatReadOnlyValue({ key: "selfReview.enabled", value: false }, i18n.t), { kind: "text", text: "Off" });
+  assert.deepEqual(formatReadOnlyValue({ key: "notifications.quietHours", value: { from: "22:00", to: "08:00" } }, i18n.t), {
+    kind: "lines",
+    items: ["from: 22:00", "to: 08:00"],
+  });
+  assert.equal(rowNote({ note: "not set" }), null);
+  assert.equal(rowNote({ note: '"@owner" in the file' }), '"@owner" in the file');
+
+  i18n.setLanguage("zh-CN");
+  assert.deepEqual(formatReadOnlyValue({ key: "docPaths", value: [] }, i18n.t), { kind: "none", text: "无" });
+  assert.deepEqual(formatReadOnlyValue({ key: "mcp.servers.x.env[0]", value: "SECRET_TOKEN", secret: "set" }, i18n.t), {
+    kind: "secret", state: "set", text: "已设置",
+  });
+  assert.deepEqual(formatReadOnlyValue({ key: "selfReview.enabled", value: true }, i18n.t), { kind: "text", text: "开启" });
 });

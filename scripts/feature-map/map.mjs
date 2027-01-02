@@ -389,9 +389,10 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
-    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
+    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Repository and Kit group read-only rows by purpose with a group info tip on each heading and one tab-level file and change-path header. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
     controls: [["Open About", '{t("settings.board.aboutA11y")}'], ["Groups", '{t("settings.level.a11y")}'], ["Machine sections", '{t("settings.section.a11y")}']],
   },
+  { view: "Settings", file: "SettingsLevels.tsx", component: "GroupTip", controls: [["Group info tip", "(no label)"]] },
   { view: "Settings", file: "SettingsView.tsx", component: "BackButton", controls: [["Back", '{toAbout ? t("settings.backAboutA11y") : t("settings.backA11y")}']] },
   {
     view: "Settings", file: "SettingsView.tsx", component: "RepoSwitch", sheets: [["Settings repository sheet", '{t("settings.board.chooseRepos")}']],

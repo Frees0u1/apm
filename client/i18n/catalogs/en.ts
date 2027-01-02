@@ -4,6 +4,7 @@ import sharedEn, { type KitMessageKey, type Message } from "../../../shared/i18n
 import { decisionNoteMessages } from "../decision-note-messages.ts";
 import { mergedMessages } from "../merged-messages.ts";
 import { permissionEntryMessages } from "../permission-entry-messages.ts";
+import { settingsKeysMessages } from "../settings-keys-messages.ts";
 import { settingsMessages } from "../settings-messages.ts";
 import { shellMessages } from "../shell-messages.ts";
 import { inFlightMessages } from "../in-flight-messages.ts";
@@ -13,6 +14,7 @@ import { prImageMessages } from "../pr-image-messages.ts";
 export type { Message };
 const clientMessages = {
   ...settingsMessages,
+  ...settingsKeysMessages,
   ...shellMessages,
   ...mergedMessages,
   ...inFlightMessages,
