@@ -24,7 +24,7 @@ import os from "node:os";
 import { setGhStep, withGhMeter } from "../github.mjs";
 import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { hasActiveTest } from "../test-slot.mjs";
-import { formatLine, routeOf } from "../report.mjs";
+import { allowsFindingResults, formatLine, routeOf } from "../report.mjs";
 import { acquireLease, LEASE, LEASE_MS, quiescedTick, releaseLease } from "./lease.mjs";
 import { scan, signalKeys, summarize } from "../status.mjs";
 import { admit, gatherAdmitContext } from "./admit.mjs";
@@ -39,7 +39,7 @@ import { heartbeatStale } from "../../../shared/snapshot-age.mjs";
 import { decide, fixedRecord, isActive, readActivity, settle } from "./snapshot-policy.mjs";
 import { parseTarget } from "../providers.mjs";
 import { denialsClause, evidenceText } from "./evidence.mjs";
-import { collect, excludeOutbox, heldRun, pendingReviewJobs, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
+import { collect, excludeOutbox, heldRun, pendingReviewJobs, recordFindingResults, routeVerifierReconciliation, stopRedVerifiers, verifierTimeouts } from "./delivery.mjs";
 import { publish, PUBLISH_SIGNAL_AFTER } from "./publisher.mjs";
 import { syncHandoverPrs } from "./handover-sync.mjs";
 import { openFollowUpMissingCard } from "./follow-up-missing.mjs";
@@ -474,6 +474,16 @@ function stallMissingPr({ engine, closedRuns, now }, r, res, bound) {
   return true;
 }
 
+// An implementer's answers to finding IDs go onto the source run records. A failure here never stops the routing.
+function answerFindings(engine, r, res, pr, now) {
+  if (r.role !== "implementer" || !allowsFindingResults(res) || !res.findingResults?.length) return;
+  try {
+    recordFindingResults(engine, pr ? { ...r, ref: { ...r.ref, pr } } : r, res, now);
+  } catch (e) {
+    ignore("finding answers that cannot be recorded leave their entries open", e);
+  }
+}
+
 // A run with a result: reconcile a verifier pass, or settle the turn and pick the next step.
 function routeReported(ctx, r) {
   const { engine, runs, snap, closedRuns, jobs, sigs, routed, now } = ctx;
@@ -500,6 +510,7 @@ function routeReported(ctx, r) {
   // the binding stalls with the reason and the board shows a card, not a quiet success.
   const next = stallMissingPr(ctx, r, res, bound) ? "stall" : reportedNext(ctx, r, res, rt, bound);
   const pr = handoverPr(ctx, r, res);
+  answerFindings(engine, r, res, pr, now);
   finishRun(engine, r, { routed: { at: new Date(now).toISOString(), next }, ...(pr ? { ref: { ...r.ref, pr } } : {}), ...(closedRuns?.has(r.run) ? { note: `settled without stalling: ${closedRuns.get(r.run)}` } : {}), ...waitPatch(r, res, now) }, now);
   routed.push({ run: r.run, next });
 }

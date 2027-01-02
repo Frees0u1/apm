@@ -371,6 +371,41 @@ test("the Question card title is the actor alone; the Question tag says the rest
   assert.equal(t("needsYou.intake.asks", { who: "#73 planner" }), "#73 planner asks to file an issue");
 });
 
+test("CardActions puts trailing controls right in fixed order, PermissionCard puts Deny last, QuestionCard uses ChoiceBubbles, and maintainerOnly moves to iconLabel", () => {
+  const needs = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  const panelKit = readFileSync(new URL("../client/panel-kit.tsx", import.meta.url), "utf8");
+  const discuss = readFileSync(new URL("../client/CardDiscussButton.tsx", import.meta.url), "utf8");
+  // CardActions trailing group order: details, chat, discuss with marginLeft auto.
+  assert.match(needs, /export function CardActions[\s\S]*?marginLeft: "auto"[\s\S]*?\{details\}\s*\{chat\}\s*\{discuss\}/);
+  // CardDiscussButton no longer carries pushRight.
+  assert.doesNotMatch(discuss, /pushRight/);
+  // PermissionCard puts Allow once, Always allow, EditEntryButton, and Deny last.
+  const perm = needs.match(/function PermissionCard[\s\S]*?\n\}\n/);
+  assert.ok(perm, "PermissionCard exists");
+  assert.ok(perm[0].indexOf("needsYou.permission.allowOnce") < perm[0].indexOf("needsYou.permission.deny"), "Allow once precedes Deny");
+  assert.ok(perm[0].indexOf("<EditEntryButton") < perm[0].indexOf("needsYou.permission.deny"), "Edit precedes Deny");
+  // QuestionCard uses ChoiceBubbles and CardActions.
+  const qCard = needs.match(/function QuestionCard[\s\S]*?\n\}\n/);
+  assert.ok(qCard, "QuestionCard exists");
+  assert.match(qCard[0], /accessibilityRole=\{item\.multiSelect \? undefined : "radiogroup"\}/);
+  assert.match(qCard[0], /questionOptionA11y\(/);
+  assert.match(qCard[0], /<ChoiceBubbles[\s\S]*?multiSelect=\{item\.multiSelect\}/);
+  assert.match(qCard[0], /<CardActions[\s\S]*?discuss=\{discussTrail\(p, <CardDiscussButton/);
+  // MergeHoldCard, PrCard, FollowUpCard put primary button before CardDiscussButton in right slot.
+  for (const fn of ["MergeHoldCard", "PrCard", "FollowUpCard"]) {
+    const block = needs.match(new RegExp(`function ${fn}[\\s\\S]*?\\n\\}\\n`));
+    assert.ok(block, `${fn} exists`);
+    assert.match(block[0], /right=\{<>\{(?:open|review)\}\{discussTrail\(p, <View style=\{\{ marginLeft: "auto" \}\}><CardDiscussButton/);
+  }
+  // Maintainer only is on Row iconLabel, not in the DecisionCard meta line.
+  const dec = needs.match(/export function DecisionCard[\s\S]*?\n\}\n/);
+  assert.ok(dec, "DecisionCard exists");
+  assert.match(dec[0], /iconLabel=\{d\.maintainerOnly \? t\("needsYou\.decision\.maintainerOnly"\) : undefined\}/);
+  assert.match(dec[0], /meta=\{p\.tagged\(ago\(d\.at, p\.now, t\)\)\}/);
+  assert.match(panelKit, /function RowIcon[\s\S]*?accessibilityLabel=\{label\}/);
+  assert.match(panelKit, /title: label/);
+});
+
 test("Tier 2: a PR row shows no category tag, every other category does", () => {
   assert.equal(showsCategoryTag("pr"), false);
   for (const category of ["question", "approval", "run", "followUp"] as const) assert.equal(showsCategoryTag(category), true, category);

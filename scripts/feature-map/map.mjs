@@ -52,7 +52,7 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
-  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text." },
+  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An approved PR row has the Approved stamp behind it (not a control; docs/design.md 2.3.2a). An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text." },
   { view: "In flight row", file: "InFlight.tsx", component: "ExpandControl", controls: [["Show or hide details", "{label}"]], note: "A 44 px column at the right edge of a PR row that has facts. It opens the details: one line for each tag group, with the full texts and the clearing condition." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
@@ -129,7 +129,7 @@ export const GROUPS = [
   { view: "Supervisor defects", file: "SupervisorDay.tsx", component: "DefectsSheet", sheets: [["Defects sheet", '{t("supervisor.day.defectsTitle")}']], controls: [["Open defect issue", '{t("supervisor.day.openIssue", { n: d.issue, title: d.title })}']] },
   { view: "Machine page", file: "QuotaMeters.tsx", component: "QuotaMeters", controls: [["Speed gauge", "{label}"]] },
   {
-    view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", note: "The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons.", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
+    view: "Review sheet", file: "ReviewBoard.tsx", component: "ReviewSheet", note: "The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons. After a confirmed Approve the sheet stays open and the Approved stamp (not a control; docs/design.md 2.3.2a) replaces Revise and Approve.", sheets: [["Review sheet", "{`${pr.title} ${refOf(pr, multi)}`}"]],
     controls: [
       ["Take over or hand back", '{pr.manual ? t("review.manual.handBackA11y", { n: pr.number }) : t("review.manual.takeOverA11y", { n: pr.number })}'],
       ["Cancel approval", '{t(design ? "review.sheet.cancelAccepting" : "review.sheet.cancelApproval")}'],
@@ -179,8 +179,13 @@ export const GROUPS = [
   },
   {
     view: "Needs you", file: "CardDiscussButton.tsx", component: "CardDiscussButton",
-    note: "One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), at the right end of the action row or in the right slot next to the card's own action. It shows only when the board can open an agent.",
+    note: "One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), rightmost in the one action row or in the right slot after the card's own action. It shows only when the board can open an agent.",
     controls: [["Start discussion", '{t("needsYou.discuss.startFor", { subject })}']],
+  },
+  {
+    view: "Needs you", file: "ChoiceBubbles.tsx", component: "ChoiceBubbles",
+    note: "One pressable bubble per option on decision cards and question cards.",
+    controls: [["Choice bubble", "{label}"]],
   },
   { view: "Needs you", file: "NeedsYou.tsx", component: "EditEntryButton", controls: [["Edit entry", '{t("needsYou.permission.editEntryA11y", { pattern: q.pattern })}']] },
   {
@@ -194,14 +199,13 @@ export const GROUPS = [
       ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'], ["Copy run ID", '{t("needsYou.decision.copyRunA11y", { run: runId })}'],
       ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'],
       ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}'], ["Cancel confirm", "{cancelConfirmA11y(o)}"],
-      ["Add note", '{t("needsYou.decision.addNoteA11y", { id: d.id })}'], ["Reply other", '{answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))}'], ["Letter answer", "{answerA11y(o, marked?.option === o.id)}"], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
+      ["Add note", '{t("needsYou.decision.addNoteA11y", { id: d.id })}'], ["Reply other", '{answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))}'], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
       ["Rule-gap pattern", '{t("needsYou.decision.patternFor", { id: d.id })}'],
     ],
   },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "QuestionCard",
     controls: [
-      ["Question option", '{t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })}'],
       ["Custom answer", '{t("needsYou.question.customAnswer", { question: shownQuestion(item.question) })}'],
       ["Send answer", '{t("needsYou.question.sendA11y", { who })}'],
       ["Open question chat", '{t("needsYou.openChatFor", { name: who })}'],

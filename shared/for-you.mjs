@@ -324,6 +324,21 @@ function mergeFactsFor(queueEntry, holdEntry, prNum, ctx, engine = null) {
   return attachStructuredFacts(baseMergeFacts(mergeEntry, position, ctx?.mergeQueue?.paused ?? null), mergeEntry, engine);
 }
 
+// The Approved stamp fact (docs/design.md 2.3.2a). Set only while the approval holds at the current head: a merge entry
+// whose `approvedHead` differs from the head gives none (a stale approval). The stages that follow an approval stamp
+// without a record; a `held` row needs a head-matched record. The stage rule comes first: a head-matched record on a
+// `ci-failed`, `conflict` or `blocked` row (the engine keeps `approvedHead` on every hold) gives no fact. `by` and `via`
+// stay null when the record lacks them. `head` is the head the fact holds at, so a client that shows another head drops it.
+const APPROVED_STAGES = new Set(["approved", "next", "syncing", "merging", "backing-off"]);
+function approvalOf(stage, entry, headSha) {
+  const head = headSha ?? entry?.head ?? null;
+  const at = entry?.approvedHead ?? null;
+  if (at && head && at !== head) return null;
+  const matched = Boolean(at && head && at === head);
+  if (!(APPROVED_STAGES.has(stage) || (stage === "held" && matched))) return null;
+  return { by: matched ? entry.approvedBy ?? null : null, via: matched ? entry.approvedVia ?? null : null, head };
+}
+
 function buildPrEngine(p, prNum, issues, ctx) {
   const base = p.engine ?? {};
   return {
@@ -373,6 +388,9 @@ function classifyPr(p, index, ctx) {
   const { queueEntry, holdEntry } = findQueueEntries(ctx, prNum, headSha);
 
   if (placed.readyForReview) {
+    // Only the row the supervisor handled draws a stamp (client/NeedsYou.tsx); a PR that still waits on the maintainer has none.
+    const supervisorStatus = ctx.isAutopilot ? prSupervisorStatus(p, placed, headSha, ctx.supervisorInbox) : null;
+    const approval = supervisorStatus?.state === "handled" ? approvalOf("held", holdEntry ?? queueEntry, headSha) : null;
     return {
       needsYouItem: {
         key: `pr:${prNum}`,
@@ -387,7 +405,8 @@ function classifyPr(p, index, ctx) {
         issues,
         updatedAt,
         hold: holdEntry,
-        ...(ctx.isAutopilot ? { supervisorStatus: prSupervisorStatus(p, placed, headSha, ctx.supervisorInbox) } : {}),
+        ...(approval ? { approval } : {}),
+        ...(supervisorStatus ? { supervisorStatus } : {}),
       },
     };
   }
@@ -411,6 +430,7 @@ function classifyPr(p, index, ctx) {
   }
 
   const stage = stageForCode(placed.code);
+  const approval = approvalOf(stage, queueEntry ?? holdEntry, headSha);
   return {
     inFlightEntry: {
       index,
@@ -426,6 +446,7 @@ function classifyPr(p, index, ctx) {
         wait: stage === "queued" ? waitForQueued(engine, prNum, issues) : null,
         issues,
         updatedAt,
+        ...(approval ? { approval } : {}),
       },
     },
   };

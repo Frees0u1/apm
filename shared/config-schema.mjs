@@ -899,6 +899,8 @@ export const RUNTIME_ENTRY = obj({
   at: str({ min: 1 }),
   by: str({ min: 1 }),
   reason: str(),
+  // The numbers behind an engine pause `reason` (kind "host" or "quota"), so a reader needs no text parsing. The other keys depend on the kind.
+  cause: obj({ kind: str({ min: 1 }) }, { open: true }),
   until: union([str({ min: 1 }), obj({ labelled: str({ min: 1 }) }), node("null")]),
   scope: any(),
   key: str({ min: 1 }),

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-170 views, 440 sites.
+171 views, 439 sites.
 
 ## Board
 
@@ -184,7 +184,7 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text.
+An approved PR row has the Approved stamp behind it (not a control; docs/design.md 2.3.2a). An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text.
 
 | Name | Kind |
 |---|---|
@@ -467,7 +467,7 @@ Component `QuotaMeters` in `client/QuotaMeters.tsx`.
 
 Component `ReviewSheet` in `client/ReviewBoard.tsx`.
 
-The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons.
+The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons. After a confirmed Approve the sheet stays open and the Approved stamp (not a control; docs/design.md 2.3.2a) replaces Revise and Approve.
 
 | Name | Kind |
 |---|---|
@@ -627,11 +627,21 @@ Component `PermissionCard` in `client/NeedsYou.tsx`.
 
 Component `CardDiscussButton` in `client/CardDiscussButton.tsx`.
 
-One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), at the right end of the action row or in the right slot next to the card's own action. It shows only when the board can open an agent.
+One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), rightmost in the one action row or in the right slot after the card's own action. It shows only when the board can open an agent.
 
 | Name | Kind |
 |---|---|
 | Needs you › Start discussion | control |
+
+## Needs you
+
+Component `ChoiceBubbles` in `client/ChoiceBubbles.tsx`.
+
+One pressable bubble per option on decision cards and question cards.
+
+| Name | Kind |
+|---|---|
+| Needs you › Choice bubble | control |
 
 ## Needs you
 
@@ -665,7 +675,6 @@ Component `DecisionCard` in `client/NeedsYou.tsx`.
 | Needs you › Cancel confirm | control |
 | Needs you › Add note | control |
 | Needs you › Reply other | control |
-| Needs you › Letter answer | control |
 | Needs you › Note | control |
 | Needs you › Send note | control |
 | Needs you › Cancel note | control |
@@ -677,7 +686,6 @@ Component `QuestionCard` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › Question option | control |
 | Needs you › Custom answer | control |
 | Needs you › Send answer | control |
 | Needs you › Open question chat | control |

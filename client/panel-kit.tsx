@@ -1,8 +1,11 @@
 // The shared anatomy of every APM panel: title, group frame, row and meta line. A leaf module: it imports no panel.
 import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Platform, Text, View } from "react-native";
 import { VendorMark } from "./Agents";
+import { stampLabel, type Stamp } from "./approved-stamp";
+import { StampLayer } from "./ApprovedStamp";
+import { useT } from "./i18n";
 import { Press, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { optical, radius, space, type } from "./tokens";
@@ -39,9 +42,11 @@ const ACCENT_BAR = 3;
 
 type RowProps = {
   children?: ReactNode; first?: boolean; dense?: boolean; highlight?: boolean; onPress?(): void; label?: string; role?: "button" | "checkbox"; checked?: boolean; expanded?: boolean;
-  icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
+  icon?: string; vendor?: Vendor | null; iconColor?: string; iconLabel?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
   // A 3 px bar on the left edge, and a node (the supervisor status tag) beside the tag.
   accentColor?: string; statusTag?: ReactNode;
+  // The Approved stamp behind the row (client/ApprovedStamp.tsx); the row's screen reader text says who approved.
+  stamp?: Stamp | null; stampAnimate?: boolean;
 };
 
 function rowMinHeight(dense: boolean | undefined, pressable: boolean, compact: boolean) {
@@ -68,8 +73,10 @@ export function Row(p: RowProps) {
   const { c, compact } = useUi();
   const minHeight = rowMinHeight(p.dense, Boolean(p.onPress), compact);
   const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, ...(p.accentColor ? { borderTopColor: c.border, borderLeftWidth: ACCENT_BAR, borderLeftColor: p.accentColor, paddingLeft: space[4] - ACCENT_BAR } : null), minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
-  const body = <>{rowHeader(p)}{p.children}</>;
-  if (!p.onPress) return <View style={style}>{body}</View>;
+  const t = useT();
+  const stamped = p.stamp ? <StampLayer stamp={p.stamp} label={stampLabel(p.stamp, t)} animate={p.stampAnimate} /> : null;
+  const body = <>{stamped}{rowHeader(p)}{p.children}</>;
+  if (!p.onPress) return <View style={p.stamp ? { ...style, position: "relative", overflow: "hidden" } : style}>{body}</View>;
   return <Press accessibilityRole={p.role ?? "button"} accessibilityLabel={p.label} accessibilityState={rowState(p.checked, p.expanded)} onPress={p.onPress} style={style}>{body}</Press>;
 }
 
@@ -98,7 +105,7 @@ function RowLine(p: RowProps) {
   return (
     <View style={{ flexDirection: stacked ? "column" : "row", alignItems: stacked ? "stretch" : "center", gap: space[2] }}>
       <View style={{ flex: stacked ? undefined : 1, flexDirection: "row", gap: space[3], minWidth: 0 }}>
-        {p.icon ? <RowIcon icon={p.icon} vendor={p.vendor} color={p.iconColor} /> : null}
+        {p.icon ? <RowIcon icon={p.icon} vendor={p.vendor} color={p.iconColor} label={p.iconLabel} /> : null}
         <RowText {...p} />
       </View>
       {p.right ? <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], flexShrink: 1, minWidth: 0, maxWidth: stacked ? undefined : "75%", paddingLeft: compact && p.icon ? space[7] - space[1] : 0 }}>{p.right}</View> : null}
@@ -106,9 +113,13 @@ function RowLine(p: RowProps) {
   );
 }
 
-function RowIcon({ icon, vendor, color }: { icon: string; vendor?: Vendor | null; color?: string }) {
+function RowIcon({ icon, vendor, color, label }: { icon: string; vendor?: Vendor | null; color?: string; label?: string }) {
   const { c } = useUi();
-  return <View style={{ paddingTop: optical }}>{vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name={icon} size={16} color={color ?? c.foregroundMuted} />}</View>;
+  const glyph = vendor ? <VendorMark vendor={vendor} size={16} /> : <Icon name={icon} size={16} color={color ?? c.foregroundMuted} />;
+  if (!label) return <View style={{ paddingTop: optical }}>{glyph}</View>;
+  // `title` is react-native-web's native hover tooltip; RN's ViewProps omits it.
+  const webTitle = Platform.OS === "web" ? ({ title: label } as Record<string, unknown>) : undefined;
+  return <View accessible accessibilityLabel={label} {...webTitle} style={{ paddingTop: optical }}>{glyph}</View>;
 }
 
 function RowText({ title, strike, expanded, tag, tagColor, statusTag, meta, metaColor }: RowProps) {
