@@ -360,6 +360,7 @@ test("#2834 AC-7: the schema accepts capture; validation refuses it without brow
   assert.ok(errorsOf({ browser: undefined }).some((e) => /browser: true/.test(e)));
   assert.ok(errorsOf({ capture: { command: "npm run x; id", sources: ["web/**"] } }).some((e) => /capture\.command/.test(e)));
   assert.ok(errorsOf({ capture: { command: "npm run x", sources: ["../x"] } }).some((e) => /capture\.sources\[0\]/.test(e)));
+  for (const source of ["node_modules/x/index.js", ".apm/tmp", ".apm"]) assert.ok(errorsOf({ capture: { command: "npm run x", sources: [source] } }).some((e) => /capture\.sources\[0\]/.test(e)), source);
   assert.ok(validateValue({ verification: [entry({ capture: { command: "npm run x", sources: [] } })] }).errors.length > 0);
   assert.ok(validateValue({ verification: [entry({ capture: { command: "npm run x", sources: ["a"], flags: ["views"] } })] }).errors.length > 0);
 });

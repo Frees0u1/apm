@@ -7,6 +7,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { coherence, validateValue } from "../../shared/config-schema.mjs";
 import { firstLine, sameName, shortSha } from "../../shared/helpers.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
@@ -400,23 +401,40 @@ const CAPTURE_FLAG = /^--[a-z][a-z0-9-]*$/;
 // The declarations of the recorded commit: { sha, git, captures } or null. Fails closed on a missing record, a transient
 // or warned layer, a legacy file, a bad entry or any read error. An `npm run <script>` head also takes the script line of
 // the base package.json as a head, so a repository that runs `node <file>` through the script can name either form.
-const safeGlob = (g) => typeof g === "string" && g !== "" && !g.startsWith("/") && !g.includes("\\") && !g.split("/").some((s) => s === ".." || s === ".git");
+// A declared source names a reviewed tree: never a skipped folder (the walks skip them, so a file there is not compared).
+const safeGlob = (g) => typeof g === "string" && g !== "" && !g.startsWith("/") && !g.includes("\\") && !g.split("/").some((seg, i) => seg === ".." || seg === ".git" || (i === 0 && CAPTURE_SKIP.has(seg)));
 
 // One declared `capture` as { command, sources, flags }, or null for anything that is not a well-formed declaration.
 function declaredCapture(entry) {
   const c = entry?.capture;
   if (entry?.browser !== true || !c || typeof c !== "object") return null;
-  const flags = c.flags ?? [];
+  const flags = c.flags === undefined ? [] : c.flags;
   if (typeof c.command !== "string" || !CAPTURE_HEAD.test(c.command)) return null;
   if (!Array.isArray(c.sources) || !c.sources.length || !c.sources.every(safeGlob)) return null;
   if (!Array.isArray(flags) || !flags.every((f) => typeof f === "string" && CAPTURE_FLAG.test(f) && f !== "--out")) return null;
   return { command: c.command, sources: c.sources, flags };
 }
 
-// The `scripts` of package.json at the commit ({} when there is none).
+// The `scripts` of package.json at the commit. A failed read throws: it is no absent manifest.
 function baseScripts(git, sha) {
   const shown = git("show", `${sha}:package.json`);
-  return shown.status === 0 ? JSON.parse(shown.stdout).scripts ?? {} : {};
+  if (shown.status !== 0) throw new Error("unreadable package.json at the base commit");
+  return JSON.parse(shown.stdout).scripts ?? {};
+}
+
+// The declarations of the verification list, or null when the list is invalid or any declared `capture` is malformed:
+// one bad declaration gives no approval for another one of the same file.
+function declarations(verification, git, sha) {
+  if (validateValue({ verification }).errors.length || coherence({ verification }).length) return null;
+  const declared = verification.filter((e) => e?.capture !== undefined).map(declaredCapture);
+  if (declared.some((c) => !c)) return null;
+  const scripts = declared.some((c) => c.command.startsWith("npm run ")) ? baseScripts(git, sha) : {};
+  return declared.map((c) => {
+    const script = /^npm run ([A-Za-z0-9:_-]+)$/.exec(c.command)?.[1];
+    const line = script ? scripts[script] : undefined;
+    const extra = typeof line === "string" && CAPTURE_HEAD.test(line) && !line.startsWith("npm ") ? [line] : [];
+    return { ...c, script: script ?? null, heads: [c.command, ...extra], baseScript: line };
+  });
 }
 
 function captureBase({ repo, state, defaultBranch }) {
@@ -428,22 +446,15 @@ function captureBase({ repo, state, defaultBranch }) {
     if (layer.transient || layer.warning || layer.warnings?.length || !Array.isArray(layer.raw?.verification)) return null;
     const git = (...args) => spawnSync("git", ["--no-replace-objects", "-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (git("cat-file", "-e", `${recorded.sha}^{commit}`).status !== 0) return null;
-    const declared = layer.raw.verification.map(declaredCapture).filter(Boolean);
-    const scripts = declared.some((c) => c.command.startsWith("npm run ")) ? baseScripts(git, recorded.sha) : {};
-    const captures = declared.map((c) => {
-      const script = /^npm run ([A-Za-z0-9:_-]+)$/.exec(c.command)?.[1];
-      const line = script ? scripts[script] : undefined;
-      const extra = typeof line === "string" && CAPTURE_HEAD.test(line) && !line.startsWith("npm ") ? [line] : [];
-      return { ...c, heads: [c.command, ...extra], baseScript: line };
-    });
-    return captures.length ? { sha: recorded.sha, git, captures } : null;
+    const captures = declarations(layer.raw.verification, git, recorded.sha);
+    return captures?.length ? { sha: recorded.sha, git, captures } : null;
   } catch (e) {
     ignore("an unreadable capture declaration: not reviewed", e);
     return null;
   }
 }
 
-function reviewedCapture(worktree, { sha, git }, globs) {
+function reviewedCapture(worktree, { sha, git }, globs, entries) {
   try {
     const listed = git("ls-tree", "-r", "-z", "--full-tree", sha);
     if (listed.status !== 0) return false;
@@ -458,7 +469,7 @@ function reviewedCapture(worktree, { sha, git }, globs) {
       base.set(file, oid);
     }
     const files = worktreeFiles(worktree, globs);
-    if (base.size === 0 || files.size !== base.size) return false;
+    if (base.size === 0 || files.size !== base.size || !entries.every((file) => base.has(file))) return false;
     for (const [file, oid] of base) {
       const content = files.get(file);
       if (!content || blobId(content, oid.length) !== oid) return false;
@@ -511,18 +522,21 @@ function parseAfterHead(tokens, head, flags) {
   return { out };
 }
 
-// The script the worktree runs is the script of the default branch, with no lifecycle script around it; a file head
-// runs a file that must be one of the reviewed sources.
 const headFile = (head) => (head.startsWith("./") ? head.slice(2) : head.split(" ")[1]);
 
-function headUnchanged(root, { capture, head }) {
-  const script = /^npm run ([A-Za-z0-9:_-]+)$/.exec(head)?.[1];
-  if (!script) return matchesSource(headFile(head) ?? "", capture.sources);
-  // The script must run a file of the reviewed sources: a script line that runs anything else runs unreviewed code.
-  const line = capture.baseScript;
-  if (typeof line !== "string" || !CAPTURE_HEAD.test(line) || line.startsWith("npm ") || !matchesSource(headFile(line) ?? "", capture.sources)) return false;
-  const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  return scripts?.[script] === line && !scripts[`pre${script}`] && !scripts[`post${script}`];
+// The files a capture runs, or null when the worktree may run something else. A declared `npm run` script must be the
+// script of the default branch, with no lifecycle script around it, whichever head the command used. The script must run
+// a file; a line that runs anything else runs unreviewed code. Each returned file must be one of the reviewed sources.
+function captureEntries(root, { capture, head }) {
+  const entries = head.startsWith("npm run ") ? [] : [headFile(head)];
+  if (capture.script) {
+    const line = capture.baseScript;
+    if (typeof line !== "string" || !CAPTURE_HEAD.test(line) || line.startsWith("npm ")) return null;
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+    if (scripts?.[capture.script] !== line || scripts[`pre${capture.script}`] || scripts[`post${capture.script}`]) return null;
+    entries.push(headFile(line));
+  }
+  return entries.every((file) => file && matchesSource(file, capture.sources)) ? entries : null;
 }
 
 function safeCapture(root, command, host) {
@@ -535,7 +549,8 @@ function safeCapture(root, command, host) {
     if (stat?.isSymbolicLink() || (file === ".npmrc" && stat)) return false;
   }
   if (fs.lstatSync(out, { throwIfNoEntry: false })) return false;
-  return headUnchanged(root, parsed) && reviewedCapture(root, base, parsed.capture.sources);
+  const entries = captureEntries(root, parsed);
+  return Boolean(entries) && reviewedCapture(root, base, parsed.capture.sources, entries);
 }
 
 // Fails closed: an unreadable worktree or a throwing check is no eligible capture.

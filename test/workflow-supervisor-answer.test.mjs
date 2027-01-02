@@ -865,6 +865,61 @@ test("#2834: an npm script that differs from the base, or a lifecycle script, is
   assert.equal(s.responses.length, 1);
 });
 
+// A second, well-formed declaration for the direct file head `./scripts/screenshots.sh`.
+const SECOND = `  - name: second\n    paths: ["web/**"]\n    artifact: shots\n    command: ./scripts/screenshots.sh\n${captureBlock("./scripts/screenshots.sh", ["scripts/screenshots.sh", "web/**"]).block}`;
+const refuseCapture = async (t, { config, write, files = [], command }) => {
+  const s = setup(t);
+  commitBase(s, { files, config, write });
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command } };
+  s.seedRun([q], { ask: { subject: command } });
+  await assert.rejects(s.call({}), /screen capture/, config);
+  assert.equal(s.responses.length, 0);
+};
+
+test("a branch cannot change the npm script or add a lifecycle script when the command names the base script line", async (t) => {
+  const s = setup(t);
+  commitBase(s);
+  const command = "node scripts/screenshots/run.mjs --out .apm/tmp/after";
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command } };
+  s.seedRun([q], { ask: { subject: command } });
+  const file = path.join(s.worktree, "package.json");
+  const original = fs.readFileSync(file, "utf8");
+  const pkg = JSON.parse(original);
+  for (const scripts of [{ ...pkg.scripts, screenshots: "id" }, { ...pkg.scripts, prescreenshots: "id" }, { ...pkg.scripts, postscreenshots: "id" }]) {
+    fs.writeFileSync(file, JSON.stringify({ ...pkg, scripts }));
+    await assert.rejects(s.call({}), /screen capture/);
+  }
+  fs.writeFileSync(file, original);
+  await s.call({});
+  assert.equal(s.responses.length, 1);
+});
+
+test("the entry file of a capture must be a regular file of the byte-verified base set", async (t) => {
+  // The script runs tools/screenshots, which the base does not contain: Node could run a branch-added tools/screenshots.js.
+  await refuseCapture(t, {
+    config: entryYaml(captureBlock("npm run screenshots", ["tools/screenshots", "web/**"])),
+    write: { "package.json": JSON.stringify({ scripts: { screenshots: "node tools/screenshots" } }), "tools/screenshots.js": "//\n", "web/app.js": "x" },
+    command: "npm run screenshots",
+  });
+  await refuseCapture(t, {
+    config: entryYaml(captureBlock("./scripts/screenshots.sh", ["scripts/screenshots.sh", "web/**"])),
+    write: { "web/app.js": "x" },
+    command: "./scripts/screenshots.sh",
+  });
+});
+
+test("a declaration that names a skipped folder, or a malformed or failing declaration, gives no approval", async (t) => {
+  const base = { write: SH, command: "./scripts/screenshots.sh" };
+  await refuseCapture(t, { ...base, config: entryYaml(captureBlock("./scripts/screenshots.sh", ["scripts/screenshots.sh", "node_modules/fixture/index.js"])) });
+  await refuseCapture(t, { ...base, config: entryYaml(captureBlock("./scripts/screenshots.sh", ["scripts/screenshots.sh", ".apm/x"])) });
+  // flags: null is no list: the gate refuses, and the valid second declaration gets no approval from the same file.
+  const nullFlags = entryYaml({ command: "./scripts/other.sh", block: '    browser: true\n    capture:\n      command: ./scripts/other.sh\n      sources: ["scripts/other.sh"]\n      flags: null\n' });
+  await refuseCapture(t, { ...base, config: `${nullFlags}${SECOND}` });
+  // No package.json at the base for an npm declaration: the failed read refuses the file head of another declaration too.
+  const npm = entryYaml(captureBlock("npm run screenshots", ["scripts/screenshots.sh"]));
+  await refuseCapture(t, { ...base, config: `${npm}${SECOND}` });
+});
+
 test("an npm script in the base that runs a file outside the declared sources, or something else, is refused", async (t) => {
   for (const line of ["node tools/shoot.mjs", "playwright test"]) {
     const s = setup(t);
