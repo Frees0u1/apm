@@ -47,23 +47,23 @@ export function displayOptionLabel(id: string, label: string): string {
 
 const WORKFLOW_OPTION_IDS = new Set(["reply", "block", "park", "hold", "wait", "drop", "mine"]);
 
-// Whether a card shows its comparable choices as lettered bubbles with one row of letter buttons: every decision card
+// Whether a card shows its comparable choices as pressable lettered bubbles: every decision card
 // that has at least one comparable choice. A reply-only ask or an engine card with only workflow options has no bubbles.
 export function usesChoiceBubbles(_d: { kind: string }, choices: readonly unknown[]): boolean {
   return choices.length > 0;
 }
 
-// The letter each choice shows on its bubble and its button. A record whose ids are all unique A to F ids keeps them, so the
+// The letter each choice shows on its bubble. A record whose ids are all unique A to F ids keeps them, so the
 // letter is the identifier the report and `apm-flow decide` use. Any other record (number ids, named ids, more than six
 // choices) gets letters in display order, then a number after Z, so every label is unique. The letter is a display
-// label only: a button answers with the original id.
+// label only: pressing a bubble answers with the original id.
 export function choiceLetters(choices: readonly { id: string }[]): Map<string, string> {
   const ids = choices.map((o) => o.id);
   if (ids.every((id) => /^[A-F]$/.test(id)) && new Set(ids).size === ids.length) return new Map(ids.map((id) => [id, id]));
   return new Map(choices.map((o, i) => [o.id, i < 26 ? String.fromCharCode(65 + i) : String(i + 1)]));
 }
 
-// The fields that a tap on a choice sends with `apm.decide`: the original option id, and the trimmed note when the shared
+// The fields that a tap on a choice bubble sends with `apm.decide`: the original option id, and the trimmed note when the shared
 // note field is open as a note field (`noteOpen`) and has text. The field of a reply or another required answer is that
 // answer itself, so the caller passes `noteOpen` false for it.
 export function choiceDecideInput(optionId: string, note: string, noteOpen: boolean): { option: string; note?: string } {
@@ -134,4 +134,15 @@ export function groupDecisionOptions<T extends { id: string }>(
   const choices = rest.filter((o) => !WORKFLOW_OPTION_IDS.has(o.id));
   const recommended = recommendedOption ? (choices.find((o) => o.id === recommendedOption) ?? null) : null;
   return { choices, workflow, closeOption, primary: recommended ?? choices[0] ?? null };
+}
+
+// Order the fixed engine options of a decision card so danger actions sit last: every other option keeps its record order,
+// followed by Give up (`drop`) and then Close issue as not planned (`close`).
+export function orderEngineOptions<T extends { id: string }>(options: readonly T[]): T[] {
+  const rank = (id: string) => {
+    if (id === "close") return 2;
+    if (id === "drop") return 1;
+    return 0;
+  };
+  return [...options].sort((a, b) => rank(a.id) - rank(b.id));
 }

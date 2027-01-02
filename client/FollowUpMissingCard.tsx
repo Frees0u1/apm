@@ -6,7 +6,7 @@ import { followUpMissingAnswer, followUpMissingGet } from "../shared/follow-up-m
 import type { Decision } from "../shared/panel";
 import { CardDiscussButton, CardDiscussError } from "./CardDiscussButton";
 import { EditFollowUpSheet } from "./FollowUpForms";
-import type { CardEnv } from "./NeedsYou";
+import { CardActions, type CardEnv } from "./NeedsYou";
 import { useT } from "./i18n";
 import { Btn, InlineError, MONO, Press, Skeleton, msg, useUi } from "./kit";
 import { Row } from "./panel-kit";
@@ -82,7 +82,8 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
   return (
     <Row first={p.first} icon="TriangleAlert" iconColor={c.statusWarning} tag={p.tag}
       title={p.strong(title)} meta={p.tagged(id ?? decision.id)}>
-      {!id || list.error || !list.data ? <>{notice()}<CardDiscussError p={p} />{p.actions(<CardDiscussButton p={p} subject={title} />)}</> : (
+      {!id || list.error || !list.data ? <>{notice()}<CardDiscussError p={p} /><CardActions discuss={<CardDiscussButton p={p} subject={title} />} /></> : (
+        <>
           <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
             {items.map((item) => {
               const checked = selected.includes(item.key);
@@ -105,17 +106,22 @@ function MissingRequest({ p, decision }: { p: CardEnv; decision: Decision }) {
             })}
             {failure ? <InlineError text={failure} /> : null}
             <CardDiscussError p={p} />
-            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-              {items.some((item) => item.grantable) ? (
-                <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")}
-                  disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
-              ) : null}
-              <Btn kind="secondary" label={t("needsYou.missing.edit")} a11y={t("needsYou.missing.edit")}
-                disabled={disabled} onPress={() => setEditing(true)} />
-              <CardDiscussButton p={p} subject={title} />
-            </View>
           </View>
-        )}
+          <CardActions
+            primary={
+              <>
+                {items.some((item) => item.grantable) ? (
+                  <Btn kind="accent" label={t("needsYou.missing.allow")} a11y={t("needsYou.missing.allow")}
+                    disabled={disabled || !selected.length} onPress={() => answer({ allow: selected })} />
+                ) : null}
+                <Btn kind="secondary" label={t("needsYou.missing.edit")} a11y={t("needsYou.missing.edit")}
+                  disabled={disabled} onPress={() => setEditing(true)} />
+              </>
+            }
+            discuss={<CardDiscussButton p={p} subject={title} />}
+          />
+        </>
+      )}
       {editing && id ? <EditFollowUpSheet repo={repo} row={{ id, title }} fromMissing onSaved={() => setEditing(false)} onClose={() => setEditing(false)} /> : null}
     </Row>
   );

@@ -27,7 +27,7 @@ import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, Se
 import { confirmKey, isArmed } from "./confirmKey";
 import { intakeButtonState } from "./intakeButtons";
 import { ChoiceBubbles, RecommendedMark } from "./ChoiceBubbles";
-import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft } from "./recommendation";
+import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, orderEngineOptions, usesChoiceBubbles, ruleGapDecideInput, ruleGapDraft } from "./recommendation";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
 import { useNow } from "./useNow";
@@ -122,6 +122,25 @@ export type CardEnv = Rpcs & {
 
 const waitingMeta = (q: Ask, now: number, t: Translator) => [q.provider, q.model, q.at ? t("needsYou.waiting", { age: age(q.at, now, t) }) : null];
 
+// One aligned action row for every Needs you card: primary actions on the left in a fixed order (danger last), and the
+// trailing controls (Details, Open chat, Start discussion) pushed to the right edge so Start discussion sits at the same x.
+export function CardActions({ primary, details, chat, discuss }: { primary?: ReactNode; details?: ReactNode; chat?: ReactNode; discuss?: ReactNode }) {
+  const hasTrailing = Boolean(details || chat || discuss);
+  if (!primary && !hasTrailing) return null;
+  return (
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], paddingLeft: space[7] - space[1] }}>
+      {primary}
+      {hasTrailing ? (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space[2], marginLeft: "auto", flexShrink: 1, maxWidth: "100%" }}>
+          {details}
+          {chat}
+          {discuss}
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
 // A native question of a worker: one block for each question, with its options and a free-text answer.
 function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c, compact } = useUi();
@@ -187,25 +206,18 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
               {item.header ? <Meta text={item.header} /> : null}
               <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{shownQuestion(item.question)}</Text>
               {item.options.length ? (
-                <View style={{ gap: space[1] }}>
-                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
-                    {item.options.map((opt) => {
-                      const active = picked.includes(opt.label);
-                      return (
-                        <Btn key={opt.label} kind={active ? "accent" : "secondary"} label={item.multiSelect ? `${active ? "✓ " : ""}${opt.label}` : opt.label}
-                          a11y={t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })} disabled={p.locked || !!busy}
-                          onPress={() => toggleOption(item.question, opt.label, item.multiSelect)} />
-                      );
-                    })}
-                  </View>
-                  {item.options.some((o) => o.description) ? (
-                    <View style={{ gap: optical }}>
-                      {item.options.filter((o) => o.description).map((o) => (
-                        <Meta key={o.label} text={`${o.label}: ${o.description}`} />
-                      ))}
-                    </View>
-                  ) : null}
-                </View>
+                <ChoiceBubbles
+                  choices={item.options.map((opt) => ({ id: opt.label, label: opt.label, description: opt.description ?? "" }))}
+                  marked={null}
+                  labelOf={(o) => o.label}
+                  effectOf={(o) => o.description}
+                  a11yOf={(o) => t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: o.label, question: shownQuestion(item.question) })}
+                  titleOf={(o) => o.description || undefined}
+                  selected={(o) => picked.includes(o.id)}
+                  multiSelect={item.multiSelect}
+                  disabled={p.locked || !!busy}
+                  onPress={(o) => toggleOption(item.question, o.id, item.multiSelect)}
+                />
               ) : null}
               {item.allowFreeText !== false ? (
                 <TextInput
@@ -223,17 +235,19 @@ function QuestionCard({ p, q }: { p: CardEnv; q: Ask }) {
       </View>
       {p.failure(repo, key)}
       <CardDiscussError p={p} />
-      {p.actions(<>
-        <Btn kind="accent" label={t(q.deliveryError ? "needsYou.question.retrySend" : "needsYou.question.send")} a11y={t("needsYou.question.sendA11y", { who })} disabled={p.locked || !!busy || !ready}
-          onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), t("needsYou.question.sent")).then((ok) => {
-            if (ok) {
-              setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
-              setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
-            }
-          })} />
-        <CardDiscussButton p={p} subject={who} />
-        {q.agentId && p.openAgent ? <Btn kind="quiet" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: who })} onPress={() => p.openAgent!(q.agentId!)} /> : null}
-      </>)}
+      <CardActions
+        primary={
+          <Btn kind="accent" label={t(q.deliveryError ? "needsYou.question.retrySend" : "needsYou.question.send")} a11y={t("needsYou.question.sendA11y", { who })} disabled={p.locked || !!busy || !ready}
+            onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "answer", answers: built }), t("needsYou.question.sent")).then((ok) => {
+              if (ok) {
+                setQSel((prev) => { const next = { ...prev }; delete next[key]; return next; });
+                setQText((prev) => { const next = { ...prev }; delete next[key]; return next; });
+              }
+            })} />
+        }
+        chat={q.agentId && p.openAgent ? <Btn kind="quiet" icon="SquareArrowOutUpRight" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: who })} onPress={() => p.openAgent!(q.agentId!)} /> : null}
+        discuss={<CardDiscussButton p={p} subject={who} />}
+      />
     </Row>
   );
 }
@@ -334,7 +348,10 @@ function IntakeCard({ p, q, d }: { p: CardEnv; q: Ask; d: NonNullable<Ask["draft
       </View>
       {p.failure(p.repo, key)}
       <CardDiscussError p={p} />
-      {p.actions(<><IntakeButtons p={p} q={q} d={d} st={st} stale={stale} /><CardDiscussButton p={p} subject={who} /></>)}
+      <CardActions
+        primary={<IntakeButtons p={p} q={q} d={d} st={st} stale={stale} />}
+        discuss={<CardDiscussButton p={p} subject={who} />}
+      />
     </Row>
   );
 }
@@ -348,7 +365,7 @@ function alwaysLabel(t: Translate, pattern: string | null | undefined): string {
 // What a permission card's discussion button names: the command, else the worker.
 const permissionSubject = (q: Ask, who: string) => q.subject || who;
 
-// A worker asks to run a command: Deny, Allow once and, for a command with a pattern, Always allow behind its own confirmation.
+// A worker asks to run a command: Allow once, Always allow (with Edit), and Deny last.
 function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
   const { c } = useUi();
   const t = useT();
@@ -365,21 +382,25 @@ function PermissionCard({ p, q }: { p: CardEnv; q: Ask }) {
       {showLegacySupervisorNote(q.supervisor?.note, p.status) ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={t("supervisor.legacyNote", { note: q.supervisor!.note ?? "" })} /></View> : null}
       {p.failure(repo, key)}
       <CardDiscussError p={p} />
-      {p.actions(<>
-        <Btn kind="danger" label={t("needsYou.permission.deny")} a11y={t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), t("needsYou.permission.denied"))} />
-        <Btn kind="secondary" label={t("needsYou.permission.allowOnce")} a11y={t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key,() => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), t("needsYou.permission.allowedOnce"))} />
-        {/* A script-like command has no pattern worth remembering: only Deny and Allow once. */}
-        {q.pattern === null ? null : (
-          <Btn kind={always ? "accent" : "secondary"} label={always ? t("needsYou.permission.allowInAll", { what: q.pattern ?? q.subject }) : alwaysLabel(t, q.pattern)} a11y={always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })} disabled={p.locked || !!busy}
-            onPress={() => {
-              if (confirm.press(key) !== "confirm") return;
-              void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), t("needsYou.permission.allowedInAll", { role: q.role }));
-            }} />
-        )}
-        {always ? <Btn kind="quiet" label={t("common.cancel")} a11y={t("common.cancel")} onPress={() => confirm.clear()} /> : null}
-        <EditEntryButton p={p} q={q} hidden={always} />
-        <CardDiscussButton p={p} subject={permissionSubject(q, who)} />
-      </>)}
+      <CardActions
+        primary={
+          <>
+            <Btn kind="secondary" label={t("needsYou.permission.allowOnce")} a11y={t("needsYou.permission.allowOnceA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "once" }), t("needsYou.permission.allowedOnce"))} />
+            {/* A script-like command has no pattern worth remembering: only Allow once and Deny. */}
+            {q.pattern === null ? null : (
+              <Btn kind={always ? "accent" : "secondary"} label={always ? t("needsYou.permission.allowInAll", { what: q.pattern ?? q.subject }) : alwaysLabel(t, q.pattern)} a11y={always ? t("needsYou.permission.alwaysConfirmA11y", { pattern: q.pattern ?? "", role: q.role }) : t("needsYou.permission.alwaysA11y", { pattern: q.pattern ?? "" })} disabled={p.locked || !!busy}
+                onPress={() => {
+                  if (confirm.press(key) !== "confirm") return;
+                  void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "always" }), t("needsYou.permission.allowedInAll", { role: q.role }));
+                }} />
+            )}
+            {always ? <Btn kind="quiet" label={t("common.cancel")} a11y={t("common.cancel")} onPress={() => confirm.clear()} /> : null}
+            <EditEntryButton p={p} q={q} hidden={always} />
+            <Btn kind="danger" label={t("needsYou.permission.deny")} a11y={t("needsYou.permission.denyA11y", { subject: q.subject ?? "" })} disabled={p.locked || !!busy} onPress={() => void p.send(repo, key, () => p.respond({ repo, run: q.run, request: q.request, answer: "deny" }), t("needsYou.permission.denied"))} />
+          </>
+        }
+        discuss={<CardDiscussButton p={p} subject={permissionSubject(q, who)} />}
+      />
       <EntryEditor p={p} q={q} />
     </Row>
   );
@@ -485,13 +506,13 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   const f = d.facts;
   const factLines = d.kind !== "rule-gap" && d.kind !== "host-fault" ? decisionFactLines(f, getLanguage(), t) : [];
   const rec = d.recommendation;
-  // Comparable choices stay open with their effect, pros and cons beside their own control. Fixed engine options
-  // (Reply, Park, Give up, Use my session, Close issue as not planned) sit in one wrapping row of quiet buttons, each
-  // with its effect in its accessible label and as a hover tooltip. Give up and Close keep their own confirmation, and
-  // Close is never the primary choice.
-  const { choices, workflow, closeOption, primary } = groupDecisionOptions(d.options, rec?.option ?? null);
-  // Reply sits in the letter row of a card with bubbles, so the quiet row leaves it out there.
-  const engineOptions = [...workflow.filter((o) => !(usesChoiceBubbles(d, choices) && o.id === "reply")), ...(closeOption ? [closeOption] : [])];
+  // Comparable choices render as pressable bubbles with their effect, pros and cons. Fixed engine options
+  // (Reply, Park, Give up, Use my session, Close issue as not planned) sit in the one action row with danger actions
+  // (Give up, then Close) last. Give up and Close keep their own confirmation, and Close is never the primary choice.
+  const { choices, workflow, closeOption } = groupDecisionOptions(d.options, rec?.option ?? null);
+  // Every decision card with choices shows pressable lettered bubbles. Its Reply option moves to Reply other in the action row.
+  const bubbles = usesChoiceBubbles(d, choices);
+  const engineOptions = orderEngineOptions([...workflow.filter((o) => !(bubbles && o.id === "reply")), ...(closeOption ? [closeOption] : [])]);
   // The recommendation marks one rendered option and shows its reason one time under it, never on the close option.
   const marked = rec && rec.option !== closeOption?.id && [...choices, ...workflow].some((o) => o.id === rec.option) ? rec : null;
   const recommendedWorkflow = marked ? workflow.find((o) => o.id === marked.option) ?? null : null;
@@ -499,8 +520,6 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // the status shows it no more, not in its line and not in the accessible name of its tag.
   const noteShownByMark = hideNoteForMark(p.status?.note, marked);
   const sup = useSupervisorRow(p.status && noteShownByMark ? { ...p.status, note: null } : p.status);
-  // Every decision card with choices shows lettered bubbles and one row of letter buttons. Its Reply moves into that row as Reply other.
-  const bubbles = usesChoiceBubbles(d, choices);
   const letters = choiceLetters(choices);
   const replyOption = bubbles ? workflow.find((o) => o.id === "reply") ?? null : null;
   const detailsOpen = Boolean(openDetails[key]);
@@ -569,10 +588,15 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
   // The run shows one time in the details: the run of the decision, else the run that failed.
   const runId = d.run ?? f?.failure?.run ?? null;
   const reasonLine = f?.failure ? [f.failure.summary, f.failure.error].filter(Boolean).join(" · ") : "";
-  // The two agent buttons sit at the right end of the option row on every width.
+  // The trailing controls sit at the right end of the one action row in fixed order: Details, Open chat, Start discussion.
   // A decision card keeps `apm.decision.discuss`: the server gives both RPCs one session key.
-  const discussBtn = p.openAgent ? <CardDiscussButton p={p} subject={d.id} start={() => discuss({ repo, id: d.id })} pushRight={false} /> : null;
+  const discussBtn = p.openAgent ? <CardDiscussButton p={p} subject={d.id} start={() => discuss({ repo, id: d.id })} /> : null;
   const chatBtn = d.agentId && p.openAgent ? <Btn kind="quiet" icon="SquareArrowOutUpRight" label={t("needsYou.openChat")} a11y={t("needsYou.openChatFor", { name: d.id })} onPress={() => p.openAgent!(d.agentId!)} /> : null;
+  const detailsBtn = (
+    <Btn kind="quiet" iconRight={detailsOpen ? "ChevronDown" : "ChevronRight"} expanded={detailsOpen} label={t("needsYou.decision.details")}
+      a11y={t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}
+      onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />
+  );
   // One engine option as a quiet button: its effect is the accessible description and the web tooltip. Give up and Close
   // use the danger text color and ask to confirm first; a tap arms the confirm block that takes the row's place.
   const confirmerOf = (o: DecisionOption) => {
@@ -610,11 +634,23 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
     const label = armedOption ? cancelConfirmA11y(armedOption) : answerA11y(before!, recommendedWorkflow?.id === before!.id);
     refocusIfLost(label, (globalThis as { document?: FocusDoc }).document, cssEscaper(globalThis))?.focus();
   }, [armedOption?.id]); // eslint-disable-line react-hooks/exhaustive-deps -- the labels are read once, when the armed option changes
-  const hasRow = Boolean(engineOptions.length || discussBtn || chatBtn);
+  const primaryActions = (
+    <>
+      {bubbles && replyOption ? (
+        <Btn kind="quiet" label={t("needsYou.decision.replyOther")} a11y={answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))} title={renderedEffect(replyOption)} disabled={p.locked || !!busy}
+          onPress={() => answer(replyOption)} />
+      ) : null}
+      {bubbles && d.kind === "ask" ? (
+        <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy || !!noting}
+          onPress={() => { if (noteOnly) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: "" }); }} />
+      ) : null}
+      {armedOption ? null : engineOptions.map(engineButton)}
+    </>
+  );
   return (
-    <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} tag={p.tag} {...sup}
+    <Row first={p.first} icon={d.maintainerOnly ? "ShieldAlert" : "CircleHelp"} iconColor={d.maintainerOnly ? c.statusWarning : c.foreground} iconLabel={d.maintainerOnly ? t("needsYou.decision.maintainerOnly") : undefined} tag={p.tag} {...sup}
       title={p.strong(who)}
-      meta={p.tagged([d.maintainerOnly ? t("needsYou.decision.maintainerOnly") : null, ago(d.at, p.now, t)].filter(Boolean).join(" · "))}>
+      meta={p.tagged(ago(d.at, p.now, t))}>
       {/* An escalated status carries the recommendation's reason as its note. Hide it only when a visible choice shows the same reason. */}
       {noteShownByMark ? null : <SupervisorNote p={p} />}
       <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
@@ -632,37 +668,25 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
         ) : null}
         {bubbles ? (
           <>
-            <ChoiceBubbles choices={choices} marked={marked} labelOf={optionLabel} effectOf={renderedEffect} />
+            <ChoiceBubbles
+              choices={choices}
+              marked={marked}
+              labelOf={optionLabel}
+              effectOf={renderedEffect}
+              a11yOf={(o) => answerA11y(o, marked?.option === o.id)}
+              titleOf={renderedEffect}
+              disabled={(o) => p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
+              onPress={answer}
+            />
             {marked && replyOption && recommendedWorkflow === replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(replyOption)} /> : null}
-            <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>
-              {choices.map((o) => (
-                <Btn key={o.id} kind={primary?.id === o.id ? "accent" : "quiet"} label={letters.get(o.id) ?? o.id} a11y={answerA11y(o, marked?.option === o.id)} title={renderedEffect(o)} disabled={p.locked || !!busy || (ruleGap && !ruleGapDecideInput(d, o.id, patternDraft))}
-                  onPress={() => answer(o)} />
-              ))}
-              {replyOption ? (
-                <Btn kind="quiet" label={t("needsYou.decision.replyOther")} a11y={answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))} title={renderedEffect(replyOption)} disabled={p.locked || !!busy}
-                  onPress={() => answer(replyOption)} />
-              ) : null}
-              {d.kind === "ask" ? (
-                <Btn kind="quiet" icon="MessageSquare" label={t("needsYou.decision.addNote")} a11y={t("needsYou.decision.addNoteA11y", { id: d.id })} expanded={noteOnly} disabled={p.locked || !!busy || !!noting}
-                  onPress={() => { if (noteOnly) { setNoteFor(null); setNote(""); return; } setNote(""); setNoteFor({ key, option: "" }); }} />
-              ) : null}
-            </View>
           </>
         ) : null}
+        {marked && recommendedWorkflow && recommendedWorkflow !== replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /> : null}
+        {armedOption ? confirmBlock(armedOption) : null}
       </View>
       {p.failure(repo, key)}
       <CardDiscussError p={p} />
-      {hasRow ? (
-        <View style={{ gap: space[2], paddingLeft: space[7] - space[1] }}>
-          {marked && recommendedWorkflow && recommendedWorkflow !== replyOption ? <RecommendedMark rec={marked} marked option={optionLabel(recommendedWorkflow)} /> : null}
-          {armedOption ? confirmBlock(armedOption) : null}
-          <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] }}>
-            {armedOption ? null : engineOptions.map(engineButton)}
-            {discussBtn || chatBtn ? <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[1], marginLeft: "auto" }}>{discussBtn}{chatBtn}</View> : null}
-          </View>
-        </View>
-      ) : null}
+      <CardActions primary={primaryActions} details={detailsBtn} chat={chatBtn} discuss={discussBtn} />
       {noting || noteOnly ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: space[2] }}>
           <TextInput key={`${key}:${noting?.id ?? "note"}`} multiline autoFocus defaultValue={note} onChangeText={setNote} accessibilityLabel={noteLabel} placeholder={notePlaceholder()} textAlignVertical="top"
@@ -676,7 +700,6 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
           </>)}
         </View>
       ) : null}
-      {p.actions(<Btn kind="quiet" iconRight={detailsOpen ? "ChevronDown" : "ChevronRight"} expanded={detailsOpen} label={t("needsYou.decision.details")} a11y={t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })} onPress={() => setOpenDetails((prev) => ({ ...prev, [key]: !prev[key] }))} />)}
       {detailsOpen ? (
         <View style={{ paddingLeft: space[7] - space[1], gap: optical }}>
           <Meta text={t("needsYou.decision.id", { id: d.id })} />
@@ -701,7 +724,7 @@ function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
   const t = useT();
   const open = <Btn kind="quiet" label={t("needsYou.openReview")} a11y={t("needsYou.openReviewOf", { n: e.pr })} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, t))} meta={p.tagged(holdMeta(e, t))} right={<><CardDiscussButton p={p} subject={`#${e.pr}`} pushRight={false} />{open}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
+  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, t))} meta={p.tagged(holdMeta(e, t))} right={<>{open}<View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${e.pr}`} /></View></>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A PR that waits on the maintainer's review: `#n title`, the server's reason and issue, and Review. The reason already covers a hold.
@@ -710,7 +733,7 @@ function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const t = useT();
   const review = <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={<><CardDiscussButton p={p} subject={`#${it.pr}`} pushRight={false} />{review}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={<>{review}<View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${it.pr}`} /></View></>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A follow-up report that needs the maintainer: the follow-up's title, its status and age, the action, and Report. Report takes
@@ -723,7 +746,7 @@ function FollowUpCard({ p, it }: { p: CardEnv; it: FollowUpItem }) {
   const open = <Btn kind="secondary" label={t("needsYou.followUp.report")} a11y={t("needsYou.followUp.reportA11y", { title: it.followUp.title })} onPress={() => p.openFollowUp(p.repo, it.followUp.id, it.key, it.report.at)} />;
   return (
     <Row first={p.first} icon={done ? "CircleCheck" : "TriangleAlert"} iconColor={done ? c.statusSuccess : c.statusWarning} tag={p.tag} {...sup} title={p.strong(it.followUp.title)}
-      meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={<><CardDiscussButton p={p} subject={it.followUp.title} pushRight={false} />{open}</>}>
+      meta={p.tagged([statusText(it.report.status, t), ago(it.report.at, p.now, t)].join(" · "))} right={<>{open}<View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={it.followUp.title} /></View></>}>
       {it.report.action ? <View style={{ paddingLeft: space[7] - space[1] }}><Meta text={it.report.action} /></View> : null}
       <CardDiscussError p={p} />
     </Row>

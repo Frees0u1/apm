@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createI18n, t, type Catalog } from "../client/i18n/index.ts";
 import { mergeSharedCatalogs } from "../client/i18n/catalogs/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
+import { allowsText, choiceDecideInput, choiceLetters, clearsNote, decisionFactLines, decisionQuestion, decisionTitleText, displayOptionLabel, groupDecisionOptions, orderEngineOptions, recAttribution, usesChoiceBubbles } from "../client/recommendation.ts";
 import sharedEn from "../shared/i18n/catalogs/en.mjs";
 import sharedZhCN from "../shared/i18n/catalogs/zh-CN.mjs";
 import { decisionSchema } from "../shared/panel.ts";
@@ -30,31 +30,33 @@ test("decisionFactLines: engine prose shows on an English board and its line is 
   assert.deepEqual(decisionFactLines(facts, "en-GB", t), ["original the profile's choice when the run starts", "proposed claude", "quota codex available"]);
 });
 
-test("DecisionCard renders choices as bubbles and engine options in one row of quiet buttons with no toggle and no Info icon", () => {
+test("DecisionCard renders choices as pressable bubbles and one aligned action row with danger last and no Info icon", () => {
   const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
+  const bubbles = readFileSync(new URL("../client/ChoiceBubbles.tsx", import.meta.url), "utf8");
   const kit = readFileSync(new URL("../client/kit.tsx", import.meta.url), "utf8");
-  assert.match(src, /<ChoiceBubbles choices=\{choices\} marked=\{marked\} labelOf=\{optionLabel\} effectOf=\{renderedEffect\} \/>/);
+  assert.match(src, /<ChoiceBubbles\s+choices=\{choices\}\s+marked=\{marked\}\s+labelOf=\{optionLabel\}\s+effectOf=\{renderedEffect\}\s+a11yOf=\{\(o\) => answerA11y\(o, marked\?\.option === o\.id\)\}\s+titleOf=\{renderedEffect\}\s+disabled=\{\(o\) => p\.locked \|\| !!busy \|\| \(ruleGap && !ruleGapDecideInput\(d, o\.id, patternDraft\)\)\}\s+onPress=\{answer\}/);
+  assert.match(bubbles, /accessibilityRole="button"/);
+  assert.match(bubbles, /accessibilityLabel=\{a11yOf\(o\)\}/);
   assert.doesNotMatch(src, /renderOptions|optionBody|decisionOptionParts/);
   assert.doesNotMatch(src, /<Meta text="Workflow" \/>/);
-  // Engine options sit in one wrapping row of quiet buttons with no toggle and no Info icon. Each keeps its effect in its
-  // accessible label and as a hover tooltip (Btn title). A recommended workflow option is named in the mark above the row.
+  // Engine options sit in the one action row as quiet buttons with no toggle and no Info icon, ordered with danger last.
   assert.doesNotMatch(src, /openMenu|setOpenMenu|openInfo|showActions|hideActions|whatDoes|yoursOnly|name="Info"|icon="Info"/);
+  assert.match(src, /orderEngineOptions\(\[\.\.\.workflow\.filter/);
   assert.match(src, /<Btn key=\{o\.id\} kind="quiet" tone=\{confirms \? "danger" : undefined\} label=\{optionLabel\(o\)\} a11y=\{answerA11y\(o, recommendedWorkflow\?\.id === o\.id\)\} title=\{renderedEffect\(o\)\}/);
   assert.match(src, /<RecommendedMark rec=\{marked\} marked option=\{optionLabel\(recommendedWorkflow\)\} \/>/);
-  // Only the primary choice is filled; the other choices are quiet.
-  assert.match(src, /kind=\{primary\?\.id === o\.id \? "accent" : "quiet"\}/);
-  // A tap on Give up or Close arms the confirm block, which replaces the row: the effect, a danger Confirm and Cancel.
+  // A tap on Give up or Close arms the confirm block above the action row and hides the engine buttons while trailing controls stay.
   assert.match(src, /\{armedOption \? confirmBlock\(armedOption\) : null\}/);
-  assert.match(src, /\{armedOption \? null : engineOptions\.map\(engineButton\)\}\s*\{discussBtn \|\| chatBtn \?/, "the agent buttons stay while the block is armed");
+  assert.match(src, /\{armedOption \? null : engineOptions\.map\(engineButton\)\}/);
+  assert.match(src, /<CardActions primary=\{primaryActions\} details=\{detailsBtn\} chat=\{chatBtn\} discuss=\{discussBtn\} \/>/);
   assert.match(src, /<View accessibilityLiveRegion="polite" style=\{\{ gap: space\[2\] \}\}>\s*<Text[^>]*>\{renderedEffect\(o\)\}/, "the confirm block is a live region");
   assert.match(src, /const disarm = \(\) => \{ confirmDrop\.clear\(\); confirmClose\.clear\(\); \};\s*const answer = \(o: DecisionOption\) => \{[^]*?disarm\(\);/, "an answer drops an armed confirm");
   assert.match(src, /refocusIfLost\(label, \(globalThis as \{ document\?: FocusDoc \}\)\.document, cssEscaper\(globalThis\)\)\?\.focus\(\)/, "focus moves to Cancel on arming and back to the option on disarming");
   assert.match(src, /armedOption \? cancelConfirmA11y\(armedOption\) : answerA11y\(before!/);
   assert.match(src, /<Btn kind="danger" label=\{t\("needsYou\.decision\.confirm"\)\}/);
-  // The agent buttons carry an icon and sit in the same row, and Details is the last control of the card.
+  // The trailing controls sit in CardActions in fixed order: Details, Open chat, Start discussion.
   assert.match(readFileSync(new URL("../client/CardDiscussButton.tsx", import.meta.url), "utf8"), /icon=\{DISCUSS_ICON\}/);
   assert.match(src, /icon="SquareArrowOutUpRight"/);
-  assert.ok(src.indexOf("{armedOption ? confirmBlock") < src.indexOf('t("needsYou.decision.details")'), "Details sits below every action");
+  assert.match(src, /\{details\}\s*\{chat\}\s*\{discuss\}/);
   assert.match(src, /const answerA11y = \(o: DecisionOption, recommended = false, shown = optionLabel\(o\)\) => withOwner\(o, t\(recommended \? "needsYou\.decision\.answerRecA11y" : "needsYou\.decision\.answerA11y"/);
   assert.match(src, /needsYou\.decision\.onlyYouA11y/);
   assert.match(kit, /title=\{p\.title\}/);
@@ -158,21 +160,43 @@ test("clearsNote: a sent answer from the note field clears it; a refused one or 
   assert.equal(clearsNote(true, false), false, "a reply draft is not the note");
 });
 
-test("DecisionCard shows choices as bubbles with one letter row, rule-gap Allow gate, Add note on asks only and one Reply other", () => {
+test("orderEngineOptions puts drop and close last regardless of their position in the record", () => {
+  const safe = [{ id: "block" }, { id: "mine" }, { id: "hold" }];
+  const drop = { id: "drop" };
+  const close = { id: "close" };
+  // Place drop and close at every possible index pair in the record.
+  for (let dIdx = 0; dIdx <= safe.length; dIdx++) {
+    for (let cIdx = 0; cIdx <= safe.length + 1; cIdx++) {
+      const list = [...safe];
+      list.splice(dIdx, 0, drop);
+      list.splice(cIdx, 0, close);
+      assert.deepEqual(
+        orderEngineOptions(list).map((o) => o.id),
+        ["block", "mine", "hold", "drop", "close"],
+        `drop at ${dIdx}, close at ${cIdx}`,
+      );
+    }
+  }
+  assert.deepEqual(orderEngineOptions([close, { id: "hold" }]).map((o) => o.id), ["hold", "close"]);
+  assert.deepEqual(orderEngineOptions([drop, { id: "park" }]).map((o) => o.id), ["park", "drop"]);
+});
+
+test("DecisionCard uses pressable bubbles with no letter row, rule-gap Allow gate, Add note on asks only and one Reply other", () => {
   const src = readFileSync(new URL("../client/NeedsYou.tsx", import.meta.url), "utf8");
   assert.match(src, /const bubbles = usesChoiceBubbles\(d, choices\)/);
-  assert.match(src, /label=\{letters\.get\(o\.id\) \?\? o\.id\} a11y=\{answerA11y\(o, marked\?\.option === o\.id\)\} title=\{renderedEffect\(o\)\} disabled=\{p\.locked \|\| !!busy \|\| \(ruleGap && !ruleGapDecideInput\(d, o\.id, patternDraft\)\)\}/, "a letter button answers with its option, names it, says when it is recommended and gates rule-gap Allow while the pattern is blank");
+  assert.doesNotMatch(src, /label=\{letters\.get\(o\.id\)/, "letter button row is removed");
+  assert.match(src, /disabled=\{\(o\) => p\.locked \|\| !!busy \|\| \(ruleGap && !ruleGapDecideInput\(d, o\.id, patternDraft\)\)\}/, "rule-gap Allow bubble is gated while the pattern is blank");
   assert.match(src, /a11y=\{answerA11y\(replyOption, recommendedWorkflow === replyOption, t\("needsYou\.decision\.replyOther"\)\)\}/, "the name of Reply other contains its visible text");
   assert.match(src, /\.then\(\(ok\) => \{\s*if \(clearsNote\(ok, noteOnly\)\)/, "the note clears only after a sent answer");
   assert.match(src, /if \(!noteOnly\) setNote\(""\);\s*return setNoteFor\(\{ key, option: o\.id \}\)/, "Reply other keeps the typed note as the start of the reply");
   assert.match(src, /decide\(\{ repo, id: d\.id, \.\.\.choiceDecideInput\(o\.id, note, noteOnly\) \}\)/, "the RPC carries the option id, never the letter");
   assert.match(src, /label=\{t\("needsYou\.decision\.replyOther"\)\}/);
   assert.equal(src.match(/needsYou\.decision\.addNote"/g)?.length, 1, "one Add note control");
-  assert.match(src, /\{d\.kind === "ask" \? \(\s*<Btn kind="quiet" icon="MessageSquare" label=\{t\("needsYou\.decision\.addNote"\)\}/, "Add note shows only on a worker ask");
+  assert.match(src, /\{bubbles && d\.kind === "ask" \? \(\s*<Btn kind="quiet" icon="MessageSquare" label=\{t\("needsYou\.decision\.addNote"\)\}/, "Add note shows only on a worker ask");
   assert.doesNotMatch(src, /addNoteFor|optionalNote\(/, "no per-option note icon");
-  assert.match(src, /usesChoiceBubbles\(d, choices\) && o\.id === "reply"/, "Reply moves into the letter row once");
+  assert.match(src, /!\(bubbles && o\.id === "reply"\)/, "Reply moves into the action row once");
   assert.match(src, /useSupervisorRow\(p\.status && noteShownByMark \? \{ \.\.\.p\.status, note: null \} : p\.status\)/, "the status tag drops a note that the mark shows");
-  assert.match(src, /\{marked && recommendedWorkflow && recommendedWorkflow !== replyOption \? <RecommendedMark/, "a recommended Reply other shows its mark above the row, not again below");
+  assert.match(src, /\{marked && recommendedWorkflow && recommendedWorkflow !== replyOption \? <RecommendedMark/, "a recommended Reply other shows its mark once, not again below");
 });
 
 test("a card with workflow options only has no primary choice", () => {
