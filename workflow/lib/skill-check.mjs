@@ -3,15 +3,82 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DEFAULT_DOC_PATHS } from "../../shared/config-schema.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { docSkillFor } from "./config.mjs";
 import { selfReviewSkill } from "./skill-names.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { resolveProvider } from "./providers.mjs";
 
-// A repository document (the files the docSkills rule covers) and its language tag: README.zh-CN.md -> zh-CN.
-const DOC = [/^docs\//, /^workflow\/spec\//, /^README[^/]*$/i, /^CONTRIBUTING[^/]*\.md$/i, /^skills\/[^/]+\/SKILL\.md$/, /^agents\/[^/]+\.md$/];
-export const isRepositoryDocument = (file) => DOC.some((re) => re.test(file));
+export { DEFAULT_DOC_PATHS };
+
+export function docPathsOf(config) {
+  return Array.isArray(config?.docPaths) ? config.docPaths : DEFAULT_DOC_PATHS;
+}
+
+const REGEXP_SPECIAL = /[.+^$()|\\\]}]/;
+
+// Host-independent, case-sensitive, dot-aware POSIX glob matcher: avoids Node's matchesGlob macOS nocase quirk on
+// wildcard segments and matches hidden entries (such as docs/.vitepress/config.md) under `**` and `*`.
+function matchDocGlob(rel, glob) {
+  let out = "^";
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === "*") {
+      if (glob[i + 1] === "*") {
+        if (glob[i + 2] === "/") {
+          out += "(?:.+/)?";
+          i += 2;
+        } else if (i > 0 && glob[i - 1] === "/" && i + 2 === glob.length) {
+          out += ".+";
+          i += 1;
+        } else {
+          out += ".*";
+          i += 1;
+        }
+      } else {
+        out += "[^/]*";
+      }
+    } else if (ch === "?") {
+      out += "[^/]";
+    } else if (ch === "[") {
+      const end = glob.indexOf("]", i + 1);
+      if (end > i + 1) {
+        let body = glob.slice(i + 1, end);
+        if (body.startsWith("!")) body = "^" + body.slice(1);
+        out += `[${body.replace(/\\/g, "\\\\")}]`;
+        i = end;
+      } else {
+        out += "\\[";
+      }
+    } else if (ch === "{") {
+      const end = glob.indexOf("}", i + 1);
+      if (end > i + 1) {
+        const alts = glob.slice(i + 1, end).split(",").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        out += `(?:${alts.join("|")})`;
+        i = end;
+      } else {
+        out += "\\{";
+      }
+    } else if (REGEXP_SPECIAL.test(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  try {
+    return new RegExp(`${out}$`).test(rel);
+  } catch {
+    return false;
+  }
+}
+
+// A repository document (the files matched by docPaths) and its language tag: README.zh-CN.md -> zh-CN.
+export function isRepositoryDocument(file, docPaths = DEFAULT_DOC_PATHS) {
+  if (typeof file !== "string" || !file) return false;
+  const rel = file.replaceAll("\\", "/").replace(/^\.\//, "");
+  return docPaths.some((glob) => typeof glob === "string" && glob && matchDocGlob(rel, glob));
+}
 export function languageOf(file, fallback) {
   const m = /\.([a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)\.(?:md|mdx|txt)$/.exec(path.posix.basename(file));
   return m ? m[1] : fallback;
@@ -27,7 +94,8 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
   };
   if (design) add(config.designSkills?.primary, "Design work requires the design primary skill");
   const fallback = config.submit?.language || "en";
-  for (const file of files.filter(isRepositoryDocument)) {
+  const docPaths = docPathsOf(config);
+  for (const file of files.filter((f) => isRepositoryDocument(f, docPaths))) {
     const language = languageOf(file, fallback);
     add(docSkillFor(config.docSkills, language), `${file} is a repository document (${language || "no language"})`);
   }
@@ -86,13 +154,16 @@ export function skillsReport({ config, gh, pr, json = false, runsOf }) {
 
 // The skills an implementer is told to load: the design primary skill (Design issues) and each configured doc skill,
 // each only when it is configured and not known to be missing from the provider (installed true, or unknown for a plugin
-// skill: skillCheck counts those as missing when not loaded, so the prompt must name them). { design, docs: { language: skill } }.
+// skill: skillCheck counts those as missing when not loaded, so the prompt must name them). { design, docs: { language: skill }, docPaths }.
 export function skillHints({ config, provider, design = false, root = config.root }) {
   const installed = installedIn(skillDirs(config, provider, root));
   const keep = (name) => (name && installed(name) !== false ? name : null);
+  const docPaths = docPathsOf(config);
   const docs = {};
-  for (const [language, name] of Object.entries(config.docSkills ?? {})) if (keep(name)) docs[language] = name;
-  return { design: design ? keep(config.designSkills?.primary) : null, docs };
+  if (docPaths.length) {
+    for (const [language, name] of Object.entries(config.docSkills ?? {})) if (keep(name)) docs[language] = name;
+  }
+  return { design: design ? keep(config.designSkills?.primary) : null, docs, docPaths };
 }
 
 const expandHome = (p) => {

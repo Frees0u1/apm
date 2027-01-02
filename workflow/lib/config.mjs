@@ -9,7 +9,8 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { DEFAULT_ASSET_BRANCH, assetBranchErrors, applyRenamedKeys, DEFAULT_CRITICAL_PATHS, guidanceErrors, KNOWN_PROVIDERS, kitDefaults, SCHEMA } from "../../shared/config-schema.mjs";
+import { DEFAULT_ASSET_BRANCH, assetBranchErrors, applyRenamedKeys, DEFAULT_CRITICAL_PATHS, DEFAULT_DOC_PATHS, guidanceErrors, KNOWN_PROVIDERS, kitDefaults, SCHEMA } from "../../shared/config-schema.mjs";
+import { safeRelPath } from "../../shared/safe-rel-path.mjs";
 import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
@@ -73,6 +74,7 @@ const DEFAULTS = {
   verification: [],
   designSkills: { primary: "", secondary: [] },
   docSkills: {},
+  docPaths: DEFAULT_DOC_PATHS,
   selfReview: kitDefaults(SCHEMA.fields.selfReview),
   schedule: { jobs: [], intervalMinutes: 10, reloadStalledPlugin: true },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
@@ -385,6 +387,11 @@ function checkSkills(c, raw, errors) {
     }
   if (raw.selfReview !== undefined && !isObj(raw.selfReview)) errors.push("selfReview: a mapping with {enabled: true|false}");
   else if (typeof c.selfReview.enabled !== "boolean") errors.push("selfReview.enabled: use true or false");
+  if (!strList(c.docPaths)) errors.push("docPaths: a list of repository-relative globs");
+  else
+    c.docPaths.forEach((p, i) => {
+      if (!p.trim() || !safeRelPath(p)) errors.push(`docPaths[${i}]: "${p}" must be a non-empty relative glob inside the repository (no absolute paths, .., or .git)`);
+    });
 
   if (!selfReviewSkill(c)) {
     errors.push("selfReview.skill: use an exact skill name such as team-review or team:review");
