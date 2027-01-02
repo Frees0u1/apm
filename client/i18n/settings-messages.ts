@@ -243,6 +243,7 @@ export const settingsMessages = {
   "settings.perm.fixedNote": "The role and where it is saved stay on an edit.",
   "settings.perm.grantNote": "An old grant stays an allow.",
   "settings.perm.err.match": "Enter a pattern.",
+  "settings.perm.err.localCommandPrefix": "A local pattern has no \"command \" prefix. Use \"{glob}\".",
   "settings.perm.err.repoRole": "A repository entry names one role, not all roles.",
   "settings.perm.err.repoExpiry": "A repository entry has no expiry.",
   "settings.perm.save": "Save entry",

@@ -107,6 +107,64 @@ test("edit: changes match, decision, until and reason; --no-until and --no-reaso
   assert.match(entryEdit(store, e.id, { decision: "allow" }).out, /^edited /);
 });
 
+test("command prefix: a local glob entry refuses `command ` on add and edit, names the bare glob and writes nothing (#2880)", () => {
+  const { store, exampleFile } = setup();
+  const local = add(store, { role: "implementer", match: "rm *", decision: "deny", json: true }).json;
+  store.addGrant({ role: "implementer", pattern: "cat *", by: "alice" });
+  const grant = store.grants()[0];
+  const snapshot = () => [read(exampleFile), read(store.permissionsFile)];
+  const before = snapshot();
+  assert.throws(() => add(store, { role: "implementer", match: "  command npm view *", decision: "allow" }), /"npm view \*"[^]*--scope repo/);
+  assert.throws(() => entryEdit(store, local.id, { by: "alice", match: "command rm *" }), /"rm \*"/);
+  assert.throws(() => entryEdit(store, grant.id, { by: "alice", match: "command cat *" }), /"cat \*"/);
+  assert.deepEqual(snapshot(), before);
+  // A glob that merely contains the word stays valid, and so does the shell builtin `command -v`.
+  assert.ok(add(store, { role: "implementer", match: "commandline *", decision: "allow", json: true }).json.id);
+  assert.ok(add(store, { role: "implementer", match: "command -v *", decision: "deny", json: true }).json.id);
+  // The legacy grant command refuses the prefix too.
+  const grantBefore = snapshot();
+  assert.throws(() => grantAdd(store, { role: "implementer", pattern: "command npm *", by: "alice" }), /"npm \*"/);
+  assert.deepEqual(snapshot(), grantBefore);
+  assert.ok(grantAdd(store, { role: "implementer", pattern: "command -v *", by: "alice" }).out);
+});
+
+test("command prefix: --scope repo and edits of a rule keep `command <glob>` (#2880)", () => {
+  const { store } = setup();
+  const r = add(store, { role: "implementer", match: "command npm view *", decision: "ask", scope: "repo", json: true }).json;
+  assert.equal(r.match, "command npm view *");
+  const edited = entryEdit(store, "keep-log", { by: "alice", match: "command git log -1", json: true }).json;
+  assert.equal(edited.match, "command git log -1");
+});
+
+test("command prefix: an old local entry loads unchanged, warns on list only, and other edits still work (#2880)", () => {
+  const { store } = setup(CLEAN);
+  fs.mkdirSync(path.dirname(store.permissionsFile), { recursive: true });
+  fs.writeFileSync(store.permissionsFile, [
+    "entries:",
+    "  - { id: old-1, role: implementer, pattern: \"command npm view *\", decision: allow, by: alice, at: \"2026-12-01T00:00:00Z\" }",
+    "  - { id: ok-1, role: implementer, pattern: \"rm *\", decision: deny, by: alice, at: \"2026-12-01T00:00:00Z\" }",
+    "",
+  ].join("\n"));
+  const before = read(store.permissionsFile);
+  const text = entryList(store);
+  assert.equal(text.warn.split("\n").length, 1);
+  assert.match(text.warn, /old-1/);
+  assert.match(text.warn, /"npm view \*"/);
+  assert.ok(!/ok-1/.test(text.warn));
+  assert.ok(!text.out.includes("warning"));
+  const json = entryList(store, { json: true });
+  assert.match(json.warn, /old-1/);
+  assert.ok(json.json.find((e) => e.id === "old-1"));
+  assert.equal(read(store.permissionsFile), before);
+  assert.equal(entryEdit(store, "ok-1", { by: "alice", reason: "still works", json: true }).json.reason, "still works");
+  // An edit that keeps the old match is not blocked; one that sets a prefixed match is.
+  assert.equal(entryEdit(store, "old-1", { by: "alice", reason: "later", json: true }).json.reason, "later");
+  assert.throws(() => entryEdit(store, "old-1", { by: "alice", match: "command npm ls *" }), /"npm ls \*"/);
+  // The fix the warning names works.
+  assert.equal(entryEdit(store, "old-1", { by: "alice", match: "npm view *", json: true }).json.match, "npm view *");
+  assert.equal(entryList(store).warn, undefined);
+});
+
 test("edit: each invalid edit throws and leaves every file unchanged", () => {
   const { store, exampleFile } = setup();
   const local = add(store, { role: "implementer", match: "rm *", decision: "deny", json: true }).json;

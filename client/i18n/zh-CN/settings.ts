@@ -226,6 +226,7 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.perm.fixedNote": "编辑时，角色和保存位置不变。",
   "settings.perm.grantNote": "旧的授权仍然是“允许”。",
   "settings.perm.err.match": "请输入模式。",
+  "settings.perm.err.localCommandPrefix": "本机模式不带 “command ” 前缀，请改为 “{glob}”。",
   "settings.perm.err.repoRole": "仓库条目只能指定一个角色，不能用于所有角色。",
   "settings.perm.err.repoExpiry": "仓库条目没有有效期。",
   "settings.perm.save": "保存条目",
