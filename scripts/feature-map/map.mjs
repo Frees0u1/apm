@@ -52,7 +52,7 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
-  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An approved PR row has the Approved stamp behind it (not a control; docs/design.md 2.3.2a). An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit." },
+  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An approved PR row has the Approved stamp behind it (not a control; docs/design.md 2.3.2a). An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text." },
   { view: "In flight row", file: "InFlight.tsx", component: "ExpandControl", controls: [["Show or hide details", "{label}"]], note: "A 44 px column at the right edge of a PR row that has facts. It opens the details: one line for each tag group, with the full texts and the clearing condition." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
@@ -139,6 +139,7 @@ export const GROUPS = [
       ["Send", '{t("review.sheet.sendA11y", { n: pr.number })}'],
       ["Cancel revise", '{t("review.sheet.cancelRevise")}'],    ],
   },
+  { view: "Review sheet", file: "ReviewBoard.tsx", component: "Summary", note: "The facts box names the checks result and the verifier verdict one time. The summary below it lists the checks only when a check failed or runs: failing checks first, then running ones, then passing ones. When every check passed, a quiet Details button opens and closes the list. The Latest verdict section shows only when the verifier comment adds findings (a failing or needs-user report, a passing report with Blocking or Nits items, or a custom comment), or as a translated word when the facts box has no Verifier chip.", controls: [["Check details", '{t(checksOpen ? "review.sheet.hideCheckDetailsA11y" : "review.sheet.showCheckDetailsA11y")}']] },
   { view: "Review sheet images", file: "PrImages.tsx", component: "Thumb", note: "The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. The images keep the groups of the body: a table shows as rows of cells under their column labels, and the other images as thumbnails under their heading. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.", controls: [["Image thumbnail", "{name}"]] },
   { view: "Review sheet images", file: "PrImages.tsx", component: "LinkImage", controls: [["Image link", '{t("review.images.linkA11y", { name })}']] },
   { view: "Image viewer", file: "ImageViewer.tsx", component: "Glass", note: "The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Previous, Next and the arrow keys move between images in the order on screen. The top bar names the column and the row of a table image, and the group. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.", controls: [["Viewer button", "{p.label}"]] },
@@ -254,7 +255,7 @@ export const GROUPS = [
 
   // ── APM ──────────────────────────────────────────────────────
   { view: "Supervisor outbox", file: "SupervisorOutbox.tsx", component: "SupervisorOutbox", controls: [["Outbox button", "{label}"]], sheets: [["Outbox sheet", '{t("supervisor.outbox.title")}']] },
-  { view: "APM row", file: "panel-kit.tsx", component: "Row", controls: [["Row", "{p.label}"]] },
+  { view: "APM row", file: "panel-kit.tsx", component: "Row", note: "**APM › Supervisor says** uses this row for `Now`, `Stuck` and `Needs you`, with the label first. Parts with no content fold into one **Nothing** row.", controls: [["Row", "{p.label}"]] },
   { view: "Engine banners", file: "EngineBanners.tsx", component: "EngineBanners", controls: [["Copy the fix", '{t("engine.banner.copyFix")}'], ["Create new supervisor", '{t("engine.banner.createSupervisorA11y")}'], ["Bind this chat", '{t("engine.banner.bindChatA11y")}']] },
   { view: "Engine control", file: "EngineChips.tsx", component: "EngineChips", controls: [["Attention chip", '{t(ACTION_A11Y[action], { label: x.label })}']] },
   {
@@ -314,7 +315,7 @@ export const GROUPS = [
   },
 
   // ── APM settings ─────────────────────────────────────────────
-  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", note: "The Run settings section of Settings.", controls: [["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
+  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", note: "The Run settings section of Settings. Each row shows a plain label with the config key below it as a muted monospace line. The source badge does not show for a value from the kit default.", controls: [["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
   {
     view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", '{t("settings.apm.discardTitle", { count: leaving?.n ?? 0 })}']],
     controls: [["Keep editing", '{t("settings.apm.keepEditing")}'], ["Discard", '{action ?? t("settings.apm.discardLeave")}']],
@@ -389,9 +390,10 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
-    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
+    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Repository and Kit group read-only rows by purpose with a group info tip on each heading and one tab-level file and change-path header. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
     controls: [["Open About", '{t("settings.board.aboutA11y")}'], ["Groups", '{t("settings.level.a11y")}'], ["Machine sections", '{t("settings.section.a11y")}']],
   },
+  { view: "Settings", file: "SettingsLevels.tsx", component: "GroupTip", controls: [["Group info tip", "(no label)"]] },
   { view: "Settings", file: "SettingsView.tsx", component: "BackButton", controls: [["Back", '{toAbout ? t("settings.backAboutA11y") : t("settings.backA11y")}']] },
   {
     view: "Settings", file: "SettingsView.tsx", component: "RepoSwitch", sheets: [["Settings repository sheet", '{t("settings.board.chooseRepos")}']],

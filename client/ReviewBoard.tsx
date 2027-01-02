@@ -31,6 +31,7 @@ import { useHandBack } from "./HandBack";
 import { SUMMARY_STALE_MS, useUserRefresh } from "./refresh";
 import { PrAgents, usePrAgents } from "./Stats";
 import { age, approvalConfirmation, canRetryAct, formatSummaryCheck, formatSummaryStats, neededPreview, reviewsWhileVerifying, stageOf } from "./format";
+import { hasAttentionCheck, orderSummaryChecks, verdictSummaryDisplay } from "./review-summary";
 import { ChecksChip, VerdictChip, verdictShown } from "./ReviewChips";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY, SupervisorDay } from "./SupervisorDay";
 import { stateFamily } from "./tint";
@@ -350,9 +351,11 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   // The confirm grows from the pressed button on `glide`: its notice enters with it.
   const noticeShown = confirming && confirm.warning;
   const notice = useEnter(noticeShown, { reduceMotion });
+  // The Verifier chip shows when the PR has a verdict; the summary then leaves the verdict word out.
+  const chipShown = verdictShown(pr) && pr.verdict !== null;
   const facts: { labelKey: MessageKey; value: ReactNode }[] = [
-    { labelKey: "review.sheet.checks", value: <ChecksChip pr={pr} /> },
-    ...(verdictShown(pr) ? [{ labelKey: "review.sheet.verifier" as const, value: <VerdictChip pr={pr} /> }] : []),
+    ...(pr.checks !== "none" ? [{ labelKey: "review.sheet.checks" as const, value: <ChecksChip pr={pr} /> }] : []),
+    ...(chipShown ? [{ labelKey: "review.sheet.verifier" as const, value: <VerdictChip pr={pr} /> }] : []),
     ...(sum.data ? [{ labelKey: "review.sheet.changes" as const, value: <Text style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{formatSummaryStats(sum.data.stats, t)}</Text> }] : []),
   ];
 
@@ -440,7 +443,7 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
 
   // The summary, its error with a retry, or a skeleton while it loads.
   const summaryArea = (): ReactNode => {
-    if (sum.data) return <Summary pr={pr} data={sum.data} gallery={gallery} onOpenImage={openImage} agents={<PrAgents data={agents.data} />} />;
+    if (sum.data) return <Summary pr={pr} data={sum.data} gallery={gallery} onOpenImage={openImage} chipShown={chipShown} agents={<PrAgents data={agents.data} />} />;
     if (sum.error) return <InlineError text={t("review.sheet.summaryFailed")} onRetry={() => void sum.refetch()} />;
     return <View style={{ gap: space[2] }}><Skeleton h={56} /><Skeleton h={56} /></View>;
   };
@@ -494,22 +497,35 @@ type SummaryData = Omit<PrSummary, "headSha">;
 
 const DESCRIPTION_MAX = 240;
 
-function Summary({ pr, data, gallery, onOpenImage, agents }: { pr: Pr; data: SummaryData; gallery: Gallery; onOpenImage(index: number): void; agents?: ReactNode }) {
+function Summary({ pr, data, gallery, onOpenImage, chipShown, agents }: { pr: Pr; data: SummaryData; gallery: Gallery; onOpenImage(index: number): void; chipShown: boolean; agents?: ReactNode }) {
   const { c } = useUi();
   const t = useT();
   const [fullHeight, setFullHeight] = useState(0);
+  const [checksOpen, setChecksOpen] = useState(false);
+  const verdict = verdictSummaryDisplay(data.verdict, chipShown);
+  // The facts box says "Checks passed". The list shows by itself only for a failed or running check.
+  const attention = hasAttentionCheck(data.checks, pr.checks);
+  const checks = orderSummaryChecks(data.checks);
   const mono = { fontFamily: MONO, fontSize: type.meta.fontSize } as const;
   return (
     <>
-      {data.verdict ? (
+      {verdict ? (
         <Section title={t("review.sheet.latestVerdict")}>
-          <View style={{ paddingLeft: space[2] + optical, borderLeftWidth: 2, borderColor: c.border }}><Markdown>{data.verdict}</Markdown></View>
+          {verdict.kind === "markdown"
+            ? <View style={{ paddingLeft: space[2] + optical, borderLeftWidth: 2, borderColor: c.border }}><Markdown>{verdict.text}</Markdown></View>
+            : <Text style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{t(verdict.key)}</Text>}
         </Section>
       ) : null}
-      {data.checks.length ? (
+      {data.checks.length && !attention ? (
+        <View style={{ alignItems: "flex-start" }}>
+          <Btn kind="quiet" iconRight={checksOpen ? "ChevronDown" : "ChevronRight"} expanded={checksOpen} label={t("review.sheet.checkDetails")}
+            a11y={t(checksOpen ? "review.sheet.hideCheckDetailsA11y" : "review.sheet.showCheckDetailsA11y")} onPress={() => setChecksOpen((o) => !o)} />
+        </View>
+      ) : null}
+      {data.checks.length && (attention || checksOpen) ? (
         <Section title={t("review.sheet.checks")}>
-          {data.checks.slice(0, 6).map((check, i) => <Text key={i} style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{formatSummaryCheck(check, t)}</Text>)}
-          {data.checks.length > 6 ? <MoreLink n={data.checks.length - 6} url={`${pr.url}/checks`} /> : null}
+          {checks.slice(0, 6).map((check, i) => <Text key={i} style={{ fontSize: type.meta.fontSize, color: c.foreground }}>{formatSummaryCheck(check, t)}</Text>)}
+          {checks.length > 6 ? <MoreLink n={checks.length - 6} url={`${pr.url}/checks`} /> : null}
         </Section>
       ) : null}
       <Section title={t("review.sheet.changes")}>

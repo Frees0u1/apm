@@ -235,3 +235,15 @@ test("verifier loop: after Approve anyway the gate passes that head only, and a 
   assert.equal(synced.verdict, OVERRIDDEN_VERDICT);
   assert.notEqual(synced.verdict, WAIVED_VERDICT);
 });
+
+test("verifierFailJob lists the Blocking item IDs, and a legacy run record keeps the old text", async (t) => {
+  const { verifierFailJob } = await import("../workflow/lib/engine/verifier-loop.mjs");
+  const s = setup(t);
+  const id = s.verify(1, "fail", sha("1"));
+  const run = listRuns(s.engine.state).find((r) => r.run === id);
+  const legacy = verifierFailJob(s.engine, run, run.result);
+  assert.doesNotMatch(legacy.text, /Blocking item IDs/);
+  const withIds = { ...run, findingOutcomes: [{ id: `${id}:b1`, status: "open" }, { id: `${id}:b2`, status: "open" }] };
+  assert.match(verifierFailJob(s.engine, withIds, run.result).text, new RegExp(`Blocking item IDs, in the order of the report: ${id}:b1, ${id}:b2\\.`));
+  assert.doesNotMatch(verifierFailJob(s.engine, { ...run, findingOutcomes: [] }, run.result).text, /Blocking item IDs/);
+});

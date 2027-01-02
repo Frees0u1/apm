@@ -9,6 +9,23 @@ export type InfoTipContent = {
   denominator: string;
 };
 
+export type GenericInfoTipContent = {
+  title: string;
+  rows: readonly (readonly [term: string, value: string])[];
+};
+
+export type InfoTipData = InfoTipContent | GenericInfoTipContent;
+
+export function infoTipRows(content: InfoTipData, t: Translate): readonly (readonly [string, string])[] {
+  if ("rows" in content) return content.rows;
+  return [
+    [t("kit.tipCounts"), content.counts],
+    [t("kit.tipSource"), content.source],
+    [t("kit.tipWindow"), content.window],
+    [t("kit.tipDenominator"), content.denominator],
+  ];
+}
+
 type TipStore = {
   current(): string | null;
   open(id: string): void;

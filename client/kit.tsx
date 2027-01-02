@@ -10,7 +10,7 @@ import { bannerRoles, MONO_LABEL_WIDTH, splitDottedKey } from "./apm-config-acti
 import { bannerLead, errorText } from "./format";
 import { useT } from "./i18n";
 import { linkKeyHandler, type KeyEv } from "./link-key";
-import { issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipContent } from "./info-tip";
+import { infoTipRows, issueLinkLabel, issueUrl, TIP_MARGIN, tipPanelWidth, tipStore, type InfoTipData } from "./info-tip";
 import { reduced, springTo, useAnimatedValue, useCountPop, useEnter, usePressScale } from "./motion";
 import { clampPercent, PERCENT_ACTION_STEP, PERCENT_MAX, PERCENT_MIN, percentAt, percentStep, SLIDER_THUMB, thumbCenter } from "./thresholds";
 import { hoverStep, linkColor } from "./tint";
@@ -520,13 +520,16 @@ export function Slot({ color, height = 64 }: { color: string; height?: number })
 
 // A titled card of setting rows on surface1 with hairline dividers. Rows divide themselves (SettingRow `first`) through the
 // group, so a row that is conditionally absent never leaves a stray line.
-export function SettingGroup({ title, aside, children }: { title: string; aside?: ReactNode; children: ReactNode }) {
+export function SettingGroup({ title, tip, aside, children }: { title: string; tip?: ReactNode; aside?: ReactNode; children: ReactNode }) {
   const { c } = useUi();
   const rows = (Array.isArray(children) ? children.flat(2) : [children]).filter((x) => x !== null && x !== false && x !== undefined);
   return (
     <View style={{ gap: space[2] }}>
       <View style={{ flexDirection: "row", alignItems: "center", gap: space[2], minHeight: 20 }}>
-        <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
+        <View style={{ flex: 1, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <Text accessibilityRole="header" style={{ flexShrink: 1, fontSize: type.section.fontSize, lineHeight: type.section.lineHeight, fontWeight: type.section.fontWeight, color: c.foreground }}>{title}</Text>
+          {tip}
+        </View>
         {aside}
       </View>
       <View style={{ backgroundColor: c.surface1, borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, overflow: "hidden" }}>
@@ -543,22 +546,39 @@ export function SettingGroup({ title, aside, children }: { title: string; aside?
 // (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
 // A monospace dotted label wraps only after a dot: on web a `wbr` break, on native nested text pieces.
 // Both add no copied character, so copying gives the exact key on every host.
-export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean }) {
-  const { c, compact } = useUi();
-  const dotted = p.mono && p.wrapLabel && p.label.includes(".");
-  const label = dotted ? (
-    <Text selectable numberOfLines={undefined} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: MONO }}>
+function DottedText({ text, style }: { text: string; style: object }) {
+  return (
+    <Text selectable numberOfLines={undefined} style={style}>
       {Platform.OS === "web"
-        ? splitDottedKey(p.label).map((seg, i, arr) => (
+        ? splitDottedKey(text).map((seg, i, arr) => (
           <Text key={i}>{seg}{i < arr.length - 1 ? createElement("wbr" as never) : null}</Text>
         ))
-        : splitDottedKey(p.label).map((seg, i) => (
+        : splitDottedKey(text).map((seg, i) => (
           <Text key={i}>{seg}</Text>
         ))}
     </Text>
-  ) : (
-    <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>
   );
+}
+
+// The label of a row. With `keyLine` (a plain label), the config key sits below it as a muted mono line (client/setting-labels.ts).
+function RowLabel(p: { label: string; mono?: boolean; wrapLabel?: boolean; keyLine?: string }) {
+  const { c } = useUi();
+  const body = { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground } as const;
+  if (p.keyLine) {
+    return (
+      <View style={{ gap: space[1] }}>
+        <Text numberOfLines={p.wrapLabel ? undefined : 2} style={body}>{p.label}</Text>
+        <DottedText text={p.keyLine} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted, fontFamily: MONO }} />
+      </View>
+    );
+  }
+  if (p.mono && p.wrapLabel && p.label.includes(".")) return <DottedText text={p.label} style={{ ...body, fontFamily: MONO }} />;
+  return <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ ...body, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>;
+}
+
+export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean; keyLine?: string }) {
+  const { compact } = useUi();
+  const label = <RowLabel label={p.label} mono={p.mono} wrapLabel={p.wrapLabel} keyLine={p.keyLine} />;
   const side = p.badge || p.trailing ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>{p.badge}{p.trailing}</View> : null;
   const below = p.error || p.note ? <View style={{ gap: space[1] }}>{p.note}{p.error ? <InlineError text={p.error} /> : null}</View> : null;
   if (compact) {
@@ -576,7 +596,7 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
   }
   return (
     <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[2] + optical, flexDirection: "row", alignItems: "center", gap: space[4] }}>
-      <View style={{ width: p.mono ? MONO_LABEL_WIDTH : 200, flexShrink: 0 }}>{label}</View>
+      <View style={{ width: p.mono || p.keyLine ? MONO_LABEL_WIDTH : 200, flexShrink: 0 }}>{label}</View>
       <View style={{ flex: 1, minWidth: 0, gap: space[1], alignItems: "flex-start" }}>{p.children}{below}</View>
       {side}
     </View>
@@ -699,7 +719,7 @@ export function AnchoredMenu({ anchor, onClose, label, children }: { anchor: { x
 // A circled "i" trigger that opens one anchored definition panel (docs/design.md 13.8).
 // Uses menuPlacement and the snap spring of AnchoredMenu (instant under reduce motion).
 // Closes on an outside press, Escape, a second press, another InfoTip opening, or unmount.
-export function InfoTip({ id, content }: { id?: string; content: InfoTipContent }) {
+export function InfoTip({ id, content }: { id?: string; content: InfoTipData }) {
   const inherited = useUi();
   const ui = useMemo(() => (inherited.c === inherited.base ? inherited : { ...inherited, c: inherited.base }), [inherited]);
   const win = useWindowDimensions();
@@ -743,12 +763,7 @@ export function InfoTip({ id, content }: { id?: string; content: InfoTipContent 
   const panelC = ui.c;
   const tipTouchReach = space[2] + optical;
   const label = t("kit.definitionA11y", { title: content.title });
-  const rows = [
-    [t("kit.tipCounts"), content.counts],
-    [t("kit.tipSource"), content.source],
-    [t("kit.tipWindow"), content.window],
-    [t("kit.tipDenominator"), content.denominator],
-  ] as const;
+  const rows = infoTipRows(content, t);
   return (
     <View ref={triggerRef} collapsable={false}>
       {/* On touch (phone web and native), expand Press to 44 x 44 with -10 margin so layout and the drawn 24 x 24 circle stay unchanged; react-native-web ignores hitSlop. */}
@@ -772,8 +787,8 @@ export function InfoTip({ id, content }: { id?: string; content: InfoTipContent 
                 style={[{ position: "absolute", left: place?.left ?? 0, top: place?.top ?? 0, width: panelWidth, padding: space[3], gap: space[2], borderRadius: radius.card, borderWidth: HAIRLINE, borderColor: panelC.border, backgroundColor: panelC.surface2, ...lift(panelC.surface0), opacity: place ? k : 0, transformOrigin: place?.from === "bottom" ? "100% 100%" : "100% 0%", transform: [{ scale: k.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) }] }]}>
                 <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "600", color: panelC.foreground }}>{content.title}</Text>
                 <View style={{ gap: space[1] + optical }}>
-                  {rows.map(([term, value]) => (
-                    <View key={term} style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
+                  {rows.map(([term, value], i) => (
+                    <View key={`${term}-${i}`} style={{ flexDirection: "row", alignItems: "flex-start", gap: space[2] }}>
                       <Text style={{ width: 84, flexShrink: 0, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: panelC.foregroundMuted }}>{term}</Text>
                       <Text style={{ flex: 1, minWidth: 0, fontSize: type.meta.fontSize, lineHeight: type.body.lineHeight, color: panelC.foreground }}>{value}</Text>
                     </View>
