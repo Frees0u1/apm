@@ -293,7 +293,8 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // The handover evidence rules moved into the implementer prompt, so template, layout and preflightTemplate moved
   // once more; the preflight hash did not.
   // Shipped text then cited kit files as <kit>/workflow/...: the report-spec line, the language rule and the merge line moved all four.
-  const PINNED = { template: "cfd56c4648535fa5", layout: "cfd56c4648535fa5", preflightTemplate: "fc1ae32f1959bfe3", preflight: "4912ad49589c9ea6" };
+  // The implementer report schema and contract then gained `findingResults` (#2916): template, layout and preflightTemplate moved.
+  const PINNED = { template: "eafbf69e19ebd74d", layout: "eafbf69e19ebd74d", preflightTemplate: "de8a5f3362398769", preflight: "4912ad49589c9ea6" };
   const cfg = { ...config, report: { ...config.report, timeZone: "UTC" }, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,
