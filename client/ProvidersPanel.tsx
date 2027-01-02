@@ -125,7 +125,7 @@ type WebNode = { contains?(node: unknown): boolean };
 
 type Mode = "auto" | "off";
 
-// One provider card: the name, the Auto switch, the dials, the thresholds and the running indicator on the front, and
+// One provider card: the name, the Auto switch, the dials, the thresholds and the state indicator on the front, and
 // the threshold sliders on the back (docs/design.md 14). th null: an older engine or no entry for this key, no thresholds.
 function ProviderCard({ tileKey: key, block, th, legacy, basePause, busy, now, onMode }: {
   tileKey: string; block: ProviderBlock; th: Thresholds | null; legacy: boolean; basePause: RuntimeEntry | undefined; busy: boolean; now: number;
