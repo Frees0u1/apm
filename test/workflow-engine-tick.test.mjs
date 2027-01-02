@@ -892,6 +892,17 @@ test("tick: a Working PR takes the DesignReview or PendingReview label of its is
   assert.deepEqual(readStalls(engine.state), []);
 });
 
+test("tick: an issue that still carries the old PendingDesign label syncs its Working PR like DesignReview (#2860)", async (t) => {
+  const { engine } = setup(t, {
+    issues: [issue(12, ["PendingDesign"])],
+    prs: [handoverPr(30, 12, { draft: true, marker: "design-review" })],
+  });
+  const { moves, gh } = syncGh();
+  engine.gh = gh;
+  await tick(engine);
+  assert.deepEqual(moves, [[30, "DesignReview"]]);
+});
+
 test("tick: a Working PR that cannot take its issue's label records a handover-pr-drift stall, which clears when the drift ends (#2131)", async (t) => {
   const { engine, snapshot } = setup(t, {
     issues: [issue(12, ["DesignReview"]), issue(14, ["PendingReview"]), issue(15, ["PendingReview"])],

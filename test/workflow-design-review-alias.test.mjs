@@ -17,6 +17,7 @@ import { labelNames, rawLabelNames } from "../shared/queue-order.mjs";
 import { canonicalConfigStates, canonicalLabels, canonicalState } from "../shared/state-alias.mjs";
 import { normalizeIssue, normalizePr } from "../workflow/lib/engine/snapshot.mjs";
 import { STATES } from "../workflow/lib/protocol.mjs";
+import { labelEdits } from "../server/logic.ts";
 
 const OLD = "PendingDesign";
 const NEW = "DesignReview";
@@ -73,6 +74,13 @@ test("setState leaves one state: a move away from the design state removes the o
   const h = labelGh({ 8: [OLD] });
   h.setState(8, STATES, "Working", { have: canonicalLabels([{ name: OLD }]) });
   assert.deepEqual(h.items.get(8), ["Working"]);
+});
+
+test("board label edits: a move removes the old label name and adds the new one", () => {
+  const states = ["Working", NEW, "PendingReview"];
+  assert.deepEqual(labelEdits(states, [OLD, "Size:S"], "Working"), ["--add-label", "Working", "--remove-label", OLD]);
+  assert.deepEqual(labelEdits(states, [OLD], NEW), ["--add-label", NEW, "--remove-label", OLD]);
+  assert.deepEqual(labelEdits(states, ["Working"], "Working"), []);
 });
 
 test("config: a state label named PendingDesign loads with a warning that names the migration (AC-4)", () => {
