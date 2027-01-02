@@ -185,13 +185,56 @@
         { "op": "shoot", "count": 1 },
         {
           "op": "clickRole",
+          "role": "tab",
+          "optional": true,
+          "name": {
+            "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" },
+            "match": "exact"
+          }
+        },
+        {
+          "op": "clickRole",
           "role": "button",
+          "optional": true,
           "name": {
             "i18n": { "key": "settings.apm.group.permissions", "fallback": "Permissions" },
             "match": "exact"
           }
         },
         { "op": "shoot", "count": 12 }
+      ]
+    },
+    "settings-groups": {
+      "page": "board",
+      "steps": [
+        {
+          "op": "clickLabel",
+          "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }
+        },
+        { "op": "wait", "ms": 500 },
+        {
+          "op": "clickRole",
+          "role": "tab",
+          "name": { "i18n": { "key": "settings.level.repo", "fallback": "Repository" }, "match": "exact" }
+        },
+        { "op": "shoot", "count": 4 },
+        {
+          "op": "clickRole",
+          "role": "tab",
+          "name": { "i18n": { "key": "settings.level.kit", "fallback": "Kit" }, "match": "exact" }
+        },
+        { "op": "shoot", "count": 4 },
+        {
+          "op": "clickRole",
+          "role": "tab",
+          "name": { "i18n": { "key": "settings.level.machine", "fallback": "This machine" }, "match": "exact" }
+        },
+        {
+          "op": "clickRole",
+          "role": "tab",
+          "name": { "i18n": { "key": "settings.section.sources", "fallback": "Sources" }, "match": "exact" }
+        },
+        { "op": "shoot", "count": 4 }
       ]
     },
     "agents": {

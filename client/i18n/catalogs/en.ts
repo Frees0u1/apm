@@ -150,6 +150,8 @@ const clientMessages = {
   "engine.providers.what": "the providers",
   "engine.providers.noActiveProfile": "No active profile",
   "engine.providers.profileLinkA11y": "Profile {profile}. Open the machine profile picker",
+  "engine.providers.runSettings": "Run settings",
+  "engine.providers.runSettingsA11y": "Open the run settings of {repo} in Settings",
   "engine.providers.profilePickA11y": "Use profile {name} on this machine",
   "engine.providers.pauseFailed": "No repository applied the pause",
   "engine.providers.empty": "No providers to show",

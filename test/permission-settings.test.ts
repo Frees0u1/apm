@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
+import { writableOwner, runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
@@ -144,4 +144,9 @@ test("previewable: a new, valid entry only", () => {
   assert.equal(previewable(f, false), true);
   assert.equal(previewable(f, true), false);
   assert.equal(previewable({ ...f, match: "" }, false), false);
+});
+
+test("writableOwner: only the entries of this machine have write controls; kit, shared and runtime rules have none", () => {
+  assert.equal(writableOwner("local"), true);
+  for (const owner of ["kit", "repo", "runtime", "unknown"] as const) assert.equal(writableOwner(owner), false, owner);
 });

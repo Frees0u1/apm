@@ -21,6 +21,9 @@ function ownerOf(row: RuleRow) {
   }
 }
 
+// Only the entries of this machine have write controls. A kit rule is built in, a shared rule changes by PR, and a runtime rule is temporary.
+export const writableOwner = (owner: (typeof owners)[number]) => owner === "local";
+
 export const appliesToAll = ({ row, entry }: PanelRow) => entry?.role === "*" || !!row.note?.includes("any role");
 
 export function byOwner(rows: PanelRow[]) {

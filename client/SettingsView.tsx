@@ -4,13 +4,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useReducer, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, Platform, Text, View, type TextInput as NativeTextInput } from "react-native";
 import { boardSettingsDirty, draftingChoice, keepCheckouts, isAutomatic, checkRepos, listRepos, preferencesSet, repoName, requestProviders, settingsSchema, webBoardUrl, type Settings } from "../shared/contracts";
-import { availableLanguages, getLanguage, setLanguage, useT } from "./i18n";
+import { availableLanguages, getLanguage, setLanguage, useT, type MessageKey } from "./i18n";
 import { applyPreferenceWrite, usePreferences } from "./language";
 import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useEnter } from "./motion";
-import { Banner, Btn, GhBanner, INPUT_FONT_COMPACT, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, TABULAR, useUi, Press, Skeleton } from "./kit";
+import { Banner, Btn, GhBanner, INPUT_FONT_COMPACT, InlineError, MONO, msg, PickRow, SettingGroup, SettingInput, SettingRow, Sheet, signedOut, Switch, TABULAR, Tabs, useUi, Press, Skeleton } from "./kit";
 import { About } from "./About";
+import { ApmConfigPage, PermissionsPage } from "./ApmSettings";
+import { LevelKeys, MachineKeys } from "./SettingsLevels";
+import { placeOf, SECTIONS, type Group } from "./settings-layout";
+import type { SettingsTarget } from "./screen-nav";
 import { GitHubGroup } from "./GitHubFlow";
 import { refusedField } from "./github-flow";
 import { type ConfigData } from "./login";
@@ -97,10 +101,61 @@ const FIELDS = ["repos", "ghUser", "ghPath"] as const;
 
 // Settings (docs/design.md 9.1): the host's preferences, saved together. What belongs to one repository lives with it: the
 // checkout in Stats, the run configuration on the APM configuration page.
-export function SettingsView({ data, onRetry, repo, onStats, onNotifications, onPermissions }: { data: ConfigData; onRetry(): void; repo: string; onStats(): void; onNotifications(): void; onPermissions(repo: string): void }) {
+type SettingsProps = {
+  data: ConfigData; onRetry(): void; repo: string; repos: string[]; onRepo(repo: string): void;
+  // A shortcut's group (a nonce, so the same group opens again) and the Back to its opener; a plain open has neither.
+  target: { target: SettingsTarget; nonce: number } | null; onBack: (() => void) | null;
+  onDirty(n: number): void; onStats(): void; onNotifications(): void;
+};
+
+// The repository the groups show. One saved repository shows as text; several open a list. A switch goes through the screen's guard.
+function RepoSwitch({ repo, repos, onRepo }: { repo: string; repos: string[]; onRepo(repo: string): void }) {
+  const { c } = useUi();
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (!repo) return null;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
+      <Text style={{ fontSize: type.body.fontSize, color: c.foregroundMuted }}>{t("settings.repo.label")}</Text>
+      {repos.length > 1
+        ? <Btn kind="secondary" label={repo} iconRight="ChevronDown" a11y={t("settings.repo.a11y", { repo })} onPress={() => setOpen(true)} />
+        : <Text selectable style={{ fontFamily: MONO, fontSize: type.body.fontSize, color: c.foreground }}>{repo}</Text>}
+      <Sheet title={t("settings.board.chooseRepos")} open={open} onOpenChange={setOpen} contentContainerStyle={{ padding: space[2] }}>
+        {repos.map((name) => <PickRow key={name} label={name} current={sameName(name, repo)} onPress={() => { setOpen(false); onRepo(name); }} />)}
+      </Sheet>
+    </View>
+  );
+}
+
+type Place = ReturnType<typeof placeOf>;
+const paneOf = (p: Place): string => (p.group === "machine" ? p.section : p.group);
+const GROUPS: Group[] = ["machine", "repo", "kit"];
+const GROUP_LABEL: Record<Group, MessageKey> = { machine: "settings.level.machine", repo: "settings.level.repo", kit: "settings.level.kit" };
+
+export function SettingsView({ data, onRetry, repo, repos, onRepo, target, onBack, onDirty, onStats, onNotifications }: SettingsProps) {
   const { c, compact } = useUi();
   const t = useT();
   const pad = compact ? space[3] : space[6];
+  // The group and section on screen. A shortcut (a new nonce) moves them; every pane that was shown stays mounted, so a draft
+  // (Board preferences, Run settings) survives a switch of group. The profile nonce scrolls Run settings to the selected profile.
+  // The screen mounts this view again for each shortcut (its key is the nonce), so the target sets the first place only.
+  const [where, setWhere] = useState(() => { const first = placeOf(target?.target ?? null); return { place: first, seen: [paneOf(first)] }; });
+  const { place, seen } = where;
+  const go = (next: (p: Place) => Place) => setWhere((w) => {
+    const to = next(w.place);
+    const id = paneOf(to);
+    return { place: to, seen: w.seen.includes(id) ? w.seen : [...w.seen, id] };
+  });
+  const profile = target?.target === "profile" ? { nonce: target.nonce } : undefined;
+  const paneId = paneOf(place);
+  const mounted = (id: string) => id === "board" || seen.includes(id);
+  const active = (id: string) => paneId === id;
+  const pane = (id: string, node: ReactNode) => (mounted(id) ? <View style={{ flex: active(id) ? 1 : 0, display: active(id) ? "flex" : "none" }}>{node}</View> : null);
+  const column = (node: ReactNode) => (
+    <ScrollView keyboardShouldPersistTaps="handled" style={{ flex: 1 }} contentContainerStyle={{ paddingHorizontal: pad, paddingTop: space[2], paddingBottom: space[7] }}>
+      <View style={{ width: "100%", maxWidth: contentWidth.panel, alignSelf: "center", gap: space[6] }}>{node}</View>
+    </ScrollView>
+  );
   // About and the Live updates flow (docs/design.md 2.4.2) replace the form while open; it stays mounted, so a draft survives. Back returns focus to the opener.
   const [about, setAbout] = useState(false); const [live, setLive] = useState(false);
   const away = about || live; const remember = useFocusReturn(away);
@@ -111,16 +166,35 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications, on
   const fixWeb = () => { remember.skip(); setAbout(false); setShowWeb(true); };
   return (
     <View style={{ flex: 1 }}>
-      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onFixWeb={fixWeb} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} /></View> : null}
+      {about ? <View style={{ flex: 1 }}><About pad={pad} repo={repo} onBack={() => setAbout(false)} onFixGitHub={fixGitHub} onFixWeb={fixWeb} onLive={() => { setAbout(false); setLive(true); }} onStats={onStats} onRepository={() => { remember.skip(); setAbout(false); go(() => placeOf("repository")); }} /></View> : null}
       {live ? <View style={{ flex: 1 }}><LiveUpdatesFlow data={data} pad={pad} onBack={() => setLive(false)} /></View> : null}
       <View style={{ flex: away ? 0 : 1, display: away ? "none" : "flex" }}>
       <View style={{ width: "100%", maxWidth: contentWidth.panel + pad * 2, alignSelf: "center", paddingHorizontal: pad, paddingTop: space[4], paddingBottom: space[2], gap: space[3] }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: space[3] }}>
+          {onBack ? <Btn kind="quiet" icon="ChevronLeft" label={t("settings.back")} a11y={t("settings.backA11y")} onPress={onBack} /> : null}
           <Text accessibilityRole="header" style={{ flex: 1, fontSize: type.heading.fontSize, lineHeight: type.heading.lineHeight, fontWeight: type.heading.fontWeight, color: c.foreground }}>{t("settings.board.title")}</Text>
           <Btn kind="quiet" icon="Info" label={t("settings.board.about")} a11y={t("settings.board.aboutA11y")} onPress={() => { remember(); setAbout(true); }} />
         </View>
+        <RepoSwitch repo={repo} repos={repos} onRepo={onRepo} />
+        <Tabs a11y={t("settings.level.a11y")} value={place.group} onChange={(group) => go((p) => ({ ...p, group }))}
+          options={GROUPS.map((g) => ({ value: g, label: t(GROUP_LABEL[g]) }))} />
+        {place.group === "machine" ? (
+          <Tabs a11y={t("settings.section.a11y")} value={place.section} onChange={(section) => go((p) => ({ ...p, section }))}
+            options={SECTIONS.map((s) => ({ value: s, label: t(`settings.section.${s}` as const) }))} />
+        ) : null}
       </View>
-      <View style={{ flex: 1 }}><BoardSettings onPermissions={onPermissions} data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} /></View>
+      <View style={{ flex: 1 }}>
+        {pane("board", <BoardSettings data={data} onRetry={onRetry} pad={pad} repo={repo} onNotifications={onNotifications} showGitHub={showGitHub} onShownGitHub={() => setShowGitHub(false)} showWeb={showWeb} onShownWeb={() => setShowWeb(false)} onLive={() => { remember(); setLive(true); }} />)}
+        {repo ? (
+          <>
+            {pane("runs", <ApmConfigPage key={repo} repo={repo} focus={profile} onDirty={onDirty} />)}
+            {pane("permissions", <PermissionsPage key={repo} repo={repo} />)}
+            {pane("sources", column(<MachineKeys key={repo} repo={repo} />))}
+            {pane("repo", column(<LevelKeys key={repo} repo={repo} level="repo" />))}
+            {pane("kit", column(<LevelKeys key={repo} repo={repo} level="kit" />))}
+          </>
+        ) : null}
+      </View>
       </View>
     </View>
   );
@@ -128,7 +202,7 @@ export function SettingsView({ data, onRetry, repo, onStats, onNotifications, on
 
 // Plugin settings only. Workflow rules are each repository's shared .github/apm.example.yml, shown read-only below them.
 // Save is off until something differs from what is saved; it shows Saving, then Saved, and the pane stays open.
-function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermissions, onLive, showGitHub, onShownGitHub, showWeb, onShownWeb }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onPermissions(repo: string): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void; showWeb: boolean; onShownWeb(): void }) {
+function BoardSettings({ data, onRetry, pad, repo, onNotifications, onLive, showGitHub, onShownGitHub, showWeb, onShownWeb }: { data: ConfigData; onRetry(): void; pad: number; repo: string; onNotifications(): void; onLive(): void; showGitHub: boolean; onShownGitHub(): void; showWeb: boolean; onShownWeb(): void }) {
   const { c } = useUi();
   const t = useT();
   // The GitHub and Web board groups' wrappers: their layout offsets to scroll to and elements to focus (web), once Settings shows again.
@@ -162,8 +236,6 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
   const prefs = usePreferences();
   // The edited values, their errors and the keys of the uncontrolled text fields (client/settings-draft.ts).
   const [form, dispatch] = useReducer(draftReducer, data.settings, initialDraft);
-  const [pickingPermissions, setPickingPermissions] = useState(false);
-  const savedRepos = data.settings.repos;
   const { ghUser, ghPath, repos, requests, notify, sidebar, web, timeZone, gen, tzGen, errors } = form;
   const webhook = { ...data.settings.webhook, notify };
   const draft = { repos, ghUser, ghPath, requests, webhook, sidebar, web };
@@ -264,14 +336,6 @@ function BoardSettings({ data, onRetry, pad, repo, onNotifications, onPermission
               {errors.repos ? <InlineError text={errors.repos} /> : null}
             </View>
           </SettingGroup>
-          <Btn kind="secondary" label={t("settings.apm.group.permissions")} a11y={t("settings.apm.group.permissions")} disabled={!savedRepos.length}
-            onPress={() => savedRepos.length === 1 ? onPermissions(savedRepos[0]) : setPickingPermissions(true)} />
-          <Sheet title={t("settings.board.chooseRepos")} open={pickingPermissions} onOpenChange={setPickingPermissions}>
-            {savedRepos.map((name) => <Btn key={name} full kind="quiet" label={name} a11y={name} onPress={() => {
-              setPickingPermissions(false);
-              onPermissions(name);
-            }} />)}
-          </Sheet>
           <SettingGroup title={t("settings.board.sidebar")}>
             <SettingRow label={t("settings.board.richSidebar")} inline>
               <Switch label={t("settings.board.richSidebar")} value={sidebar === "rich"} onValueChange={(v) => dispatch({ type: "edit", field: "sidebar", value: v ? "rich" : "lite" })} />
