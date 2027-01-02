@@ -53,12 +53,14 @@ export function resolveLimits(given = {}) {
 // virtual memory, then replaces itself with the child, so the child is the process that the library tracks. `ulimit -v` is not
 // enforced on macOS, so the shell ignores its failure. The node worker gets only a V8 heap limit: its address space holds thread
 // stacks, malloc arenas and the code range, which the heap flag does not count, so the same number as an address-space limit
-// would stop an ordinary worker. Other children (git) get the address-space limit.
-export function limitedCommand(limits, cmd, args, { execPath = process.execPath } = {}) {
+// would stop an ordinary worker. Other children (git) get the address-space limit. A repository command (`repoCommand`) starts
+// node, npm and other tools in nested processes, so it gets no address-space limit either and no heap flag: the CPU limit, the
+// wall time and the disk limit bound it.
+export function limitedCommand(limits, cmd, args, { execPath = process.execPath, repoCommand = false } = {}) {
   const worker = cmd === execPath;
   const heap = worker ? [`--max-old-space-size=${limits.memoryMiB}`] : [];
   const script = 'ulimit -S -t "$1"; [ "$2" = 0 ] || ulimit -S -v "$2" 2>/dev/null; shift 2; exec "$@"';
-  return ["sh", ["-c", script, "sh", String(limits.cpuSeconds), worker ? "0" : String(limits.memoryMiB * 1024), cmd, ...heap, ...args]];
+  return ["sh", ["-c", script, "sh", String(limits.cpuSeconds), worker || repoCommand ? "0" : String(limits.memoryMiB * 1024), cmd, ...heap, ...args]];
 }
 
 // The bytes of a folder tree. It uses lstat, so a symlink counts as itself and is never followed. A missing name is 0 bytes.

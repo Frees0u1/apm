@@ -210,7 +210,8 @@ export function checkIntake(args = {}) {
     if (replayable({ detector: p.detector, class: p.class })) return "not-replayed";
     if (replayReason) return replayReason;
     if (!passes(p.detector, p.class)) return "replay-failed";
-    if (p.revision !== currentRevision) return "stale";
+    // A failure proposal has no revision (revision null): there is nothing to compare. A proposal with a revision must match.
+    if (p.revision !== null && p.revision !== currentRevision) return "stale";
     const origin = originReason([...p.evidence.issues, ...p.evidence.prs], index);
     if (origin) return origin;
     if (openKeys.has(p.key)) return "open-work";

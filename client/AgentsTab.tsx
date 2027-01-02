@@ -6,7 +6,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { lineAt, lineChanged, type RunFilter } from "../shared/contracts";
+import { hostSample, lineAt, lineChanged, type HostSample, type RunFilter } from "../shared/contracts";
 import { sameName } from "../shared/helpers.mjs";
 import { useToast } from "@getpaseo/plugin/client/ui";
 import { useAct } from "./act";
@@ -97,6 +97,13 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   useEffect(() => {
     if (feed.status === "live") refresher.current?.live();
   }, [feed.status]);
+  // The host load for the booth (`apm.host.sample`): only Full flow holds this feed, so the server samples only while a board
+  // shows it. A feed that is not live shows no line (no old values, no error card); the host sample is optional.
+  const [host, setHost] = useState<HostSample | null>(null);
+  const hostFeed = useBoardSubscription(hostSample, { repo }, (e) => setHost(e));
+  // A feed that drops forgets its sample, so a reconnect shows nothing until the next push, never an old value.
+  if (hostFeed.status !== "live" && host !== null) setHost(null);
+  const hostShown = hostFeed.status === "live" ? host : null;
 
   // The line before the one shown, so what is new between the two (a crate, a robot, a stamp, a shipped item) animates.
   // A failed refresh keeps the line already shown.
@@ -125,7 +132,7 @@ function FullFlow({ repo, openAgent, full, onFull, modeSwitch }: { repo: string;
   const inboxGate = snap.feeds?.inbox;
   const inboxError = inboxGate?.state === "failed" ? { error: snap.inboxError ?? inboxGate.error, retry: inboxGate.retry } : null;
   return (
-    <AgentsLine keptAt={keptSince(lineKey, line)} data={shown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} inboxError={inboxError} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
+    <AgentsLine keptAt={keptSince(lineKey, line)} data={shown} host={hostShown} issues={issues} loading={!shown && line.isLoading} error={line.error ? message(line.error) : null} onRetry={() => void line.refetch()} push={push} inboxError={inboxError} fresh={fresh} openAgent={openAgent} full={full} onFull={onFull} modeSwitch={modeSwitch}
       brief={{ repo, runs: snap.runs, queued: snap.queued, runtime: snap.runtime, me, a, toast }} />
   );
 }

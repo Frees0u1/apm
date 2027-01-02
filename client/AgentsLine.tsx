@@ -9,7 +9,8 @@ import { Icon, ScrollView, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Animated, Easing, Platform, Text, View } from "react-native";
 import { agentWho, stateWord, visibleAgents, type CardAgent } from "../shared/agents";
-import { boothChips, type EngineChipAction, type QueuedJob, type RunRow, type RuntimeEntry } from "../shared/contracts";
+import { boothChips, type EngineChipAction, type HostSample, type QueuedJob, type RunRow, type RuntimeEntry } from "../shared/contracts";
+import { hostItems } from "./host-line";
 import { EngineChips } from "./EngineChips";
 import { OpenRunsContext } from "./RepoEngines";
 import { FeedRetry } from "./FeedGate";
@@ -67,7 +68,8 @@ export type BriefEnv = { repo: string; runs: RunRow[] | null; queued?: QueuedJob
 // `push`: the line's push feed (apm.line.changed) failed or stalled, so the line no longer follows the engine until Retry.
 // `inboxError`: the shell's inbox feed failed or stalled before its first event; Retry retries the shell subscription.
 // `keptAt`: the save time while the line on screen is kept data (client/kept-read.ts).
-type LineProps = { keptAt?: number | null; data: LineData | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; inboxError?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
+// `host`: the host-load sample of the plugin server (apm.host.sample), or null while there is none.
+type LineProps = { keptAt?: number | null; data: LineData | null; host?: HostSample | null; issues?: ReadonlyMap<number, LaneIssue>; loading: boolean; error: string | null; onRetry(): void; push?: { error: string | null; retry(): void } | null; inboxError?: { error: string | null; retry(): void } | null; fresh: Arrivals; brief: BriefEnv; openAgent?: (agentId: string) => void; full?: boolean; onFull?(next: boolean): void; modeSwitch?: ReactNode };
 
 export function AgentsLine(p: LineProps) {
   const ui = useUi();
@@ -142,7 +144,7 @@ function Line(p: LineProps & { onRobot(a: CardAgent, c: Crate | null): void; onC
         <LiveTag />
         {p.onFull ? <IconButton icon={p.full ? "Minimize2" : "Maximize2"} label={t(p.full ? "agents.line.exitFullScreen" : "agents.line.fullScreen")} onPress={() => p.onFull?.(!p.full)} /> : null}
       </AgentsTitleRow>
-      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} onAction={(action) => { if (action === "attention") openRuns(p.brief.repo, undefined, "attention"); }} loading={p.loading} error={!!p.error && !p.data} />
+      <Booth head={p.data?.engine ?? null} repo={p.data?.repo ?? []} supervisor={p.data?.supervisor ?? null} host={p.host ?? null} profile={p.profile} onProfile={p.onProfile} openAgent={p.openAgent} onRobot={onRobot} onAction={(action) => { if (action === "attention") openRuns(p.brief.repo, undefined, "attention"); }} loading={p.loading} error={!!p.error && !p.data} />
       {p.error ? <View style={{ paddingHorizontal: compact ? space[3] : space[4], paddingBottom: space[2] }}><Banner text={t("agents.line.readError")} detail={p.error} onRetry={p.onRetry} /></View> : null}
       <KeptMark at={p.keptAt ?? null} />
       <PushBanner push={p.push} inboxError={p.inboxError} />
@@ -219,8 +221,30 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
   );
 }
 
-// The control booth: the engine's lamp and word, its facts, the supervisor, and the robots that work for the whole repository (setup).
-function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot, onAction, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; onAction?(action: EngineChipAction): void; loading: boolean; error: boolean }) {
+// The booth's host-load gauges: a muted icon and a number per metric the host can read (CPU, memory, free disk); the
+// words go only to screen readers. Display only, no motion: the values change in place every 15 s. On a wide screen the
+// gauges stand right of the engine word; on a phone they are the last row under the chips. `row`: this place is the row
+// under the chips (phone only).
+function HostGauges({ host, row }: { host: HostSample | null; row: boolean }) {
+  const { compact } = useUi();
+  const t = useT();
+  const items = hostItems(host, t);
+  if (!items.length || row !== compact) return null;
+  return (
+    <View accessible accessibilityLabel={t("agents.booth.host.a11y", { items: items.map((i) => i.label).join(", ") })}
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: compact ? "flex-start" : "flex-end", columnGap: space[3], rowGap: optical, flexShrink: 1, minWidth: 0 }}>
+      {items.map((i) => (
+        <View key={i.key} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <Icon name={i.icon} size={13} color={F.muted} />
+          <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: F.text, fontVariant: TABULAR }}>{i.value}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+// The control booth: the engine's lamp and word, its facts, the host load, the supervisor, and the robots that work for the whole repository (setup).
+function Booth({ head, repo, supervisor, host, profile, onProfile, openAgent, onRobot, onAction, loading, error }: { head: EngineHead | null; repo: CardAgent[]; supervisor: Supervisor | null; host: HostSample | null; profile: boolean; onProfile(open: boolean): void; openAgent?: (agentId: string) => void; onRobot(a: CardAgent, c: Crate | null): void; onAction?(action: EngineChipAction): void; loading: boolean; error: boolean }) {
   const { compact } = useUi();
   const t = useT();
   const tone: Tone = error ? "danger" : head?.tone ?? "muted";
@@ -239,7 +263,9 @@ function Booth({ head, repo, supervisor, profile, onProfile, openAgent, onRobot,
           <Text style={{ fontSize: type.body.fontSize, fontWeight: "700", color: toneText(tone) }}>{word}</Text>
         </View>
         <EngineChips chips={chips} subtitle={head?.subtitle} tick={head?.tick} label={facts} onAction={onAction} />
+        <HostGauges host={host} row />
       </View>
+      <HostGauges host={host} row={false} />
       {repo.length || supervisor ? (
         <View style={{ flexDirection: "row", gap: space[1] + optical }}>
           {supervisor ? <SupervisorRobot sup={supervisor} openAgent={openAgent} profile={profile} onProfile={onProfile} /> : null}

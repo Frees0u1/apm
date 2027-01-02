@@ -180,6 +180,28 @@ test("limitedCommand runs the child under soft CPU and memory limits and gives t
   // The script really skips `ulimit -v` for 0 and runs the child: a real shell, no other process.
   const [shell, shellArgs] = limitedCommand(limits, process.execPath, ["-e", "process.stdout.write('ok')"]);
   assert.equal(spawnSync(shell, shellArgs, { encoding: "utf8" }).stdout, "ok");
+  // A repository command gets no address-space limit and no heap flag: node, npm and other tools run in nested processes.
+  const [, repo] = limitedCommand(limits, "sh", ["-c", "npm test"], { execPath: "/n/node", repoCommand: true });
+  assert.deepEqual(repo.slice(2), ["sh", "7", "0", "sh", "-c", "npm test"]);
+  // The same command without the marker keeps the address-space limit.
+  assert.equal(limitedCommand(limits, "sh", ["-c", "x"], { execPath: "/n/node" })[1][4], String(300 * 1024));
+});
+
+test("a repository command reaches the spawn wrapper with no address-space limit, and the marker never reaches the real spawn", async () => {
+  storeFailures();
+  const seen = [];
+  const f = fakes((c) => queueMicrotask(() => c.end(0)));
+  const spawn = (cmd, args, o) => (seen.push({ cmd, args, o }), f.spawn(cmd, args, o));
+  const r = await cmd([], { spawn, kernelLimits: true, readCommands: async () => ({ checks: ["check-cmd"] }) });
+  assert.equal(r.code, 0, r.err);
+  const wrapped = seen.filter((s) => s.args.includes("check-cmd"));
+  assert.ok(wrapped.length > 0);
+  for (const s of wrapped) {
+    assert.equal(s.args[4], "0", "no address-space limit");
+    assert.equal("repoCommand" in s.o, false);
+  }
+  const git = seen.find((s) => s.args.includes("clone"));
+  assert.equal(git.args[4], String(DEFAULT_REPLAY_LIMITS.memoryMiB * 1024), "git keeps the address-space limit");
 });
 
 // One row for each limit: what the worker child does, how the size walk answers, and the flags. The meter is the real one
@@ -640,4 +662,51 @@ test("with real git and node children under the kernel limits, a broken link rep
   assert.deepEqual(readJson("replay.json").cases.map((c) => c.outcome).sort(), ["cleanPass", "detected"]);
   assert.deepEqual(names(path.join(dir(), "clones")), []);
   assert.equal(fs.existsSync(path.join(dir(), "replay.lock")), false);
+});
+
+// ---- The failures source: the commands come from the config of the source checkout -----------------------------------
+
+function storeFailures() {
+  const mk = (base, expected) => {
+    const rec = { v: "1.1", class: "ci-unresolved", kind: "eva.case", repository: SLUG, base, expected, pair: "p", group: "g1", split: "train", source: "failures", environment: { node: 22, detector: { id: "failures", version: "0.1.0" }, input: { kind: "eva.failure", v: 1 } }, input: { kind: "eva.failure", ref: "failure-ref", path: null } };
+    rec.id = caseId(rec);
+    return rec;
+  };
+  const detect = mk(SHA_A, "detect");
+  const clean = mk(SHA_B, "clean");
+  detect.pair = clean.id;
+  clean.pair = detect.id;
+  const body = { v: 1, kind: "eva.case-store", repository: SLUG, cases: [detect, clean].map((c) => ({ storedAt: "2026-12-19T00:00:00.000Z", case: c })) };
+  fs.writeFileSync(path.join(dir(), "cases.json"), `${JSON.stringify(body)}\n`);
+}
+
+test("#2941: the command reads the commands of the source checkout after the gate and gives them to replay, as sh -c in the clone", async () => {
+  storeFailures();
+  const sh = [];
+  const asked = [];
+  const f = fakes((c) => queueMicrotask(() => c.end(0)));
+  const spawn = (cmd, args, o) => (cmd === "sh" && sh.push({ args, cwd: o.cwd }), f.spawn(cmd, args, o));
+  const readCommands = async (root, e) => (asked.push([root, e]), { setup: "setup-cmd", checks: ["check-cmd"], test: "test-cmd" });
+  const r = await cmd(["--source", "/the/source"], { spawn, readCommands });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(asked, [["/the/source", env]]);
+  // Two attempts of each of the two cases: clone, checkout, then setup, the check and the test. Every check passes, so the detect case is missed.
+  assert.deepEqual(sh.map((c) => c.args[1]), Array.from({ length: 4 }, () => ["setup-cmd", "check-cmd", "test-cmd"]).flat());
+  assert.ok(sh.every((c) => c.args[0] === "-c" && c.cwd.endsWith(`${path.sep}repo`)));
+  assert.deepEqual(readJson("replay.json").cases.map((c) => c.outcome).sort(), ["cleanPass", "missed"]);
+  assertClean(f.children);
+});
+
+test("#2941: a config that cannot load gives no command, so a failures case is unreplayable (command-missing), and a revoked grant reads no config", async () => {
+  storeFailures();
+  const f = fakes();
+  const r = await cmd(["--source", path.join(tmp, "no-such-checkout")], { spawn: f.spawn });
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(readJson("replay.json").cases.map((c) => [c.outcome, c.reason]), [["unreplayable", "command-missing"], ["unreplayable", "command-missing"]]);
+  assert.equal(f.children.length, 0);
+  revoke();
+  let read = 0;
+  const off = await cmd([], { spawn: f.spawn, readCommands: async () => (read++, {}) });
+  assert.equal(off.code, 1);
+  assert.equal(read, 0);
 });

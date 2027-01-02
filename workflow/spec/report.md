@@ -664,7 +664,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 **Format.** `{ v, kind, id, repository, base, environment, input, expected, pair, group, split, source, class? }`.
 
 - `v` is a string `"<major>.<minor>"`. The current version is `"1.1"`. `kind` is `"eva.case"`.
-- `class` is optional (minor version 1.1). It is an ID: the class of the sample, or of the failure candidate. `freezeCases` writes it. A record of version 1.0 has no `class`, and stays valid. `class` is not part of `id`, so the ids of stored cases do not change. A reader of version 1.0 keeps `class` as a later-minor field. A stored case keeps no `class` until it expires and a later freeze stores it again.
+- `class` is optional (minor version 1.1). It is an ID: the class of the sample, or of the failure candidate. `freezeCases` writes it. A record of version 1.0 has no `class`, and stays valid. `class` is not part of `id`, so the ids of stored cases do not change. A reader of version 1.0 keeps `class` as a later-minor field. A stored case keeps no `class` until it expires and a later freeze stores it again. Replay of a `failures` case needs the stored `class` (see [Replay runs](#replay-runs)). A 1.0 failure case has none, so replay does not replay it.
 - `repository` is `owner/name`. `base` is the git SHA that the case pins.
 - `environment` is `{ node, detector: { id, version }, input: { kind, v } }`. `node` is the Node major version, a positive integer that the caller gives. `detector` and `input` name the detector and the input version that made the case.
 - `input` is `{ kind, ref, path? }`. `ref` is an ID: the sample `id` of a delivery sample, or the ID of a failure candidate. `path` is the canonical safe path of the sample target.
@@ -697,8 +697,11 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 | `invalid` | The sample or the candidate does not pass validation. |
 | `no-control` | No clean control is proven. |
 | `no-revision` | A failure candidate has no `sha:` evidence. |
+| `not-replayable` | [Replay runs](#replay-runs) cannot run the item: its detector, input kind or class is not in `scripts/eva/experiments/sources.mjs`. |
 | `other-repository` | The sample belongs to another repository. |
 | `private-content` | The sample holds private content. |
+
+The freeze applies the replay source list to each item after validation and before it claims a control. Replay reads the same list with the same detector ID, input kind and class. An item with the reason `not-replayable` claims no control, so it causes no `duplicate`. The `failures` entry of the list has no class that replay can run. So each failure candidate that has a `sha:` base is `not-replayable` until a class enters the list.
 
 `counts` is `{ candidates, cases, controls, excluded, byReason, bySplit }`. `cases` counts failure cases and `controls` counts controls. `candidates` equals `cases + excluded`. `excluded` equals the sum of `byReason`. `bySplit` counts every case record, controls included.
 
@@ -713,6 +716,8 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 ## Replay case store
 
 [`scripts/eva/cases.mjs`](../../scripts/eva/cases.mjs) is the command `npm run eva:cases`. [`scripts/eva/experiments/case-store.mjs`](../../scripts/eva/experiments/case-store.mjs) is the store. They freeze Phase 1 output with `freezeCases` and keep the cases of one repository. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for that repository. The command does not run replays or isolated checks. The [Replay command](#replay-command) does that.
+
+**What the store holds.** The store holds only cases that replay can run. A detector needs samples from two or more revisions before it gives cases, because a control is a later revision. A detector that replay cannot run gives no case: the freeze counts it as `not-replayable` ([Replay cases](#replay-cases)). A case that an older run stored for such a detector stays in the store until it expires. Replay reports it `unreplayable` with the reason `detector-not-replayable`.
 
 **Command.** `npm run eva:cases -- --repo <owner/repo> [flags]`.
 
@@ -750,7 +755,7 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 [`scripts/eva/experiments/replay.mjs`](../../scripts/eva/experiments/replay.mjs) replays stored [replay cases](#replay-cases) in disposable local clones. [`scripts/eva/experiments/replay-worker.mjs`](../../scripts/eva/experiments/replay-worker.mjs) runs the detector in a child process. The [Replay command](#replay-command) is the only caller. No engine tick, no Stats read and no other command imports it. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for the repository.
 
-**Contract.** `runReplay({ env, slug, cases, sourceRoot, attempts, spawn, clock, meter, beforeCase, signal, io })` returns `{ result, written }`. The caller gives the process spawn, the clock, the resource meter and the abort signal. `attempts` is an integer from 1 to 10. The default is 2. `cases` are the `case` records of the store. A case that fails validation, or that belongs to another repository, is refused before any clone. The limits, the yield to engine work and the command are in the [Replay command](#replay-command). The library only offers the hooks below.
+**Contract.** `runReplay({ env, slug, cases, sourceRoot, attempts, spawn, clock, meter, beforeCase, signal, io, commands })` returns `{ result, written }`. The caller gives the process spawn, the clock, the resource meter and the abort signal. `commands` is optional. It is `{ setup, checks, test }`: `setup` and `test` are strings, and `checks` is a list of strings. Only a non-empty string counts. It gives the commands for a `failures` case (see Command adapter). `attempts` is an integer from 1 to 10. The default is 2. `cases` are the `case` records of the store. A case that fails validation, or that belongs to another repository, is refused before any clone. The limits, the yield to engine work and the command are in the [Replay command](#replay-command). The library only offers the hooks below.
 
 **Gate.** The first step is `experimentDir({ slug, capability: "replay" })`. With no grant, the library throws the reason, makes no clone and writes no file. It asks the gate and the signal again before each attempt, before each step of an attempt and just before the rename of the result.
 
@@ -766,6 +771,19 @@ The source repository gets no worktree, ref, hook, config entry or file. The lib
 
 **Detector adapters.** The worker runs `scanLinks` for `doc-links` and `scanSuppressions` for `eslint-suppressions`. It prints one JSON line: `{ ok, ids, classes, failed, error? }`. `ids` are the sample ids found and `classes` maps each id to its class. A sample id holds no time, so `input.ref` matches across revisions. The worker runs as a child process because ESLint loads the config at `base`, and that config is repository code. The clone has no `node_modules`.
 
+**Command adapter.** A `failures` case of class `ci-unresolved` does not start the worker. After the clone and the checkout, the library runs these commands in the clone, in this order: `setup`, each entry of `checks`, then `test`. Each command runs as `sh -c <command>` through the same spawn, with the same meter watch, child environment, abort, grant check and process-group kill as the other children. The commands come from the config of the source checkout. The [Replay command](#replay-command) gives them to the library. The library never reads a command from the clone.
+
+- `setup` that exits non-zero gives `unreplayable` (`setup-failed`). Such a case shows nothing about the failure.
+- A check or the test that exits non-zero is a finding. The library runs no later command in that attempt. The finding has the stored class of the case.
+- All commands that exit with 0 give no finding.
+- A command that cannot start, or that ends by a signal with no spent limit, gives `unstable` (`command-error`).
+- A child that the meter stops gives `unreplayable` (`budget`), never `missed`.
+- The kernel limits reach nested processes, but the meter sees only the leader. A command that exits with 134 or 137 gives `unreplayable` (`budget`, limit `memory`). Exit 152 gives limit `cpuTime`. Exit 153 gives limit `disk`. These are the codes of a shell whose child a signal ended. A tool that hides the signal, such as a wrapper that exits 1 when its child is killed, cannot be detected. Its exit is a finding.
+
+Each command gets `TMPDIR`, `TMP` and `TEMP` set to `<scratch>/tmp`, so temporary files stay in the scratch folder. The disk watch counts them and the cleanup removes them.
+
+A case with no plain check and no test command is `unreplayable` (`command-missing`). This check runs before any clone. Such a case starts no clone, does not call `beforeCase` and spends no budget. `setup` alone does not count as a command.
+
 **Outcomes.**
 
 | Case | Found | Not found |
@@ -775,16 +793,18 @@ The source repository gets no worktree, ref, hook, config entry or file. The lib
 
 | Outcome | Reason |
 |---|---|
-| `unreplayable` | `detector-not-replayable` (a detector that is not in the replay source list of this section), `input-not-replayable` (an input kind or class that the source list does not give for the detector), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget`, `yielded` |
-| `unstable` | `detector-error`, `worker-exit`, `clone-failed`, `scan-failed`, `attempts-differ` |
+| `unreplayable` | `detector-not-replayable` (a detector that is not in the replay source list of this section), `input-not-replayable` (an input kind or class that the source list does not give for the detector), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `command-missing` (a `failures` case has no plain check and no test command), `setup-failed` (the setup command exits non-zero), `budget`, `yielded` |
+| `unstable` | `detector-error`, `worker-exit`, `clone-failed`, `scan-failed`, `command-error` (a command cannot start), `attempts-differ` |
+
+A reader of `replay.json` accepts a reason that it does not know.
 
 A case that the detector could not check is never `missed`. If the worker reports `rule-unavailable` and does not find the finding, the case is `unreplayable` (`config-unloadable`). An `unreplayable` case stops its attempts.
 
 **Attempts and quarantine.** Each case runs `attempts` times, each in a new clone. Equal answers give the outcome of the table. Answers that differ, a detector error or a non-zero worker exit give `unstable`. `quarantine` lists the ids of the `unstable` cases.
 
-**Replay source list.** [`scripts/eva/experiments/sources.mjs`](../../scripts/eva/experiments/sources.mjs) is the one list of replayable sources. It is pure. Each entry is `{ detector, input, classes? }`. The entries are `doc-links` and `eslint-suppressions` (input kind `eva.sample`), and `failures` (input kind `eva.failure`, an empty `classes` list, so nothing of it replays yet). `REPLAYABLE_DETECTORS` is the list of detectors that replay something. Replay and [Issue intake](#issue-intake) both read it, so the two cannot differ. `replayable({ detector, input, class })` returns `null`, `detector-not-replayable` or `input-not-replayable`. An entry with `classes` replays only those classes. A missing `input` or `class` skips that check.
+**Replay source list.** [`scripts/eva/experiments/sources.mjs`](../../scripts/eva/experiments/sources.mjs) is the one list of replayable sources. It is pure. Each entry is `{ detector, input, classes? }`. The entries are `doc-links` and `eslint-suppressions` (input kind `eva.sample`), and `failures` (input kind `eva.failure`, `classes: ["ci-unresolved"]`). `REPLAYABLE_DETECTORS` is the list of detectors that replay something. Replay and [Issue intake](#issue-intake) both read it, so the two cannot differ. `replayable({ detector, input, class })` returns `null`, `detector-not-replayable` or `input-not-replayable`. An entry with `classes` replays only those classes. A missing `input` or `class` skips that check. Replay passes the stored class of a case, or `unknown` when the case stores none. So a 1.0 case of a source with `classes` is `input-not-replayable`.
 
-**Class.** The class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is `unknown`. A case with the reason `detector-not-replayable` or `input-not-replayable` has no attempt. It takes the `class` that it stores, or `unknown` when it stores none.
+**Class.** The class of a `failures` case is its stored class, on every row. For the other detectors, the class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is `unknown`. A case with the reason `detector-not-replayable` or `input-not-replayable` has no attempt. It takes the `class` that it stores, or `unknown` when it stores none.
 
 **Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null`, `"budget"` or `"yielded"`. `limit` is the name of the spent limit when `stopped` is `"budget"` and the meter named one. Otherwise it is `null`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit, notReplayableByClass }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`. `notReplayableByClass` is `{ "detector-not-replayable": { <class>: n }, "input-not-replayable": { <class>: n } }`. It counts the cases with that reason by their class. A reader must accept a `replay.json` without this field.
 
@@ -818,6 +838,8 @@ The library writes the file with an atomic write. The gate and the signal are ch
 
 **Gate first.** The first step is `experimentGrant({ slug, capability: "replay" })`. The file imports only Node built-ins and the gate. After a yes, it loads the case store, the library and the limits module with `import()`. With no grant, the command writes the reason to stderr and exits 1. It reads no case, loads no experiment module, starts no process and makes no file, also for `--prune-only`. A grant for another repository or another capability gives the same result. After the gate, the command refuses Windows, because the CPU and memory limits use POSIX `ulimit`.
 
+**Commands of a failures case.** After the gate, the command loads `workflow/lib/config.mjs` and `shared/config-schema.mjs` with `import()`. It reads `loadConfig(<source>)` of the source checkout, never a file of the clone. It gives `runReplay` the `commands.setup` value, the `commands.test` value and the `command` of each `checks` entry that has no `paths`. An entry with `paths` does not run. If the config cannot load, the command gives no command. Then each `failures` case is `unreplayable` (`command-missing`).
+
 **Limits.** Each limit is finite. A flag can lower a limit and never raise it.
 
 | Limit | Default | Spent when |
@@ -833,7 +855,7 @@ The library writes the file with an atomic write. The gate and the signal are ch
 
 One case run is one attempt: one clone and one worker. The run stops at the first spent limit. `replay.json` has `stopped: "budget"` and `limit: <name>`. The library stops only the child that spent a limit and removes its scratch folder.
 
-**Enforcement.** The command starts each POSIX child as `sh -c 'ulimit -S -t <cpu>; ulimit -S -v <kb> 2>/dev/null; exec "$@"'`. The shell replaces itself with the child. The node worker gets `--max-old-space-size=<memoryMiB>` and no `ulimit -v`, because its address space also holds thread stacks, malloc arenas and the code range. Other children, such as `git`, get `ulimit -v`. The kernel and V8 enforce CPU and memory. SIGXCPU gives `cpuTime`. A V8 heap abort (SIGABRT) gives `memory`. `ulimit -v` is not enforced on macOS, so the memory limit is best effort there. The wall time is a timer for each child. The disk limit is a size walk with `lstat` before each child and every second while it runs.
+**Enforcement.** The command starts each POSIX child as `sh -c 'ulimit -S -t <cpu>; ulimit -S -v <kb> 2>/dev/null; exec "$@"'`. The shell replaces itself with the child. The node worker gets `--max-old-space-size=<memoryMiB>` and no `ulimit -v`, because its address space also holds thread stacks, malloc arenas and the code range. Other children, such as `git`, get `ulimit -v`. A repository command of a `failures` case gets `ulimit -t` only: it starts node and other tools in nested processes, so no address-space limit and no heap flag apply to it. The kernel and V8 enforce CPU and memory. SIGXCPU gives `cpuTime`. A V8 heap abort (SIGABRT) gives `memory`. `ulimit -v` is not enforced on macOS, so the memory limit is best effort there. The wall time is a timer for each child. The disk limit is a size walk with `lstat` before each child and every second while it runs.
 
 **Day ledger.** `quota.json` in `experimentDir(slug, "replay")` holds `{ v: 1, kind: "eva.replay-quota", repository, day, runs }`. `day` is the UTC date from the clock. The meter counts an attempt and writes the ledger with an atomic write just before it starts, so a crash during the attempt still counts it. The gate and the signal are checked again before the rename. A new UTC day starts at 0. A ledger that is damaged, or that names another repository, refuses the run before any case. The file stays as it is.
 
@@ -881,13 +903,13 @@ A missing list, or a list that is not a list, throws before any decision.
 | Reason | The proposal is rejected when |
 |---|---|
 | `invalid` | The record fails validation. |
-| `not-replayed` | The [replay source list](#replay-runs) has no replay for the detector and class. Today this covers every failure class and every diagnosis. |
+| `not-replayed` | The [replay source list](#replay-runs) has no replay for the detector and class. Today the only replayed failure class is `ci-unresolved`. Every other failure class and every diagnosis is not replayed. |
 | `replay-missing` | `replay` is `null`, has another kind, version or repository, is damaged, or has an `at` later than `now`. |
 | `replay-stopped` | `replay.stopped` is not `null`. |
 | `replay-outdated` | `replay.at` is older than the newest `storedAt` in `cases`. |
 | `replay-expired` | `now - replay.at` is more than the maximum age. |
 | `replay-failed` | The holdout rows of the same detector and class have no `detected` row, or have a `missed`, `falseAlarm` or `unstable` row. |
-| `stale` | `proposal.revision` is not `currentRevision`. |
+| `stale` | `proposal.revision` is not `null` and is not `currentRevision`. A failure proposal has `revision: null`, so it has no stale check. |
 | `unknown-origin` | An `issue-` or `pr-` evidence id, or an id reached through links, has no lineage entry or no known origin. Two entries for one id give Eva's origin if either says `eva`, and an unknown origin if either is unknown. A walk of more than 1000 ids also gives this reason. |
 | `eva-derived` | An evidence id, or an id reached through links, has origin `eva`. The walk is transitive and safe against cycles. |
 | `open-work` | `openWork` holds the key. |
