@@ -55,6 +55,10 @@ function mergeInto(acc, sources, value, src, at = []) {
 function dropBelow(sources, key, src) {
   for (const k of [...sources.keys()]) if (isBelow(k, key)) sources.set(k, [...sources.get(k), { ...src, value: undefined, replaced: key }]);
 }
+// "@owner" stands for the repository owner (from the origin remote), handy for personal repositories.
+export const resolveMaintainers = (list, slug) => [...new Set(list.map((m) => (m === "@owner" ? slug.split("/")[0] : m)))];
+// A copy of the config with `maintainers` resolved: every read that prints the config gives logins, never "@owner".
+export const withResolvedMaintainers = (config, slug) => (Array.isArray(config?.maintainers) ? { ...config, maintainers: resolveMaintainers(config.maintainers, slug) } : config);
 export function getIn(obj, at) {
   let o = obj;
   for (const p of splitKey(at)) {
@@ -243,6 +247,9 @@ function addRepoLayer({ add, warnings, errors }, repo) {
   // The working-tree layer's file is an absolute path: name it relative, as loadConfig and checkAll do.
   const name = path.isAbsolute(repo.file) ? repo.rel : repo.file;
   warnings.push(...renamed.warnings.map((w) => `${name}: ${w}`));
+  if (renamed.raw.docPaths === undefined) {
+    warnings.push(`${name}: docPaths is not set; using kit default (docs/**, README*, CONTRIBUTING*), which drops workflow/spec/**, skills/*/SKILL.md, agents/*.md, and lowercase readme*/contributing*.md, and adds all root CONTRIBUTING* files. Set docPaths in ${name} by PR to declare your repository's document globs (or docPaths: [] for none).`);
+  }
   if (repo.legacy) {
     // W7: a key of the old repository file whose home is another file. It still applies, in the position of this layer.
     for (const key of misplacedByHome(renamed.raw, "repo")) warnings.push(`${name}: ${key} has its home in ${homeFile(key)}. The value applies until the next formal release. Run apm-flow migrate to move it, then remove it from the repository file by PR.`);

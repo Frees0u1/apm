@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { firstLine, shortSha } from "../../../shared/helpers.mjs";
 import { stateOf } from "../engine/state/index.mjs";
 import { makeGh } from "../github.mjs";
+import { branchOrGuess, originHead } from "../default-branch.mjs";
 import { repoSlug, stateDir } from "../state.mjs";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -30,7 +31,7 @@ export function writeRepoBase(dirOrState, { branch, sha }) {
 // Never throws: { branch, sha } or { error }, and the previous record stays on an error.
 export function refreshRepoBase(root, dirOrState = stateDir(root), { gh = repoSlug(root).startsWith("local/") ? null : makeGh(root) } = {}) {
   try {
-    const branch = gh?.defaultBranch?.() || "main";
+    const branch = branchOrGuess(gh?.defaultBranch?.() || originHead(root), "repo base");
     const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     // The commit is named by `ls-remote` for the fully qualified branch (a tag of the same name cannot win), then fetched
     // by that id and read back by it: FETCH_HEAD is shared with the engine's own fetches in this checkout, so it is not read.

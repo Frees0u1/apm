@@ -19,9 +19,11 @@ These rules apply to the **first design review and every revision** of a design 
 
 ### Names for proposed controls
 
+This section applies to a repository that keeps a feature map like the APM repository (`scripts/feature-map/map.mjs`). Other repositories use their own list of control names, or skip this section.
+
 Use the live feature map names for existing controls. For a new control, add its `View › Name` to `PROPOSED` in `scripts/feature-map/map.mjs`, with the design issue and the implementation issue. Regenerate the map. The renderer puts each proposal in its own section, out of the live site counts and checks. When the client adds the control, move its name to the live map and remove it from `PROPOSED`. `test/board-feature-map.test.mjs` fails while a name is both live and proposed.
 
-For example, #2059 proposed Follow-up for #2063, whose controls now live in [board-feature-map.md](../../docs/board-feature-map.md#follow-up). Only the maintainer can accept the design by converting the draft to Ready for review.
+APM-only example: #2059 proposed Follow-up for #2063, whose controls now live in [board-feature-map.md](../../docs/board-feature-map.md#follow-up). Only the maintainer can accept the design by converting the draft to Ready for review.
 
 ## 2. Hosting screenshots
 
@@ -96,3 +98,4 @@ Agents cannot open the host application directly. Each repository names its own 
 - The implementer captures Before and After screenshots, hosts them on `assetBranch` (section 2), and embeds them as **Before** and **After** in the PR body. The verifier fails a UI PR that lacks them.
 - A motion requirement for a UI change comes from the matching `verification` entries of the repository config. The entry applies to a design draft in the same way as to a code PR. `apm-flow artifacts` checks it, and the verifier counts a missing part as blocking.
 - Icons and the Paseo sheet frame are approximations; screenshots judge layout, spacing, color, and states rather than host chrome. Add fixtures in the same PR if a view lacks them.
+- A capture view must show its own page. If the opener of a view does not open that page, the run fails for that size and theme and saves no image. A run never saves another view in its place. APM's `apm-config` view checks the page heading, or the selected APM tab of Settings for a ref that predates the page ([figma-design-review.md](../../docs/figma-design-review.md)).

@@ -423,7 +423,7 @@
       "count": 1
     },
     "max-depth": {
-      "count": 10
+      "count": 9
     },
     "no-nested-ternary": {
       "count": 2
