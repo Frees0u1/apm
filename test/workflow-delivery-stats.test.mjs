@@ -252,10 +252,11 @@ test("byRoleModel: a record with provider null takes the provider of its transcr
 
 test("byRoleModel: the main model of a run ID sums the output tokens of all its transcripts, and every transcript uses it", () => {
   const runs = [rec("i1", "implementer", "claude", "x", T0 + 2e6)];
-  const one = mt({ run: "i1", costUsd: 1, models: { opus: { tokens: { output: 60 }, costUsd: 1 } } });
-  const two = mt({ run: "i1", costUsd: 2, models: { sonnet: { tokens: { output: 50 }, costUsd: 1.5 }, opus: { tokens: { output: 50 }, costUsd: 0.5 } } });
+  // The first transcript is mostly sonnet (60 > 10), but over both transcripts opus leads (110 > 60): the run is opus.
+  const one = mt({ run: "i1", costUsd: 1.25, models: { sonnet: { tokens: { output: 60 }, costUsd: 1 }, opus: { tokens: { output: 10 }, costUsd: 0.25 } } });
+  const two = mt({ run: "i1", costUsd: 2, models: { opus: { tokens: { output: 100 }, costUsd: 2 } } });
   const rs = rows(runs, [one, two], []);
-  assert.deepEqual(rs.map((r) => [r.model, r.runs, r.costUsd]), [["opus", 1, 1.5], ["sonnet", 0, 1.5]]);
+  assert.deepEqual(rs.map((r) => [r.model, r.runs, r.costUsd]), [["opus", 1, 2.25], ["sonnet", 0, 1]]);
 });
 
 test("byRoleModel: the first verdict is the earliest report, not the earliest start; a cost-per figure with zero cost is null", () => {
