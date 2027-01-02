@@ -123,6 +123,7 @@ function finishRun(run, prices) {
     phase: run.phase,
     issue: run.issue,
     pr: run.pr,
+    run: run.run ?? null,
     label: run.label,
     start: times.length ? new Date(times[0]).toISOString() : null,
     end: times.length ? new Date(times.at(-1)).toISOString() : null,
@@ -177,7 +178,7 @@ function claudeRunsFromDigest(digest, base, prices = {}, since = 0, until = null
   const runs = [];
   let cur = null;
   const open = (c) => {
-    cur = { provider: "claude", id: base.id, role: c.role, phase: c.phase || null, issue: c.issue ?? null, pr: c.pr ?? null, label: base.label || "", times: [], byModel: {}, messages: 0 };
+    cur = { provider: "claude", id: base.id, role: c.role, phase: c.phase || null, issue: c.issue ?? null, pr: c.pr ?? null, run: c.run ?? null, label: base.label || "", times: [], byModel: {}, messages: 0 };
     runs.push(cur);
   };
   const seen = new Map(); // message id -> [run, model, usageTuple]: one message spans several entries with the same usage
@@ -283,7 +284,7 @@ export function registryOf(records = []) {
   const byCwd = new Map();
   for (const r of records) {
     if (!r?.role) continue;
-    const info = { role: ROLES.includes(r.role) ? r.role : "other", phase: REGISTRY_PHASES.includes(r.phase) ? r.phase : null, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null };
+    const info = { role: ROLES.includes(r.role) ? r.role : "other", phase: REGISTRY_PHASES.includes(r.phase) ? r.phase : null, issue: r.ref?.issue ?? null, pr: r.ref?.pr ?? null, run: r.run ?? null };
     if (r.providerSessionKey) bySession.set(r.providerSessionKey, info);
     if (typeof r.cwd === "string" && r.cwd) byCwd.set(r.cwd, [...(byCwd.get(r.cwd) || []), info]);
   }

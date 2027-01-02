@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { agentStats, keptStatsSchema, longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
+import { agentStats, deliveryStatsSchema, keptStatsSchema, longerWindow, prRuns, statsView, tokenTotal, type StatsRun, type StatsWindow } from "../shared/stats.ts";
 import { createStats, STATS_TTL, SUPERVISOR_TTL, yesterdayStart, type StatsDeps } from "../server/stats.ts";
 import { human, minutes, money } from "../shared/stats-view.mjs";
 
@@ -894,4 +894,14 @@ test("stats server: a fresh read with bounds drops day rows that the CLI built f
   const b = await other.stats.agentStats(other.api, { repo: "acme/widgets", window: "7d", bounds: b7 });
   assert.equal(b.status === "ok" && b.delivery?.merged, 2, "the figures stay");
   assert.equal(b.status === "ok" && b.delivery?.days, undefined);
+});
+
+test("delivery schema: byRoleModel is optional; a row with it parses, and an older CLI output without it parses", () => {
+  const row = { role: "implementer", provider: "claude", model: "opus", runs: 1, costUsd: null, unpriced: false, prs: 1, merged: 1, sharedPrs: 0, reviseRounds: 0, firstPass: { rate: null, n: 0 }, rework: { rate: 0.5, n: 2 }, costPerMerged: null };
+  const withRows = deliveryStatsSchema.safeParse({ ...delivery, byRoleModel: [row] });
+  assert.equal(withRows.success, true);
+  assert.equal(withRows.success && withRows.data.byRoleModel?.[0]?.model, "opus");
+  const without = deliveryStatsSchema.safeParse(delivery);
+  assert.equal(without.success && without.data.byRoleModel, undefined);
+  assert.equal(deliveryStatsSchema.safeParse({ ...delivery, byRoleModel: [{ ...row, role: "boss" }] }).success, false);
 });
