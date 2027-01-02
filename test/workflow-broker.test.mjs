@@ -25,6 +25,7 @@ test("test access covers only the named runner and task", () => {
   assert.notEqual(ask("verifier", bash("mvn test")).decision, "approve");
   const linked = { ...ctx, realpath: (file) => file.endsWith("/gradlew") ? "/outside/gradlew" : file };
   assert.notEqual(classify({ kind: "command", command: "./gradlew test" }, linked)?.cap, "test");
+  assert.notEqual(classify({ kind: "command", command: "./app/gradlew -p app check" }, linked)?.cap, "test");
   const cap = (command) => classify({ kind: "command", command }, ctx)?.cap;
   for (const command of ["mvn test", "mvn -B -f app/pom.xml verify", "go -C app test ./...", "cargo test --manifest-path app/Cargo.toml",
     "npm --prefix app run test", "uv run --directory app pytest", "uv run pytest", "pytest app/", "gradle check", "./gradlew test",

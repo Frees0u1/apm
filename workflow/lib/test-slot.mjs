@@ -257,7 +257,7 @@ export function commandArgv(command) {
 
 // The container options of `runTest` from a resolved config. The repository key `testContainer` (an empty mapping is
 // valid) selects the container runner: only the repository knows whether its tests can run in a Linux container. The
-// config fills `commands.setup` with "", so an empty value counts as not set: the install command is
+// An empty setup command counts as unset.
 // Only a root package.json selects the npm default.
 export function containerSettings(config, root = process.cwd()) {
   const own = config.testContainer;

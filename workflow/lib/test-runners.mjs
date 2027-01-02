@@ -6,7 +6,7 @@ const forms = [
   /^cargo test(?: --manifest-path ((?:[\w./-]+\/)?Cargo\.toml))?$/,
   /^mvn(?: -B)?(?: -f ((?:[\w./-]+\/)?pom\.xml))? (?:test|verify)$/,
   /^(?:gradle|(\.\/gradlew)) (?:test|check)$/,
-  /^\.\/([\w./-]+)\/gradlew -p \1 (?:test|check)$/,
+  /^(\.\/([\w./-]+)\/gradlew) -p \2 (?:test|check)$/,
   /^npm --prefix ([\w./-]+) run test$/,
 ];
 
