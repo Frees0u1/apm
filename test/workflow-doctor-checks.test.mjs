@@ -682,6 +682,28 @@ test("#2843 review: coreContractGlobsCheck matches each glob with the matcher th
   assert.equal(coreContractGlobsCheck(defaults, ["README.md"], { docPathsSet: false }), null);
 });
 
+test("#2843 review: runDoctor checks an explicit default-valued docPaths and skips an omitted one (the docPaths is not set signal)", () => {
+  const run = (edit) => {
+    const repo = orderRepo("apm-doctor-docpaths-");
+    const file = path.join(repo, ".github", "apm", "config.yml");
+    fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
+    try {
+      return runDoctor({ cwd: repo, offline: true, probe: { ...orderProbe, trackedFiles: () => ["README.md"] } });
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  };
+  // The template sets docPaths to the kit default values: explicit, so both unmatched globs warn.
+  const set = byId(run((t) => t), "core-contracts.globs");
+  assert.equal(set?.ok, false);
+  assert.match(set.detail, /docPaths `docs\/\*\*`/);
+  assert.match(set.detail, /docPaths `CONTRIBUTING\*`/);
+  // Without the key the repository layer gives the `docPaths is not set` warning, and doctor checks no docPaths glob.
+  const omitted = run((t) => t.replace(/^docPaths:\n(?: {2}- .*\n)+/m, ""));
+  assert.match(byId(omitted, "config.warn")?.detail ?? "", /docPaths is not set;/);
+  assert.equal(byId(omitted, "core-contracts.globs"), undefined);
+});
+
 test("#2843 review: runDoctor names an invalid assetBranch and warns for unmatched globs through the entry point", () => {
   const withConfig = (edit) => {
     const repo = orderRepo("apm-doctor-asset-");
