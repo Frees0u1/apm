@@ -110,6 +110,8 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "engine.providers.what": "提供方",
   "engine.providers.noActiveProfile": "没有活动配置档",
   "engine.providers.profileLinkA11y": "配置档 {profile}。打开本机配置档选择器",
+  "engine.providers.runSettings": "运行设置",
+  "engine.providers.runSettingsA11y": "在设置中打开 {repo} 的运行设置",
   "engine.providers.profilePickA11y": "在本机使用配置档 {name}",
   "engine.providers.modeGroupA11y": "{key} 的模式",
   "engine.providers.modeOff": "关闭",

@@ -9,7 +9,7 @@ import { sameName } from "../shared/helpers.mjs";
 import { useFocusReturn } from "./useFocusReturn";
 import { useReduceMotion, useViewEnter } from "./motion";
 import { Banner, Btn, IconButton, LoadError, msg, Tabs, UiContext, useUi, type Ui } from "./kit";
-import { ApmConfigPage, DiscardEditsDialog } from "./ApmSettings";
+import { DiscardEditsDialog } from "./ApmSettings";
 import { AGENTS_MODE_KEY, agentsFullOn, agentsFullPlace, DEFAULT_AGENTS_MODE, retryLite } from "./agents-line";
 import { keptRead } from "./kept";
 import { keptLogin } from "./kept-data";
@@ -34,7 +34,7 @@ import { Onboarding, SettingsView } from "./SettingsView";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
-import { initialNav, machineLink, machineLinkStep, navReducer, type BoardView } from "./screen-nav";
+import { initialNav, machineLink, machineLinkStep, navReducer, type BoardView, type SettingsFrom, type SettingsTarget } from "./screen-nav";
 import { MachineProvider } from "./MachineContext";
 import { MachineButton, MachinePage } from "./MachinePage";
 import { ApmBrandMark } from "./brand";
@@ -78,8 +78,9 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // The view, the page that replaces it (Settings, notifications, the APM configuration page; docs/design.md 9.1) and the
   // one-shot requests the views consume (client/screen-nav.ts).
   const [nav, dispatch] = useReducer(navReducer, initialNav);
-  const { view, panel, configFocus, apmRun, runsFilter, liteRequest, focusPr, needsNonce, highlight } = nav;
-  const rememberApmOpener = useFocusReturn(panel === "apm-config");
+  const { view, panel, settingsTarget, settingsFrom, apmRun, runsFilter, liteRequest, focusPr, needsNonce, highlight } = nav;
+  // A shortcut into Settings notes its opener; Back puts focus there again.
+  const rememberOpener = useFocusReturn(panel === "settings" && settingsFrom !== null);
   // Full screen of the Agents tab (docs/design.md 10.2): the Toolbar is not drawn. Any move to another view or page ends it.
   const [agentsFull, setAgentsFull] = useState(false);
   const place = agentsFullPlace(view, panel, repo);
@@ -260,14 +261,17 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   } else if (gate === "onboarding") body = noRepoShell(<Onboarding data={data} onRetry={retry} />);
   else {
     const pick = (k: string) => setPicked((p) => ({ ...p, [view]: k }));
-    const openApmConfig = () => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config" }); };
+    // Runs › Change and the APM view open Run settings; the Machine page's profile link opens the selected profile.
+    const openSettings = (target: SettingsTarget, from: SettingsFrom) => guard(() => { rememberOpener(); dispatch({ type: "openSettings", target, from }); });
+    const openApmConfig = () => openSettings("runs", "view");
     const showView = (v: BoardView) => guard(() => dispatch({ type: "showView", view: v }));
     // The page of one repository: a switch remounts it, and the guard has asked about its edits before that.
     const panelPages: Record<NonNullable<typeof panel>, () => ReactNode> = {
-      settings: () => <SettingsView onPermissions={(selected) => guard(() => { rememberApmOpener(); dispatch({ type: "openPanel", panel: "apm-config", focus: "permissions", repo: selected }); })} data={data} onRetry={retry} repo={repo} onStats={() => showView("stats")} onNotifications={() => openNotifications()} />,
+      // Each shortcut mounts Settings again on its group; the toolbar button (no target) keeps key 0.
+      settings: () => <SettingsView key={settingsTarget?.nonce ?? 0} data={data} onRetry={retry} repo={repo} repos={repos} onRepo={switchRepo} target={settingsTarget} onDirty={reportDirty}
+        onBack={settingsFrom ? () => guard(() => dispatch({ type: "closeSettings" })) : null} onStats={() => showView("stats")} onNotifications={() => openNotifications()} />,
       notifications: () => <NotificationsView key={repo} repo={repo} onBack={() => dispatch({ type: "openPanel", panel: "settings" })} onShowIssue={showIssue} onShowMachine={() => guard(() => dispatch({ type: "openMachine" }))} />,
-      machine: () => <MachinePage openAgent={openAgent} />,
-      "apm-config": () => <ApmConfigPage key={nav.configRepo ?? repo} repo={nav.configRepo ?? repo} focus={configFocus} onBack={() => guard(() => dispatch({ type: "closePanel" }))} onDirty={reportDirty} />,
+      machine: () => <MachinePage openAgent={openAgent} repo={repo} onRunSettings={() => openSettings("profile", "machine")} />,
     };
     // A switch remounts the repository views, so no sheet, draft or focus request of the old repository survives it.
     const viewPages: Record<BoardView, () => ReactNode> = {
@@ -301,10 +305,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
           <FocusPrContext.Provider value={focusValue}>
           <OpenNeedsContext.Provider value={needsValue}>
           <Animated.View style={[{ flex: 1 }, enter]}>
-          {panel === "settings" || (panel === "apm-config" && configFocus === "permissions") ? (
-            <View style={{ flex: 1, display: panel === "settings" ? "flex" : "none" }}>{panelPages.settings()}</View>
-          ) : null}
-          {panel && panel !== "settings" ? panelPages[panel]() : null}
+          {panel ? panelPages[panel]() : null}
           {!panel ? viewPages[view]() : null}
           </Animated.View>
           </OpenNeedsContext.Provider>
