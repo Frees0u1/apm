@@ -11,8 +11,9 @@ import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { useT, type MessageKey } from "./i18n";
 import { Banner, InfoTip, LoadError, MONO, msg, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { useConfigReads } from "./settings-reads";
+import { rowLabel } from "./setting-labels";
 import {
-  formatReadOnlyValue, groupLevelRows, groupTipContent, groupTitleKey, keyLabel, repoConfigFile, rowNote, sourceBadgeText,
+  formatReadOnlyValue, groupLevelRows, groupTipContent, groupTitleKey, repoConfigFile, rowNote, sourceBadgeText,
   type FormattedValue, type SettingsGroupId,
 } from "./settings-keys";
 import { changePathOf, keyProblems, machineGroups, rowFile, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
@@ -55,7 +56,7 @@ function KeyRow({ row, repoFile }: { row: ConfigKeyRow; repoFile?: string }) {
   else if (shown.kind === "value") text = showValue(shown.value);
   const meta = { fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted } as const;
   return (
-    <SettingRow label={row.key} mono wrapLabel
+    <SettingRow {...rowLabel(row.key, t)} wrapLabel
       badge={<Pill text={t("settings.key.pill", { level, layer: row.layer })} />}
       note={(
         <View style={{ gap: space[1] }}>
@@ -134,10 +135,12 @@ function SummaryRow({ row, level }: { row: ConfigKeyRow; level: "kit" | "repo" }
   const kitChange = level === "kit" ? t(CHANGE_TEXT[changePathOf(row)]) : null;
   const noteText = [kitChange, engineNote].filter(Boolean).join(" · ") || null;
   const badge = <Pill text={sourceBadgeText(row, t)} />;
+  // The plain label comes from the shared catalog (client/setting-labels.ts). A key with no label shows the raw key as the label.
+  const { label, mono, keyLine } = rowLabel(row.key, t);
   const labelBlock = (
     <View style={{ gap: optical }}>
-      <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground }}>{keyLabel(row.key, t)}</Text>
-      <Text selectable style={{ fontFamily: MONO, fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted }}>{row.key}</Text>
+      <Text selectable={mono} style={{ fontFamily: mono ? MONO : undefined, fontSize: mono ? type.meta.fontSize : type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: mono ? undefined : "500", color: c.foreground }}>{label}</Text>
+      {keyLine ? <Text selectable style={{ fontFamily: MONO, fontSize: type.caption.fontSize, lineHeight: type.caption.lineHeight, color: c.foregroundMuted }}>{keyLine}</Text> : null}
     </View>
   );
   const valueBlock = (
@@ -235,7 +238,7 @@ function LegacyRepositoryValues({ repo }: { repo: string }) {
   return (
     <SettingGroup title={t("settings.about.repoValuesTitle", { repo })}>
       {rows.length ? rows.map((r) => (
-        <SettingRow key={r.key} label={r.key} mono wrapLabel badge={<SourceBadge source={r.source} />}>
+        <SettingRow key={r.key} {...rowLabel(r.key, t)} wrapLabel badge={<SourceBadge source={r.source} />}>
           <Text selectable numberOfLines={3} style={{ fontFamily: MONO, fontSize: type.meta.fontSize, color: c.foreground }}>{showValue(r.value)}</Text>
         </SettingRow>
       )) : <Empty />}

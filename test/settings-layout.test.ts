@@ -6,7 +6,8 @@ import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
 import en from "../client/i18n/catalogs/en.ts";
 import zhCN from "../client/i18n/catalogs/zh-CN.ts";
 import { createI18n } from "../client/i18n/index.ts";
-import { formatReadOnlyValue, groupLevelRows, groupOfKey, groupTipContent, keyLabel, rowNote, sourceBadgeText } from "../client/settings-keys.ts";
+import { formatReadOnlyValue, groupLevelRows, groupOfKey, groupTipContent, rowNote, sourceBadgeText } from "../client/settings-keys.ts";
+import { rowLabel } from "../client/setting-labels.ts";
 import { changePathOf, configKeysKey, keysFor, machineGroups, machineLayerOf, placeOf, rowFile, rowsOfLevel, shownValue, uniqueRows } from "../client/settings-layout.ts";
 
 const row = (over: Partial<ConfigKeyRow> & { key: string }): ConfigKeyRow => ({
@@ -167,22 +168,32 @@ test("groupLevelRows groups Repository and Kit keys by purpose and routes unknow
   assert.equal(groupOfKey("unmappedFutureKey"), "other");
 });
 
-test("bare map keys group into their purpose group with localized labels in en and zh-CN", () => {
-  const i18n = createI18n([en, zhCN]);
+test("bare map keys group into their purpose group", () => {
   assert.equal(groupOfKey("checks"), "verification");
   assert.equal(groupOfKey("docSkills"), "docs");
   assert.equal(groupOfKey("permissions.rules"), "permissions");
-  assert.equal(keyLabel("checks", i18n.t), "Repository checks");
-  assert.equal(keyLabel("docSkills", i18n.t), "Document writing skills");
-  assert.equal(keyLabel("permissions.rules", i18n.t), "Permission rules");
-
-  i18n.setLanguage("zh-CN");
-  assert.equal(keyLabel("checks", i18n.t), "仓库检查");
-  assert.equal(keyLabel("docSkills", i18n.t), "文档写作技能");
-  assert.equal(keyLabel("permissions.rules", i18n.t), "权限规则");
 });
 
-test("groupTipContent and keyLabel localize in en and zh-CN including dynamic keys and Other group", () => {
+test("rowLabel gives a bare map key, a map entry and a known key a plain label in en and zh-CN, and an unknown key its raw key", () => {
+  const i18n = createI18n([en, zhCN]);
+  const keys = ["checks", "docSkills", "permissions.rules", "checks.lint", "docSkills.en", "permissions.rules.implementer", "coreContracts.paths"];
+  for (const lang of ["en", "zh-CN"] as const) {
+    i18n.setLanguage(lang);
+    for (const key of keys) {
+      const row = rowLabel(key, i18n.t);
+      assert.equal(row.mono, false, `${lang} ${key}`);
+      assert.equal(row.keyLine, key, `${lang} ${key}`);
+      assert.notEqual(row.label, key, `${lang} ${key}`);
+    }
+    assert.deepEqual(rowLabel("custom.futureFlag", i18n.t), { label: "custom.futureFlag", mono: true });
+  }
+  i18n.setLanguage("en");
+  const enLabel = rowLabel("checks", i18n.t).label;
+  i18n.setLanguage("zh-CN");
+  assert.notEqual(rowLabel("checks", i18n.t).label, enLabel);
+});
+
+test("groupTipContent localizes in en and zh-CN, including the Other group and the Kit change-path wording", () => {
   const i18n = createI18n([en, zhCN]);
   const repoTipEn = groupTipContent("contracts", "repo", ".github/apm/config.yml", i18n.t);
   assert.equal(repoTipEn.title, "Contracts");
@@ -195,20 +206,10 @@ test("groupTipContent and keyLabel localize in en and zh-CN including dynamic ke
   assert.doesNotMatch(otherTipEn.rows[1][1], /Override in This machine/);
   assert.match(otherTipEn.rows[1][1], /no change path/i);
 
-  assert.equal(keyLabel("coreContracts.paths", i18n.t), "Core contract paths");
-  assert.equal(keyLabel("checks.lint", i18n.t), "Check: lint");
-  assert.equal(keyLabel("docSkills.en", i18n.t), "Writing skill (en)");
-  assert.equal(keyLabel("permissions.rules.implementer", i18n.t), "Permission rules (implementer)");
-  assert.equal(keyLabel("custom.futureFlag", i18n.t), "Future flag");
-
   i18n.setLanguage("zh-CN");
   const repoTipZh = groupTipContent("contracts", "repo", ".github/apm/config.yml", i18n.t);
   assert.equal(repoTipZh.title, "核心契约");
   assert.match(repoTipZh.rows[1][1], /PR/);
-  assert.equal(keyLabel("coreContracts.paths", i18n.t), "核心契约路径");
-  assert.equal(keyLabel("checks.lint", i18n.t), "检查：lint");
-  assert.equal(keyLabel("docSkills.zh", i18n.t), "写作技能（zh）");
-  assert.equal(keyLabel("permissions.rules.implementer", i18n.t), "权限规则（implementer）");
 });
 
 test("sourceBadgeText uses one language matching report.language", () => {

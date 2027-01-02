@@ -546,22 +546,39 @@ export function SettingGroup({ title, tip, aside, children }: { title: string; t
 // (a switch) keeps the control on the label's line. `error` and `note` (status, never advice) sit under the control.
 // A monospace dotted label wraps only after a dot: on web a `wbr` break, on native nested text pieces.
 // Both add no copied character, so copying gives the exact key on every host.
-export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean }) {
-  const { c, compact } = useUi();
-  const dotted = p.mono && p.wrapLabel && p.label.includes(".");
-  const label = dotted ? (
-    <Text selectable numberOfLines={undefined} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: MONO }}>
+function DottedText({ text, style }: { text: string; style: object }) {
+  return (
+    <Text selectable numberOfLines={undefined} style={style}>
       {Platform.OS === "web"
-        ? splitDottedKey(p.label).map((seg, i, arr) => (
+        ? splitDottedKey(text).map((seg, i, arr) => (
           <Text key={i}>{seg}{i < arr.length - 1 ? createElement("wbr" as never) : null}</Text>
         ))
-        : splitDottedKey(p.label).map((seg, i) => (
+        : splitDottedKey(text).map((seg, i) => (
           <Text key={i}>{seg}</Text>
         ))}
     </Text>
-  ) : (
-    <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>
   );
+}
+
+// The label of a row. With `keyLine` (a plain label), the config key sits below it as a muted mono line (client/setting-labels.ts).
+function RowLabel(p: { label: string; mono?: boolean; wrapLabel?: boolean; keyLine?: string }) {
+  const { c } = useUi();
+  const body = { fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, fontWeight: "500", color: c.foreground } as const;
+  if (p.keyLine) {
+    return (
+      <View style={{ gap: space[1] }}>
+        <Text numberOfLines={p.wrapLabel ? undefined : 2} style={body}>{p.label}</Text>
+        <DottedText text={p.keyLine} style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted, fontFamily: MONO }} />
+      </View>
+    );
+  }
+  if (p.mono && p.wrapLabel && p.label.includes(".")) return <DottedText text={p.label} style={{ ...body, fontFamily: MONO }} />;
+  return <Text selectable={p.mono} numberOfLines={p.wrapLabel ? undefined : 2} style={{ ...body, fontFamily: p.mono ? MONO : undefined }}>{p.label}</Text>;
+}
+
+export function SettingRow(p: { label: string; children?: ReactNode; badge?: ReactNode; trailing?: ReactNode; error?: string | null; note?: ReactNode; inline?: boolean; mono?: boolean; wrapLabel?: boolean; keyLine?: string }) {
+  const { compact } = useUi();
+  const label = <RowLabel label={p.label} mono={p.mono} wrapLabel={p.wrapLabel} keyLine={p.keyLine} />;
   const side = p.badge || p.trailing ? <View style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>{p.badge}{p.trailing}</View> : null;
   const below = p.error || p.note ? <View style={{ gap: space[1] }}>{p.note}{p.error ? <InlineError text={p.error} /> : null}</View> : null;
   if (compact) {
@@ -579,7 +596,7 @@ export function SettingRow(p: { label: string; children?: ReactNode; badge?: Rea
   }
   return (
     <View style={{ minHeight: 52, paddingHorizontal: space[4], paddingVertical: space[2] + optical, flexDirection: "row", alignItems: "center", gap: space[4] }}>
-      <View style={{ width: p.mono ? MONO_LABEL_WIDTH : 200, flexShrink: 0 }}>{label}</View>
+      <View style={{ width: p.mono || p.keyLine ? MONO_LABEL_WIDTH : 200, flexShrink: 0 }}>{label}</View>
       <View style={{ flex: 1, minWidth: 0, gap: space[1], alignItems: "flex-start" }}>{p.children}{below}</View>
       {side}
     </View>
