@@ -71,8 +71,8 @@ export function projectionSource(cache, today = () => utcDay(Date.now())) {
 }
 
 // The projection's format (docs/design.md 10.12.2): the keys a compact row may hold, and the checks both readers apply.
-export const PROJECTION_VERSION = 3;
-export const RUN_KEYS = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result"];
+export const PROJECTION_VERSION = 4;
+export const RUN_KEYS = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result", "providerSessionKey", "cwd"];
 export const EVENT_KEYS = [
   "at", "kind", "type", "run", "from", "to", "note", "issue", "pr", "title", "pool", "requeued",
   "decision", "again", "request", "subject", "answer", "resolution", "by", "waitMs", "entry",
@@ -164,7 +164,7 @@ export function checkProjection(cache, digest) {
   return "valid";
 }
 
-// Validates a single shard body ({ meta: { v: 3, files }, runs, events, checksum }).
+// Validates a single shard body ({ meta: { v: 4, files }, runs, events, checksum }).
 export function checkShard(body, digest) {
   return checkProjection(body, digest);
 }
