@@ -406,6 +406,41 @@ test("publisher: a handover with pr null in the run and the report finds the PR 
   }
 });
 
+test("publisher: a handover moves an open PR with no state label when its draft state matches, and names the reason when it does not (#2859)", async () => {
+  const withDraft = (isDraft, labels) => {
+    const gh = handoverGh([], labels);
+    const api = gh.json;
+    gh.json = (...args) => (args[0] === "pr" ? { isDraft } : api(...args));
+    return gh;
+  };
+  const run = (status) => ({ ...nullPrRun(status), ref: { issue: 12, pr: 30 }, result: { ...nullPrRun(status).result, pr: 30 } });
+  for (const [status, label, isDraft] of [["design-review", "DesignReview", true], ["awaiting-approval", "PendingReview", false]]) {
+    const gh = withDraft(isDraft, { 12: ["Working"], 30: [] });
+    const out = await makePublisher({ config: base, gh })(run(status));
+    assert.deepEqual(gh.events, ["comment 30", `label 12 ${label}`, `label 30 ${label}`], status);
+    assert.equal(out.stateError, undefined);
+  }
+  // A mismatch does not move the PR: the issue still moves, and stateError names the reason.
+  for (const [status, label, isDraft, pattern] of [["design-review", "DesignReview", false, /ready for review.*needs a draft/], ["awaiting-approval", "PendingReview", true, /a draft.*needs ready for review/]]) {
+    const gh = withDraft(isDraft, { 12: ["Working"], 30: [] });
+    const out = await makePublisher({ config: base, gh })(run(status));
+    assert.deepEqual(gh.events, ["comment 30", `label 12 ${label}`], status);
+    assert.match(out.stateError, pattern);
+  }
+  // Manual and another state label leave the PR as it is.
+  for (const labels of [["Manual"], ["Blocked"], ["Ready"]]) {
+    const gh = withDraft(false, { 12: ["Working"], 30: labels });
+    await makePublisher({ config: base, gh })(run("awaiting-approval"));
+    assert.deepEqual(gh.events, ["comment 30", "label 12 PendingReview"], labels.join());
+  }
+  // A failed draft read leaves the PR as it is.
+  const failing = handoverGh([], { 12: ["Working"], 30: [] });
+  const api = failing.json;
+  failing.json = (...args) => { if (args[0] === "pr") throw new Error("gh: HTTP 502"); return api(...args); };
+  await makePublisher({ config: base, gh: failing })(run("awaiting-approval"));
+  assert.deepEqual(failing.events, ["comment 30", "label 12 PendingReview"]);
+});
+
 test("publisher: a handover with pr null finds the PR by its closing reference when no branch matches (#2131)", async () => {
   const gh = handoverGh([{ number: 40, headRefName: "feature/x", isDraft: true, isCrossRepository: false, closingIssuesReferences: { nodes: [{ number: 12 }] } }]);
   const out = await makePublisher({ config: base, gh })(nullPrRun("design-review"));

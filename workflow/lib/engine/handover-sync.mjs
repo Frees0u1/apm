@@ -25,10 +25,17 @@ function newestPhase(gh, pr) {
   return phased ? phaseOf(phased.body) : null;
 }
 
+// Working, or no state label at all (the implementer skipped `pr-label Working`).
+const stateless = (pr) => {
+  const names = labelNames(pr);
+  return names.includes("Working") || !names.some((l) => STATES.includes(l));
+};
+
 const driftReason = (issue, label, pr, phase) => {
   const want = EXPECTED[label];
   const has = `${pr.isDraft ? "a draft" : "ready for review"}, and its newest phase marker is ${phase ? `apm:${phase}` : "missing"}`;
-  return `#${issue} is ${label}, but PR #${pr.number} is still Working and cannot take that label by itself: it is ${has} (it needs ${want.draft ? "a draft" : "ready for review"} and apm:${want.phase})`;
+  const now = labelNames(pr).includes("Working") ? "is still Working" : "has no state label";
+  return `#${issue} is ${label}, but PR #${pr.number} ${now} and cannot take that label by itself: it is ${has} (it needs ${want.draft ? "a draft" : "ready for review"} and apm:${want.phase})`;
 };
 
 // The open issues in a handover state that a tick may touch (not Manual, Epic, held or paused), each with its state.
@@ -56,7 +63,8 @@ export function syncHandoverPrs(engine, snap) {
   for (const { issue, label } of candidates(engine, snap)) {
     const want = EXPECTED[label];
     const pr = openPrForIssue(snap.prs, issue, config, { preferDraft: want.draft });
-    if (!pr || !labelNames(pr).includes("Working") || hasManualLabel(pr) || held.some((h) => h.pr === pr.number)) continue;
+    // A PR with no state label is treated like a Working one; any other state label leaves it as it is.
+    if (!pr || !stateless(pr) || hasManualLabel(pr) || held.some((h) => h.pr === pr.number)) continue;
     // Work is about to start or end on it: change nothing, and keep a stall already recorded until the work is done.
     if (live(issue, pr.number)) {
       drifting.add(issue);

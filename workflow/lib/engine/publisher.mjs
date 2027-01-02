@@ -32,7 +32,8 @@ import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
 import { extractReport, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
-import { STATES } from "../protocol.mjs";
+import { STATES, hasManualLabel } from "../protocol.mjs";
+import { runtimeGates } from "./admit.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { engineState } from "./state/index.mjs";
 import { SNAPSHOT_MAX_AGE_MS, snapshotAge } from "./snapshot.mjs";
@@ -226,7 +227,27 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               g.setState(issue, STATES, handover, known(issue)); // lifecycle: publish-handover
               out.state = handover;
             }
-            if (pr && working(pr)) {
+            // A PR with no state label (the implementer skipped `pr-label Working`) takes the handover state when its
+            // draft state matches the handover. Manual and a runtime hold leave it as it is; a mismatch names the reason
+            // in stateError, and the tick check (handover-sync.mjs) then records the drift.
+            const unlabeled = (n) => {
+              const item = issueOf(n);
+              if (!item || item.state === "closed" || labelNames(item).some((l) => STATES.includes(l)) || hasManualLabel(item)) return false;
+              if (runtimeGates(store).held.some((h) => h.pr === n)) return false;
+              const wantDraft = handover === "DesignReview";
+              // A snapshot draft state may predate the maintainer's change: GitHub answers, as draftAccepted() does.
+              let draft = snapPr(n)?.isDraft;
+              try {
+                draft = g.json("pr", "view", String(n), "--json", "isDraft")?.isDraft ?? draft;
+              } catch (e) {
+                ignore("without the draft state, an unlabeled PR does not move", e);
+                return false;
+              }
+              if (Boolean(draft) === wantDraft) return true;
+              out.stateError = `PR #${n} has no state label and is ${draft ? "a draft" : "ready for review"}, so it cannot take ${handover} (it needs ${wantDraft ? "a draft" : "ready for review"})`;
+              return false;
+            };
+            if (pr && (working(pr) || unlabeled(pr))) {
               g.setState(pr, STATES, handover, known(pr)); // lifecycle: publish-handover-pr
               syncVerdict(g, config, pr);
             }

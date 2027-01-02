@@ -892,6 +892,26 @@ test("tick: a Working PR takes the DesignReview or PendingReview label of its is
   assert.deepEqual(readStalls(engine.state), []);
 });
 
+test("tick: a PR with no state label takes the label of its issue, or records a drift stall that says so (#2859)", async (t) => {
+  const { engine } = setup(t, {
+    issues: [issue(12, ["DesignReview"]), issue(13, ["PendingReview"]), issue(14, ["PendingReview"]), issue(15, ["PendingReview"]), issue(16, ["PendingReview"])],
+    prs: [
+      handoverPr(30, 12, { draft: true, marker: "design-review", labels: [] }),
+      handoverPr(31, 13, { draft: false, marker: "awaiting-approval", labels: [] }),
+      handoverPr(32, 14, { draft: false, marker: null, labels: [] }), // no phase marker
+      handoverPr(33, 15, { draft: false, marker: "awaiting-approval", labels: ["Manual"] }),
+      handoverPr(34, 16, { draft: false, marker: "awaiting-approval", labels: ["Blocked"] }),
+    ],
+  });
+  const { moves, gh } = syncGh();
+  engine.gh = gh;
+  await tick(engine);
+  assert.deepEqual(moves.sort((a, b) => a[0] - b[0]), [[30, "DesignReview"], [31, "PendingReview"]]);
+  const stalls = readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift");
+  assert.deepEqual(stalls.map((s) => [s.issue, s.pr]), [[14, 32]]);
+  assert.match(stalls[0].reason, /PR #32 has no state label/);
+});
+
 test("tick: an issue that still carries the old PendingDesign label syncs its Working PR like DesignReview (#2860)", async (t) => {
   const { engine } = setup(t, {
     issues: [issue(12, ["PendingDesign"])],
