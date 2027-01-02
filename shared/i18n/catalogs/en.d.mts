@@ -280,8 +280,8 @@ type Messages = {
   readonly "kit.panel.status.startedBy.you": string;
   readonly "kit.panel.status.startedBy.supervisor": string;
   readonly "kit.panel.status.startedBy.supervisorBy": string;
-  readonly "kit.panel.holds.titleApproved": string;
-  readonly "kit.panel.holds.titleHeld": string;
+  readonly "kit.panel.holds.whyApproved": string;
+  readonly "kit.panel.holds.whyHeld": string;
   readonly "kit.panel.holds.staleApproval": string;
   readonly "kit.panel.holds.who": string;
   readonly "kit.panel.holds.whoDecision": string;

@@ -252,6 +252,8 @@ const out = {
         agents: [{ id: "a11", role: "implementer", status: "running", since: at, provider: "opencode" }, { id: "a12", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),
       pr(55, "Docs: refresh the install guide", "revise", { state: "Working", verdict: "none", conflicting: true }),
       pr(63, "Broker: retry a refused merge", "merge"), pr(61, "Broker: allow arithmetic expansion", "merge"), pr(62, "Docs: describe the merge queue", "merge"),
+      // A review PR with a passed verifier: the autopilot scenario marks it approved by the supervisor (Handled).
+      pr(64, "Broker: explain a refused grant", "review"),
       pr(66, "Tests: cover queued verification", "review", { verdict: "none" }), pr(68, "Docs: tidy the install steps", "review", { manual: true }),
       pr(67, "Docs: clarify reviewer access", "review", { author: "maintainer", mine: true }),
       // Your own PR with 3 agents, a checks chip, a verifier chip and a live agent: the action is Open agent (the longest compact second line).
@@ -739,6 +741,8 @@ const autopilotInbox = {
     "d:d-10": { state: "failed", note: "answer refused: the run already ended", at: ago(2 * minute) },
     // A PR the supervisor skipped (`--skip-approval`) and a PR whose approval a gate refused. A base without noteMsg shows the plain note.
     "pr:51:abc5100": { state: "escalated", note: "The supervisor did not approve: the verifier proof is stale. Review this PR.", noteMsg: { key: "kit.forYou.supervisor.skipped", vars: { reason: "the verifier proof is stale" } }, at: ago(4 * minute) },
+    // A PR the supervisor approved: its row shows Approved and a quiet Open, not Review.
+    "pr:64:abc6400": { state: "handled", note: "The supervisor approved this PR.", at: ago(5 * minute) },
     "pr:73:abc7300": { state: "failed", note: "The verifier proof is stale. Review this PR or wait for a new verifier run.", noteMsg: { key: "kit.forYou.supervisor.approveFailed.verifier-proof" }, details: "PR #73 at abc7300 failed verifier proof (recorded=false, verdict=pass, live=false, newer=true)", at: ago(2 * minute) },
   },
   handled: [

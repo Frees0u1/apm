@@ -9,25 +9,29 @@ import { radius, space, type } from "./tokens";
 
 // The autopilot supervisor status of a card: a tag with an icon and its label, bordered in its color for the two states
 // that need a look. The server derives the state; this only draws it.
-function SupervisorStatusTag({ status }: { status: SupervisorCardStatus }) {
+// This is tier 1 of the row tags (docs/design.md 2.3): the only tag with color, and the heaviest. `approved` names a
+// handled PR row "Approved".
+function SupervisorStatusTag({ status, approved }: { status: SupervisorCardStatus; approved?: boolean }) {
   const { c } = useUi();
   const t = useT();
   const look = SUPERVISOR_STATUS_TAG[status.state];
   const color = c[look.tone];
+  const label = t(approved ? "supervisor.status.approved" : look.labelKey);
   return (
-    <View accessible accessibilityLabel={supervisorTagLabel(status, t)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: look.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
+    <View accessible accessibilityLabel={approved ? `${label}. ${supervisorTagLabel(status, t)}` : supervisorTagLabel(status, t)} style={{ flexDirection: "row", alignItems: "center", gap: space[1], borderWidth: 1, borderColor: look.emphasis ? color : "transparent", borderRadius: radius.control, paddingHorizontal: space[1] }}>
       <Icon name={look.icon} size={12} color={color} />
-      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "500", color }}>{t(look.labelKey)}</Text>
+      <Text style={{ fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, fontWeight: "600", color }}>{label}</Text>
     </View>
   );
 }
 
-// The Row props of a card's status: the tag beside the category tag, and the accent bar for Escalated and Failed.
-export function useSupervisorRow(status: SupervisorCardStatus | undefined) {
+// The Row props of a card's status: the tag before the category tag, and the accent bar for Escalated and Failed.
+// `approved` is set for a handled PR row (prRowApproved).
+export function useSupervisorRow(status: SupervisorCardStatus | undefined, approved = false) {
   const { c } = useUi();
   if (!status) return {};
   const look = SUPERVISOR_STATUS_TAG[status.state];
-  return { statusTag: <SupervisorStatusTag status={status} />, accentColor: look.emphasis ? c[look.tone] : undefined };
+  return { statusTag: <SupervisorStatusTag status={status} approved={approved} />, accentColor: look.emphasis ? c[look.tone] : undefined };
 }
 
 // The note of the status, under the card's title line. The localized note shows first. The raw text behind it (`details`,

@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-168 views, 437 sites.
+168 views, 438 sites.
 
 ## Board
 
@@ -584,6 +584,7 @@ Component `PrCard` in `client/NeedsYou.tsx`.
 | Name | Kind |
 |---|---|
 | Needs you › Review PR | control |
+| Needs you › Open review of an approved PR | control |
 
 ## Needs you
 

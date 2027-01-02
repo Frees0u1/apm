@@ -165,7 +165,7 @@ export const GROUPS = [
     ],
   },
   { view: "Needs you", file: "NeedsYou.tsx", component: "FilterRow", controls: [["Filter chip", "{`${t(chip.labelKey)}, ${chip.count}`}"]] },
-  { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", '{t("needsYou.reviewPr", { n: it.pr })}']] },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", '{t("needsYou.reviewPr", { n: it.pr })}'], ["Open review of an approved PR", '{t("needsYou.openReviewOf", { n: it.pr })}']] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", '{t("needsYou.openReviewOf", { n: e.pr })}']] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "FollowUpCard", controls: [["Report", '{t("needsYou.followUp.reportA11y", { title: it.followUp.title })}']] },
   {
