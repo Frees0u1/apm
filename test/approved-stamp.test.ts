@@ -139,7 +139,7 @@ test("AC-1 (reviewer): a Needs you PR item carries the fact only when the superv
     prs: [pr(50, { approved: false })],
     mergeQueue: { paused: null, holds: [record], prs: [] },
     supervisorMode: status ? "autopilot" : null,
-    supervisorInbox: status ? { byKey: { [`pr:50:${H1}`]: { state: status.state, note: null, at: null } }, handled: [] } : null,
+    supervisorInbox: (status ? { byKey: { [`pr:50:${H1}`]: { state: status.state, note: null, at: null } }, handled: [] } : null) as never,
   });
   const item = (r: ReturnType<typeof run>) => r.needsYou.items.find((i) => i.kind === "pr" && i.pr === 50) as { approval?: unknown } | undefined;
   assert.equal(item(run())?.approval, undefined, "not autopilot");
