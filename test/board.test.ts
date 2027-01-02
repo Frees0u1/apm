@@ -966,6 +966,13 @@ test("Tasks IssueCard puts stage and WaitingChip in IssueTags and keeps a single
   assert.match(footer, /flexWrap: "nowrap"/);
   assert.doesNotMatch(footer, /flexWrap: "wrap"/);
   assert.match(footer, /gap: compact \? space\[2\] \+ optical : space\[2\]/);
+
+  // AgentRow placement measures the wider Move label, so it does not change while a move runs.
+  assert.match(card, /widerLabel\(t\("tasks\.card\.move"\), t\("tasks\.card\.moving"\)\)/);
+  // The number never shrinks; the right group and the Move text shrink when the fixed controls overflow.
+  assert.doesNotMatch(footer, /<Meta shrink/);
+  assert.match(footer, /flexShrink: 1, minWidth: 0/);
+  assert.match(footer, /color: c\.foregroundMuted, flexShrink: 1 \}\}>\{p\.moving/);
 });
 
 test("footerFitsAgents keeps a one-row footer at 244 px and 272 px in en and zh-CN (#2901)", () => {
