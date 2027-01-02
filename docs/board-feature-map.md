@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-168 views, 437 sites.
+170 views, 440 sites.
 
 ## Board
 
@@ -184,7 +184,7 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit.
+An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text.
 
 | Name | Kind |
 |---|---|
@@ -480,6 +480,16 @@ The footer has one row with two zones. Take over or hand back and Open PR are qu
 | Review sheet › Send | control |
 | Review sheet › Cancel revise | control |
 
+## Review sheet
+
+Component `Summary` in `client/ReviewBoard.tsx`.
+
+The facts box names the checks result and the verifier verdict one time. The summary below it lists the checks only when a check failed or runs: failing checks first, then running ones, then passing ones. When every check passed, a quiet Details button opens and closes the list. The Latest verdict section shows only when the verifier comment adds findings (a failing or needs-user report, a passing report with Blocking or Nits items, or a custom comment), or as a translated word when the facts box has no Verifier chip.
+
+| Name | Kind |
+|---|---|
+| Review sheet › Check details | control |
+
 ## Review sheet images
 
 Component `Thumb` in `client/PrImages.tsx`.
@@ -584,6 +594,7 @@ Component `PrCard` in `client/NeedsYou.tsx`.
 | Name | Kind |
 |---|---|
 | Needs you › Review PR | control |
+| Needs you › Open review of an approved PR | control |
 
 ## Needs you
 
@@ -818,6 +829,8 @@ Component `SupervisorOutbox` in `client/SupervisorOutbox.tsx`.
 ## APM row
 
 Component `Row` in `client/panel-kit.tsx`.
+
+**APM › Supervisor says** uses this row for `Now`, `Stuck` and `Needs you`, with the label first. Parts with no content fold into one **Nothing** row.
 
 | Name | Kind |
 |---|---|
@@ -1151,7 +1164,7 @@ Component `AlreadyRunningBody` in `client/AlreadyRunningDialog.tsx`.
 
 Component `ApmConfigPage` in `client/ApmSettings.tsx`.
 
-The Run settings section of Settings.
+The Run settings section of Settings. Each row shows a plain label with the config key below it as a muted monospace line. The source badge does not show for a value from the kit default.
 
 | Name | Kind |
 |---|---|
@@ -1373,13 +1386,21 @@ Component `RichSidebar` in `client/Sidebar.tsx`.
 
 Component `SettingsView` in `client/SettingsView.tsx`.
 
-Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).
+Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Repository and Kit group read-only rows by purpose with a group info tip on each heading and one tab-level file and change-path header. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).
 
 | Name | Kind |
 |---|---|
 | Settings › Open About | control |
 | Settings › Groups | control |
 | Settings › Machine sections | control |
+
+## Settings
+
+Component `GroupTip` in `client/SettingsLevels.tsx`.
+
+| Name | Kind |
+|---|---|
+| Settings › Group info tip | control |
 
 ## Settings
 

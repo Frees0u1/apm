@@ -247,15 +247,16 @@ const share = ({ num: n, den }) => n == null ? `manual/${den}` : `${n}/${den}`;
 
 function displayRules(report) {
   console.log(`Handover rules experiment · ${report.asOf} · ${report.followUpHours}-hour follow-up per issue`);
-  const { arms, target, h1, guardrails } = report;
+  const { arms, target, h1, guardrails, early } = report;
   console.log(`Target: ${target.perArm} mature issues in each arm (control ${target.arms.control}, treatment ${target.arms.treatment})`);
   console.log(target.reached ? "Every arm has reached the target." : "Not every arm has reached the target. Looks are descriptive only.");
+  console.log(`Early adoption: ${num(early.days, 1)}/${early.minDays} days, mature control ${arms.control.mature}/${early.minMature} treatment ${arms.treatment.mature}/${early.minMature}, z ${num(h1.z)} (needs < ${early.zLimit}, confidence 99.7%) → ${early.ready ? "conditions met" : "not met"}; check each breach by hand`);
   for (const warning of report.warnings) console.log(`WARNING: ${warning}`);
   console.table(Object.fromEntries(Object.entries(arms).map(([arm, a]) => [arm, {
     enrolled: a.enrolled, mature: a.mature, pending: a.pending, mixed: a.mixed, merged: a.merged,
     failsPerIssue: num(a.failsPerIssue), failsSd: num(a.failsSd), firstVerifier: `${a.firstPass}/${a.firstVerdicts}`,
   }])));
-  console.log(`H1 ${h1.measure}: difference ${num(h1.difference)}, z ${num(h1.z)} (adopt only at z < -1.96 with both arms at the target)`);
+  console.log(`H1 ${h1.measure}: difference ${num(h1.difference)}, z ${num(h1.z)} (adopt at the target only at z < -1.96, confidence 95%; early only at z < -3, confidence 99.7%)`);
   console.log("Verifier fail causes");
   console.table(Object.fromEntries(Object.entries(arms).map(([arm, a]) => [arm, a.causes])));
   console.log("Guardrails (numerator/denominator; change is treatment against control)");
