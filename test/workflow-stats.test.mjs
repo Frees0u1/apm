@@ -300,6 +300,42 @@ test("stats: a Codex session id that equals a record's key sets the role, and th
   assert.equal(codexRun(codexSession("cx0", root, "hello"), root, {}, 0, { registry }).role, "other"); // two records in one folder, and the checkout itself
 });
 
+test("stats: the registry gives the engine run ID, and Claude and Codex transcript runs carry it as run", () => {
+  const root = "/x/repo";
+  const registry = registryOf([record({ run: "r7", providerSessionKey: sha("cx7"), cwd: root })]);
+  assert.equal(registry.session("cx7").run, "r7");
+  assert.equal(codexRun(codexSession("cx7", root, "hello"), root, {}, 0, { registry }).run, "r7");
+  assert.equal(codexRun(codexSession("cx0", root, "hello"), root, {}, 0, { registry }).run, null); // no record, no run ID
+  const entries = [user("2026-12-04T10:00:00Z", "hi"), assistant("2026-12-04T10:00:01Z", "a", "claude-sonnet-5-5")];
+  assert.equal(claudeRuns(entries, { id: "s", role: "implementer", issue: 1, pr: null, label: "", run: "r8", fixed: true })[0].run, "r8");
+  assert.equal(claudeRuns(entries, { id: "s", role: "other", issue: null })[0].run, null);
+});
+
+test("stats: a subagent of a session that has a record carries the run ID of the record; one under a session without a record has none", () => withTempCache(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-sub-"));
+  try {
+    const root = "/x/repo";
+    const projects = path.join(tmp, "projects");
+    const main = claudeSlug(root);
+    const write = (rel, lines) => {
+      fs.mkdirSync(path.dirname(path.join(projects, rel)), { recursive: true });
+      fs.writeFileSync(path.join(projects, rel), lines.map((l) => JSON.stringify(l)).join("\n"));
+    };
+    write(`${main}/s2.jsonl`, [user("2026-12-04T10:00:00Z", "hi"), assistant("2026-12-04T10:00:05Z", "o1", "claude-opus-5-5")]);
+    write(`${main}/s2/subagents/agent-h.jsonl`, [user("2026-12-04T10:03:00Z", "Look at these files"), assistant("2026-12-04T10:03:30Z", "h1", "claude-sonnet-5-5")]);
+    write(`${main}/s2/subagents/agent-h.meta.json`, [{ agentType: "general-purpose", parentAgentId: "p", spawnDepth: 2 }]);
+    write(`${main}/s3/subagents/agent-g.jsonl`, [user("2026-12-04T10:03:00Z", "Look at these files"), assistant("2026-12-04T10:03:30Z", "g1", "claude-sonnet-5-5")]);
+    write(`${main}/s3/subagents/agent-g.meta.json`, [{ agentType: "general-purpose", parentAgentId: "p", spawnDepth: 2 }]);
+    fs.writeFileSync(path.join(projects, main, "s3.jsonl"), "");
+    const runs = readClaude(root, ".worktrees", { projects, runRecords: [record({ run: "r5", providerSessionKey: sha("s2") })] });
+    const by = Object.fromEntries(runs.map((r) => [r.id, r]));
+    assert.deepEqual([by.s2.run, by.h.run, by.h.role], ["r5", "r5", "reviewer"]);
+    assert.equal(by.g.run, null);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}));
+
 test("stats: --since takes a duration, a date or all", () => {
   const now = Date.parse("2026-12-05T00:00:00Z");
   assert.equal(parseSince("7d", now), now - 7 * 86400_000);

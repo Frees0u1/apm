@@ -55,7 +55,17 @@ const deliveryFigures = z.object({
 });
 const deliveryDay = z.object({ day: z.string(), merged: z.number(), cycleMedianMs: z.number().nullable(), firstPassRate: z.number().nullable(), findingsPerPr: z.number().nullable() });
 const deliveryWindow = z.object({ since: z.string(), until: z.string() });
-export const deliveryStatsSchema = z.object({
+const countedRate = z.object({ rate: z.number().nullable(), n: z.number() });
+const roleModelRow = z.object({
+  role: z.enum(["planner", "implementer", "reviewer", "verifier", "unknown"]), provider: z.string(), model: z.string(),
+  runs: z.number(), costUsd: z.number().nullable(), unpriced: z.boolean(),
+  plans: z.number().optional(), costPerPlan: z.number().nullable().optional(),
+  prs: z.number().optional(), merged: z.number().optional(), sharedPrs: z.number().optional(), reviseRounds: z.number().optional(), costPerMerged: z.number().nullable().optional(),
+  firstPass: countedRate.optional(), rework: countedRate.optional(),
+  reviews: z.number().optional(), findings: z.number().optional(), findingsPerReview: countedRate.optional(), costPerFinding: z.number().nullable().optional(),
+  verifications: z.number().optional(), blocking: z.number().optional(), blockingN: z.number().optional(), firstVerdictFail: countedRate.optional(), costPerBlocking: z.number().nullable().optional(),
+});
+export const deliveryStatsSchema =z.object({
   window: deliveryWindow,
   previous: deliveryWindow.extend(deliveryFigures.shape),
   ...deliveryFigures.shape,
@@ -69,6 +79,9 @@ export const deliveryStatsSchema = z.object({
     agent: z.string(), prs: z.number(), merged: z.number(), reviseRounds: z.number(), medianMs: z.number().nullable(),
     costUsd: z.number().nullable().optional(), tokens: z.number().nullable().optional(), unpriced: z.boolean().nullable().optional(),
   })),
+  // One row per role, provider and model (workflow/spec/report.md, "Delivery metrics"). Absent from an older CLI.
+  // Only the role-specific fields that a role has are set.
+  byRoleModel: z.array(roleModelRow).optional(),
 });
 export type DeliveryStats = z.infer<typeof deliveryStatsSchema>;
 
