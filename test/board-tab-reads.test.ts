@@ -124,7 +124,8 @@ test("the permission lists load only when the panel opens, and every write reads
   const view = src("client/SettingsView.tsx");
   assert.match(view, /const mounted = \(id: string\) => id === "board" \|\| seen\.includes\(id\)/);
   assert.match(view, /pane\("permissions", <PermissionsPage key=\{repo\} repo=\{repo\} \/>\)/);
-  assert.match(s, /invalidateQueries\(\{ queryKey: KEY\(repo\) \}\), qc\.invalidateQueries\(\{ queryKey: PERMISSIONS_KEY\(repo\) \}\)/);
+  assert.match(s, /writeRefreshKeys\(repo\)\.map\(\(queryKey\) => qc\.invalidateQueries\(\{ queryKey \}\)\)/);
+  assert.match(src("client/settings-layout.ts"), /writeRefreshKeys = \(repo: string\) => \[configViewKey\(repo\), permissionsKey\(repo\), configKeysKey\(repo\)\]/);
   assert.equal(s.match(/\buseRpc\(permissionsGet\)/g)?.length, 1);
   for (const f of clientFiles) if (f !== "client/ApmSettings.tsx") assert.doesNotMatch(src(f), /\bpermissionsGet\b/, f);
 });
