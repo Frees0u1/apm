@@ -24,7 +24,7 @@ import { covers, isNativeQuestion, isPlain, normalize, reportQuestion } from "./
 import { ownTaskDirs } from "./task-dir.mjs";
 import { cleanHost, hostIn } from "./fetch-host.mjs";
 import { allows, lookup, MANIFEST } from "./manifest.mjs";
-import { simples, stripGitGlobals } from "./parse-cmd.mjs";
+import { fileWrites, simples, stripGitGlobals } from "./parse-cmd.mjs";
 import { isInside } from "./paths.mjs";
 import { unwrapShellC, expandLoop } from "./shell-loop.mjs";
 import { FORBIDDEN_UNLESS_GRANTED } from "./policy.mjs";
@@ -154,6 +154,7 @@ function commandUnit(part, partCtx, f, figma) {
     cap: c?.cap ?? (local || files || proc || link ? "write" : undefined),
     pin: !!c?.pin, scratch: !!f.media, treeFiles: files, ownProcess: proc, treeLink: link, local, skill: f.skill, outside: f.outside, outputOutside: !!f.outputOutside,
     heredoc: part.redirects.some((r) => r.op === "<<"),
+    writes: fileWrites(part).map((r) => r.target),
     // The part may run after a directory change that left the worktree (or, with no worktree, after any `cd`).
     leaves: !!partCtx.leaves,
     envCmds: optionCommands([], part.env), envNames: part.env.map((entry) => entry.name),

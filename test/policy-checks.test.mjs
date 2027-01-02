@@ -9,6 +9,7 @@ import YAML from "yaml";
 import { coherence, validateValue } from "../shared/config-schema.mjs";
 import { checkCell, checkCorrections, parseCorrections } from "../workflow/lib/corrections.mjs";
 import { agyKitSpec, compile, COMPILED_PROVIDERS, exampleProfile, policyProblems, POLICY_ROLES } from "../workflow/lib/policy.mjs";
+import { AGENT_CONFIG_DENY } from "../workflow/lib/providers/tool-rules.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const yaml = (file) => YAML.parse(fs.readFileSync(path.join(ROOT, file), "utf8"));
@@ -89,8 +90,9 @@ test("checks: the main branch's allow and deny lists hold for this repository's 
       assert.equal(deny.includes(prune), role !== "supervisor", key);
       const expectedDeny = gold.deny.flatMap(r => r.includes("apm-flow memory add") ? [prune, r] : [r]);
       // Denies added since main's lists were recorded: the Codex rules file (permissions-codex-execpolicy.test.mjs covers
-      // it), Tier 0 blocked-engine-only regexes on agy, and the maintainer-only `apm-flow profile drain` and `apm-flow request file` (the manifest's admin subcommands).
-      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !/\[Bb\]\[Ll\]\[Oo\]\[Cc\]\[Kk\]\[Ee\]\[Dd\]/.test(r) && !/apm-flow (?:runtime|engine|skills|follow-up (?:add|edit|missing|schedule|remove|report|try|seen)|profile drain|profile drop-provider|settings (?:set|unset|edit)|repos prune|request file|permissions entry|work handback|engine quiesce|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), expectedDeny, `${key} deny`);
+      // it), Tier 0 blocked-engine-only regexes on agy, the maintainer-only `apm-flow profile drain` and `apm-flow request file` (the manifest's admin subcommands),
+      // and the agent config edit denies (invariant agent-config, test/broker-agent-config.test.mjs covers them).
+      assert.deepEqual(deny.filter((r) => r !== "Edit(**/.codex/rules/**)" && !AGENT_CONFIG_DENY.includes(r) && !/\[Bb\]\[Ll\]\[Oo\]\[Cc\]\[Kk\]\[Ee\]\[Dd\]/.test(r) && !/apm-flow (?:runtime|engine|skills|follow-up (?:add|edit|missing|schedule|remove|report|try|seen)|profile drain|profile drop-provider|settings (?:set|unset|edit)|repos prune|request file|permissions entry|work handback|engine quiesce|(?:supervisor|supervisor) (?:mode|approve|allow|answer))/.test(r)), expectedDeny, `${key} deny`);
       const removed = gold.allow.filter((r) => !allow.includes(r));
       const added = allow.filter((r) => !gold.allow.includes(r));
       assert.ok(removed.every(droppedRule), `${key} removed: ${removed.filter((r) => !droppedRule(r)).join(", ")}`);

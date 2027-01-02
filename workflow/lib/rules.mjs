@@ -17,6 +17,35 @@ const DEFAULT_BRANCHES = ["main", "master"];
 // a search for the text, not a read of the directory. CREDENTIALS (below) is tested on the same text.
 const HOME_SECRETS = /(?<![\w.-])\.(?:ssh|gnupg|aws|netrc)(?=$|[\s/"'])|(?<![\w.-])\.config\/gh(?=$|[\s/"'])/;
 const CREDENTIALS = /\.config\/apm\b|\.paseo(?:\/(?!worktrees\/)|$)|\.paseo\/worktrees\/(?:\S*\/)?\.\.(?:\/|\s|$)|\.git\/(?:hooks|config)\b|\.(?:claude|codebuddy)\/settings\.local\.json|\.codex\/rules\b/;
+// Agent config that a later provider session in the same folder loads and trusts: Claude Code and CodeBuddy settings
+// (hooks, env, permissions, MCP switches), their agents, skills, commands and hooks folders (frontmatter hooks and tool
+// grants), the `.claude` or `.codebuddy` folder itself, any glob in it, all of `.codex`, and the project MCP server files
+// (`.mcp.json`, CodeBuddy's `mcp.json`). A write to one is denied for every role (invariant `agent-config`); a read is
+// not. The match ignores case: a case-insensitive file system (macOS) writes `.Claude/Settings.json` to the same file.
+// Other names in those folders (`.claude/worktrees`, `~/.claude/projects` with the auto-memory) stay ordinary paths.
+const AGENT_CONFIG = /(?<![\w.-])\.(?:claude|codebuddy)(?:\/(?:settings[^\s/"']*|agents|skills|commands|hooks|[^\s/"']*[*?[][^\s/"']*)(?=$|[\s/"'])|\/?\.?(?=$|[\s"']))|(?<![\w.-])\.codex(?=$|[\s/"'])|(?<![\w.-])\.?mcp\.json(?=$|[\s"'])/i;
+const READ_CAPS = new Set(["read", "gh-read"]);
+// Whether a path word names agent config in a folder a later agent session starts in: a relative path, or an absolute one
+// in the run's worktree or the primary checkout. A home path (`~/.claude/skills/x/run.py`, a user skill the run may read
+// and run) is not one: a write outside those folders is already denied or held (`write outside-worktree`, `escapes`).
+function agentConfigWord(word, ctx) {
+  // `NAME=<path>` and `--opt=<path>` are judged by the path.
+  const w = tidy(word.replace(/^['"]+|['"]+$/g, "").replace(/^[^=/]*=['"]?/, ""));
+  if (!AGENT_CONFIG.test(w)) return false;
+  if (/^(?:~|\$HOME\b|\$\{HOME\})/.test(w)) return false;
+  if (!w.startsWith("/")) return true;
+  return [ctx.worktree, ctx.repo].some((dir) => dir && (w === dir || w.startsWith(`${dir.replace(/\/+$/, "")}/`)));
+}
+// Whether the unit writes agent config: an edit of such a path, a redirect into one, or a command that names one and is
+// not a plain read (a copy, a move, `tee`, `sed -i`, `git add` or `git checkout -- <path>`, an unreadable line). A `cd` or
+// `pushd` into such a folder counts too: the commands after it name the files by relative names the check cannot see.
+function writesAgentConfig(unit, pathText, ctx) {
+  if (unit.kind === "edit") return agentConfigWord(String(unit.path ?? ""), ctx);
+  if (unit.kind !== "command") return false;
+  if ((unit.writes || []).some((t) => agentConfigWord(t, ctx))) return true;
+  const reads = !unit.unparsed && !unit.unsafe && READ_CAPS.has(unit.cap) && !unit.c?.redirect && !/^(?:cd|pushd)$/.test(unit.words?.[0] ?? "");
+  return !reads && pathText.split(/[\s;&|()<>]+/).some((w) => agentConfigWord(w, ctx));
+}
 // Paseo tools that approve permissions or manage other agents/workspaces: forbidden for ALL agent roles (including supervisor).
 const PASEO_CONTROL = /^(respond_to_permission|cancel_agent|archive_agent|create_agent|fork_agent|reload_agent|update_agent|delete_agent|create_workspace|archive_workspace)$/;
 
@@ -499,12 +528,14 @@ export function namesGuardedPath(text) {
 // Tier 0. Returns the invariant's name when the unit is forbidden for the role, else null.
 //   unit: { kind, words?, cmd?, path?, paths?, server?, tool? }
 export function invariant(unit, role, ctx = {}) {
-  const text = tidy([unit.cmd, unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
+  // `writes`: the targets of the unit's write redirects (`>`, `>>`, `&>`), which its words do not show.
+  const text = tidy([unit.cmd, unit.path, ...(unit.writes || [])].filter(Boolean).join(" "));
   // `credCmd`: the line with its cat/tee heredoc bodies cut out (broker.mjs wholeLine), the text that is scanned for paths.
   let pathText = text;
-  if (unit.kind === "command" && unit.words?.length && !unit.unparsed) pathText = tidy([withoutPatterns(unit.words).join(" "), unit.path, ...(unit.paths || [])].filter(Boolean).join(" "));
+  if (unit.kind === "command" && unit.words?.length && !unit.unparsed) pathText = tidy([withoutPatterns(unit.words).join(" "), unit.path, ...(unit.writes || [])].filter(Boolean).join(" "));
   else if (unit.credCmd != null) pathText = tidy(unit.credCmd);
   if (CREDENTIALS.test(pathText) || HOME_SECRETS.test(pathText) || text.split(/\s+/).some((w) => globsGuarded(w, DOT_GLOBS.test(text)))) return "credentials";
+  if (writesAgentConfig(unit, pathText, ctx)) return "agent-config";
   if (unit.kind === "command") {
     // A line the parser could not read (not one that merely has `$(...)` or a redirect: its words are real), or one led by a wrapper or a shell (`env -u X git push`, `bash -lc '...'`, a
     // subshell), is scanned as text: better a deny than a push or a merge slipping through unread.
@@ -534,11 +565,12 @@ export function invariant(unit, role, ctx = {}) {
 
 // Every Tier 0 name the broker can answer, in the order it checks them, as { name, except: [roles the invariant leaves out] }
 // (`apm-flow permissions rules` lists them; test/permissions-rules-cli.test.mjs keeps the list whole). `credentials` comes first
-// (`invariant`), the word invariants follow (the table above), then `gh-env-template` (`invariant`) and
+// (`invariant`), then `agent-config` (`invariant`), the word invariants follow (the table above), then `gh-env-template` (`invariant`) and
 // `github-privacy-wrapper` (broker.mjs tierZero). This list changes no decision.
 const SUPERVISOR_MAY = new Set(["approve-work-maintainer-only", "blocked-engine-only"]);
 export const TIER0_INVARIANTS = [
   "credentials",
+  "agent-config",
   ...WORD_INVARIANTS.map(([name]) => name),
   "gh-env-template",
   "github-privacy-wrapper",
@@ -768,6 +800,7 @@ export const DENY_HINTS = {
   "pkill outside": "Only `pkill -f '<your worktree name>/.apm/tmp/<name>'` is allowed, with at most one signal word before `-f` (`pkill -TERM -f …`), no word after the pattern and no redirect to a file: start the processes you need to stop from a script under .apm/tmp, and stop them by that path. Do not stop other processes.",
   "loopback-curl no-q": "A `curl` to your own server on a declared loopback port needs `-q` (or `--disable`) as its first argument, so that curl reads no .curlrc.",
   "ln outside": "A symbolic link is allowed only when the link and the real path of its target are both inside your worktree and outside .git, and the link does not name an existing directory. Copy the file with `cp` instead, or say in your report why you need a link to a path outside.",
+  "agent-config": "Do not write agent config (.claude or .codebuddy settings, agents, skills, commands or hooks, .codex, .mcp.json): a later session in this folder loads it. Say in your report what must change there; the maintainer makes that change.",
   "blocked-engine-only": "Never set Blocked yourself. Keep the current phase label and hand back a needs-user report so the engine opens a decision card.",
 };
 const allow = (...m) => m.map((match) => ({ match, decision: "allow" }));
