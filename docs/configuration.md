@@ -90,7 +90,7 @@ This repository's `verification` list has five entries. `screenshots` and `motio
 
 ```yaml
 # .github/apm/config.yml (committed)
-maintainers: ["@owner"]           # "@owner" is the repository owner
+maintainers: ["@owner"]           # "@owner" is the repository owner. The file keeps it. Every config read prints the login; Settings adds a note
 commands:
   test: npm test                  # no default: set your own full test command (go test ./..., mvn -B verify)
   setup: npm ci

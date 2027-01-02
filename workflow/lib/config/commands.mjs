@@ -20,7 +20,7 @@ import { applyLanguage, formatLanguage, languageIsEmpty, planLanguage } from "./
 import { formatLayout, planLayout } from "./migrate-layout.mjs";
 import { applyLayout, formatApplied, formatRefused, hasLayoutWork, layoutWork } from "./migrate-layout-apply.mjs";
 import { describeRefresh, refreshRepoBase } from "./repo-base.mjs";
-import { badge, checkAll, explainHome, getIn, legacyPersonalFile, resolveConfig, selectedByText, setIn } from "./resolve.mjs";
+import { badge, checkAll, explainHome, getIn, legacyPersonalFile, resolveConfig, resolveMaintainers, selectedByText, setIn, withResolvedMaintainers } from "./resolve.mjs";
 import { allParticipatingProviders } from "../providers.mjs";
 import { configKeys, formatKeys } from "./key-levels.mjs";
 import { describeEntry } from "./runtime.mjs";
@@ -64,11 +64,12 @@ export function configSources(store, { json = false, primary } = {}) {
   const r = resolveConfig(store, { primary });
   const rows = Object.entries(Object.fromEntries(r.sources)).filter(([, c]) => !c.at(-1).replaced);
   const selection = store.selection();
-  if (json) return { json: { profile: r.profile, selection, revision: r.revision, config: r.config, sources: Object.fromEntries(rows.map(([k, c]) => [k, { ...c.at(-1), value: undefined }])), warnings: r.warnings, errors: r.errors } };
+  const config = withResolvedMaintainers(r.config, store.slug);
+  if (json) return { json: { profile: r.profile, selection, revision: r.revision, config, sources: Object.fromEntries(rows.map(([k, c]) => [k, { ...c.at(-1), value: undefined }])), warnings: r.warnings, errors: r.errors } };
   const width = Math.min(48, Math.max(...rows.map(([k]) => k.length)));
   const none = "none (set profiles.default or profiles.repos.<owner/repo> in settings.yml)";
   const lines = [`# profile: ${r.profile ? `${r.profile.name}, selected by ${selectedByText(selection)}` : none}; layout ${selection.layout}; revision ${r.revision}`];
-  for (const [k, c] of rows) lines.push(`${k.padEnd(width)}  ${show(getIn(r.config, k)).slice(0, 80).padEnd(40)}  ${badge(c.at(-1))}`);
+  for (const [k, c] of rows) lines.push(`${k.padEnd(width)}  ${show(getIn(config, k)).slice(0, 80).padEnd(40)}  ${badge(c.at(-1))}`);
   // Grants sit above the kit's and the repository's rules in the broker (Tier 1): listed so they are reviewed like config.
   for (const g of store.grants()) lines.push(`${`grant:${g.id}`.padEnd(width)}  ${`${g.role}: ${g.pattern}`.slice(0, 40).padEnd(40)}  grant (${g.by}${g.until ? `, until ${g.until}` : ""})`);
   for (const w of r.warnings) lines.push(`warning: ${w}`);
@@ -93,7 +94,7 @@ export function configGet(store, key, { json = false, primary } = {}) {
   }
   const guidance = key === "guidance";
   const r = resolveConfig(store, { primary, fromBase: guidance });
-  const read = getIn(r.config, key);
+  const read = getIn(withResolvedMaintainers(r.config, store.slug), key);
   const value = guidance && guidanceErrors(read ?? "").length ? "" : read;
   if (value === undefined && !nodeAt(key)) throw new Error(`${key}: not a config key`);
   if (json) return { json: value ?? null };
@@ -105,6 +106,8 @@ export function configExplain(store, key, { json = false, primary } = {}) {
   if (!nodeAt(key)) throw new Error(`${key}: not a config key`);
   const r = resolveConfig(store, { primary });
   const e = explainHome(store, r, key);
+  // The head value is what a reader gets; the layer chain below keeps what each layer sets.
+  if (key === "maintainers" && Array.isArray(e.value)) e.value = resolveMaintainers(e.value, store.slug);
   if (json) return { json: e };
   const line = (s, win) => `  ${win ? "*" : " "} ${(s.layer === "runtime" ? s.layer : badge(s)).padEnd(22)} ${s.replaced ? `(replaced by ${s.replaced})` : show(s.value)}${s.file ? `  ${s.file}` : ""}${s.layer === "runtime" ? `  ${s.id} by ${s.by}${s.until ? ` until ${s.until}` : ""}${s.reason ? `: ${s.reason}` : ""}` : ""}`;
   const selection = store.selection();
