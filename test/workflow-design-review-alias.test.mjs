@@ -9,7 +9,7 @@ import test from "node:test";
 import YAML from "yaml";
 import { validateConfig } from "../workflow/lib/config.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
-import { applyDesignReview, formatDesignReview, planDesignReview, renameInDoc } from "../workflow/lib/config/migrate-design-review.mjs";
+import { applyDesignReview, formatDesignReview, planDesignReview, renameInDoc, renameInText } from "../workflow/lib/config/migrate-design-review.mjs";
 import { makeGh } from "../workflow/lib/github.mjs";
 import { labelDrift, planSync } from "../workflow/lib/labels.mjs";
 import { issueState, prLabel } from "../workflow/lib/ops.mjs";
@@ -145,6 +145,37 @@ test("renameInDoc: the entry and unblockTo change, comments stay, a second pass 
   assert.equal(parsed.board.unblockTo, NEW);
   assert.deepEqual(parsed.labels[0], { name: NEW, group: "state", color: "C5DEF5", aliases: [OLD] });
   assert.equal(renameInDoc(YAML.parseDocument(out)), 0);
+});
+
+// The lines of `b` that are not in `a` at the same position, for a text edit that keeps the line count.
+const changedLines = (a, b) => b.split("\n").filter((l, i) => l !== a.split("\n")[i]);
+
+test("renameInText: only the migrated text changes; the layout of every other line stays (#2885)", () => {
+  const rest = `  # long folded text\n  artifact: >-\n    one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen\n    eighteen\nissueTypes: [Bug, Feature, Task]\n`;
+  const text = `board:\n  unblockTo: ${OLD}          # aligned comment\n  verdictPattern: "verdict|review"  # another\nlabels:\n  - {name: Ready, group: state, color: "0E8A16", description: "Ready for an agent to pick up, with a description longer than eighty columns"}\n  - {name: ${OLD}, group: state, color: "C5DEF5"}\nverification:\n${rest}`;
+  const { text: out, count } = renameInText(text);
+  assert.equal(count, 2);
+  assert.deepEqual(changedLines(text, out), [`  unblockTo: ${NEW}          # aligned comment`, `  - {name: ${NEW}, group: state, color: "C5DEF5", aliases: [${OLD}]}`]);
+  assert.ok(out.endsWith(rest));
+  assert.deepEqual(renameInText(out), { text: out, count: 0 });
+});
+
+test("renameInText: a block entry, quotes, an alias list and CRLF keep their form (#2885)", () => {
+  const text = `labels:\r\n  - name: "${OLD}" # old\r\n    group: state\r\n    aliases: [Design]\r\n  - name: '${OLD.toLowerCase()}'\r\n    group: state\r\n    color: "C5DEF5"   # kept\r\n`;
+  const { text: out } = renameInText(text);
+  assert.equal(out, `labels:\r\n  - name: "${NEW}" # old\r\n    group: state\r\n    aliases: [Design, ${OLD}]\r\n  - name: '${NEW}'\r\n    group: state\r\n    color: "C5DEF5"   # kept\r\n    aliases: [${OLD.toLowerCase()}]\r\n`);
+});
+
+test("renameInText: next to the new entry, the old entry's lines go and the rest stays (#2885)", () => {
+  const text = `labels:\n  - {name: ${NEW}, group: state, color: "C5DEF5"}\n  - {name: ${OLD}, group: state, color: "C5DEF5"} # old\n  - name: ${OLD}\n    group: state\n  - {name: Blocked, group: state}\n`;
+  assert.deepEqual(renameInText(text), { text: `labels:\n  - {name: ${NEW}, group: state, color: "C5DEF5"}\n  - {name: Blocked, group: state}\n`, count: 2 });
+});
+
+test("renameInText: a form that the text edit does not cover writes the full document with the same data (#2885)", () => {
+  const text = `labels: [{name: Ready, group: state}, {name: ${NEW}, group: state}, {name: ${OLD}, group: state}]\n`;
+  const doc = YAML.parseDocument(text);
+  renameInDoc(doc);
+  assert.deepEqual(renameInText(text), { text: String(doc), count: 1 });
 });
 
 function repoFixture(t) {

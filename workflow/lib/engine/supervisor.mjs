@@ -28,7 +28,8 @@ import { openDecisions } from "./decisions.mjs";
 import { listBindings } from "./implementers.mjs";
 import { readMergeQueue } from "./merge-queue.mjs";
 import { pendingAsks } from "./permissions.mjs";
-import { quotaCheck, quotaSettingsFor, readUsage, usageFor } from "./quota.mjs";
+import { providerGate, readUsage, usageFor } from "./quota.mjs";
+import { recoveryProviderStatus } from "./recovery.mjs";
 import { ACTIVE_STATES, activeByRole, listRuns } from "./runs.mjs";
 import { ciState } from "./snapshot.mjs";
 import { readStalls } from "./stalls.mjs";
@@ -146,10 +147,12 @@ const ACTIVE_RUN_STATES = new Set([...ACTIVE_STATES, "suspended"]);
 const makeEvent = (id, msg, kind = "info", fact = null) => ({ key: hash(id), msg, kind, ...(fact ? { fact } : {}) });
 
 function isProviderExhausted(provider) {
-  const pausePct = provider?.status?.pausePercent ?? 98;
+  const status = provider?.status;
   // A provider held by a recovery probe was a threshold block before the probe kind existed: it still counts as out.
-  return ["threshold", "probe"].includes(provider?.status?.kind)
-    || (provider?.quota?.windows ?? []).some((w) => (w.usedPercent ?? 0) >= pausePct);
+  if (["threshold", "probe"].includes(status?.kind)) return true;
+  if (status?.kind === null && status?.available === true) return false;
+  const pausePct = status?.pausePercent ?? 98;
+  return (provider?.quota?.windows ?? []).some((w) => (w.usedPercent ?? 0) >= pausePct);
 }
 
 function providerQuota(providers) {
@@ -162,9 +165,15 @@ function quotaEvent(providers, prior, { available, exhausted, mode }) {
   let quota = prior?.quota ?? { mode: "active", until: 0 };
   if (mode !== "autopilot") return { quota, event: null };
   if (exhausted) {
-    const resets = providers
-      .flatMap((x) => [x.status?.resetsAt, ...(x.quota?.windows ?? []).map((w) => w.resetsAt)])
-      .map((t) => (t ? Date.parse(t) : NaN))
+    // Prefer the blocked providers' status.resetsAt so a short non-blocking window (e.g. session during a weekly block)
+    // does not shorten `until` and re-emit quota pause on every session roll. Fall back to window resetsAt only when
+    // status.kind is absent.
+    const statusResets = providers
+      .map((x) => (x.status?.resetsAt ? Date.parse(x.status.resetsAt) : NaN))
+      .filter((t) => Number.isFinite(t));
+    const resets = statusResets.length ? statusResets : providers
+      .filter((x) => x.status?.kind == null)
+      .flatMap((x) => (x.quota?.windows ?? []).map((w) => (w.resetsAt ? Date.parse(w.resetsAt) : NaN)))
       .filter((t) => Number.isFinite(t));
     const until = resets.length ? Math.round(Math.min(...resets) / 60_000) : 0;
     quota = { until, mode: "pause" };
@@ -547,11 +556,12 @@ export function buildSupervisorPanel(engine, snap, now = engine.now()) {
   const mergeQueue = readMergeQueue(st);
   const usage = readUsage(st);
   const runtime = engine.store ? engine.store.runtime() : [];
+  const recoveryStatus = recoveryProviderStatus(engine, now);
   const providers = allParticipatingTargets(engine.config).map((name) => {
-    const q = usageFor(usage, name);
-    const settings = quotaSettingsFor(engine.config, name);
-    const status = quotaCheck(q, settings, now);
-    return { name, quota: q, status };
+    const q = usageFor(engine.config, usage, name, now);
+    const status = providerGate(engine.config, usage, [name], now, recoveryStatus);
+    const quota = q ? { ...q, windows: q.windows.map((w) => ({ id: w.id ?? null, name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null })) } : null;
+    return { name, quota, status };
   });
   const permissions = pendingAsks(runs.filter((r) => ACTIVE_STATES.includes(r.state)), listBindings(st)).map(({ r, b, run, request, ask }) => (r
     ? { run, request, ref: r.ref ?? null, at: ask?.at ?? r.times?.updated ?? new Date(now).toISOString() }
