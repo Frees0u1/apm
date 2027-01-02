@@ -10,7 +10,7 @@ type SummaryCheck = PrSummary["checks"][number];
 const FAILING = new Set(["failure", "error", "timed_out", "cancelled", "action_required", "startup_failure"]);
 const PASSING = new Set(["success", "pass", "neutral", "skipped"]);
 
-export type CheckClass = "failing" | "passing" | "running";
+type CheckClass = "failing" | "passing" | "running";
 
 // The same split as `checksOf` in server/logic.ts: any state that is not a failure or a pass counts as running.
 export function classifyCheck(state: string): CheckClass {
@@ -31,7 +31,7 @@ export function orderSummaryChecks(checks: SummaryCheck[]): SummaryCheck[] {
   return [...checks].sort((a, b) => ORDER[classifyCheck(a.state)] - ORDER[classifyCheck(b.state)]);
 }
 
-export type VerdictDisplay =
+type VerdictDisplay =
   | { kind: "markdown"; text: string }
   | { kind: "status"; key: MessageKey }
   | null;
