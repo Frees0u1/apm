@@ -951,6 +951,9 @@ const clientMessages = {
   "review.sheet.youRequestedChanges": "You requested changes",
   "review.sheet.noReason": "No reason given",
   "review.sheet.latestVerdict": "Latest verdict",
+  "review.sheet.checkDetails": "Details",
+  "review.sheet.showCheckDetailsA11y": "Show the list of checks",
+  "review.sheet.hideCheckDetailsA11y": "Hide the list of checks",
   "review.sheet.description": "Description",
   "review.sheet.readFull": "Read the full description on GitHub",
 
