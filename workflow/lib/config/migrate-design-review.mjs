@@ -185,7 +185,7 @@ export function planDesignReview({ store, gh }) {
       plan.items = gh.list(`repos/{owner}/{repo}/issues?state=open&labels=${encodeURIComponent(old.name)}&per_page=100`).map((i) => ({ number: i.number, pr: Boolean(i.pull_request), label: old.name }));
       notes.push(`both the labels ${old.name} and ${NEW} exist: nothing is renamed, the open items move, and ${old.name} stays for closed items`);
     }
-    const stale = staleBranches(gh, (text) => text.includes(OLD));
+    const stale = staleBranches(gh, (text) => renameInText(text).count);
     if (stale.length) notes.push(`open PRs whose branch still has the old config (they keep working; merge the default branch into each after the config change lands): ${stale.join(", ")}`);
   } else notes.push("no GitHub origin: the label and the open items are not migrated");
   plan.config = configTargets(store);

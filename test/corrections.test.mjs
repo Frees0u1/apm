@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { repoSlug } from "../workflow/lib/state.mjs";
-import { checkCell, checkCorrections, parseCorrections } from "../workflow/lib/corrections.mjs";
+import { checkCell, checkCorrections, checkVerifierRows, parseCorrections } from "../workflow/lib/corrections.mjs";
 
 const FILES = ["workflow/lib/corrections.mjs", "test/corrections.test.mjs", "eslint.config.mjs"];
 const run = (body) => checkCorrections(parseCorrections(body), FILES);
@@ -220,6 +220,16 @@ if (args[0] === "pr" && args.includes("number")) {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("checkVerifierRows counts top-level blocking items only, not nested sub-bullets", () => {
+  const cfg = { maintainers: ["boss"], identity: "app", appSlug: "apm-bot" };
+  const body = "<!-- apm:report -->\n### Blocking\n1. first\n   - a\n   - b\n   - c\n2. second\n   - d\n   - e\n### Nits\n- typo\n```apm-report\n" +
+    JSON.stringify({ v: 1, run: "r1", role: "verifier", status: "fail", issue: 1, pr: 1, head: "a".repeat(40), summary: "fail", next: "implementer", needs: null }) + "\n```";
+  const comments = [{ body, at: "2026-12-02T00:00:00Z", login: "apm-bot[bot]", bot: true }];
+  const rows = (n) => parseCorrections(good.slice(0, good.indexOf("| 1 |")) + "| 2 | verifier fail | x | abc | none: reason |\n".repeat(n));
+  assert.deepEqual(checkVerifierRows(rows(2), comments, cfg), []);
+  assert.match(checkVerifierRows(rows(1), comments, cfg)[0], /1 verifier row.*need 2/);
 });
 
 test("checkCorrections skips only the test-evidence check with { evidence: false }", () => {

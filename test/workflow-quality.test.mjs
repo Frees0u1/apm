@@ -94,6 +94,12 @@ test("quality: definitions", () => {
   assert.equal(regressionOf({ title: "x", body: "we saw a Regression of #9 inline" }), null);
   assert.deepEqual(blockingItems("### Blocking\n- one\n  continued\n2. two\n\n### Nits\n- no"), ["one continued", "two"]);
   assert.deepEqual(blockingItems("### Blocking\n- none\n"), []);
+  const nested = blockingItems("### Blocking\n1. first\n   - a\n   - b\n2. second\n   - c\n");
+  assert.equal(nested.length, 2);
+  assert.match(nested[0], /^first - a - b$/);
+  assert.match(nested[1], /^second - c$/);
+  assert.deepEqual(blockingItems("### Blocking\n  - one\n  - two\n"), ["one", "two"]);
+  assert.deepEqual(blockingItems("### Blocking\n- one\n\t- nested\n- two\n"), ["one - nested", "two"]);
   assert.equal(failArea("nothing matches"), "other");
   assert.equal(failArea("`./gradlew check` failed"), "local tests");
   assert.equal(failArea("reviewer saw mvn test fail"), "reviewer findings");

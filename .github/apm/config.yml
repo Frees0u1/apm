@@ -110,7 +110,10 @@ verification:
       base (`npm run screenshots -- --ref origin/main --out .apm/tmp/before`), After from the tree
       (`npm run screenshots -- --out .apm/tmp/after`; it renders the real client in Chrome on fixture data, wide and
       phone, light and dark; `--views tasks,reviews,apm,stats`, `--sizes`, `--themes` narrow it). `--ref origin/main`
-      works for every view, `agents` included (`--views agents --ref origin/main`)
+      works for every view, `agents` included (`--views agents --ref origin/main`). A change to `scripts/screenshots/**`
+      cannot use `--ref`: make Before from a checkout of the base in `.apm/tmp/base-tree` with
+      `npm --prefix .apm/tmp/base-tree run screenshots -- --out ../before` (the script of the base checkout resolves `--out`
+      from `.apm/tmp/base-tree`, so `../before` is `.apm/tmp/before` of the worktree)
     command: npm run screenshots
     browser: true
     # How the Autopilot capture gate recognizes this capture. Read from the default branch only.
@@ -207,6 +210,16 @@ coreContracts:
     - scripts/screenshots/*.mjs
   tests:
     - test/**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}
+
+# permissions.rules.implementer: Before screenshots from a base checkout. A change that edits scripts/screenshots/**
+# cannot use `--ref`, because `--ref` runs the harness of this tree. The implementer makes a checkout of the base in
+# .apm/tmp/base-tree. The fixed directory and the fixed `run screenshots --` allow no install, no other script and no
+# --prefix outside the worktree. Only the words after `--` vary. A quoted word that holds spaces cannot copy the fixed
+# words: `matches()` in workflow/lib/rules.mjs compares them word by word (`wordAligned`).
+permissions:
+  rules:
+    implementer:
+      - { match: "command npm --prefix .apm/tmp/base-tree run screenshots -- *", decision: allow, reason: "Before screenshots from a base checkout when the change edits scripts/screenshots" }
 
 # permissions.trustedDomains: host names whose https pages every role may fetch with no question, and their subdomains.
 # Lowercase host names only: no scheme, port, path or wildcard. The kit already lists official documentation and
