@@ -430,6 +430,13 @@ export function inFlightTags(stage: InFlightStage, facts: readonly InFlightFact[
   return { primary: p >= 0 ? facts[p] : null, secondary };
 }
 
+// Whether the details of a row add text that the collapsed row does not show (docs/design.md 2.3, The expand control).
+// They do when a fact has no term (`clears`), when a fact's full text (`detail ?? label`) is not its term, or when the
+// tag line hides facts behind `+N` (`hidden` > 0). Else the row has no expand control.
+export function inFlightHasMore(facts: readonly InFlightFact[], hidden: number): boolean {
+  return hidden > 0 || facts.some((f) => !f.term || (f.detail ?? f.label) !== f.term);
+}
+
 // The details of an open row: one line for each group that has a fact, Blocker first. Each line holds the full texts of
 // its group, joined by ` · `. The Blocker line keeps the clears text apart, for its own muted line.
 type InFlightDetail ={ group: InFlightGroup; text: string; clears: string | null };

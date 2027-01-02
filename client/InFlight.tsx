@@ -7,12 +7,11 @@ import { useEffect, useState } from "react";
 import { Animated, Text, View, type LayoutChangeEvent } from "react-native";
 import type { Pr } from "../shared/contracts";
 import { useLiveAgentId } from "./Agents";
-import { fitTags, inFlightDetails, inFlightFacts, inFlightFullText, inFlightTags, type InFlightFact, type InFlightGroup, type InFlightItem, type InFlightStage } from "./in-flight";
+import { fitTags, inFlightDetails, inFlightFacts, inFlightFullText, inFlightHasMore, inFlightTags, type InFlightFact, type InFlightGroup, type InFlightItem, type InFlightStage } from "./in-flight";
 import { open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
 import { getLanguage, useT, type MessageKey, type Translate } from "./i18n";
 import { Group, Title } from "./panel-kit";
-import { edgeOn } from "./tint";
 import { radius, space, type } from "./tokens";
 import { useBoardTimeZone } from "./language";
 import { useNow } from "./useNow";
@@ -152,7 +151,10 @@ function Row({ first, n, title, stage, target, position, facts = [], code, full 
   const { primary, secondary } = stage === "planning" ? { primary: null, secondary: [] } : inFlightTags(stage, facts, code);
   const fullText = full.length ? full : facts.map((f) => f.detail ?? f.label);
   const label = [target.label, t(IN_FLIGHT_STAGE[stage].word), position ? t("inFlight.row.position", { n: position }) : null, ...fullText].filter(Boolean).join(", ");
-  const hasControl = Boolean(onToggle) && facts.length > 0;
+  const [hidden, setHidden] = useState(0);
+  // The control shows only when the details add text (`inFlightHasMore`). `hidden` comes from the closed fit of the tag
+  // line at its real width: with the control the line is 44 px narrower, so a row that hides facts keeps its control.
+  const hasControl = Boolean(onToggle) && inFlightHasMore(facts, hidden);
   return (
     <View style={{ borderTopWidth: first ? 0 : 1, borderColor: c.border }}>
       <View style={{ flexDirection: "row" }}>
@@ -161,7 +163,7 @@ function Row({ first, n, title, stage, target, position, facts = [], code, full 
           <Text numberOfLines={1} style={{ fontSize: type.title.fontSize, lineHeight: type.title.lineHeight, fontWeight: "600", color: c.foreground }}>
             <Text style={{ color: c.foregroundMuted, fontVariant: TABULAR }}>#{n}</Text>{title ? ` ${title}` : ""}
           </Text>
-          <TagLine stage={stage} primary={primary} secondary={secondary} open={open} />
+          <TagLine stage={stage} primary={primary} secondary={secondary} open={open} onHidden={setHidden} />
         </Press>
         {hasControl ? <ExpandControl open={open} label={t("inFlight.row.details", { pr: n })} controls={open ? detailsId : undefined} onPress={onToggle!} /> : null}
       </View>
@@ -175,7 +177,9 @@ function Row({ first, n, title, stage, target, position, facts = [], code, full 
 // tag, on one line without wrap). The copies never change with the visible layout, so no measure loop can occur. Their
 // key holds the terms and the language, so they mount and measure again only when one of those changes. Until they are
 // measured, the line shows every tag and clips the rest.
-function TagLine({ stage, primary, secondary, open }: { stage: InFlightStage | "planning"; primary: InFlightFact | null; secondary: InFlightFact[]; open: boolean }) {
+function TagLine({ stage, primary, secondary, open, onHidden }: {
+  stage: InFlightStage | "planning"; primary: InFlightFact | null; secondary: InFlightFact[]; open: boolean; onHidden?: (hidden: number) => void;
+}) {
   const t = useT();
   const measureKey = [getLanguage(), stage, primary?.term ?? "", ...secondary.map((f) => f.term ?? "")].join("\n");
   const [stored, setStored] = useState<Widths & { key: string }>({ ...NO_WIDTHS, key: "" });
@@ -186,22 +190,27 @@ function TagLine({ stage, primary, secondary, open }: { stage: InFlightStage | "
     setStored((prev) => withWidth(prev.key === measureKey ? prev : { ...NO_WIDTHS, key: measureKey }, k, w));
   };
   const measured = widths.chip > 0 && widths.more > 0 && secondary.every((_, i) => (widths.tags[i] ?? 0) > 0);
-  const fit = open || !measured
-    ? { shown: secondary.length, chip: widths.chip }
-    : fitTags({ line, chip: widths.chip, floor: widths.chip - Math.max(0, widths.term - TERM_FLOOR), tags: widths.tags.slice(0, secondary.length), more: widths.more, gap: space[1] });
+  const closed = measured
+    ? fitTags({ line, chip: widths.chip, floor: widths.chip - Math.max(0, widths.term - TERM_FLOOR), tags: widths.tags.slice(0, secondary.length), more: widths.more, gap: space[1] })
+    : { shown: secondary.length, chip: widths.chip };
+  const fit = open ? { shown: secondary.length, chip: widths.chip } : closed;
   const hidden = secondary.length - fit.shown;
+  // The closed fit drives the expand control (`inFlightHasMore`), so an open row keeps its control.
+  const closedHidden = secondary.length - closed.shown;
+  useEffect(() => { onHidden?.(closedHidden); }, [closedHidden, onHidden]);
+  const lead = Boolean(primary?.term) || fit.shown > 0;
   return (
     <View onLayout={(e) => setLine(Math.floor(e.nativeEvent.layout.width))}
       style={{ flexDirection: "row", alignItems: "center", flexWrap: open ? "wrap" : "nowrap", overflow: "hidden", gap: space[1], minWidth: 0, minHeight: 24 }}>
-      <StageChip stage={stage} term={primary?.term ?? null} maxWidth={hidden && fit.chip > 0 ? fit.chip : undefined} />
-      {secondary.slice(0, fit.shown).map((f) => <FactTag key={`${f.class}:${f.label}`} text={f.term ?? ""} />)}
-      {hidden ? <FactTag text={t("inFlight.more", { n: hidden })} /> : null}
+      <ChipUnit stage={stage} term={primary?.term ?? null} maxWidth={hidden && fit.chip > 0 ? fit.chip : undefined} />
+      {secondary.slice(0, fit.shown).map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot={Boolean(primary?.term) || i > 0} />)}
+      {hidden ? <MetaText text={t("inFlight.more", { n: hidden })} dot={lead} /> : null}
       {secondary.length ? (
         <View key={measureKey} aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
           style={{ position: "absolute", left: 0, top: 0, opacity: 0, flexDirection: "row", gap: space[1] }}>
-          <StageChip stage={stage} term={primary?.term ?? null} onLayout={measure("chip")} onTermLayout={measure("term")} />
-          {secondary.map((f, i) => <FactTag key={`${f.class}:${f.label}`} text={f.term ?? ""} onLayout={measure(i)} />)}
-          <FactTag text={t("inFlight.more", { n: 9 })} onLayout={measure("more")} />
+          <ChipUnit stage={stage} term={primary?.term ?? null} onLayout={measure("chip")} onTermLayout={measure("term")} />
+          {secondary.map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot onLayout={measure(i)} />)}
+          <MetaText text={t("inFlight.more", { n: 9 })} dot onLayout={measure("more")} />
         </View>
       ) : null}
     </View>
@@ -263,33 +272,39 @@ function DetailLines({ id, facts, open, reduceMotion }: { id?: string; facts: In
   );
 }
 
-// One secondary tag: a quiet outline moved to 3:1 on the row, the term at 12/500 muted, no tone and no icon.
-function FactTag({ text, onLayout }: { text: string; onLayout?: (e: LayoutChangeEvent) => void }) {
+// One secondary fact as plain meta text: 12/500 muted, no border, no tone and no icon. `dot` puts the ` · ` joiner before it.
+function MetaText({ text, dot, onLayout }: { text: string; dot: boolean; onLayout?: (e: LayoutChangeEvent) => void }) {
   const { c } = useUi();
-  const edge = edgeOn(c.border, c.foregroundMuted, [c.surface1]);
   return (
-    <View onLayout={onLayout} style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: edge }}>
-      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{text}</Text>
+    <Text onLayout={onLayout} numberOfLines={1} style={{ flexShrink: 0, fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, fontVariant: TABULAR }}>{dot ? "· " : ""}{text}</Text>
+  );
+}
+
+// The stage chip and the primary term as one unit. The chip keeps its width; the term is plain meta text at 12/600 in
+// `foreground` and truncates first when the line is narrow.
+function ChipUnit({ stage, term = null, maxWidth, onLayout, onTermLayout }: {
+  stage: InFlightStage | "planning"; term?: string | null; maxWidth?: number;
+  onLayout?: (e: LayoutChangeEvent) => void; onTermLayout?: (e: LayoutChangeEvent) => void;
+}) {
+  const { c } = useUi();
+  return (
+    <View onLayout={onLayout} style={{ flexShrink: maxWidth ? 1 : 0, maxWidth, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1] }}>
+      <StageChip stage={stage} />
+      {term ? <Text onLayout={onTermLayout} numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{term}</Text> : null}
     </View>
   );
 }
 
-// The stage chip: the stage word and icon in the stage tone on a thin outline. A primary term follows after a 1 px
-// divider in the stage tone, at 12/600 in `foreground`. It truncates first when the line is narrow.
-function StageChip({ stage, term = null, maxWidth, onLayout, onTermLayout }: {
-  stage: InFlightStage | "planning"; term?: string | null; maxWidth?: number;
-  onLayout?: (e: LayoutChangeEvent) => void; onTermLayout?: (e: LayoutChangeEvent) => void;
-}) {
+// The stage chip: the stage word and icon in the stage tone on a thin outline. It is the only bordered element of the line.
+function StageChip({ stage }: { stage: InFlightStage | "planning" }) {
   const { c } = useUi();
   const t = useT();
   const look = IN_FLIGHT_STAGE[stage];
   const color = c[look.tone];
   return (
-    <View onLayout={onLayout} style={{ flexShrink: maxWidth ? 1 : 0, maxWidth, minWidth: 0, flexDirection: "row", alignItems: "center", gap: space[1], height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: color }}>
+    <View style={{ flexShrink: 0, flexDirection: "row", alignItems: "center", gap: space[1], height: 24, paddingHorizontal: space[2], borderRadius: radius.control - space[1], borderWidth: 1, borderColor: color }}>
       <Icon name={look.icon} size={12} color={color} />
       <Text numberOfLines={1} style={{ flexShrink: 0, fontSize: type.meta.fontSize, fontWeight: "600", color }}>{t(look.word)}</Text>
-      {term ? <View style={{ width: 1, height: 12, backgroundColor: color }} /> : null}
-      {term ? <Text onLayout={onTermLayout} numberOfLines={1} style={{ flexShrink: 1, minWidth: 0, fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground, fontVariant: TABULAR }}>{term}</Text> : null}
     </View>
   );
 }

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createI18n, t } from "../client/i18n/index.ts";
 import { CATALOGS } from "../client/i18n/catalogs/index.ts";
-import { actedCards, blockerTerm, fitTags, IN_FLIGHT_GROUP, inFlightDetails, inFlightFacts as factsWith, inFlightShown, inFlightTags, primaryOf, type InFlightActed, type InFlightFactsInput } from "../client/in-flight.ts";
+import { actedCards, blockerTerm, fitTags, IN_FLIGHT_GROUP, inFlightDetails, inFlightFacts as factsWith, inFlightHasMore, inFlightShown, inFlightTags, primaryOf, type InFlightActed, type InFlightFact, type InFlightFactsInput } from "../client/in-flight.ts";
 import { dropNeeds, needsPrKeys, type NeedsYouModel } from "../client/needs-you.ts";
 import { classifyForYou } from "../shared/for-you.mjs";
 import type { InFlightRow } from "../shared/panel.ts";
@@ -518,4 +518,39 @@ test("#2796 AC-4: fitTags shows the tags that fit and counts the rest", () => {
   assert.deepEqual(fit(100, 160, [50], 90), { shown: 0, chip: 90 }, "a wide chip shrinks to its 48 px floor, and the count still shows");
   assert.deepEqual(fit(100, 160, [50], 60), { shown: 0, chip: 72 }, "the chip takes the line less the count");
   assert.deepEqual(fit(100, 160, [], 60), { shown: 0, chip: 100 }, "no tags: the chip takes the line");
+});
+
+// The unit that fitTags fits is the stage chip plus its primary term as plain text. The chip is 70 px, the
+// term 120 px, the gap 4 px: the unit is 194 px and its floor is the chip plus the gap plus 48 px of the term.
+test("#2900 AC-5: fitTags fits the chip plus primary unit and keeps 48 px of the term", () => {
+  const chip = 70, term = 120, gap = 4;
+  const unit = chip + gap + term;
+  const floor = unit - Math.max(0, term - 48);
+  assert.equal(floor, chip + gap + 48);
+  const fit = (line: number, tags: number[]) => fitTags({ line, chip: unit, floor, tags, more: 24, gap });
+  assert.deepEqual(fit(300, [50]), { shown: 1, chip: unit }, "everything fits");
+  assert.deepEqual(fit(150, [50]), { shown: 0, chip: 122 }, "the term shrinks to its 48 px floor and the count still shows");
+  assert.deepEqual(fit(100, [50]), { shown: 0, chip: 122 }, "a line narrower than the floor keeps the floor");
+  assert.deepEqual(fit(300, [50, 50]), { shown: 1, chip: unit }, "one fact beside the unit and the count: 194+4+50+4+24 = 276 <= 300");
+});
+
+test("#2900 AC-4: the expand control shows only when the details add text", () => {
+  const fact = (over: Partial<InFlightFact> & Pick<InFlightFact, "class">): InFlightFact => ({ label: "x", term: "x", ...over });
+  assert.equal(inFlightHasMore([], 0), false, "no facts, no control");
+  assert.equal(inFlightHasMore([fact({ class: "capacity", label: "2/2", term: "2/2" }), fact({ class: "waitKind", label: "CI fix", term: "CI fix" })], 0), false, "every fact shows in full on the line");
+  assert.equal(inFlightHasMore([fact({ class: "reason", label: "the checks are red for 2 jobs", term: "reason" })], 0), true, "a longer full text");
+  assert.equal(inFlightHasMore([fact({ class: "capacity", detail: "capacity: 2 of 2 busy", term: "2/2", label: "2/2" })], 0), true, "a detail that differs from its term");
+  assert.equal(inFlightHasMore([fact({ class: "clears", label: "clears when x", term: null })], 0), true, "a fact with no term");
+  assert.equal(inFlightHasMore([fact({ class: "capacity", label: "2/2", term: "2/2" })], 2), true, "facts hidden behind +N");
+});
+
+test("#2900 AC-1/AC-2: one bordered chip; the facts are plain meta text", () => {
+  const src = readFileSync(new URL("../client/InFlight.tsx", import.meta.url), "utf8");
+  const meta = src.slice(src.indexOf("function MetaText("), src.indexOf("function ChipUnit("));
+  assert.doesNotMatch(meta, /borderWidth/, "a fact has no border");
+  assert.match(meta, /fontSize: type\.meta\.fontSize, fontWeight: "500", color: c\.foregroundMuted/, "12/500 muted");
+  const unit = src.slice(src.indexOf("function ChipUnit("), src.indexOf("function StageChip("));
+  assert.doesNotMatch(unit, /borderWidth/, "the primary term has no border");
+  assert.match(unit, /fontWeight: "600", color: c\.foreground/, "the primary is 12/600 foreground");
+  assert.equal(src.match(/borderWidth: 1/g)?.length, 1, "the stage chip is the only bordered element");
 });
