@@ -7,7 +7,6 @@ const forms = [
   /^mvn(?: -B)?(?: -f ((?:[\w./-]+\/)?pom\.xml))? (?:test|verify)$/,
   /^(?:gradle|(\.\/gradlew)) (?:test|check)$/,
   /^(\.\/([\w./-]+)\/gradlew) -p \2 (?:test|check)$/,
-  /^npm --prefix ([\w./-]+) run test$/,
 ];
 
 export function testRunner(words, validPath) {
@@ -26,6 +25,7 @@ export function testRunner(words, validPath) {
 // Match commands before the report drops file references and inline code.
 const mentions = [
   ...forms,
+  /^npm --prefix [\w./-]+ run test$/,
   /^(?:npm (?:run )?test|node (?:--import \S+ |--[\w-]+ )*--test|vitest)$/,
 ].map((form) => new RegExp("(?:^|[\\s`(])" + form.source.slice(1, -1) + "(?=$|[\\s`),:;]|\\.(?:$|\\s))", "i"));
 
