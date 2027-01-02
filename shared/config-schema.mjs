@@ -14,6 +14,7 @@
 import { resolveTimeZone } from "./time-zone.mjs";
 import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
 import { safeRelPath } from "./safe-rel-path.mjs";
+import { captureErrors } from "./capture-config.mjs";
 import { DEFAULT_TRUSTED_DOMAINS, DOMAIN_PATTERN } from "./trusted-domains.mjs";
 import { DUPLICATE_TITLE_MODES } from "./intake.mjs";
 import { ENV_NAME_PATTERN, HEADER_NAME_PATTERN, MCP_DEFAULT_ROLES, MCP_OVERRIDE_MESSAGE, MCP_SERVER_NAME_PATTERN, MCP_SERVER_TYPES, mcpServerErrors } from "./mcp-config.mjs";
@@ -819,14 +820,7 @@ export function coherence(config, env = process.env) {
     config.verification.forEach((v, i) => {
       const cmd = v?.command;
       if (typeof cmd === "string" && /[&;|`<>()\n]|\$\(/.test(cmd)) errors.push(`verification[${i}].command: "${cmd}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
-      if (v?.capture !== undefined) {
-        if (v.browser !== true) errors.push(`verification[${i}].capture: only an entry with browser: true can declare a capture`);
-        const c = v.capture;
-        if (typeof c?.command === "string" && /[&;|`<>()\n]|\$\(/.test(c.command)) errors.push(`verification[${i}].capture.command: "${c.command}" must be one plain command (no &, ;, |, backticks, redirects, parentheses or $( )`);
-        if (Array.isArray(c?.sources)) c.sources.forEach((g, j) => {
-          if (typeof g === "string" && (!safeRelPath(g) || g.includes("\\") || /^\.apm(?:\/|$)/.test(g))) errors.push(`verification[${i}].capture.sources[${j}]: "${g}" must be a relative glob inside the repository (no absolute paths, .., .git, .apm or backslash)`);
-        });
-      }
+      errors.push(...captureErrors(v, i));
     });
   }
   if (Array.isArray(config?.worktreeSeeds)) {
