@@ -153,3 +153,5 @@ The state `DesignReview` was named `PendingDesign` before. The kit keeps the old
 - `apm-flow pr-label` and `apm-flow issue-state` accept `PendingDesign`. They write `DesignReview` and print a warning.
 - `apm-flow migrate` (a dry run, then `--apply`) rewrites the config files and the local profiles, and renames the label on GitHub in place. If both labels exist, it renames nothing and moves the open items. A second run changes nothing. `apm-flow labels sync` also renames the label in place, because the kit config lists the alias.
 - `apm-flow labels check` reports a repository that still has the label `PendingDesign`, with the migration command.
+- The engine health (`apm-flow engine status` and the board panel) shows one warning while an open issue or PR still has the old label, even when the config uses the new name.
+- A saved deferral with `--until-label PendingDesign` stays valid: the condition matches an item that has the old or the new label.

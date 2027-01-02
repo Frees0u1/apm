@@ -5,12 +5,13 @@
 //      closed issues and PRs carry `DesignReview`. When both labels exist nothing is renamed: each open item that
 //      carries the old label moves to `DesignReview`, and the old label stays for closed items.
 //   2. Config: the state label entry and board.unblockTo in every local profile (a backup is kept),
-//      `.github/apm.example.yml` and a legacy `.github/apm.yml` of this checkout. The entry gets `aliases: [PendingDesign]`.
+//      `.github/apm/config.yml`, `.github/apm.example.yml` and a legacy `.github/apm.yml` of this checkout. The entry gets `aliases: [PendingDesign]`.
 // This file and shared/state-alias.mjs are the only code that knows the old name.
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { canonicalState, isLegacyState, LEGACY_STATES } from "../../../shared/state-alias.mjs";
+import { REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
 import { sameName } from "../../../shared/helpers.mjs";
 import { staleBranches } from "./stale-branches.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
@@ -68,6 +69,7 @@ function configTargets(store) {
     if (count) out.push({ file, kind, count });
   };
   for (const n of store.localProfiles()) add(store.profileFile(n), "profile");
+  add(path.join(store.root, REPO_CONFIG_PATH), "repo");
   add(path.join(store.root, ".github", "apm.example.yml"), "example");
   add(path.join(store.root, ".github", "apm.yml"), "legacy");
   return out;
@@ -91,7 +93,7 @@ export function planDesignReview({ store, gh }) {
     if (stale.length) notes.push(`open PRs whose branch still has the old config (they keep working; merge the default branch into each after the config change lands): ${stale.join(", ")}`);
   } else notes.push("no GitHub origin: the label and the open items are not migrated");
   plan.config = configTargets(store);
-  if (plan.config.some((c) => c.kind === "example")) notes.push(".github/apm.example.yml is rewritten in this checkout only: merge that change into the default branch (the engine reads the config there)");
+  if (plan.config.some((c) => c.kind === "example" || c.kind === "repo")) notes.push("the repository config file is rewritten in this checkout only: merge that change into the default branch (the engine reads the config there)");
   return plan;
 }
 

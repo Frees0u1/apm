@@ -903,6 +903,12 @@ test("tick: an issue that still carries the old PendingDesign label syncs its Wo
   assert.deepEqual(moves, [[30, "DesignReview"]]);
 });
 
+test("tick: an old state label on a live item shows one migration warning in health, with a current config (#2860)", async (t) => {
+  const { engine } = setup(t, { issues: [issue(12, ["PendingDesign"])], prs: [] });
+  const res = await tick(engine);
+  assert.equal(res.health.configWarnings.filter((w) => /PendingDesign -> DesignReview.*apm-flow migrate/.test(w)).length, 1);
+});
+
 test("tick: a Working PR that cannot take its issue's label records a handover-pr-drift stall, which clears when the drift ends (#2131)", async (t) => {
   const { engine, snapshot } = setup(t, {
     issues: [issue(12, ["DesignReview"]), issue(14, ["PendingReview"]), issue(15, ["PendingReview"])],

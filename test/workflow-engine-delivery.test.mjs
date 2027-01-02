@@ -1531,6 +1531,21 @@ test("publish: an awaiting-approval handover moves an accepted DesignReview PR t
   }
 });
 
+test("publish: an accepted draft that still carries the old PendingDesign label moves on, and setState gets the name on GitHub (#2860)", async (t) => {
+  const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(["PendingDesign"]) } } });
+  const json = gh.json.bind(gh);
+  gh.json = (...args) => (args[0] === "api" && /issues\/30$/.test(args[1]) ? { labels: gh.prs[30].labels } : json(...args));
+  const moves = [];
+  gh.setState = (n, _states, to, opts) => moves.push([n, to, opts?.have]);
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), "apm-wt-"));
+  t.after(() => fs.rmSync(wt, { recursive: true, force: true }));
+  const mem = memoryBackend();
+  const handle = mem.create({ labels: { "apm.run": "h2" }, idempotencyKey: "h2" });
+  const rep = { role: "implementer", issue: null, pr: 30, status: "awaiting-approval", next: "verify" };
+  await makePublisher({ config, gh, backends: { memory: mem } })({ run: "h2", role: "implementer", ref: { pr: 30 }, cwd: wt, backend: handle, result: extractReport(block(rep)).report, delivery: { text: block(rep) } });
+  assert.deepEqual(moves, [[30, "PendingReview", ["PendingDesign"]]]);
+});
+
 test("publish: a failed draft-state read still moves a Working target to PendingReview", async (t) => {
   const gh = fakeGh({ prs: { 30: { state: "OPEN", isDraft: false, headRefOid: HEAD, labels: names(["Working"]) } } });
   const json = gh.json.bind(gh);

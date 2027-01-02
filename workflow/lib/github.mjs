@@ -7,7 +7,7 @@ import { assertPublicText, privateContent } from "../../server/github-privacy.mj
 import { checkGhWrite } from "../../server/gh-write-privacy.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { rawLabelNames } from "../../shared/queue-order.mjs";
-import { canonicalLabels, legacyNamesOf } from "../../shared/state-alias.mjs";
+import { canonicalLabels, canonicalState } from "../../shared/state-alias.mjs";
 
 // Every GitHub call goes through the gh CLI from PATH, run inside the repository so {owner}/{repo} resolve.
 // Identity is whatever gh is signed in as (or GH_TOKEN, e.g. from the app-identity wrappers). `env` replaces the
@@ -190,9 +190,10 @@ export function makeGh(root, { env, runner = execFileSync } = {}) {
     // The names as GitHub holds them: an old state name (shared/state-alias.mjs) is removed like any other state, and
     // only the current name is written, so an item never keeps two states.
     const have = rawLabelNames({ labels: Array.isArray(opts?.have) ? opts.have : json("api", `repos/{owner}/{repo}/issues/${n}`)?.labels });
-    const all = states.flatMap((s) => [s, ...legacyNamesOf(s)]);
+    // An old spelling in any letter case counts as its state; the exact name on GitHub is what gets deleted.
+    const wanted = new Set(states.map(canonicalState));
     if (to && !have.includes(to)) gh("api", "-X", "POST", `repos/{owner}/{repo}/issues/${n}/labels`, "-f", `labels[]=${to}`);
-    for (const l of have.filter((l) => all.includes(l) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
+    for (const l of have.filter((l) => wanted.has(canonicalState(l)) && l !== to)) gh("api", "-X", "DELETE", `repos/{owner}/{repo}/issues/${n}/labels/${encodeURIComponent(l)}`);
   };
   const comment = (n, body) => {
     assertPublicText(body);

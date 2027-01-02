@@ -26,7 +26,7 @@
 // issueItems, comment, json, gh, list); tests pass a fake.
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
-import { labelNames } from "../../../shared/queue-order.mjs";
+import { labelNames, rawLabelNames } from "../../../shared/queue-order.mjs";
 import { pausedWork } from "../config/runtime.mjs";
 import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
@@ -128,7 +128,7 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
       const known = (n) => {
         const live = reads.get(n);
         reads.delete(n);
-        return live ? { have: labelNames(live) } : {};
+        return live ? { have: rawLabelNames(live) } : {};
       };
       let pr = run.ref?.pr ?? report.pr;
       // A handover with no PR on the run or in the report (the first turn starts with none): the open PR of the issue
@@ -219,7 +219,8 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               }
               return accepted;
             };
-            const hasLabel = (n, name) => (issueOf(n)?.labels || []).some((l) => (l.name ?? l) === name);
+            // labelNames reads an old state name as the new one; known() keeps the name on GitHub so setState removes it.
+            const hasLabel = (n, name) => labelNames(issueOf(n)).includes(name);
             const working = (n) => hasLabel(n, "Working") || (hasLabel(n, "DesignReview") && draftAccepted());
             if (issue && working(issue)) {
               g.setState(issue, STATES, handover, known(issue)); // lifecycle: publish-handover

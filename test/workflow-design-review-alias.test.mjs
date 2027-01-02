@@ -18,6 +18,8 @@ import { canonicalConfigStates, canonicalLabels, canonicalState } from "../share
 import { normalizeIssue, normalizePr } from "../workflow/lib/engine/snapshot.mjs";
 import { STATES } from "../workflow/lib/protocol.mjs";
 import { labelEdits } from "../server/logic.ts";
+import { conditionMet } from "../workflow/lib/config/runtime.mjs";
+import { legacyLabelWarnings } from "../workflow/lib/engine/control.mjs";
 
 const OLD = "PendingDesign";
 const NEW = "DesignReview";
@@ -227,4 +229,51 @@ test("migrate: a label spelled in another case blocks with the fix", (t) => {
   const { store } = repoFixture(t);
   const gh = fakeGh([{ name: OLD, color: "C5DEF5" }, { name: "designreview", color: "C5DEF5" }], []);
   assert.match(planDesignReview({ store, gh }).blockers[0], /rename it to exactly "DesignReview"/);
+});
+
+test("setState: an old spelling in another letter case is removed by its exact name (#2860)", () => {
+  const g = labelGh({ 5: ["pendingdesign", NEW], 6: ["pendingdesign"] });
+  g.setState(5, [NEW], NEW);
+  assert.deepEqual(g.items.get(5), [NEW]);
+  g.setState(6, STATES, "Working");
+  assert.deepEqual(g.items.get(6), ["Working"]);
+});
+
+test("migrate: the current repository config path is rewritten on apply and a second run is empty (#2860)", (t) => {
+  const root = tmp(t);
+  const env = { ...process.env, APM_CONFIG_HOME: tmp(t), XDG_STATE_HOME: tmp(t) };
+  const file = path.join(root, ".github", "apm", "config.yml");
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `labels:\n  - {name: ${OLD}, group: state, color: "C5DEF5"}\n`);
+  const store = new ConfigStore({ root, slug: "acme/widgets", env, now: () => Date.parse("2027-01-02T00:00:00Z") });
+  const plan = planDesignReview({ store, gh: null });
+  assert.deepEqual(plan.config.map((c) => c.kind), ["repo"]);
+  assert.match(formatDesignReview(plan), /would rewrite 1 state name\(s\) in repo/);
+  assert.deepEqual(applyDesignReview(plan, { store, gh: null, by: "test" }), { rename: false, items: 0, config: 1 });
+  assert.deepEqual(YAML.parse(fs.readFileSync(file, "utf8")).labels[0], { name: NEW, group: "state", color: "C5DEF5", aliases: [OLD] });
+  assert.match(formatDesignReview(planDesignReview({ store, gh: null })), /nothing to migrate/);
+});
+
+test("deferral: a condition stored with the old name matches an item with either spelling (#2860)", () => {
+  const until = { labelled: OLD };
+  assert.equal(conditionMet(until, labelNames({ labels: [{ name: OLD }] })), true, "the old label, read as the new name");
+  assert.equal(conditionMet(until, [NEW]), true, "after migration");
+  assert.equal(conditionMet({ labelled: NEW }, labelNames({ labels: [{ name: OLD }] })), true);
+  assert.equal(conditionMet(until, ["Working"]), false);
+});
+
+test("engine health: an old state label on a live item with a current config gives one migration warning (#2860)", () => {
+  assert.deepEqual(legacyLabelWarnings({ issues: [{ number: 1, labels: [{ name: "Ready" }] }], prs: [] }), []);
+  const w = legacyLabelWarnings({ issues: [{ number: 1, labels: [{ name: OLD }] }], prs: [{ number: 2, labels: canonicalLabels([{ name: OLD }]) }] });
+  assert.equal(w.length, 1);
+  assert.match(w[0], /2 open item\(s\).*PendingDesign -> DesignReview.*apm-flow migrate/);
+});
+
+test("pr-label: a failed verdict sync keeps the migration warning (#2860)", () => {
+  const g = labelGh({ 5: ["Working"] });
+  const failing = { ...g, json: (...a) => (a[0] === "pr" ? (() => { throw new Error("gh: HTTP 502"); })() : g.json(...a)) };
+  const out = prLabel(failing, 5, OLD, { labels: [{ name: "Verdict:Pass", group: "verdict" }] });
+  assert.deepEqual(g.items.get(5), [NEW]);
+  assert.match(out, /warning.*apm-flow migrate/);
+  assert.match(out, /verdict label not synced: gh: HTTP 502/);
 });

@@ -6,6 +6,7 @@
 import path from "node:path";
 import { repoSlug } from "../state.mjs";
 import { labelNames } from "../../../shared/queue-order.mjs";
+import { legacyNamesOf } from "../../../shared/state-alias.mjs";
 import { ConfigStore } from "./store.mjs";
 import { MemoMap } from "../memo-map.mjs";
 
@@ -31,9 +32,10 @@ const safe = (fn, fallback, warn = warnOnce) => {
 // The active dispatch-wide pause entry (no provider), or null.
 export const dispatchPause = (root, { warn, ...opts } = {}) => safe(() => storeFor(root, opts).runtime({ kind: "pause" }).find((e) => !e.provider) ?? null, null, warn);
 
-// Whether a label condition {labelled: "<glob>"} is met by an issue's labels.
+// Whether a label condition {labelled: "<glob>"} is met by an issue's labels. A label that has an old name
+// (shared/state-alias.mjs) also matches by that name, so a condition stored with the old name keeps working.
 export const conditionMet = (until, labels = []) =>
-  Boolean(until && typeof until === "object" && until.labelled && labels.some((l) => path.matchesGlob(String(l).replace(/\//g, "∕"), until.labelled.replace(/\//g, "∕"))));
+  Boolean(until && typeof until === "object" && until.labelled && labels.flatMap((l) => [l, ...legacyNamesOf(String(l))]).some((l) => path.matchesGlob(String(l).replace(/\//g, "∕"), until.labelled.replace(/\//g, "∕"))));
 
 
 // Issue numbers deferred in the runtime layer. With issues (from GitHub), a deferral whose label condition is met no

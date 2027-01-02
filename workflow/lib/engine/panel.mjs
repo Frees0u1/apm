@@ -16,8 +16,9 @@ import { cannotTakeWork, configWarningsOf, handoffTargets, NO_BROWSER, pausedHan
 
 // The config warnings (a renamed key) as one preflight warn entry, read live from the config the panel was built with,
 // so they show before the first doctor run too. A cached doctor result with the same id already shows them.
-const configWarnEntry = (config, cachedFailed) => {
-  const warnings = configWarningsOf(config);
+// The warnings the last tick recorded in health include an old state label on a live item (control.mjs).
+const configWarnEntry = (config, cachedFailed, health = null) => {
+  const warnings = [...new Set([...configWarningsOf(config), ...(health?.configWarnings ?? [])])];
   if (!warnings.length || cachedFailed.some((x) => x.id === "config.warn")) return [];
   return [{ id: "config.warn", level: "warn", detail: warnings.join("; "), fix: warnings.some((w) => /apm-flow migrate/.test(w)) ? "run apm-flow migrate" : null, command: null }];
 };
@@ -449,7 +450,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const cachedFailed = (preflight?.results || []).filter((c) => !c.ok && c.id !== "engine.version" && c.id !== "engine" && c.id !== "state.version").map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
   const liveFailed = [versionCheck, stateWarningCheck(health)].filter((c) => c && !c.ok)
     .map((c) => ({ id: c.id, level: c.level ?? "error", detail: c.detail ?? "", fix: c.fix ?? null, command: c.command ?? null }));
-  liveFailed.push(...configWarnEntry(config, cachedFailed));
+  liveFailed.push(...configWarnEntry(config, cachedFailed, health));
   const panelPreflight = preflightOf(preflight, cachedFailed, liveFailed, now);
   const staleBrief = supervisorStale({ lock, supMode, quiet, now });
 
@@ -724,7 +725,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
     const cachedFailed = (preflight?.results || []).filter((x) => !x.ok && x.id !== "engine.version" && x.id !== "engine" && x.id !== "state.version").map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
     const liveFailed = [versionCheck, stateWarningCheck(c.health())].filter((x) => x && !x.ok)
       .map((x) => ({ id: x.id, level: x.level ?? "error", detail: x.detail ?? "", fix: x.fix ?? null, command: x.command ?? null }));
-    liveFailed.push(...configWarnEntry(config, cachedFailed));
+    liveFailed.push(...configWarnEntry(config, cachedFailed, c.health()));
     return preflightOf(preflight, cachedFailed, liveFailed, now);
   });
   c.profile = once(() => ({ name: store?.selection().name ?? null, overrides: c.live().filter((e) => e.kind === "override").length }));

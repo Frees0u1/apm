@@ -276,7 +276,7 @@ export function prLabel(gh, pr, want, config, { worker = false } = {}) {
   try {
     syncVerdict(gh, config, pr);
   } catch (e) {
-    note = ` (verdict label not synced: ${firstLine(e.stderr || e.message || "gh failed")})`;
+    note += ` (verdict label not synced: ${firstLine(e.stderr || e.message || "gh failed")})`;
   }
   return labelNames(gh.json("api", `repos/{owner}/{repo}/issues/${pr}`)).join(", ") + note;
 }
