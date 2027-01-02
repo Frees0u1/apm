@@ -153,7 +153,7 @@ const ROWS = [
   { n: 9, key: "agy:claude", plan: null, mode: "off", tone: "gray", running: 0, waiting: 0, s: 77, w: 66, sTone: "success", wTone: "success", reset: "3h 00m", wReset: "4d 20h", speed: null,
     state: (t) => [t.off], lines: (t) => [t.from("agy"), t.reason("paused agy from the CLI")], caseText: "Pool tile inherits the base pause: colour of the base state" },
   { n: 10, key: "muse", plan: null, mode: "auto", tone: "green", hollow: true, running: 0, waiting: 0, s: null, w: null, reset: null, speed: null, unknown: true,
-    state: (t) => [t.auto, t.quotaUnknown], lines: (t) => [t.readFailed("usage request timed out")], caseText: "Usage unknown or quota read error: state colour, hollow dot" },
+    state: (t) => [t.auto, t.quotaUnknown], lines: (t) => [t.readFailed("usage request timed out")], caseText: "Usage unknown or quota read error: state colour and shape, hollow mark" },
   { n: 11, key: "opencode", plan: null, mode: "auto", tone: "gray", running: 0, waiting: 0, s: 93, w: 88, sTone: "success", wTone: "success", reset: "4h 40m", wReset: "2d 3h", speed: null,
     state: (t) => [t.auto, t.notInProfile], lines: () => [], caseText: "Provider not in the active profile: grey (takes no work)" },
   { n: 12, key: "claude", plan: "max", mode: "auto", tone: "green", running: 0, waiting: 0, s: 54, w: 61, sTone: "success", wTone: "success", reset: "1h 55m", wReset: "6d 7h", speed: "9", fable: "58%", guardOff: true,
@@ -223,7 +223,7 @@ function card(row, lang, themeName, size, pinned = false) {
   const chips = `<div class="chips"><span class="t" style="color:${th.muted}" aria-hidden="true">${t.thresholds}</span>`
     + `<span class="chip" style="background:${th.s2}"><span style="color:${th.muted}">${t.session}</span><b style="color:${chipFig}">90%</b></span>`
     + `<span class="chip" style="background:${th.s2}"><span style="color:${th.muted}">${t.week}</span><b style="color:${chipFig}">98%</b></span></div>`;
-  // Indicator: dot in the state colour; the arc whenever runs run (any colour); count = running runs on green and grey,
+  // Indicator: a mark in the state colour and shape; the arc whenever runs run (any colour); count = running runs on green and grey,
   // waiting runs on yellow and red (a quota pause stops only new work, so runs can still run while others wait).
   const count = row.tone === "yellow" || row.tone === "red" ? row.waiting : row.running;
   const arcEl = row.running > 0 ? `<span class="arc" style="border-top-color:${toneColor};border-right-color:${toneColor};border-bottom-color:${toneColor}"></span>` : "";
