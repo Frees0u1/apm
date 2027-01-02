@@ -395,14 +395,14 @@ Component `PrPreviewList` in `client/ReviewBoard.tsx`.
 
 ## Machine page
 
-Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
+Component `ProfileMenu` in `client/ProvidersPanel.tsx`.
 
 | Name | Kind |
 |---|---|
-| Profile picker | view |
-| Machine page › Run settings | control |
-| Machine page › Active profile | control |
+| Machine page › Profile menu | control |
+| Machine page › Profile menu list | control |
 | Machine page › Profile choice | control |
+| Machine page › Run settings | control |
 
 ## Machine page
 

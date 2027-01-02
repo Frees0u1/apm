@@ -113,7 +113,7 @@ Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `
 
 **Stop rule.** The primary measure H1 is verifier fails for each mature issue. The target is the sample size for each arm: n = 2 · (1.96 + 0.8416)² · 0.69² / 0.3² = 82.9, so 83 mature issues. The inputs are α = 0.05 (two-sided), power 0.8, σ = 0.69 (from the #1373 study) and Δ = 0.3. Adopt the treatment only when every arm has at least 83 mature issues and the H1 effect has z < −1.96. No automatic action happens at the target.
 
-**Freeze.** Do not change these items during the study: the key, `RULES_VERSION`, the salt, the text of `handover-evidence.md`, `EVIDENCE_PHRASES` in `workflow/lib/corrections.mjs` and the verifier text. A change to one of them starts a new study. The `rules` hash in `experimentVersion` shows drift in the reference text.
+**Freeze.** Do not change these items during the study: the key, `RULES_VERSION`, the salt, the text of `handover-evidence.md`, `EVIDENCE_PHRASES` in `workflow/lib/corrections.mjs` and the verifier text. A change to one of them starts a new study. The `rules` hash in `experimentVersion` shows drift in the reference text. The `failCause` classifier is not part of the freeze.
 
 **Report command.** `node scripts/context-experiment.mjs rules [--since DATE] [--json]` prints the study. The function `rulesReport` in `workflow/lib/handover-experiment.mjs` computes it. The command reads local run records, events and decisions, the usage rows of the implementer runs, and one read-only `git log` of the current branch. It makes no network call, no `gh` call and no write. With the key off, no run record has an arm, so the report is empty: all counts are 0 and all rates are null.
 
@@ -121,7 +121,7 @@ Issue #2795 tests the implementer rules of #2785 and #2786. The repository key `
 - Maturity and mixed issues follow the rules above. A merge inside the 48 hours ends the window. An issue is mixed when an implementer run in its window has another arm or no arm.
 - Per arm, the report gives the counts (enrolled, mature, pending, mixed, merged), verifier fails for each mature issue with the sample SD, and the first verifier pass rate. A verifier fail is a verifier run on the issue or its PR with the result `fail` and no reconciliation mismatch, that ended inside the issue window. Each run counts once.
 - H1: `z = (mean_t − mean_c) / sqrt(sd_t² / n_t + sd_c² / n_c)`. The `z` is null when an arm has fewer than 2 mature issues or the denominator is 0. The report shows the target status against 83 mature issues for each arm.
-- Fail causes: `failCause` reads the verifier `result.summary` and gives the first match of `failed-before`, `self-review`, `final-head`, `unmet-ac`, `docs-drift`, then `other`. The cause counts add up to the fail count. The classifier is part of the freeze.
+- Fail causes: `failCause` reads the verifier `result.summary` and gives the first match of `failed-before`, `self-review`, `final-head`, `unmet-ac`, `docs-drift`, `deviations`, `corrections`, then `other`. The cause counts add up to the fail count. `failCause` reads the raw `result.summary` each time the report runs. It reclassifies all runs in both arms. It does not affect H1. A change to the classifier does not start a new study.
 - Drift: the report warns when the treatment arm shows more than one `rules` hash.
 
 Each guardrail shows a numerator and a denominator for each arm. "In the window" means from the first start of the issue to its merge, or 48 hours. The `breaches` list names each guardrail that holds.
