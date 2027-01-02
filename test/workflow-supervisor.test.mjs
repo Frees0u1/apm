@@ -982,3 +982,261 @@ test("approvePrGated evaluates live reviews for changes-requested (#2864 AC-1, A
     assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: gh.ghExec, now: T0 + 1700 }), /alice.*d50b92a/, label);
   }
 });
+
+test("buildSupervisorPanel: available, guard off, session threshold, weekly threshold, and quota pause/resume (#2875)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-panel-quota-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = T0;
+  const resetSession = new Date(now + 30 * 60_000).toISOString();
+  const resetWeekly = new Date(now + 24 * 3600_000).toISOString();
+  const st = filesState(dir);
+  const makeConfig = (quota) => ({
+    ...base,
+    root: dir,
+    dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {} },
+    quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, ...quota },
+  });
+  const setClaudeUsage = (windows) => {
+    st.doc("usage").set({
+      v: 1,
+      at: new Date(now).toISOString(),
+      providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows, error: null } },
+    });
+  };
+  const emptySnap = { issues: [], prs: [] };
+
+  // 1. Available: below session and weekly thresholds.
+  setClaudeUsage([
+    { id: "session", label: "5h", usedPct: 40, resetsAt: resetSession },
+    { id: "weekly", label: "7d", usedPct: 50, resetsAt: resetWeekly },
+  ]);
+  const engineAvail = { dir, config: makeConfig({}), repo: "acme/widgets", now: () => now };
+  const panelAvail = buildSupervisorPanel(engineAvail, emptySnap, now);
+  assert.equal(panelAvail.providers.length, 1);
+  assert.equal(panelAvail.providers[0].name, "claude");
+  assert.equal(panelAvail.providers[0].status.available, true);
+  assert.equal(panelAvail.providers[0].status.kind, null);
+  assert.equal(panelAvail.providers[0].status.pausePercent, 90);
+  assert.deepEqual(
+    panelAvail.providers[0].quota.windows.map((w) => ({ usedPercent: w.usedPercent, resetsAt: w.resetsAt })),
+    [{ usedPercent: 40, resetsAt: resetSession }, { usedPercent: 50, resetsAt: resetWeekly }],
+  );
+  assert.equal(selectSupervisorEvents(panelAvail, emptySnap, {}, now, { mode: "autopilot" }).out.some((e) => e.kind === "quota"), false);
+
+  // 2. Guard off: high usage still counts as available and never fires quota pause.
+  setClaudeUsage([{ id: "session", label: "5h", usedPct: 99, resetsAt: resetSession }]);
+  const engineOff = { dir, config: makeConfig({ enabled: false }), repo: "acme/widgets", now: () => now };
+  const panelOff = buildSupervisorPanel(engineOff, emptySnap, now);
+  assert.equal(panelOff.providers[0].status.available, true);
+  assert.equal(panelOff.providers[0].status.kind, null);
+  assert.equal(panelOff.providers[0].status.detail, "guard off");
+  assert.equal(selectSupervisorEvents(panelOff, emptySnap, {}, now, { mode: "autopilot" }).out.some((e) => e.kind === "quota"), false);
+
+  // 3. Weekly window between pausePercent (90) and weeklyAskPercent (98): stays available, no false quota pause.
+  setClaudeUsage([
+    { id: "session", label: "5h", usedPct: 20, resetsAt: resetSession },
+    { id: "weekly", label: "7d", usedPct: 95, resetsAt: resetWeekly },
+  ]);
+  const panelWeeklyMid = buildSupervisorPanel(engineAvail, emptySnap, now);
+  assert.equal(panelWeeklyMid.providers[0].status.available, true);
+  assert.equal(panelWeeklyMid.providers[0].status.kind, null);
+  assert.equal(selectSupervisorEvents(panelWeeklyMid, emptySnap, {}, now, { mode: "autopilot" }).out.some((e) => e.kind === "quota"), false);
+
+  // 4. Weekly window at weeklyAskPercent (98): threshold block and quota pause.
+  setClaudeUsage([
+    { id: "session", label: "5h", usedPct: 20, resetsAt: resetSession },
+    { id: "weekly", label: "7d", usedPct: 98, resetsAt: resetWeekly },
+  ]);
+  const panelWeeklyOver = buildSupervisorPanel(engineAvail, emptySnap, now);
+  assert.equal(panelWeeklyOver.providers[0].status.available, false);
+  assert.equal(panelWeeklyOver.providers[0].status.kind, "threshold");
+  assert.equal(panelWeeklyOver.providers[0].status.resetsAt, resetWeekly);
+  const weeklyPaused = selectSupervisorEvents(panelWeeklyOver, emptySnap, {}, now, { mode: "autopilot" });
+  assert.equal(weeklyPaused.out[0]?.msg, "quota pause");
+
+  // 5. Session window at pausePercent (90): threshold block -> quota pause, then drop below -> quota resume.
+  setClaudeUsage([{ id: "session", label: "5h", usedPct: 90, resetsAt: resetSession }]);
+  const panelSessionOver = buildSupervisorPanel(engineAvail, emptySnap, now);
+  assert.equal(panelSessionOver.providers[0].status.available, false);
+  assert.equal(panelSessionOver.providers[0].status.kind, "threshold");
+  assert.equal(panelSessionOver.providers[0].status.resetsAt, resetSession);
+  const sessionPaused = selectSupervisorEvents(panelSessionOver, emptySnap, {}, now, { mode: "autopilot" });
+  assert.equal(sessionPaused.out[0]?.msg, "quota pause");
+
+  setClaudeUsage([{ id: "session", label: "5h", usedPct: 30, resetsAt: resetSession }]);
+  const panelResumed = buildSupervisorPanel(engineAvail, emptySnap, now + 60_000);
+  assert.equal(panelResumed.providers[0].status.available, true);
+  const sessionResumed = selectSupervisorEvents(panelResumed, emptySnap, { quota: sessionPaused.quota }, now + 60_000, { mode: "autopilot" });
+  assert.equal(sessionResumed.out[0]?.msg, "quota resume");
+
+  // 6. Legacy fallback: when status.kind is absent, window percentage fallback still marks the provider exhausted.
+  const legacyPanel = {
+    providers: [{ name: "claude", quota: { windows: [{ usedPercent: 99, resetsAt: resetSession }] }, status: { available: true } }],
+    paused: [], permissions: [], decisions: [], stalls: [], toApprove: [],
+  };
+  const legacyPaused = selectSupervisorEvents(legacyPanel, emptySnap, {}, now, { mode: "autopilot" });
+  assert.equal(legacyPaused.out[0]?.msg, "quota pause");
+});
+
+test("buildSupervisorPanel: pooled targets filter usage windows and gate per pool (#2875)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-panel-pool-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = T0;
+  const resetA = new Date(now + 40 * 60_000).toISOString();
+  const resetB = new Date(now + 80 * 60_000).toISOString();
+  const st = filesState(dir);
+  const config = {
+    ...base,
+    root: dir,
+    dispatch: { ...base.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "agy:claude-gpt"], roles: {} },
+    quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98 },
+  };
+  const engine = { dir, config, repo: "acme/widgets", now: () => now };
+  const emptySnap = { issues: [], prs: [] };
+
+  // One pool over quota (gemini 95%), sibling pool available (claude 20%).
+  st.doc("usage").set({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: {
+      antigravity: {
+        status: "ok",
+        fetchedAt: new Date(now).toISOString(),
+        windows: [
+          { id: "gemini-session", label: "Gemini 5h", usedPct: 95, resetsAt: resetA },
+          { id: "claude-session", label: "Claude 5h", usedPct: 20, resetsAt: resetB },
+        ],
+        error: null,
+      },
+    },
+  });
+  const partial = buildSupervisorPanel(engine, emptySnap, now);
+  const gemini = partial.providers.find((p) => p.name === "agy:gemini");
+  const claudeGpt = partial.providers.find((p) => p.name === "agy:claude-gpt");
+  assert.equal(gemini.status.available, false);
+  assert.equal(gemini.status.kind, "threshold");
+  assert.equal(gemini.quota.windows.length, 1);
+  assert.equal(gemini.quota.windows[0].usedPercent, 95);
+  assert.equal(claudeGpt.status.available, true);
+  assert.equal(claudeGpt.status.kind, null);
+  assert.equal(claudeGpt.quota.windows.length, 1);
+  assert.equal(claudeGpt.quota.windows[0].usedPercent, 20);
+  assert.equal(selectSupervisorEvents(partial, emptySnap, {}, now, { mode: "autopilot" }).out.some((e) => e.kind === "quota"), false);
+
+  // Both pools over quota -> quota pause.
+  st.doc("usage").set({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: {
+      antigravity: {
+        status: "ok",
+        fetchedAt: new Date(now).toISOString(),
+        windows: [
+          { id: "gemini-session", label: "Gemini 5h", usedPct: 95, resetsAt: resetA },
+          { id: "claude-session", label: "Claude 5h", usedPct: 92, resetsAt: resetB },
+        ],
+        error: null,
+      },
+    },
+  });
+  const full = buildSupervisorPanel(engine, emptySnap, now);
+  assert.equal(full.providers.every((p) => !p.status.available), true);
+  assert.equal(selectSupervisorEvents(full, emptySnap, {}, now, { mode: "autopilot" }).out[0]?.msg, "quota pause");
+});
+
+test("buildSupervisorPanel: recovery rejection and recovery probe block availability and trigger quota pause (#2875)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-panel-rec-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = T0;
+  const retryAt = now + 20 * 60_000;
+  const st = filesState(dir);
+  const config = {
+    ...base,
+    root: dir,
+    dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {} },
+    quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98 },
+  };
+  const engine = { dir, config, repo: "acme/widgets", now: () => now };
+  const emptySnap = { issues: [], prs: [] };
+  st.doc("usage").set({
+    v: 1,
+    at: new Date(now - 60_000).toISOString(),
+    providers: {
+      claude: { status: "ok", fetchedAt: new Date(now - 60_000).toISOString(), windows: [{ id: "session", label: "5h", usedPct: 10, resetsAt: new Date(retryAt).toISOString() }], error: null },
+    },
+  });
+
+  // 1. Active recovery rejection holds the target unavailable.
+  st.doc("quota-rejections").set({ claude: { retryAt, observedAt: new Date(now).toISOString() } });
+  const rejected = buildSupervisorPanel(engine, emptySnap, now);
+  assert.equal(rejected.providers[0].status.available, false);
+  assert.equal(rejected.providers[0].status.kind, "threshold");
+  assert.equal(rejected.providers[0].status.resetsAt, new Date(retryAt).toISOString());
+  assert.equal(selectSupervisorEvents(rejected, emptySnap, {}, now, { mode: "autopilot" }).out[0]?.msg, "quota pause");
+
+  // 2. Clear rejection and install an active recovery probe -> kind === "probe" and quota pause.
+  st.doc("quota-rejections").set({});
+  createRun(st, {
+    v: 2, run: "probe-run-1", role: "implementer", phase: "implement",
+    ref: { issue: 12, pr: null }, provider: "claude", state: "running",
+    quotaProbe: "claude", times: { admitted: new Date(now - 5000).toISOString(), updated: new Date(now).toISOString() },
+  }, now);
+  const probed = buildSupervisorPanel(engine, emptySnap, now);
+  assert.equal(probed.providers[0].status.available, false);
+  assert.equal(probed.providers[0].status.kind, "probe");
+  assert.equal(probed.providers[0].status.probe?.run, "probe-run-1");
+  assert.equal(selectSupervisorEvents(probed, emptySnap, {}, now, { mode: "autopilot" }).out[0]?.msg, "quota pause");
+});
+
+test("buildSupervisorPanel: recoverableStaleTarget sees real provider availability and blocks when exhausted or held by recovery (#2875)", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-panel-stale-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const now = T0;
+  const head = "551807ead57cfd97206e24e630bec1818c44b158";
+  const oldRun = { v: 2, run: "7685ab37bf02", ref: { issue: 1, pr: 8 }, times: { admitted: new Date(now - 7000).toISOString() }, role: "verifier", state: "recorded", targetHead: "a".repeat(40), result: { status: "pass", head } };
+  const proof = prApprovalProof(8, head, [oldRun]);
+  const st = filesState(dir);
+  st.doc("merge-queue").set({ v: 1, prs: [], holds: [{ issue: 1, pr: 8, head, stage: "awaiting-approval" }] });
+  const snap = {
+    defaultBranch: "main",
+    prs: [{ number: 8, complete: true, headRefOid: head, baseRefName: "main", isCrossRepository: false, checkState: "SUCCESS", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED" }],
+    issues: [{ number: 1, labels: [] }],
+  };
+  const config = {
+    ...base,
+    root: dir,
+    dispatch: { ...base.dispatch, provider: "claude", providers: ["claude"], roles: {} },
+    quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98 },
+  };
+  const engine = { dir, config, repo: "acme/widgets", now: () => now };
+
+  // Available target -> recoverableStaleTarget returns true.
+  st.doc("usage").set({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "session", label: "5h", usedPct: 30, resetsAt: new Date(now + 1800_000).toISOString() }], error: null } },
+  });
+  assert.equal(recoverableStaleTarget(proof, buildSupervisorPanel(engine, snap, now), snap), true);
+
+  // Over quota -> recoverableStaleTarget returns false.
+  st.doc("usage").set({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "session", label: "5h", usedPct: 95, resetsAt: new Date(now + 1800_000).toISOString() }], error: null } },
+  });
+  assert.equal(recoverableStaleTarget(proof, buildSupervisorPanel(engine, snap, now), snap), false);
+
+  // Under quota but held by recovery rejection -> recoverableStaleTarget returns false.
+  st.doc("usage").set({
+    v: 1,
+    at: new Date(now - 60_000).toISOString(),
+    providers: { claude: { status: "ok", fetchedAt: new Date(now - 60_000).toISOString(), windows: [{ id: "session", label: "5h", usedPct: 20, resetsAt: new Date(now + 1800_000).toISOString() }], error: null } },
+  });
+  st.doc("quota-rejections").set({ claude: { retryAt: now + 1800_000, observedAt: new Date(now).toISOString() } });
+  assert.equal(recoverableStaleTarget(proof, buildSupervisorPanel(engine, snap, now), snap), false);
+
+  // Parity check: panelState() provider status matches buildSupervisorPanel's status shape.
+  const fullPanel = panelState({ config, dir, now });
+  const supPanel = buildSupervisorPanel(engine, snap, now);
+  assert.deepEqual(fullPanel.providers[0].status, supPanel.providers[0].status);
+});
