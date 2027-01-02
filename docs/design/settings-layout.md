@@ -46,7 +46,7 @@ Use switches for the sidebar, notifications, web board and public access. Use a 
 
 For capacity, use a number field with minus and plus buttons. A slider would impose a maximum. For quota, use a slider with the percentage next to it. The range is 1 to 100.
 
-Keep the effective value on the left. The control on the right shows the draft. For example, an override can keep two implementers active while the profile field shows five. The prototype stages sample changes for review. The live board keeps the save actions in the control map.
+Show the value in the control. Show the active value separately during edits and overrides. Name the save target only when it differs from the source. For example, an override can keep two implementers active while the profile field shows five.
 
 ## Layout and motion
 

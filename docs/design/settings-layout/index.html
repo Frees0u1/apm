@@ -52,11 +52,10 @@ button:disabled{color:var(--muted);background:var(--soft);cursor:default}
 }
 @media(prefers-reduced-motion:reduce){*,*::before{transition:none!important}button:active{transform:none}}
 </style>
-<header><b id="project">acme/widgets</b><span>Proposal</span></header>
 <main>
 <header style="padding:0;border:0">
-<h1>Settings</h1>
-<label>Repository <select id="repo"><option>acme/widgets</option><option>acme/tools</option></select></label>
+<h1>Settings <small>Proposal</small></h1>
+<select id="repo" aria-label="Repository"><option>acme/widgets</option><option>acme/tools</option></select>
 </header>
 <nav aria-label="Source">
 <a href="#kit">Kit</a><a href="#repository">Repository</a><a href="#machine">This machine</a>
@@ -98,10 +97,16 @@ function editor(name,key,value){
  const safe = draft.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;')
  return `<input ${attrs} value="${safe}">`
 }
-const row = (name,value,source,key,action='Read only',target='',initial=value) => `
-<article><div><strong>${name}</strong>${value}</div>
-<div><small>${source}</small><code>${key}</code></div>
-<div>${target ? '<div class="editor" '+(changes.has(key)?'data-dirty':'')+'>'+editor(name,key,initial)+'</div><small>Save to '+target+'</small>' : action}</div></article>`
+function row(name,value,source,key,action='Read only',target='',initial=value){
+ const dirty = changes.has(key)
+ const separate = target && !source.startsWith(target)
+ const showValue = !target || separate || dirty
+ const control = target ? editor(name,key,initial) : action
+ return `<article><div><strong>${name}</strong><span ${showValue?'':'hidden'}>${value}</span></div>
+ <div><small>${source}</small><code>${key}</code></div>
+ <div><div class="editor" ${dirty?'data-dirty':''}>${control}</div>
+ ${separate?'<small>Save to '+target+'</small>':''}</div></article>`
+}
 const routes = {settings:'machine','apm-config':'runs','settings-about':'repository','settings-permissions':'permissions'}
 const state = new URLSearchParams(location.search).get('state') || ''
 document.documentElement.toggleAttribute('data-dark',state.endsWith('-dark'))
@@ -110,6 +115,7 @@ function stage(control,value){
  const key = control.dataset.key
  changes.set(key,value)
  control.closest('.editor').setAttribute('data-dirty','')
+ control.closest('article').querySelector('span').hidden = false
  get('save').disabled = get('discard').disabled = !changes.size
  get('save').textContent = 'Review and save ('+changes.size+')'
 }
@@ -139,11 +145,12 @@ get('discard').onclick = ()=>{
  render()
 }
 get('save').onclick = ()=>alert([...changes].map(([key,value])=>key+' → '+value).join('\n')+'\nPreview only')
+let selectedRepo
 function render(){
  const focus = location.hash.slice(1) || routes[state.replace(/-(light|dark)$/,'')] || 'machine'
  const level = ['kit','repository'].includes(focus) ? focus : 'machine'
  const repo = get('repo').value
- get('project').textContent = repo
+ selectedRepo = repo
  const dir = 'repos/'+repo+'/'
  const scope = 'repos.'+repo+'.'
  const heading = '<h2>Repository values</h2>'
@@ -158,7 +165,7 @@ function render(){
    row('Webhook secret','Not set','Paseo · Board','webhook.secret')
  const runs = '<h2>Run settings</h2>'+
    row('Profile','claude-only',settings,'profiles.repos.'+repo,'','settings.yml')+
-   row('Implementers','2 <small>Override until 18:00 · Profile 5</small>',dir+'runtime.json','dispatch.capacity.implementer','',profile,'5')+
+   row('Implementers','2 <small>Override until 18:00</small>',dir+'runtime.json','dispatch.capacity.implementer','',profile,'5')+
    row('Planner','1',profile,'dispatch.capacity.planner','',profile)+
    row('Quota pause','90%',settings,'quota.pausePercent','',settings,'90')+
    row('Eva','Off',settings,scope+'experiments.eva','Edit by hand')
@@ -172,7 +179,6 @@ function render(){
  get('permissions').open = focus==='permissions'
  if(focus==='profile') get('content').querySelector('select').focus()
  if(focus==='permissions') get('content').innerHTML = ''
- get('permissions').querySelector('summary').textContent = focus==='permissions' ? 'Rules for '+repo : 'Permissions'
  get('rules').innerHTML = ['Allow','Ask','Deny'].map((decision,index)=>{
    if(get('decision').value!=='All' && get('decision').value!==decision) return ''
    const role = get('role').value
@@ -195,7 +201,7 @@ for(const id of ['role','decision']) get(id).onchange = ()=>{
 }
 get('repo').onchange = ()=>{
  if(changes.size && !confirm('Discard changes?')){
-   get('repo').value = get('project').textContent
+   get('repo').value = selectedRepo
    return
  }
  get('discard').click()
