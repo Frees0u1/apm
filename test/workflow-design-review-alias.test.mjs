@@ -256,6 +256,32 @@ test("migrate: with both labels nothing is renamed and the open items move", (t)
   assert.deepEqual(gh.items.map((i) => i.labels), [[NEW], ["Size:S", NEW], [OLD]]);
 });
 
+function branchGh(branches) {
+  const gh = fakeGh([{ name: NEW, color: "C5DEF5" }], []);
+  gh.openPrs = () => Object.keys(branches).map((b, i) => ({ number: i + 1, headRefName: b }));
+  gh.json = (...a) => {
+    const ref = decodeURIComponent(/ref=(.+)$/.exec(a[1])[1]);
+    return { content: Buffer.from(branches[ref]).toString("base64") };
+  };
+  return gh;
+}
+
+const MIGRATED = `labels:\n  - {name: ${NEW}, group: state, aliases: [${OLD}]}\n`;
+
+test("migrate: the dry-run note names only the open PRs whose branch config still has the old state name (#2890)", (t) => {
+  const { store } = repoFixture(t);
+  const gh = branchGh({ migrated: MIGRATED, old: `labels:\n  - {name: ${OLD}, group: state}\n`, unblock: `board:\n  unblockTo: ${OLD}\n` });
+  const note = planDesignReview({ store, gh }).notes.find((n) => /open PRs whose branch/.test(n));
+  assert.match(note, /#2 \(old\), #3 \(unblock\)$/);
+  assert.doesNotMatch(note, /migrated/);
+});
+
+test("migrate: no branch note when every open PR branch config is migrated (#2890)", (t) => {
+  const { store } = repoFixture(t);
+  const gh = branchGh({ a: MIGRATED, b: `board:\n  unblockTo: ${NEW}\n` });
+  assert.ok(!planDesignReview({ store, gh }).notes.some((n) => /open PRs whose branch/.test(n)));
+});
+
 test("migrate: a label spelled in another case blocks with the fix", (t) => {
   const { store } = repoFixture(t);
   const gh = fakeGh([{ name: OLD, color: "C5DEF5" }, { name: "designreview", color: "C5DEF5" }], []);
