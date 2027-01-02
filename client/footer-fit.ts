@@ -36,6 +36,11 @@ type FooterFitInput = {
   compact: boolean;
 };
 
+// The wider of two labels by estimated width, so a control that swaps labels (Move, Moving…) is measured once.
+export function widerLabel(a: string, b: string): string {
+  return estimateTextWidth(b) > estimateTextWidth(a) ? b : a;
+}
+
 export function defaultCardInnerWidth(compact: boolean, columnWidth = DEFAULT_COLUMN_WIDTH): number {
   return compact ? COMPACT_CARD_INNER_WIDTH : Math.max(0, columnWidth - CARD_CHROME_WIDTH);
 }

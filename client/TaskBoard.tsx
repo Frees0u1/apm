@@ -21,7 +21,7 @@ import { epicPark as epicParkRpc, epicSwitchMode } from "../shared/epic-park";
 import { BreakdownLine, EpicLine, useIssueWaiting, WaitingChip } from "./WaitingChip";
 import { OpenApmContext, OpenRunsContext, RepoEnginesContext } from "./RepoEngines";
 import { AgentRow, AgentsProvider, useCardAgents, useLiveAgentId } from "./Agents";
-import { defaultCardInnerWidth, footerFitsAgents } from "./footer-fit";
+import { defaultCardInnerWidth, footerFitsAgents, widerLabel } from "./footer-fit";
 import { CloseWorkDialog } from "./WorkClose";
 import { useHandBack } from "./HandBack";
 import { age, firstLine, neededPreview } from "./format";
@@ -449,8 +449,9 @@ function IssueCard(p: {
   };
   const { list: cardAgentList } = useCardAgents(issue, !p.working);
   const { shown: shownAgents, hidden: hiddenAgents } = visibleAgents(cardAgentList);
+  // Measure the wider of the two Move labels, so the AgentRow placement does not change while a move runs.
   let moveLabel: string | null = null;
-  if (!p.readOnly) moveLabel = p.moving ? t("tasks.card.moving") : t("tasks.card.move");
+  if (!p.readOnly) moveLabel = widerLabel(t("tasks.card.move"), t("tasks.card.moving"));
   let detailBlock: ReactNode = null;
   if (issue.epic) {
     detailBlock = (
@@ -491,14 +492,14 @@ function IssueCard(p: {
           </View>
         ) : null}
         <View onLayout={onFooterLayout} style={{ flexDirection: "row", flexWrap: "nowrap", alignItems: "center", gap: space[2], minHeight: 24 }}>
-          <Meta shrink label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
-          <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto", flexShrink: 0 }}>
+          <Meta label={t("tasks.card.updated", { ref: refOf(issue, multi), age: age(issue.updatedAt) })}>#{issue.number}</Meta>
+          <View style={{ flexDirection: "row", flexWrap: "nowrap", justifyContent: "flex-end", alignItems: "center", gap: compact ? space[2] + optical : space[2], marginLeft: "auto", flexShrink: 1, minWidth: 0 }}>
             {agentsInFooter ? <AgentRow item={issue} refText={refOf(issue, multi)} activeOnly={!p.working} /> : null}
             {p.readOnly ? null : (
               <Press accessibilityRole="button" accessibilityLabel={t("tasks.card.moveA11y", { number: issue.number })} disabled={p.moving} onPress={p.onMove}
                 hitSlop={touch ? undefined : 4}
                 style={{ ...quiet, gap: optical }}>
-                <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{p.moving ? t("tasks.card.moving") : t("tasks.card.move")}</Text>
+                <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted, flexShrink: 1 }}>{p.moving ? t("tasks.card.moving") : t("tasks.card.move")}</Text>
                 <Icon name="ChevronDown" size={14} color={c.foregroundMuted} />
               </Press>
             )}
@@ -540,23 +541,25 @@ function IssueTags({ issue, stage, waiting }: { issue: Issue; stage: string | nu
   const tags = cardTags(issue.chips, stage);
   const planned = showPlannedTag(issue);
   const hasStaticTags = Boolean(issue.manual || tags.length || planned || stage);
-  // Keep WaitingChip mounted outside an empty-tags early return so its exit fade completes when waiting clears.
-  if (!hasStaticTags) return <WaitingChip waiting={waiting} />;
   const staticLabel = [
     ...tags.map((x) => `${x.kind} ${x.text}`),
     ...(planned ? [t("tasks.tags.planned")] : []),
     ...(stage ? [stage] : []),
     ...(issue.manual ? [t("tasks.tags.manualA11y")] : []),
   ].join(", ");
+  // One stable tree: WaitingChip is always the second child of this wrapper, so it never remounts when the static tags appear or
+  // clear (no second entry spring, and its exit fade still runs). With nothing to show, the wrapper cancels the card's row gap.
   return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
-      <View accessible accessibilityLabel={staticLabel}
-        style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
-        {issue.manual ? <ManualBadge /> : null}
-        {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
-        {planned ? <Chip label={t("tasks.tags.planned")} /> : null}
-        {stage ? <Chip label={stage} /> : null}
-      </View>
+    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical, marginTop: hasStaticTags || waiting ? 0 : -(space[2] + optical) }}>
+      {hasStaticTags ? (
+        <View accessible accessibilityLabel={staticLabel}
+          style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[1] + optical }}>
+          {issue.manual ? <ManualBadge /> : null}
+          {tags.map((x) => <Chip key={`${x.kind}:${x.text}`} label={x.text} />)}
+          {planned ? <Chip label={t("tasks.tags.planned")} /> : null}
+          {stage ? <Chip label={stage} /> : null}
+        </View>
+      ) : null}
       <WaitingChip waiting={waiting} />
     </View>
   );
