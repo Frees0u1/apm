@@ -1,16 +1,22 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import YAML from "yaml";
 import enCatalog from "../shared/i18n/catalogs/en.mjs";
 import zhCatalog from "../shared/i18n/catalogs/zh-CN.mjs";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import {
   CONTRACT_MARK,
   CORE_CONTRACT_FILES,
+  DEFAULT_CORE_CONTRACTS,
   contractChanges,
   extractContractTests,
   extractContractTestsFallback,
+  isContractTestFile,
+  isCoreContractFile,
 } from "../workflow/lib/core-contracts.mjs";
 import { createRun } from "../workflow/lib/engine/runs.mjs";
 import { stateOf } from "../workflow/lib/engine/state/index.mjs";
@@ -22,10 +28,33 @@ const T0 = Date.parse("2026-06-01T12:00:00Z");
 const HEAD = "a".repeat(40);
 const BASE_OID = "9".repeat(40);
 const MERGE_BASE = "b".repeat(40);
+const REPO_ROOT = path.resolve(import.meta.dirname, "..");
+const APM_CONFIG = YAML.parse(fs.readFileSync(path.join(REPO_ROOT, ".github", "apm", "config.yml"), "utf8"));
+const APM_CORE = APM_CONFIG.coreContracts;
 
-function setupApproveEnv(t, { pr = 42, head = HEAD } = {}) {
+function initRepoBase(dir, { configText = YAML.stringify({ maintainers: ["alice"], coreContracts: APM_CORE }), branch = "main", record = true, writeConfig = true } = {}) {
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-b", branch);
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  if (writeConfig) {
+    fs.mkdirSync(path.join(dir, ".github", "apm"), { recursive: true });
+    fs.writeFileSync(path.join(dir, ".github", "apm", "config.yml"), configText);
+    git("add", ".github/apm/config.yml");
+  } else {
+    fs.writeFileSync(path.join(dir, "README.md"), "# test\n");
+    git("add", "README.md");
+  }
+  git("commit", "-m", "base commit");
+  const sha = git("rev-parse", "HEAD");
+  if (record) writeRepoBase(dir, { branch, sha });
+  return { sha, git };
+}
+
+function setupApproveEnv(t, { pr = 42, head = HEAD, repoBase = {} } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-core-contract-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const { sha: baseSha, git } = initRepoBase(dir, repoBase);
   setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
   bindAuthorizedAgent(dir, "sup-agent-1", { now: T0 + 10 });
   const st = stateOf(dir);
@@ -40,7 +69,7 @@ function setupApproveEnv(t, { pr = 42, head = HEAD } = {}) {
     times: { admitted: new Date(T0 + 100).toISOString() },
     result: { status: "pass", head },
   }, T0 + 100);
-  return { dir, st, agentId: "sup-agent-1", pr, head };
+  return { dir, st, agentId: "sup-agent-1", pr, head, baseSha, git };
 }
 
 function makeGh({
@@ -105,18 +134,24 @@ function makeGh({
   };
 }
 
-test("contract: core-contracts exports CONTRACT_MARK and CORE_CONTRACT_FILES including itself", () => {
+test("contract: core-contracts exports CONTRACT_MARK and empty kit defaults while APM config declares its own lists", () => {
   assert.equal(CONTRACT_MARK, "contract: ");
+  assert.deepEqual(CORE_CONTRACT_FILES, []);
+  assert.equal(Object.isFrozen(CORE_CONTRACT_FILES), true);
+  assert.deepEqual(DEFAULT_CORE_CONTRACTS, { paths: [], tests: [] });
+  assert.equal(isCoreContractFile("workflow/lib/manifest.mjs"), false);
+  assert.equal(isContractTestFile("test/a.test.mjs"), false);
   for (const file of [
     "workflow/lib/manifest.mjs",
     "workflow/lib/policy.mjs",
     "workflow/lib/engine/supervisor-agent.mjs",
     "workflow/lib/supervisor-gates.mjs",
     "workflow/lib/core-contracts.mjs",
+    "scripts/screenshots/*.mjs",
   ]) {
-    assert.ok(CORE_CONTRACT_FILES.includes(file), `missing ${file}`);
+    assert.ok(APM_CORE.paths.includes(file), `APM config missing ${file}`);
   }
-  assert.equal(Object.isFrozen(CORE_CONTRACT_FILES), true);
+  assert.deepEqual(APM_CORE.tests, ["test/**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}"]);
 });
 
 test("extractContractTests handles regexes, template literals, comments, and ignores non-top-level calls", () => {
@@ -168,6 +203,7 @@ test("contract: brand new contract", () => {
       files: [{ filename: "test/a.test.mjs", status: "modified" }],
       baseText: { "test/a.test.mjs": baseA },
       headText: { "test/a.test.mjs": headAddedOnly },
+      ...APM_CORE,
     }),
     [],
   );
@@ -179,6 +215,7 @@ test("contract: brand new contract", () => {
       files: [{ filename: "test/a.test.mjs", status: "modified" }],
       baseText: { "test/a.test.mjs": baseA },
       headText: { "test/a.test.mjs": headRewritten },
+      ...APM_CORE,
     }),
     [{ kind: "test", file: "test/a.test.mjs", name: "contract: keep rights" }],
   );
@@ -190,6 +227,7 @@ test("contract: brand new contract", () => {
       files: [{ filename: "test/a.test.mjs", status: "modified" }],
       baseText: { "test/a.test.mjs": baseA },
       headText: { "test/a.test.mjs": headSkipped },
+      ...APM_CORE,
     }),
     [{ kind: "test", file: "test/a.test.mjs", name: "contract: keep rights" }],
   );
@@ -200,6 +238,7 @@ test("contract: brand new contract", () => {
       files: [{ filename: "test/b.test.mjs", previous_filename: "test/a.test.mjs", status: "renamed" }],
       baseText: { "test/a.test.mjs": baseA },
       headText: { "test/b.test.mjs": baseA },
+      ...APM_CORE,
     }),
     [{ kind: "test", file: "test/a.test.mjs", name: "contract: keep rights" }],
   );
@@ -208,6 +247,7 @@ test("contract: brand new contract", () => {
   assert.deepEqual(
     contractChanges({
       files: [{ filename: "workflow/lib/manifest-new.mjs", previous_filename: "workflow/lib/manifest.mjs", status: "renamed" }],
+      ...APM_CORE,
     }),
     [{ kind: "file", file: "workflow/lib/manifest.mjs", name: "workflow/lib/manifest.mjs" }],
   );
@@ -216,16 +256,16 @@ test("contract: brand new contract", () => {
 test("contractChanges reports the host-side capture runner scripts but not the browser sources (#2513)", () => {
   for (const status of ["added", "modified", "removed"]) {
     assert.deepEqual(
-      contractChanges({ files: [{ filename: "scripts/screenshots/x.mjs", status }] }),
+      contractChanges({ files: [{ filename: "scripts/screenshots/x.mjs", status }], ...APM_CORE }),
       [{ kind: "file", file: "scripts/screenshots/x.mjs", name: "scripts/screenshots/x.mjs" }],
     );
   }
   assert.deepEqual(
-    contractChanges({ files: [{ filename: "scripts/screenshots/y.mjs", previous_filename: "scripts/screenshots/x.mjs", status: "renamed" }] }).map((c) => c.file),
+    contractChanges({ files: [{ filename: "scripts/screenshots/y.mjs", previous_filename: "scripts/screenshots/x.mjs", status: "renamed" }], ...APM_CORE }).map((c) => c.file),
     ["scripts/screenshots/x.mjs", "scripts/screenshots/y.mjs"],
   );
   for (const filename of ["scripts/screenshots/frames.json", "scripts/screenshots/harness.tsx", "scripts/screenshots/fixtures.ts", "scripts/screenshots/sub/x.mjs", "client/app.mjs"]) {
-    assert.deepEqual(contractChanges({ files: [{ filename, status: "modified" }] }), [], filename);
+    assert.deepEqual(contractChanges({ files: [{ filename, status: "modified" }], ...APM_CORE }), [], filename);
   }
 });
 
@@ -459,7 +499,213 @@ test("contract: after if regex", () => {
       files: [{ filename: "test/re.test.mjs", status: "modified" }],
       baseText: { "test/re.test.mjs": regexAfterIf },
       headText: { "test/re.test.mjs": "if (ok) /[(]/.test(text);\n" },
+      ...APM_CORE,
     }),
     [{ kind: "test", file: "test/re.test.mjs", name: "contract: after if regex" }],
   );
+});
+
+test("#2835 AC-3: approvePrGated reads coreContracts from repo-base commit and fails closed on every trust error", (t) => {
+  // 1. PR removes its own protection in working tree and PR head, but recorded repo-base still protects core/auth.ts.
+  const { dir, agentId, pr, head } = setupApproveEnv(t, {
+    pr: 50,
+    repoBase: {
+      configText: YAML.stringify({
+        maintainers: ["alice"],
+        coreContracts: { paths: ["core/auth/**"], tests: ["specs/**/*.spec.ts"] },
+      }),
+    },
+  });
+  // Overwrite working-tree config to empty coreContracts (simulating a PR branch trying to remove its own protection).
+  fs.writeFileSync(path.join(dir, ".github", "apm", "config.yml"), YAML.stringify({ maintainers: ["alice"], coreContracts: { paths: [], tests: [] } }));
+  const callsSelfEdit = [];
+  const ghSelfEdit = makeGh({
+    files: [
+      { filename: ".github/apm/config.yml", status: "modified" },
+      { filename: "core/auth/token.ts", status: "modified" },
+    ],
+    calls: callsSelfEdit,
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghSelfEdit, now: T0 + 200 }),
+    (err) => err.gateCode === "core-contract" && err.message.includes("core/auth/token.ts"),
+  );
+  assert.ok(!callsSelfEdit.some((a) => a.includes("event=APPROVE")));
+
+  // 2. Missing repo-base record -> fails closed with core-contract.
+  const missing = setupApproveEnv(t, { pr: 51, repoBase: { record: false } });
+  assert.throws(
+    () => approvePrGated({ dir: missing.dir, root: missing.dir, pr: missing.pr, head, maintainers: ["alice"], paseoAgentId: missing.agentId, ghExec: makeGh({ files: [] }), now: T0 + 210 }),
+    (err) => err.gateCode === "core-contract" && /repo-base.*missing/.test(err.message),
+  );
+
+  // 3. Wrong branch in repo-base -> fails closed with core-contract.
+  const wrongBranch = setupApproveEnv(t, { pr: 52, repoBase: { branch: "develop" } });
+  assert.throws(
+    () => approvePrGated({ dir: wrongBranch.dir, root: wrongBranch.dir, pr: wrongBranch.pr, head, maintainers: ["alice"], paseoAgentId: wrongBranch.agentId, ghExec: makeGh({ files: [] }), now: T0 + 220 }),
+    (err) => err.gateCode === "core-contract" && /for develop, not main/.test(err.message),
+  );
+
+  // 4. Unreadable commit in repo-base -> fails closed with core-contract.
+  const badCommit = setupApproveEnv(t, { pr: 53 });
+  writeRepoBase(badCommit.dir, { branch: "main", sha: "f".repeat(40) });
+  assert.throws(
+    () => approvePrGated({ dir: badCommit.dir, root: badCommit.dir, pr: badCommit.pr, head, maintainers: ["alice"], paseoAgentId: badCommit.agentId, ghExec: makeGh({ files: [] }), now: T0 + 230 }),
+    (err) => err.gateCode === "core-contract" && /cannot be read/.test(err.message),
+  );
+
+  // 5. Missing config file at repo-base -> fails closed with core-contract.
+  const noConfig = setupApproveEnv(t, { pr: 54, repoBase: { writeConfig: false } });
+  assert.throws(
+    () => approvePrGated({ dir: noConfig.dir, root: noConfig.dir, pr: noConfig.pr, head, maintainers: ["alice"], paseoAgentId: noConfig.agentId, ghExec: makeGh({ files: [] }), now: T0 + 240 }),
+    (err) => err.gateCode === "core-contract" && /no repository config file/.test(err.message),
+  );
+
+  // 6. Invalid config at repo-base (invalid YAML and invalid coreContracts) -> fails closed with core-contract.
+  const badYaml = setupApproveEnv(t, { pr: 55, repoBase: { configText: "maintainers: [\n" } });
+  assert.throws(
+    () => approvePrGated({ dir: badYaml.dir, root: badYaml.dir, pr: badYaml.pr, head, maintainers: ["alice"], paseoAgentId: badYaml.agentId, ghExec: makeGh({ files: [] }), now: T0 + 250 }),
+    (err) => err.gateCode === "core-contract" && /not valid YAML/.test(err.message),
+  );
+  const badSchema = setupApproveEnv(t, { pr: 56, repoBase: { configText: YAML.stringify({ maintainers: ["alice"], coreContracts: { paths: [""] } }) } });
+  assert.throws(
+    () => approvePrGated({ dir: badSchema.dir, root: badSchema.dir, pr: badSchema.pr, head, maintainers: ["alice"], paseoAgentId: badSchema.agentId, ghExec: makeGh({ files: [] }), now: T0 + 260 }),
+    (err) => err.gateCode === "core-contract" && /invalid repository config/.test(err.message),
+  );
+});
+
+test("#2835 AC-4 & AC-5: custom globs protect renames and tests outside test/; empty paths still enforces configured tests", (t) => {
+  const custom = { paths: ["core/auth/**"], tests: ["specs/**/*.spec.ts"] };
+  const baseSpec = `test("contract: auth token", () => {\n  assert.equal(1, 1);\n});\n`;
+
+  // Rename into and out of custom path glob protects both sides.
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "misc/moved.ts", previous_filename: "core/auth/gate.ts", status: "renamed" }],
+      ...custom,
+    }),
+    [{ kind: "file", file: "core/auth/gate.ts", name: "core/auth/gate.ts" }],
+  );
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "core/auth/new-gate.ts", previous_filename: "misc/old.ts", status: "renamed" }],
+      ...custom,
+    }),
+    [{ kind: "file", file: "core/auth/new-gate.ts", name: "core/auth/new-gate.ts" }],
+  );
+
+  // Custom test glob outside test/: edit, deletion, and rename are detected; adding a test alone passes.
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "specs/auth.spec.ts", status: "modified" }],
+      baseText: { "specs/auth.spec.ts": baseSpec },
+      headText: { "specs/auth.spec.ts": baseSpec.replace("1, 1", "1, 2") },
+      ...custom,
+    }),
+    [{ kind: "test", file: "specs/auth.spec.ts", name: "contract: auth token" }],
+  );
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "specs/auth.spec.ts", status: "removed" }],
+      baseText: { "specs/auth.spec.ts": baseSpec },
+      ...custom,
+    }),
+    [{ kind: "test", file: "specs/auth.spec.ts", name: "contract: auth token" }],
+  );
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "specs/auth-moved.spec.ts", previous_filename: "specs/auth.spec.ts", status: "renamed" }],
+      baseText: { "specs/auth.spec.ts": baseSpec },
+      headText: { "specs/auth-moved.spec.ts": baseSpec },
+      ...custom,
+    }),
+    [{ kind: "test", file: "specs/auth.spec.ts", name: "contract: auth token" }],
+  );
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "specs/auth.spec.ts", status: "modified" }],
+      baseText: { "specs/auth.spec.ts": baseSpec },
+      headText: { "specs/auth.spec.ts": `${baseSpec}\ntest("contract: extra", () => {\n  assert.ok(true);\n});\n` },
+      ...custom,
+    }),
+    [],
+  );
+  // Files outside both lists pass.
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "src/app.ts", status: "modified" }],
+      ...custom,
+    }),
+    [],
+  );
+
+  // AC-5: valid config with empty paths still enforces configured tests in approvePrGated.
+  const { dir, agentId, pr, head } = setupApproveEnv(t, {
+    pr: 57,
+    repoBase: {
+      configText: YAML.stringify({
+        maintainers: ["alice"],
+        coreContracts: { paths: [], tests: ["specs/**/*.spec.ts"] },
+      }),
+    },
+  });
+  const ghEditTest = makeGh({
+    files: [{ filename: "specs/auth.spec.ts", status: "modified" }],
+    baseContents: { "specs/auth.spec.ts": baseSpec },
+    headContents: { "specs/auth.spec.ts": baseSpec.replace("1, 1", "1, 2") },
+  });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghEditTest, now: T0 + 300 }),
+    (err) => err.gateCode === "core-contract" && err.message.includes("specs/auth.spec.ts"),
+  );
+  const ghOtherFile = makeGh({
+    files: [{ filename: "src/app.ts", status: "modified" }],
+  });
+  const ok = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], reason: "clean", paseoAgentId: agentId, ghExec: ghOtherFile, now: T0 + 310 });
+  assert.equal(ok.pr, pr);
+});
+
+test("reviewer finding #1: trailing-space glob matches filename with trailing space", () => {
+  assert.deepEqual(
+    contractChanges({
+      files: [{ filename: "policy.json ", status: "modified" }],
+      paths: ["policy.json "],
+    }),
+    [{ kind: "file", file: "policy.json ", name: "policy.json " }],
+  );
+  assert.equal(isCoreContractFile("policy.json", ["policy.json "]), false);
+  assert.equal(isCoreContractFile("a.txt", ["   "]), false);
+});
+
+test("reviewer finding #2: core-contract card note reports check failure and directs to details in en and zh-CN", (t) => {
+  const { dir, st, agentId, pr, head } = setupApproveEnv(t, { pr: 58, repoBase: { record: false } });
+  assert.throws(
+    () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: makeGh({ files: [{ filename: "README.md", status: "modified" }] }), now: T0 + 400 }),
+    (err) => err.gateCode === "core-contract",
+  );
+  const inbox = buildSupervisorInbox({ mode: "autopilot", supervisorDoc: st.doc("supervisor").get(), now: T0 + 450 });
+  const card = inbox.byKey[`pr:${pr}:${head}`];
+  assert.equal(card.note, SUPERVISOR_FAILED_NOTES["core-contract"]);
+  assert.match(card.note, /core-contract check failed/i);
+  assert.match(card.note, /details/i);
+  assert.doesNotMatch(card.note, /changes a core contract/i);
+  assert.equal(enCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], SUPERVISOR_FAILED_NOTES["core-contract"]);
+  assert.match(zhCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], /核心契约检查未通过/);
+  assert.match(zhCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], /详情/);
+  assert.doesNotMatch(zhCatalog.messages["kit.forYou.supervisor.approveFailed.core-contract"], /修改了核心契约/);
+});
+
+test("reviewer finding #3: old config without coreContracts allows test/ edit under empty defaults", (t) => {
+  const { dir, agentId, pr, head } = setupApproveEnv(t, {
+    pr: 59,
+    repoBase: { configText: YAML.stringify({ maintainers: ["alice"] }) },
+  });
+  const baseTest = `test("contract: legacy guard", () => {\n  assert.equal(1, 1);\n});\n`;
+  const ghLegacy = makeGh({
+    files: [{ filename: "test/legacy.test.mjs", status: "modified" }],
+    baseContents: { "test/legacy.test.mjs": baseTest },
+    headContents: { "test/legacy.test.mjs": baseTest.replace("1, 1", "1, 2") },
+  });
+  const res = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], reason: "old config", paseoAgentId: agentId, ghExec: ghLegacy, now: T0 + 500 });
+  assert.equal(res.pr, pr);
 });

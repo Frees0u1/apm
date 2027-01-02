@@ -194,6 +194,19 @@ selfReview:
 review:
   criticalPaths: ["workflow/lib/engine/**", "workflow/lib/permissions.mjs", "workflow/lib/rules.mjs", "shared/config-schema.mjs"]
 
+# Core contracts that require maintainer review before Autopilot approves a PR (workflow/spec/supervisor.md).
+# Autopilot reads these globs from the recorded default-branch commit, never from the PR branch.
+coreContracts:
+  paths:
+    - workflow/lib/manifest.mjs
+    - workflow/lib/policy.mjs
+    - workflow/lib/engine/supervisor-agent.mjs
+    - workflow/lib/supervisor-gates.mjs
+    - workflow/lib/core-contracts.mjs
+    - scripts/screenshots/*.mjs
+  tests:
+    - test/**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}
+
 # permissions.trustedDomains: host names whose https pages every role may fetch with no question, and their subdomains.
 # Lowercase host names only: no scheme, port, path or wildcard. The kit already lists official documentation and
 # package-registry sites (nodejs.org, pypi.org, ...); lists add up. A URL with a user name or password, a port other
