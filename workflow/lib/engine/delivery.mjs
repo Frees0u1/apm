@@ -274,10 +274,14 @@ export function recordFindingResults(engine, r, res, now) {
         continue;
       }
       const at = new Date(now).toISOString();
-      updateRun(st, source.run, (cur) => (cur.findingOutcomes?.some((o) => o.id === id)
-        ? { findingOutcomes: cur.findingOutcomes.map((o) => (o.id === id ? { ...o, status: x.status, reason: x.status === "rejected" ? x.reason : null, resolvedByRun: r.run, resolvedAt: at } : o)) }
-        : null), now);
-      recorded.push(id);
+      // The record can change between the read above and the lock: the patch then finds no entry and writes nothing.
+      let wrote = false;
+      updateRun(st, source.run, (cur) => {
+        if (!cur.findingOutcomes?.some((o) => o.id === id)) return null;
+        wrote = true;
+        return { findingOutcomes: cur.findingOutcomes.map((o) => (o.id === id ? { ...o, status: x.status, reason: x.status === "rejected" ? x.reason : null, resolvedByRun: r.run, resolvedAt: at } : o)) };
+      }, now);
+      (wrote ? recorded : skipped).push(id);
     } catch (e) {
       skipped.push(String(x?.id ?? ""));
       ignore("a finding answer that cannot be recorded only leaves its entry open", e);
