@@ -27,6 +27,7 @@ fs.writeFileSync(path.join(root, ".github", "apm.yml"), "identity: app\nappSlug:
 const migrated = cli(root, "migrate", "--apply");
 assert.equal(migrated.status, 0, `${migrated.stdout}\n${migrated.stderr}`);
 
+const KIT = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
 const explainJson = (...args) => {
   const r = cli(root, "permissions", "explain", ...args, "--json");
   assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`);
@@ -110,7 +111,7 @@ test("the explain hint never holds the text null (#2072)", () => {
 test("stdin fold and version reads", () => {
   const allowed = [
     "gh pr diff 1 --repo o/r | grep x | fold -w 200",
-    "apm-flow --version", "node bin/apm-flow.mjs --version",
+    "apm-flow --version", `node ${KIT} --version`,
     ...["", " -b", " -s", " -w 200", " -w200", " -bsw 200", " --bytes",
       " --spaces", " --width=200", " --width 200"].map((option) => "fold" + option),
   ];
@@ -121,7 +122,8 @@ test("stdin fold and version reads", () => {
     "node /outside/bin/apm-flow.mjs --version", "node ../bin/apm-flow.mjs --version",
     "node ~/bin/apm-flow.mjs --version",
   ];
-  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file"];
+  // A worktree bin/apm-flow.mjs is not the kit: a writer may run it as a local node script, other roles wait.
+  const readOnlyBlocked = ["fold file", "fold --", "echo x | fold > file", "apm-flow --version > file", "node bin/apm-flow.mjs --version"];
   for (const role of ["supervisor", "implementer", "setup"]) {
     const decision = (line) => explainJson(role, line).decision;
     for (const line of allowed) assert.equal(decision(line), "allow", role + " " + line);
