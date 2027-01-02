@@ -24,6 +24,7 @@ import { ignore } from "../../shared/ignore.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { missingHarnessMessage, parseAgentStates, resolveAgentStates } from "./ref-agents.mjs";
 import { i18nStubPlugin, parseLangArg, patternFromTemplate, tabKeyFor, trPage as tr } from "./lang.mjs";
+import { frameOutputBase, loadFrames, runFrameSteps } from "./frames.mjs";
 import { MOVE_FRAME } from "./move-frame.mjs";
 import { readPage, waitForSettled } from "./settle.mjs";
 import { launchBrowser } from "./launch.mjs";
@@ -71,9 +72,8 @@ const LABEL_KEY = { tasks: "shell.tab.tasks", reviews: "shell.tab.reviews", apm:
 // -revise: the Revise message box with a message typed. -images: the sheet scrolled to its Images thumbnails (the strip loads an image only when it is on screen);
 // -viewer: the image viewer open on the first image (`--open "Next image"` then shows the next one; the keys and the 100% button work in a real page).
 const FRAMES = list(args.frames, "");
-// The page states of the exit frames (agents-harness.tsx, ?then=).
-const EXIT_STATE = { "exit-ship": "live&then=ship", "exit-plan": "planned-shut&then=plan" };
-const MOTIONS = ["normal", "reduce"], FRAME_NAMES = ["press", "view", "sheet", "move", "move-sheet", "follow-up-report", "follow-up-add", "follow-up-edit", "count", "settings", "permissions", "agents", "exit-ship", "exit-plan", "day-change", "flip", "image-viewer", "in-flight-details", "machine-decisions"];
+const { names: FRAME_NAMES, frames: FRAME_DEFS } = loadFrames();
+const MOTIONS = ["normal", "reduce"];
 if (args.motion && !MOTIONS.includes(args.motion)) { console.error(`--motion takes ${MOTIONS.join(" or ")}, not "${args.motion}".`); process.exit(1); }
 const parsedLang = parseLangArg(args);
 if (!parsedLang.ok) { console.error(parsedLang.error); process.exit(1); }
@@ -253,17 +253,24 @@ async function recordDayChange(browser, tmp, part, size, theme) {
 
 // One interaction as numbered frames. Each step is [action, number of frames to take after it]; the clock starts at the first action.
 async function recordFrames(browser, tmp, name, size, theme) {
-  if (name === "day-change") {
+  const def = FRAME_DEFS[name];
+  if (def.builtin === "day-change") {
     for (const part of ["sidebar", "reviews"]) await recordDayChange(browser, tmp, part, size, theme);
     return;
   }
   const s = sizes[size];
-  const line = name === "agents" || name.startsWith("exit-"); // the Agents tab page: one theme of its own, so its files carry no theme
+  if (def.wideOnly && s.compact) {
+    throw new Error(`${name} is wide only: the phone layout is not supported`);
+  }
+  const line = def.page === "agents"; // the Agents tab page: one theme of its own, so its files carry no theme
   // The image viewer run on a phone uses a touch page (taps, not mouse clicks); no other run changes.
-  const touch = name === "image-viewer" && s.compact;
+  const touch = def.builtin === "image-viewer" && s.compact;
   const page = await browser.newPage({ viewport: { width: s.width, height: s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference", ...(touch ? { hasTouch: true, isMobile: true } : null) });
   page.on("pageerror", (e) => failures.push(e.stack || String(e)));
-  await page.goto(line ? `file://${path.join(tmp, "agents.html")}?state=${EXIT_STATE[name] ?? "live"}${s.compact ? "&compact=1" : ""}${langParam}` : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${name === "follow-up-report" || name === "follow-up-add" || name === "follow-up-edit" ? "&scenario=follow-ups" : ""}${langParam}`);
+  const pageUrl = line
+    ? `file://${path.join(tmp, "agents.html")}?state=${def.state ?? "live"}${def.then ? `&then=${def.then}` : ""}${s.compact ? "&compact=1" : ""}${langParam}`
+    : `file://${path.join(tmp, "index.html")}?theme=${theme}${s.compact ? "&compact=1" : ""}${def.scenario ? `&scenario=${def.scenario}` : ""}${langParam}`;
+  await page.goto(pageUrl);
   await page.waitForTimeout(1200);
   if (line) await settle(page);
   const click = (n) => page.getByRole("button", { name: n }).first().click({ timeout: 3000 });
@@ -272,7 +279,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
     const label = key ? await tr(page, key, n) : n;
     await page.getByText(label, { exact: true }).first().click({ timeout: 3000 });
   };
-  const base = path.join(out, `${name}${name === "view" ? "-" + (args.to ?? "Stats").toLowerCase() : ""}-${size}${line ? "" : `-${theme}`}${reduce ? "-reduce" : ""}`);
+  const base = frameOutputBase(out, name, def, { args, size, theme, reduce });
   const times = [];
   let t0 = 0, i = 0;
   const shoot = async (count) => {
@@ -292,24 +299,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
     }
     return newReq;
   };
-  if (name === "press") {
-    const newReq = await ensureNewRequest();
-    const b = page.getByRole("button", { name: newReq }).first();
-    await shoot(1);
-    await b.hover(); await page.mouse.down(); await shoot(5); await page.mouse.up(); await shoot(6);
-  } else if (name === "view") {
-    const to = args.to ?? "Stats";
-    if (args.from) { await tab(args.from); await page.waitForTimeout(900); }
-    await shoot(1); await tab(to); await shoot(12);
-  } else if (name === "permissions") {
-    await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 });
-    await page.waitForTimeout(500);
-    await shoot(1);
-    await page.getByRole("button", { name: await tr(page, "settings.apm.group.permissions", "Permissions"), exact: true }).click({ timeout: 3000 });
-    await shoot(12);
-  } else if (name === "settings") {
-    await shoot(1); await page.getByLabel(await tr(page, "settings.board.title", "Settings"), { exact: true }).first().click({ timeout: 3000 }); await shoot(12);
-  } else if (name === "image-viewer") {
+  if (def.builtin === "image-viewer") {
     // The image viewer of the review sheet: open on the first image, Next, zoom in, then Escape. Each step is filmed. The run also checks
     // that Escape closes only the viewer, that focus returns to the thumbnail, and that the sheet keeps its scroll position (a failure fails the run).
     await page.getByText(await tr(page, LABEL_KEY.reviews, LABEL.reviews), { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
@@ -394,48 +384,7 @@ async function recordFrames(browser, tmp, name, size, theme) {
     const problems = [...touchProblems, !sheetOpen && `${how} closed the review sheet`, !viewerGone && `${how} left the viewer open`, !focusOk && `focus did not return to the thumbnail "${thumbName}"`, after !== before && `the sheet scroll moved from ${before} to ${after}`].filter(Boolean);
     console.log(`image viewer ${size} ${theme}: ${problems.length ? problems.join("; ") : "ok"}`);
     if (problems.length) failures.push(`image viewer ${size} ${theme}: ${problems.join("; ")}`);
-  } else if (name === "sheet") {
-    const newReq = await ensureNewRequest();
-    await shoot(1); await click(newReq); await shoot(10); await page.keyboard.press("Escape"); await shoot(10);
-  } else if (name === "follow-up-report") {
-    // The follow-up report of the `follow-ups` scenario opens from the list: on a wide screen beside it, on a phone in a sheet.
-    await shoot(1);
-    await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-    await shoot(1);
-    await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
-    await shoot(14);
-    // The Details group of the v4 latest report: closed above, open here (the history read brings its text).
-    // A `--ref` tree from before the group, or another language, has no such control: the frame then repeats the closed view.
-    const details = page.getByLabel("Show the details of this report").first();
-    if (await details.count()) await details.click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-    await shoot(1);
-  } else if (name === "follow-up-edit") {
-    // The report of the first item, then the Edit follow-up sheet that loads its record.
-    await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-    await page.getByLabel("Open the report of Do all queued PRs appear on the board?").first().click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-    await page.getByLabel(/^Edit the title, question, hints and end date of /).first().click({ timeout: 3000 });
-    await shoot(14);
-    // The AI rewrite: an instruction, then the proposal as a change against the current text (fixture answer, no agent).
-    await page.getByLabel("Ask for a rewrite (optional)").first().fill("Do not read the daemon log. Use the tab open records.");
-    await page.getByLabel("Propose a new question and hints from the instruction").first().click({ timeout: 3000 });
-    await page.getByLabel("Put the proposed question and hints into the fields").first().waitFor({ timeout: 3000 });
-    await page.waitForTimeout(400);
-    await shoot(1);
-  } else if (name === "follow-up-add") {
-    // The Add follow-up sheet (Add and try now), then the report of the item with no report (Try now).
-    await page.getByLabel(/^Open the follow-up list/).first().click({ timeout: 3000 });
-    await page.waitForTimeout(400);
-    await page.getByLabel("Add a follow-up").first().click({ timeout: 3000 });
-    await shoot(12);
-    await page.keyboard.press("Escape");
-    await page.waitForTimeout(400);
-    await page.getByLabel("Open the report of Docs search usage").first().click({ timeout: 3000 });
-    await shoot(14);
-  } else if (name === "move") {
+  } else if (def.builtin === "move") {
     // Card MOVE_FRAME.number moves from its column to MOVE_FRAME.to. The row of the card's own state is inert, so the sheet row is picked inside the dialog.
     const columnKey = (state) => `tasks.column.${state.toLowerCase()}`;
     const fromCol = await tr(page, columnKey(MOVE_FRAME.from), MOVE_FRAME.from);
@@ -452,51 +401,8 @@ async function recordFrames(browser, tmp, name, size, theme) {
     if (s.compact) { await page.getByText(toCol, { exact: true }).first().click({ timeout: 3000 }); await page.waitForTimeout(400); await shoot(3); }
     const after = await moveBtn.boundingBox({ timeout: 3000 }).catch(() => null);
     if (!after || (!s.compact && after.x === before?.x)) failures.push(`move-${size}-${theme}: card #${MOVE_FRAME.number} did not reach ${toCol}`);
-  } else if (name === "move-sheet") {
-    const inProgress = await tr(page, "tasks.column.working", "In progress");
-    const moveRe = patternFromTemplate(await tr(page, "tasks.card.moveA11y", "Move #__NUM__", { number: "__NUM__" }), { __NUM__: "\\d+" });
-    await tab("Tasks"); await page.waitForTimeout(800);
-    if (s.compact) { await page.getByText(inProgress, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep); await page.waitForTimeout(800); }
-    await shoot(1); // the card footer
-    await click(moveRe); await page.waitForTimeout(700);
-    await shoot(1); // the open sheet with its action rows
-  } else if (name === "machine-decisions") {
-    // The Decisions section at the top of the Machine page: the machine decision card with its Start discussion button.
-    await page.getByRole("button", { name: /^Machine/ }).first().click({ timeout: 3000 });
-    await page.waitForTimeout(800);
-    await shoot(1);
-  } else if (name === "flip") {
-    // The claude card of the Machine page turns to its sliders, then Escape turns it back (English labels only).
-    await page.getByRole("button", { name: /^Machine/ }).first().click({ timeout: 3000 });
-    await page.waitForTimeout(800);
-    const session = page.getByRole("button", { name: /^claude: pauses at/ }).first();
-    await session.scrollIntoViewIfNeeded({ timeout: 3000 });
-    await shoot(1); await session.click({ timeout: 3000 }); await shoot(16);
-    await page.keyboard.press("Escape"); await shoot(12);
-  } else if (name === "in-flight-details") {
-    // The expand control of the back-off row in the fixture (`PR #63`) shows its details, then hides them.
-    // The control keeps one label; its expanded state changes.
-    const details = page.getByRole("button", { name: await tr(page, "inFlight.row.details", "Details of PR #63", { pr: 63 }), exact: true }).first();
-    await details.scrollIntoViewIfNeeded({ timeout: 3000 });
-    await page.waitForTimeout(300);
-    await shoot(1); await details.click({ timeout: 3000 }); await shoot(14);
-    await details.click({ timeout: 3000 }); await shoot(10);
-  } else if (name === "exit-ship" || name === "exit-plan") {
-    // The line moves one step (harness ?then=): crate 223 ships, or crate 214 finishes Plan. The frames film the exit.
-    await shoot(1); await page.evaluate("window.__next()"); await shoot(60);
-  } else if (name === "agents") {
-    // Issue history: type 219 in the footer, then Open: the task brief of issue 219 opens.
-    await page.getByLabel(await tr(page, "agents.history.inputA11y", "Issue history issue number")).first().fill("219", { timeout: 3000 });
-    await shoot(1); await click(await tr(page, "agents.history.openA11y", "Open issue history")); await shoot(30);
-  } else if (name === "count" && s.compact) {
-    throw new Error("count is wide only: the phone layout has no Answer button in the fixture inbox");
-  } else if (name === "count") {
-    const answerRe = patternFromTemplate(
-      await tr(page, "needsYou.decision.answerRecA11y", "Answer d-7: A. Keep an alias (recommended), __ANY__", { id: "d-7", label: "A. Keep an alias", effect: "__ANY__" }),
-      { __ANY__: ".*" },
-      false,
-    );
-    await shoot(1); await click(answerRe); await shoot(30); // the 600 ms round trip, then the answer and the count change
+  } else {
+    await runFrameSteps(page, def, { args, compact: s.compact, shoot, tab, ensureNewRequest, tr });
   }
   fs.writeFileSync(`${base}-frames.json`, JSON.stringify(times));
   console.log(`${base}-NN.png (${i} frames)`);
@@ -544,7 +450,7 @@ try {
   const here = path.join(src, "scripts/screenshots");
   // The Agents page of a ref builds from the ref's own client, shared code, harness, fixtures and shims: this checkout's
   // fixtures follow this checkout's client types, so they would not fit the ref's client.
-  const wantsAgents = agentStates.length || FRAMES.some((f) => f === "agents" || f.startsWith("exit-"));
+  const wantsAgents = agentStates.length || FRAMES.some((f) => FRAME_DEFS[f].page === "agents");
   const agentsHere = args.ref && wantsAgents ? extractAgentsRef(work) : here;
   const hasI18n = fs.existsSync(path.join(src, "client/i18n/index.ts"));
   const i18nStub = path.join(tmp, "i18n-stub.js");
@@ -570,7 +476,7 @@ try {
   }
   browser = await launchBrowser(chromium, { executablePath: chrome });
   if (FRAMES.length) {
-    for (const name of FRAMES) for (const size of wanted) for (const theme of name === "agents" || name.startsWith("exit-") ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
+    for (const name of FRAMES) for (const size of wanted) for (const theme of FRAME_DEFS[name].page === "agents" ? themes.slice(0, 1) : themes) await recordFrames(browser, tmp, name, size, theme).catch((e) => { failures.push(`${name} ${size} ${theme}: ${firstLine(e)}`); });
   } else for (const scenario of boardViews.length ? (scenarios.length ? scenarios : [""]) : []) for (const size of wanted) for (const theme of themes) {
     const s = sizes[size];
     const page = await browser.newPage({ viewport: { width: s.width, height: height ?? s.height }, deviceScaleFactor: 1, reducedMotion: reduce ? "reduce" : "no-preference" });
