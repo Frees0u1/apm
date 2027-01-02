@@ -13,6 +13,8 @@ import { permissionAnswerEntryShape, permissionEntryInput, permissionMatchShape,
 import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId, followUpTrial } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
 import { machineFeedSchema } from "./machine-rpc.ts";
+import { sidebarSummarySchema } from "./sidebar-summary.ts";
+import { hostSampleSchema } from "./host-sample.ts";
 
 export * from "./request.ts";
 export * from "./stats.ts";
@@ -22,6 +24,8 @@ export * from "./preferences-rpc.ts";
 export * from "./permission-panel.ts";
 export * from "./follow-up-reports-rpc.ts";
 export * from "./engine-chips.ts";
+export * from "./sidebar-summary.ts";
+export * from "./host-sample.ts";
 export * from "./cards.ts"; export * from "./waiting.ts"; export * from "./machine-rpc.ts"; export * from "./pr-image-rpc.ts";
 // A blocker comment's first line must start with the marker, so a comment merely quoting it does not count.
 export const markerRegex = (pattern: string) => new RegExp(`^(?:${pattern})`, "i");
@@ -220,21 +224,7 @@ export const runtimeFeed = defineSubscription({ name: "apm.runtime", input: feed
 // The For you model (Needs you and In flight) of one repository: the PR list joined with the inbox and runs parts. An
 // engine change pushes it again from the kept PR list; only its timer and a board change read the PR list again.
 export const forYouFeed = defineSubscription({ name: "apm.for-you", input: feedIn, event: withHeartbeat(withDelta(forYouFeedSchema)) });
-// The rich sidebar (docs/board.md "Sidebar"): the board repositories' panels, totalled. dayStart: the start of the report day (epoch ms), from
-// the report time zone (the host zone by default); the client sends it, and the server echoes it in each event so the client can drop
-// an event of an earlier cutoff. An older server leaves it out.
-export const sidebarSummarySchema = z.object({
-  dayStart: z.number().optional(),
-  repos: z.number(),
-  engine: z.object({ running: z.number(), stopped: z.number(), error: z.number() }),
-  // Repositories per supervisor mode; offline: the mode needs its agent now and none is online.
-  supervisor: z.object({ idle: z.number(), copilot: z.number(), autopilot: z.number(), offline: z.number() }),
-  needsYou: z.number(), inFlight: z.number(),
-  byRepo: z.array(z.object({ repo: z.string(), needsYou: z.number(), inFlight: z.number() })),
-  running: z.number(), todayOpened: z.number(), todayMerged: z.number(),
-  errors: z.array(z.object({ repo: z.string(), message: z.string() })),
-});
-export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
+// The rich sidebar (docs/board.md "Sidebar"); its schema is in sidebar-summary.ts.
 export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: withHeartbeat(sidebarSummarySchema) });
 export const machineFeed = defineSubscription({ name: "apm.machine", input: z.object({}), event: withHeartbeat(machineFeedSchema) });
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
@@ -265,6 +255,8 @@ export const lineAt = defineRpc({ name: "apm.line.at", input: repoIn, output: li
 export const lineChangedSchema = z.object({ repo: z.string(), at: isoTimeSchema });
 export type LineChanged = z.infer<typeof lineChangedSchema>;
 export const lineChanged = defineSubscription({ name: "apm.line.changed", input: repoIn, event: withHeartbeat(lineChangedSchema) });
+// The host load for the booth of Agents › Full flow (host-sample.ts). The server samples only while a board holds this feed.
+export const hostSample = defineSubscription({ name: "apm.host.sample", input: repoIn, event: withHeartbeat(hostSampleSchema) });
 // One item's brief: its runs, waits and events as one ordered list with rounds and durations (`engine line --brief`).
 export const lineBrief = defineRpc({ name: "apm.line.brief", input: repoIn.extend({ issue: z.number().int().positive() }), output: lineBriefSchema });
 export const profileDiff =defineRpc({ name: "apm.profile.diff", input: repoIn.extend({ a: z.string().min(1), b: z.string().optional() }), output: z.object({ a: z.string(), b: z.string(), diff: z.array(z.object({ key: z.string(), a: z.unknown().optional(), b: z.unknown().optional() })) }) });

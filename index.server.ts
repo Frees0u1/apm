@@ -9,7 +9,7 @@ import {
   aboutView, acceptDesign, agentEva, agentStats, supervisorSummary,docsList, docsRead, apmSettings, apmView, approvePr, requestChangesPr, boardChanges, boardIssues, boardIssuePreview, boardPrs, boardPrPreview, checkCheckouts, checkRepos, ghAccounts, commentIssue, clearRequest, confirmRequest, discardRequest, GH_SIGNED_OUT, legacyConfig, listRepos, moveIssue, prImage, prSummary,
   reopenRequest, refreshRequests, repoFormats, repoWorkflows, requestProviders, requestsFeed, retryRequest, reviseRequest, selfApprovePr, setRequestType, statsCheckouts, submitRequest, toggleManual, undoRequest, whoami,
   sidebarSummary, machineFeed, machineDecide, machineDiscuss, machineProviderPause, machineProfileUse, machineQuotaSet, configExplain, configGet, configKeys, decideRpc, discussDecision, discussCard, engineStatus, engineTickNow, forYouFeed, grantRevoke, inbox, nonBlockingSet, permissionEntryAdd, permissionEntryEdit, permissionEntryRemove, permissionMatch, permissionReplay, permissionsGet, notifyLog, outboxList, overrideAdd, supervisorStart, supervisorBindClaim, supervisorMode, permissionRespond, profileDiff, profileExport, profileNew, profileSave,
-  profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workHandoff, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet, liveUpdatesNeedsRepair,
+  profileUse, settingsSave, providerPause, quotaHistory, runCancel, lineAt, lineBrief, lineChanged, hostSample, runGet, runHandoff, mergedPage, runRetry, runsFeed, runsPage, attentionPage, runtimeExtend, runtimeFeed, runtimeRelease, followUpAdd, followUpSchedule, followUpReport, followUpReports, followUpRemove, followUpSeen, startWork, workClose, workHandback, workHandbackCheck, workHandoff, workPause, workResume, webhookNewSecret, webhookStatus, preferencesGet, preferencesSet, liveUpdatesNeedsRepair,
 } from "./shared/contracts";
 import { followUpEdit, followUpGet, followUpRewrite } from "./shared/follow-up-edit-rpc";
 import { createFollowUpRewrite } from "./server/follow-up-rewrite";
@@ -36,6 +36,7 @@ import { createStats, fileSavedReads, locateEngineCli, primaryOf, readRepoRegist
 import { createApmWorker, installedVersionOf } from "./server/apm-worker";
 import { createEngineHost, LIVE_SNAPSHOT_MAX_AGE_SEC, readOnDiskVersion, runCli, runEngineBroker, runEngineTick } from "./server/engine-host";
 import { createApm, feedHandler, sidebarHandler, type Part } from "./server/apm";
+import { createHostSampler, systemHost } from "./server/host-sample";
 import { createMachine, machineHandler } from "./server/machine";
 import { boardChangesHandler, requestsFeedHandler, type BoardChange } from "./server/feeds";
 import { createLineReader, fsLineDeps } from "./server/line";
@@ -394,6 +395,15 @@ export default function contribute(server: PluginServerContext) {
   handle(runsPage,({ repo, before }) => apm.runsPage(repo, before));
   handle(attentionPage, ({ repo, before, limit }) => apm.attentionPage(repo, before, limit));
   handle(lineChanged, feedHandler(({ repo }: { repo: string }, push, signal) => apm.watchLine(repo, push, signal)));
+  const hostSampler = createHostSampler({
+    ...systemHost(),
+    checkRepo,
+    checkoutOf: async (repo) => stats.checkout(await paseoApi(), repo),
+    now: Date.now,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+  });
+  handle(hostSample, feedHandler(({ repo }: { repo: string }, push, signal) => hostSampler.watch(repo, push, signal)));
   handle(lineAt, ({ repo }) => apm.lineAt(repo));
   handle(lineBrief, ({ repo, issue }) => apm.lineBrief(repo, issue));
   handle(profileDiff, ({ repo, a, b }) => apm.diff(repo, a, b));
