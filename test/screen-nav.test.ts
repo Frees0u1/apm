@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { initialNav, machineLink, machineLinkStep, navReducer, type NavAction, type NavState } from "../client/screen-nav.ts";
+import { discardCountsAfter, findConfiguredRepo, initialNav, machineLink, machineLinkStep, navReducer, paramNavAction, type NavAction, type NavState } from "../client/screen-nav.ts";
 
 const run = (s: NavState, ...actions: NavAction[]) => actions.reduce(navReducer, s);
 
@@ -215,4 +215,33 @@ test("machineLink: view machine, providers or host, or a machine, provider or ho
   for (const params of [{ machine: "1" }, { provider: "codex" }, { hostFault: "fseventsd" }]) assert.equal(machineLink(params), true);
   // A repository link is no machine link, also when it names a repository.
   for (const params of [{ view: "needs" }, { view: "stats", repo: "a/b" }, { issue: "5", repo: "a/b" }, { notifications: "1", repo: "a/b" }, {}, null, undefined]) assert.equal(machineLink(params), false);
+});
+
+test("paramNavAction and findConfiguredRepo: guard only when navigation leaves Settings or switches to another configured repo", () => {
+  const repos = ["acme/a", "acme/b"];
+  // Finding 1: repo-only or unknown view on current repo is a no-op (no leave guard, no false prompt).
+  assert.deepEqual(paramNavAction({ repo: "acme/a" }, repos, "acme/a"), { kind: "noop" });
+  assert.deepEqual(paramNavAction({ repo: "Acme/A", view: "unknown" }, repos, "acme/a"), { kind: "noop" });
+  assert.deepEqual(paramNavAction({ view: "unknown" }, repos, "acme/a"), { kind: "noop" });
+  assert.deepEqual(paramNavAction({}, repos, "acme/a"), { kind: "noop" });
+  // Switching to another configured repo with no view routes to repoSwitch (not leave).
+  assert.deepEqual(paramNavAction({ repo: "Acme/B" }, repos, "acme/a"), { kind: "repo", repo: "acme/b" });
+  assert.deepEqual(paramNavAction({ repo: "unknown/repo" }, repos, "acme/a"), { kind: "noop" });
+  // Known view routes to leave, carrying the matched configured repo (if any).
+  assert.deepEqual(paramNavAction({ repo: "Acme/B", view: "stats" }, repos, "acme/a"), { kind: "view", view: "stats", repo: "acme/b" });
+  assert.deepEqual(paramNavAction({ view: "apm" }, repos, "acme/a"), { kind: "view", view: "apm", repo: undefined });
+  // Finding 2: issue or notifications link for an unknown repo is a no-op before any leave guard.
+  assert.deepEqual(paramNavAction({ issue: "5", repo: "unknown/repo" }, repos, "acme/a"), { kind: "noop" });
+  assert.deepEqual(paramNavAction({ notifications: "1", repo: "unknown/repo" }, repos, "acme/a"), { kind: "noop" });
+  assert.deepEqual(paramNavAction({ issue: "5", repo: "Acme/A" }, repos, "acme/a"), { kind: "issue", repo: "acme/a", issue: 5 });
+  assert.deepEqual(paramNavAction({ notifications: "1", repo: "Acme/B" }, repos, "acme/a"), { kind: "notifications", repo: "acme/b" });
+  assert.equal(findConfiguredRepo(repos, "Acme/B"), "acme/b");
+  assert.equal(findConfiguredRepo(repos, "unknown/repo"), undefined);
+  assert.equal(findConfiguredRepo(repos, undefined), undefined);
+});
+
+test("discardCountsAfter keeps Board preferences count on repoSwitch and clears both on leave", () => {
+  assert.deepEqual(discardCountsAfter({ leave: 3, repoSwitch: 2 }, "repoSwitch"), { leave: 1, repoSwitch: 0 });
+  assert.deepEqual(discardCountsAfter({ leave: 1, repoSwitch: 0 }, "repoSwitch"), { leave: 1, repoSwitch: 0 });
+  assert.deepEqual(discardCountsAfter({ leave: 3, repoSwitch: 2 }, "leave"), { leave: 0, repoSwitch: 0 });
 });
