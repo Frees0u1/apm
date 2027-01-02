@@ -34,20 +34,33 @@ const MAX_TEXT_LEN = 200;
 const MAX_FILL_LEN = 500;
 const STEP_TIMEOUT_MS = 3000;
 
+const MAX_NEST_DEPTH = 2;
+const MAX_ANY_OF = 4;
+const ALLOWED_WITHIN = new Set(["dialog"]);
+const COND = ["when", "whenArg", "whenScenario"];
+const TARGET_KEYS = ["role", "name", "label", "text"];
+
+// The one closed step vocabulary. Frames (frames.json) and views (views.json) share it. A step kind has no navigation to a URL,
+// no evaluate, no file, network or subprocess access; harnessNext calls the fixed page function window.__next().
 const STEP_KEYS = {
-  shoot: new Set(["op", "count", "when", "whenArg"]),
-  wait: new Set(["op", "ms", "when", "whenArg"]),
-  press: new Set(["op", "key", "when", "whenArg"]),
-  tab: new Set(["op", "name", "arg", "default", "when", "whenArg"]),
-  clickRole: new Set(["op", "role", "name", "optional", "when", "whenArg"]),
-  scrollRole: new Set(["op", "role", "name", "optional", "when", "whenArg"]),
-  clickLabel: new Set(["op", "label", "optional", "when", "whenArg"]),
-  waitLabel: new Set(["op", "label", "when", "whenArg"]),
-  fillLabel: new Set(["op", "label", "value", "when", "whenArg"]),
-  clickText: new Set(["op", "text", "optional", "when", "whenArg"]),
-  holdButton: new Set(["op", "name", "downFrames", "upFrames", "when", "whenArg"]),
-  ensureNewRequest: new Set(["op", "when", "whenArg"]),
-  harnessNext: new Set(["op", "when", "whenArg"]),
+  shoot: new Set(["op", "count", ...COND]),
+  wait: new Set(["op", "ms", ...COND]),
+  press: new Set(["op", "key", ...COND]),
+  tab: new Set(["op", "name", "arg", "default", "optional", ...COND]),
+  clickRole: new Set(["op", "role", "name", "within", "optional", ...COND]),
+  scrollRole: new Set(["op", "role", "name", "optional", ...COND]),
+  clickLabel: new Set(["op", "label", "optional", ...COND]),
+  waitLabel: new Set(["op", "label", ...COND]),
+  fillLabel: new Set(["op", "label", "value", "optional", ...COND]),
+  clickText: new Set(["op", "text", "optional", ...COND]),
+  scrollLabel: new Set(["op", "label", "optional", ...COND]),
+  holdButton: new Set(["op", "name", "downFrames", "upFrames", ...COND]),
+  ensureNewRequest: new Set(["op", ...COND]),
+  harnessNext: new Set(["op", ...COND]),
+  reload: new Set(["op", ...COND]),
+  require: new Set(["op", ...TARGET_KEYS, "message", ...COND]),
+  ifPresent: new Set(["op", ...TARGET_KEYS, "visible", "then", "else", ...COND]),
+  sheetWidth: new Set(["op", ...COND]),
 };
 
 const optionalStep = (e) => ignore("optional UI step; the shot shows the view as it is when the control is missing", e);
@@ -109,7 +122,8 @@ function validateI18n(i18n, ctx) {
       throw new Error(`${ctx}.vars.${k}: invalid variable name`);
     }
     if (typeof v === "string") {
-      assertSafeText(v, 100, `${ctx}.vars.${k}`);
+      // An empty value renders the template up to a variable: with match "prefix" it names a control whose name goes on with that variable.
+      if (v !== "") assertSafeText(v, 100, `${ctx}.vars.${k}`);
     } else if (typeof v !== "number" || !Number.isFinite(v)) {
       throw new Error(`${ctx}.vars.${k}: expected string or finite number`);
     }
@@ -146,8 +160,17 @@ function validateSlots(slots, ctx, templateText) {
   }
 }
 
-function validateMatcher(matcher, ctx) {
+function validateMatcher(matcher, ctx, nested = false) {
   if (!isPlainObject(matcher)) throw new Error(`${ctx}: matcher must be an object`);
+  if ("anyOf" in matcher) {
+    if (nested) throw new Error(`${ctx}: anyOf cannot be nested`);
+    assertAllowedKeys(matcher, new Set(["anyOf"]), ctx);
+    if (!Array.isArray(matcher.anyOf) || matcher.anyOf.length < 2 || matcher.anyOf.length > MAX_ANY_OF) {
+      throw new Error(`${ctx}.anyOf: expected 2..${MAX_ANY_OF} matchers`);
+    }
+    matcher.anyOf.forEach((part, idx) => validateMatcher(part, `${ctx}.anyOf[${idx}]`, true));
+    return;
+  }
   assertAllowedKeys(matcher, new Set(["text", "i18n", "match", "slots", "anchored"]), ctx);
   if (("text" in matcher) === ("i18n" in matcher)) {
     throw new Error(`${ctx}: matcher must set exactly one of "text" or "i18n"`);
@@ -186,15 +209,39 @@ function validateRoleStep(step, ctx) {
   validateMatcher(step.name, `${ctx}.name`);
 }
 
+// A control the step looks for: exactly one of role (with an optional name), label or text.
+function validateTarget(step, ctx) {
+  const kinds = ["role", "label", "text"].filter((k) => k in step);
+  if (kinds.length !== 1) throw new Error(`${ctx}: must set exactly one of "role", "label" or "text"`);
+  if (kinds[0] === "role") {
+    assertEnum(step.role, ALLOWED_ROLES, `${ctx}.role`, `unsupported role "${String(step.role)}"`);
+    if ("name" in step) validateMatcher(step.name, `${ctx}.name`);
+    return;
+  }
+  if ("name" in step) throw new Error(`${ctx}.name: only allowed with "role"`);
+  validateMatcher(step[kinds[0]], `${ctx}.${kinds[0]}`);
+}
+
+function validateStepList(steps, page, ctx, depth, { allowEmpty = false } = {}) {
+  if (!Array.isArray(steps) || (!allowEmpty && steps.length === 0) || steps.length > MAX_STEPS) {
+    throw new Error(`${ctx}: expected ${allowEmpty ? 0 : 1}..${MAX_STEPS} steps`);
+  }
+  steps.forEach((step, idx) => validateStep(step, page, `${ctx}[${idx}]`, depth));
+}
+
 const STEP_VALIDATORS = {
   shoot: (step, _page, ctx) => assertBoundedInt(step.count, 1, MAX_SHOOT_COUNT, `${ctx}.count`),
   wait: (step, _page, ctx) => assertBoundedInt(step.ms, 1, MAX_WAIT_MS, `${ctx}.ms`),
   press: (step, _page, ctx) => assertEnum(step.key, ALLOWED_KEYS, `${ctx}.key`, `unsupported key "${String(step.key)}"`),
   tab: (step, _page, ctx) => validateTabStep(step, ctx),
-  clickRole: (step, _page, ctx) => validateRoleStep(step, ctx),
+  clickRole: (step, _page, ctx) => {
+    validateRoleStep(step, ctx);
+    if ("within" in step) assertEnum(step.within, ALLOWED_WITHIN, `${ctx}.within`, 'must be "dialog"');
+  },
   scrollRole: (step, _page, ctx) => validateRoleStep(step, ctx),
   clickLabel: (step, _page, ctx) => validateMatcher(step.label, `${ctx}.label`),
   waitLabel: (step, _page, ctx) => validateMatcher(step.label, `${ctx}.label`),
+  scrollLabel: (step, _page, ctx) => validateMatcher(step.label, `${ctx}.label`),
   fillLabel: (step, _page, ctx) => {
     validateMatcher(step.label, `${ctx}.label`);
     assertSafeText(step.value, MAX_FILL_LEN, `${ctx}.value`);
@@ -211,9 +258,25 @@ const STEP_VALIDATORS = {
   harnessNext: (_step, page, ctx) => {
     if (page !== "agents") throw new Error(`${ctx}: harnessNext is only allowed on agents pages`);
   },
+  reload: (_step, page, ctx) => {
+    if (page !== "board") throw new Error(`${ctx}: reload is only allowed on board pages`);
+  },
+  require: (step, _page, ctx) => {
+    validateTarget(step, ctx);
+    assertSafeText(step.message, MAX_TEXT_LEN, `${ctx}.message`);
+  },
+  ifPresent: (step, page, ctx, depth) => {
+    if (depth >= MAX_NEST_DEPTH) throw new Error(`${ctx}: ifPresent nests at most ${MAX_NEST_DEPTH} levels`);
+    validateTarget(step, ctx);
+    if ("visible" in step && typeof step.visible !== "boolean") throw new Error(`${ctx}.visible: must be a boolean`);
+    if (!("then" in step) && !("else" in step)) throw new Error(`${ctx}: must set "then" or "else"`);
+    if ("then" in step) validateStepList(step.then, page, `${ctx}.then`, depth + 1, { allowEmpty: true });
+    if ("else" in step) validateStepList(step.else, page, `${ctx}.else`, depth + 1, { allowEmpty: true });
+  },
+  sheetWidth: () => {},
 };
 
-function validateStep(step, page, ctx) {
+function validateStep(step, page, ctx, depth = 0) {
   if (!isPlainObject(step)) throw new Error(`${ctx}: step must be an object`);
   if (typeof step.op !== "string" || !Object.prototype.hasOwnProperty.call(STEP_KEYS, step.op)) {
     throw new Error(`${ctx}: unknown step op "${String(step.op)}"`);
@@ -221,10 +284,18 @@ function validateStep(step, page, ctx) {
   assertAllowedKeys(step, STEP_KEYS[step.op], ctx);
   if ("when" in step) assertEnum(step.when, ALLOWED_WHEN, `${ctx}.when`, 'must be "compact" or "wide"');
   if ("whenArg" in step) assertEnum(step.whenArg, ALLOWED_ARGS, `${ctx}.whenArg`, 'must be "from" or "to"');
+  if ("whenScenario" in step && (typeof step.whenScenario !== "string" || !IDENT_RE.test(step.whenScenario))) {
+    throw new Error(`${ctx}.whenScenario: must match /^[a-z0-9-]+$/`);
+  }
   if ("optional" in step && typeof step.optional !== "boolean") {
     throw new Error(`${ctx}.optional: must be a boolean`);
   }
-  STEP_VALIDATORS[step.op](step, page, ctx);
+  STEP_VALIDATORS[step.op](step, page, ctx, depth);
+}
+
+// Validates a list of steps of a frame or a view. `page` is "board" or "agents".
+export function validateSteps(steps, page, ctx) {
+  validateStepList(steps, page, ctx, 0);
 }
 
 function assertPageIdent(def, field, requiredPage, ctx) {
@@ -262,10 +333,7 @@ function validateFrameDef(def, ctx) {
     assertEnum(def.builtin, ALLOWED_BUILTINS, `${ctx}.builtin`, `unsupported builtin "${String(def.builtin)}"`);
     return;
   }
-  if (!Array.isArray(def.steps) || def.steps.length === 0 || def.steps.length > MAX_STEPS) {
-    throw new Error(`${ctx}.steps: expected 1..${MAX_STEPS} steps`);
-  }
-  def.steps.forEach((step, idx) => validateStep(step, def.page, `${ctx}.steps[${idx}]`));
+  validateSteps(def.steps, def.page, `${ctx}.steps`);
 }
 
 export function validateFrames(data) {
@@ -313,7 +381,18 @@ export function frameOutputBase(outDir, name, def, { args = {}, size, theme, red
   return full;
 }
 
+// The regex source of one resolved matcher part, for an anyOf alternation.
+function patternSource({ pattern, exact }) {
+  if (pattern instanceof RegExp) return pattern.source;
+  return exact ? `^${escapeRegExp(pattern)}$` : escapeRegExp(pattern);
+}
+
 async function resolveMatcher(page, matcher, tr) {
+  if (matcher.anyOf) {
+    const parts = [];
+    for (const part of matcher.anyOf) parts.push(patternSource(await resolveMatcher(page, part, tr)));
+    return { pattern: new RegExp(parts.map((p) => `(?:${p})`).join("|")), exact: false };
+  }
   const base = "i18n" in matcher
     ? await tr(page, matcher.i18n.key, matcher.i18n.fallback, matcher.i18n.vars)
     : matcher.text;
@@ -337,14 +416,35 @@ async function clickLocator(locator, optional) {
   await locator.click({ timeout: STEP_TIMEOUT_MS });
 }
 
-async function roleLocator(page, role, matcher, tr) {
+async function roleLocator(page, role, matcher, tr, scope = page) {
+  if (!matcher) return scope.getByRole(role).first();
   const { pattern, exact } = await resolveMatcher(page, matcher, tr);
-  return page.getByRole(role, exact ? { name: pattern, exact: true } : { name: pattern }).first();
+  return scope.getByRole(role, exact ? { name: pattern, exact: true } : { name: pattern }).first();
 }
 
 async function labelLocator(page, matcher, tr) {
   const { pattern, exact } = await resolveMatcher(page, matcher, tr);
   return (exact ? page.getByLabel(pattern, { exact: true }) : page.getByLabel(pattern)).first();
+}
+
+async function textLocator(page, matcher, tr) {
+  const { pattern, exact } = await resolveMatcher(page, matcher, tr);
+  return (exact ? page.getByText(pattern, { exact: true }) : page.getByText(pattern)).first();
+}
+
+// The control that require and ifPresent look for (validateTarget checks that exactly one of role, label or text is set).
+function targetLocator(step, ctx) {
+  if (step.role) return roleLocator(ctx.page, step.role, step.name, ctx.tr);
+  if (step.label) return labelLocator(ctx.page, step.label, ctx.tr);
+  return textLocator(ctx.page, step.text, ctx.tr);
+}
+
+async function scrollLocator(loc, optional) {
+  if (optional) {
+    if (await loc.count()) await loc.scrollIntoViewIfNeeded({ timeout: STEP_TIMEOUT_MS }).catch(optionalStep);
+    return;
+  }
+  await loc.scrollIntoViewIfNeeded({ timeout: STEP_TIMEOUT_MS });
 }
 
 const STEP_HANDLERS = {
@@ -353,20 +453,30 @@ const STEP_HANDLERS = {
   press: (step, ctx) => ctx.page.keyboard.press(step.key),
   tab: async (step, ctx) => {
     const target = step.name ?? ctx.args[step.arg] ?? step.default;
-    if (target) await ctx.tab(target);
+    if (!target) return;
+    if (step.optional) await ctx.tab(target).catch(optionalStep);
+    else await ctx.tab(target);
   },
   clickRole: async (step, ctx) => {
-    const loc = await roleLocator(ctx.page, step.role, step.name, ctx.tr);
+    const scope = step.within ? ctx.page.getByRole(step.within) : ctx.page;
+    const loc = await roleLocator(ctx.page, step.role, step.name, ctx.tr, scope);
     await clickLocator(loc, step.optional);
   },
-  scrollRole: async (step, ctx) => {
-    const loc = await roleLocator(ctx.page, step.role, step.name, ctx.tr);
-    if (step.optional) {
-      if (await loc.count()) await loc.scrollIntoViewIfNeeded({ timeout: STEP_TIMEOUT_MS }).catch(optionalStep);
-    } else {
-      await loc.scrollIntoViewIfNeeded({ timeout: STEP_TIMEOUT_MS });
-    }
+  scrollLabel: async (step, ctx) => scrollLocator(await labelLocator(ctx.page, step.label, ctx.tr), step.optional),
+  reload: (_step, ctx) => ctx.page.reload(),
+  // A missing control adds a failure that names the view and the message; the run goes on, and fails at the end.
+  require: async (step, ctx) => {
+    const loc = await targetLocator(step, ctx);
+    const found = await loc.waitFor({ timeout: STEP_TIMEOUT_MS }).then(() => true, () => false);
+    if (!found) ctx.fail(step.message);
   },
+  ifPresent: async (step, ctx) => {
+    const loc = await targetLocator(step, ctx);
+    const present = step.visible ? await loc.isVisible().catch(() => false) : (await loc.count()) > 0;
+    await runStepList(present ? step.then ?? [] : step.else ?? [], ctx);
+  },
+  sheetWidth: (_step, ctx) => ctx.setSheetWidth(),
+  scrollRole: async (step, ctx) => scrollLocator(await roleLocator(ctx.page, step.role, step.name, ctx.tr), step.optional),
   clickLabel: async (step, ctx) => {
     const loc = await labelLocator(ctx.page, step.label, ctx.tr);
     await clickLocator(loc, step.optional);
@@ -377,12 +487,11 @@ const STEP_HANDLERS = {
   },
   fillLabel: async (step, ctx) => {
     const loc = await labelLocator(ctx.page, step.label, ctx.tr);
-    await loc.fill(step.value, { timeout: STEP_TIMEOUT_MS });
+    if (step.optional) await loc.fill(step.value, { timeout: STEP_TIMEOUT_MS }).catch(optionalStep);
+    else await loc.fill(step.value, { timeout: STEP_TIMEOUT_MS });
   },
   clickText: async (step, ctx) => {
-    const { pattern, exact } = await resolveMatcher(ctx.page, step.text, ctx.tr);
-    const loc = (exact ? ctx.page.getByText(pattern, { exact: true }) : ctx.page.getByText(pattern)).first();
-    await clickLocator(loc, step.optional);
+    await clickLocator(await textLocator(ctx.page, step.text, ctx.tr), step.optional);
   },
   holdButton: async (step, ctx) => {
     const loc = await roleLocator(ctx.page, "button", step.name, ctx.tr);
@@ -396,17 +505,32 @@ const STEP_HANDLERS = {
   harnessNext: (_step, ctx) => ctx.page.evaluate("window.__next()"),
 };
 
-function stepApplies(step, compact, args) {
-  if (step.when === "compact" && !compact) return false;
-  if (step.when === "wide" && compact) return false;
-  if (step.whenArg && !args[step.whenArg]) return false;
+// The step kinds, for a test that pins the closed list.
+export const STEP_OPS = Object.freeze(Object.keys(STEP_HANDLERS));
+
+function stepApplies(step, ctx) {
+  if (step.when === "compact" && !ctx.compact) return false;
+  if (step.when === "wide" && ctx.compact) return false;
+  if (step.whenArg && !ctx.args[step.whenArg]) return false;
+  if (step.whenScenario && step.whenScenario !== ctx.scenario) return false;
   return true;
 }
 
-export async function runFrameSteps(page, def, { args = {}, compact = false, shoot, tab, ensureNewRequest, tr = trPage }) {
-  const ctx = { page, args, shoot, tab, ensureNewRequest, tr };
-  for (const step of def.steps) {
-    if (!stepApplies(step, compact, args)) continue;
+async function runStepList(steps, ctx) {
+  for (const step of steps) {
+    if (!stepApplies(step, ctx)) continue;
     await STEP_HANDLERS[step.op](step, ctx);
   }
+}
+
+// Runs validated steps. `fail(message)` collects a failure of a `require` step; `setSheetWidth()` sets the dialog width of the current size.
+export async function runSteps(page, steps, {
+  args = {}, compact = false, scenario = "", shoot, tab, ensureNewRequest, tr = trPage,
+  fail = (message) => { throw new Error(message); }, setSheetWidth = async () => {},
+}) {
+  await runStepList(steps, { page, args, compact, scenario, shoot, tab, ensureNewRequest, tr, fail, setSheetWidth });
+}
+
+export function runFrameSteps(page, def, options) {
+  return runSteps(page, def.steps, options);
 }

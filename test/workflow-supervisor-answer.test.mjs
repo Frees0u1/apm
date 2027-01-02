@@ -145,6 +145,24 @@ test("#2829: capture gate refuses allow when scripts/screenshots/frames.json dif
   assert.equal(s.responses.length, 1);
 });
 
+test("#2874: capture gate refuses allow when scripts/screenshots/views.json differs from repo-base", async (t) => {
+  const s = setup(t);
+  commitBase(s);
+  const input = { command: "npm run screenshots -- --out .apm/tmp/after" };
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input };
+  s.seedRun([q], { provider: "claude", ask: { subject: input.command } });
+
+  const wtViews = path.join(s.worktree, "scripts/screenshots/views.json");
+  const original = fs.readFileSync(wtViews, "utf8");
+  fs.writeFileSync(wtViews, `${original}\n`);
+  await assert.rejects(s.call({}), /screen capture/);
+  assert.equal(s.responses.length, 0);
+
+  fs.writeFileSync(wtViews, original);
+  await s.call({});
+  assert.equal(s.responses.length, 1);
+});
+
 test("#2694: the CLI refuses allow on an ineligible capture or an unreadable subject, and leaves the one worker request pending", async (t) => {
   for (const subject of ["npm run screenshots", "screencapture -x out.png", "npm run snapshot", ""]) {
     const s = setup(t);
