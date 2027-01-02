@@ -1,5 +1,5 @@
 import { useRpc } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, Easing, Platform, Text, View } from "react-native";
 import { machineProfileUse, machineProviderPause, machineQuotaSet, type MachineFeed } from "../shared/contracts";
@@ -9,7 +9,7 @@ import { VendorMark } from "./Agents";
 import { answered, MACHINE_SCOPE, type ThresholdField } from "./answered";
 import { getLanguage, useT } from "./i18n";
 import { tipStore } from "./info-tip";
-import { Btn, msg, PickRow, Press, Sheet, useUi } from "./kit";
+import { AnchoredMenu, msg, PickRow, Press, useUi } from "./kit";
 import { machinePauseError, machineProfileError, machineProfileKind, providerControl, providerIndicator, type Indicator, type IndicatorTone } from "./engine-text";
 import { useBoardTimeZone } from "./language";
 import { useAnimatedValue } from "./motion";
@@ -252,8 +252,9 @@ function ProviderCard({ tileKey: key, block, th, legacy, basePause, busy, now, o
   );
 }
 
-// `repo` and `onRunSettings` add a link to Settings › This machine › Run settings at the selected repository's profile. The
-// active-profile sheet below stays: it sets `profiles.default`, which is another profile than a repository may run.
+// The Providers section of the Machine page: one heading row (title, tile count, and the profile menu on the right), then the tiles.
+// `repo` and `onRunSettings` add Run settings to the profile menu: it opens Settings › This machine › Run settings at the selected
+// repository's profile. A profile row of the menu sets `profiles.default`, which can be another profile than a repository runs.
 export function ProvidersPanel({ feed, repo, onRunSettings }: { feed: MachineFeed; repo?: string; onRunSettings?(): void }) {
   const { c } = useUi();
   const t = useT();
@@ -270,28 +271,26 @@ export function ProvidersPanel({ feed, repo, onRunSettings }: { feed: MachineFee
   useEffect(() => {
     answered.settleThresholds(MACHINE_SCOPE, new Map(feed.providers.flatMap((p) => Object.entries(p.thresholds ?? {}))));
   }, [feed]);
-  const [picking, setPicking] = useState(false);
 
   const profile = feed.profile.default;
   const profiles = feed.profile.profiles;
   const tiles = providerTiles(feed.providers, live, (name) =>
     answered.overlayProvider(MACHINE_SCOPE, { name, pause: live.get(name) ?? null }).pause);
+  const runSettings = repo && onRunSettings ? onRunSettings : null;
+  const use = (name: string) => {
+    if (name === profile) return;
+    void a.act(`profile:${name}`, async () => {
+      const r = await profileUse({ name });
+      const err = machineProfileError(feed.profile.legacy, r);
+      if (err) throw err;
+      return { message: r.message };
+    });
+  };
   return (
-    <View style={{ marginTop: space[3], gap: space[2] }}>
-      <Title text={t("engine.providers.title")} count={String(tiles.length)} beside={machineProfileKind(profiles) === "text" ? (
-        <Text style={{ ...type.body, color: c.foregroundMuted }}>{profile ?? t("engine.providers.noActiveProfile")}</Text>
-      ) : (
-        <Press accessibilityRole="button" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}
-          accessibilityState={{ disabled: !!a.busy }} disabled={!!a.busy}
-          onPress={() => setPicking(true)} style={{ flexShrink: 1, minHeight: 44, justifyContent: "center", paddingHorizontal: space[1] }}>
-          <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile ?? t("engine.providers.noActiveProfile")}</Text>
-        </Press>
-      )} />
-      {repo && onRunSettings ? (
-        <View style={{ alignSelf: "flex-start" }}>
-          <Btn kind="quiet" icon="Settings" label={t("engine.providers.runSettings")} a11y={t("engine.providers.runSettingsA11y", { repo })} onPress={onRunSettings} />
-        </View>
-      ) : null}
+    <View style={{ gap: space[2] }}>
+      <Title text={t("engine.providers.title")} count={String(tiles.length)} right={
+        <ProfileMenu profile={profile} profiles={profiles} busy={!!a.busy} onUse={use} onRunSettings={runSettings} repo={repo} />
+      } />
       {tiles.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
           {tiles.map(({ key, block, thresholds }) => (
@@ -309,22 +308,52 @@ export function ProvidersPanel({ feed, repo, onRunSettings }: { feed: MachineFee
           ))}
         </View>
       ) : <Text style={{ ...type.body, color: c.foregroundMuted }}>{t("engine.providers.empty")}</Text>}
-      <Sheet title={t("engine.providers.title")} open={picking} onOpenChange={setPicking} contentContainerStyle={{ padding: space[2] }}>
-        {profiles.map((name) => (
-          <PickRow key={name} label={name} current={name === profile}
-            a11y={t("engine.providers.profilePickA11y", { name })} disabled={!!a.busy}
-            onPress={() => {
-              setPicking(false);
-              if (name === profile) return;
-              void a.act(`profile:${name}`, async () => {
-                const r = await profileUse({ name });
-                const err = machineProfileError(feed.profile.legacy, r);
-                if (err) throw err;
-                return { message: r.message };
-              });
-            }} />
-        ))}
-      </Sheet>
     </View>
+  );
+}
+
+// The profile menu: an outlined trigger that shows the active machine profile (`profiles.default`), and a menu that switches it in
+// one press. Run settings is the last row when the board has a selected repository. With no profile and no Run settings, the
+// trigger is plain text: there is nothing to open.
+function ProfileMenu(p: { profile: string | null; profiles: string[]; busy: boolean; onUse(name: string): void; onRunSettings: (() => void) | null; repo?: string }) {
+  const { c, compact } = useUi();
+  const t = useT();
+  const box = useRef<View>(null);
+  const [anchor, setAnchor] = useState<{ x: number; y: number; width: number; height: number } | null>(null);
+  const name = p.profile ?? t("engine.providers.noActiveProfile");
+  const pickable = machineProfileKind(p.profiles) === "button";
+  const face = (
+    <View style={{ height: 32, maxWidth: compact ? 200 : 280, paddingHorizontal: space[3], borderRadius: radius.pill, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0, flexDirection: "row", alignItems: "center", gap: space[1] + optical }}>
+      <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{t("engine.providers.profile")}</Text>
+      <Text numberOfLines={1} style={{ flexShrink: 1, fontSize: type.meta.fontSize, fontWeight: "600", color: p.profile ? c.foreground : c.foregroundMuted }}>{name}</Text>
+      {pickable || p.onRunSettings ? <Icon name="ChevronDown" size={14} color={c.foregroundMuted} /> : null}
+    </View>
+  );
+  if (!pickable && !p.onRunSettings) return <View accessible accessibilityLabel={t("engine.providers.profileA11y", { profile: name })}>{face}</View>;
+  const close = () => setAnchor(null);
+  const open = () => (box.current ? box.current.measureInWindow((x, y, width, height) => setAnchor({ x, y, width, height })) : undefined);
+  return (
+    <>
+      <View ref={box} collapsable={false} style={{ flexShrink: 1 }}>
+        <Press accessibilityRole="button" accessibilityLabel={t("engine.providers.profileLinkA11y", { profile: name })}
+          accessibilityState={{ disabled: p.busy, expanded: !!anchor }} aria-expanded={!!anchor} disabled={p.busy} onPress={open}
+          style={{ minHeight: 44, justifyContent: "center" }}>
+          {face}
+        </Press>
+      </View>
+      <AnchoredMenu anchor={anchor} onClose={close} label={t("engine.providers.profileMenu")}>
+        {p.profiles.map((n) => (
+          <PickRow key={n} label={n} current={n === p.profile} a11y={t("engine.providers.profilePickA11y", { name: n })} disabled={p.busy}
+            onPress={() => { close(); p.onUse(n); }} />
+        ))}
+        {p.onRunSettings ? (
+          <>
+            {p.profiles.length ? <View style={{ height: 1, backgroundColor: c.border, marginVertical: space[1] }} /> : null}
+            <PickRow label={t("engine.providers.runSettings")} current={false} a11y={t("engine.providers.runSettingsA11y", { repo: p.repo ?? "" })}
+              leading={<Icon name="Settings" size={16} color={c.foregroundMuted} />} onPress={() => { close(); p.onRunSettings?.(); }} />
+          </>
+        ) : null}
+      </AnchoredMenu>
+    </>
   );
 }
