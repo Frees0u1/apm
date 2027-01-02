@@ -55,6 +55,10 @@ function mergeInto(acc, sources, value, src, at = []) {
 function dropBelow(sources, key, src) {
   for (const k of [...sources.keys()]) if (isBelow(k, key)) sources.set(k, [...sources.get(k), { ...src, value: undefined, replaced: key }]);
 }
+// "@owner" stands for the repository owner (from the origin remote), handy for personal repositories.
+export const resolveMaintainers = (list, slug) => [...new Set(list.map((m) => (m === "@owner" ? slug.split("/")[0] : m)))];
+// A copy of the config with `maintainers` resolved: every read that prints the config gives logins, never "@owner".
+export const withResolvedMaintainers = (config, slug) => (Array.isArray(config?.maintainers) ? { ...config, maintainers: resolveMaintainers(config.maintainers, slug) } : config);
 export function getIn(obj, at) {
   let o = obj;
   for (const p of splitKey(at)) {
