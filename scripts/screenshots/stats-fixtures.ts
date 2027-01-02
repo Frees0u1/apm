@@ -62,6 +62,16 @@ export function statsFixture(scenario: string) {
           { agent: "codex", prs: 2, merged: 2, reviseRounds: 0, medianMs: 2_700_000, costUsd: 31.2, tokens: 188_000_000, unpriced: true },
           { agent: "agy", prs: 1, merged: 0, reviseRounds: 1, medianMs: null, costUsd: null, tokens: null, unpriced: null },
         ],
+        // Every role; a shared PR (codex), a small sample (claude planner rework 2/3), a null cost (agy) and an unpriced cost (codex).
+        byRoleModel: [
+          { role: "planner", provider: "claude", model: "opus", runs: 10, costUsd: 14.2, unpriced: false, plans: 10, costPerPlan: 1.42, firstPass: { rate: 0.8, n: 10 }, rework: { rate: 2 / 3, n: 3 } },
+          { role: "implementer", provider: "claude", model: "sonnet", runs: 14, costUsd: 98.4, unpriced: false, prs: 7, merged: 7, sharedPrs: 0, reviseRounds: 2, costPerMerged: 14.06, firstPass: { rate: 0.71, n: 7 }, rework: { rate: 0.29, n: 7 } },
+          { role: "implementer", provider: "codex", model: "gpt-5", runs: 4, costUsd: 31.2, unpriced: true, prs: 2, merged: 2, sharedPrs: 2, reviseRounds: 0, costPerMerged: 15.6, firstPass: { rate: 1, n: 2 }, rework: { rate: 0, n: 2 } },
+          { role: "implementer", provider: "agy", model: "gemini", runs: 1, costUsd: null, unpriced: false, prs: 1, merged: 0, sharedPrs: 0, reviseRounds: 1, costPerMerged: null, firstPass: { rate: null, n: 0 }, rework: { rate: null, n: 0 } },
+          { role: "reviewer", provider: "claude", model: "opus", runs: 9, costUsd: 21.5, unpriced: false, reviews: 9, findings: 14, findingsPerReview: { rate: 14 / 9, n: 9 }, costPerFinding: 1.54 },
+          { role: "verifier", provider: "claude", model: "sonnet", runs: 8, costUsd: 9.6, unpriced: false, verifications: 8, blocking: 3, blockingN: 2, firstVerdictFail: { rate: 0.25, n: 8 }, costPerBlocking: 3.2 },
+          { role: "unknown", provider: "codex", model: "gpt-5", runs: 2, costUsd: 1.1, unpriced: false },
+        ],
       };
     })(),
     permissions: {
@@ -90,7 +100,7 @@ export function statsAnswer(scenario: string, base: ReturnType<typeof statsFixtu
   if (scenario === "empty") {
     const totals = { ...base.totals, runs: 0, activeMs: 0, messages: 0, costUsd: 0 };
     const delivery = {
-      ...base.delivery, merged: 0, cycleMedianMs: null, cycleN: 0, firstPassRate: null, findingsPerPr: null, byAgent: [],
+      ...base.delivery, merged: 0, cycleMedianMs: null, cycleN: 0, firstPassRate: null, findingsPerPr: null, byAgent: [], byRoleModel: [],
       previous: { ...base.delivery.previous, merged: 0 }, change: { ...gap }, days: { timeZone: "Asia/Tokyo", rows: [] },
     };
     return { ...base, ...bounds, totals, byRole: [], byIssue: { rows: [], total: 0 }, permissions: null, delivery };

@@ -18,7 +18,7 @@ import { human, minutes, money } from "../shared/stats-view.mjs";
 import { Banner, Btn, Empty, InlineError, MONO, msg, SettingInput, Segmented, Skeleton, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { flowPercent, flowLabelLines, flowSummary, flowSvg, layoutFlow } from "./permission-flow";
-import { checkoutSourceText, heroTiles, kpiScaled, kpiText, labelWithDefinition, statsState, tipContent, tipText, trendPath, updatedText, type HeroTile, type StatsState } from "./stats-kpis";
+import { checkoutSourceText, heroTiles, kpiScaled, kpiText, labelWithDefinition, roleCell, roleGroups, roleModelLabel, ROLE_COLUMNS, statsState, tipContent, tipText, trendPath, updatedText, type HeroTile, type RoleModelRow, type StatsState } from "./stats-kpis";
 import { contentWidth, optical, radius, space, type } from "./tokens";
 import { TAB } from "./tab-timings.ts";
 import { timeRpc, useTabFirstContent } from "./useTabTiming";
@@ -236,6 +236,7 @@ export function StatsView(p: { repo: string; window: StatsWindow; onWindow(w: St
             {delivery ? <DeliveryByDay delivery={delivery} window={win} /> : skeleton}
             {evaGroup}
             {delivery ? <AgentTable rows={delivery.byAgent} window={win} /> : skeleton}
+            {delivery?.byRoleModel ? <RoleModelTable rows={delivery.byRoleModel} window={win} /> : null}
             {shown?.permissions?.flow ? <PermissionFlowChart flow={shown.permissions.flow} window={win} /> : skeleton}
             {shown ? <CostBreakdown data={shown} repo={repo} window={win} more={{ rows: extra.rows, busy: extra.busy, error: extra.error, enabled: offersMore({ placeholder: q.isPlaceholderData, kept: keptAt !== null, current: shown === data, stale: data?.status === "ok" && !!data.stale }), load: loadMore }} /> : skeleton}
           </View>
@@ -494,6 +495,57 @@ function AgentTable({ rows, window }: { rows: AgentRow[]; window: ViewWindow }) 
                   ))}
                 </View>
               )}
+            </View>
+          );
+        })}
+      </View>
+    </Section>
+  );
+}
+
+/* ---------- By role · model (8.2 item 4a) ---------- */
+
+function RoleModelTable({ rows, window }: { rows: RoleModelRow[]; window: ViewWindow }) {
+  const { c, compact } = useUi();
+  const t = useT();
+  if (!rows.length) return <Section tip="byRoleModel" window={window} title={t("stats.byRoleModel")}><Panel><EmptyLine text={t("stats.byRoleModel.empty")} /></Panel></Section>;
+  return (
+    <Section tip="byRoleModel" window={window} title={t("stats.byRoleModel")}>
+      <View style={{ backgroundColor: c.surface1, borderWidth: 1, borderColor: c.border, borderRadius: radius.panel, overflow: "hidden" }}>
+        {roleGroups(rows).map((g, gi) => {
+          const cols = ROLE_COLUMNS[g.role];
+          return (
+            <View key={g.role}>
+              {/* The columns differ by role, so each role has its own header row. It is visual only, as in By agent. */}
+              <View style={{ height: 32, paddingHorizontal: space[3], flexDirection: "row", alignItems: "center", borderTopWidth: gi ? 1 : 0, borderColor: c.border }}>
+                <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: type.meta.fontSize, fontWeight: "600", color: c.foreground }}>{t(`stats.rm.role.${g.role}`)}</Text>
+                {compact ? null : cols.map((col) => <Text key={col.id} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: type.meta.fontSize, fontWeight: "500", color: c.foregroundMuted }}>{t(`stats.rm.col.${col.id}`)}</Text>)}
+              </View>
+              {g.rows.map((r) => {
+                const label = labelWithDefinition(roleModelLabel(r, t), "byRoleModel", window, t);
+                const name = `${r.provider} · ${r.model}`;
+                const shared = r.sharedPrs ? t("stats.rm.shared", { count: r.sharedPrs }) : null;
+                const style = { minHeight: compact ? 56 : 44, paddingHorizontal: space[3], justifyContent: "center" as const, borderTopWidth: 1, borderColor: c.border };
+                return (
+                  <View key={`${r.provider}/${r.model}`} accessible accessibilityLabel={label} style={style}>
+                    {compact ? (
+                      <View style={{ gap: optical }}>
+                        <Text numberOfLines={1} style={{ fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>{[name, shared].filter(Boolean).join(" · ")}</Text>
+                        <Text style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted, fontVariant: TABULAR }}>
+                          {cols.map((col) => `${t(`stats.rm.col.${col.id}`)} ${roleCell(col, r)}`).join(" · ")}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View style={{ flexDirection: "row", alignItems: "center" }}>
+                        <Text numberOfLines={1} style={{ flex: 1, minWidth: 160, fontSize: type.body.fontSize, fontWeight: "500", color: c.foreground }}>
+                          {name}{shared ? <Text style={{ fontWeight: "400", color: c.foregroundMuted }}>{` · ${shared}`}</Text> : null}
+                        </Text>
+                        {cols.map((col) => <Text key={col.id} numberOfLines={1} style={{ width: 72, textAlign: "right", fontSize: type.body.fontSize, color: c.foreground, fontVariant: TABULAR }}>{roleCell(col, r)}</Text>)}
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
             </View>
           );
         })}

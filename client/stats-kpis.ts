@@ -52,7 +52,7 @@ export function kpis(d: DeliveryStats, t: Translate): Kpi[] {
 /* ---------- The hero row (docs/design.md 13.2) ---------- */
 
 type TileKey = "merged" | "cycleMedianMs" | "firstPassRate" | "cost";
-export type TipId = "merged" | "cycle" | "firstPass" | "cost" | "delivery" | "eva" | "quality" | "reviews" | "ci" | "person" | "failures" | "byAgent" | "permissions" | "costWent";
+export type TipId = "merged" | "cycle" | "firstPass" | "cost" | "delivery" | "eva" | "quality" | "reviews" | "ci" | "person" | "failures" | "byAgent" | "byRoleModel" | "permissions" | "costWent";
 // A hero tile: a delivery figure with its denominator line, or the cost tile (value in dollars, `sub` its muted line, no change).
 export type HeroTile = Omit<Kpi, "key"> & { key: TileKey; denom: string; sub: string | null; tip: TipId; unpriced: boolean };
 
@@ -133,11 +133,11 @@ export const issuesShown = (rows: IssueRow[]): number => rows.filter((r) => r.is
 type WindowKind = "change" | "selected" | "activity" | "days";
 const TIP_WINDOW: Record<TipId, WindowKind> = {
   merged: "change", cycle: "change", firstPass: "change", cost: "activity", delivery: "days", eva: "change", quality: "change", reviews: "selected", ci: "change", person: "change", failures: "selected",
-  byAgent: "selected", permissions: "selected", costWent: "activity",
+  byAgent: "selected", byRoleModel: "selected", permissions: "selected", costWent: "activity",
 };
 const TIP_TITLE: Record<TipId, MessageKey> = {
   merged: "stats.kpi.merged", cycle: "stats.kpi.cycle", firstPass: "stats.kpi.firstPass", cost: "stats.tile.cost", delivery: "stats.delivery", eva: "stats.eva", quality: "stats.eva.quality", reviews: "stats.eva.reviews",
-  ci: "stats.eva.ci", person: "stats.eva.person", failures: "stats.eva.failures", byAgent: "stats.byAgent", permissions: "stats.permissionFlow.heading", costWent: "stats.costWent",
+  ci: "stats.eva.ci", person: "stats.eva.person", failures: "stats.eva.failures", byAgent: "stats.byAgent", byRoleModel: "stats.byRoleModel", permissions: "stats.permissionFlow.heading", costWent: "stats.costWent",
 };
 
 // The info tip of a tile or section. The Window line names the selected window. `coverage` is the line of the Eva group tip: the
@@ -199,4 +199,77 @@ export function statsState(data: AgentStats): StatsState {
   const activity = d && (d.merged > 0 || d.previous.merged > 0 || d.byAgent.length > 0);
   if (data.totals.runs === 0 && !activity) return "empty";
   return d ? "ready" : "no-delivery";
+}
+
+/* ---------- By role · model (docs/design.md 8.2 item 4a) ---------- */
+
+export type RoleModelRow = NonNullable<DeliveryStats["byRoleModel"]>[number];
+export type RoleKey = RoleModelRow["role"];
+type CountedRate = { rate: number | null; n: number };
+
+// A rate over fewer samples than this shows its count, "2/3", not the percentage.
+export const SMALL_SAMPLE = 5;
+
+// n = 0 or no rate: "–". A small sample: the count the rate stands for ("2/3"). Otherwise the rate with its sample count ("80% · 10").
+// A mean (findings per review) is a number, not a percentage; its small-sample form is the total over the samples.
+export function rateCell(r: CountedRate | undefined, mean = false): string {
+  if (!r || r.n === 0 || r.rate === null) return "–";
+  if (r.n < SMALL_SAMPLE) return `${num(r.rate * r.n)}/${r.n}`;
+  return `${mean ? num(r.rate) : percent(r.rate)} · ${r.n}`;
+}
+
+type CountField = "runs" | "plans" | "prs" | "merged" | "reviseRounds" | "reviews" | "findings" | "verifications" | "blocking";
+type CostField = "costUsd" | "costPerPlan" | "costPerMerged" | "costPerFinding" | "costPerBlocking";
+type RateField = "firstPass" | "rework" | "findingsPerReview" | "firstVerdictFail";
+// The id names the message keys stats.rm.col.<id> (the head) and stats.rm.say.<id> (the spoken name).
+export type ColId = "runs" | "plans" | "prs" | "merged" | "cost" | "costPerPlan" | "costPerMerged" | "costPerFinding" | "costPerBlocking" | "firstPass" | "rework" | "revise" | "reviews" | "findings" | "perReview" | "verifications" | "blocking" | "failRate";
+export type RoleCol =
+  | { id: ColId; kind: "count"; field: CountField }
+  | { id: ColId; kind: "cost"; field: CostField }
+  | { id: ColId; kind: "rate"; field: RateField; mean?: boolean };
+
+const C = (id: ColId, field: CountField): RoleCol => ({ id, kind: "count", field });
+const M = (id: ColId, field: CostField): RoleCol => ({ id, kind: "cost", field });
+const R = (id: ColId, field: RateField, mean = false): RoleCol => ({ id, kind: "rate", field, mean });
+
+// The figures of each role, in order. The implementer has no regression rate (d-584).
+export const ROLE_COLUMNS: Record<RoleKey, RoleCol[]> = {
+  planner: [C("plans", "plans"), M("cost", "costUsd"), M("costPerPlan", "costPerPlan"), R("firstPass", "firstPass"), R("rework", "rework")],
+  implementer: [C("prs", "prs"), C("merged", "merged"), M("cost", "costUsd"), M("costPerMerged", "costPerMerged"), R("firstPass", "firstPass"), R("rework", "rework"), C("revise", "reviseRounds")],
+  reviewer: [C("reviews", "reviews"), M("cost", "costUsd"), M("costPerFinding", "costPerFinding"), C("findings", "findings"), R("perReview", "findingsPerReview", true)],
+  verifier: [C("verifications", "verifications"), M("cost", "costUsd"), M("costPerBlocking", "costPerBlocking"), C("blocking", "blocking"), R("failRate", "firstVerdictFail")],
+  unknown: [C("runs", "runs"), M("cost", "costUsd")],
+};
+export const ROLE_ORDER: RoleKey[] = ["planner", "implementer", "reviewer", "verifier", "unknown"];
+
+// One cell. A null cost is "–", never $0.00; an unpriced row carries the star.
+export function roleCell(col: RoleCol, r: RoleModelRow): string {
+  if (col.kind === "count") return String(r[col.field] ?? 0);
+  if (col.kind === "cost") {
+    const v = r[col.field];
+    return v == null ? "–" : money(v, r.unpriced);
+  }
+  return rateCell(r[col.field], col.mean);
+}
+
+// The same figure for a screen reader: a rate names its sample count, a missing figure is "none".
+export function roleSpoken(col: RoleCol, r: RoleModelRow, t: Translate): string {
+  const text = roleCell(col, r);
+  if (col.kind === "count") return text;
+  if (col.kind === "cost") return text === "–" ? t("stats.agent.none") : text.replace("*", "");
+  const rate = r[col.field];
+  if (!rate || rate.n === 0 || rate.rate === null) return t("stats.agent.none");
+  return t("stats.rm.rateSpoken", { value: col.mean ? num(rate.rate) : percent(rate.rate), count: rate.n });
+}
+
+// What a screen reader reads for one row: role, provider, model, every figure, and the shared PRs.
+export function roleModelLabel(r: RoleModelRow, t: Translate): string {
+  const parts = ROLE_COLUMNS[r.role].map((col) => `${t(`stats.rm.say.${col.id}`)} ${roleSpoken(col, r, t)}`);
+  if (r.sharedPrs) parts.push(t("stats.rm.sharedSpoken", { count: r.sharedPrs }));
+  return t("stats.rm.a11y", { role: t(`stats.rm.role.${r.role}`), provider: r.provider, model: r.model, parts: parts.join(", ") });
+}
+
+// The rows by role, in the fixed role order; a role with no row is left out. Rows keep the order the CLI sent.
+export function roleGroups(rows: RoleModelRow[]): { role: RoleKey; rows: RoleModelRow[] }[] {
+  return ROLE_ORDER.map((role) => ({ role, rows: rows.filter((r) => r.role === role) })).filter((g) => g.rows.length > 0);
 }
