@@ -147,6 +147,14 @@ export const notAKey = (key, hint = "") => {
   return STALE_KEYS[k] ?? RETIRED_KEYS[k] ?? `${key}: not a config key${hint}`;
 };
 
+export const DEFAULT_ASSET_BRANCH = "pr-assets";
+const ASSET_BRANCH_PATTERN = "^(?!HEAD$)(?!.*\\.\\.)(?!.*\\.lock(?:/|$))(?!.*\\.(?:/|$))[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$";
+const assetBranchName = new RegExp(ASSET_BRANCH_PATTERN);
+
+export function assetBranchErrors(value) {
+  return typeof value === "string" && assetBranchName.test(value) ? [] : ["assetBranch: use a valid ASCII branch name such as ci/pr-assets"];
+}
+
 // The longest `guidance` value, in characters. The CLI and the board check it through guidanceErrors.
 export const GUIDANCE_MAX_LENGTH = 4000;
 // The length bound counts code points, the unit of JSON Schema `maxLength`: an emoji counts as one character.
@@ -199,7 +207,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 // `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
 // the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
 const HOME_OF_TOP = {
-  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "assetBranch", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
   settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier", "mcp"],
 };
@@ -231,6 +239,7 @@ export const SCHEMA = setHomes(obj({
     setup: str({ min: 1, doc: "the command that installs the dependencies in the container before `commands.test`; default `commands.setup`, else `npm ci`" }),
     outputs: list(str({ min: 1 }), { doc: "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back; default none" }),
   }, { scope: "repo", doc: "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host" }),
+  assetBranch: str({ scope: "repo", default: DEFAULT_ASSET_BRANCH, pattern: ASSET_BRANCH_PATTERN }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
   worktreeSeeds: list(

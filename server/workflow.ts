@@ -1,6 +1,6 @@
 import YAML from "yaml";
 import { BLOCKED_TEMPLATE, DEFAULT_WORKFLOW, DUPLICATE_TITLE_MODES, INTAKE_STATES, LABEL_GROUPS, LANGUAGE_TAG, unblockProblem, workflowSchema, type RepoWorkflow, type Workflow } from "../shared/contracts.ts";
-import { applyRenamedKeys, guidanceErrors } from "../shared/config-schema.mjs";
+import { assetBranchErrors, applyRenamedKeys, guidanceErrors } from "../shared/config-schema.mjs";
 import { staleStateErrors } from "../shared/state-rename.mjs";
 import { ignore } from "../shared/ignore.mjs";
 import { firstLine } from "../shared/helpers.mjs";
@@ -56,6 +56,11 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
   if (doc.maintainers !== undefined && !(Array.isArray(doc.maintainers) && doc.maintainers.length && doc.maintainers.every((m) => typeof m === "string"))) {
     errors.push("maintainers: list at least one GitHub login");
     delete doc.maintainers;
+  }
+  if (doc.assetBranch !== undefined) {
+    const bad = assetBranchErrors(doc.assetBranch);
+    errors.push(...bad);
+    if (bad.length) doc.assetBranch = "";
   }
   if (doc.branchPrefix !== undefined && !(typeof doc.branchPrefix === "string" && doc.branchPrefix)) {
     errors.push("branchPrefix: required");
@@ -119,6 +124,7 @@ export function resolveWorkflow(text: string | null): { workflow: Workflow; erro
     labels,
     maintainers: doc.maintainers,
     appSlug: doc.identity === "app" && typeof doc.appSlug === "string" ? doc.appSlug : undefined,
+    assetBranch: doc.assetBranch,
     branchPrefix: doc.branchPrefix,
   };
   // The YAML keys behind each workflow field, for error messages.
