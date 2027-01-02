@@ -1680,3 +1680,39 @@ test("collect: an ended run whose agent already runs a new turn goes back to run
   assert.equal(got.delivery?.asks ?? 0, 0);
   assert.deepEqual(s.mem.sent, []);
 });
+
+// The Blocking count of a verifier report is kept on the run record.
+const collectOne = async (s, run, text) => {
+  s.mem.finish(run.run, text);
+  s.advance(30_000);
+  await tick(s.engine);
+  return runs.readRun(s.dir, run.run);
+};
+
+test("collect: a verifier pass or fail with text keeps the Blocking count; 0 is a sample", async (t) => {
+  const s = setup(t);
+  const pass = await verifierRun(s);
+  const got = await collectOne(s, pass, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: pass.run }, "### Blocking\n\nnone\n\n### Nits\n\n- a nit"));
+  assert.equal(got.state, "reported");
+  assert.equal(got.blocking, 0);
+  const s2 = setup(t);
+  const fail = await verifierRun(s2);
+  const got2 = await collectOne(s2, fail, report({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD, run: fail.run }, "### Blocking\n\n- first\n- second\n  more of second\n- third\n\n### Nits\n\n- a nit"));
+  assert.equal(got2.blocking, 3);
+});
+
+test("collect: a needs-user verifier report, and a reviewer report, keep no blocking field", async (t) => {
+  const s = setup(t);
+  const v = await verifierRun(s);
+  const got = await collectOne(s, v, report({ role: "verifier", pr: 30, issue: null, status: "needs-user", next: "maintainer", needs: "Which one?", head: HEAD, run: v.run }, "### Blocking\n\n- first"));
+  assert.equal(got.state, "reported");
+  assert.equal(Object.hasOwn(got, "blocking"), false);
+  const s2 = setup(t);
+  const r = runs.createRun(s2.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", run: "rv1" }, s2.engine.now()), s2.engine.now());
+  runs.transition(s2.dir, r.run, "starting", {}, s2.engine.now());
+  const handle = s2.mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "reviewer", "apm.run": "rv1" }, idempotencyKey: "rv1" });
+  runs.transition(s2.dir, r.run, "running", { backend: handle, cwd: s2.wt }, s2.engine.now());
+  const got2 = await collectOne(s2, r, report({ role: "reviewer", pr: 30, issue: null, status: "reviewed", next: "review", head: HEAD, run: r.run, findings: [] }, "### Blocking\n\n- first"));
+  assert.equal(got2.state, "reported");
+  assert.equal(Object.hasOwn(got2, "blocking"), false);
+});

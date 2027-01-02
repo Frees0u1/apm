@@ -28,6 +28,7 @@ import { WORKTREE_SETTINGS } from "../providers/index.mjs";
 import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
 import { commentBody } from "./comment-body.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
+import { blockingItems } from "../corrections.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verdictInfoFor, COMPLETED } from "../verdict.mjs";
 import { askOpenOf, askSettledOf } from "./decisions.mjs";
@@ -301,7 +302,10 @@ export async function collect(engine, runs) {
       // A privacy-refused report is never recorded as reported: it is re-asked, and past the budget the run is no_report.
       if (!privacyRefusal && !designRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
-        transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+        // A verifier pass or fail with report text keeps its Blocking count; any other report is no sample.
+        const blocking = r.role === "verifier" && ["pass", "fail"].includes(found.report.status) && found.text
+          ? { blocking: blockingItems(found.text).length } : {};
+        transition(engineState(engine), r.run, "reported", { ...blocking, result: found.report, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
         continue;
       }
