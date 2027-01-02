@@ -17,10 +17,10 @@ export {
   CONFIG_GROUPS, OVERRIDE_FOR, capacityRows, canStepDown, changeErrors, configRows, groupOf, homeOfKey, isStepperKey, overrideUntil, parseValue, REPO_FILE, repoFileOf, resetLayerOf, saveFileOf, saveTargetOf, showValue, splitSave, stepMin, stepText, stepValue, valueAt,
   type ConfigGroup, type ConfigRow, type KeyHome, type OverrideFor, type SaveFile, type SaveSplit, type SaveTarget,
 } from "./panel-settings.ts";
-import { inFlightIssueRowSchema, inFlightRowSchema, probeFactSchema } from "./in-flight-wire.ts";
+import { approvalFactSchema, inFlightIssueRowSchema, inFlightRowSchema, probeFactSchema } from "./in-flight-wire.ts";
 import { PROBE_WAIT_DETAIL, probeHeld, probeOf, recoveringLine } from "./probe-view.ts";
 import { nonBlockingSchema, userWaitSuspendedSchema } from "./non-blocking.ts";
-export { inFlightAdmissionFactSchema, inFlightInboxSchema, inFlightIssueRowSchema, inFlightMergeSchema, inFlightReviewersSchema, inFlightRowSchema, inFlightStageSchema, inFlightWaitSchema, type InFlightAdmissionFact, type InFlightInbox, type InFlightIssueRow, type InFlightMerge, type InFlightReviewers, type InFlightRow, type InFlightWait } from "./in-flight-wire.ts";
+export { approvalFactSchema, type ApprovalFact, inFlightAdmissionFactSchema, inFlightInboxSchema, inFlightIssueRowSchema, inFlightMergeSchema, inFlightReviewersSchema, inFlightRowSchema, inFlightStageSchema, inFlightWaitSchema, type InFlightAdmissionFact, type InFlightInbox, type InFlightIssueRow, type InFlightMerge, type InFlightReviewers, type InFlightRow, type InFlightWait } from "./in-flight-wire.ts";
 export {
   formatNonBlockingWait, NON_BLOCKING_DEFAULT_MINUTES, NON_BLOCKING_MAX_MINUTES, NON_BLOCKING_MIN_MINUTES,
   nonBlockingSchema, parseNonBlockingWait, userWaitSuspendedSchema,
@@ -475,6 +475,8 @@ export const forYouItemSchema = z.discriminatedUnion("kind", [
     issues: z.array(z.number()),
     updatedAt: z.string().nullable().default(null),
     hold: mergeEntrySchema.nullable().default(null),
+    // The Approved stamp fact, only while the approval holds at the head (shared/for-you.mjs approvalOf).
+    approval: approvalFactSchema.optional(),
     supervisorStatus: supervisorCardStatusSchema.optional(),
   }),
   z.object({

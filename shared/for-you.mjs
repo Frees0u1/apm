@@ -324,6 +324,19 @@ function mergeFactsFor(queueEntry, holdEntry, prNum, ctx, engine = null) {
   return attachStructuredFacts(baseMergeFacts(mergeEntry, position, ctx?.mergeQueue?.paused ?? null), mergeEntry, engine);
 }
 
+// The Approved stamp fact (docs/design.md 2.3.2a). Set only while the approval holds at the current head: a merge entry
+// whose `approvedHead` differs from the head gives none (a stale approval). The stages that follow an approval stamp
+// without a record; a `held` row needs a head-matched record. `by` and `via` stay null when the record lacks them.
+const APPROVED_STAGES = new Set(["approved", "next", "syncing", "merging", "backing-off"]);
+function approvalOf(stage, entry, headSha) {
+  const head = headSha ?? entry?.head ?? null;
+  const at = entry?.approvedHead ?? null;
+  if (at && head && at !== head) return null;
+  const matched = Boolean(at && head && at === head);
+  if (!matched && !APPROVED_STAGES.has(stage)) return null;
+  return { by: matched ? entry.approvedBy ?? null : null, via: matched ? entry.approvedVia ?? null : null };
+}
+
 function buildPrEngine(p, prNum, issues, ctx) {
   const base = p.engine ?? {};
   return {
@@ -373,6 +386,7 @@ function classifyPr(p, index, ctx) {
   const { queueEntry, holdEntry } = findQueueEntries(ctx, prNum, headSha);
 
   if (placed.readyForReview) {
+    const approval = approvalOf("", holdEntry ?? queueEntry, headSha);
     return {
       needsYouItem: {
         key: `pr:${prNum}`,
@@ -387,6 +401,7 @@ function classifyPr(p, index, ctx) {
         issues,
         updatedAt,
         hold: holdEntry,
+        ...(approval ? { approval } : {}),
         ...(ctx.isAutopilot ? { supervisorStatus: prSupervisorStatus(p, placed, headSha, ctx.supervisorInbox) } : {}),
       },
     };
@@ -411,6 +426,7 @@ function classifyPr(p, index, ctx) {
   }
 
   const stage = stageForCode(placed.code);
+  const approval = approvalOf(stage, queueEntry ?? holdEntry, headSha);
   return {
     inFlightEntry: {
       index,
@@ -426,6 +442,7 @@ function classifyPr(p, index, ctx) {
         wait: stage === "queued" ? waitForQueued(engine, prNum, issues) : null,
         issues,
         updatedAt,
+        ...(approval ? { approval } : {}),
       },
     },
   };

@@ -7,6 +7,9 @@ import { useEffect, useState } from "react";
 import { Animated, Text, View, type LayoutChangeEvent } from "react-native";
 import type { Pr } from "../shared/contracts";
 import { useLiveAgentId } from "./Agents";
+import { stampLabel, stampOf, type Stamp } from "./approved-stamp";
+import { StampLayer } from "./ApprovedStamp";
+import { useMe } from "./Apm";
 import { fitTags, inFlightDetails, inFlightFacts, inFlightFullText, inFlightTags, type InFlightFact, type InFlightGroup, type InFlightItem, type InFlightStage } from "./in-flight";
 import { open as openUrl, Press, TABULAR, useUi } from "./kit";
 import { reduced, springTo, useAnimatedValue, useEnter } from "./motion";
@@ -132,7 +135,11 @@ function InFlightRowView({ repo, row, first, now, pr, onOpenReview, openAgent, o
   const title = row.title ?? pr?.title ?? "";
   const target = pressTarget({ repo, n: row.pr, title, liveAgentId, openAgent, pr, onOpenReview }, t);
   const detailsId = `in-flight-details-${repo.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${row.pr}`;
-  return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} code={row.merge?.code ?? null} full={full} open={open} onToggle={onToggle} detailsId={detailsId} />;
+  // The stamp follows the server's head-matched fact. A just-sent Approve (a stand-in row with no fact, client/in-flight.ts) takes
+  // the signed-in login until the server catches up.
+  const me = useMe(repo);
+  const stamp = stampOf({ approval: row.approval, mine: row.stage === "approved" && pr?.approved, me });
+  return <Row first={first} n={row.pr} title={title} stage={row.stage} target={target} position={position} facts={facts} code={row.merge?.code ?? null} full={full} open={open} onToggle={onToggle} detailsId={detailsId} stamp={stamp} />;
 }
 
 const TERM_FLOOR = 48; // px of the primary term that stay when the chip truncates
@@ -142,19 +149,21 @@ const NO_WIDTHS: Widths = { chip: 0, term: 0, tags: [], more: 0 };
 // control in a 44 px column at the right. The press target holds the title line and the one-line tag line. The control
 // is a sibling, so the two targets touch and never overlap. The details of an open row follow the container, outside
 // the press target: a screen reader reaches them after the control, and a tap on them opens nothing.
-function Row({ first, n, title, stage, target, position, facts = [], code, full = [], open = false, onToggle, detailsId }: {
+function Row({ first, n, title, stage, target, position, facts = [], code, full = [], open = false, onToggle, detailsId, stamp = null }: {
   first: boolean; n: number; title: string | null; stage: InFlightStage | "planning";
   target: { label: string; go: () => void }; position?: number | null; facts?: InFlightFact[]; code?: string | null; full?: string[];
-  open?: boolean; onToggle?: () => void; detailsId?: string;
+  open?: boolean; onToggle?: () => void; detailsId?: string; stamp?: Stamp | null;
 }) {
   const { c, reduceMotion } = useUi();
   const t = useT();
   const { primary, secondary } = stage === "planning" ? { primary: null, secondary: [] } : inFlightTags(stage, facts, code);
   const fullText = full.length ? full : facts.map((f) => f.detail ?? f.label);
-  const label = [target.label, t(IN_FLIGHT_STAGE[stage].word), position ? t("inFlight.row.position", { n: position }) : null, ...fullText].filter(Boolean).join(", ");
+  // The row's label says who approved; the stamp itself is hidden from screen readers.
+  const label = [target.label, t(IN_FLIGHT_STAGE[stage].word), stamp ? stampLabel(stamp, t) : null, position ? t("inFlight.row.position", { n: position }) : null, ...fullText].filter(Boolean).join(", ");
   const hasControl = Boolean(onToggle) && facts.length > 0;
   return (
-    <View style={{ borderTopWidth: first ? 0 : 1, borderColor: c.border }}>
+    <View style={{ borderTopWidth: first ? 0 : 1, borderColor: c.border, position: "relative", overflow: "hidden" }}>
+      {stamp ? <StampLayer stamp={stamp} label="" /> : null}
       <View style={{ flexDirection: "row" }}>
         <Press accessibilityRole="button" accessibilityLabel={label} onPress={target.go}
           style={{ flex: 1, minWidth: 0, minHeight: 44, paddingLeft: space[4], paddingRight: hasControl ? 0 : space[4], paddingVertical: space[2], gap: space[1] }}>

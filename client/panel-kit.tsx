@@ -3,6 +3,9 @@ import { Icon } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Text, View } from "react-native";
 import { VendorMark } from "./Agents";
+import { stampLabel, type Stamp } from "./approved-stamp";
+import { StampLayer } from "./ApprovedStamp";
+import { useT } from "./i18n";
 import { Press, TABULAR, useUi } from "./kit";
 import { useAnimatedNumber } from "./motion";
 import { optical, radius, space, type } from "./tokens";
@@ -42,6 +45,8 @@ type RowProps = {
   icon?: string; vendor?: Vendor | null; iconColor?: string; title?: ReactNode; strike?: boolean; tag?: string; tagColor?: string; meta?: string; metaColor?: string; right?: ReactNode;
   // A 3 px bar on the left edge, and a node (the supervisor status tag) beside the tag.
   accentColor?: string; statusTag?: ReactNode;
+  // The Approved stamp behind the row (client/ApprovedStamp.tsx); the row's screen reader text says who approved.
+  stamp?: Stamp | null; stampAnimate?: boolean;
 };
 
 function rowMinHeight(dense: boolean | undefined, pressable: boolean, compact: boolean) {
@@ -68,8 +73,10 @@ export function Row(p: RowProps) {
   const { c, compact } = useUi();
   const minHeight = rowMinHeight(p.dense, Boolean(p.onPress), compact);
   const style = { paddingHorizontal: space[4], paddingVertical: p.dense ? space[2] : space[3], gap: space[2], borderTopWidth: p.first ? 0 : 1, borderColor: c.border, ...(p.accentColor ? { borderTopColor: c.border, borderLeftWidth: ACCENT_BAR, borderLeftColor: p.accentColor, paddingLeft: space[4] - ACCENT_BAR } : null), minHeight, justifyContent: p.dense ? "center" : undefined, ...(p.highlight ? { backgroundColor: c.surface2 } : null) } as const;
-  const body = <>{rowHeader(p)}{p.children}</>;
-  if (!p.onPress) return <View style={style}>{body}</View>;
+  const t = useT();
+  const stamped = p.stamp ? <StampLayer stamp={p.stamp} label={stampLabel(p.stamp, t)} animate={p.stampAnimate} /> : null;
+  const body = <>{stamped}{rowHeader(p)}{p.children}</>;
+  if (!p.onPress) return <View style={p.stamp ? { ...style, position: "relative", overflow: "hidden" } : style}>{body}</View>;
   return <Press accessibilityRole={p.role ?? "button"} accessibilityLabel={p.label} accessibilityState={rowState(p.checked, p.expanded)} onPress={p.onPress} style={style}>{body}</Press>;
 }
 

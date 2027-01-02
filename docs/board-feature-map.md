@@ -184,7 +184,7 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit.
+An approved PR row has the Approved stamp behind it (not a control; docs/design.md 2.3.2a). An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit.
 
 | Name | Kind |
 |---|---|
@@ -467,7 +467,7 @@ Component `QuotaMeters` in `client/QuotaMeters.tsx`.
 
 Component `ReviewSheet` in `client/ReviewBoard.tsx`.
 
-The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons.
+The footer has one row with two zones. Take over or hand back and Open PR are quiet buttons at the left edge. Revise (secondary) and Approve (accent, the only filled button, always last) are at the right edge. The measured footer width picks the layout, not the window. When the labels do not fit, the two left buttons show icons only. Each keeps its accessible name and a web tooltip. When the icons do not fit, the left buttons move to a line above the right zone. Revise and Approve then share the full width equally. A confirm, a pending action or the Revise box hides the left buttons. After a confirmed Approve the sheet stays open and the Approved stamp (not a control; docs/design.md 2.3.2a) replaces Revise and Approve.
 
 | Name | Kind |
 |---|---|

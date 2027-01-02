@@ -122,6 +122,7 @@ export type ForYouItem =
       issues: number[];
       updatedAt: string | null;
       hold: MergeEntry | null;
+      approval?: ApprovalFact;
       supervisorStatus?: SupervisorCardStatus;
     }
   | {
@@ -171,7 +172,12 @@ export type InFlightRow = {
   wait: InFlightWait | null;
   issues: number[];
   updatedAt: string | null;
+  /** The Approved stamp fact: set only while the approval holds at the current head. */
+  approval?: ApprovalFact;
 };
+
+/** Who approved: `by` is the login and `via` the kind of approver; null while the merge record lacks them. */
+export type ApprovalFact = { by: string | null; via: "maintainer" | "supervisor" | null };
 
 /**
  * Result of `classifyForYou`.
