@@ -383,11 +383,16 @@
         "enabled": {
           "type": "boolean",
           "default": false
+        },
+        "skill": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*(:[A-Za-z0-9_][A-Za-z0-9_-]*)*$",
+          "default": "ponytail-review"
         }
       },
       "x-apm-scope": "any",
       "x-apm-home": "repo",
-      "description": "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence"
+      "description": "When enabled, the implementer runs the selected skill before handover. The verifier checks the Self-review entry and skill trace."
     },
     "followUps": {
       "type": "object",

@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { docSkillFor } from "./config.mjs";
+import { selfReviewSkill } from "./skill-names.mjs";
 import { issueFromBranch } from "./protocol.mjs";
 import { resolveProvider } from "./providers.mjs";
 
@@ -30,7 +31,10 @@ export function skillCheck({ config = {}, files = [], skills = [], installed = (
     const language = languageOf(file, fallback);
     add(docSkillFor(config.docSkills, language), `${file} is a repository document (${language || "no language"})`);
   }
-  if (config.selfReview?.enabled === true) add("ponytail-review", "selfReview.enabled requires ponytail-review before handover");
+  if (config.selfReview?.enabled === true) {
+    const skill = selfReviewSkill(config);
+    add(skill, `selfReview.enabled requires ${skill} before handover`);
+  }
   const have = new Set((skills ?? []).map((s) => (typeof s === "string" ? s : s?.name)).filter(Boolean));
   const required = [...need.keys()];
   const loaded = required.filter((s) => have.has(s));

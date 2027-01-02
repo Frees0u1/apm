@@ -303,6 +303,15 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   assert.deepEqual(experimentVersion({ ...promptHashes(cfg), skillPreflight: false, selfReview: true }), experimentVersion({ ...promptHashes(cfg), selfReview: true }));
 });
 
+test("the preflight hash and both variants use the selected review skill", () => {
+  const options = { skill: "team-review" };
+  for (const findings of [true, false]) {
+    assert.match(PREFLIGHT_LINES(findings, options).join("\n"), /team-review/);
+    assert.doesNotMatch(PREFLIGHT_LINES(findings, { ...options, selfReview: false }).join("\n"), /team-review/);
+  }
+  assert.notEqual(experimentVersion(options).preflight, experimentVersion({}).preflight);
+});
+
 test("the preflight checks the ponytail-review run and the remerge-diff result only with selfReview on (#1799)", () => {
   const ponytail = /`ponytail-review` ran on the range of the latest Self-review entry.*names the tool, the range and the head.*run it in this turn/;
   const remerge = /Self-review range holds a merge commit.*`git show --remerge-diff <merge commit>` result.*`workflow\/spec\/merge\.md`, section 2/;
@@ -467,9 +476,10 @@ test("verifier prompt: the engine's facts name the handover range and the review
   assert.deepEqual(handoverRange(null), { current: null, previous: null, handovers: 0 });
   bindAgent(filesState(dir), 12, { agent: { agentId: "ag" }, provider: "claude", model: "sonnet" }, "new", Date.parse("2026-12-10T10:00:00Z"));
   recordHandover(filesState(dir), 12, a, Date.parse("2026-12-10T10:10:00Z"));
-  const l = createLauncher({ ...config, selfReview: { enabled: true } }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
+  const l = createLauncher({ ...config, selfReview: { enabled: true, skill: "team-review" } }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
   const job = { role: "verifier", issue: 12, pr: 30 };
   let p = l.build(job, { job }, { run: "v1" }).prompt;
+  assert.match(p, /team-review verdict and skill trace/);
   assert.match(p, new RegExp(`Handover head ${a}; this is the first handover`));
   // No review record is not "no reviewer planned".
   assert.match(p, /The engine has no reviewer record for this PR/);
