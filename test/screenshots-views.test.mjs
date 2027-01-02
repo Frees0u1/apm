@@ -33,7 +33,9 @@ test("the step kinds are exactly the closed list", () => {
 });
 
 test("a view that uses only permitted step kinds validates from a fixture file, with no change to any scripts/screenshots/*.mjs file", () => {
-  const dir = fs.mkdtempSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../.apm/tmp/views-fixture-"));
+  const tmp = path.join(path.dirname(fileURLToPath(import.meta.url)), "../.apm/tmp");
+  fs.mkdirSync(tmp, { recursive: true }); // a fresh checkout (CI) has no .apm/tmp
+  const dir = fs.mkdtempSync(path.join(tmp, "views-fixture-"));
   try {
     const file = path.join(dir, "views.json");
     fs.writeFileSync(file, JSON.stringify(view([
