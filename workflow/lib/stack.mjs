@@ -6,7 +6,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { originHead } from "./default-branch.mjs";
+import YAML from "yaml";
+import { DEFAULT_ASSET_BRANCH, DEFAULT_DOC_PATHS } from "../../shared/config-schema.mjs";
 import { pickRepoConfig, REPO_CONFIG_PATH } from "../../shared/repo-config.mjs";
+import { selfReviewSkill } from "./skill-names.mjs";
 
 export const CI_PATH = ".github/workflows/apm-checks.yml";
 
@@ -246,6 +249,92 @@ function proposeVerification(root, stacks) {
   return [{ name: "screenshots", paths, artifact: SCREENSHOT_ARTIFACT, command, browser: true, capture: { command, sources, flags: [] } }];
 }
 
+// The files of the checkout, repository-relative with "/" separators, from folders up to four levels deep. Hidden,
+// dependency and build folders are skipped. A read only; at most 5000 files, so a huge tree stays cheap.
+function listFiles(root) {
+  const out = [];
+  const visit = (rel, depth) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (out.length >= 5000) return;
+      const r = rel ? `${rel}/${e.name}` : e.name;
+      if (e.isDirectory()) {
+        if (depth < 4 && !e.name.startsWith(".") && !SKIP_DIRS.has(e.name)) visit(r, depth + 1);
+      } else if (e.isFile()) out.push(r);
+    }
+  };
+  visit("", 0);
+  return out;
+}
+
+const uniq = (list) => [...new Set(list)];
+const ext = (f) => path.posix.extname(f).slice(1).toLowerCase();
+
+// Files that hold an interface contract: by extension (one glob for the extension) or by name (the file itself).
+const CONTRACT_EXTS = new Set(["proto", "graphql", "gql"]);
+const CONTRACT_NAME = /^(?:openapi|swagger|asyncapi)\.(?:ya?ml|json)$|^contracts?\.[a-z]+$/i;
+
+function proposeContractPaths(files) {
+  // Detect by the lower-case extension, but keep the extension as written: the gate matches globs case-sensitively.
+  const byExt = files.filter((f) => CONTRACT_EXTS.has(ext(f))).map((f) => `**/*${path.posix.extname(f)}`);
+  const byName = files.filter((f) => CONTRACT_NAME.test(path.posix.basename(f)) && !CONTRACT_EXTS.has(ext(f)));
+  return uniq([...byExt, ...byName]);
+}
+
+// Test layouts by convention: a glob counts when a file of the checkout matches its test.
+const TEST_LAYOUTS = [
+  ["**/*_test.go", (f) => f.endsWith("_test.go")],
+  ["**/test_*.py", (f) => /(?:^|\/)test_[^/]*\.py$/.test(f)],
+  ["**/*_test.py", (f) => f.endsWith("_test.py")],
+  ["**/*.{test,spec}.{js,mjs,cjs,ts,tsx,jsx}", (f) => /\.(?:test|spec)\.(?:js|mjs|cjs|ts|tsx|jsx)$/.test(f)],
+  ["test/**", (f) => f.startsWith("test/")],
+  ["tests/**", (f) => f.startsWith("tests/")],
+  ["src/test/**", (f) => f.startsWith("src/test/")],
+];
+
+const proposeContractTests = (files) => TEST_LAYOUTS.filter(([, test]) => files.some(test)).map(([glob]) => glob);
+
+// The kit's document globs that match a file, plus the document folders of the checkout.
+const DOC_FOLDERS = ["doc", "docs", "documentation", "wiki", "spec", "specs", "adr"];
+function proposeDocPaths(files, root) {
+  const kept = DEFAULT_DOC_PATHS.filter((g) => files.some((f) => path.matchesGlob(f, g)));
+  const folders = subdirs(root, "").filter((d) => DOC_FOLDERS.includes(d)).map((d) => `${d}/**`);
+  return uniq([...kept, ...folders]);
+}
+
+const NO_CONTRACT_NOTE = "no contract file found: the core-contract gate protects nothing until you list paths";
+
+// The repository-level keys that a new user repository sets by hand, with a proposed value from its files. `set` lists
+// the dotted keys the repository file already has; the proposal for such a key prints as "already set".
+function proposeRepoKeys(root, set) {
+  const files = listFiles(root);
+  const contractPaths = proposeContractPaths(files);
+  const keys = [
+    { key: "coreContracts.paths", value: contractPaths, ...(contractPaths.length ? {} : { note: NO_CONTRACT_NOTE }) },
+    { key: "coreContracts.tests", value: proposeContractTests(files) },
+    { key: "docPaths", value: proposeDocPaths(files, root) },
+    { key: "selfReview", value: { enabled: true, skill: selfReviewSkill({}) } },
+    { key: "assetBranch", value: DEFAULT_ASSET_BRANCH },
+  ];
+  return keys.map((k) => ({ ...k, set: set.has(k.key) }));
+}
+
+// The dotted keys (of the four proposals) that the repository file of the checkout sets. An unreadable file sets none.
+function repoKeysSet(root, repoConfig) {
+  try {
+    const doc = YAML.parse(fs.readFileSync(path.join(root, repoConfig), "utf8")) ?? {};
+    const has = (o, k) => o && typeof o === "object" && k in o;
+    return new Set(["docPaths", "assetBranch", "selfReview"].filter((k) => has(doc, k)).concat(["paths", "tests"].filter((k) => has(doc.coreContracts, k)).map((k) => `coreContracts.${k}`)));
+  } catch {
+    return new Set();
+  }
+}
+
 function proposePermissions(root, stacks) {
   return stacks.flatMap(({ stack, dir }) => {
     // A folder must be a literal argument, never a flag, shell expression or glob.
@@ -267,7 +356,7 @@ export function proposeBaseline(root) {
   const presets = stacks.filter(({ stack }) => !seen.has(stack) && seen.add(stack)).flatMap(({ stack }) => STACKS[stack].presets.map((p) => ({ stack, ...p })));
   // The repository file the checkout has (new path, then old path), or the new path when it has none yet.
   const repoConfig = pickRepoConfig((rel) => fs.existsSync(path.join(root, rel))).path ?? REPO_CONFIG_PATH;
-  return { stacks, checks, repoConfig, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks, repoConfig, originHead(root)) : "" }, presets, verification: proposeVerification(root, stacks), permissions: proposePermissions(root, stacks) };
+  return { stacks, checks, repoConfig, ci: { path: CI_PATH, text: stacks.length ? ciTemplate(stacks, checks, repoConfig, originHead(root)) : "" }, presets, verification: proposeVerification(root, stacks), permissions: proposePermissions(root, stacks), repoKeys: proposeRepoKeys(root, repoKeysSet(root, repoConfig)) };
 }
 
 export const NO_STACK = "No stack detected (no go.mod, pom.xml, build.gradle, package.json, Cargo.toml or pyproject.toml): nothing to propose.";
@@ -283,9 +372,32 @@ function formatVerification(entries, repoConfig = REPO_CONFIG_PATH) {
   return out;
 }
 
+function show(v) {
+  if (Array.isArray(v)) return v.length ? v.join(", ") : "[] (empty)";
+  if (v && typeof v === "object") return Object.entries(v).map(([k, x]) => `${k}: ${x}`).join(", ");
+  return String(v);
+}
+
+function formatRepoKeys(keys, repoConfig = REPO_CONFIG_PATH) {
+  const out = [`Proposed repository keys (printed only; add them to ${repoConfig} by PR when you choose them):`];
+  for (const { key, value, note, set } of keys) {
+    out.push(set ? `  ${key}: already set in ${repoConfig}` : `  ${key}: ${show(value)}`);
+    if (note && !set) out.push(`    note: ${note}`);
+  }
+  return out;
+}
+
+const FILE_KEYS = new Set(["coreContracts.paths", "coreContracts.tests", "docPaths"]);
+
 export function formatProposal(p) {
   const repoConfig = p.repoConfig ?? REPO_CONFIG_PATH;
-  if (!p.stacks.length) return p.verification.length ? formatVerification(p.verification, repoConfig).join("\n") : NO_STACK;
+  const keys = p.repoKeys?.length ? ["", ...formatRepoKeys(p.repoKeys, repoConfig)] : [];
+  if (!p.stacks.length) {
+    // With no stack, the keys count only when a file gave a value: selfReview and assetBranch are defaults for any tree.
+    const fromFiles = p.repoKeys?.some((k) => FILE_KEYS.has(k.key) && k.value.length);
+    const parts = [...(p.verification.length ? formatVerification(p.verification, repoConfig) : []), ...(fromFiles ? [...(p.verification.length ? [""] : []), ...formatRepoKeys(p.repoKeys, repoConfig)] : [])];
+    return parts.length ? parts.join("\n") : NO_STACK;
+  }
   const out = [`Detected: ${p.stacks.map((s) => `${s.stack} (${s.marker})`).join(", ")}`, "", `Proposed checks (apm-flow init --checks writes them to ${repoConfig}):`];
   const names = Object.keys(p.checks);
   if (!names.length) out.push("  none (no package.json defines a typecheck, lint or test script)");
@@ -299,6 +411,7 @@ export function formatProposal(p) {
     for (const x of p.presets) out.push(`  ${x.stack}: ${x.name}: ${x.text}`);
   }
   if (p.verification.length) out.push("", ...formatVerification(p.verification, repoConfig));
+  out.push(...keys);
   if (p.permissions?.length) {
     out.push("", "Proposed permission entries (print only):");
     for (const { stack, role, decision, match, reason } of p.permissions) {
