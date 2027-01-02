@@ -67,7 +67,18 @@ export function hasExitCriteria(body) {
 }
 
 const holdsForExit = (p) => isEpic(p) && hasExitCriteria(p.body);
-const epicExitKey =(n) => `epic-exit:${n}`;
+export const EPIC_EXIT_ANSWERED = marker("epic-exit-answered");
+
+// Whether a child reads closed; a child that cannot be read (deleted, no access) counts as not closed.
+export const readableIsClosed = (gh) => (n) => {
+  try {
+    return issueRead(gh, n)?.state === "closed";
+  } catch (e) {
+    ignore("a child that cannot be read is not closed", e);
+    return false;
+  }
+};
+const epicExitKey = (n) => `epic-exit:${n}`;
 
 // One tracker: ticks the box of every child that is closed (`isClosed(n)`; `known` is a child known closed) and, when
 // every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked, held? }. A tracker
@@ -123,8 +134,11 @@ function epicExitCheck(engine, t, kids) {
   const gh = engine.gh;
   const n = t.number;
   if (exitCardExists(engine, n)) return;
+  const items = gh.issueItems(n);
+  // A "keep open" answer leaves a marker on GitHub: the state prune can delete the answered card, but not the marker.
+  if (items.some((c) => (c.body || "").includes(EPIC_EXIT_ANSWERED))) return;
   const list = kids.map((k) => `#${k}`).join(", ");
-  if (!gh.issueItems(n).some((c) => (c.body || "").includes(marker("epic-exit")))) {
+  if (!items.some((c) => (c.body || "").includes(marker("epic-exit")))) {
     gh.comment(n, `${marker("epic-exit")}\nEvery item of this epic is closed (${list}). The epic stays open: its body has exit criteria that a maintainer must check. The engine opened a decision card for the maintainer to close the epic or keep it open.`);
   }
   const { created } = requestDecision(engineState(engine), {
