@@ -28,10 +28,10 @@ const useNativeDriver = Platform.OS !== "web";
 type WebEvent = { key?: string; target?: unknown };
 const webDoc = (globalThis as { document?: { addEventListener(type: string, fn: (e: WebEvent) => void): void; removeEventListener(type: string, fn: (e: WebEvent) => void): void } }).document;
 
-// The state mark (docs/design.md 15.2): an 8 px dot in the state colour (a 2 px ring when hollow), and a 3/4 arc in the same
-// colour that turns around it while runs run on the provider. Reduced motion stops the arc.
-// Each state has its own shape as well as its colour (docs/design.md 15.2, WCAG 1.4.1): a circle for green, a diamond for
-// yellow, a square for red and a bar for grey. Hollow draws the outline of the same shape.
+// The state mark (docs/design.md 15.2): about 8 px, in the state colour and the state shape, and a 3/4 arc in the same colour
+// that turns around it while runs run on the provider. Reduced motion stops the arc. Each state has its own shape as well as
+// its colour (WCAG 1.4.1): a circle for green, a diamond for yellow, a square for red and a bar for grey. Hollow draws the
+// outline of the same shape.
 function markShape(tone: IndicatorTone, hollow: boolean) {
   if (tone === "yellow") return { width: 7, height: 7, borderRadius: optical / 2, borderWidth: hollow ? 2 : 0, transform: [{ rotate: "45deg" }] };
   if (tone === "red") return { width: 8, height: 8, borderRadius: optical, borderWidth: hollow ? 2 : 0 };
@@ -89,6 +89,8 @@ function StateIndicator({ ind, width }: { ind: Indicator; width: number }) {
   const close = () => { stay(); held.current = false; tipStore.close(tipId); };
   const closeRef = useLatest(close);
   useEffect(() => () => { if (leave.current) clearTimeout(leave.current); tipStore.close(tipId); }, [tipId]);
+  // A tooltip that closes for any reason (another tooltip opened, Escape, a press outside) is no longer pinned.
+  useEffect(() => { if (!open) held.current = false; }, [open]);
   const mouse = (e: HoverEvent) => e.nativeEvent?.pointerType !== "touch";
   const hoverIn = (e: HoverEvent) => { if (!mouse(e)) return; stay(); tipStore.open(tipId); };
   const hoverOut = (e: HoverEvent) => {
