@@ -640,9 +640,10 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 
 [`scripts/eva/experiments/cases.mjs`](../../scripts/eva/experiments/cases.mjs) defines the replay case format and the deterministic freeze of Phase 1 output into cases. The module is pure. It reads no file, makes no network call, reads no clock and no `process` state, and imports no engine code. It stores nothing. Only the [Replay case store](#replay-case-store) loads it, and only after the replay grant. No engine tick, no Stats read and no other command loads the module.
 
-**Format.** `{ v, kind, id, repository, base, environment, input, expected, pair, group, split, source }`.
+**Format.** `{ v, kind, id, repository, base, environment, input, expected, pair, group, split, source, class? }`.
 
-- `v` is a string `"<major>.<minor>"`. The current version is `"1.0"`. `kind` is `"eva.case"`.
+- `v` is a string `"<major>.<minor>"`. The current version is `"1.1"`. `kind` is `"eva.case"`.
+- `class` is optional (minor version 1.1). It is an ID: the class of the sample, or of the failure candidate. `freezeCases` writes it. A record of version 1.0 has no `class`, and stays valid. `class` is not part of `id`, so the ids of stored cases do not change. A reader of version 1.0 keeps `class` as a later-minor field. Stored cases get a `class` at the next `eva:cases` freeze.
 - `repository` is `owner/name`. `base` is the git SHA that the case pins.
 - `environment` is `{ node, detector: { id, version }, input: { kind, v } }`. `node` is the Node major version, a positive integer that the caller gives. `detector` and `input` name the detector and the input version that made the case.
 - `input` is `{ kind, ref, path? }`. `ref` is an ID: the sample `id` of a delivery sample, or the ID of a failure candidate. `path` is the canonical safe path of the sample target.
@@ -753,16 +754,18 @@ The source repository gets no worktree, ref, hook, config entry or file. The lib
 
 | Outcome | Reason |
 |---|---|
-| `unreplayable` | `detector-not-replayable` (a detector other than `doc-links` or `eslint-suppressions`), `input-not-replayable` (an input kind other than `eva.sample`), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget`, `yielded` |
+| `unreplayable` | `detector-not-replayable` (a detector that is not in the replay source list of this section), `input-not-replayable` (an input kind or class that the source list does not give for the detector), `config-unloadable` (ESLint cannot load the config at `base`), `base-unavailable`, `budget`, `yielded` |
 | `unstable` | `detector-error`, `worker-exit`, `clone-failed`, `scan-failed`, `attempts-differ` |
 
 A case that the detector could not check is never `missed`. If the worker reports `rule-unavailable` and does not find the finding, the case is `unreplayable` (`config-unloadable`). An `unreplayable` case stops its attempts.
 
 **Attempts and quarantine.** Each case runs `attempts` times, each in a new clone. Equal answers give the outcome of the table. Answers that differ, a detector error or a non-zero worker exit give `unstable`. `quarantine` lists the ids of the `unstable` cases.
 
-**Class.** The class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is `unknown`.
+**Replay source list.** [`scripts/eva/experiments/sources.mjs`](../../scripts/eva/experiments/sources.mjs) is the one list of replayable sources. It is pure. Each entry is `{ detector, input, classes? }`. The entries are `doc-links` and `eslint-suppressions` (input kind `eva.sample`), and `failures` (input kind `eva.failure`, an empty `classes` list, so nothing of it replays yet). `REPLAYABLE_DETECTORS` is the list of detectors that replay something. Replay and [Issue intake](#issue-intake) both read it, so the two cannot differ. `replayable({ detector, input, class })` returns `null`, `detector-not-replayable` or `input-not-replayable`. An entry with `classes` replays only those classes. A missing `input` or `class` skips that check.
 
-**Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null`, `"budget"` or `"yielded"`. `limit` is the name of the spent limit when `stopped` is `"budget"` and the meter named one. Otherwise it is `null`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`.
+**Class.** The class of a case is the class of the finding `input.ref` that an attempt found in this run. If no attempt found it, the class is the `class` that the case stores. If the case stores none, the class is `unknown`.
+
+**Result.** `replay.json` in `experimentDir({ slug, capability: "replay" })` holds `{ v: 1, kind: "eva.replay", repository, at, attempts, stopped, cases, quarantine, counts }`. `at` comes from the clock. `stopped` is `null`, `"budget"` or `"yielded"`. `limit` is the name of the spent limit when `stopped` is `"budget"` and the meter named one. Otherwise it is `null`. Each entry of `cases` is `{ id, pair, split, detector, class, outcome, reason? }`, sorted by `id`. `counts` is `{ byDetector, byClass, bySplit, notReplayableByClass }`. Each bucket is `{ detected, missed, cleanPass, falseAlarm, unstable, unreplayable, detectionRate, falseAlarmRate }`. `notReplayableByClass` is `{ "detector-not-replayable": { <class>: n }, "input-not-replayable": { <class>: n } }`. It counts the cases with that reason by their class. A reader must accept a `replay.json` without this field.
 
 - `detectionRate` is `detected / (detected + missed)`. `falseAlarmRate` is `falseAlarm / (falseAlarm + cleanPass)`.
 - A rate with a denominator of 0 is `null`.
@@ -857,7 +860,7 @@ A missing list, or a list that is not a list, throws before any decision.
 | Reason | The proposal is rejected when |
 |---|---|
 | `invalid` | The record fails validation. |
-| `not-replayed` | The detector is not `doc-links` or `eslint-suppressions`. This covers every failure class and every diagnosis. |
+| `not-replayed` | The [replay source list](#replay-runs) has no replay for the detector and class. Today this covers every failure class and every diagnosis. |
 | `replay-missing` | `replay` is `null`, has another kind, version or repository, is damaged, or has an `at` later than `now`. |
 | `replay-stopped` | `replay.stopped` is not `null`. |
 | `replay-outdated` | `replay.at` is older than the newest `storedAt` in `cases`. |
@@ -880,7 +883,7 @@ A missing list, or a list that is not a list, throws before any decision.
 - `budget` is `{ slots, human, generated, free, selected }`.
 - `eligible` holds the proposal records, in the order of the input.
 - `rejections` holds `{ key, reason, class, detector }`. The list is sorted by reason, then class, then key.
-- `counts` is `{ proposals, eligible, rejected, byReason }`. `proposals` equals `eligible` plus `rejected`. `rejected` equals the sum of `byReason`. `byReason` has a key for each reason.
+- `counts` is `{ proposals, eligible, rejected, byReason, notReplayedByClass }`. `proposals` equals `eligible` plus `rejected`. `rejected` equals the sum of `byReason`. `byReason` has a key for each reason. `notReplayedByClass` maps each class to the number of its `not-replayed` rejections.
 
 The order of `cases`, `lineage`, `openWork`, `decisions` and the rows of `replay` does not change the output. The order of `proposals.proposals` decides only who gets a free slot.
 

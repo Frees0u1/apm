@@ -12,11 +12,11 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { ID } from "../snapshot.mjs";
 import { atomicWrite, guardWrite } from "../fsutil.mjs";
 import { parseCase, serializeCase } from "./cases.mjs";
+import { replayable } from "./sources.mjs";
 
 const REPLAY_VERSION = 1;
 const REPLAY_KIND = "eva.replay";
 export const REPLAY_FILE = "replay.json";
-const REPLAYABLE_DETECTORS = Object.freeze(["doc-links", "eslint-suppressions"]);
 const MAX_ATTEMPTS = 10;
 const OUTCOMES = Object.freeze(["detected", "missed", "cleanPass", "falseAlarm", "unstable", "unreplayable"]);
 
@@ -181,6 +181,13 @@ export function summarize(rows) {
   return { byDetector: by("detector"), byClass: by("class"), bySplit: by("split") };
 }
 
+// Counts the rows that replay cannot replay, by reason and then by class.
+function notReplayableByClass(rows) {
+  const out = { "detector-not-replayable": {}, "input-not-replayable": {} };
+  for (const r of rows) if (r.reason in out) out[r.reason][r.class] = (out[r.reason][r.class] ?? 0) + 1;
+  return out;
+}
+
 function parseWorker(stdout) {
   const line = stdout.split("\n").filter((l) => l.trim()).pop();
   try {
@@ -234,11 +241,7 @@ function removeScratch(ctx, scratch) {
   }
 }
 
-function replayable(c) {
-  if (!REPLAYABLE_DETECTORS.includes(c.environment.detector.id)) return "detector-not-replayable";
-  if (c.input.kind !== "eva.sample") return "input-not-replayable";
-  return null;
-}
+const replayableCase = (c) => replayable({ detector: c.environment.detector.id, input: c.input.kind, class: c.class });
 
 // Writes replay.json. The gate and the signal are asked again just before the rename, so a revocation or an abort during the
 // write leaves no new file and no temp file.
@@ -323,7 +326,9 @@ export async function runReplay({ env = process.env, slug, cases, sourceRoot, at
   let limit = null;
   for (const c of list) {
     const row = { id: c.id, pair: c.pair, split: c.split, detector: c.environment.detector.id, ref: c.input.ref, expected: c.expected };
-    const why = replayable(c);
+    const why = replayableCase(c);
+    // A case that replay cannot replay has no attempt, so its class is the stored one (unknown for an old case).
+    if (why) classOf.set(row.ref, c.class);
     if (why || stopped) {
       rows.push({ ...row, outcome: "unreplayable", reason: why ?? (stopped === "yielded" ? "yielded" : "budget") });
       continue;
@@ -353,7 +358,7 @@ export async function runReplay({ env = process.env, slug, cases, sourceRoot, at
     limit,
     cases: done.map(({ id, pair, split, detector, class: cls, outcome, reason }) => ({ id, pair, split, detector, class: cls, outcome, ...(reason ? { reason } : {}) })),
     quarantine: done.filter((r) => r.outcome === "unstable").map((r) => r.id),
-    counts: summarize(done),
+    counts: { ...summarize(done), notReplayableByClass: notReplayableByClass(done) },
   };
   writeReplay({ env, slug, result, signal, io });
   return { result, written: true };
