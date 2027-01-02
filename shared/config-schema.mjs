@@ -69,6 +69,9 @@ export const DEFAULT_DOMAINS = [
 // knows no repository's layout, so each repository names its own (APM's are in its .github/apm/config.yml).
 export const DEFAULT_CRITICAL_PATHS = [];
 
+// Repository-relative globs that count as repository documents for docSkills (workflow/lib/skill-check.mjs).
+export const DEFAULT_DOC_PATHS = ["docs/**", "README*", "CONTRIBUTING*"];
+
 // Keys the schema no longer has, by the object that held them: validation refuses them with a pointer to the
 // migration (never a silent alias, never an unknown-key warning that an upgrade could delete).
 const staleMessage = (key, to) => `${key}: removed; run \`apm-flow migrate\` to move it to ${to}`;
@@ -207,7 +210,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 // `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
 // the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
 const HOME_OF_TOP = {
-  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "assetBranch", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "docPaths", "designSkills", "selfReview", "submit", "intake", "assetBranch", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
   settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier", "mcp"],
 };
@@ -263,6 +266,7 @@ export const SCHEMA = setHomes(obj({
   verification: list(obj({ name: str({ min: 1, pattern: "^[a-z0-9][a-z0-9-]*$" }), paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }), browser: bool({ default: false, doc: "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one" }), capture: obj({ command: str({ min: 1, doc: "the script head of the capture command: `npm run <script>`, `node <file>` or `./<file>`" }), sources: list(str({ min: 1 }), { min: 1, doc: "repository-relative globs of the files that must equal the default branch byte for byte" }), flags: list(str({ pattern: "^--[a-z][a-z0-9-]*$" }), { default: [], doc: "long options the capture command may carry, each at most once, each with one value" }) }, { required: ["command", "sources"], doc: "how the Autopilot capture gate recognizes the capture of a `browser: true` entry; read from the default branch only" }) }, { required: ["name", "paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   docSkills: map(str(), { scope: "any", default: {}, keyPattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off" }),
+  docPaths: list(str({ min: 1, relPath: true }), { scope: "repo", default: DEFAULT_DOC_PATHS, doc: "repository-relative globs for files that count as repository documents for docSkills (for example docs/**, README*, CONTRIBUTING*); replaces the kit default, and an empty list selects no documents" }),
   selfReview: obj({
     enabled: bool({ default: false }),
     skill: str({ default: "ponytail-review", pattern: "^[A-Za-z0-9_][A-Za-z0-9_-]*(:[A-Za-z0-9_][A-Za-z0-9_-]*)*$" }),
@@ -594,6 +598,7 @@ export function validateValue(value, n = SCHEMA, at = []) {
 const checkString = (value, n, { errors, where }) => {
   if (typeof value !== "string") errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
   else if (n.min && value.length < n.min) errors.push(`${where}: must not be empty`);
+  else if (n.relPath && (!value.trim() || !safeRelPath(value))) errors.push(`${where}: "${value}" must be a non-empty relative glob inside the repository (no absolute paths, .., or .git)`);
   else if (n.max !== undefined && tooLong(value, n.max)) errors.push(`${where}: at most ${n.max} characters`);
   else if (n.noControl && hasControlChar(value)) errors.push(`${where}: ${NO_CONTROL_MESSAGE}`);
   else if (n.pattern && !new RegExp(n.pattern).test(value)) errors.push(`${where}: "${value}" does not match ${n.pattern}`);
