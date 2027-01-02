@@ -218,7 +218,6 @@ export const shellMessages = {
   "shell.machine.decisions": "Decisions",
   "shell.machine.decisionsEmpty": "No decision waits on this machine.",
   "shell.machine.decisionRefused": "The machine answer reached no repository.",
-  "shell.machine.providers": "Providers",
   "shell.machine.host": "Host",
   "shell.machine.host.hostname": "Host name",
   "shell.machine.host.plugin": "Plugin",

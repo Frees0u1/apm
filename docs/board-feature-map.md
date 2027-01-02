@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-169 views, 438 sites.
+169 views, 439 sites.
 
 ## Board
 
@@ -395,14 +395,14 @@ Component `PrPreviewList` in `client/ReviewBoard.tsx`.
 
 ## Machine page
 
-Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
+Component `ProfileMenu` in `client/ProvidersPanel.tsx`.
 
 | Name | Kind |
 |---|---|
-| Profile picker | view |
-| Machine page › Run settings | control |
-| Machine page › Active profile | control |
+| Machine page › Profile menu | control |
+| Machine page › Profile menu list | control |
 | Machine page › Profile choice | control |
+| Machine page › Run settings | control |
 
 ## Machine page
 
@@ -594,6 +594,7 @@ Component `PrCard` in `client/NeedsYou.tsx`.
 | Name | Kind |
 |---|---|
 | Needs you › Review PR | control |
+| Needs you › Open review of an approved PR | control |
 
 ## Needs you
 

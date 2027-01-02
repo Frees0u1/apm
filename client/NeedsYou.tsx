@@ -16,7 +16,7 @@ import { getLanguage, useT, type MessageKey, type Translate, type Translator } f
 import { FeedRetry } from "./FeedGate";
 import { OldDataMark } from "./OldDataMark";
 import { mergeGates } from "./feed-gate";
-import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, handledMeta, hideNoteForMark, needsFilter, patchEntryForm, showLegacySupervisorNote, sumCounts, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
+import { actionsLocked, CATEGORY_TAG, entryFormOf, entryMatchKey, entryRespondFields, entryRoles, entrySaveReady, filterNeeds, handledMeta, hideNoteForMark, needsFilter, patchEntryForm, prRowApproved, prRowReason, showLegacySupervisorNote, showsCategoryTag, sumCounts, type EntryForm, type EntryMatch, type NeedsFilter } from "./needs-you";
 import { Chip as ChoiceChip } from "./PermissionSettings";
 import { createRequestGuard } from "./requestGuard";
 import { useMarkSeen } from "./FollowUps";
@@ -696,21 +696,26 @@ export function DecisionCard({ p, d }: { p: CardEnv; d: Decision }) {
 }
 
 // A PR that waits on a merge hold: its title and a button that opens its review.
-function MergeHoldCard({ p, e }: { p: CardEnv; e: Hold }) {
+function MergeHoldCard({ p, e, title }: { p: CardEnv; e: Hold; title: string | null }) {
   const { c } = useUi();
   const t = useT();
   const open = <Btn kind="quiet" label={t("needsYou.openReview")} a11y={t("needsYou.openReviewOf", { n: e.pr })} disabled={!p.canOpenReview(p.repo, e.pr)} onPress={() => p.onOpenReview(p.repo, e.pr)} />;
   const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, t))} meta={p.tagged(holdMeta(e, t))} right={<><CardDiscussButton p={p} subject={`#${e.pr}`} pushRight={false} />{open}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
+  return <Row first={p.first} icon="GitMerge" iconColor={c.statusWarning} tag={p.tag} {...sup} title={p.strong(holdTitle(e, title))} meta={p.tagged(holdMeta(e, t))} right={<><CardDiscussButton p={p} subject={`#${e.pr}`} pushRight={false} />{open}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A PR that waits on the maintainer's review: `#n title`, the server's reason and issue, and Review. The reason already covers a hold.
 function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
   const { c } = useUi();
   const t = useT();
-  const review = <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
-  const sup = useSupervisorRow(p.status);
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason: t.message(it.reasonMsg, it.reason) }))} right={<><CardDiscussButton p={p} subject={`#${it.pr}`} pushRight={false} />{review}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
+  // A PR the supervisor approved asks no review: it shows Approved and a quiet Open.
+  const approved = prRowApproved(p.status);
+  const review = approved
+    ? <Btn kind="quiet" label={t("common.open")} a11y={t("needsYou.openReviewOf", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />
+    : <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
+  const sup = useSupervisorRow(p.status, approved);
+  const reason = prRowReason({ ...it, reason: t.message(it.reasonMsg, it.reason) }, p.status);
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason }))} right={<><CardDiscussButton p={p} subject={`#${it.pr}`} pushRight={false} />{review}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A follow-up report that needs the maintainer: the follow-up's title, its status and age, the action, and Report. Report takes
@@ -736,7 +741,7 @@ function NeedsCardView({ p, it }: { p: CardEnv; it: ForYouItem }) {
   if (it.kind === "followUp") return <FollowUpCard p={p} it={it} />;
   if (it.kind === "decision" && it.decision.kind === "follow-up-missing") return <FollowUpMissingCard p={p} decision={it.decision} />;
   if (it.kind === "decision") return <DecisionCard p={p} d={it.decision} />;
-  if (it.kind === "mergeHold") return <MergeHoldCard p={p} e={it.entry} />;
+  if (it.kind === "mergeHold") return <MergeHoldCard p={p} e={it.entry} title={it.title ?? it.entry.title ?? null} />;
   if (it.kind === "pr") return <PrCard p={p} it={it} />;
   const q = it.ask;
   // The server category picks the card, so the card and its tag always agree (shared/for-you.mjs).
@@ -902,7 +907,7 @@ export function NeedsYou(p: {
     if (!("card" in e)) return <HandledCard key={`${repo}:handled:${e.h.key}`} h={e.h} first={i === 0} tagged={tagged} now={now} />;
     const it = e.card.it;
     const cardKey = `${repo}:${it.key}`;
-    const env: CardEnv = { ...shared, locked: actionsLocked(e.card.src), repo, cardKey, itemKey: it.key, kind: cardKindOf(it), tag: t(CATEGORY_TAG[it.category]), status: it.supervisorStatus, first: i === 0, tagged };
+    const env: CardEnv = { ...shared, locked: actionsLocked(e.card.src), repo, cardKey, itemKey: it.key, kind: cardKindOf(it), tag: showsCategoryTag(it.category) ? t(CATEGORY_TAG[it.category]) : "", status: it.supervisorStatus, first: i === 0, tagged };
     return <NeedsCardView key={cardKey} p={env} it={it} />;
   };
   return (

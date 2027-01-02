@@ -309,6 +309,7 @@ const forYou: Partial<Record<MessageKey, Message>> = {
   "supervisor.status.pending": "待处理",
   "supervisor.status.outOfScope": "超出范围",
   "supervisor.status.handled": "已处理",
+  "supervisor.status.approved": "已批准",
   "supervisor.status.escalated": "已上报",
   "supervisor.status.failed": "失败",
   "supervisor.day.title": "监督者今日概况",
