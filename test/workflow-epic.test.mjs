@@ -17,7 +17,9 @@ import { readNotifyLog } from "../workflow/lib/notify.mjs";
 import { PARKED_LABEL, parkedReason, parkedWork } from "../workflow/lib/parked.mjs";
 import { unexplainedBlocked } from "../workflow/lib/engine/blocked.mjs";
 import { planJobs, readySkipped } from "../workflow/lib/engine/planning.mjs";
-import { trackerProblems, trackerSweep, TRACKER_DEPTH } from "../workflow/lib/engine/trackers.mjs";
+import { closeFinishedTracker, hasExitCriteria, trackerProblems, trackerSweep, TRACKER_DEPTH } from "../workflow/lib/engine/trackers.mjs";
+import { allDecisions as decisionsAll, decide, readDecision } from "../workflow/lib/engine/decisions.mjs";
+import { askStep } from "../workflow/lib/engine/asks.mjs";
 import { trackerDepthCheck } from "../workflow/lib/doctor.mjs";
 import { readyFromSnapshot } from "../workflow/lib/engine/tick.mjs";
 import { filesState } from "../workflow/lib/engine/state/index.mjs";
@@ -292,4 +294,147 @@ test("AC-6: the doctor check warns on a nested epic and passes on a clean list",
   assert.match(bad.detail, /epic lists epic #2/);
   assert.equal(trackerDepthCheck(probe(raw([1, ["Epic"], `E\n\n${box(2, "a")}`], [2, [], "Part of #1."]))).ok, true);
   assert.equal(trackerDepthCheck(probe({ ok: false, out: "" })).ok, true, "not checked without access");
+});
+
+// Exit criteria: an epic with an exit-criteria section stays open for a maintainer check.
+const EXIT_BODY = "Epic.\n\n## Exit criteria\n\n- the check runs on a real repository\n\n## Children\n\n";
+function exitGh(issues) {
+  const g = trackerGh(issues);
+  g.comments = [];
+  g.comment = (n, body) => g.comments.push({ n, body });
+  g.issueItems = (n) => g.comments.filter((c) => c.n === n);
+  g.states = [];
+  g.setState = (n) => g.states.push(n);
+  return g;
+}
+const exitTree = (extra = {}) => ({
+  1: { number: 1, state: "open", labels: [{ name: "Epic" }], body: `${EXIT_BODY}${box(2, "a")}`, ...extra },
+  2: { number: 2, state: "closed", labels: [], body: "Part of #1." },
+});
+const openOf = (issues) => ({ issues: Object.values(issues).filter((i) => i.state === "open") });
+const cards = (engine) => decisionsAll(engine.state).filter((d) => d.key === "epic-exit:1");
+
+test("#2938 hasExitCriteria: heading level 2 or 3, any case, optional colon, needs text below", () => {
+  assert.equal(hasExitCriteria("## Exit criteria\n- x"), true);
+  assert.equal(hasExitCriteria("### EXIT CRITERIA:\n\nx"), true);
+  assert.equal(hasExitCriteria("## Exit criteria\n\n## Children\n- x"), false, "empty section");
+  assert.equal(hasExitCriteria("# Exit criteria\nx"), false, "level 1");
+  assert.equal(hasExitCriteria("#### Exit criteria\nx"), false, "level 4");
+  assert.equal(hasExitCriteria("The exit criteria are below\nx"), false, "not a heading");
+  assert.equal(hasExitCriteria(""), false);
+});
+
+test("#2938 AC-1/2/3/6: the sweep and the cascade keep the epic open; one comment and one card across sweeps and a new engine state", (t) => {
+  const { dir } = engineFor(t, []);
+  const issues = exitTree();
+  const gh = exitGh(issues);
+  const mk = (d) => ({ gh, dir: d, state: filesState(d), now: () => Date.now() });
+  const engine = mk(dir);
+  assert.deepEqual(trackerSweep(engine, openOf(issues)), []);
+  assert.deepEqual(trackerSweep(engine, openOf(issues)), []);
+  assert.equal(issues[1].state, "open");
+  assert.match(issues[1].body, /\[x\] #2/, "boxes are ticked");
+  assert.equal(gh.comments.length, 1);
+  assert.match(gh.comments[0].body, /apm:epic-exit/);
+  assert.match(gh.comments[0].body, /#2/);
+  assert.equal(cards(engine).length, 1);
+  assert.equal(cards(engine)[0].maintainerOnly, true);
+  assert.deepEqual(gh.calls, [], "no close call");
+  // A new engine state: the comment is found on GitHub, so it is not posted again; the card is new.
+  const fresh = engineFor(t, []).dir;
+  const engine2 = mk(fresh);
+  trackerSweep(engine2, openOf(issues));
+  assert.equal(gh.comments.length, 1);
+  assert.equal(cards(engine2).length, 1);
+  // The merge cascade stops at the held epic.
+  assert.deepEqual(closeFinishedTracker(gh, 2, { body: "Part of #1." }), []);
+  assert.equal(issues[1].state, "open");
+});
+
+test("#2938 AC-3: keep and close answers; no new card after either", async (t) => {
+  for (const option of ["keep", "close-epic"]) {
+    const { dir } = engineFor(t, []);
+    const issues = exitTree();
+    const gh = exitGh(issues);
+    const engine = { gh, mergeGh: gh, dir, state: filesState(dir), config, store: null, now: () => Date.now() };
+    trackerSweep(engine, openOf(issues));
+    const [d] = cards(engine);
+    decide(dir, d.id, option, { by: "alice" });
+    await askStep(engine, openOf(issues));
+    assert.equal(readDecision(dir, d.id).answer.applied.what, option);
+    assert.equal(issues[1].state, option === "close-epic" ? "closed" : "open", option);
+    assert.equal(gh.comments.filter((c) => /apm:done/.test(c.body)).length, option === "close-epic" ? 1 : 0);
+    assert.deepEqual(gh.states, option === "close-epic" ? [1] : [], "state labels clear only on close");
+    trackerSweep(engine, openOf(issues));
+    assert.equal(cards(engine).length, 1, `no second card after ${option}`);
+    assert.equal(gh.comments.filter((c) => /apm:epic-exit -->/.test(c.body)).length, 1);
+    assert.equal(gh.comments.filter((c) => /apm:epic-exit-answered/.test(c.body)).length, option === "keep" ? 1 : 0, "keep leaves a marker on GitHub");
+  }
+});
+
+test("#2938 AC-4/5: an epic without the section and a tracker without Epic close; a Manual epic is untouched", (t) => {
+  const cases = [
+    ["no section", { body: `Epic.\n\n${box(2, "a")}` }, true],
+    ["no Epic label", { labels: [] }, true],
+    ["Manual", { labels: [{ name: "Epic" }, { name: "Manual" }] }, false],
+  ];
+  for (const [name, patch, closes] of cases) {
+    const { dir } = engineFor(t, []);
+    const issues = exitTree(patch);
+    const gh = exitGh(issues);
+    const engine = { gh, dir, state: filesState(dir), now: () => Date.now() };
+    trackerSweep(engine, openOf(issues));
+    assert.equal(issues[1].state, closes ? "closed" : "open", name);
+    assert.equal(gh.comments.some((c) => /apm:epic-exit/.test(c.body)), false, name);
+    assert.equal(cards(engine).length, 0, name);
+  }
+});
+
+test("the cascade holds a fresh epic with no comment and no card; the next sweep posts one comment and opens one card", (t) => {
+  const { dir } = engineFor(t, []);
+  const issues = exitTree();
+  const gh = exitGh(issues);
+  const engine = { gh, dir, state: filesState(dir), now: () => Date.now() };
+  assert.deepEqual(closeFinishedTracker(gh, 2, { body: "Part of #1." }), []);
+  assert.equal(issues[1].state, "open");
+  assert.equal(gh.comments.length, 0);
+  assert.equal(cards(engine).length, 0);
+  trackerSweep(engine, openOf(issues));
+  assert.equal(gh.comments.length, 1);
+  assert.match(gh.comments[0].body, /apm:epic-exit -->/);
+  assert.equal(cards(engine).length, 1);
+  assert.equal(issues[1].state, "open");
+});
+
+test("a kept epic opens no card after the answered card is gone from the engine state (pruned)", async (t) => {
+  const { dir } = engineFor(t, []);
+  const issues = exitTree();
+  const gh = exitGh(issues);
+  const engine = { gh, mergeGh: gh, dir, state: filesState(dir), config, store: null, now: () => Date.now() };
+  trackerSweep(engine, openOf(issues));
+  decide(dir, cards(engine)[0].id, "keep", { by: "alice" });
+  await askStep(engine, openOf(issues));
+  const pruned = engineFor(t, []).dir;
+  trackerSweep({ gh, dir: pruned, state: filesState(pruned), now: () => Date.now() }, openOf(issues));
+  assert.equal(decisionsAll(filesState(pruned)).length, 0, "no second card on a state without the old card");
+  assert.equal(gh.comments.filter((c) => /apm:epic-exit -->/.test(c.body)).length, 1);
+});
+
+test("a close answer with an item that is no longer closed closes nothing and asks again", async (t) => {
+  const { dir } = engineFor(t, []);
+  const issues = exitTree();
+  const gh = exitGh(issues);
+  const engine = { gh, mergeGh: gh, dir, state: filesState(dir), config, store: null, now: () => Date.now() };
+  trackerSweep(engine, openOf(issues));
+  const [d] = cards(engine);
+  issues[2].state = "open";
+  decide(dir, d.id, "close-epic", { by: "alice" });
+  await askStep(engine, openOf(issues));
+  assert.equal(issues[1].state, "open");
+  assert.equal(readDecision(dir, d.id).status, "open", "the card is open again");
+  assert.equal(gh.comments.some((c) => /apm:done/.test(c.body)), false);
+  issues[2].state = "closed";
+  decide(dir, d.id, "close-epic", { by: "alice" });
+  await askStep(engine, openOf(issues));
+  assert.equal(issues[1].state, "closed", "the second answer closes it");
 });
