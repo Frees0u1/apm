@@ -3,17 +3,26 @@
 
 import { extractReport, trustedReport } from "./report.mjs";
 
-// The "### Blocking" items of a verifier report: list lines until the next heading.
+// The "### Blocking" items of a verifier report: top-level list lines until the next heading. A list line with more
+// indent than the lowest one in the section (a nested item) joins its parent item. A tab counts as 4 columns.
 export function blockingItems(text) {
   const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
   const at = lines.findIndex((l) => /^#{1,6}\s*Blocking\b/i.test(l));
   if (at < 0) return [];
-  const items = [];
+  const section = [];
   for (const l of lines.slice(at + 1)) {
     if (/^#{1,6}\s/.test(l) || /^```/.test(l)) break;
-    const m = /^\s*(?:[-*]|\d+[.)])\s+(.*\S)/.exec(l);
-    if (m) items.push(m[1]);
-    else if (items.length && /^\s{2,}\S/.test(l)) items[items.length - 1] += ` ${l.trim()}`;
+    section.push(l);
+  }
+  const width = (l) => /^\s*/.exec(l)[0].replace(/\t/g, "    ").length;
+  const marker = /^\s*(?:[-*]|\d+[.)])\s+(.*\S)/;
+  const top = Math.min(...section.filter((l) => marker.test(l)).map(width));
+  const items = [];
+  for (const l of section) {
+    const m = marker.exec(l);
+    if (m && width(l) <= top) items.push(m[1]);
+    else if (items.length && (m || /^\s{2,}\S/.test(l))) items[items.length - 1] += ` ${l.trim()}`;
+    else if (m) items.push(m[1]);
   }
   return items.filter((i) => !/^none\b/i.test(i));
 }
