@@ -463,7 +463,7 @@ export const GROUPS = [
       ["Choose checkout", '{t("stats.chooseCheckout")}'], ["Window", '{t("stats.windowA11y")}'], ["Window toggle", "{t(`stats.window.show.${next}`)}"],
     ],
   },
-  // The info tip of each hero tile and section heading (docs/design.md 13.8), the issue link of By issue, and Show more in By issue.
+  // The info tip of each hero tile and section heading, By role · model included (docs/design.md 13.8), the issue link of By issue, and Show more in By issue.
   { view: "Stats", file: "StatsSections.tsx", component: "StatsTip", controls: [["Definition", "(no label)"]] },
   { view: "Stats", file: "StatsSections.tsx", component: "IssueRows", controls: [["Open issue", "{r.title}"]] },
   { view: "Stats", file: "StatsSections.tsx", component: "CostBreakdown", controls: [["Show more issues", '{t("stats.byIssue.moreA11y")}']] },
