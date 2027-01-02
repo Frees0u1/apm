@@ -440,7 +440,7 @@ test("eva:cases: the command statically imports only Node built-ins and the gate
   // The experiment modules load only through import() calls of the command.
   assert.match(src, /import\("\.\/experiments\/case-store\.mjs"\)/);
   // Control: the same walk finds the store when it starts at the store, so a static edge to it would fail the check above.
-  assert.deepEqual([...walkImports(PACKAGE_ROOT, ["scripts/eva/experiments/case-store.mjs"])].filter((f) => EXPERIMENT.test(f)).sort(), ["scripts/eva/experiments/case-store.mjs", "scripts/eva/experiments/cases.mjs"]);
+  assert.deepEqual([...walkImports(PACKAGE_ROOT, ["scripts/eva/experiments/case-store.mjs"])].filter((f) => EXPERIMENT.test(f)).sort(), ["scripts/eva/experiments/case-store.mjs", "scripts/eva/experiments/cases.mjs", "scripts/eva/experiments/sources.mjs"]);
 });
 
 test("eva:cases: with no grant, or for an unselected repository, it makes no file, imports no experiment module and reads no input", async () => {

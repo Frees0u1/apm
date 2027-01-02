@@ -10,6 +10,7 @@ import { settingsPath } from "../workflow/lib/config/paths.mjs";
 import { experimentDir } from "../workflow/lib/eva-gate.mjs";
 import { DEFAULT_CASE_LIMITS, STORE_FILE, addCases, pruneStore, readStore, resolveLimits } from "../scripts/eva/experiments/case-store.mjs";
 import { caseId, freezeCases } from "../scripts/eva/experiments/cases.mjs";
+import { replayable } from "../scripts/eva/experiments/sources.mjs";
 import { sampleId } from "../scripts/eva/sample.mjs";
 
 const SLUG = "acme/gadgets";
@@ -24,7 +25,7 @@ const AT = ["2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z", "2026-12-03T00:00:00
 function sample(file, symbol, r) {
   const rec = {
     v: "1.0", kind: "eva.sample", source: "snapshot", domain: "backend", size: "M", repository: SLUG,
-    detector: { id: "hotspot", version: "0.1.0" }, class: "churn", target: { path: file, symbol }, evidence: [],
+    detector: { id: "doc-links", version: "0.1.0" }, class: "churn", target: { path: file, symbol }, evidence: [],
     observation: { at: AT[r], revision: R[r] }, input: { kind: "eva.snapshot", v: 1 },
   };
   rec.id = sampleId(rec);
@@ -299,3 +300,22 @@ for (const [name, make] of Object.entries(BAD_FREEZES)) {
     assert.equal(add({ frozen: good }).added, 2);
   });
 }
+
+test("AC-4 (#2944): a stored case of a detector that replay cannot run stays after a new add, and replay still reports it unreplayable", () => {
+  const old = freezeCases({
+    repository: SLUG, environment: { node: 22 }, privacy: PRIVACY, canReplay: () => null,
+    samples: [sample("old.mjs", "f", 0), sample("old.mjs", "g", 2)].map((s) => {
+      const r = { ...s, detector: { id: "review-outcomes", version: "0.1.0" } };
+      r.id = sampleId(r);
+      return r;
+    }),
+  });
+  assert.equal(old.cases.length, 2);
+  assert.equal(add({ frozen: old }).added, 2);
+  assert.equal(add({ frozen: freeze(["a.mjs"]) }).added, 2);
+  const stored = readStore({ env, slug: SLUG });
+  assert.equal(stored.length, 4);
+  const kept = stored.map((e) => e.case).filter((c) => c.environment.detector.id === "review-outcomes");
+  assert.equal(kept.length, 2);
+  for (const c of kept) assert.equal(replayable({ detector: c.environment.detector.id, input: c.input.kind, class: c.class }), "detector-not-replayable");
+});

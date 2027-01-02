@@ -156,7 +156,7 @@ To fix the window, add `--since <ISO> --until <ISO> --previous-since <ISO>`. Eac
 
 The JSON field `delivery.days` has one row per calendar day of `config.report.timeZone`. Each row gives `merged`, `cycleMedianMs`, `firstPassRate` and `findingsPerPr`. `days` replaces `delivery.series`, which still shows UTC days for older readers.
 
-The JSON includes `costUsd`, `tokens`, and `unpriced` from transcript runs for the profile's issues and PRs. These fields are `null` for an agent with no transcript runs. See [Delivery metrics](../workflow/spec/report.md#delivery-metrics).
+The JSON includes `costUsd`, `tokens`, and `unpriced` from transcript runs for the profile's issues and PRs. These fields are `null` for an agent with no transcript runs. The JSON field `delivery.byRoleModel` has one row for each role, provider and model, with cost and quality figures. See [Delivery metrics](../workflow/spec/report.md#delivery-metrics).
 
 ### Quality metrics
 
