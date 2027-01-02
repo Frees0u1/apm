@@ -663,8 +663,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   add(fseventsdCheck(config, p));
   add(sessionTmpCheck(p));
   add(commandsTestCheck(config));
-  add(verificationUiCheck(config, root));
-  add(verificationCaptureCheck(config));
+  for (const r of [verificationUiCheck(config, root), verificationCaptureCheck(config)]) add(r);
   add(toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
