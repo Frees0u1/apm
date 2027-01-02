@@ -104,7 +104,7 @@ test("the explain hint never holds the text null (#2072)", () => {
   assert.ok(joined.hint && !joined.hint.includes("null"), joined.hint);
   assert.match(joined.hint, /command base64 \*/);
   // A local entry takes the bare glob: the `command ` prefix pairs only with permissions.rules.
-  assert.match(joined.hint, /permissions entry add --role supervisor --match "base64 \*" --decision allow/);
+  assert.match(joined.hint, /^the maintainer can run apm-flow permissions entry add --role supervisor --match "base64 \*" --decision allow/);
   assert.match(joined.hint, /match: "command base64 \*", decision: allow \} under permissions\.rules\.supervisor/);
   const bare = explainJson("supervisor", "$(echo base64) -d -o x");
   assert.ok(!String(bare.hint).includes("null"), bare.hint);

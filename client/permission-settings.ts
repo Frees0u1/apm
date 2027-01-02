@@ -93,7 +93,9 @@ export const patchForm = (f: Form, patch: Partial<Form>): Form => ({ ...f, ...pa
 
 // The bare glob of a match that starts with `command `, else null. Mirrors localCommandBare in workflow/lib/config/permission-entries.mjs.
 export function localCommandBare(match: string): string | null {
-  return /^command\s+(.+)$/s.exec(match.trim())?.[1].trim() || null;
+  const bare = /^command\s+(.+)$/s.exec(match.trim())?.[1].trim();
+  // `command -v node` is the shell builtin with a flag: a real command line, not the rule form.
+  return bare && !bare.startsWith("-") ? bare : null;
 }
 
 type FormError = "match" | "repoRole" | "repoExpiry" | "localCommandPrefix";

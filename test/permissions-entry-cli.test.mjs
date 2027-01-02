@@ -118,8 +118,14 @@ test("command prefix: a local glob entry refuses `command ` on add and edit, nam
   assert.throws(() => entryEdit(store, local.id, { by: "alice", match: "command rm *" }), /"rm \*"/);
   assert.throws(() => entryEdit(store, grant.id, { by: "alice", match: "command cat *" }), /"cat \*"/);
   assert.deepEqual(snapshot(), before);
-  // A glob that merely contains the word stays valid.
+  // A glob that merely contains the word stays valid, and so does the shell builtin `command -v`.
   assert.ok(add(store, { role: "implementer", match: "commandline *", decision: "allow", json: true }).json.id);
+  assert.ok(add(store, { role: "implementer", match: "command -v *", decision: "deny", json: true }).json.id);
+  // The legacy grant command refuses the prefix too.
+  const grantBefore = snapshot();
+  assert.throws(() => grantAdd(store, { role: "implementer", pattern: "command npm *", by: "alice" }), /"npm \*"/);
+  assert.deepEqual(snapshot(), grantBefore);
+  assert.ok(grantAdd(store, { role: "implementer", pattern: "command -v *", by: "alice" }).out);
 });
 
 test("command prefix: --scope repo and edits of a rule keep `command <glob>` (#2880)", () => {
@@ -151,6 +157,9 @@ test("command prefix: an old local entry loads unchanged, warns on list only, an
   assert.ok(json.json.find((e) => e.id === "old-1"));
   assert.equal(read(store.permissionsFile), before);
   assert.equal(entryEdit(store, "ok-1", { by: "alice", reason: "still works", json: true }).json.reason, "still works");
+  // An edit that keeps the old match is not blocked; one that sets a prefixed match is.
+  assert.equal(entryEdit(store, "old-1", { by: "alice", reason: "later", json: true }).json.reason, "later");
+  assert.throws(() => entryEdit(store, "old-1", { by: "alice", match: "command npm ls *" }), /"npm ls \*"/);
   // The fix the warning names works.
   assert.equal(entryEdit(store, "old-1", { by: "alice", match: "npm view *", json: true }).json.match, "npm view *");
   assert.equal(entryList(store).warn, undefined);

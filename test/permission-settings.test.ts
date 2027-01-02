@@ -104,6 +104,8 @@ test("formErrors: a local glob entry refuses a `command ` prefix on add and edit
   assert.deepEqual(formErrors(f), ["localCommandPrefix"]);
   assert.equal(localCommandBare(f.match), "npm view *");
   assert.equal(canSave(f, null), false);
+  assert.equal(localCommandBare("command -v node"), null);
+  assert.deepEqual(formErrors({ ...f, match: "command -v *" }), []);
   assert.equal(previewable(f, false), false);
   assert.deepEqual(formErrors({ ...f, scope: "repo" }), []);
   const glob = entry({ grammar: "glob", match: "rm *" });

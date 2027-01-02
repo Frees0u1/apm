@@ -84,7 +84,7 @@ function hintFor(rule, pattern, role) {
   const program = /^needs:command\/([\w.+-]+)$/.exec(String(rule))?.[1];
   const match = pattern ?? (program ? `${program} *` : null);
   if (!match) return 'answer "Allow once"; no rule pattern fits this line';
-  const add = `run apm-flow permissions entry add --role ${role} --match "${match}" --decision allow, or add { match: "command ${match}", decision: allow } under permissions.rules.${role}`;
+  const add = `the maintainer can run apm-flow permissions entry add --role ${role} --match "${match}" --decision allow, or add { match: "command ${match}", decision: allow } under permissions.rules.${role}`;
   return pattern ? `${add}, or answer "Always allow"` : `${add}, or answer "Allow once"`;
 }
 

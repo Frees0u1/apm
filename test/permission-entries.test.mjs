@@ -96,6 +96,10 @@ test("validateEntry: a `command ` prefix is refused on a local glob entry and ke
   assert.deepEqual(validateEntry({ ...base, match: "command x", scope: "local", grammar: "rule" }), []);
   assert.deepEqual(validateEntry({ ...base, match: "command x" }), []);
   assert.deepEqual(validateEntry({ ...base, match: "commandx *", scope: "local" }), []);
+  // `command -v` is the shell builtin with a flag, a real command line.
+  assert.deepEqual(validateEntry({ ...base, match: "command -v *", scope: "local" }), []);
+  // An edit that keeps the match skips the check.
+  assert.deepEqual(validateEntry({ ...base, match: "command x", scope: "local" }, true), []);
 });
 
 test("select: a derived id selects an old rule; equal rules are ambiguous and name their candidates", () => {
