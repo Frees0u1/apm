@@ -32,7 +32,10 @@ import { makeGh } from "../github.mjs";
 import { token as appToken } from "../identity.mjs";
 import { extractReport, trustedReport, validateReport } from "../report.mjs";
 import { repoSlug } from "../state.mjs";
-import { STATES } from "../protocol.mjs";
+import { STATES, hasManualLabel } from "../protocol.mjs";
+import { runtimeGates } from "./admit.mjs";
+import { readBinding } from "./implementers.mjs";
+import { readQueue } from "./store.mjs";
 import { syncVerdict } from "../verdict.mjs";
 import { engineState } from "./state/index.mjs";
 import { SNAPSHOT_MAX_AGE_MS, snapshotAge } from "./snapshot.mjs";
@@ -99,7 +102,9 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
   let ghP = null;
   const ghOf = () => (ghP ??= Promise.resolve(typeof gh === "function" ? gh() : gh));
   // `snap`: the tick's snapshot (optional). A fresh one answers the open-PR lookups; a miss reads GitHub.
-  return async function publish(run, { snap = null } = {}) {
+  // `pending(issue, pr)`: true while feedback waits in the issue's binding or a job is queued for it (the handover's own
+  // run and turn do not count). Without it, nothing is pending.
+  return async function publish(run, { snap = null, pending = () => false } = {}) {
     const report = run.result;
     const errors = validateReport(report);
     if (errors.length) throw new Error(`run ${run.run}: invalid report: ${errors.join("; ")}`);
@@ -226,7 +231,29 @@ export function makePublisher({ config, gh, backends = {}, store = null }) {
               g.setState(issue, STATES, handover, known(issue)); // lifecycle: publish-handover
               out.state = handover;
             }
-            if (pr && working(pr)) {
+            // A PR with no state label (the implementer skipped `pr-label Working`) takes the handover state when its
+            // draft state matches the handover. Manual and a runtime hold leave it as it is; a mismatch names the reason
+            // in stateError, and the tick check (handover-sync.mjs) then records the drift.
+            const unlabeled = (n) => {
+              const item = issueOf(n);
+              if (!item || item.state === "closed" || labelNames(item).some((l) => STATES.includes(l)) || hasManualLabel(item)) return false;
+              if (runtimeGates(store).held.some((h) => h.pr === n)) return false;
+              // Feedback or a job waits for this issue: the PR stays as it is, and the tick check takes it after that work.
+              if (pending(issue, n)) return false;
+              const wantDraft = handover === "DesignReview";
+              // A snapshot draft state may predate the maintainer's change: GitHub answers, as draftAccepted() does.
+              let draft = snapPr(n)?.isDraft;
+              try {
+                draft = g.json("pr", "view", String(n), "--json", "isDraft")?.isDraft ?? draft;
+              } catch (e) {
+                ignore("without the draft state, an unlabeled PR does not move", e);
+                return false;
+              }
+              if (Boolean(draft) === wantDraft) return true;
+              out.stateError = `PR #${n} has no state label and is ${draft ? "a draft" : "ready for review"}, so it cannot take ${handover} (it needs ${wantDraft ? "a draft" : "ready for review"})`;
+              return false;
+            };
+            if (pr && (working(pr) || unlabeled(pr))) {
               g.setState(pr, STATES, handover, known(pr)); // lifecycle: publish-handover-pr
               syncVerdict(g, config, pr);
             }
@@ -352,6 +379,13 @@ async function bouncePrivacyRefusal(engine, r, error, failures, now) {
     return false;
   }
 }
+// Feedback in the binding's inbox, or a queued job, for the issue or its PR. An open run or a turn is not counted: the
+// handover being published is one of them.
+export function workPending(engine, issue, pr) {
+  const inbox = readBinding(engineState(engine), issue)?.inbox?.length > 0;
+  return inbox || readQueue(engine.dir).some(({ job }) => job && (job.issue === issue || (pr != null && job.pr === pr)));
+}
+
 export async function publish(engine, runs, snap) {
   if (!engine.publisher) return [];
   const now = engine.now();
@@ -359,7 +393,7 @@ export async function publish(engine, runs, snap) {
   for (const r of runs.filter((x) => x.state === "reported")) {
     try {
       // A follow-up run never reaches GitHub (its text can be private): the engine archives the agent and moves the run on.
-      const res = r.role === "follow-up" ? await archiveLocal(engine, r) : await engine.publisher(r, { snap });
+      const res = r.role === "follow-up" ? await archiveLocal(engine, r) : await engine.publisher(r, { snap, pending: (issue, pr) => workPending(engine, issue, pr) });
       if (res?.published) {
         transition(engineState(engine), r.run, "published", { delivery: { ...(r.delivery || {}), published: res, publishError: null, publishFailures: 0 }, ...(res.pr && !r.ref?.pr ? { ref: { ...r.ref, pr: res.pr } } : {}), ...recordPublishReconciliation(engine, r, res, now),...(res.archived ? { archived: new Date(now).toISOString() } : {}) }, now);
         out.push({ run: r.run, to: "published", target: res.target ?? null });

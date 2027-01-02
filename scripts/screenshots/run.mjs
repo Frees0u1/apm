@@ -86,7 +86,7 @@ if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; 
 const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise", "review-sheet-images", "review-sheet-viewer"];
 const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
-const SETTINGS = new Set(["settings", "settings-about", "settings-live", "settings-notifications", "settings-discard", ...PERMISSIONS]);
+const SETTINGS = new Set(["settings", "settings-repo", "settings-kit", "settings-about", "settings-live", "settings-notifications", "settings-discard", ...PERMISSIONS]);
 
 // In a compact window the first PR card is far down the Needs you list: the PRs filter chip brings the PR cards up.
 async function pickPrFilter(page, compact) {
@@ -164,6 +164,11 @@ async function openSettings(page, view, scenario) {
   if (!(await page.getByRole("heading", { name: settingsTitle, exact: true }).first().isVisible().catch(() => false))) {
     await page.getByLabel(settingsTitle, { exact: true }).first().click({ timeout: 3000 }).catch(optionalStep);
     await page.waitForTimeout(300);
+  }
+  if (view === "settings-repo" || view === "settings-kit") {
+    const name = view === "settings-repo" ? await tr(page, "settings.level.repo", "Repository") : await tr(page, "settings.level.kit", "Kit");
+    await page.getByRole("tab", { name, exact: true }).click({ timeout: 3000 });
+    await page.waitForTimeout(400);
   }
   if (view === "settings-live") { await page.getByLabel(await tr(page, "settings.live.actionSetUpA11y", "Set up live updates")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
   // A base without the notifications page keeps showing Settings, so Before and After share the entry point.

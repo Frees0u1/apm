@@ -140,11 +140,17 @@ const out = {
   },
   // The key list: one row for each key with its level, layer, file label and change path. A string name, as below.
   "apm.config.keys": {
+    repoFile: ".github/apm/config.yml",
     repo: REPO, profile: activeProfile, revision: "r1", warnings: [], errors: [],
     rows: [
       { key: "maintainers", value: ["maintainer"], level: "repo", layer: "repo", file: ".github/apm/config.yml", keyPath: "maintainers", home: "repo", change: "pr" },
       { key: "quota.pausePercent", value: 90, level: "machine", layer: "settings", file: "settings.yml", keyPath: "quota.pausePercent", home: "settings", change: "board" },
-      { key: "review.maxReviewers", value: 1, level: "kit", layer: "kit", file: "kit", keyPath: "review.maxReviewers", home: "repo", change: "pr" },
+      { key: "review.maxReviewers", value: 2, level: "kit", layer: "kit", file: "kit", keyPath: "review.maxReviewers", home: "profile", change: "board" },
+      ...Object.entries({
+        assetBranch: "pr-assets", docPaths: ["docs/**", "README*", "CONTRIBUTING*"], "selfReview.skill": "ponytail-review",
+        "coreContracts.paths": [], "coreContracts.tests": [], verification: [],
+      }).map(([key, value]) => ({ key, value, level: "kit", layer: "kit", file: "kit", keyPath: key, home: "repo", change: "pr" })),
+      { key: "testContainer.image", value: null, level: "repo", layer: "repo", file: ".github/apm/config.yml", keyPath: "testContainer.image", home: "repo", change: "pr", note: "not set" },
       { key: `repos.${REPO}.experiments.eva.enabled`, value: null, level: "machine", layer: `settings:${REPO}`, file: "settings.yml", keyPath: `repos.${REPO}.experiments.eva.enabled`, home: "settings", change: "hand", note: "not set" },
     ],
   },

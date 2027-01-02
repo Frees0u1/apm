@@ -338,3 +338,27 @@ test("AC-4 (#2628): quiet period attaches localized note and noteMsg to waiting 
   // Only mine (36) and draft (37) count in Needs you; pending quiet PRs (30, 35) do not increase countNeedsYou.
   assert.equal(countNeedsYou(fy.needsYou.items).counts.pr, 2);
 });
+
+test("AC-4 (#2864): changes-requested failed outcome names reviewer, short review head, and clearing action, with no-vars fallback", () => {
+  const raw = "PR #30 has unresolved change request by Frees0u1 on d50b92a";
+  const withVars = statusOf30({
+    outcomes: {
+      [`pr:30:${H1}`]: { kind: "pr", state: "failed", note: raw, code: "changes-requested", vars: { reviewer: "Frees0u1", head: "d50b92a" }, at: iso(T0) },
+    },
+  });
+  assert.equal(withVars.state, "failed");
+  assert.equal(withVars.note, "Frees0u1 requested changes on d50b92a. Approve this head, or dismiss the review.");
+  assert.deepEqual(withVars.noteMsg, { key: "kit.forYou.supervisor.approveFailed.changes-requested-review", vars: { reviewer: "Frees0u1", head: "d50b92a" } });
+  assert.equal(withVars.details, raw);
+
+  // Older outcome without vars falls back to the no-vars clearing action.
+  const noVars = statusOf30({
+    outcomes: {
+      [`pr:30:${H1}`]: { kind: "pr", state: "failed", note: "PR #30 has unresolved change requests", code: "changes-requested", at: iso(T0) },
+    },
+  });
+  assert.equal(noVars.state, "failed");
+  assert.equal(noVars.note, SUPERVISOR_FAILED_NOTES["changes-requested"]);
+  assert.match(noVars.note, /Approve this head, or dismiss the review\./);
+  assert.deepEqual(noVars.noteMsg, { key: "kit.forYou.supervisor.approveFailed.changes-requested" });
+});

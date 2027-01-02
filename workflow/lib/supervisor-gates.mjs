@@ -24,7 +24,8 @@ import { readRepoBase } from "./config/repo-base.mjs";
 import { isMaintainer } from "./protocol.mjs";
 import { repoSlug } from "./state.mjs";
 import { isAuthorizedAgent, supervisorModeOf } from "./supervisor-mode.mjs";
-import { liveApprovedOnHead } from "./supervisor-approval.mjs";
+import { activeChangeRequests, approvedOnHead, liveDesignAcceptedAt, livePrReviews, reviewRespectedByVerifier } from "./supervisor-approval.mjs";
+import { extractReport } from "./report.mjs";
 import { isNativeQuestion } from "./broker.mjs";
 import { contractChanges, isContractTestFile, normalizeRepoPath } from "./core-contracts.mjs";
 import { toolsFor } from "./providers/index.mjs";
@@ -52,7 +53,7 @@ export function assertAutopilotAuthorized(dir, paseoAgentId, env = process.env) 
 
 // A gate failure keeps its message and carries a `gateCode` that the failed outcome records (supervisor-status.mjs maps it
 // to the plain card note). A failure with no code is `other`.
-const gateError = (gateCode, message) => Object.assign(new Error(message), { gateCode });
+const gateError = (gateCode, message, gateVars = null) => Object.assign(new Error(message), { gateCode, ...(gateVars ? { gateVars } : {}) });
 
 function defaultGhExec(root, args) {
   // PR approval always runs through the maintainer's own authenticated `gh` CLI, not the bot wrapper.
@@ -239,6 +240,71 @@ function assertNoCoreContractChanges({ prNum, slug, root, dir, defaultBranch, ba
   }
 }
 
+function runReportedAt(run) {
+  const t = run?.times;
+  return t?.reported || t?.ended || t?.published || t?.recorded || t?.admitted || null;
+}
+
+function isMatchingVerifierComment(c, { runId, head, maintainers }) {
+  if (!c?.body) return false;
+  if (!c.bot && !isMaintainer(c.login, maintainers)) return false;
+  const { report } = extractReport(c.body, { lenient: true });
+  return report?.run === runId && report?.role === "verifier" && report?.status === "pass" && report?.head === head;
+}
+
+function verifierReportForProof({ prNum, head, proof, allRuns, snap, maintainers }) {
+  const verifierRun = (allRuns || []).find((r) => r?.run === proof.run);
+  const runTime = runReportedAt(verifierRun);
+  if (typeof verifierRun?.delivery?.text === "string" && verifierRun.delivery.text.trim()) {
+    return { text: verifierRun.delivery.text, verifiedAt: runTime };
+  }
+  const comments = snap?.prs?.find((p) => p.number === prNum)?.comments || [];
+  const match = comments.find((c) => isMatchingVerifierComment(c, { runId: proof.run, head, maintainers }));
+  if (match) return { text: match.body, verifiedAt: runTime || match.at || null };
+  return { text: "", verifiedAt: runTime };
+}
+
+function changeRequestError(prNum, review) {
+  if (review?.login && review?.commit) {
+    const short = shortSha(review.commit);
+    return gateError("changes-requested", `PR #${prNum} has unresolved change request by ${review.login} on ${short}`, { reviewer: review.login, head: short });
+  }
+  return gateError("changes-requested", `PR #${prNum} has unresolved change requests`);
+}
+
+function assertNoBlockingChangeRequests({ prNum, slug, head, reviewDecision, reviews, maintainers, proof, allRuns, snap, ghExec }) {
+  const active = activeChangeRequests(reviews);
+  const onCurrentOrUnknown = active.filter((r) => !r.commit || r.commit === head);
+  if (onCurrentOrUnknown.length) throw changeRequestError(prNum, onCurrentOrUnknown.at(-1));
+
+  const nonMaintainer = active.filter((r) => r.bot || !isMaintainer(r.login, maintainers));
+  if (nonMaintainer.length) throw changeRequestError(prNum, nonMaintainer.at(-1));
+
+  if (!active.length) {
+    if (reviewDecision === "CHANGES_REQUESTED") throw changeRequestError(prNum, null);
+    return;
+  }
+
+  const { text: verifierText, verifiedAt } = verifierReportForProof({ prNum, head, proof, allRuns, snap, maintainers });
+  const commitCounts = new Map();
+  for (const r of active) commitCounts.set(r.commit, (commitCounts.get(r.commit) ?? 0) + 1);
+  let designAcceptedAt;
+  const getDesignAcceptedAt = () => {
+    if (designAcceptedAt === undefined) designAcceptedAt = liveDesignAcceptedAt(prNum, slug, maintainers, ghExec);
+    return designAcceptedAt;
+  };
+
+  for (const r of [...active].reverse()) {
+    if (reviewRespectedByVerifier(r, verifierText, verifiedAt, { allowCommitMatch: commitCounts.get(r.commit) === 1 })) continue;
+    const submittedMs = Date.parse(r.submittedAt ?? "");
+    if (!Number.isFinite(submittedMs)) throw changeRequestError(prNum, r);
+    const acceptedAt = getDesignAcceptedAt();
+    const acceptedMs = Date.parse(acceptedAt ?? "");
+    if (Number.isFinite(acceptedMs) && acceptedMs > submittedMs) continue;
+    throw changeRequestError(prNum, r);
+  }
+}
+
 // Deterministically verifies every PR approval gate and submits an `automated review` APPROVE bound to `commit_id`.
 export function approvePrGated({ dir, root, pr, head, maintainers = null, reason = "", paseoAgentId = null, env = process.env, ghExec = (args) => defaultGhExec(root, args), now = Date.now() }) {
   assertAutopilotAuthorized(dir, paseoAgentId, env);
@@ -258,7 +324,8 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
   let note;
   let posted;
   try {
-    proof = prApprovalProof(prNum, head, listRuns(st));
+    const allRuns = listRuns(st);
+    proof = prApprovalProof(prNum, head, allRuns);
     if (!proof.verified) {
       throw gateError("verifier-proof", `PR #${prNum} at ${shortSha(head)} failed verifier proof (recorded=${proof.recorded}, verdict=${proof.verdict}, live=${proof.live}, newer=${proof.newer})`);
     }
@@ -285,9 +352,10 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
     if (labels.some((l) => ["Manual", "Blocked", "Working"].includes(l))) throw new Error(`PR #${prNum} carries blocking label (${labels.join(", ")})`);
     // Only CONFLICTING is a conflict: UNKNOWN is GitHub still computing after a push, so it keeps the general note.
     if (view.mergeable !== "MERGEABLE") throw view.mergeable === "CONFLICTING" ? gateError("not-mergeable", `PR #${prNum} is not MERGEABLE (${view.mergeable})`) : new Error(`PR #${prNum} is not MERGEABLE (${view.mergeable})`);
-    if (view.reviewDecision === "CHANGES_REQUESTED") throw gateError("changes-requested", `PR #${prNum} has unresolved change requests`);
+    const reviews = livePrReviews(prNum, slug, ghExec);
+    assertNoBlockingChangeRequests({ prNum, slug, head, reviewDecision: view.reviewDecision, reviews, maintainers, proof, allRuns, snap: readSnapOnce(), ghExec });
     // `reviewDecision` keeps an older commit's approval after a push, so the head's own reviews decide (as the merge gate does).
-    if (liveApprovedOnHead(prNum, slug, head, maintainers, ghExec)) throw gateError("already-approved", `PR #${prNum} is already APPROVED on head ${shortSha(head)}`);
+    if (approvedOnHead(reviews, head, maintainers)) throw gateError("already-approved", `PR #${prNum} is already APPROVED on head ${shortSha(head)}`);
     if (!view.author?.login) throw new Error(`PR #${prNum} author could not be verified`);
     if (sameName(view.author.login, login)) {
       throw gateError("self-authored", `maintainer account ${login} authored PR #${prNum}; cannot self-approve`);
@@ -321,6 +389,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
           title: prTitle(),
           note: msg,
           code: e?.gateCode ?? "other",
+          ...(e?.gateVars ? { vars: e.gateVars } : {}),
           by: `supervisor:${paseoAgentId.slice(0, 8)}`,
           agentId: paseoAgentId,
         }, now);
