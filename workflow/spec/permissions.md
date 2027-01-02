@@ -314,6 +314,8 @@ For an `allow`, the command checks the stored subject of the pending request. Th
 - **The entry commands (`apm-flow permissions entry add|list|edit|remove|rm`).** The manifest marks the group `admin` (`roles: []`). The manifest resolves one sub-command level, so the whole group is maintainer-only, `list` included. The Tier 0 invariant `privilege-escalation` also denies `permissions entry add|edit|remove|rm` for every role, in the plain, `node bin/apm-flow.mjs`, wrapper and `$(which apm-flow)` forms. Agents keep the read-only `permissions rules`. The commands and the old-format warning are in [config.md](config.md), "Permission entries".
 
 The maintainer can add a rule with `apm-flow permissions entry add --scope repo --role implementer --match "command go test *" --decision allow`.
+
+A local entry takes the bare command glob (`--match "go test *"`). The store refuses a leading `command ` on a local `glob` entry, because that entry matches the command text. `permissions entry list` warns about an old entry of this kind. The board Permissions panel applies the same check (see [config.md](config.md), "Permission entries"). The pending-line hint of `permissions explain` gives the `entry add` form with the bare glob and the `command <glob>` form only for `permissions.rules.<role>`.
 The text and JSON proposals include permission entries for the implementer. No init flag writes these entries.
 The rules use fixed folder paths and omit install and download commands. Check the arguments and scripts before you allow a rule.
 For Python, init detects uv from `uv.lock`, `uv.toml`, or a `[tool.uv]` or `[tool.uv.*]` section in `pyproject.toml`.
