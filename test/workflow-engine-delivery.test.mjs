@@ -1751,6 +1751,37 @@ test("collect: a run reported again with another status drops the findingOutcome
   assert.ok(!("findingOutcomes" in got), "a pass has no findingOutcomes");
 });
 
+test("collect: a run reported again with a non-sample status drops the blocking count of its first report", async (t) => {
+  const s = setup(t, { prs: [openPr()] });
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "### Blocking\n- first\n- second\n"));
+  s.advance(30_000);
+  await collect(s.engine, [runs.transition(s.dir, r.run, "ended", {}, s.engine.now())]);
+  assert.equal(runs.readRun(s.dir, r.run).blocking, 2);
+  runs.transition(s.dir, r.run, "running", {}, s.engine.now());
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "needs-user", next: "maintainer", needs: "Which one?", head: HEAD, run: r.run }, "### Blocking\n- first\n"));
+  s.advance(30_000);
+  await collect(s.engine, [runs.transition(s.dir, r.run, "ended", {}, s.engine.now())]);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.result.status, "needs-user");
+  assert.ok(!("blocking" in got), "a needs-user report has no blocking count");
+});
+
+test("publisher: a privacy bounce takes the blocking count off the run", async (t) => {
+  const s = setup(t, { publisher: true, gh: fakeGh({ prs: { 30: ghPr() } }) });
+  s.engine.publisher = async () => {
+    throw new Error("GitHub publication refused: possible private information (home path). Remove it locally and retry.");
+  };
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }, "### Blocking\n- first\n- second\n"));
+  s.advance(30_000);
+  await tick(s.engine);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "running", "bounced to the same session");
+  assert.ok(got.delivery.sanitizeAttempts >= 1);
+  assert.ok(!("blocking" in got), "the refused report leaves no count");
+});
+
 test("publisher: a reviewer run with top-level findingOutcomes publishes, and result.findings keeps its four keys (#2915)", async () => {
   const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
   const findings = [{ file: "src/a.mjs", line: 3, scenario: "two ticks take the lease", suggestion: "check the pid" }];

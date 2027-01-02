@@ -367,7 +367,9 @@ async function bouncePrivacyRefusal(engine, r, error, failures, now) {
     }
     await deliverMessage(backend, r.backend, sanitizeReask(r.run, error), intentId, true);
     const at = new Date(now).toISOString();
+    // The run is no longer reported: a Blocking count of the refused report goes with it.
     transition(engineState(engine), r.run, "running", {
+      blocking: undefined,
       delivery: {
         ...(r.delivery || {}), sanitizeAttempts: attempts + 1, sanitizeIntent: null,
         publishError: error, publishFailures: failures,
