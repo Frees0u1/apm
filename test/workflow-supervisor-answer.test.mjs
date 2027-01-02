@@ -63,6 +63,33 @@ function setup(t, mode = "autopilot") {
   return { root, dir, worktree, config, store, agents, responses, backend, call, seedRun };
 }
 
+// A primary checkout at `s.root` with one base commit recorded as the repo base, and the same files in the worktree.
+// `files` are copied from this repository into both; `config` is the committed `.github/apm/config.yml` (default: this
+// repository's own, which declares the APM capture); `write` adds or changes files of the base commit only.
+function commitBase(s, { files = ["client", "shared", "scripts/screenshots", "package.json"], config = fs.readFileSync(".github/apm/config.yml", "utf8"), write = {}, record = true } = {}) {
+  const git = (...args) => execFileSync("git", ["-C", s.root, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
+  for (const file of files) {
+    fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
+    fs.cpSync(file, path.join(s.root, file), { recursive: true });
+  }
+  fs.mkdirSync(path.join(s.root, ".github/apm"), { recursive: true });
+  fs.writeFileSync(path.join(s.root, ".github/apm/config.yml"), config);
+  for (const [file, text] of Object.entries(write)) {
+    for (const dir of [s.root, s.worktree]) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), text);
+    }
+  }
+  git("init", "-q", "-b", "main");
+  git("add", "-f", ".github", ...new Set([...files, ...Object.keys(write)].map((f) => f.split("/")[0])));
+  git("commit", "-q", "-m", "base");
+  const sha = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", sha);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  if (record) writeRepoBase(s.dir, { branch: "main", sha });
+  return { git, sha };
+}
+
 const answers = (dir) => readEvents(dir).filter((e) => e.kind === "permission.answer");
 
 for (const [provider, name, input] of [
@@ -73,18 +100,7 @@ for (const [provider, name, input] of [
 ]) {
   test(`#2468: ${provider} delivers one answer only for the same live capture (${input.command})`, async (t) => {
     const s = setup(t);
-    const git = (...args) => execFileSync("git", ["-C", s.root, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
-    for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
-      fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
-      fs.cpSync(file, path.join(s.root, file), { recursive: true });
-    }
-    git("init", "-q", "-b", "main");
-    git("add", "-f", "client", "shared", "scripts", "package.json");
-    git("commit", "-q", "-m", "base");
-    const sha = git("rev-parse", "HEAD");
-    git("update-ref", "refs/remotes/origin/main", sha);
-    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-    writeRepoBase(s.dir, { branch: "main", sha });
+    commitBase(s);
     const subject = Array.isArray(input.command) ? input.command.join(" ") : input.command;
     const q = { id: HOOK.id, name, kind: "tool", input };
     s.seedRun([q], { provider, ask: { subject } });
@@ -113,18 +129,7 @@ for (const [provider, name, input] of [
 
 test("#2829: capture gate refuses allow when scripts/screenshots/frames.json differs from repo-base", async (t) => {
   const s = setup(t);
-  const git = (...args) => execFileSync("git", ["-C", s.root, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
-  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
-    fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
-    fs.cpSync(file, path.join(s.root, file), { recursive: true });
-  }
-  git("init", "-q", "-b", "main");
-  git("add", "-f", "client", "shared", "scripts", "package.json");
-  git("commit", "-q", "-m", "base");
-  const sha = git("rev-parse", "HEAD");
-  git("update-ref", "refs/remotes/origin/main", sha);
-  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-  writeRepoBase(s.dir, { branch: "main", sha });
+  commitBase(s);
   const input = { command: "npm run screenshots -- --out .apm/tmp/after" };
   const q = { id: HOOK.id, name: "Bash", kind: "tool", input };
   s.seedRun([q], { provider: "claude", ask: { subject: input.command } });
@@ -746,4 +751,116 @@ test("#2469 AC-2: supervisor answer refuses allow for screencapture with escapes
   assert.equal(res.answer, "deny");
   assert.equal(s.responses.length, 1);
   assert.equal(s.responses[0].response.behavior, "deny");
+});
+
+// The capture command, the trusted sources and the options come from `verification[].capture` at the recorded base.
+const entryYaml = (capture, extra = "") => `verification:\n  - name: screenshots\n    paths: ["web/**"]\n    artifact: shots\n    command: ${capture.command}\n${extra}${capture.block}`;
+const captureBlock = (command, sources, flags = []) => ({ command, block: `    browser: true\n    capture:\n      command: ${command}\n      sources: ${JSON.stringify(sources)}\n      flags: ${JSON.stringify(flags)}\n` });
+const SH = { "scripts/screenshots.sh": "#!/bin/sh\necho shot\n", "web/app.js": "export const x = 1;\n" };
+
+test("#2834 AC-4: a non-APM layout passes when its declared sources equal the base and is refused when one differs", async (t) => {
+  const s = setup(t);
+  commitBase(s, { files: [], write: SH, config: entryYaml(captureBlock("./scripts/screenshots.sh", ["scripts/screenshots.sh", "web/**"])) });
+  const input = { command: "./scripts/screenshots.sh --out .apm/tmp/after" };
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input };
+  s.seedRun([q], { ask: { subject: input.command } });
+  for (const file of ["scripts/screenshots.sh", "web/app.js"]) {
+    const wt = path.join(s.worktree, file);
+    const original = fs.readFileSync(wt, "utf8");
+    fs.writeFileSync(wt, `${original}// changed\n`);
+    await assert.rejects(s.call({}), /screen capture/, file);
+    fs.writeFileSync(wt, original);
+  }
+  fs.writeFileSync(path.join(s.worktree, "web/extra.js"), "y");
+  await assert.rejects(s.call({}), /screen capture/, "an extra source file");
+  fs.unlinkSync(path.join(s.worktree, "web/extra.js"));
+  fs.symlinkSync(path.join(s.worktree, "web/app.js"), path.join(s.worktree, "web/link.js"));
+  await assert.rejects(s.call({}), /screen capture/, "a link");
+  fs.unlinkSync(path.join(s.worktree, "web/link.js"));
+  assert.equal(s.responses.length, 0);
+  await s.call({});
+  assert.equal(s.responses.length, 1);
+});
+
+test("#2834 AC-3: a branch-side change to capture, or no recorded base, does not widen the gate", async (t) => {
+  const s = setup(t);
+  commitBase(s);
+  // The worktree carries a widened declaration: a new flag and a new source. The gate reads only the base commit.
+  const wide = fs.readFileSync(".github/apm/config.yml", "utf8").replace('flags: ["--views"', 'flags: ["--ref", "--views"');
+  fs.mkdirSync(path.join(s.worktree, ".github/apm"), { recursive: true });
+  fs.writeFileSync(path.join(s.worktree, ".github/apm/config.yml"), wide);
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: "npm run screenshots -- --ref main" } };
+  s.seedRun([q], { ask: { subject: q.input.command } });
+  await assert.rejects(s.call({}), /screen capture/);
+  // A source file that only the branch declares stays unchecked, so the declared ones still decide.
+  const shared = path.join(s.worktree, "shared", fs.readdirSync(path.join(s.worktree, "shared")).find((f) => fs.statSync(path.join(s.worktree, "shared", f)).isFile()));
+  fs.appendFileSync(shared, "\n// branch\n");
+  q.input = { command: "npm run screenshots" };
+  s.seedRun([q], { run: "run-2", agentId: "worker-2", ask: { subject: q.input.command } });
+  await assert.rejects(s.call({ run: "run-2" }), /screen capture/);
+  assert.equal(s.responses.length, 0);
+});
+
+test("#2834 AC-3: no recorded base gives the refusal", async (t) => {
+  const s = setup(t);
+  commitBase(s, { record: false });
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: "npm run screenshots" } };
+  s.seedRun([q], { ask: { subject: q.input.command } });
+  await assert.rejects(s.call({}), /screen capture/);
+  assert.equal(s.responses.length, 0);
+});
+
+test("#2834 AC-5: a base config with no capture declaration, or a capture on an entry that is not browser: true, gets the refusal", async (t) => {
+  const plain = fs.readFileSync(".github/apm/config.yml", "utf8").replace(/ {4}# How the Autopilot[\s\S]*?flags: \[[^\]]*\]\n/, "");
+  assert.doesNotMatch(plain, /capture:/);
+  const s = setup(t);
+  commitBase(s, { config: plain });
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: "npm run screenshots" } };
+  s.seedRun([q], { ask: { subject: q.input.command } });
+  await assert.rejects(s.call({}), /screen capture/);
+  const s2 = setup(t);
+  commitBase(s2, { config: fs.readFileSync(".github/apm/config.yml", "utf8").replace("    command: npm run screenshots\n    browser: true\n", "    command: npm run screenshots\n") });
+  s2.seedRun([q], { ask: { subject: q.input.command } });
+  await assert.rejects(s2.call({}), /screen capture/);
+  assert.equal(s.responses.length + s2.responses.length, 0);
+});
+
+test("#2834 AC-6: the entry that init --propose prints passes the gate once it is in the base config with matching files", async (t) => {
+  const { proposeBaseline } = await import("../workflow/lib/stack.mjs");
+  const { default: YAML } = await import("yaml");
+  const ui = fs.mkdtempSync(path.join(os.tmpdir(), "apm-propose-"));
+  t.after(() => fs.rmSync(ui, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(ui, "web"));
+  fs.writeFileSync(path.join(ui, "web/app.js"), "x");
+  fs.writeFileSync(path.join(ui, "package.json"), JSON.stringify({ name: "x", dependencies: { react: "18.0.0" } }));
+  const [entry] = proposeBaseline(ui).verification;
+  assert.equal(entry.browser, true);
+  assert.deepEqual(entry.capture, { command: "npm run screenshots", sources: ["web/**", "scripts/screenshots/**"], flags: [] });
+  const s = setup(t);
+  commitBase(s, {
+    files: [],
+    config: YAML.stringify({ verification: [entry] }),
+    write: { "package.json": JSON.stringify({ scripts: { screenshots: "node scripts/screenshots/run.mjs" } }), "scripts/screenshots/run.mjs": "//\n", "web/app.js": "x" },
+  });
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: "npm run screenshots -- --out .apm/tmp/after" } };
+  s.seedRun([q], { ask: { subject: q.input.command } });
+  await s.call({});
+  assert.equal(s.responses.length, 1);
+});
+
+test("#2834: an npm script that differs from the base, or a lifecycle script, is refused", async (t) => {
+  const s = setup(t);
+  commitBase(s);
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: "npm run screenshots" } };
+  s.seedRun([q], { ask: { subject: q.input.command } });
+  const file = path.join(s.worktree, "package.json");
+  const original = fs.readFileSync(file, "utf8");
+  const pkg = JSON.parse(original);
+  for (const scripts of [{ ...pkg.scripts, screenshots: "node scripts/screenshots/run.mjs --x" }, { ...pkg.scripts, prescreenshots: "id" }, { ...pkg.scripts, postscreenshots: "id" }]) {
+    fs.writeFileSync(file, JSON.stringify({ ...pkg, scripts }));
+    await assert.rejects(s.call({}), /screen capture/);
+  }
+  fs.writeFileSync(file, original);
+  await s.call({});
+  assert.equal(s.responses.length, 1);
 });

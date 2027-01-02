@@ -112,6 +112,11 @@ verification:
       works for every view, `agents` included (`--views agents --ref origin/main`)
     command: npm run screenshots
     browser: true
+    # How the Autopilot capture gate recognizes this capture. Read from the default branch only.
+    capture:
+      command: npm run screenshots
+      sources: ["scripts/screenshots/**", "client/**", "shared/**"]
+      flags: ["--views", "--scenarios", "--themes", "--sizes", "--states"]
   - name: motion
     browser: true
     paths: ["client/**", "docs/design/**"]

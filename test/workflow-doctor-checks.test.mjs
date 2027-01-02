@@ -44,6 +44,20 @@ test("commandsTestCheck: an empty or blank commands.test is one warning with the
   assert.match(set.detail, /go test \.\/\.\.\./);
 });
 
+test("#2834 AC-5: verificationCaptureCheck warns and names the key for a browser entry with no capture", async () => {
+  const { verificationCaptureCheck } = await import("../workflow/lib/doctor.mjs");
+  assert.equal(verificationCaptureCheck({}), null);
+  assert.equal(verificationCaptureCheck({ verification: [{ name: "a", browser: false }] }), null);
+  const entry = { name: "ok", browser: true, capture: { command: "npm run x", sources: ["a"] } };
+  const warn = verificationCaptureCheck({ verification: [{ name: "shots", browser: true }, entry] });
+  assert.equal(warn.id, "verification.capture");
+  assert.equal(warn.ok, false);
+  assert.equal(warn.level, "warn");
+  assert.match(warn.detail, /shots has browser: true and no capture key/);
+  assert.match(warn.fix, /init --propose/);
+  assert.equal(verificationCaptureCheck({ verification: [entry] }).ok, true);
+});
+
 test("verificationUiCheck: a web UI with no matching verification entry is a warning naming init --propose; a match or no UI passes (#2070 AC-3)", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-vui-"));
   try {

@@ -78,6 +78,16 @@ export function verificationUiCheck(config, root) {
   return check("verification.ui", false, `web UI at ${uncovered.join(", ")} has no verification entry: a change there has no allowed capture command for screenshots`, "run `apm-flow init --propose` and add the proposed verification entry to .github/apm/config.yml by PR", "warn");
 }
 
+// verification.capture: a `browser: true` entry with no `capture` block gets no Autopilot approval for its capture (the
+// supervisor gate refuses it). A warning that names the key and the fix; no result when no entry sets `browser: true`.
+export function verificationCaptureCheck(config) {
+  const entries = Array.isArray(config?.verification) ? config.verification : [];
+  const missing = entries.filter((e) => e?.browser === true && !e.capture).map((e) => e.name);
+  if (!entries.some((e) => e?.browser === true)) return null;
+  if (!missing.length) return check("verification.capture", true, "every browser verification entry declares capture", "", "warn");
+  return check("verification.capture", false, `verification entry ${missing.join(", ")} has browser: true and no capture key: the Autopilot capture gate refuses its capture command`, "run `apm-flow init --propose` and add the capture block (command, sources, flags) to the entry in .github/apm/config.yml by PR", "warn");
+}
+
 // session-tmp: the temporary folders of ended provider sessions that `cleanup --session-tmp` can remove (session-tmp.mjs).
 // A warning only. No result for a probe without `sessionTmp` and for a read that throws.
 export function sessionTmpCheck(p) {

@@ -237,8 +237,10 @@ const SCREENSHOT_ARTIFACT = "labeled Before and After screenshots of the views t
 function proposeVerification(root, stacks) {
   const paths = detectWebUi(root);
   if (!paths.length) return [];
-  const command = stacks.some((s) => s.stack === "npm" && !s.dir) ? "npm run screenshots" : "./scripts/screenshots.sh";
-  return [{ name: "screenshots", paths, artifact: SCREENSHOT_ARTIFACT, command }];
+  const npm = stacks.some((s) => s.stack === "npm" && !s.dir);
+  const command = npm ? "npm run screenshots" : "./scripts/screenshots.sh";
+  const sources = npm ? [...paths, "scripts/screenshots/**"] : ["scripts/screenshots.sh", ...paths];
+  return [{ name: "screenshots", paths, artifact: SCREENSHOT_ARTIFACT, command, browser: true, capture: { command, sources, flags: [] } }];
 }
 
 function proposePermissions(root, stacks) {
@@ -270,7 +272,9 @@ export const NO_STACK = "No stack detected (no go.mod, pom.xml, build.gradle, pa
 function formatVerification(entries, repoConfig = REPO_CONFIG_PATH) {
   const out = [`Proposed verification entry (printed only; add it to ${repoConfig} by PR when you choose it):`];
   for (const v of entries) {
-    out.push(`  name: ${v.name}`, `  paths: ${v.paths.join(", ")}`, `  command: ${v.command}`, `  artifact: ${v.artifact}`);
+    out.push(`  name: ${v.name}`, `  paths: ${v.paths.join(", ")}`, `  command: ${v.command}`, `  artifact: ${v.artifact}`, `  browser: ${v.browser}`);
+    out.push(`  capture:`, `    command: ${v.capture.command}`, `    sources: ${v.capture.sources.join(", ")}`, `    flags: [${v.capture.flags.join(", ")}]`);
+    out.push(`  The \`capture\` block tells the Autopilot capture gate which files must equal the default branch. The gate reads it from the default branch only.`);
     out.push(`  The repository must add the capture script or command that \`${v.command}\` names. The command and the artifact text are placeholders.`);
   }
   return out;
