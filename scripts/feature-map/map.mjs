@@ -122,6 +122,7 @@ export const GROUPS = [
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
   { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProvidersPanel", sheets: [["Profile picker", '{t("engine.providers.title")}']], controls: [["Run settings", '{t("engine.providers.runSettingsA11y", { repo })}'], ["Active profile", '{t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name })}']] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "AutoSwitch", controls: [["Auto switch", "{label}"]] },
+  { view: "Machine page", file: "ProvidersPanel.tsx", component: "StateIndicator", controls: [["Provider state indicator", "{ind.a11y}"]] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdButtons", controls: [["Threshold (Session or Week)", '{t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, zone) })}']] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdBack", controls: [["Threshold slider (Session or Week)", "{t(SLIDER_A11Y[field])}"], ["Cancel threshold edit", '{t("engine.thresholds.cancel")}'], ["Save thresholds", "{t(doneWord(saving, failed))}"]] },
   { view: "Supervisor today", file: "SupervisorDay.tsx", component: "SupervisorDay", controls: [["Open defect list", '{t("supervisor.day.summary", { figures: supervisorFigures(day).map((f) => `${f.value} ${t(f.labelKey).toLowerCase()}`).join(", ") })}']] },
@@ -477,8 +478,7 @@ export const GROUPS = [
 // out of FEATURES. When the client adds a control, move its name to GROUPS and remove it here: the test fails while a
 // name is in both.
 export const PROPOSED = [
-  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry supervisor day"] },
-];
+  { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry supervisor day"] },];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.
 export const FEATURES = GROUPS.flatMap((g) => [

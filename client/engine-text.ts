@@ -3,7 +3,7 @@ import type { EngineStatus, ProviderBlock } from "../shared/contracts.ts";
 
 import { isQuotaPause, probeHeld, probeOf, providerMode, type RuntimeEntry } from "../shared/panel.ts";
 import { whenText } from "./follow-ups.ts";
-import { dialReset, quotaDials, resetIn, sameInstant } from "../shared/quota-gauge.ts";
+import { quotaDials, sameInstant } from "../shared/quota-gauge.ts";
 import type { MessageKey } from "./i18n/catalogs/en.ts";
 
 export type Translate = (key: MessageKey, values?: Record<string, string | number>) => string;
@@ -86,55 +86,96 @@ export function resumeArgs(stoppedRuns: StoppedRun[], dropped: Record<string, bo
   return { pause: false, restartStopped, dropRuns: restartStopped ? dropIds : undefined };
 }
 
-// The accessible label for the corner running indicator, or null when the indicator stays hidden.
-export function runningIndicatorLabel(count: number, t: Translate): string | null {
-  if (count <= 0) return null;
-  return t("engine.provider.runsOnIt", { count });
-}
+export type IndicatorTone = "green" | "yellow" | "red" | "gray";
+// The state indicator of a provider card (docs/design.md 15.2, 15.3). tone: the dot colour. hollow: the quota figures are
+// unknown. turning: runs run on the provider. count: the runs that wait for quota on yellow and red, else the runs on it.
+// state: the bold first line of the tooltip. lines: its facts, in the order of 15.3. a11y: the state and facts in words.
+export type Indicator = { tone: IndicatorTone; hollow: boolean; turning: boolean; count: number; state: string; lines: string[]; a11y: string };
 
-// The caption under the quota indicators. The recovery countdown shows one time: under a dial when a dial reset is the same
-// instant as the recovery time (the caption then keeps only the reason), else in the caption.
-export function providerMeta(x: ProviderBlock, now: number, t: Translate, inheritedTarget?: string) {
-  const gate = !x.pause && x.status?.available === false ? x.status : null;
-  const recoveryAt = typeof x.pause?.until === "string" ? x.pause.until : gate?.resetsAt ?? null;
-  if (probeHeld(x)) {
-    const probe = probeOf(x);
-    const text = [t("engine.provider.probeCaption"), probe?.issue != null && `#${probe.issue}`, probe?.awaiting === "permission" && t("engine.provider.probePermission")].filter(Boolean).join(" · ");
-    return { text, warning: true, recoveryAt: null };
+// `key` is the tile's provider; guardOff: the quota guard of the card is off. Times show in the board time zone.
+export function providerIndicator(x: ProviderBlock, key: string, now: number, t: Translate, opts: { timeZone?: string; locale?: string; guardOff?: boolean } = {}): Indicator {
+  const future = (iso: string | null | undefined) => (typeof iso === "string" && Date.parse(iso) > now ? iso : null);
+  const resets = (iso: string | null | undefined) => {
+    const at = future(iso);
+    return at ? [t("engine.indicator.resets", { time: whenText(at, opts.timeZone, opts.locale) })] : [];
+  };
+  const auto = t("engine.indicator.auto");
+  const running = x.running.length;
+  const waiting = x.waiting?.length ?? 0;
+  const dials = quotaDials(x);
+  const hollow = !dials.length || !!x.quota?.error;
+  let tone: IndicatorTone;
+  let state: string[];
+  let from: string[] = [];
+  let reset: string[] = [];
+  let probe: string[] = [];
+  // One state wins, in this order (docs/design.md 15.2): Off, not in profile, recovery check, quota pause, quota wall,
+  // green. The winner gives the colour, the state line and the count. Hollow adds to any colour.
+  if (providerMode(x.pause) === "off") {
+    tone = "gray";
+    const until = future(typeof x.pause?.until === "string" ? x.pause.until : null);
+    state = [until ? t("engine.indicator.offUntil", { time: whenText(until, opts.timeZone, opts.locale) }) : t("engine.indicator.off")];
+    // a pool tile that inherits the pause of its base names the base
+    from = [
+      ...(x.pause?.provider && x.pause.provider !== key ? [t("engine.indicator.from", { base: x.pause.provider })] : []),
+      ...(x.pause?.reason ? [t("engine.indicator.reason", { reason: x.pause.reason })] : []),
+    ];
+  } else if (!x.allowed) {
+    // the engine gives this provider no work in this repository, so a pause or a wall of it changes nothing here
+    tone = "gray";
+    state = [auto, t("engine.indicator.notInProfile")];
+  } else if (probeHeld(x)) {
+    tone = "yellow";
+    state = [auto, t("engine.indicator.probe")];
+    const p = probeOf(x);
+    probe = [...(p?.issue != null ? [t("engine.indicator.probeRun", { issue: p.issue })] : []), ...(p?.awaiting === "permission" ? [t("engine.indicator.probePermission")] : [])];
+  } else if (isQuotaPause(x.pause)) {
+    tone = "yellow";
+    const until = typeof x.pause?.until === "string" ? x.pause.until : null;
+    // a pause that ends with the weekly window is the weekly threshold pause; any other quota pause is the session one
+    const weekly = dials.some((d) => sameInstant(d.weekly?.resetsAt, until));
+    state = [auto, t(weekly ? "engine.indicator.weekPause" : "engine.indicator.quotaPause")];
+    reset = resets(until);
+  } else if (x.status?.available === false) {
+    tone = "red";
+    state = [auto, t("engine.indicator.wall")];
+    reset = resets(x.status.resetsAt);
+  } else {
+    tone = "green";
+    state = [auto, t(hollow ? "engine.indicator.quotaUnknown" : "engine.indicator.normal")];
   }
-  if (x.pause || gate) {
-    const quotaLimit = t("engine.provider.quotaLimit");
-    const reason = isQuotaPause(x.pause) ? quotaLimit : x.pause?.reason || gate?.detail || (gate ? quotaLimit : null);
-    const onDial = quotaDials(x).some((d) => sameInstant(dialReset(d), recoveryAt));
-    const countdown = onDial || (recoveryAt && Date.parse(recoveryAt) <= now) ? null : resetIn(recoveryAt, now);
-    const scope = reason && inheritedTarget ? `${reason} (${inheritedTarget})` : reason ?? inheritedTarget;
-    return { text: [scope, countdown && t("engine.provider.left", { time: countdown })].filter(Boolean).join(" · "), warning: true, recoveryAt };
-  }
+  const lines = [
+    ...from,
+    ...reset,
+    ...(running ? [t("engine.indicator.runs", { count: running })] : []),
+    ...(waiting ? [t("engine.indicator.waiting", { count: waiting })] : []),
+    ...probe,
+    ...(x.quota?.error ? [t("engine.indicator.readFailed", { error: x.quota.error })] : []),
+    ...(opts.guardOff ? [t("engine.thresholds.noAutoPause")] : []),
+  ];
+  const count = tone === "yellow" || tone === "red" ? waiting : running;
   return {
-    text: [!x.allowed && t("engine.provider.notInProfile"), x.quota?.error && t("engine.provider.quotaError", { error: x.quota.error })].filter(Boolean).join(" · "),
-    warning: !x.allowed && x.running.length > 0,
-    recoveryAt,
+    tone, hollow, turning: running > 0, count, state: state.join(" · "), lines,
+    a11y: t("engine.indicator.a11y", { key, parts: [...state, ...lines].join(t("engine.indicator.sep")) }),
   };
 }
 
-// The status line under a provider's Auto / Off control. Auto reads Normal or Quota pause with the reset time; Off reads Off
-// with the expiry of a timed pause, and a pause with an expiry never reads as Auto. Times show in the board time zone.
-export function providerState(x: ProviderBlock, now: number, t: Translate, opts: { timeZone?: string; locale?: string; inheritedTarget?: string } = {}) {
-  const meta = providerMeta(x, now, t, opts.inheritedTarget);
-  const at = (iso: string) => whenText(iso, opts.timeZone, opts.locale);
-  const scope = opts.inheritedTarget ? `(${opts.inheritedTarget})` : null;
-  if (providerMode(x.pause) === "off") {
-    const until = typeof x.pause?.until === "string" && Date.parse(x.pause.until) > now ? x.pause.until : null;
-    const label = until ? t("engine.provider.stateOffUntil", { time: at(until) }) : t("engine.provider.stateOff");
-    return { mode: "off" as const, text: [label, x.pause?.reason, scope].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
-  }
-  if (probeHeld(x)) return { mode: "auto" as const, text: [t("engine.provider.stateProbe"), scope].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
-  if (x.pause || x.status?.available === false) {
-    const reset = meta.recoveryAt && Date.parse(meta.recoveryAt) > now ? meta.recoveryAt : null;
-    const label = reset ? t("engine.provider.stateQuotaReset", { time: at(reset) }) : t("engine.provider.stateQuotaPause");
-    return { mode: "auto" as const, text: [label, scope].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
-  }
-  return { mode: "auto" as const, text: [t("engine.provider.stateNormal"), meta.text].filter(Boolean).join(" · "), warning: meta.warning, recoveryAt: meta.recoveryAt };
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+// The exhaustion estimate in one unit, rounded down: "2d", "3h", "11m" (at least 1m).
+export function estimateText(ms: number): string {
+  if (ms >= DAY) return `${Math.floor(ms / DAY)}d`;
+  if (ms >= HOUR) return `${Math.floor(ms / HOUR)}h`;
+  return `${Math.max(1, Math.floor(ms / MINUTE))}m`;
+}
+
+// Line 1 under the speed gauge (docs/design.md 15.4): the exhaustion estimate; "Lasts to reset" when the speed is above zero
+// and every window resets first (no estimate); "No speed" when the speed is zero or unknown. muted: the line reads muted.
+export function speedLine(perMinute: number | null | undefined, estimateMs: number | null, t: Translate): { text: string; muted: boolean } {
+  if (!(perMinute != null && perMinute > 0)) return { text: t("engine.provider.noSpeed"), muted: true };
+  if (estimateMs == null) return { text: t("engine.provider.lastsReset"), muted: false };
+  return { text: t("engine.provider.estimate", { time: estimateText(estimateMs) }), muted: false };
 }
 
 // What the Auto / Off control shows and does for one tile (`key` is the tile's provider). Auto lifts the person's pause, also

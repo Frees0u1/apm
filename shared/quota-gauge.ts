@@ -82,10 +82,10 @@ export function ringText(r: Ring, spent = false): string {
   return `${word} ${left}${r.kind === "weekly" && spent ? ", used up" : r.remainingPercent != null && r.tone === "danger" ? ", unusable" : ""}`;
 }
 
-// The row under the dial: "fable: 62% left", "fable: –" when its usage is unknown; null without a Fable window.
+// The row under the dial: "fable: 62%" (the percent left, with no word), "fable: –" when its usage is unknown; null without a Fable window.
 export function fableRow(d: Dial): string | null {
   if (!d.fable) return null;
-  return `fable: ${d.fable.remainingPercent == null ? "–" : `${Math.round(d.fable.remainingPercent)}% left`}`;
+  return `fable: ${d.fable.remainingPercent == null ? "–" : `${Math.round(d.fable.remainingPercent)}%`}`;
 }
 
 // Time left to a reset in the shortest form: "2d 3h", "4h 20m", "35min". Rounded up to whole minutes, at least 1min.

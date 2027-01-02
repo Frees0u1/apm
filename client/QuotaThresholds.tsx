@@ -8,7 +8,7 @@ import type { ThresholdField } from "./answered";
 import { useT } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { HAIRLINE, PercentSlider, Press, Spinner, useUi } from "./kit";
-import { FLIP_FADE_MS, FLIP_IN, FLIP_OUT, FLIP_PERSPECTIVE, reduced, SAVED_FADE_MS, SAVED_HOLD_MS, springTo, useAnimatedValue } from "./motion";
+import { FLIP_FADE_MS, FLIP_IN, FLIP_OUT, FLIP_PERSPECTIVE, reduced, SAVED_FADE_MS, SAVED_HOLD_MS, useAnimatedValue } from "./motion";
 import { autoSwitchColors, sourceMark, sourceText, THRESHOLD_FIELDS } from "./thresholds";
 import { TABULAR, optical, radius, space, type } from "./tokens";
 import { useLatest } from "./useLatest";
@@ -201,29 +201,22 @@ export function FlipCard({ flipped, front, back, onTurned, style }: { flipped: b
   );
 }
 
-// The Auto switch of a provider card (docs/design.md 14.2): on runs Auto, off runs Off. The size of the board `Switch`
-// (a 36 by 20 track, a 16 thumb): on is the green track, off a grey one. The thumb slides on `snap`, at once with reduced motion.
+// The Auto switch of a provider card (docs/design.md 15.1): an 18 px track with a 12 px thumb and the word on the track. Auto:
+// a filled green track, the word on the left, the thumb on the right. Off: an outlined grey track, the thumb on the left, the
+// word on the right in the muted colour. The width follows the word, so the switch redraws at once on a press (15.5).
 export function AutoSwitch({ on, label, hint, disabled, onPress }: { on: boolean; label: string; hint: string; disabled: boolean; onPress(): void }) {
-  const { c, reduceMotion } = useUi();
+  const { c } = useUi();
+  const t = useT();
   const colors = autoSwitchColors(c);
-  const x = useAnimatedValue(on ? 16 : 0);
-  const k = useAnimatedValue(on ? 1 : 0);
-  const mounted = useRef(false);
-  useEffect(() => {
-    const to = on ? 16 : 0;
-    if (!mounted.current || reduced("translate", reduceMotion)) x.setValue(to);
-    else springTo(x, to, "snap");
-    if (!mounted.current) k.setValue(on ? 1 : 0);
-    else Animated.timing(k, { toValue: on ? 1 : 0, duration: 200, useNativeDriver: false }).start();
-    mounted.current = true;
-  }, [on, reduceMotion, x, k]);
   return (
     <Press accessibilityRole="switch" accessibilityLabel={label} accessibilityHint={hint} aria-checked={on} accessibilityState={{ checked: on }}
-      disabled={disabled} hover={false} hitSlop={{ top: 10, bottom: 10, left: 4, right: 4 }} onPress={onPress}
-      style={{ minHeight: 24, justifyContent: "center", marginRight: -space[1] / 2 }}>
-      <Animated.View style={{ width: 36, height: 20, borderRadius: radius.pill, padding: HAIRLINE * 2, justifyContent: "center", backgroundColor: k.interpolate({ inputRange: [0, 1], outputRange: [colors.off, colors.on] }) }}>
-        <Animated.View style={{ width: 16, height: 16, borderRadius: radius.pill, backgroundColor: on ? colors.onInk : colors.offThumb, transform: [{ translateX: x }] }} />
-      </Animated.View>
+      disabled={disabled} hover={false} hitSlop={{ top: 13, bottom: 13, left: 4, right: 4 }} onPress={onPress}
+      style={{ minHeight: 24, justifyContent: "center" }}>
+      <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+        style={{ height: 18, flexDirection: on ? "row" : "row-reverse", alignItems: "center", gap: optical, paddingLeft: on ? space[1] + optical : optical, paddingRight: on ? optical : space[1] + optical, borderRadius: radius.pill, borderWidth: HAIRLINE, borderColor: on ? colors.on : colors.off, backgroundColor: on ? colors.on : "transparent" }}>
+        <Text style={{ ...type.caption, fontWeight: "600", color: on ? colors.onInk : c.foregroundMuted }}>{t(on ? "engine.providers.switchAuto" : "engine.providers.switchOff")}</Text>
+        <View style={{ width: 12, height: 12, borderRadius: radius.pill, backgroundColor: on ? colors.onInk : colors.off }} />
+      </View>
     </Press>
   );
 }

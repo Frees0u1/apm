@@ -118,7 +118,7 @@ test("the reset is the centre ring's: the session's, the weekly's when it runs o
 });
 
 test("the Fable row says what is left, or a dash; no row without a Fable window", () => {
-  assert.equal(fableRow(quotaDials(block([FABLE, win("5h", "Session", 1)]))[0]), "fable: 62% left");
+  assert.equal(fableRow(quotaDials(block([FABLE, win("5h", "Session", 1)]))[0]), "fable: 62%", "no visible word left (#2876)");
   assert.equal(fableRow(quotaDials(block([win("weekly_model_fable", "Weekly · Fable", null)]))[0]), "fable: –");
   assert.equal(fableRow(quotaDials(block([win("5h", "Session", 1)]))[0]), null);
 });
@@ -199,7 +199,7 @@ test("no dial draws a ring label; the caption kind names the window of the centr
   assert.equal(dialCentreKind(sessionOnly), "session");
   const [fable] = quotaDials(block([win("5h", "Session", 20), win("7d", "Weekly", 50), FABLE]));
   assert.equal(dialCentreKind(fable), dialCentreKind(two), "a Fable window never takes the centre");
-  assert.equal(fableRow(fable), "fable: 62% left", "the Fable row is unchanged");
+  assert.equal(fableRow(fable), "fable: 62%", "the Fable row is unchanged");
   assert.equal(dialCentre(fable), dialCentre(two), "the centre figure is unchanged");
 });
 

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { t } from "../client/i18n/index.ts";
-import { providerMeta, providerState, quietRow } from "../client/engine-text.ts";
+import { providerIndicator, quietRow } from "../client/engine-text.ts";
 import { inFlightFacts } from "../client/in-flight.ts";
 import { engineChips } from "../shared/engine-chips.ts";
 import { ENGLISH, renderMessage, type Translate } from "../shared/i18n/render.mjs";
@@ -63,8 +63,7 @@ test("AC-3: an older engine sends only the detail string, and the board still sh
   assert.equal(engineHeader(status([p]), NOW).line, "quota recovery check: claude · check in progress");
   assert.deepEqual(providerWord(p as never), { text: "checking quota", tone: "warning" });
   assert.deepEqual(providerWord(p as never, zh), { text: "额度检查中", tone: "warning" });
-  assert.equal(providerMeta(p as never, NOW, t).text, "Quota recovery check");
-  assert.equal(providerState(p as never, NOW, t).text, "Recovery check");
+  assert.equal(providerIndicator(p as never, "claude", NOW, t).state, "Auto · Recovery check");
   // The shape an older engine sends (kind "threshold") and a kind-less gate both count as a probe. Another detail does not.
   assert.equal(p.status.kind, "threshold");
   assert.equal(probeHeld({ ...p, status: { ...p.status, kind: null } } as never), true);
@@ -72,13 +71,13 @@ test("AC-3: an older engine sends only the detail string, and the board still sh
   assert.equal(probeHeld({ ...p, status: { ...p.status, detail: "5h 95% >= 90%" } } as never), false);
 });
 
-test("provider tile: caption and status line name the probe, the issue and a permission wait", () => {
+test("provider card: the state indicator is yellow for the probe, not red, and its tooltip names the issue and a permission wait (#2876)", () => {
   const p = probing(fact({ awaiting: "permission" }));
-  assert.equal(providerMeta(p as never, NOW, t).text, "Quota recovery check · #2600 · waiting for permission");
-  assert.equal(providerState(p as never, NOW, t).text, "Recovery check");
+  const ind = providerIndicator(p as never, "claude", NOW, t);
+  assert.deepEqual([ind.tone, ind.state, ind.lines], ["yellow", "Auto · Recovery check", ["Probe run #2600", "Waits for permission"]]);
   assert.equal(providerWord(p as never).text, "checking quota");
-  // A real quota gate keeps its words.
-  assert.equal(providerState(quotaOnly() as never, NOW, t).text, "Quota pause");
+  // A real quota gate with no pause is the quota wall.
+  assert.deepEqual([providerIndicator(quotaOnly() as never, "codex", NOW, t).tone, providerIndicator(quotaOnly() as never, "codex", NOW, t).state], ["red", "Auto · Quota wall"]);
   assert.deepEqual(providerWord(quotaOnly() as never), { text: "paused · quota", tone: "warning" });
 });
 

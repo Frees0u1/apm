@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-167 views, 436 sites.
+168 views, 437 sites.
 
 ## Board
 
@@ -411,6 +411,14 @@ Component `AutoSwitch` in `client/QuotaThresholds.tsx`.
 | Name | Kind |
 |---|---|
 | Machine page › Auto switch | control |
+
+## Machine page
+
+Component `StateIndicator` in `client/ProvidersPanel.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Provider state indicator | control |
 
 ## Machine page
 

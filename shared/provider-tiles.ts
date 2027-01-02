@@ -71,10 +71,12 @@ export function providerTiles(
       }
       // Each tile shows its own pool's runs: an exact target match, plus runs with no recorded provider (older
       // engines) and bare-base runs, which bill the shared account behind every pool of the base.
-      const runs = provider.running.filter((r) => r.provider == null || r.provider === key || r.provider === provider.name);
+      const ownRun = (r: { provider?: string | null }) => r.provider == null || r.provider === key || r.provider === provider.name;
+      const runs = provider.running.filter(ownRun);
+      const waiting = provider.waiting?.filter(ownRun);
       return {
         key,
-        block: { ...provider, pause, quota: tileQuota, running: runs },
+        block: { ...provider, pause, quota: tileQuota, running: runs, ...(waiting ? { waiting } : {}) },
         // null: an older engine, or no entry for this key (the card shows no threshold row).
         thresholds: provider.thresholds?.[key] ?? null,
       };
