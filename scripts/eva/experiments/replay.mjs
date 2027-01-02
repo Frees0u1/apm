@@ -12,6 +12,7 @@ import { ignore } from "../../../shared/ignore.mjs";
 import { ID } from "../snapshot.mjs";
 import { atomicWrite, guardWrite } from "../fsutil.mjs";
 import { parseCase, serializeCase } from "./cases.mjs";
+import { COLLECTOR_ID as FAILURES_ID } from "../failures.mjs";
 import { replayable } from "./sources.mjs";
 
 const REPLAY_VERSION = 1;
@@ -201,16 +202,52 @@ function parseWorker(stdout) {
   }
 }
 
-// One attempt: a fresh clone, a detached checkout of `base` with hooks off, one worker child. The scratch folder is removed
-// in `finally`, also after an error or an abort.
+// The commands of a failures case, from the config of the source checkout: { setup, checks, test }. Only non-empty strings stay.
+// Returns { setup: string|null, checks: string[], test: string|null }.
+export function normalizeCommands(commands) {
+  const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const checks = Array.isArray(commands?.checks) ? commands.checks.map(str).filter((v) => v !== null) : [];
+  return { setup: str(commands?.setup), checks, test: str(commands?.test) };
+}
+
+// Exit codes of a shell whose child ended by a signal (128 + signal): SIGABRT (V8 heap abort), SIGKILL (out of memory), SIGXCPU
+// (CPU limit) and SIGXFSZ (file size limit).
+const SIGNAL_EXIT_LIMITS = Object.freeze({ 134: "memory", 137: "memory", 152: "cpuTime", 153: "disk" });
+
+// Runs the repository commands in the clone: setup, each plain check, then the test. Each command is `sh -c <command>` in the
+// clone, through runChild, so it gets the meter watch, the kernel limits, the env allowlist, the abort and the grant check.
+// A failing setup is unreplayable (no evidence either way). The first failing check or test is the failure that the case records.
+async function runCommands(ctx, c, { repo, env, tmp, cut }) {
+  const { setup, checks, test } = ctx.commands;
+  // The temp folder is inside the scratch folder, so the disk watch counts it and the cleanup removes it.
+  const cmdEnv = { ...env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
+  const cmds = [...(setup ? [{ kind: "setup", command: setup }] : []), ...checks.map((command) => ({ kind: "check", command })), ...(test ? [{ kind: "check", command: test }] : [])];
+  for (const { kind, command } of cmds) {
+    allowed(ctx);
+    const r = await runChild(ctx, "sh", ["-c", command], { cwd: repo, env: cmdEnv, repoCommand: true });
+    if (cut(r)) return cut(r);
+    if (r.code === null) return { status: "unstable", reason: "command-error" };
+    // The kernel limits reach nested processes, but the meter sees only the leader. A nested process that a limit ended makes
+    // the shell exit with 128 + signal. That is a spent limit, not a finding.
+    const limit = SIGNAL_EXIT_LIMITS[r.code];
+    if (limit) return { status: "unreplayable", reason: "budget", limit };
+    if (r.code !== 0) return kind === "setup" ? { status: "unreplayable", reason: "setup-failed" } : { status: "found", class: c.class ?? "unknown" };
+  }
+  return { status: "notFound" };
+}
+
+// One attempt: a fresh clone, a detached checkout of `base` with hooks off, then one worker child (a detector) or the repository
+// commands (a failures case). The scratch folder is removed in `finally`, also after an error or an abort.
 async function attempt(ctx, c) {
   const dir = allowed(ctx);
   const scratch = guardWrite(dir, path.join(dir, "clones", `${ctx.run}-${++ctx.n}`));
   const repo = path.join(scratch, "repo");
   const home = path.join(scratch, "home");
   const hooks = path.join(scratch, "hooks");
+  const tmp = path.join(scratch, "tmp");
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(hooks, { recursive: true });
+  fs.mkdirSync(tmp, { recursive: true });
   ctx.scratch = scratch;
   // A child that the meter stopped ends the attempt: the case is unreplayable (budget) and the run stops on that limit.
   const cut = (r) => (r.spent ? { status: "unreplayable", reason: "budget", limit: r.spent } : null);
@@ -224,6 +261,7 @@ async function attempt(ctx, c) {
     if (cut(checkout)) return cut(checkout);
     if (checkout.code !== 0) return { status: "unreplayable", reason: "base-unavailable" };
     allowed(ctx);
+    if (isFailures(c)) return await runCommands(ctx, c, { repo, env, tmp, cut });
     const args = [WORKER, JSON.stringify({ detector: c.environment.detector.id, root: repo, revision: c.base, repository: c.repository })];
     const w = await runChild(ctx, process.execPath, args, { cwd: repo, env });
     if (cut(w)) return cut(w);
@@ -245,7 +283,16 @@ function removeScratch(ctx, scratch) {
   }
 }
 
-const replayableCase = (c) => replayable({ detector: c.environment.detector.id, input: c.input.kind, class: c.class });
+// A source with classes needs a class: a 1.0 case has none, so it is "unknown" and replay refuses it.
+const replayableCase = (c) => replayable({ detector: c.environment.detector.id, input: c.input.kind, class: c.class ?? "unknown" });
+const isFailures = (c) => c.environment.detector.id === FAILURES_ID;
+
+// The reason a case has no attempt, or null. A failures case with no plain check and no test command has nothing to run.
+function notReplayable(c, cmds) {
+  const why = replayableCase(c);
+  if (why) return why;
+  return isFailures(c) && cmds.checks.length === 0 && !cmds.test ? "command-missing" : null;
+}
 
 // Writes replay.json. The gate and the signal are asked again just before the rename, so a revocation or an abort during the
 // write leaves no new file and no temp file.
@@ -319,22 +366,25 @@ async function attemptsOf(ctx, c, attempts, meter) {
 // Replays the cases of one granted repository. `cases` are replay cases (the `case` of each store entry). Returns
 // { result, written }. Throws the gate's reason when there is no grant (nothing is cloned or written) and the abort reason
 // on an abort (the scratch clone is removed and replay.json is not written).
-export async function runReplay({ env = process.env, slug, cases, sourceRoot, attempts = 2, spawn = nodeSpawn, clock = Date.now, meter = { allow: () => true }, beforeCase, signal, io, killGraceMs = DEFAULT_GRACE_MS } = {}) {
+export async function runReplay({ env = process.env, slug, cases, sourceRoot, attempts = 2, spawn = nodeSpawn, clock = Date.now, meter = { allow: () => true }, beforeCase, signal, io, killGraceMs = DEFAULT_GRACE_MS, commands } = {}) {
   allowed({ env, slug, signal });
   checkArgs(attempts, sourceRoot);
   const list = checkCases(cases, slug);
-  const ctx = { env, slug, signal, spawn, meter, scratch: null, sourceRoot: path.resolve(sourceRoot), killGraceMs, children: new Set(), run: crypto.randomBytes(4).toString("hex"), n: 0, parentEnv: process.env };
+  const cmds = normalizeCommands(commands);
+  const ctx = { commands: cmds, env, slug, signal, spawn, meter, scratch: null, sourceRoot: path.resolve(sourceRoot), killGraceMs, children: new Set(), run: crypto.randomBytes(4).toString("hex"), n: 0, parentEnv: process.env };
   const rows = [];
   const classOf = new Map();
   let stopped = null;
   let limit = null;
   for (const c of list) {
     const row = { id: c.id, pair: c.pair, split: c.split, detector: c.environment.detector.id, ref: c.input.ref, expected: c.expected };
-    const why = replayableCase(c);
+    // A failures case with no plain check and no test command has nothing to run: no clone, no beforeCase, no budget.
+    const why = notReplayable(c, cmds);
     // A case that replay cannot replay has no attempt, so its class is the stored one (unknown for an old case).
-    if (why) classOf.set(row.ref, c.class);
+    // A failures case has its stored class on every row, also after an attempt.
+    if (why || isFailures(c)) classOf.set(row.ref, c.class);
     if (why || stopped) {
-      rows.push({ ...row, outcome: "unreplayable", reason: why ?? (stopped === "yielded" ? "yielded" : "budget") });
+      rows.push({ ...row, outcome: "unreplayable", reason: why ?? stopped });
       continue;
     }
     // The caller can ask the run to give way before a case that needs a clone.

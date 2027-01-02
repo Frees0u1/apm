@@ -1,7 +1,7 @@
 // `npm run eva:replay -- --repo <owner/repo>`: replays the cases of the replay case store of one granted repository in disposable
 // clones, under finite limits (workflow/spec/report.md, "Replay command"). The first step is the gate. With no grant the command
 // prints the reason and stops: it reads no case, loads no experiment module, starts no process and makes no file. This file
-// imports only Node built-ins and the gate. The experiment modules load through import() after a yes.
+// imports only Node built-ins and the gate. The experiment modules and the config of the source checkout load through import() after a yes.
 import { spawn as nodeSpawn } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,6 +59,20 @@ const importModules = async () => {
   return { store, replay, limits };
 };
 
+// The commands that replay runs for a failures case, from the config of the source checkout (never of the clone): setup, the
+// plain checks (no `paths`) and the test command. The config loads through import() here, after the gate. A config that cannot
+// load gives no command, so a failures case is unreplayable (command-missing).
+async function readCommands(root, env) {
+  try {
+    const [{ loadConfig }, { checkEntries }] = await Promise.all([import("../../workflow/lib/config.mjs"), import("../../shared/config-schema.mjs")]);
+    const config = loadConfig(root, { env });
+    const checks = checkEntries(config.checks).filter((e) => e.paths === null).map((e) => e.command);
+    return { setup: config.commands?.setup, checks, test: config.commands?.test };
+  } catch {
+    return {};
+  }
+}
+
 // Every effect of the command. A test replaces them, so it can count them and needs no real time or process.
 const DEFAULT_DEPS = {
   env: process.env,
@@ -71,6 +85,7 @@ const DEFAULT_DEPS = {
   // Whether each child runs under the kernel limits (`ulimit`). A test with a fake spawn turns it off.
   kernelLimits: true,
   load: importModules,
+  readCommands,
   makeMeter: (mods, args) => mods.limits.createMeter(args),
   probe: null,
   timers: { setInterval, clearInterval },
@@ -148,9 +163,12 @@ async function replayRun(d, opts, mods, limits, handles) {
   }
   state.timer = watchGrant(d, opts.repo, ctl);
   const meter = d.makeMeter(mods, { env: d.env, slug: opts.repo, limits, clock: d.clock, signal: ctl.signal });
-  const run = (cmd, args, o) => trackChild(d.kernelLimits ? d.spawn(...mods.limits.limitedCommand(limits, cmd, args), o) : d.spawn(cmd, args, o));
+  // `repoCommand` marks a repository command: the library sets it, and it never reaches the real spawn.
+  const run = (cmd, args, { repoCommand = false, ...o } = {}) => trackChild(d.kernelLimits ? d.spawn(...mods.limits.limitedCommand(limits, cmd, args, { repoCommand }), o) : d.spawn(cmd, args, o));
   const beforeCase = yieldHook(d, opts.repo, limits, ctl, mods);
-  const { result } = await mods.replay.runReplay({ env: d.env, slug: opts.repo, cases, sourceRoot: opts.source ?? d.cwd, spawn: run, clock: d.clock, meter, beforeCase, signal: ctl.signal });
+  const sourceRoot = opts.source ?? d.cwd;
+  const commands = await d.readCommands(sourceRoot, d.env);
+  const { result } = await mods.replay.runReplay({ env: d.env, slug: opts.repo, cases, sourceRoot, commands, spawn: run, clock: d.clock, meter, beforeCase, signal: ctl.signal });
   d.out.write(`replayed ${result.cases.length} case(s); stopped: ${result.stopped ?? "no"}; limit: ${result.limit ?? "none"}\n`);
   return 0;
 }

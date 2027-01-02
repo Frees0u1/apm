@@ -76,7 +76,25 @@ test("not-replayed: a failure class or a detector with no replay is rejected, a 
   const out = checkIntake(input({ proposals: proposalsOf(failure, cov, proposal()) }));
   assert.deepEqual(reasons(out), ["not-replayed", "not-replayed"]);
   assert.equal(out.eligible.length, 1);
-  assert.deepEqual([...INTAKE_DETECTORS], ["doc-links", "eslint-suppressions"]);
+  assert.deepEqual([...INTAKE_DETECTORS], ["doc-links", "eslint-suppressions", "failures"]);
+});
+
+test("AC-5 (#2941): a ci-unresolved proposal passes after replay passes for its class, with revision null and no stale check", () => {
+  const failure = () => proposal({ detector: "failures", class: "ci-unresolved", kind: "diagnosis", revision: null });
+  const failRows = (over = {}) => [
+    row({ id: "f1", pair: "f2", detector: "failures", class: "ci-unresolved", outcome: "detected", ...over }),
+    row({ id: "f2", pair: "f1", detector: "failures", class: "ci-unresolved", outcome: "cleanPass" }),
+  ];
+  const replay = (over) => replayOf({ cases: [...passingRows(), ...failRows(over)] });
+  const ok = checkIntake(input({ proposals: proposalsOf(failure()), replay: replay() }));
+  assert.equal(ok.eligible.length, 1);
+  assert.deepEqual(ok.rejections, []);
+  // A failed holdout row for the class rejects it, and another class is still not replayed.
+  const bad = checkIntake(input({ proposals: proposalsOf(failure(), proposal({ detector: "failures", class: "regression", kind: "diagnosis", revision: null })), replay: replay({ outcome: "missed" }) }));
+  assert.deepEqual(reasons(bad), ["not-replayed", "replay-failed"]);
+  // A proposal with a revision still gets the stale check.
+  const stale = checkIntake(input({ proposals: proposalsOf(proposal({ detector: "failures", class: "ci-unresolved", kind: "diagnosis", revision: OLD })), replay: replay() }));
+  assert.deepEqual(reasons(stale), ["stale"]);
 });
 
 test("AC-2 (#2940): counts.notReplayedByClass counts the not-replayed rejections of each class", () => {
