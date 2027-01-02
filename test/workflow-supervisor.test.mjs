@@ -1042,7 +1042,7 @@ test("buildSupervisorPanel: available, guard off, session threshold, weekly thre
   assert.equal(panelWeeklyMid.providers[0].status.kind, null);
   assert.equal(selectSupervisorEvents(panelWeeklyMid, emptySnap, {}, now, { mode: "autopilot" }).out.some((e) => e.kind === "quota"), false);
 
-  // 4. Weekly window at weeklyAskPercent (98): threshold block and quota pause.
+  // 4. Weekly window at weeklyAskPercent (98): threshold block and quota pause using weekly reset (not session reset).
   setClaudeUsage([
     { id: "session", label: "5h", usedPct: 20, resetsAt: resetSession },
     { id: "weekly", label: "7d", usedPct: 98, resetsAt: resetWeekly },
@@ -1053,6 +1053,17 @@ test("buildSupervisorPanel: available, guard off, session threshold, weekly thre
   assert.equal(panelWeeklyOver.providers[0].status.resetsAt, resetWeekly);
   const weeklyPaused = selectSupervisorEvents(panelWeeklyOver, emptySnap, {}, now, { mode: "autopilot" });
   assert.equal(weeklyPaused.out[0]?.msg, "quota pause");
+  assert.equal(weeklyPaused.quota.until, Math.round(Date.parse(resetWeekly) / 60_000));
+  // Rolling the session window during the weekly block keeps `until` on the weekly reset and emits no repeat pause.
+  const nextSession = new Date(now + 5 * 3600_000).toISOString();
+  setClaudeUsage([
+    { id: "session", label: "5h", usedPct: 5, resetsAt: nextSession },
+    { id: "weekly", label: "7d", usedPct: 98, resetsAt: resetWeekly },
+  ]);
+  const panelWeeklyRolled = buildSupervisorPanel(engineAvail, emptySnap, now + 35 * 60_000);
+  const weeklyRepeat = selectSupervisorEvents(panelWeeklyRolled, emptySnap, { quota: weeklyPaused.quota }, now + 35 * 60_000, { mode: "autopilot" });
+  assert.equal(weeklyRepeat.quota.until, weeklyPaused.quota.until);
+  assert.equal(weeklyRepeat.out.some((e) => e.kind === "quota"), false);
 
   // 5. Session window at pausePercent (90): threshold block -> quota pause, then drop below -> quota resume.
   setClaudeUsage([{ id: "session", label: "5h", usedPct: 90, resetsAt: resetSession }]);

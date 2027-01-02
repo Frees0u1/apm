@@ -165,9 +165,15 @@ function quotaEvent(providers, prior, { available, exhausted, mode }) {
   let quota = prior?.quota ?? { mode: "active", until: 0 };
   if (mode !== "autopilot") return { quota, event: null };
   if (exhausted) {
-    const resets = providers
-      .flatMap((x) => [x.status?.resetsAt, ...(x.quota?.windows ?? []).map((w) => w.resetsAt)])
-      .map((t) => (t ? Date.parse(t) : NaN))
+    // Prefer the blocked providers' status.resetsAt so a short non-blocking window (e.g. session during a weekly block)
+    // does not shorten `until` and re-emit quota pause on every session roll. Fall back to window resetsAt only when
+    // status.kind is absent.
+    const statusResets = providers
+      .map((x) => (x.status?.resetsAt ? Date.parse(x.status.resetsAt) : NaN))
+      .filter((t) => Number.isFinite(t));
+    const resets = statusResets.length ? statusResets : providers
+      .filter((x) => x.status?.kind == null)
+      .flatMap((x) => (x.quota?.windows ?? []).map((w) => (w.resetsAt ? Date.parse(w.resetsAt) : NaN)))
       .filter((t) => Number.isFinite(t));
     const until = resets.length ? Math.round(Math.min(...resets) / 60_000) : 0;
     quota = { until, mode: "pause" };
