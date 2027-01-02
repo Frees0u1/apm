@@ -19,9 +19,12 @@ export const REPO_ONLY = [
   { re: /\bnpm run screenshots\b/g, label: "command" },
 ];
 
-// A citation of a kit file: the `<kit>/` prefix (group 1) is what makes it readable from any worktree.
-const KIT_CITE = /(?<![\w./-])(<kit>\/)?workflow\/(?:spec|lib)\/[\w./-]*[\w-]/g;
-export const KIT_DEFINITION = "apm-flow version --root";
+// A citation of a kit file: the `<kit>/` prefix (group 1) is what makes it readable from any worktree. A `../` or `$VAR/`
+// prefix counts as a citation too, and is refused; a path of the repository of the user (`docs/workflow/...`) is no citation.
+const KIT_CITE = /(?<![\w.$<>{}/-])((?:\.{1,2}\/)+|\$\{?\w+\}?\/|<kit>\/)?workflow\/(?:spec|lib)\/[\w./-]*[\w-]/g;
+// The file says what <kit> is in one sentence that names the command.
+const KIT_DEFINITION = /`<kit>`[^.\n]*`apm-flow version --root`/;
+const KIT_DEFINITION_HINT = "`<kit>` is the package root of the installed kit: `apm-flow version --root` prints it";
 
 // kind: "skill" (SKILL.md in a folder named like the skill) or "agent" (agents/<name>.md).
 // kind "reference" (skills/<name>/references/*.md) has no frontmatter and no line limit: it loads on demand.
@@ -52,7 +55,8 @@ export function lintText(text, { kind, dirName, exists = () => true, contains = 
     const lines = text.split("\n").length;
     if (lines > MAX_LINES) problems.push(`${lines} lines; keep it under ${MAX_LINES} and move detail into references/`);
   }
-  for (const [, target] of body.matchAll(/\]\(([^)\s]+)\)/g)) {
+  // Inline links and reference-style definitions (`[name]: target`).
+  for (const [, target] of [...body.matchAll(/\]\(([^)\s]+)\)/g), ...body.matchAll(/^[ \t]*\[[^\]\n]+\]:[ \t]*(\S+)/gm)]) {
     if (/^(https?:|mailto:|#)/.test(target)) continue;
     const file = target.split("#")[0];
     // Containment first: a link that leaves the installed unit can exist in the source tree and break after install.
@@ -61,8 +65,8 @@ export function lintText(text, { kind, dirName, exists = () => true, contains = 
   }
   // Shipped text runs in a repository with no workflow/ folder: a kit file is cited as <kit>/workflow/..., where <kit> is the package root.
   const kitCites = [...body.matchAll(KIT_CITE)];
-  for (const m of kitCites) if (!m[1]) problems.push(`cites a kit file as a worktree path: ${m[0]}; write <kit>/${m[0]}`);
-  if (kitCites.some((m) => m[1]) && !body.includes(KIT_DEFINITION)) problems.push(`cites <kit>/ without saying where it is: name \`${KIT_DEFINITION}\` in the same file`);
+  for (const m of kitCites) if (m[1] !== "<kit>/") problems.push(`cites a kit file as a worktree path: ${m[0]}; write <kit>/${m[0].slice((m[1] ?? "").length)}`);
+  if (kitCites.some((m) => m[1] === "<kit>/") && !KIT_DEFINITION.test(body)) problems.push(`cites <kit>/ without saying where it is: say in one sentence ${KIT_DEFINITION_HINT}`);
   const used = new Set([...body.matchAll(/\bapm-flow ([a-z][a-z-]*)/g)].map((m) => m[1]));
   for (const c of used) if (commands.length && !commands.includes(c)) problems.push(`mentions unknown command: apm-flow ${c}`);
   for (const { re, label } of REPO_ONLY) for (const m of body.matchAll(re)) problems.push(`names an APM-repository ${label}: ${m[0].trim()}; repository rules belong in the config (checks, verification)`);

@@ -23,7 +23,7 @@ export const ROUTES = {
     failed: { next: "retry", action: "The engine records a stall for the issue: its bound implementer session stays, no agent is created; the maintainer's next comment on the issue or its PR lifts the stall and goes to the same session." },
   },
   verifier: {
-    pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it (workflow/spec/merge.md)." },
+    pass: { next: "maintainer", action: "The publisher posts the report on the PR and sets `Verdict:Pass` for the head it checked; a run signal tells the maintainer the PR is ready for approval. Once the maintainer approves that head and its checks are green, the engine merges it." },
     fail: { next: "implementer", action: "The publisher posts the report on the PR and sets `Verdict:Fail`; the engine sends a revise turn about the checked head to the issue's bound implementer session, which fixes every blocking item and nit in that report." },
     "needs-user": MAINTAINER("the verdict needs a decision"),
     failed: RETRY,
