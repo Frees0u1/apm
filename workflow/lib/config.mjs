@@ -79,6 +79,7 @@ const DEFAULTS = {
   selfReview: kitDefaults(SCHEMA.fields.selfReview),
   schedule: { jobs: [], intervalMinutes: 10, reloadStalledPlugin: true },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
+  coreContracts: { paths: [], tests: [] },
   approveCommand: "/approve",
   report: { language: "en" },
   verifierMemory: ".github/apm/verifier-memory.md",
@@ -144,7 +145,7 @@ function withKitTrustedDomains(permissions) {
 export function validateConfig(input) {
   const { raw, warnings } = applyRenamedKeys(input);
   const c ={ ...DEFAULTS, ...raw };
-  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer", "supervisor"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
+  for (const k of ["commands", "dispatch", "quota", "schedule", "review", "coreContracts", "board", "report", "designSkills", "docSkills", "selfReview", "intake", "submit", "stats", "balancer", "supervisor"]) c[k] = { ...DEFAULTS[k], ...(isObj(raw[k]) ? raw[k] : {}) };
   if (raw.engine === undefined || isObj(raw.engine)) {
     c.engine = { ...kitDefaults(SCHEMA.fields.engine), ...raw.engine };
   }
@@ -200,6 +201,7 @@ const SECTION_CHECKS = [
   checkScheduleAndMode,
   checkDispatchTargets,
   checkReview,
+  checkCoreContracts,
   checkStats,
   checkReportAndMemory,
   checkSkills,
@@ -358,6 +360,16 @@ function checkReview(c, raw, errors, { knownTarget, targetError }) {
   if (!Number.isInteger(r.maxReviewers) || r.maxReviewers < 1) errors.push("review.maxReviewers: a whole number of at least 1");
   if (!strList(r.criticalPaths)) errors.push("review.criticalPaths: a list of globs");
   if (!Array.isArray(r.domains) || r.domains.some((d) => !isObj(d) || typeof d.name !== "string" || !strList(d.paths) || !d.paths.length)) errors.push("review.domains: a list of {name, paths: [globs], focus}");
+}
+
+function checkCoreContracts(c, raw, errors) {
+  if (raw.coreContracts !== undefined && !isObj(raw.coreContracts)) {
+    errors.push("coreContracts: a mapping of {paths, tests}");
+    return;
+  }
+  const nonemptyStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim().length > 0);
+  if (!nonemptyStrList(c.coreContracts.paths)) errors.push("coreContracts.paths: a list of non-empty globs");
+  if (!nonemptyStrList(c.coreContracts.tests)) errors.push("coreContracts.tests: a list of non-empty globs");
 }
 
 function checkStats(c, raw, errors) {

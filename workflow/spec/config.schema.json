@@ -554,6 +554,34 @@
       },
       "x-apm-scope": "any"
     },
+    "coreContracts": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "description": "repository-relative path globs whose change blocks Autopilot approval and requires maintainer review",
+          "default": []
+        },
+        "tests": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S"
+          },
+          "description": "repository-relative test file globs scanned for top-level `contract: ` tests",
+          "default": []
+        }
+      },
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo",
+      "description": "repository paths and contract test files protected by the Autopilot core-contract gate (workflow/spec/supervisor.md)"
+    },
     "approveCommand": {
       "type": "string",
       "pattern": "^\\S+$",

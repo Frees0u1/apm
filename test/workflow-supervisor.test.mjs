@@ -1,12 +1,14 @@
 // Supervisor modes (idle | copilot | autopilot), runtime switching, event selection, PR approval proof,
 // lease-based retry/escalation, and stale-target reverify.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import * as decisions from "../workflow/lib/engine/decisions.mjs";
 import { briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief } from "../workflow/lib/engine/supervisor-agent.mjs";
@@ -37,6 +39,20 @@ import { filesState } from "../workflow/lib/engine/state/index.mjs";
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
 const T0 = Date.parse("2026-12-15T10:00:00Z");
+
+function seedRepoBase(dir, yamlText = "maintainers:\n  - alice\n", branch = "main") {
+  const git = (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "-b", branch);
+  git("config", "user.email", "test@example.com");
+  git("config", "user.name", "Test");
+  fs.mkdirSync(path.join(dir, ".github", "apm"), { recursive: true });
+  fs.writeFileSync(path.join(dir, ".github", "apm", "config.yml"), yamlText);
+  git("add", ".github/apm/config.yml");
+  git("commit", "-m", "base config");
+  const sha = git("rev-parse", "HEAD");
+  writeRepoBase(dir, { branch, sha });
+  return sha;
+}
 
 test("supervisor-mode: runtime switch is the single source of truth, takes effect immediately, and rejects invalid modes", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-mode-"));
@@ -400,6 +416,7 @@ test("supervisor review regressions: CLI refuses agent mode escalation, status r
 test("contract: autopilot authorization: maintainer click archives copilot, binds authorizedAgentId, never auto-recreates on crash, and gates approve/allow", async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-auth-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  seedRepoBase(dir);
   const mem = memoryBackend();
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".cfg"), XDG_STATE_HOME: path.join(dir, ".st") } });
   const engine = { dir, config: { ...base, root: dir }, store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };
@@ -496,6 +513,7 @@ test("contract: autopilot authorization: maintainer click archives copilot, bind
 function authSetup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-sup-rights-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  seedRepoBase(dir);
   const mem = memoryBackend();
   const store = new ConfigStore({ root: dir, slug: "acme/widgets", env: { APM_CONFIG_HOME: path.join(dir, ".cfg"), XDG_STATE_HOME: path.join(dir, ".st") } });
   const engine = { dir, config: { ...base, root: dir }, store, repo: "acme/widgets", now: () => T0, backends: { memory: mem }, launcher: { backend: "memory" } };

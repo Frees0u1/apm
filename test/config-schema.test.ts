@@ -287,7 +287,7 @@ test("config schema: workflow/spec/config.schema.json is generated from the sche
 // A copy of the table in section P2 of workflow/spec/config.md. A leaf takes the row with the longest matching prefix.
 const P2: Record<string, Home> = {
   maintainers: "repo", labels: "repo", issueTypes: "repo", commands: "repo", checks: "repo", verification: "repo",
-  docSkills: "repo", docPaths: "repo", designSkills: "repo", selfReview: "repo", submit: "repo", intake: "repo",
+  docSkills: "repo", docPaths: "repo", designSkills: "repo", selfReview: "repo", coreContracts: "repo", submit: "repo", intake: "repo",
   assetBranch: "repo", branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
   approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo", guidance: "repo",
   handoverPreflight: "repo", skillPreflight: "repo", promptLayoutExperiment: "repo",
@@ -460,6 +460,46 @@ test("legacy parsing fills each missing idle limit independently", () => {
     const engine = config.engine as Record<string, number>;
     assert.deepEqual([engine.snapshotIdleWebhookMaxSeconds, engine.snapshotIdleNoWebhookMaxSeconds], expected);
   }
+});
+
+test("coreContracts: repo-home lists of nonempty globs with empty defaults (#2835 AC-1)", () => {
+  assert.equal(scopeOf("coreContracts"), "repo");
+  assert.equal(homeOf("coreContracts"), "repo");
+  assert.equal(homeOf("coreContracts.paths"), "repo");
+  assert.equal(homeOf("coreContracts.tests"), "repo");
+  assert.deepEqual(kitDefaults().coreContracts, { paths: [], tests: [] });
+
+  assert.deepEqual(validateValue({ coreContracts: { paths: ["src/auth/**"], tests: ["specs/**/*.spec.ts"] } }).errors, []);
+  assert.deepEqual(validateValue({ coreContracts: { paths: ["src/auth/**"] } }).errors, []);
+  assert.deepEqual(validateValue({ coreContracts: { tests: ["specs/**/*.spec.ts"] } }).errors, []);
+  assert.deepEqual(validateValue({ coreContracts: {} }).errors, []);
+
+  for (const home of ["profile", "settings"] as const) {
+    assert.ok(validateHomeFile({ coreContracts: { paths: ["a.ts"] } }, { home, label: home }).errors.length);
+  }
+
+  for (const bad of [
+    { coreContracts: "bad" },
+    { coreContracts: null },
+    { coreContracts: { paths: "src/**" } },
+    { coreContracts: { paths: [""] } },
+    { coreContracts: { paths: ["   "] } },
+    { coreContracts: { paths: [123] } },
+    { coreContracts: { tests: "test/**" } },
+    { coreContracts: { tests: [""] } },
+    { coreContracts: { tests: ["\t"] } },
+  ]) {
+    assert.ok(validateValue(bad).errors.length > 0, `validateValue should reject ${JSON.stringify(bad)}`);
+    const parsed = parseConfig(JSON.stringify({ maintainers: ["alice"], labels: [], ...bad })) as { config: Record<string, unknown>; errors: string[] };
+    assert.ok(parsed.errors.some((e: string) => e.startsWith("coreContracts")), `parseConfig should reject ${JSON.stringify(bad)}`);
+  }
+
+  const omitted = parseConfig(JSON.stringify({ maintainers: ["alice"], labels: [] }));
+  assert.deepEqual(omitted.config?.coreContracts, { paths: [], tests: [] });
+  const pathsOnly = parseConfig(JSON.stringify({ maintainers: ["alice"], labels: [], coreContracts: { paths: ["a.mjs"] } }));
+  assert.deepEqual(pathsOnly.config?.coreContracts, { paths: ["a.mjs"], tests: [] });
+  const testsOnly = parseConfig(JSON.stringify({ maintainers: ["alice"], labels: [], coreContracts: { tests: ["specs/**/*.ts"] } }));
+  assert.deepEqual(testsOnly.config?.coreContracts, { paths: [], tests: ["specs/**/*.ts"] });
 });
 
 test("config schema: docPaths accepts repository-relative globs, defaults to common docs, and stays repo-only (AC-1)", () => {
