@@ -381,7 +381,7 @@ async function bouncePrivacyRefusal(engine, r, error, failures, now) {
 }
 // Feedback in the binding's inbox, or a queued job, for the issue or its PR. An open run or a turn is not counted: the
 // handover being published is one of them.
-function workPending(engine, issue, pr) {
+export function workPending(engine, issue, pr) {
   const inbox = readBinding(engineState(engine), issue)?.inbox?.length > 0;
   return inbox || readQueue(engine.dir).some(({ job }) => job && (job.issue === issue || (pr != null && job.pr === pr)));
 }

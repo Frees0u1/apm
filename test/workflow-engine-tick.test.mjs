@@ -14,6 +14,7 @@ import * as signals from "../workflow/lib/engine/signals.mjs";
 import { stateOf, filesState } from "../workflow/lib/engine/state/index.mjs";
 import { readEvents } from "../workflow/lib/engine/store.mjs";
 import * as implementers from "../workflow/lib/engine/implementers.mjs";
+import { workPending } from "../workflow/lib/engine/publisher.mjs";
 import { readStalls } from "../workflow/lib/engine/stalls.mjs";
 import { syncHandoverPrs } from "../workflow/lib/engine/handover-sync.mjs";
 import { readReview } from "../workflow/lib/engine/reviews.mjs";
@@ -936,6 +937,16 @@ test("tick: an unlabeled PR is no accepted design, and one that got Manual or a 
   await tick(engine);
   assert.deepEqual(moves, [[31, "PendingReview"]]);
   assert.deepEqual(opts[0], { have: ["bug"] });
+});
+
+test("publisher: workPending is true for feedback in the binding inbox, and false for an open turn alone (#2859)", (t) => {
+  const { engine } = setup(t, { issues: [issue(12, ["Working"])], prs: [] });
+  assert.equal(workPending(engine, 12, 30), false);
+  implementers.editBinding(engine.state, 12, (b) => ({ ...b, turn: { run: "r1", kind: "implement" } }), 1);
+  assert.equal(workPending(engine, 12, 30), false, "the handover's own turn does not count");
+  implementers.editBinding(engine.state, 12, (b) => ({ ...b, inbox: [{ kind: "comment", id: "c1" }] }), 2);
+  assert.equal(workPending(engine, 12, 30), true);
+  assert.equal(workPending(engine, 13, 31), false, "another issue is not affected");
 });
 
 test("tick: an issue that still carries the old PendingDesign label syncs its Working PR like DesignReview (#2860)", async (t) => {
