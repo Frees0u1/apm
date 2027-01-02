@@ -76,6 +76,16 @@ export const configKeysKey = (repo: string) => ["apm", "config", "keys", repo] a
 // The query key of the configuration read that Run settings and Permissions use.
 export const configViewKey = (repo: string) => ["apm", "config", repo] as const;
 
+// The query key of the permission rule lists.
+export const permissionsKey = (repo: string) => ["apm", "permissions", repo] as const;
+// The reads of one repository that a write in Run settings or Permissions makes out of date: the configuration, the rule lists and the key list.
+export const writeRefreshKeys = (repo: string) => [configViewKey(repo), permissionsKey(repo), configKeysKey(repo)] as const;
+
+// What a key list reports: its own errors, then a failed refresh that leaves the cached rows on screen. Each shows with Retry.
+export function keyProblems(keys: ConfigKeys | undefined, refreshError: string | null): string[] {
+  return [...(keys?.errors ?? []), ...(keys && refreshError ? [refreshError] : [])];
+}
+
 // The configuration read counts only for the repository on screen, like the key list.
 export function viewFor<T extends { repo: string }>(view: T | undefined, repo: string): T | undefined {
   return view && sameName(view.repo, repo) ? view : undefined;

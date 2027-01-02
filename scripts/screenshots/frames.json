@@ -237,6 +237,54 @@
         { "op": "shoot", "count": 4 }
       ]
     },
+    "settings-shortcuts": {
+      "page": "board",
+      "steps": [
+        {
+          "op": "clickLabel",
+          "label": { "i18n": { "key": "settings.board.title", "fallback": "Settings" }, "match": "exact" }
+        },
+        { "op": "wait", "ms": 500 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "i18n": { "key": "settings.board.aboutA11y", "fallback": "Open About" }, "match": "exact" }
+        },
+        { "op": "wait", "ms": 500 },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "text": "Open the repository values of", "match": "prefix" }
+        },
+        { "op": "shoot", "count": 2 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "i18n": { "key": "settings.backAboutA11y", "fallback": "Back to About" }, "match": "exact" }
+        },
+        { "op": "shoot", "count": 2 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "i18n": { "key": "settings.about.backA11y", "fallback": "Back to Settings" }, "match": "exact" }
+        },
+        { "op": "shoot", "count": 1 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "text": "Machine", "match": "prefix" }
+        },
+        { "op": "wait", "ms": 800 },
+        {
+          "op": "clickRole",
+          "role": "button",
+          "name": { "text": "Open the run settings of", "match": "prefix" }
+        },
+        { "op": "wait", "ms": 500 },
+        { "op": "shoot", "count": 2 }
+      ]
+    },
     "agents": {
       "page": "agents",
       "state": "live",

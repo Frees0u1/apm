@@ -75,6 +75,25 @@ test("each shortcut opens its group", () => {
   assert.equal(placeOf("repository").group, "repo");
 });
 
+test("a write refreshes the configuration, the rule lists and the key list of its repository (review finding 1)", async () => {
+  const { writeRefreshKeys, configKeysKey: keysKey, configViewKey, permissionsKey } = await import("../client/settings-layout.ts");
+  const list = writeRefreshKeys("acme/tool");
+  assert.deepEqual(list, [configViewKey("acme/tool"), permissionsKey("acme/tool"), keysKey("acme/tool")]);
+  // A key invalidates a read when it is a prefix of the read's key: the key list is not under the configuration key of the repository.
+  const under = (prefix: readonly unknown[], key: readonly unknown[]) => prefix.every((p, i) => key[i] === p);
+  assert.equal(under(["apm", "config", "acme/tool"], keysKey("acme/tool")), false);
+  assert.equal(list.some((k) => under(k, keysKey("acme/tool"))), true);
+});
+
+test("keyProblems: the errors of the read come first, a failed refresh only while rows show (review finding 3)", async () => {
+  const { keyProblems } = await import("../client/settings-layout.ts");
+  const withErrors = { ...keys("acme/tool", "r1"), errors: ["run apm-flow migrate"] };
+  assert.deepEqual(keyProblems(withErrors, "refresh failed"), ["run apm-flow migrate", "refresh failed"]);
+  assert.deepEqual(keyProblems(keys("acme/tool", "r1"), null), []);
+  // With no cached list, the load error shows through the error row of the list, so a refresh text alone adds nothing.
+  assert.deepEqual(keyProblems(undefined, "refresh failed"), []);
+});
+
 test("viewFor and readsDiffer: a read for another repository is dropped; reads of one resolve agree", async () => {
   const { viewFor, readsDiffer, configViewKey } = await import("../client/settings-layout.ts");
   assert.equal(viewFor({ repo: "Acme/Tool", revision: "a" }, "acme/tool")?.revision, "a");

@@ -3,7 +3,7 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "@getpaseo/plugin/client/ui";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { configKeysKey, configViewKey } from "./settings-layout";
+import { permissionsKey, writeRefreshKeys } from "./settings-layout";
 import { useConfigReads } from "./settings-reads";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ScrollFocus } from "./scroll-focus";
@@ -52,12 +52,9 @@ const GROUP_TITLE: Record<ConfigGroup, MessageKey> = {
   "Engine and notify": "settings.apm.group.engine",
   "From the repository": "settings.apm.group.repository",
 };
-const KEY = configViewKey;
-const PERMISSIONS_KEY = (repo: string) => ["apm", "permissions", repo];
+const PERMISSIONS_KEY = permissionsKey;
 // After a write: the configuration, the rule lists and the key list (Settings › Sources, Repository and Kit) read again.
-const refreshConfig = (qc: QueryClient, repo: string) => Promise.all([
-  qc.invalidateQueries({ queryKey: KEY(repo) }), qc.invalidateQueries({ queryKey: PERMISSIONS_KEY(repo) }), qc.invalidateQueries({ queryKey: configKeysKey(repo) }),
-]);
+const refreshConfig = (qc: QueryClient, repo: string) => Promise.all(writeRefreshKeys(repo).map((queryKey) => qc.invalidateQueries({ queryKey })));
 
 // The configuration page of one repository (opened from the APM view). `onDirty` reports the number of unsaved edits, which
 // the screen checks before anything leaves the page; Back asks through `onBack`, which the screen guards the same way.

@@ -7,7 +7,7 @@ const source = (file: string) => readFileSync(new URL(`../client/${file}`, impor
 
 test("A write refreshes the key list too: one refresh path reads the configuration, the rule lists and the key list", () => {
   const src = source("ApmSettings.tsx");
-  assert.match(src, /const refreshConfig = [^;]*configKeysKey\(repo\)/s);
+  assert.match(src, /const refreshConfig = [^;]*writeRefreshKeys\(repo\)/s);
   // The Run settings page and the Permissions page use it, so no write leaves Sources, Repository or Kit out of date.
   assert.equal((src.match(/refreshConfig\(qc, repo\)/g) ?? []).length, 2);
 });
@@ -21,7 +21,7 @@ test("Run settings and the key lists read through one hook that compares the rev
 test("Both key lists show the errors of the read and a failed refresh, each with Retry", () => {
   const src = source("SettingsLevels.tsx");
   assert.equal((src.match(/<Problems q=\{q\} keys=\{keys\}/g) ?? []).length, 2);
-  assert.match(src, /keys\?\.errors/);
+  assert.match(src, /keyProblems\(keys,/);
   assert.match(src, /onRetry=\{\(\) => void q\.refetch\(\)\}/);
 });
 

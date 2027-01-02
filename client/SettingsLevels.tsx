@@ -11,7 +11,7 @@ import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { useT, type MessageKey } from "./i18n";
 import { Banner, LoadError, MONO, msg, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { useConfigReads } from "./settings-reads";
-import { changePathOf, machineGroups, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
+import { changePathOf, keyProblems, machineGroups, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
 import { radius, space, type } from "./tokens";
 
 const CHANGE_TEXT: Record<ChangePath, MessageKey> = {
@@ -36,8 +36,7 @@ function useKeyRows(repo: string) {
 // and a failed refresh that leaves the cached rows on screen. Each comes with a Retry.
 function Problems({ q, keys, repo }: { q: UseQueryResult<ConfigKeys>; keys: ConfigKeys | undefined; repo: string }) {
   const t = useT();
-  const texts = [...(keys?.errors ?? [])];
-  if (q.error && keys) texts.push(t("settings.key.refreshFailed", { repo, error: msg(q.error) }));
+  const texts = keyProblems(keys, q.error ? t("settings.key.refreshFailed", { repo, error: msg(q.error) }) : null);
   return <>{texts.map((text) => <Banner key={text} text={text} onRetry={() => void q.refetch()} />)}</>;
 }
 
