@@ -360,7 +360,11 @@ export const GROUPS = [
   { view: "Permission chip", file: "PermissionSettings.tsx", component: "Chip", note: "A role, decision, scope or expiry choice.", controls: [["Choice", "{label}"]] },
   {
     view: "Permission rule", file: "PermissionSettings.tsx", component: "RuleLine",
-    controls: [["Rule details", "{row.pattern}"], ["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}']],
+    controls: [["Rule details", "{row.pattern}"]],
+  },
+  {
+    view: "Permission rule", file: "PermissionSettings.tsx", component: "EntryActions", note: "Only the rules of This machine have Edit and Remove. Kit and shared rules have none.",
+    controls: [["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern })}']],
   },
   {
     view: "Permission entry sheet", file: "PermissionSettings.tsx", component: "EntrySheet", sheets: [["Permission entry sheet", '{t(editing ? "settings.perm.editTitle" : "settings.perm.addTitle")}']],

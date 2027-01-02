@@ -10,7 +10,7 @@ export type Level = ConfigKeyRow["level"];
 // The groups of This machine: the top-level settings (settings.yml, the host preferences and the local permission rules),
 // the repository's own part of settings.yml, the selected profile and the runtime overrides.
 export type MachineLayer = "settings" | "repoSettings" | "profile" | "runtime";
-export const MACHINE_LAYERS: readonly MachineLayer[] = ["settings", "repoSettings", "profile", "runtime"];
+const MACHINE_LAYERS: readonly MachineLayer[] = ["settings", "repoSettings", "profile", "runtime"];
 
 export function machineLayerOf(row: ConfigKeyRow): MachineLayer {
   if (row.layer === "runtime") return "runtime";
@@ -21,7 +21,7 @@ export function machineLayerOf(row: ConfigKeyRow): MachineLayer {
 
 // The sections of This machine, and the group and section each shortcut opens.
 export type Group = "kit" | "repo" | "machine";
-export type Section = "board" | "runs" | "permissions" | "sources";
+type Section = "board" | "runs" | "permissions" | "sources";
 export const SECTIONS: readonly Section[] = ["board", "runs", "permissions", "sources"];
 export function placeOf(target: SettingsTarget | null): { group: Group; section: Section } {
   switch (target) {
@@ -59,7 +59,7 @@ export function changePathOf(row: ConfigKeyRow): ChangePath {
 }
 
 // What a row shows as its value: a secret shows only Set or Not set, never the value behind it.
-export type ShownValue = { kind: "secret"; state: "set" | "not set" } | { kind: "unset" } | { kind: "value"; value: unknown };
+type ShownValue = { kind: "secret"; state: "set" | "not set" } | { kind: "unset" } | { kind: "value"; value: unknown };
 export function shownValue(row: ConfigKeyRow): ShownValue {
   if (row.secret) return { kind: "secret", state: row.secret };
   if (row.value === null || row.value === undefined) return { kind: "unset" };

@@ -22,12 +22,13 @@ const LAYER_TEXT: Record<MachineLayer, MessageKey> = {
 };
 
 // The key read of one repository. An answer for another repository is never used (`keysFor`), and the read runs again.
-export function useKeyRows(repo: string) {
+function useKeyRows(repo: string) {
   const get = useRpc(configKeys);
   const q = useQuery({ queryKey: configKeysKey(repo), queryFn: () => get({ repo }) });
   const keys = keysFor(q.data, repo);
   const stale = !!q.data && !keys;
-  useEffect(() => { if (stale) void q.refetch(); }, [stale]); // eslint-disable-line react-hooks/exhaustive-deps -- refetch is stable enough; the flag drives it
+  const { refetch } = q;
+  useEffect(() => { if (stale) void refetch(); }, [stale, refetch]);
   return { q, keys };
 }
 

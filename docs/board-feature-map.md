@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-165 views, 436 sites.
+166 views, 436 sites.
 
 ## Board
 
@@ -1300,6 +1300,15 @@ Component `RuleLine` in `client/PermissionSettings.tsx`.
 | Name | Kind |
 |---|---|
 | Permission rule › Rule details | control |
+
+## Permission rule
+
+Component `EntryActions` in `client/PermissionSettings.tsx`.
+
+Only the rules of This machine have Edit and Remove. Kit and shared rules have none.
+
+| Name | Kind |
+|---|---|
 | Permission rule › Edit | control |
 | Permission rule › Remove | control |
 
