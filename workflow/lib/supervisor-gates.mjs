@@ -513,14 +513,16 @@ function parseAfterHead(tokens, head, flags) {
 
 // The script the worktree runs is the script of the default branch, with no lifecycle script around it; a file head
 // runs a file that must be one of the reviewed sources.
+const headFile = (head) => (head.startsWith("./") ? head.slice(2) : head.split(" ")[1]);
+
 function headUnchanged(root, { capture, head }) {
   const script = /^npm run ([A-Za-z0-9:_-]+)$/.exec(head)?.[1];
-  if (!script) {
-    const file = head.startsWith("./") ? head.slice(2) : head.split(" ")[1];
-    return Boolean(file) && matchesSource(file, capture.sources);
-  }
+  if (!script) return matchesSource(headFile(head) ?? "", capture.sources);
+  // The script must run a file of the reviewed sources: a script line that runs anything else runs unreviewed code.
+  const line = capture.baseScript;
+  if (typeof line !== "string" || !CAPTURE_HEAD.test(line) || line.startsWith("npm ") || !matchesSource(headFile(line) ?? "", capture.sources)) return false;
   const { scripts } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
-  return typeof capture.baseScript === "string" && scripts?.[script] === capture.baseScript && !scripts[`pre${script}`] && !scripts[`post${script}`];
+  return scripts?.[script] === line && !scripts[`pre${script}`] && !scripts[`post${script}`];
 }
 
 function safeCapture(root, command, host) {

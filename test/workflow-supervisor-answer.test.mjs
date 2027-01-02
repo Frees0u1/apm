@@ -864,3 +864,18 @@ test("#2834: an npm script that differs from the base, or a lifecycle script, is
   await s.call({});
   assert.equal(s.responses.length, 1);
 });
+
+test("an npm script in the base that runs a file outside the declared sources, or something else, is refused", async (t) => {
+  for (const line of ["node tools/shoot.mjs", "playwright test"]) {
+    const s = setup(t);
+    commitBase(s, {
+      files: [],
+      config: entryYaml(captureBlock("npm run screenshots", ["web/**"])),
+      write: { "package.json": JSON.stringify({ scripts: { screenshots: line } }), "tools/shoot.mjs": "//\n", "web/app.js": "x" },
+    });
+    const q = { id: HOOK.id, name: "Bash", kind: "tool", input: { command: "npm run screenshots" } };
+    s.seedRun([q], { ask: { subject: q.input.command } });
+    await assert.rejects(s.call({}), /screen capture/, line);
+    assert.equal(s.responses.length, 0);
+  }
+});
