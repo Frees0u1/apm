@@ -64,6 +64,8 @@ test("each level and layer: kit, repo, settings, settings:<repo>, profile and ru
   assert.equal(rowOf(r, "identity").value, "app");
   // Every row carries the home of its key, so a page can show where a write goes.
   assert.equal(rowOf(r, "maintainers").home, "repo");
+  assert.equal(rowOf(r, "selfReview.skill").home, "repo");
+  assert.equal(rowOf(r, "selfReview.skill").value, "ponytail-review");
   assert.equal(rowOf(r, "report.language").home, "settings");
   assert.equal(rowOf(r, "dispatch.capacity.implementer").home, "profile");
   assert.equal(r.profile, "top3");
