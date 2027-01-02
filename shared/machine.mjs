@@ -194,6 +194,8 @@ function mergeProviderInto(acc, p, repo) {
   if (!acc.repos.includes(repo)) acc.repos.push(repo);
   appendUnique(acc.targets, acc.targetSet, p.targets);
   appendUnique(acc.running, acc.runningSet, p.running, (run) => run.run);
+  // A queued entry's id (`queue:#<issue>`) is unique in its repository only, so the key holds the repository.
+  appendUnique(acc.waiting, acc.waitingSet, p.waiting, (w) => `${repo}\0${w.run}`);
   if (p.quota && (!acc.quota || (hasGoodQuota(p.quota) && !hasGoodQuota(acc.quota)))) {
     acc.quota = p.quota;
   }
@@ -235,6 +237,8 @@ function mergeProvidersAndPauses(repos) {
           targetSet: new Set(),
           running: [],
           runningSet: new Set(),
+          waiting: [],
+          waitingSet: new Set(),
           quota: null,
           status: null,
           thresholds: null,
@@ -255,6 +259,7 @@ function mergeProvidersAndPauses(repos) {
       allowed: acc.allowed,
       ...(acc.targets.length ? { targets: acc.targets } : {}),
       running: acc.running,
+      ...(acc.waiting.length ? { waiting: acc.waiting } : {}),
       pause: providerPauses[0] ?? null,
       pauses: providerPauses,
       quota: acc.quota,

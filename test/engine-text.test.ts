@@ -1,7 +1,7 @@
 // The words and choices of the engine panel and the engine-control sheet (client/engine-text.ts).
 import assert from "node:assert/strict";
 import test from "node:test";
-import { foldedRows, menuChoices, pauseIntro, providerControl, providerMeta, providerState, quietRow, rateLimitText, resumeArgs, runningIndicatorLabel, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
+import { estimateText, foldedRows, menuChoices, pauseIntro, providerControl, providerIndicator, quietRow, rateLimitText, resumeArgs, speedLine, timeText, type AllPause, type Health, type StoppedRun } from "../client/engine-text.ts";
 import { getLanguage, setLanguage, t } from "../client/i18n/index.ts";
 import type { ProviderBlock } from "../shared/contracts.ts";
 
@@ -59,37 +59,78 @@ test("resume restarts the kept stopped runs and drops the unchecked ones", () =>
   assert.deepEqual(resumeArgs(runs, {}, true), { pause: false, restartStopped: false, dropRuns: undefined });
 });
 
-test("the provider caption gives the reason and counts down to recovery", () => {
-  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
-  assert.equal(providerMeta(base, NOW, t).text, "");
-  const until = "2026-12-19T12:00:00Z";
-  const paused = { ...base, pause: { id: "p1", kind: "pause" as const, by: "engine", reason: "quota: 5h 95%", at: until, until } };
-  assert.equal(providerMeta(paused, NOW, t).text, "Quota limit · 2h 0m left");
-  assert.equal(providerMeta(paused, NOW + 60_000, t, "claude").text, "Quota limit (claude) · 1h 59m left");
-  assert.equal(providerMeta(paused, Date.parse(until), t).text, "Quota limit");
-  assert.equal(providerMeta({ ...paused, pause: { ...paused.pause, by: "ann", reason: "Maintenance" } }, NOW, t).text, "Maintenance · 2h 0m left");
-  const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
-  assert.equal(providerMeta(gated, NOW, t).text, "Session limit · 2h 0m left");
+// The 12 rows of the state table in docs/design.md 15.2.
+test("the state indicator maps each provider state to one colour, a count and the tooltip facts (#2876)", () => {
+  const zone = { timeZone: "UTC", locale: "en" };
+  const session = "2026-12-19T12:00:00Z";
+  const week = "2026-12-24T00:00:00Z";
+  const quota = { error: null, plan: null, windows: [
+    { id: "5h", name: "Session", usedPercent: 40, resetsAt: session },
+    { id: "7d", name: "Weekly", usedPercent: 55, resetsAt: week },
+  ] };
+  const base: ProviderBlock = { name: "codex", running: [], allowed: true, pause: null, quota, status: null };
+  const run = (id: string) => ({ run: id, role: "implementer", ref: null, provider: "codex" });
+  const ind = (x: ProviderBlock, key = "codex", guardOff = false) => providerIndicator(x, key, NOW, t, { ...zone, guardOff });
+  const quotaPause = (until: string) => ({ id: "q", kind: "pause" as const, by: "engine", reason: "quota: 5h 95%", at: "", until });
+  // 1, 2: green; the arc turns and the count is the runs on the provider
+  const busy = ind({ ...base, running: [run("r1"), run("r2")] });
+  assert.deepEqual([busy.tone, busy.hollow, busy.turning, busy.count, busy.state, busy.lines], ["green", false, true, 2, "Auto · Normal", ["2 runs"]]);
+  assert.deepEqual([ind(base).tone, ind(base).turning, ind(base).count, ind(base).lines], ["green", false, 0, []]);
+  // 3: a session threshold pause; the count is the runs that wait for quota
+  const waiting = [{ run: "r3", provider: "codex" }];
+  const s = ind({ ...base, pause: quotaPause(session), waiting });
+  assert.deepEqual([s.tone, s.count, s.state, s.lines], ["yellow", 1, "Auto · Quota pause", ["Resets Dec 19, 12:00 PM", "1 run waits for quota"]]);
+  // 4: a pause that ends with the weekly window is the weekly threshold pause (the same instant in another ISO form)
+  const w = ind({ ...base, pause: quotaPause("2026-12-24T00:00:00.000Z"), running: [run("r1")], waiting: [...waiting, { run: "queue:#12", provider: "codex" }] });
+  assert.deepEqual([w.tone, w.turning, w.count, w.state], ["yellow", true, 2, "Auto · Weekly threshold pause"]);
+  assert.deepEqual(w.lines, ["Resets Dec 24, 12:00 AM", "1 run", "2 runs wait for quota"], "both counts when both are more than 0");
+  // 5: the provider refused work
+  const wall = ind({ ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: session }, waiting });
+  assert.deepEqual([wall.tone, wall.count, wall.state, wall.lines], ["red", 1, "Auto · Quota wall", ["Resets Dec 19, 12:00 PM", "1 run waits for quota"]]);
+  // 7, 8: Off, with and without an expiry, with the reason
+  const off = ind({ ...base, pause: { id: "p", kind: "pause", by: "ann", at: "", reason: "Maintenance" }, running: [run("r1")] });
+  assert.deepEqual([off.tone, off.turning, off.count, off.state, off.lines], ["gray", true, 1, "Off", ["Reason: Maintenance", "1 run"]]);
+  assert.equal(ind({ ...base, pause: { id: "p", kind: "pause", by: "ann", at: "", until: session } }).state, "Off until Dec 19, 12:00 PM");
+  assert.equal(ind({ ...base, pause: { id: "p", kind: "pause", by: "ann", at: "", until: "2026-12-19T09:00:00Z" } }).state, "Off", "a past expiry shows no time");
+  // 9: a pool tile that inherits the base pause takes the base colour and names the base
+  const pool = ind({ ...base, name: "agy", pause: { id: "p", kind: "pause", by: "ann", at: "", provider: "agy" } }, "agy:gemini");
+  assert.deepEqual([pool.tone, pool.lines], ["gray", ["From agy"]]);
+  assert.deepEqual(ind({ ...base, name: "agy", pause: { ...quotaPause(session), provider: "agy" } }, "agy:gemini").tone, "yellow");
+  // 10: the usage is unknown or the read failed: the colour of the state, hollow
+  const unknown = ind({ ...base, quota: null });
+  assert.deepEqual([unknown.tone, unknown.hollow, unknown.state], ["green", true, "Auto · Quota unknown"]);
+  const failed = ind({ ...base, quota: { ...quota, error: "timeout" }, pause: quotaPause(session) });
+  assert.deepEqual([failed.tone, failed.hollow, failed.lines], ["yellow", true, ["Resets Dec 19, 12:00 PM", "Quota read failed: timeout"]]);
+  // 11: not in the active profile
+  const out = ind({ ...base, allowed: false });
+  assert.deepEqual([out.tone, out.state], ["gray", "Auto · Not in profile"]);
+  // 12: the quota guard off changes no colour and adds one line
+  const guard = ind(base, "codex", true);
+  assert.deepEqual([guard.tone, guard.lines], ["green", ["No auto-pause"]]);
+  // The label says the state and the facts in words.
+  assert.equal(s.a11y, "codex state: Auto, Quota pause, Resets Dec 19, 12:00 PM, 1 run waits for quota. Press for details");
+  // A past reset shows no reset line.
+  assert.deepEqual(providerIndicator({ ...base, pause: quotaPause(session) }, "codex", Date.parse(session), t, zone).lines, []);
 });
 
-test("the provider status reads Auto normal, Auto quota pause with the reset time, or Off with its expiry (#2663)", () => {
-  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
-  const zone = { timeZone: "Asia/Singapore", locale: "en" };
-  assert.deepEqual(providerState(base, NOW, t, zone), { mode: "auto", text: "Normal", warning: false, recoveryAt: null });
-  assert.equal(providerState({ ...base, allowed: false }, NOW, t, zone).text, "Normal · not in profile");
-  const until = "2026-12-19T12:00:00Z"; // 20:00 in Singapore
-  const quota = { ...base, pause: { id: "q", kind: "pause" as const, by: "engine", reason: "quota: 5h 95%", at: until, until } };
-  assert.equal(providerState(quota, NOW, t, zone).text, "Quota pause · resets Dec 19, 08:00 PM");
-  assert.equal(providerState(quota, NOW, t, { ...zone, inheritedTarget: "claude" }).text, "Quota pause · resets Dec 19, 08:00 PM · (claude)");
-  const gated: ProviderBlock = { ...base, status: { available: false, kind: null, detail: "Session limit", pausePercent: 90, resetsAt: until } };
-  assert.equal(providerState(gated, NOW, t, zone).text, "Quota pause · resets Dec 19, 08:00 PM");
-  assert.equal(providerState({ ...base, pause: quota.pause }, Date.parse(until), t, zone).text, "Quota pause", "no reset time after the recovery time");
-  const off = { ...base, pause: { id: "p", kind: "pause" as const, by: "ann", at: "" } };
-  assert.deepEqual(providerState(off, NOW, t, zone), { mode: "off", text: "Off", warning: true, recoveryAt: null });
-  const timed = { ...base, pause: { id: "p", kind: "pause" as const, by: "ann", at: "", until } };
-  assert.equal(providerState(timed, NOW, t, zone).mode, "off", "a timed pause by a person is Off, never Auto");
-  assert.equal(providerState(timed, NOW, t, zone).text, "Off · until Dec 19, 08:00 PM");
-  assert.equal(providerState({ ...off, pause: { ...off.pause, reason: "Maintenance" } }, NOW, t, zone).text, "Off · Maintenance");
+test("the speed line gives the exhaustion estimate in one unit, Lasts to reset, or No speed (#2876)", () => {
+  assert.equal(estimateText(3 * 24 * 3_600_000 + 5 * 3_600_000), "3d");
+  assert.equal(estimateText(3 * 3_600_000 + 59 * 60_000), "3h");
+  assert.equal(estimateText(11 * 60_000 + 59_000), "11m");
+  assert.equal(estimateText(5_000), "1m");
+  assert.deepEqual(speedLine(18, 3 * 3_600_000, t), { text: "Empty in 3h", muted: false });
+  assert.deepEqual(speedLine(18, null, t), { text: "Lasts to reset", muted: false });
+  assert.deepEqual(speedLine(0, null, t), { text: "No speed", muted: true }, "a zero speed never reads 0%/h");
+  assert.deepEqual(speedLine(null, null, t), { text: "No speed", muted: true });
+  const before = getLanguage();
+  setLanguage("zh-CN");
+  try {
+    assert.equal(speedLine(18, 3 * 3_600_000, t).text, "预计 3h 用完");
+    assert.equal(speedLine(18, null, t).text, "撑到重置");
+    assert.equal(providerIndicator({ name: "codex", running: [], allowed: true, pause: null, quota: null, status: null }, "codex", NOW, t).a11y, "codex 状态：自动，额度未知。按下查看详情");
+  } finally {
+    setLanguage(before);
+  }
 });
 
 test("the Auto / Off control names its mode and what a press does, also for a pause inherited from the base (#2663)", () => {
@@ -118,43 +159,9 @@ test("the Auto / Off control names its mode and what a press does, also for a pa
   setLanguage("zh-CN");
   try {
     assert.equal(providerControl(base, "claude", t).autoLabel, "自动。claude 按额度运行");
-    assert.equal(providerState(base, NOW, t).text, "正常");
   } finally {
     setLanguage(before);
   }
-});
-
-test("the provider caption leaves out the running count and the indicator label names it (#2603)", () => {
-  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
-  assert.equal(providerMeta(base, NOW, t).text, "");
-  assert.equal(runningIndicatorLabel(0, t), null);
-  const oneRun = { ...base, running: [{ run: "r1", role: "implementer", ref: null, provider: "claude" }] };
-  assert.equal(providerMeta(oneRun, NOW, t).text, "", "a positive count shows in the corner indicator, not in the caption");
-  assert.equal(runningIndicatorLabel(1, t), "1 run on it");
-  const twoRuns = { ...base, running: [{ run: "r1", role: "implementer", ref: null, provider: "claude" }, { run: "r2", role: "reviewer", ref: null, provider: "claude" }] };
-  assert.equal(providerMeta(twoRuns, NOW, t).text, "");
-  assert.equal(runningIndicatorLabel(2, t), "2 runs on it");
-  const before = getLanguage();
-  setLanguage("zh-CN");
-  try {
-    assert.equal(runningIndicatorLabel(0, t), null);
-    assert.equal(runningIndicatorLabel(1, t), "1 个运行使用它");
-    assert.equal(runningIndicatorLabel(3, t), "3 个运行使用它");
-  } finally {
-    setLanguage(before);
-  }
-});
-
-test("the provider caption leaves the countdown to the dial that shows the same instant (#2605)", () => {
-  const base: ProviderBlock = { name: "claude", running: [], allowed: true, pause: null, quota: null, status: null };
-  const until = "2026-12-19T12:00:00.000Z";
-  const paused = { ...base, pause: { id: "p1", kind: "pause" as const, by: "engine", reason: "quota: 5h 95%", at: until, until } };
-  const withReset = (resetsAt: string | null): ProviderBlock => ({ ...paused, quota: { error: null, plan: null, windows: [{ id: "5h", name: "Session", usedPercent: 95, resetsAt, blocked: true }] } } as ProviderBlock);
-  assert.equal(providerMeta(withReset("2026-12-19T12:00:00Z"), NOW, t).text, "Quota limit", "same instant in another ISO form");
-  assert.equal(providerMeta(withReset(until), NOW, t).text, "Quota limit", "same string");
-  assert.equal(providerMeta(withReset("2026-12-19T13:00:00Z"), NOW, t).text, "Quota limit · 2h 0m left", "different instants: both show");
-  assert.equal(providerMeta(withReset(null), NOW, t).text, "Quota limit · 2h 0m left", "no dial reset");
-  assert.equal(providerMeta(paused, NOW, t).text, "Quota limit · 2h 0m left", "no dial");
 });
 
 test("the Quiet row names the provider, the reason once, and the clearing path (#2543)", () => {

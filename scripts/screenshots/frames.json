@@ -384,6 +384,20 @@
         { "op": "wait", "ms": 800 },
         { "op": "shoot", "count": 1 }
       ]
+    },
+    "provider-state": {
+      "page": "board",
+      "steps": [
+        { "op": "clickRole", "role": "button", "name": { "text": "Machine", "match": "prefix" } },
+        { "op": "wait", "ms": 800 },
+        { "op": "scrollRole", "role": "button", "name": { "text": "qwen: pauses at", "match": "prefix" } },
+        { "op": "wait", "ms": 300 },
+        { "op": "shoot", "count": 1 },
+        { "op": "clickRole", "role": "button", "name": { "text": "qwen state:", "match": "prefix" }, "optional": true },
+        { "op": "shoot", "count": 8 },
+        { "op": "press", "key": "Escape" },
+        { "op": "shoot", "count": 6 }
+      ]
     }
   }
 }

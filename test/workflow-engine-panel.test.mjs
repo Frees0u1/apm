@@ -510,6 +510,32 @@ test("panel: refused bound implementer carries provider, resetsAt and handoff ta
   assert.equal("handoff" in panelState(input).queued[0], false);
 });
 
+test("panel: a provider lists the work that waits for its quota: suspended runs and refused bound implementers (#2876)", (t) => {
+  const { dir, store, config } = setup(t);
+  const multi = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {} } };
+  const state = filesState(dir);
+  const input = { config: multi, dir, store, now: T0 };
+  const claudeOf = (p) => p.providers.find((x) => x.name === "claude");
+  // No waiting work: no field, so an older board reads the block as before.
+  assert.equal("waiting" in claudeOf(panelState(input)), false);
+  postEvent(state, 12, { key: "r1", kind: "revise", head: "a".repeat(40), source: "verifier", pr: 30, text: "fix" }, T0);
+  editBinding(state, 12, (b) => ({ ...b, provider: "claude" }), T0);
+  setRefusal(state, 12, { kind: "revise", reasons: ["quota: claude unavailable"], selfClearing: true, pinWait: "claude" }, T0);
+  state.doc("quota-rejections").set({ claude: { retryAt: T0 + 45 * 60_000, observedAt: new Date(T0).toISOString() } });
+  createRun(dir, newRun({ repo: "acme/widgets", role: "implementer", phase: "implement", issue: 40, pr: null, provider: "claude", run: "run-w1", backend: { kind: "memory", agentId: "a2" } }, T0), T0);
+  transition(dir, "run-w1", "starting", {}, T0);
+  transition(dir, "run-w1", "running", {}, T0);
+  transition(dir, "run-w1", "ended", {}, T0);
+  transition(dir, "run-w1", "suspended", {}, T0);
+  const expected = [{ run: "run-w1", provider: "claude" }, { run: "queue:#12", provider: "claude" }];
+  for (const [name, p] of [["panelState", panelState(input)], ["liveStatusPart", LIVE_PARTS.status(input)]]) {
+    const claude = claudeOf(p);
+    assert.deepEqual(claude.waiting, expected, name);
+    assert.equal(claude.running.some((r) => r.run === "run-w1"), false, `${name}: a suspended run does not run`);
+    assert.equal("waiting" in p.providers.find((x) => x.name === "codex"), false, name);
+  }
+});
+
 test("panel: capacity-only refusal on a bound implementer whose pinned provider can take work omits handoff and provider (#2647)", (t) => {
   const { dir, store, config } = setup(t);
   const multi = { ...config, dispatch: { ...config.dispatch, provider: "claude", providers: ["claude", "codex"], roles: {} } };

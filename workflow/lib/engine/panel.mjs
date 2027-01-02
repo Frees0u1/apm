@@ -200,13 +200,20 @@ function blockedWindows(config, usage, targets, now) {
 const windowBlock = (config, name, w, blocked) =>
   ({ id: w.id ?? null, name: w.label ?? w.id, usedPercent: w.usedPct, resetsAt: w.resetsAt ?? null, pool: poolOfWindow(config, name, w), blocked: blocked.has(w) });
 
-function providers(config, dir, runs, pauses, now) {
+// queued: the panel's queued entries. A refused bound implementer whose pinned provider cannot take work carries `provider`.
+function providers(config, dir, { runs, pauses, now, queued = [] }) {
   const usage = readUsage(dir);
   const history = readUsageHistory(dir).providers;
   const targets = allParticipatingTargets(config);
   const recoveryStatus = recoveryProviderStatus({ config, dir }, now);
   const allowed = [...new Set(targets.map((t) => parseTarget(t).provider))];
   const live = runs.filter(isActive);
+  // The work that waits for a provider's quota (the board's provider card counts it): a suspended run, and a refused bound
+  // implementer. Read-only: it changes no admission.
+  const waits = [
+    ...runs.filter((r) => r.state === "suspended").map((r) => ({ run: r.run, provider: r.provider ?? null })),
+    ...queued.filter((q) => q.provider && q.issue != null).map((q) => ({ run: `queue:#${q.issue}`, provider: q.provider })),
+  ];
   const names = [...new Set([...allowed, ...live.map((r) => parseTarget(r.provider || "").provider).filter(Boolean)])];
   return names.map((name) => {
     const u = usageFor(config, usage, name, now);
@@ -223,11 +230,13 @@ function providers(config, dir, runs, pauses, now) {
     const poolWindows = Object.fromEntries(poolUsage.map(([target, report]) =>
       [target, (report?.windows ?? []).map(withHistory)]));
     const pause = pauses.find((e) => e.provider === name) ?? (status?.available ? null : pauses.find((e) => e.provider && parseTarget(e.provider).provider === name) ?? null);
+    const waiting = waits.filter((w) => parseTarget(w.provider || "").provider === name);
     return {
       name,
       allowed: allowed.includes(name),
       targets: mine,
       running: live.filter((r) => parseTarget(r.provider || "").provider === name).map((r) => ({ run: r.run, role: r.role, ref: r.ref, provider: r.provider ?? null })),
+      ...(waiting.length ? { waiting } : {}),
       pause,
       quota: report ? {
         error: report.error ? String(report.error) : null,
@@ -423,6 +432,7 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
   const others = windowRuns.filter((r) => !isPinned(r));
   const kept = new Set(others.slice(0, PANEL_RUNS));
   const shownRuns = windowRuns.filter((r) => isPinned(r) || kept.has(r));
+  const queuedRows = queuedForPanel({ config, dir, state, store, runs, bindings, now });
 
   const versionCheck = engineVersionCheck(health);
   // engine.version is judged live below; the cached engine check is left out too: the live header and alerts show engine health.
@@ -493,10 +503,10 @@ export function panelState({ config, dir, state = filesState(dir), store = null,
     runsCursor: others.length > PANEL_RUNS ? others[PANEL_RUNS - 1].run : null,
     attention: attentionRuns(runs).length,
     capacity,
-    providers: providers(config, dir, runs, live.filter((e) => e.kind === "pause"), now),
+    providers: providers(config, dir, { runs, pauses: live.filter((e) => e.kind === "pause"), now, queued: queuedRows }),
     queue: queued.length,
     // Each job waiting in queue.json, with admission's refusal reasons: the board words them on the issue's card and the PR's row.
-    queued: queuedForPanel({ config, dir, state, store, runs, bindings, now }),
+    queued: queuedRows,
     signals: pendingSignals(stateOf(dir)).length,
     promotions: recentPromotions(dir, now, RECENT_MS),
     relays: recentRelays(dir, now, RECENT_MS),
@@ -708,7 +718,7 @@ function liveReads({ config, dir, state = filesState(dir), store = null, now = D
     return preflightOf(preflight, cachedFailed, liveFailed, now);
   });
   c.profile = once(() => ({ name: store?.selection().name ?? null, overrides: c.live().filter((e) => e.kind === "override").length }));
-  c.providers = once(() => providers(config, dir, c.runs(), c.live().filter((e) => e.kind === "pause"), now));
+  c.providers = once(() => providers(config, dir, { runs: c.runs(), pauses: c.live().filter((e) => e.kind === "pause"), now, queued: c.queuedList() }));
   c.liveRuns = once(() => c.runs().filter(isActive).length);
   // An unexpired all-provider pause, from the pause entries alone: no entry list, no hold titles (the runtime part builds those).
   c.paused = once(() => {

@@ -27,6 +27,7 @@ const EXPECTED_FRAMES = [
   "image-viewer",
   "in-flight-details",
   "machine-decisions",
+  "provider-state",
 ];
 
 test("loadFrames validates scripts/screenshots/frames.json and matches all 19 existing frame names", () => {

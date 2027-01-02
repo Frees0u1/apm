@@ -199,6 +199,8 @@ export type ThresholdSource = z.infer<typeof thresholdSourceSchema>;
 export const providerSchema = z.object({
   name: z.string(), allowed: z.boolean(), running: z.array(z.object({ run: z.string(), role: z.string(), ref, provider: z.string().nullable().optional() })),
   targets: z.array(z.string()).optional(),
+  // The work that waits for this provider's quota: suspended runs and refused bound implementers (`queue:#<issue>`). An older engine sends none.
+  waiting: z.array(z.object({ run: z.string(), provider: z.string().nullable().optional() })).optional(),
   pause: runtimeEntrySchema.nullable(), quota: z.object({
     error: z.string().nullable(), windows: z.array(windowSchema), plan: z.string().nullish(),
     poolWindows: z.record(z.string(), z.array(windowSchema)).optional(),

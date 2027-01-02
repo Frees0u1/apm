@@ -1,20 +1,23 @@
 import { useRpc } from "@getpaseo/plugin/client";
 import { useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Animated, Easing, Platform, Text, View } from "react-native";
 import { machineProfileUse, machineProviderPause, machineQuotaSet, type MachineFeed } from "../shared/contracts";
 import { providerPauses, providerTiles, type ProviderBlock, type RuntimeEntry, type Thresholds } from "../shared/panel";
 import { useAct } from "./act";
 import { VendorMark } from "./Agents";
 import { answered, MACHINE_SCOPE, type ThresholdField } from "./answered";
-import { useT } from "./i18n";
+import { getLanguage, useT } from "./i18n";
+import { tipStore } from "./info-tip";
 import { Btn, msg, PickRow, Press, Sheet, useUi } from "./kit";
-import { machinePauseError, machineProfileError, machineProfileKind, providerControl, runningIndicatorLabel } from "./engine-text";
+import { machinePauseError, machineProfileError, machineProfileKind, providerControl, providerIndicator, type Indicator, type IndicatorTone } from "./engine-text";
+import { useBoardTimeZone } from "./language";
 import { useAnimatedValue } from "./motion";
 import { Title } from "./panel-kit";
 import { QuotaMeters } from "./QuotaMeters";
 import { AutoSwitch, FlipCard, focusOn, ThresholdBack, ThresholdButtons, type SaveState, type Values } from "./QuotaThresholds";
-import { changedValues } from "./thresholds";
+import { autoSwitchColors, changedValues } from "./thresholds";
+import { edgeOn, isDarkSurface } from "./tint";
 import { TABULAR, optical, radius, space, type } from "./tokens";
 import { useLatest } from "./useLatest";
 import { useNow } from "./useNow";
@@ -22,26 +25,103 @@ import { vendorOf } from "./vendor-icons";
 
 const useNativeDriver = Platform.OS !== "web";
 // The client is typed without the DOM lib, so the web document is reached through globalThis.
-const webDoc = (globalThis as { document?: { addEventListener(type: string, fn: (e: { key?: string }) => void): void; removeEventListener(type: string, fn: (e: { key?: string }) => void): void } }).document;
+type WebEvent = { key?: string; target?: unknown };
+const webDoc = (globalThis as { document?: { addEventListener(type: string, fn: (e: WebEvent) => void): void; removeEventListener(type: string, fn: (e: WebEvent) => void): void } }).document;
 
-// The running mark: an accent arc turns around a still accent dot. Reduced motion stops the arc.
-function RunningMark({ color }: { color: string }) {
+// The state mark (docs/design.md 15.2): an 8 px dot in the state colour (a 2 px ring when hollow), and a 3/4 arc in the same
+// colour that turns around it while runs run on the provider. Reduced motion stops the arc.
+function StateMark({ color, hollow, turning }: { color: string; hollow: boolean; turning: boolean }) {
   const { reduceMotion } = useUi();
   const turn = useAnimatedValue(0);
   useEffect(() => {
-    if (reduceMotion) { turn.stopAnimation(); turn.setValue(0); return; }
+    if (!turning || reduceMotion) { turn.stopAnimation(); turn.setValue(0); return; }
     turn.setValue(0);
     const loop = Animated.loop(Animated.timing(turn, { toValue: 1, duration: 1200, easing: Easing.linear, useNativeDriver, isInteraction: false }));
     loop.start();
     return () => loop.stop();
-  }, [reduceMotion, turn]);
+  }, [turning, reduceMotion, turn]);
   return (
     <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={{ width: 16, height: 16, alignItems: "center", justifyContent: "center" }}>
-      <Animated.View style={{ position: "absolute", width: 16, height: 16, borderRadius: radius.pill, borderWidth: 2, borderColor: "transparent", borderTopColor: color, borderRightColor: color, borderBottomColor: color, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }} />
-      <View style={{ width: 7, height: 7, borderRadius: radius.pill, backgroundColor: color }} />
+      {turning ? (
+        <Animated.View style={{ position: "absolute", width: 16, height: 16, borderRadius: radius.pill, borderWidth: 2, borderColor: "transparent", borderTopColor: color, borderRightColor: color, borderBottomColor: color, transform: [{ rotate: turn.interpolate({ inputRange: [0, 1], outputRange: ["0deg", "360deg"] }) }] }} />
+      ) : null}
+      <View style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: hollow ? "transparent" : color, borderWidth: hollow ? 2 : 0, borderColor: color }} />
     </View>
   );
 }
+
+// The state colours are graphics: each one moves towards the foreground until it reads at 3:1 on the card (WCAG 1.4.11).
+function toneColor(tone: IndicatorTone, c: ReturnType<typeof useUi>["c"]): string {
+  const base = { green: c.statusSuccess, yellow: c.statusWarning, red: c.statusDanger, gray: autoSwitchColors(c).off }[tone];
+  return edgeOn(base, c.foreground, [c.surface1]);
+}
+
+// The tooltip of 15.3 keeps one dark surface in both themes.
+const TIP_INK = "#fafafa";
+const tipSurface = (dark: boolean) => (dark ? "#3f3f46" : "#27272a");
+
+// The state indicator at the right of the bottom row (docs/design.md 15.2, 15.3, 15.6), and its tooltip inside the card. A press
+// opens and closes the tooltip; Escape and a press outside close it. On web a mouse hover opens it, and it closes when the pointer
+// leaves, unless a press holds it open. One tooltip on the page is open at a time (the InfoTip store).
+function StateIndicator({ ind, width }: { ind: Indicator; width: number }) {
+  const { c, touch, reduceMotion } = useUi();
+  const tipId = `state-${useId()}`;
+  const open = useSyncExternalStore(tipStore.subscribe, tipStore.current, tipStore.current) === tipId;
+  const held = useRef(false);
+  const box = useRef<unknown>(null);
+  const k = useAnimatedValue(0);
+  const close = () => { held.current = false; tipStore.close(tipId); };
+  const closeRef = useLatest(close);
+  useEffect(() => () => { tipStore.close(tipId); }, [tipId]);
+  useEffect(() => {
+    if (!open || Platform.OS !== "web" || !webDoc) return;
+    const onKey = (e: { key?: string }) => { if (e.key === "Escape") closeRef.current(); };
+    const onDown = (e: { target?: unknown }) => { if (!(box.current as WebNode | null)?.contains?.(e.target)) closeRef.current(); };
+    webDoc.addEventListener("keydown", onKey);
+    webDoc.addEventListener("pointerdown", onDown);
+    return () => { webDoc.removeEventListener("keydown", onKey); webDoc.removeEventListener("pointerdown", onDown); };
+  }, [open, closeRef]);
+  // Opacity and a 2 px rise: 120 ms ease-out in, 80 ms ease-in out (15.5); at once under reduced motion. The tooltip stays
+  // mounted, so the close can play: closed, it takes no press and is hidden from assistive technology (the label says it all).
+  useEffect(() => {
+    if (reduceMotion) { k.setValue(open ? 1 : 0); return; }
+    const anim = Animated.timing(k, { toValue: open ? 1 : 0, duration: open ? 120 : 80, easing: open ? Easing.out(Easing.quad) : Easing.in(Easing.quad), useNativeDriver });
+    anim.start();
+    return () => anim.stop();
+  }, [open, reduceMotion, k]);
+  const color = toneColor(ind.tone, c);
+  const surface = tipSurface(isDarkSurface(c.surface0));
+  const describedBy: Record<string, string> = Platform.OS === "web" ? { "aria-describedby": tipId } : {};
+  // The tooltip sits right above the indicator, right-aligned to it, at most as wide as the bottom row (`width`).
+  return (
+    <View ref={(el) => { box.current = el; }} style={{ marginLeft: "auto" }}>
+      {/* On touch, the press target grows to 44 px with a negative margin, so the row keeps its height (react-native-web ignores hitSlop). */}
+      <Press accessibilityRole="button" accessibilityLabel={ind.a11y} aria-expanded={open} accessibilityState={{ expanded: open }} {...describedBy} hover={false}
+        onHoverIn={() => { if (!open) tipStore.open(tipId); }}
+        onHoverOut={() => { if (!held.current) tipStore.close(tipId); }}
+        onPress={() => {
+          if (open && held.current) return close();
+          held.current = true;
+          tipStore.open(tipId);
+        }}
+        style={{ minHeight: touch ? 44 : 28, minWidth: 28, marginVertical: touch ? -space[2] : 0, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[1], paddingHorizontal: optical, borderRadius: radius.control }}>
+        <StateMark color={color} hollow={ind.hollow} turning={ind.turning} />
+        {ind.count > 0 ? <Text style={{ ...type.caption, color: c.foreground, fontVariant: TABULAR }}>{ind.count}</Text> : null}
+      </Press>
+      <Animated.View pointerEvents="box-none" aria-hidden={!open}
+        style={{ position: "absolute", right: 0, bottom: "100%", width, marginBottom: space[1], alignItems: "flex-end", opacity: k, transform: [{ translateY: k.interpolate({ inputRange: [0, 1], outputRange: [2, 0] }) }] }}>
+        <View nativeID={tipId} role="tooltip" pointerEvents={open ? "auto" : "none"}
+          style={{ maxWidth: "100%", paddingVertical: space[1] + optical, paddingHorizontal: space[2], borderRadius: radius.control, backgroundColor: surface }}>
+          <Text style={{ ...type.meta, fontWeight: "600", color: TIP_INK }}>{ind.state}</Text>
+          {ind.lines.map((line) => <Text key={line} style={{ ...type.meta, color: TIP_INK }}>{line}</Text>)}
+          {/* The arrow points down at the indicator. */}
+          <View style={{ position: "absolute", right: space[1] + optical, bottom: -space[1], width: 8, height: 8, backgroundColor: surface, transform: [{ rotate: "45deg" }] }} />
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+type WebNode = { contains?(node: unknown): boolean };
 
 type Mode = "auto" | "off";
 
@@ -55,12 +135,12 @@ function ProviderCard({ tileKey: key, block, th, legacy, basePause, busy, now, o
   const t = useT();
   const quotaSet = useRpc(machineQuotaSet);
   const control = providerControl(block, key, t, basePause);
-  const inherited = control.target !== key;
   const vendor = vendorOf(key);
   const plan = block.quota?.plan;
-  const runningCount = block.running.length;
-  const runningLabel = runningIndicatorLabel(runningCount, t);
+  const timeZone = useBoardTimeZone();
+  const indicator = providerIndicator(block, key, now, t, { timeZone, locale: getLanguage(), guardOff: !!th && !th.enabled });
   const [flipped, setFlipped] = useState(false);
+  const [rowWidth, setRowWidth] = useState(0);
   const [opener, setOpener] = useState<ThresholdField>("pausePercent");
   const [draft, setDraft] = useState<Values | null>(null);
   const [state, setState] = useState<SaveState>("edit");
@@ -101,7 +181,7 @@ function ProviderCard({ tileKey: key, block, th, legacy, basePause, busy, now, o
     }
   };
   const row = (hidden: boolean) => (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", rowGap: 0 }}>
+    <View onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)} style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", rowGap: 0 }}>
       {th && values ? (
         <ThresholdButtons cardKey={key} th={th} values={values} expanded={flipped} hidden={hidden} saved={saved} buttonRefs={buttonRefs}
           onSavedGone={() => setSaved([])} onOpen={(field) => {
@@ -112,12 +192,7 @@ function ProviderCard({ tileKey: key, block, th, legacy, basePause, busy, now, o
             setFlipped(true);
           }} />
       ) : null}
-      {runningLabel ? (
-        <View accessible accessibilityLabel={runningLabel} style={{ marginLeft: "auto", minHeight: 28, flexDirection: "row", justifyContent: "flex-end", alignItems: "center", gap: space[1] }}>
-          <RunningMark color={c.accent} />
-          <Text style={{ ...type.caption, color: c.foregroundMuted, fontVariant: TABULAR }}>{runningCount}</Text>
-        </View>
-      ) : null}
+      <StateIndicator ind={indicator} width={rowWidth} />
     </View>
   );
   const front = (
@@ -137,7 +212,7 @@ function ProviderCard({ tileKey: key, block, th, legacy, basePause, busy, now, o
           hint={control.mode === "auto" ? control.offLabel : control.autoLabel}
           onPress={() => (control.mode === "auto" ? onMode("off", key, []) : onMode("auto", control.target, control.lift))} />
       </View>
-      <QuotaMeters provider={block} now={now} inheritedTarget={inherited ? control.target : undefined} note={th && !th.enabled ? t("engine.thresholds.noAutoPause") : undefined} />
+      <QuotaMeters provider={block} now={now} />
       {row(flipped)}
     </View>
   );

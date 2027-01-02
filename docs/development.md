@@ -323,6 +323,8 @@ The `--frames` names and fixed step sequences live in `scripts/screenshots/frame
 
 `--frames in-flight-details` films the expand control of In flight row #63: the details open, then close. Add `--motion reduce` to film the fade without the move.
 
+`--frames provider-state` films the state indicator of the `qwen` card on the Machine page: the tooltip opens on a press, then closes on Escape. The machine fixture has a provider card for each state of [design.md 15.2](design.md#152-state-indicator). Add `--motion reduce` to film the tooltip without the fade and the rise. With `--ref origin/main`, a base without the indicator skips the press, so the frames are the Before of the same cards.
+
 Make the three shots with this command. Add `--lang zh-CN` for the Chinese shots and `--ref origin/main --out .apm/tmp/before` for the Before shots:
 
 ```sh

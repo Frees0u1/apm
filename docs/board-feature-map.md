@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-167 views, 436 sites.
+168 views, 437 sites.
 
 ## Board
 
@@ -411,6 +411,14 @@ Component `AutoSwitch` in `client/QuotaThresholds.tsx`.
 | Name | Kind |
 |---|---|
 | Machine page › Auto switch | control |
+
+## Machine page
+
+Component `StateIndicator` in `client/ProvidersPanel.tsx`.
+
+| Name | Kind |
+|---|---|
+| Machine page › Provider state indicator | control |
 
 ## Machine page
 
@@ -1643,9 +1651,3 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 These names apply to the [prototype](design/stats.html) only. Move them to the live map in #2601.
 
 - Stats › Retry supervisor day
-
-## Proposed controls for the provider card (#2876)
-
-These names apply to the [prototype](design/provider-state.html) only. Move them to the live map in #2876.
-
-- Machine page › Provider state indicator
