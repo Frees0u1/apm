@@ -196,3 +196,15 @@ test("checkout: stale detached checkout is refreshed to the requested head and u
   assert.equal(fs.existsSync(checkoutDir(dir, "v-missing")), false);
 });
 
+
+test("checkout: a call with a base and no branch writes no guess warning; with neither it reads origin/HEAD", (t) => {
+  const { root, dir, main } = repo(t);
+  const lines = [];
+  t.mock.method(process.stderr, "write", (s) => { lines.push(String(s)); return true; });
+  ensureCheckout(root, dir, "w1", { pr: 30, base: "main" });
+  assert.deepEqual(lines, []);
+  git(root, "remote", "set-head", "origin", "main");
+  const plan = ensureCheckout(root, dir, "w2", {});
+  assert.equal(git(plan, "rev-parse", "HEAD"), main);
+  assert.deepEqual(lines, []);
+});
