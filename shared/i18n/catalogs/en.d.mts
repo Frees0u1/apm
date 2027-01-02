@@ -367,6 +367,7 @@ type Messages = {
   readonly "kit.forYou.supervisor.approveFailed.checks": string;
   readonly "kit.forYou.supervisor.approveFailed.not-mergeable": string;
   readonly "kit.forYou.supervisor.approveFailed.changes-requested": string;
+  readonly "kit.forYou.supervisor.approveFailed.changes-requested-review": string;
   readonly "kit.forYou.supervisor.approveFailed.already-approved": string;
   readonly "kit.forYou.supervisor.approveFailed.self-authored": string;
   readonly "kit.forYou.supervisor.approveFailed.core-contract": string;

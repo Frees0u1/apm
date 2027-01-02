@@ -8,7 +8,7 @@ import { keptTermsIn } from "../client/i18n/glossary.ts";
 
 // The engine is plain JavaScript with no declarations: its module comes in as `any`.
 const load = async (file: string) => import(file);
-const { SUPERVISOR_FAILED_NOTES, SUPERVISOR_QUIET_NOTES, SUPERVISOR_SKIP_NOTE } = await load("../workflow/lib/engine/supervisor-status.mjs");
+const { SUPERVISOR_CHANGES_REQUESTED_REVIEW_NOTE, SUPERVISOR_FAILED_NOTES, SUPERVISOR_QUIET_NOTES, SUPERVISOR_SKIP_NOTE } = await load("../workflow/lib/engine/supervisor-status.mjs");
 
 const H1 = "1111111111111111111111111111111111111111";
 const run = (role: string, state = "running") => ({ role, state, ref: { pr: 7 } });
@@ -94,9 +94,14 @@ test("each catalog key renders differently in zh-CN and keeps the glossary terms
 });
 
 test("AC-7 (#2404): each supervisor note message is in both catalogs, and its English render is the server fallback text", () => {
-  const messages = [
+  const messages: { key: string; vars?: Record<string, string>; text: string }[] = [
     { key: SUPERVISOR_SKIP_NOTE.key, vars: { reason: "a reason" }, text: SUPERVISOR_SKIP_NOTE.text.replace("{reason}", "a reason") },
-    ...Object.entries(SUPERVISOR_FAILED_NOTES).map(([code, text]) => ({ key: `kit.forYou.supervisor.approveFailed.${code}`, vars: undefined, text })),
+    {
+      key: SUPERVISOR_CHANGES_REQUESTED_REVIEW_NOTE.key,
+      vars: { reviewer: "Frees0u1", head: "d50b92a" },
+      text: SUPERVISOR_CHANGES_REQUESTED_REVIEW_NOTE.text.replace("{reviewer}", "Frees0u1").replace("{head}", "d50b92a"),
+    },
+    ...Object.entries(SUPERVISOR_FAILED_NOTES as Record<string, string>).map(([code, text]) => ({ key: `kit.forYou.supervisor.approveFailed.${code}`, vars: undefined, text })),
   ];
   for (const { key, vars, text } of messages) {
     const en = renderMessage("en", { key, vars }, "MISSING");
