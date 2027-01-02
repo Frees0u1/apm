@@ -46,7 +46,7 @@ const binding = { issue: 24, pr: 14, turn: { kind: "ci-fix" }, inbox: [] };
 const boardPrs: Pr[] = FACTS.map((f) => prSchema.parse({
   repo: REPO, number: f.number, title: `PR ${f.number}`, url: `https://github.com/${REPO}/pull/${f.number}`, author: "bot",
   column: "review", approved: Boolean(f.approved), draft: Boolean(f.draft), changes: false, verdict: f.verdict, checks: f.checks,
-  state: f.draft ? "PendingDesign" : "PendingReview", blocked: false, headSha: f.head, updatedAt: AT, mine: false, selfApprove: null,
+  state: f.draft ? "DesignReview" : "PendingReview", blocked: false, headSha: f.head, updatedAt: AT, mine: false, selfApprove: null,
   issues: [f.issue],
 }));
 const scanned = {

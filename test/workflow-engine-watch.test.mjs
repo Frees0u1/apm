@@ -83,7 +83,7 @@ test("watch: a design draft waiting for the maintainer is a design-wait fact; ac
   const at = (ms) => new Date(T0 - ms).toISOString();
   const note = (body, ms) => ({ body, at: at(ms), login: "bot", bot: true });
   const draft = (number, over = {}) => ({
-    number, title: "Draft", isDraft: true, labels: [{ name: "PendingDesign" }], updated_at: at(0), complete: true,
+    number, title: "Draft", isDraft: true, labels: [{ name: "DesignReview" }], updated_at: at(0), complete: true,
     comments: [note("<!-- apm:design-review -->\n[claude] Design", 3 * H)], ...over,
   });
   const snap = (...prs) => ({ issues: [], prs });

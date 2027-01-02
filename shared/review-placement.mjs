@@ -11,7 +11,7 @@ export function boardPrManaged({ manual, managed, states, issues }, stateLabels)
   return managed ?? (states.length > 0 || issues.length > 0);
 }
 export const BLOCKED_STATE = "Blocked";
-export const DESIGN_STATE = "PendingDesign";
+export const DESIGN_STATE = "DesignReview";
 export const WORKING_STATE = "Working";
 
 export const LIVE_RUN_STATES = new Set(["starting", "running", "waiting-permission", "awaiting-decision"]);
@@ -290,7 +290,7 @@ export function placePrReview(input) {
     return result("working", "Agent working", "agent-working");
   }
 
-  // Other non-review states (e.g. PendingDesign after accept without PendingReview).
+  // Other non-review states (e.g. DesignReview after accept without PendingReview).
   if (states.length > 0 && !states.includes(REVIEW_STATE) && !states.includes(WORKING_STATE)) {
     return result("working", "In progress", "in-progress");
   }

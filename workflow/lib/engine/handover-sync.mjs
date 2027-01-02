@@ -1,5 +1,5 @@
 // The handover PR label check (workflow/spec/engine.md, "Handover PR sync"). A handover moves the issue and its PR
-// together (publisher.mjs). When the PR was missed (the report named no PR), the issue is in PendingDesign or
+// together (publisher.mjs). When the PR was missed (the report named no PR), the issue is in DesignReview or
 // PendingReview while its open PR is still Working, so the maintainer's review list and the supervisor watch, which read
 // the PR label, do not show it. Each tick this step labels such a PR like its issue when that is safe, and otherwise
 // records a `handover-pr-drift` stall that names the reason. A stall whose drift ended is cleared.
@@ -17,7 +17,7 @@ const DRIFT = "handover-pr-drift";
 const driftKey = (issue) => `${DRIFT}:${issue}`;
 
 // What a PR must look like before it takes the issue's label: its draft state and its newest phase marker.
-const EXPECTED = { PendingDesign: { draft: true, phase: "design-review" }, PendingReview: { draft: false, phase: "awaiting-approval" } };
+const EXPECTED = { DesignReview: { draft: true, phase: "design-review" }, PendingReview: { draft: false, phase: "awaiting-approval" } };
 
 // The newest phase marker in the PR's comments, or null.
 function newestPhase(gh, pr) {
@@ -37,7 +37,7 @@ function candidates(engine, snap) {
   const paused = engine.store ? pausedWork(engine.store) : [];
   return (snap.issues || []).flatMap((issue) => {
     const labels = labelNames(issue);
-    const label = ["PendingDesign", "PendingReview"].find((s) => labels.includes(s));
+    const label = ["DesignReview", "PendingReview"].find((s) => labels.includes(s));
     const skipped = !label || hasManualLabel(issue) || labels.includes("Epic") || held.some((h) => h.issue === issue.number) || paused.some((p) => p.issue === issue.number);
     return skipped ? [] : [{ issue: issue.number, label }];
   });
@@ -69,8 +69,8 @@ export function syncHandoverPrs(engine, snap) {
       continue;
     }
     // An accepted design (board.ts acceptDesign): the PR is Ready for review and Working, its newest marker still
-    // apm:design-review, and the issue stays PendingDesign until the implementer claims it. That is no drift.
-    if (label === "PendingDesign" && !pr.isDraft && phase === "design-review") continue;
+    // apm:design-review, and the issue stays DesignReview until the implementer claims it. That is no drift.
+    if (label === "DesignReview" && !pr.isDraft && phase === "design-review") continue;
     drifting.add(issue);
     // Record once: a new record each tick would reset the stall's age and raise a new stall event every time.
     const reason = driftReason(issue, label, pr, phase);

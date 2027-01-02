@@ -436,7 +436,7 @@ test("incomplete design drafts in the PR list are read with one batched GraphQL 
   const at = new Date().toISOString();
   const pr = (number: number) => ({
     number, title: `PR ${number}`, isDraft: true, headRefName: `agent/issue-${number}`, headRefOid: "abc", baseRefName: "main", author: { login: "boss" },
-    labels: [{ name: "PendingDesign" }], updated_at: at, comments: [], reviewItems: [], complete: false,
+    labels: [{ name: "DesignReview" }], updated_at: at, comments: [], reviewItems: [], complete: false,
   });
   fs.writeFileSync(path.join(state, "snapshot.json"), JSON.stringify({ v: 1, repo: t.repo, at, issues: [], prs: [pr(21), pr(22)] }));
   const prNode = (marker: string) => ({ body: "", comments: { nodes: [{ body: marker, author: { login: "bot" }, createdAt: "2026-01-02T00:00:00Z", url: "" }] }, commits: { nodes: [] } });

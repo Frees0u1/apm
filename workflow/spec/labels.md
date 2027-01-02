@@ -48,7 +48,7 @@ Every label belongs to a `group`. The kit reads labels by group, not by name, ex
 
 | Group | Default values | Kit behavior | Rule |
 |---|---|---|---|
-| `state` | `Backlog`, `Triage`, `Ready`, `Working`, `PendingDesign`, `PendingReview`, `Blocked` | Controls the issue and PR lifecycle ([states.md](states.md)). `Backlog` marks work acceptable to schedule (trusted issues can be auto-promoted). `Triage` requires a maintainer decision first. | Exactly one on each open issue; none on closed issues; at most one on an open PR. |
+| `state` | `Backlog`, `Triage`, `Ready`, `Working`, `DesignReview`, `PendingReview`, `Blocked` | Controls the issue and PR lifecycle ([states.md](states.md)). `Backlog` marks work acceptable to schedule (trusted issues can be auto-promoted). `Triage` requires a maintainer decision first. | Exactly one on each open issue; none on closed issues; at most one on an open PR. |
 | `priority` | `Priority:P0` (broken or losing data), `Priority:P1` (clear pain), `Priority:P2` (nice to have), `Priority:P3` (low) | Orders the queue and Backlog selection by catalog order (first is highest; unlabeled issues sort last). | At most one. |
 | `size` | `Size:S` (about 1 hour), `Size:M` (1–3 hours), `Size:L` (split first) | Selects the model in `providers.<name>.models` by full label name or the suffix after `Key:` (`S`). List sizes smallest first: the last (largest) size is split by a planner instead of auto-implemented. Size does not rank the queue ([states.md](states.md#11-picking-from-backlog)). | At most one. |
 | `mode` | `Explore` (delivers a report), `Design` (requires a design draft on a draft PR; [design-review.md](design-review.md)), `Manual` (`#5319E7`, maintainer-managed lifecycle), `Epic` (`#3E4B9E`, a tracker above split items; [states.md](states.md#12-plans)) | `Explore` and `Design` select the model alone (their entry in `models`, else `default`, ignoring size). `Manual` does not affect model selection, stops automatic dispatch, promotion, verification, and merge on the issue and its linked PR (unless `--force` is passed), and cancels active non-forced runs. `Epic` starts no planner and no implementer, and the engine never promotes the issue from `Backlog`; the tracker sweep still closes it. | At most one of `Explore`, `Design` or `Epic`. `Manual` can accompany another mode label. |
@@ -143,3 +143,13 @@ The issue forms installed by `apm-flow init` preset the type for human-filed iss
 ## Renames
 
 Add `aliases: [old-name]` to a label to rename an existing GitHub label in place during `apm-flow labels sync`, preserving it on all issues. `apm-flow labels check` reports unlisted GitHub labels as warnings, with a separate warning if an unlisted label uses a kit group's `Key:` prefix. `apm-flow labels sync --prune` deletes unlisted labels only when no issue uses them.
+
+### Renamed state labels
+
+The state `DesignReview` was named `PendingDesign` before. The kit keeps the old name working, so no user must change anything at once:
+
+- The engine, the board and the CLI read a `PendingDesign` label on GitHub as `DesignReview`. They write only `DesignReview`. A state move also removes a `PendingDesign` label, so an item never has two states.
+- A config that names `PendingDesign` as a state label or as `board.unblockTo` is valid. The kit reads it as `DesignReview` with `aliases: [PendingDesign]` and shows a warning that names `apm-flow migrate`.
+- `apm-flow pr-label` and `apm-flow issue-state` accept `PendingDesign`. They write `DesignReview` and print a warning.
+- `apm-flow migrate` (a dry run, then `--apply`) rewrites the config files and the local profiles, and renames the label on GitHub in place. If both labels exist, it renames nothing and moves the open items. A second run changes nothing. `apm-flow labels sync` also renames the label in place, because the kit config lists the alias.
+- `apm-flow labels check` reports a repository that still has the label `PendingDesign`, with the migration command.

@@ -240,7 +240,7 @@ const out = {
   [boardPrs.name]: {
     prs: [
       // 4 agents of 3 providers: its review sheet shows 2 avatars and the `+2` chip.
-      pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a0", role: "planner", status: "idle", since: at, provider: "codex" }, { id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "agy" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52,"Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "PendingDesign", designSince: at }),
+      pr(51, "Board: keep the card moved after Approve", "review", { agents: [{ id: "a0", role: "planner", status: "idle", since: at, provider: "codex" }, { id: "a1", role: "implementer", status: "idle", since: at, provider: "claude" }, { id: "a2", role: "reviewer", status: "running", since: at, provider: "agy" }, { id: "a3", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(52,"Design: Reviews board layout", "review", { draft: true, verdict: "none", state: "DesignReview", designSince: at }),
       // A review row with agents (PRs in Needs you show none): the Agent column of the table.
       pr(53, "Engine: coalesce webhook refreshes", "revise", { verdict: "fail", checks: "fail",
         agents: [{ id: "a11", role: "implementer", status: "running", since: at, provider: "opencode" }, { id: "a12", role: "verifier", status: "idle", since: at, provider: "claude" }] }), pr(54, "Client: settings sheet", "working", { state: "Working", verdict: "none", checks: "pending" }),

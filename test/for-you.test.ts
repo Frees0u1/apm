@@ -441,7 +441,7 @@ test("AC-5: PR moves from In flight -> Needs you -> In flight across lifecycle t
 test("AC-5: mixed fixture invariant — every input PR is in exactly one group, while non-PR cards may still name an In flight PR", () => {
   const prs: ForYouPrInput[] = [
     { pr: 601, title: "To review", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass" },
-    { pr: 602, title: "Design draft", headSha: H1, isDraft: true, states: ["PendingDesign"] },
+    { pr: 602, title: "Design draft", headSha: H1, isDraft: true, states: ["DesignReview"] },
     { pr: 603, title: "Running implementer with ask card", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", issues: [6003] },
     { pr: 604, title: "In merge queue", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
     { pr: 605, title: "Held needsYou", headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", approved: true },
@@ -588,7 +588,7 @@ test("AC-1, AC-2, AC-5 (#1910): autopilot attaches supervisorStatus and handled 
     prs: [
       { pr: 10, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", managed: true },
       { pr: 11, headSha: H1, states: ["PendingReview"], checks: "pass", verdict: "pass", managed: true, mine: true },
-      { pr: 12, headSha: H1, isDraft: true, states: ["PendingDesign"], checks: "pass", verdict: "none", managed: true },
+      { pr: 12, headSha: H1, isDraft: true, states: ["DesignReview"], checks: "pass", verdict: "none", managed: true },
     ] as ForYouPrInput[],
     supervisorMode: "autopilot" as const,
     supervisorInbox,

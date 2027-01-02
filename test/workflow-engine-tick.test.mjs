@@ -869,7 +869,7 @@ test("autoResumeUnpushed: once only, and never without commits on no remote (#19
   assert.equal(implementers.readBinding(state, 12).counts.unpushedResumes, 0);
 });
 
-// A handover that missed its PR leaves the PR Working while the issue is PendingDesign or PendingReview.
+// A handover that missed its PR leaves the PR Working while the issue is DesignReview or PendingReview.
 const handoverPr = (number, issueNo, { draft, marker, labels = ["Working"] }) => ({
   ...bare(number, issueNo), isDraft: draft, labels: labels.map((name) => ({ name })),
   comments: marker ? [{ body: `<!-- apm:report -->\n<!-- apm:${marker} -->\nHandover.`, at: "2026-12-06T09:00:00Z", login: "apm-bot[bot]", bot: true }] : [],
@@ -879,22 +879,22 @@ const syncGh = () => {
   return { moves, gh: { json: () => null, setState: (n, _states, to) => moves.push([n, to]) } };
 };
 
-test("tick: a Working PR takes the PendingDesign or PendingReview label of its issue when its draft state and phase marker match (#2131)", async (t) => {
+test("tick: a Working PR takes the DesignReview or PendingReview label of its issue when its draft state and phase marker match (#2131)", async (t) => {
   const { engine } = setup(t, {
-    issues: [issue(12, ["PendingDesign"]), issue(13, ["PendingReview"])],
+    issues: [issue(12, ["DesignReview"]), issue(13, ["PendingReview"])],
     prs: [handoverPr(30, 12, { draft: true, marker: "design-review" }), handoverPr(31, 13, { draft: false, marker: "awaiting-approval" })],
   });
   const { moves, gh } = syncGh();
   engine.gh = gh;
   const res = await tick(engine);
-  assert.deepEqual(moves.sort((a, b) => a[0] - b[0]), [[30, "PendingDesign"], [31, "PendingReview"]]);
+  assert.deepEqual(moves.sort((a, b) => a[0] - b[0]), [[30, "DesignReview"], [31, "PendingReview"]]);
   assert.deepEqual(res.handoverSync.map((m) => m.pr).sort(), [30, 31]);
   assert.deepEqual(readStalls(engine.state), []);
 });
 
 test("tick: a Working PR that cannot take its issue's label records a handover-pr-drift stall, which clears when the drift ends (#2131)", async (t) => {
   const { engine, snapshot } = setup(t, {
-    issues: [issue(12, ["PendingDesign"]), issue(14, ["PendingReview"]), issue(15, ["PendingReview"])],
+    issues: [issue(12, ["DesignReview"]), issue(14, ["PendingReview"]), issue(15, ["PendingReview"])],
     prs: [
       handoverPr(30, 12, { draft: true, marker: "awaiting-approval" }), // a draft, but the wrong phase marker
       handoverPr(32, 14, { draft: false, marker: null }), // no phase marker
@@ -917,7 +917,7 @@ test("tick: a Working PR that cannot take its issue's label records a handover-p
 
 test("tick: an accepted design is no drift, and a drift stall recorded before it clears (#2793)", async (t) => {
   const { engine, snapshot } = setup(t, {
-    issues: [issue(12, ["PendingDesign"])],
+    issues: [issue(12, ["DesignReview"])],
     prs: [handoverPr(30, 12, { draft: true, marker: "awaiting-approval" })],
   });
   const { moves, gh } = syncGh();
@@ -951,7 +951,7 @@ test("tick: a drift that stays records its stall once, with one stall event (#21
 
 test("handover PR check: a Manual issue, and one with live work, are left alone (#2131)", async (t) => {
   const { engine, snapshot } = setup(t, {
-    issues: [issue(12, ["PendingDesign", "Manual"]), issue(13, ["PendingReview"])],
+    issues: [issue(12, ["DesignReview", "Manual"]), issue(13, ["PendingReview"])],
     prs: [handoverPr(30, 12, { draft: true, marker: "design-review" }), handoverPr(31, 13, { draft: false, marker: "awaiting-approval" })],
   });
   const { moves, gh } = syncGh();

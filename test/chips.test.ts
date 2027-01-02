@@ -69,7 +69,7 @@ test("the card shows every priority, the size and Design, but no type or other m
 test("the Planned chip shows for a planned issue before dispatch, and clears in a working state or with a breakdown (#1770)", () => {
   const card = (over: object = {}) => ({ planned: true, breakdown: null, state: "Ready", ...over });
   for (const state of ["Backlog", "Ready", "Triage", "Blocked", null]) assert.equal(showPlannedTag(card({ state })), true, String(state));
-  for (const state of ["Working", "PendingDesign", "PendingReview"]) assert.equal(showPlannedTag(card({ state })), false, state);
+  for (const state of ["Working", "DesignReview", "PendingReview"]) assert.equal(showPlannedTag(card({ state })), false, state);
   assert.equal(showPlannedTag(card({ planned: false })), false);
   assert.equal(showPlannedTag(card({ state: "Blocked", breakdown: { done: 1, total: 3 } })), false);
 });

@@ -793,7 +793,7 @@ async function tickOnce(engine, meter) {
   const reviewers = await step("reviewers", () => reviewStep(engine, snap, listRuns(engineState(engine))), { jobs: [], sent: [], stalled: [], released: [] });
   result.reviewers = { jobs: reviewers.jobs.map((j) => `${j.pr}/${j.review.slot}`), sent: reviewers.sent, stalled: reviewers.stalled, released: reviewers.released };
   result.conflicts = await step("conflict", () => conflictEvents(engine, snap), []); // after the reviewers: held while they are out, then joins their review-fix turn
-  // A PR still Working while its issue waits in PendingDesign or PendingReview (a handover that missed it) gets the issue's label (handover-sync.mjs).
+  // A PR still Working while its issue waits in DesignReview or PendingReview (a handover that missed it) gets the issue's label (handover-sync.mjs).
   result.handoverSync = rateLimited ? [] : await step("handover-pr-sync", () => syncHandoverPrs(engine, snap), []);
   // Every PendingReview PR has a verdict for its head or a live verifier; otherwise a verifier job (admit decides).
   const review = await step("pending-review", () => pendingReviewJobs(engine, snap, listRuns(engineState(engine)), [...readQueue(engineState(engine)).map((q) => q.job), ...routed.jobs]), []);

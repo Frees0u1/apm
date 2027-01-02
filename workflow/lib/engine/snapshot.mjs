@@ -6,6 +6,7 @@
 // calls and per-item reads come from the snapshot, and anything the snapshot does not hold completely (an item with
 // more comments than one page) falls through to the live gh.
 import { repoSlug } from "../state.mjs";
+import { canonicalLabels } from "../../../shared/state-alias.mjs";
 import { stateOf } from "./state/index.mjs";
 
 export const SNAPSHOT_VERSION = 1;
@@ -54,7 +55,7 @@ const byAt = (a, b) => String(a.at).localeCompare(String(b.at));
 export function normalizeIssue(n, { withType = true } = {}) {
   const type = !withType || !Object.hasOwn(n, "issueType") ? undefined : n.issueType ? { name: n.issueType.name } : null;
   return {
-    number: n.number, title: n.title, body: n.body || "", labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })),
+    number: n.number, title: n.title, body: n.body || "", labels: canonicalLabels((n.labels?.nodes || []).map((l) => ({ name: l.name }))),
     user: n.author ? { login: login(n.author), type: isBot(n.author) ? "Bot" : "User" } : null,
     type, created_at: n.createdAt, updated_at: n.updatedAt,
     // The body's last edit (the plan goes stale when a maintainer or trusted bot edits it after the plan: plan.mjs).
@@ -73,7 +74,7 @@ export function normalizePr(n) {
   return {
     number: n.number, title: n.title, body: n.body || "", isDraft: n.isDraft, headRefName: n.headRefName, headRefOid: n.headRefOid, baseRefName: n.baseRefName,
     isCrossRepository: n.isCrossRepository, mergeable: n.mergeable ?? "UNKNOWN", reviewDecision: n.reviewDecision || "", author: { login: login(n.author) },
-    labels: (n.labels?.nodes || []).map((l) => ({ name: l.name })), updated_at: n.updatedAt,
+    labels: canonicalLabels((n.labels?.nodes || []).map((l) => ({ name: l.name }))), updated_at: n.updatedAt,
     // The issues GitHub says this PR closes: the engine's fallback link for a PR whose branch maps to no issue (link.mjs).
     closes: (n.closingIssuesReferences?.nodes || []).map((c) => c.number),
     comments: (n.comments?.nodes || []).map((c) => item(c)).sort(byAt),

@@ -10,13 +10,14 @@ import { quotaRejection,strictQuotaRejection } from "./engine/recovery.mjs";
 import { listRuns } from "./engine/runs.mjs";
 import { appendEvent } from "./engine/store.mjs";
 import { firstLine, sameName } from "../../shared/helpers.mjs";
-import { labelNames } from "../../shared/queue-order.mjs";
+import { labelNames, rawLabelNames } from "../../shared/queue-order.mjs";
+import { canonicalState, isLegacyState, MIGRATE_HINT } from "../../shared/state-alias.mjs";
 
 export function labelsSync(config, gh, { prune = false, dryRun = false } = {}) {
   const live = gh.list("repos/{owner}/{repo}/labels?per_page=100");
   const usage = new Map();
   if (prune) {
-    for (const i of gh.list("repos/{owner}/{repo}/issues?state=all&per_page=100")) for (const n of labelNames(i)) usage.set(n.toLowerCase(), (usage.get(n.toLowerCase()) || 0) + 1);
+    for (const i of gh.list("repos/{owner}/{repo}/issues?state=all&per_page=100")) for (const n of rawLabelNames(i)) usage.set(n.toLowerCase(), (usage.get(n.toLowerCase()) || 0) + 1);
   }
   const { steps, warnings } = planSync(live, config.labels, { prune, usage });
   for (const s of steps) {
@@ -66,7 +67,7 @@ export function nativeStatusFor(labels, prStates) {
   if (labels.includes("Backlog") || labels.includes("Triage")) return "Backlog";
   if (labels.includes("Ready")) return "Todo";
   if (labels.includes("Blocked")) return "In progress";
-  if (["Working", "PendingDesign", "PendingReview"].some((s) => labels.includes(s))) {
+  if (["Working", "DesignReview", "PendingReview"].some((s) => labels.includes(s))) {
     return !prStates.includes("OPEN") && prStates.includes("MERGED") ? "In review" : "In progress";
   }
   return null;
@@ -146,7 +147,7 @@ export function reconcileQuotaBlockedIssues(config, gh, dir, { dryRun = false, f
     // Blocked, with a second `apm:engine-blocked` line) does not — it is the label this restore is undoing.
     if (items.some((c) => /<!--\s*apm:blocked\s*-->/.test(c.body || "") && !/<!--\s*apm:engine-blocked\s*-->/.test(c.body || ""))) continue;
     const linkedPr = openPrs.find((p) => issueFromBranch(config.branchPrefix, p.headRefName) === i.number);
-    const targetState = linkedPr ? (linkedPr.isDraft ? "PendingDesign" : "PendingReview") : "Working";
+    const targetState = linkedPr ? (linkedPr.isDraft ? "DesignReview" : "PendingReview") : "Working";
     if (!dryRun && fix) {
       gh.setState(i.number, STATES, targetState); // lifecycle: quota-restore
       appendEvent(dir, { kind: "issue.quota_unblocked", issue: i.number, to: targetState }, now);
@@ -267,9 +268,11 @@ export function prLabel(gh, pr, want, config, { worker = false } = {}) {
   if (worker && /^Blocked$/i.test(want)) {
     throw new Error("Workers may not set Blocked on a PR; keep the current phase label and hand back a needs-user report instead. Labels left unchanged.");
   }
+  const legacy = isLegacyState(want);
+  if (legacy) want = canonicalState(want);
   if (want !== "none" && !PR_STATES.includes(want)) throw new Error(`Use one of ${PR_STATES.join(", ")} or none`);
   gh.setState(pr, STATES, want === "none" ? null : want); // lifecycle: cli-pr-label
-  let note = "";
+  let note = legacy ? ` (warning: that state is named ${want} now; ${MIGRATE_HINT})` : "";
   try {
     syncVerdict(gh, config, pr);
   } catch (e) {
@@ -298,6 +301,8 @@ export function issueState(gh, issue, to, { held = null, worker = false } = {}) 
   if (worker && /^Blocked$/i.test(to)) {
     throw new Error("Workers may not set Blocked on an issue; keep the current phase label and hand back a needs-user report instead. Labels left unchanged.");
   }
+  const legacy = isLegacyState(to);
+  if (legacy) to = canonicalState(to);
   if (!STATES.includes(to)) throw new Error(`Use one of ${STATES.join(", ")}`);
   if (to === "Working") {
     // A pause is lifted by `work resume`; a plain hold only by `hold release` (work resume refuses it: "not paused").
@@ -309,7 +314,7 @@ export function issueState(gh, issue, to, { held = null, worker = false } = {}) 
     }
   }
   gh.setState(issue, STATES, to); // lifecycle: cli-issue-state, cli-issue-state-handover, cli-issue-state-ready, cli-issue-state-reject, cli-issue-state-block
-  return labelNames(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ");
+  return labelNames(gh.json("api", `repos/{owner}/{repo}/issues/${issue}`)).join(", ") + (legacy ? ` (warning: that state is named ${to} now; ${MIGRATE_HINT})` : "");
 }
 
 // First configured maintainer if eligible to review this PR (GitHub forbids requesting review from the PR author).

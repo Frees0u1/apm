@@ -121,9 +121,9 @@ test("verdict sync: sets the label from the current head, clears a stale one, an
   assert.deepEqual(unlisted.writes, []);
   assert.equal(describeVerdict(4, { verdict: "pass", label: null }), "PR #4: no verdict label (verdict pass, label not listed)");
   // A design draft carries no verdict; once accepted (Ready for review, same head) the design's verdict no longer counts.
-  const draft = fakeGh({ isDraft: true, labels: ["PendingDesign", "Verdict:Pass"], items: [bot(report("pass", NEW), "2026-12-05T10:00:00Z")] });
+  const draft = fakeGh({ isDraft: true, labels: ["DesignReview", "Verdict:Pass"], items: [bot(report("pass", NEW), "2026-12-05T10:00:00Z")] });
   assert.deepEqual(syncVerdict(draft, config, 4), { verdict: null, label: null, head: NEW });
-  assert.deepEqual(draft.pr.labels, ["PendingDesign"]);
+  assert.deepEqual(draft.pr.labels, ["DesignReview"]);
   const ready = [{ event: "labeled", created_at: "2026-12-05T13:00:00Z" }, { event: "ready_for_review", created_at: "2026-12-05T11:00:00Z" }];
   const accepted = fakeGh({ labels: ["Working"], items: [bot(report("pass", NEW), "2026-12-05T10:00:00Z")], timeline: ready });
   assert.deepEqual(syncVerdict(accepted, config, 4), { verdict: null, label: null, head: NEW });

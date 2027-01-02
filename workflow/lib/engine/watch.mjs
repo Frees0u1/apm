@@ -10,7 +10,7 @@
 //   decision      an open decision nobody answered for an hour
 //   permission    a permission request pending for an hour
 //   ci-red        a PR whose current head has failed checks while no implementer turn runs or waits for it
-//   design-wait   an open draft PR in PendingDesign whose newest phase marker is design-review, waiting an hour for the maintainer
+//   design-wait   an open draft PR in DesignReview whose newest phase marker is design-review, waiting an hour for the maintainer
 //   conflict      an open outside-APM PR in PendingReview (or approved) that conflicts with the default branch
 //   no-report     a role x provider x model whose runs over the last 7 days ended without a report (no_report, lost)
 //                 at least a third of the time, over at least 4 runs
@@ -138,12 +138,12 @@ const idleFacts = (w, bindings) => {
   }
 };
 
-// The time a design draft has waited for the maintainer, as the marker time, or null: only a draft in PendingDesign
+// The time a design draft has waited for the maintainer, as the marker time, or null: only a draft in DesignReview
 // whose newest phase marker is design-review, that nobody covers or answered (a revised draft gives a new key; an
 // accepted or non-draft PR gives none). The marker time is the only clock: no marker among the comments read (a cut
 // list, or none) gives no fact, so the key never follows updated_at.
 function designWaitAt(w, p, bindings) {
-  if (!p.isDraft || !labelNames(p).includes("PendingDesign") || covered(w, null, p.number)) return null;
+  if (!p.isDraft || !labelNames(p).includes("DesignReview") || covered(w, null, p.number)) return null;
   const comments = p.comments || [];
   const mark = comments.filter((c) => phaseOf(c.body)).at(-1);
   if (!mark || phaseOf(mark.body) !== "design-review") return null;

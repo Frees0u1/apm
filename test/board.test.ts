@@ -54,7 +54,7 @@ test("Reviews columns: to review by state label and draft, working otherwise, pe
   const col = (isDraft: boolean, state: string | null, reviews: { author: { login: string } | null; state: string }[] = [], selfOk = false) =>
     prColumn({ isDraft, states: state ? [state] : [], reviews }, "me", selfOk);
   assert.equal(col(false, "PendingReview"), "review"); // code review
-  assert.equal(col(true, "PendingDesign"), "review"); // design review
+  assert.equal(col(true, "DesignReview"), "review"); // design review
   assert.equal(col(true, "PendingReview"), "review"); // design review, as the issue names it
   assert.equal(col(true, "Working"), "working"); // designing
   assert.equal(col(true, null), "working");
@@ -69,7 +69,7 @@ test("Reviews columns: to review by state label and draft, working otherwise, pe
   assert.equal(col(false, "PendingReview", [r("other", "APPROVED")]), "review");
   assert.equal(col(false, "PendingReview", [{ author: null, state: "APPROVED" }]), "review");
   assert.equal(col(false, "PendingReview", [], true), "merge"); // my own PR, approved with the comment
-  assert.equal(col(true, "PendingDesign", [r("me", "APPROVED")], true), "review"); // a draft is never pending merge
+  assert.equal(col(true, "DesignReview", [r("me", "APPROVED")], true), "review"); // a draft is never pending merge
   // Blocked: waiting on a maintainer decision, so an approval does not make it ready to merge.
   assert.equal(col(false, "Blocked", [r("me", "APPROVED")]), "working");
   assert.equal(col(false, "Blocked", [], true), "working");
@@ -149,12 +149,12 @@ test("the verdict places a PR waiting on review or revision: fail in Revise, pas
   // Still being worked on without a verdict (a new head, or no verification yet): Working, as before.
   assert.equal(col(["Working"], null), "working");
   // Drafts, Blocked and an accepted design keep their meaning.
-  assert.equal(col(["PendingDesign"], "fail", { isDraft: true }), "review");
+  assert.equal(col(["DesignReview"], "fail", { isDraft: true }), "review");
   assert.equal(col(["Working"], "fail", { isDraft: true }), "working");
   assert.equal(col(["Working"], "pass", { isDraft: true }), "working");
   assert.equal(col(["Blocked"], "fail"), "working");
   assert.equal(col(["Blocked"], "pass"), "working");
-  assert.equal(col(["PendingDesign"], "pass"), "working");
+  assert.equal(col(["DesignReview"], "pass"), "working");
   // A failed verdict keeps an approved PR in Revise (Agents revising); a passing verdict lets it merge.
   const approved = { author: { login: "me" }, state: "APPROVED", commit: { oid: "bbb" } };
   assert.equal(col(["PendingReview"], "fail", { reviews: [approved], headRefOid: "bbb" }), "revise");
@@ -234,7 +234,7 @@ test("blocker comment: newest marker comment wins, marker line stripped", () => 
 test("blocked config: defaults, and the template must start with the marker", () => {
   const d = workflowSchema.parse({});
   assert.equal(d.blocked.label, "Blocked");
-  assert.deepEqual(d.stateLabels, ["Backlog", "Triage", "Ready", "Working", "PendingDesign", "PendingReview", "Blocked"]);
+  assert.deepEqual(d.stateLabels, ["Backlog", "Triage", "Ready", "Working", "DesignReview", "PendingReview", "Blocked"]);
   assert.equal(unblockTarget(d), "Ready");
   assert.ok(markerRegex(d.blocked.markerPattern).test("<!-- apm:needs-user -->") && markerRegex(d.blocked.markerPattern).test("<!-- apm:blocked -->"));
   assert.ok(d.stateLabels.includes("Blocked"));
@@ -388,17 +388,17 @@ test("Accept: only a design draft, or an accepted design whose label move failed
   const head = "abc123";
   const marker = (m: string) => ({ body: `<!-- apm:${m} -->\n[claude] text` });
   const pr = (o: Partial<Parameters<typeof acceptRefusal>[0]> = {}) => ({
-    number: 7, isDraft: true, state: "OPEN", headRefOid: head, labels: ["PendingDesign"], comments: [marker("plan"), marker("design-review")], ...o,
+    number: 7, isDraft: true, state: "OPEN", headRefOid: head, labels: ["DesignReview"], comments: [marker("plan"), marker("design-review")], ...o,
   });
   assert.equal(acceptRefusal(pr(), head), null);
   assert.equal(acceptRefusal(pr({ labels: ["PendingReview"] }), head), null);
   // An accepted design whose label move failed: Ready for review, still labeled, newest marker still design-review.
   assert.equal(acceptRefusal(pr({ isDraft: false }), head), null);
   assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"] }), head), null);
-  // An ordinary code review (newest marker awaiting-approval) is refused, labeled PendingReview or PendingDesign.
+  // An ordinary code review (newest marker awaiting-approval) is refused, labeled PendingReview or DesignReview.
   const review = [marker("design-review"), marker("plan"), marker("awaiting-approval")];
   assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: review }), head), "#7 is already ready for review.");
-  assert.match(acceptRefusal(pr({ isDraft: false, labels: ["PendingDesign"], comments: review }), head)!, /already accepted/);
+  assert.match(acceptRefusal(pr({ isDraft: false, labels: ["DesignReview"], comments: review }), head)!, /already accepted/);
   assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["PendingReview"], comments: [] }), head), "#7 is already ready for review.");
   // Accepted and relabeled already.
   assert.equal(acceptRefusal(pr({ isDraft: false, labels: ["Working"] }), head), "#7 is already ready for review.");
@@ -443,7 +443,7 @@ test("Reviews placement: a failed read of a PR's comments leaves the card where 
   const counted = async () => { reads++; return { comments: [], commits: [] }; };
   assert.equal((await placePr(p(["Working"], false, "pass"), { ...ctx, mine: false }, counted)).column, "review");
   await placePr(p(["Working"]), { ...ctx, mine: false }, counted);
-  await placePr(p(["PendingDesign"], true), ctx, counted);
+  await placePr(p(["DesignReview"], true), ctx, counted);
   await placePr(p(["PendingReview"]), { ...ctx, mine: false }, counted);
   assert.equal(reads, 0);
 });
@@ -455,20 +455,20 @@ test("selfApprove config: trimmed, single line, empty allowed", () => {
   assert.ok(!workflowSchema.safeParse({ selfApprove: "/approve\nnow" }).success);
 });
 
-test("Tasks columns: kit states in board order, PendingDesign folded into Working, other states after in config order", () => {
+test("Tasks columns: kit states in board order, DesignReview folded into Working, other states after in config order", () => {
   assert.deepEqual(boardColumns(DEFAULT_STATES), ["Ready", "Working", "Blocked", "PendingReview", "Backlog", "Triage"]);
   assert.deepEqual(boardColumns(["Done", "Triage", "Ready", "Later", "Archive"]), ["Ready", "Triage", "Done", "Later", "Archive"]);
-  // Without Working, PendingDesign keeps its own column (after the kit's ordered ones).
-  assert.deepEqual(boardColumns(["PendingDesign", "Ready"]), ["Ready", "PendingDesign"]);
+  // Without Working, DesignReview keeps its own column (after the kit's ordered ones).
+  assert.deepEqual(boardColumns(["DesignReview", "Ready"]), ["Ready", "DesignReview"]);
   // Several repositories: each folds by its own states.
-  assert.deepEqual(boardColumns(DEFAULT_STATES, ["Ready", "PendingDesign"]), ["Ready", "Working", "Blocked", "PendingReview", "Backlog", "Triage", "PendingDesign"]);
-  assert.equal(columnOf("PendingDesign", DEFAULT_STATES), "Working");
-  assert.equal(columnOf("PendingDesign", ["PendingDesign"]), "PendingDesign");
+  assert.deepEqual(boardColumns(DEFAULT_STATES, ["Ready", "DesignReview"]), ["Ready", "Working", "Blocked", "PendingReview", "Backlog", "Triage", "DesignReview"]);
+  assert.equal(columnOf("DesignReview", DEFAULT_STATES), "Working");
+  assert.equal(columnOf("DesignReview", ["DesignReview"]), "DesignReview");
   assert.equal(columnOf("Blocked", DEFAULT_STATES), "Blocked");
-  assert.equal(issueStage("PendingDesign", DEFAULT_STATES), "Design");
+  assert.equal(issueStage("DesignReview", DEFAULT_STATES), "Design");
   assert.equal(issueStage("Working", DEFAULT_STATES), "Coding");
   assert.equal(issueStage("Blocked", DEFAULT_STATES), null);
-  assert.equal(issueStage("PendingDesign", ["PendingDesign"]), null); // its own column says it
+  assert.equal(issueStage("DesignReview", ["DesignReview"]), null); // its own column says it
   assert.equal(issueStage(null, DEFAULT_STATES), null);
 });
 
@@ -479,9 +479,9 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.deepEqual(to("Triage"), ["Ready", "Blocked", "Backlog"]);
   assert.deepEqual(to("Ready"), ["Working", "Blocked"]);
   assert.deepEqual(to("Working"), ["Blocked", "PendingReview"]);
-  assert.deepEqual(to("PendingDesign"), ["Working", "Blocked"]); // Move to Working: the design accepted, or feedback
-  assert.equal(dropTarget("PendingDesign", "Working", K), false); // but a drop on its own column is no move
-  assert.equal(dropTarget("PendingDesign", "Blocked", K), true);
+  assert.deepEqual(to("DesignReview"), ["Working", "Blocked"]); // Move to Working: the design accepted, or feedback
+  assert.equal(dropTarget("DesignReview", "Working", K), false); // but a drop on its own column is no move
+  assert.equal(dropTarget("DesignReview", "Blocked", K), true);
   assert.equal(dropTarget("Working", "Working", K), false);
   assert.deepEqual(to("PendingReview"), ["Working", "Blocked", "Triage"]); // Triage: /reject
   assert.deepEqual(to("Blocked"), ["Ready", "Working"]);
@@ -492,8 +492,8 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(moveRefusal(K, ["Backlog"], "Backlog"), null); // already there: nothing to refuse
   assert.equal(moveRefusal(K, [], "Working"), "The workflow does not allow No state → Working.");
   assert.equal(moveRefusal(K, ["Backlog", "Working"], "PendingReview"), null); // two states: the move repairs it
-  assert.equal(canMove("PendingDesign", "Working", K), true);
-  assert.equal(canMove("Working", "PendingDesign", K), true);
+  assert.equal(canMove("DesignReview", "Working", K), true);
+  assert.equal(canMove("Working", "DesignReview", K), true);
   assert.equal(canMove("Backlog", "Working", K), false);
   assert.equal(canMove("PendingReview", "Backlog", K), false);
   assert.equal(canMove("Working", "Working", K), false);
@@ -508,9 +508,9 @@ test("Tasks moves follow the state machine in workflow/spec/states.md", () => {
   assert.equal(canMove("Triage", "Working", own), true);
   assert.deepEqual(boardColumns(own).filter((s) => canMoveTo("Triage", s, own)), ["Working", "PendingReview"]);
   assert.equal(canMoveTo("Working", "Blocked", own), false);
-  // Another repository's PendingDesign column is no target for a repository that folds it into Working.
-  assert.equal(canMoveTo("Working", "PendingDesign", K), false);
-  assert.equal(canMoveTo("Triage", "PendingDesign", ["Triage", "PendingDesign"]), true); // no Working: its own column
+  // Another repository's DesignReview column is no target for a repository that folds it into Working.
+  assert.equal(canMoveTo("Working", "DesignReview", K), false);
+  assert.equal(canMoveTo("Triage", "DesignReview", ["Triage", "DesignReview"]), true); // no Working: its own column
 });
 
 test("a PR whose issue is blocked is not Pending merge once Blocked is among its states", () => {
@@ -615,9 +615,9 @@ test("Tasks card primary button: state-to-button table, custom states, Blocked w
   assert.match(noCheckout?.text ?? "", /No checkout of acme\/widgets/);
   assert.deepEqual(noCheckout?.reasons.map((r) => [r.kind, r.msg.key]), [["cant-start", "kit.cards.noCheckout"]]);
 
-  // Working, PendingDesign, PendingReview.
+  // Working, DesignReview, PendingReview.
   assert.deepEqual(issuePrimaryAction(issue("Working"), K, engine()), { kind: "open-agent", label: "Open agent" });
-  assert.deepEqual(issuePrimaryAction(issue("PendingDesign"), K, engine()), { kind: "review-design", label: "Review design" });
+  assert.deepEqual(issuePrimaryAction(issue("DesignReview"), K, engine()), { kind: "review-design", label: "Review design" });
   assert.deepEqual(issuePrimaryAction(issue("PendingReview"), K, engine()), { kind: "review", label: "Review" });
 
   // Blocked: Answer when blocker comment, decision, or permission waits; otherwise Ready.
@@ -703,7 +703,7 @@ test("Tasks card helpers: linkedPrForIssue, workingRunForIssue, and action row l
     blocked: false, headSha: "abc1234", updatedAt: "2026-12-06T12:00:00Z", mine: false, selfApprove: null,
     issues: [191], blocker: null, progress: null, agents: [], manual: false, conflicting: false, designSince: null, ...over,
   });
-  const draftPr = mkPr({ number: 11, draft: true, state: "PendingDesign" });
+  const draftPr = mkPr({ number: 11, draft: true, state: "DesignReview" });
   const reviewPr = mkPr({ number: 12, draft: false, column: "review" });
   assert.equal(linkedPrForIssue([reviewPr, draftPr], "acme/widgets", 191, true)?.number, 11);
   assert.equal(linkedPrForIssue([draftPr, reviewPr], "acme/widgets", 191, false)?.number, 12);
@@ -890,11 +890,11 @@ test("designSinceOf: a maintainer comment after the marker means the draft no lo
   assert.equal(designSinceOf([{ body: "early", createdAt: "2026-12-18T07:00:00Z", login: "alice" }, review], isMaintainer), "2026-12-18T08:00:00Z");
 });
 
-test("designMayWait: only an idle, unblocked PendingDesign draft can show the design wait", () => {
-  const base = { isDraft: true, blocked: false, labels: ["PendingDesign"], pr: 7, issues: [3], runs: [], queued: [], binding: null };
+test("designMayWait: only an idle, unblocked DesignReview draft can show the design wait", () => {
+  const base = { isDraft: true, blocked: false, labels: ["DesignReview"], pr: 7, issues: [3], runs: [], queued: [], binding: null };
   assert.equal(designMayWait(base), true);
   assert.equal(designMayWait({ ...base, isDraft: false }), false, "not a draft");
-  assert.equal(designMayWait({ ...base, labels: ["PendingReview"] }), false, "not PendingDesign");
+  assert.equal(designMayWait({ ...base, labels: ["PendingReview"] }), false, "not DesignReview");
   assert.equal(designMayWait({ ...base, blocked: true }), false, "a Blocked draft");
   for (const state of ["running", "starting", "suspended"]) {
     assert.equal(designMayWait({ ...base, runs: [{ state, ref: { pr: 7 } }] }), false, `${state} run on the PR`);
