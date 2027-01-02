@@ -184,7 +184,7 @@ function render(){
    const role = get('role').value
    const local = dir+'permissions.yml'
    const entries = [
-     row('Repository','command npm test',file,'permissions.rules.*','Change by PR')+
+     row('Repository','command npm test',file,'permissions.rules.'+role,'Change by PR')+
      row('This machine','npm test',local,'grants · '+role,'Revoke in permissions.yml')+
      row('Temporary','unattended-allow',dir+'runtime.json','Allow until 21:00'),
      row('This machine','curl *',local,'entries · '+role,'',local),
