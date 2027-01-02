@@ -602,3 +602,131 @@ test("minimum Node.js version: MIN_NODE matches package.json engines.node, docto
   );
   assert.deepEqual(accepted, ["Node.js 22.6.0"]);
 });
+
+test("#2843 AC-3: coreContractGlobsCheck warns for a coreContracts or docPaths glob that matches no tracked file", async () => {
+  const { coreContractGlobsCheck } = await import("../workflow/lib/doctor.mjs");
+  const files = ["api/a.proto", "test/a.test.mjs", "docs/a.md"];
+  const ok = coreContractGlobsCheck({ coreContracts: { paths: ["**/*.proto"], tests: ["test/**"] }, docPaths: ["docs/**"] }, files);
+  assert.deepEqual([ok.id, ok.ok, ok.level], ["core-contracts.globs", true, "warn"]);
+  const bad = coreContractGlobsCheck({ coreContracts: { paths: ["workflow/lib/x.mjs", "api/**"], tests: ["tests/**"] }, docPaths: ["manual/**"] }, files);
+  assert.equal(bad.ok, false);
+  assert.equal(bad.level, "warn");
+  assert.match(bad.detail, /coreContracts\.paths `workflow\/lib\/x\.mjs`/);
+  assert.match(bad.detail, /coreContracts\.tests `tests\/\*\*`/);
+  assert.match(bad.detail, /docPaths `manual\/\*\*`/);
+  assert.doesNotMatch(bad.detail, /`api\/\*\*`/);
+  // An absent docPaths key (the kit default) is not checked; nothing to check or no file list gives no line.
+  assert.equal(coreContractGlobsCheck({ docPaths: ["docs/**", "README*", "CONTRIBUTING*"] }, files, { docPathsSet: false }), null);
+  assert.equal(coreContractGlobsCheck({}, files), null);
+  assert.equal(coreContractGlobsCheck({ coreContracts: { paths: ["x/**"] } }, null), null);
+});
+
+test("#2843 AC-4: verificationCaptureCommandCheck warns for a missing ./ script or npm script and passes when they exist", async () => {
+  const { verificationCaptureCommandCheck } = await import("../workflow/lib/doctor.mjs");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "apm-capture-"));
+  try {
+    const entry = (name, command) => ({ name, browser: true, capture: { command, sources: ["x/**"], flags: [] } });
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({ scripts: { shots: "node a.mjs" } }));
+    fs.mkdirSync(path.join(root, "scripts"));
+    fs.writeFileSync(path.join(root, "scripts", "shots.sh"), "");
+    const pass = verificationCaptureCommandCheck({ verification: [entry("a", "npm run shots"), entry("b", "./scripts/shots.sh")] }, root);
+    assert.deepEqual([pass.id, pass.ok, pass.level], ["verification.captureCommand", true, "warn"]);
+    const bad = verificationCaptureCommandCheck({ verification: [entry("a", "npm run nope"), entry("b", "./scripts/none.sh"), entry("c", "npm run shots")] }, root);
+    assert.equal(bad.ok, false);
+    assert.match(bad.detail, /a: capture command `npm run nope`/);
+    assert.match(bad.detail, /b: capture command `\.\/scripts\/none\.sh`/);
+    assert.doesNotMatch(bad.detail, /c:/);
+    fs.rmSync(path.join(root, "package.json"));
+    assert.equal(verificationCaptureCommandCheck({ verification: [entry("a", "npm run shots")] }, root).ok, false, "no package.json: the npm script does not resolve");
+    assert.equal(verificationCaptureCommandCheck({ verification: [{ name: "n", command: "x" }] }, root), null, "no capture declared");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("#2843 AC-4: assetBranchCheck warns for an invalid branch name and passes a valid one", async () => {
+  const { assetBranchCheck } = await import("../workflow/lib/doctor.mjs");
+  assert.equal(assetBranchCheck({}), null);
+  const ok = assetBranchCheck({ assetBranch: "ci/pr-assets" });
+  assert.deepEqual([ok.id, ok.ok, ok.level], ["assetBranch", true, "warn"]);
+  for (const bad of ["pr assets", "a..b", "x.lock", "/x", 7]) {
+    const r = assetBranchCheck({ assetBranch: bad });
+    assert.equal(r.ok, false, String(bad));
+    assert.match(r.detail, /assetBranch/);
+  }
+});
+
+test("#2843 AC-8: the repository's own coreContracts, docPaths and capture command raise no new warning", async () => {
+  const { coreContractGlobsCheck, verificationCaptureCommandCheck } = await import("../workflow/lib/doctor.mjs");
+  const YAML = (await import("yaml")).default;
+  const config = YAML.parse(fs.readFileSync(path.join(PACKAGE_ROOT, ".github", "apm", "config.yml"), "utf8"));
+  const files = spawnSync("git", ["ls-files", "-z"], { cwd: PACKAGE_ROOT, encoding: "utf8" }).stdout.split("\0").filter(Boolean);
+  assert.equal(coreContractGlobsCheck(config, files).ok, true, coreContractGlobsCheck(config, files).detail);
+  assert.equal(verificationCaptureCommandCheck(config, PACKAGE_ROOT).ok, true);
+});
+
+test("#2843 review: coreContractGlobsCheck matches each glob with the matcher that uses it", async () => {
+  const { coreContractGlobsCheck } = await import("../workflow/lib/doctor.mjs");
+  // A folder-style glob on a file name: the gate finds no file, so doctor must not report a match.
+  const a = coreContractGlobsCheck({ coreContracts: { paths: ["api/schema.proto/**"] } }, ["api/schema.proto"]);
+  assert.equal(a.ok, false);
+  // The document check reads hidden folders under `**`, so docs/** matches docs/.vitepress/config.md.
+  const b = coreContractGlobsCheck({ docPaths: ["docs/**"] }, ["docs/.vitepress/config.md"]);
+  assert.equal(b.ok, true);
+  // An explicit docPaths equal to the kit default is checked; an absent key is not.
+  const defaults = { docPaths: ["docs/**", "README*", "CONTRIBUTING*"] };
+  const set = coreContractGlobsCheck(defaults, ["README.md"], { docPathsSet: true });
+  assert.equal(set.ok, false);
+  assert.match(set.detail, /docPaths `docs\/\*\*`/);
+  assert.match(set.detail, /docPaths `CONTRIBUTING\*`/);
+  assert.equal(coreContractGlobsCheck(defaults, ["README.md"], { docPathsSet: false }), null);
+});
+
+test("#2843 review: runDoctor checks an explicit default-valued docPaths and skips an omitted one (the docPaths is not set signal)", () => {
+  const run = (edit) => {
+    const repo = orderRepo("apm-doctor-docpaths-");
+    const file = path.join(repo, ".github", "apm", "config.yml");
+    fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
+    try {
+      return runDoctor({ cwd: repo, offline: true, probe: { ...orderProbe, trackedFiles: () => ["README.md"] } });
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  };
+  // The template sets docPaths to the kit default values: explicit, so both unmatched globs warn.
+  const set = byId(run((t) => t), "core-contracts.globs");
+  assert.equal(set?.ok, false);
+  assert.match(set.detail, /docPaths `docs\/\*\*`/);
+  assert.match(set.detail, /docPaths `CONTRIBUTING\*`/);
+  // Without the key the repository layer gives the `docPaths is not set` warning, and doctor checks no docPaths glob.
+  const omitted = run((t) => t.replace(/^docPaths:\n(?: {2}- .*\n)+/m, ""));
+  assert.match(byId(omitted, "config.warn")?.detail ?? "", /docPaths is not set;/);
+  assert.equal(byId(omitted, "core-contracts.globs"), undefined);
+});
+
+test("#2843 review: runDoctor names an invalid assetBranch and warns for unmatched globs through the entry point", () => {
+  const withConfig = (edit) => {
+    const repo = orderRepo("apm-doctor-asset-");
+    const file = path.join(repo, ".github", "apm", "config.yml");
+    fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
+    return repo;
+  };
+  const bad = withConfig((t) => t.replace(/^assetBranch:.*$/m, 'assetBranch: "pr assets"'));
+  try {
+    const r = runDoctor({ cwd: bad, offline: true, probe: orderProbe });
+    assert.equal(byId(r, "config").ok, false);
+    const named = byId(r, "assetBranch");
+    assert.deepEqual([named?.ok, named?.level], [false, "warn"]);
+  } finally {
+    fs.rmSync(bad, { recursive: true, force: true });
+  }
+  const dead = withConfig((t) => `${t}\ncoreContracts:\n  paths:\n    - nothing/here/**\n`);
+  try {
+    const r = runDoctor({ cwd: dead, offline: true, probe: { ...orderProbe, trackedFiles: () => ["src/a.js"] } });
+    const globs = byId(r, "core-contracts.globs");
+    assert.equal(globs?.ok, false);
+    assert.match(globs.detail, /coreContracts\.paths `nothing\/here\/\*\*`/);
+  } finally {
+    fs.rmSync(dead, { recursive: true, force: true });
+  }
+});

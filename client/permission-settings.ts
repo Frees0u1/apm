@@ -15,11 +15,14 @@ const USER_LAYERS = new Set(["entry", "grant", "config"]);
 const owners = ["repo", "local", "runtime", "kit", "unknown"] as const;
 function ownerOf(row: RuleRow) {
   switch (row.source) {
-    case "entry": case "grant": case "profile": return "local";
+    case "entry": case "grant": case "profile": case "local-rules": return "local";
     case "repo": case "runtime": case "kit": return row.source;
     default: return "unknown";
   }
 }
+
+// Only the entries of this machine have write controls. A kit rule is built in, a shared rule changes by PR, and a runtime rule is temporary.
+export const writableOwner = (owner: (typeof owners)[number]) => owner === "local";
 
 export const appliesToAll = ({ row, entry }: PanelRow) => entry?.role === "*" || !!row.note?.includes("any role");
 
@@ -35,7 +38,7 @@ function entryOf(row: RuleRow, role: string, entries: PermissionEntry[], profile
     return entries.find((e) => e.id === id && e.source === (row.layer === "grant" ? "grants" : "entries")) ?? null;
   }
   const profileSource = row.source === "profile" && profile ? `profile:${profile}` : null;
-  const source = row.source === "repo" ? "repo" : profileSource;
+  const source = row.source === "repo" || row.source === "local-rules" ? row.source : profileSource;
   if (!source) return null;
   const anyRole = row.note?.includes("any role") ?? false;
   const matches = entries.filter((e) => e.source === source && e.grammar === "rule" && e.match === row.pattern && e.decision === row.decision && e.role === (anyRole ? "*" : role));
@@ -81,7 +84,8 @@ const ROLES = ["implementer", "setup", "verifier", "reviewer", "planner", "follo
 export function choices(entry: PermissionEntry | null, f: Form) {
   const decisions = limits(entry, f.scope).decisionFixed ? (["allow"] as PermissionDecision[]) : [...PERMISSION_DECISIONS];
   const expiries: Expiry[] = [...(entry?.until ? (["keep"] as const) : []), "none", "1h", "1d", "7d"];
-  return { decisions, roles: entry ? [f.role] : ROLES, scopes: entry ? [f.scope] : (["local", "repo"] as PermissionScope[]), expiries };
+  // A new entry is local: a shared (repo) rule changes by PR, so the form does not offer that scope. An edit shows its own scope alone.
+  return { decisions, roles: entry ? [f.role] : ROLES, scopes: entry ? [f.scope] : (["local"] as PermissionScope[]), expiries };
 }
 
 // A change of the form. A repository entry has no expiry, so moving to that scope drops the one chosen.

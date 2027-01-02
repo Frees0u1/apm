@@ -67,7 +67,7 @@ export const TABS = [
   // The two settings pages, one row each: the APM config page (Screen.tsx panel "apm-config") and About (a button of the
   // Settings screen). The Settings screen itself starts only requestProviders, which is not timed (see NOT_TIMED).
   { tab: "APM config", reads: [
-    { name: "configGet", kind: "rpc", token: "configGet", file: "client/ApmSettings.tsx", startedBy: "client/Screen.tsx" },
+    { name: "configGet", kind: "rpc", token: "configGet", file: "client/settings-reads.ts", startedBy: "client/Screen.tsx" },
   ] },
   // The permission panel of the same page: it reads the lists when it opens (Settings › Permissions opens it at once,
   // the APM view opens it on a press), so the APM config row stays small.

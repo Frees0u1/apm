@@ -120,7 +120,7 @@ export const GROUPS = [
     controls: [["Cancel", '{t("common.cancel")}'], ["Save", '{t("followUp.editSchedule.saveA11y")}']],
   },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
-  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProvidersPanel", sheets: [["Profile picker", '{t("engine.providers.title")}']], controls: [["Active profile", '{t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name })}']] },
+  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProvidersPanel", sheets: [["Profile picker", '{t("engine.providers.title")}']], controls: [["Run settings", '{t("engine.providers.runSettingsA11y", { repo })}'], ["Active profile", '{t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name })}']] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "AutoSwitch", controls: [["Auto switch", "{label}"]] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdButtons", controls: [["Threshold (Session or Week)", '{t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, zone) })}']] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdBack", controls: [["Threshold slider (Session or Week)", "{t(SLIDER_A11Y[field])}"], ["Cancel threshold edit", '{t("engine.thresholds.cancel")}'], ["Save thresholds", "{t(doneWord(saving, failed))}"]] },
@@ -313,7 +313,7 @@ export const GROUPS = [
   },
 
   // ── APM settings ─────────────────────────────────────────────
-  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", controls: [["Back", '{focus === "permissions" ? t("settings.about.backA11y") : backA11y}'], ["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
+  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", note: "The Run settings section of Settings.", controls: [["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
   {
     view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", '{t("settings.apm.discardTitle", { count: leaving?.n ?? 0 })}']],
     controls: [["Keep editing", '{t("settings.apm.keepEditing")}'], ["Discard", '{action ?? t("settings.apm.discardLeave")}']],
@@ -352,7 +352,6 @@ export const GROUPS = [
     controls: [["Change in settings.yml", '{t("settings.apm.changeInSettings")}'], ["Change in profile", '{view.profile ? t("settings.apm.changeInProfileNamed", { name: view.profile }) : t("settings.apm.changeInProfile")}']],
   },
   { view: "Explain sheet", file: "ApmSettings.tsx", component: "ExplainSheet", sheets: [["Explain sheet", '{k ? t("settings.apm.explainKey", { key: k }) : t("settings.apm.explain")}']] },
-  { view: "Permissions group", file: "ApmSettings.tsx", component: "PermissionsGroup", note: "Reads the rules when it opens: at once from Settings › Permissions, else on a press.", controls: [["Show rules", '{t("settings.perm.open")}']] },
   { view: "Grants", file: "ApmSettings.tsx", component: "Grants", controls: [["Revoke", '{t("settings.apm.revokeA11y", { role: g.role, pattern: g.pattern })}']] },
   {
     view: "Permission settings", file: "PermissionSettings.tsx", component: "PermissionSettings", note: "One role at a time: the Allow, Ask and Deny lists in broker order. Each owner group keeps broker order. Kit starts collapsed.",
@@ -361,7 +360,11 @@ export const GROUPS = [
   { view: "Permission chip", file: "PermissionSettings.tsx", component: "Chip", note: "A role, decision, scope or expiry choice.", controls: [["Choice", "{label}"]] },
   {
     view: "Permission rule", file: "PermissionSettings.tsx", component: "RuleLine",
-    controls: [["Rule details", "{row.pattern}"], ["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern: row.pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern: row.pattern })}']],
+    controls: [["Rule details", "{row.pattern}"]],
+  },
+  {
+    view: "Permission rule", file: "PermissionSettings.tsx", component: "EntryActions", note: "Only the rules of This machine have Edit and Remove. Kit and shared rules have none.",
+    controls: [["Edit", '{t("settings.perm.editA11y", { decision: decisionText, role: who, pattern })}'], ["Remove", '{t("settings.perm.removeA11y", { decision: decisionText, role: who, pattern })}']],
   },
   {
     view: "Permission entry sheet", file: "PermissionSettings.tsx", component: "EntrySheet", sheets: [["Permission entry sheet", '{t(editing ? "settings.perm.editTitle" : "settings.perm.addTitle")}']],
@@ -385,12 +388,17 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
-    controls: [["Open About", '{t("settings.board.aboutA11y")}']],
+    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
+    controls: [["Open About", '{t("settings.board.aboutA11y")}'], ["Groups", '{t("settings.level.a11y")}'], ["Machine sections", '{t("settings.section.a11y")}']],
+  },
+  { view: "Settings", file: "SettingsView.tsx", component: "BackButton", controls: [["Back", '{toAbout ? t("settings.backAboutA11y") : t("settings.backA11y")}']] },
+  {
+    view: "Settings", file: "SettingsView.tsx", component: "RepoSwitch", sheets: [["Settings repository sheet", '{t("settings.board.chooseRepos")}']],
+    controls: [["Repository", '{t("settings.repo.a11y", { repo })}'], ["Repository choice", "{name}"]],
   },
   {
-    view: "Settings", file: "SettingsView.tsx", component: "BoardSettings", sheets: [["Permission repository", '{t("settings.board.chooseRepos")}']],
+    view: "Settings", file: "SettingsView.tsx", component: "BoardSettings",
     controls: [
-      ["Permissions", '{t("settings.apm.group.permissions")}'], ["Select repository", "{name}"],
       ["Rich sidebar", '{t("settings.board.richSidebar")}'], ["Notifications", '{t("settings.board.notifications")}'], ["Open the notification events", '{t("settings.board.openNotifications", { repo })}'],
       ["Web board", '{t("settings.web.enable")}'], ["Web board listen address", '{t("settings.web.listenAddress")}'], ["Web board port", '{t("settings.web.port")}'], ["Allow public address", '{t("settings.web.allowPublic")}'], ["Copy web board URL", '{t("settings.web.copyUrlA11y")}'],
       ["Discard", '{t("settings.board.discardA11y")}'], ["Save", '{t("settings.board.saveA11y")}'],
@@ -432,7 +440,7 @@ export const GROUPS = [
     view: "Request settings", file: "SettingsView.tsx", component: "RequestSettings", sheets: [["Drafting choice sheet", '{picking === "model" ? t("settings.board.model") : t("settings.board.draftingAgent")}']],
     controls: [["Automatic", '{t("settings.board.automatic")}'], ["Drafting agent", '{t("settings.board.chooseAgentA11y")}'], ["Drafting model", '{t("settings.board.chooseModelA11y")}'], ["Agent choice", "{x.label}"], ["Provider default", '{t("settings.board.providerDefault")}'], ["Model choice", "{m.label}"]],
   },
-  { view: "About", file: "About.tsx", component: "About", controls: [["Back", '{t("settings.about.backA11y")}'], ["Refresh", '{t("settings.about.refreshA11y")}'], ["Copy diagnostics", '{t("settings.about.copy")}']] },
+  { view: "About", file: "About.tsx", component: "About", controls: [["Back", '{t("settings.about.backA11y")}'], ["Refresh", '{t("settings.about.refreshA11y")}'], ["Copy diagnostics", '{t("settings.about.copy")}'], ["Open repository values", '{t("settings.about.repoValuesOpenA11y", { repo })}']] },
   { view: "About line", file: "About.tsx", component: "AboutLine", controls: [["Repair", "{t(fix.a11yKey)}"]] },
   { view: "Workflows", file: "About.tsx", component: "Workflows", controls: [["Open workflow", '{t("settings.about.openFile", { file: w.file, repo: w.repo })}']] },
   { view: "Repository field", file: "SettingsView.tsx", component: "RepoField", controls: [["Repositories", '{value.length ? t("settings.board.reposChange", { repos: value.join(", ") }) : t("settings.board.chooseRepos")}']] },

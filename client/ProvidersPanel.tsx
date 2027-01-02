@@ -8,7 +8,7 @@ import { useAct } from "./act";
 import { VendorMark } from "./Agents";
 import { answered, MACHINE_SCOPE, type ThresholdField } from "./answered";
 import { useT } from "./i18n";
-import { msg, PickRow, Press, Sheet, useUi } from "./kit";
+import { Btn, msg, PickRow, Press, Sheet, useUi } from "./kit";
 import { machinePauseError, machineProfileError, machineProfileKind, providerControl, runningIndicatorLabel } from "./engine-text";
 import { useAnimatedValue } from "./motion";
 import { Title } from "./panel-kit";
@@ -152,7 +152,9 @@ function ProviderCard({ tileKey: key, block, th, legacy, basePause, busy, now, o
   );
 }
 
-export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
+// `repo` and `onRunSettings` add a link to Settings › This machine › Run settings at the selected repository's profile. The
+// active-profile sheet below stays: it sets `profiles.default`, which is another profile than a repository may run.
+export function ProvidersPanel({ feed, repo, onRunSettings }: { feed: MachineFeed; repo?: string; onRunSettings?(): void }) {
   const { c } = useUi();
   const t = useT();
   const toast = useToast();
@@ -185,6 +187,11 @@ export function ProvidersPanel({ feed }: { feed: MachineFeed }) {
           <Text numberOfLines={1} style={{ ...type.body, color: c.accent, textDecorationLine: "underline" }}>{profile ?? t("engine.providers.noActiveProfile")}</Text>
         </Press>
       )} />
+      {repo && onRunSettings ? (
+        <View style={{ alignSelf: "flex-start" }}>
+          <Btn kind="quiet" icon="Settings" label={t("engine.providers.runSettings")} a11y={t("engine.providers.runSettingsA11y", { repo })} onPress={onRunSettings} />
+        </View>
+      ) : null}
       {tiles.length ? (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space[2] }}>
           {tiles.map(({ key, block, thresholds }) => (

@@ -6,15 +6,38 @@ import { initialNav, machineLink, machineLinkStep, navReducer, type NavAction, t
 
 const run = (s: NavState, ...actions: NavAction[]) => actions.reduce(navReducer, s);
 
-test("Permissions opens the selected repository and returns to Settings", () => {
-  const state = run(initialNav, { type: "openPanel", panel: "settings" }, { type: "openPanel", panel: "apm-config", focus: "permissions", repo: "a/b" });
-  assert.equal(state.configRepo, "a/b");
+test("a shortcut opens Settings on its group, and Back returns to the view that opened it", () => {
+  const state = run(initialNav, { type: "showView", view: "agents" }, { type: "openSettings", target: "runs", from: "view" });
+  assert.equal(state.panel, "settings");
+  assert.deepEqual(state.settingsTarget, { target: "runs", nonce: 1 });
+  assert.equal(state.settingsFrom, "view");
+  // A repository switch keeps Settings open on the same group.
   const switched = run(state, { type: "switchRepo" });
-  assert.equal(switched.configRepo, undefined);
-  assert.equal(switched.panel, "apm-config");
-  assert.equal(run(switched, { type: "closePanel" }).panel, "settings");
-  assert.equal(state.configFocus, "permissions");
-  assert.equal(run(state, { type: "closePanel" }).panel, "settings");
+  assert.equal(switched.panel, "settings");
+  assert.deepEqual(switched.settingsTarget, state.settingsTarget);
+  const back = run(state, { type: "closeSettings" });
+  assert.equal(back.panel, null);
+  assert.equal(back.view, "agents");
+  assert.equal(back.settingsTarget, null);
+  assert.equal(back.settingsFrom, null);
+});
+
+test("the same shortcut twice fires twice, and the profile link returns to the Machine page", () => {
+  const once = run(initialNav, { type: "openMachine" }, { type: "openSettings", target: "profile", from: "machine" });
+  assert.deepEqual(once.settingsTarget, { target: "profile", nonce: 1 });
+  assert.equal(run(once, { type: "closeSettings" }).panel, "machine");
+  const twice = run(once, { type: "openSettings", target: "profile", from: "machine" });
+  assert.equal(twice.settingsTarget?.nonce, 2);
+});
+
+test("the toolbar button opens Settings with no target and no opener; Settings shortcuts never leak into other pages", () => {
+  const shortcut = run(initialNav, { type: "openSettings", target: "permissions", from: "view" });
+  const plain = run(shortcut, { type: "openPanel", panel: "settings" });
+  assert.equal(plain.settingsTarget, null);
+  assert.equal(plain.settingsFrom, null);
+  assert.equal(run(shortcut, { type: "openMachine" }).settingsFrom, null);
+  assert.equal(run(shortcut, { type: "closePanel" }).panel, null);
+  assert.equal(run(shortcut, { type: "showView", view: "stats" }).settingsTarget, null);
 });
 
 test("showView shows a view in place of any open page", () => {
@@ -23,16 +46,11 @@ test("showView shows a view in place of any open page", () => {
   assert.equal(s.panel, null);
 });
 
-test("openPanel sets the focus of the configuration page only; closePanel closes any page", () => {
-  const profile = run(initialNav, { type: "openPanel", panel: "apm-config", focus: "profile" });
-  assert.equal(profile.panel, "apm-config");
-  assert.equal(profile.configFocus, "profile");
-  // Settings and notifications keep the last focus; the configuration page without a focus drops it.
-  assert.equal(run(profile, { type: "openPanel", panel: "settings" }).configFocus, "profile");
-  assert.equal(run(profile, { type: "openPanel", panel: "notifications" }).panel, "notifications");
-  assert.equal(run(profile, { type: "openPanel", panel: "apm-config" }).configFocus, undefined);
-  assert.equal(run(profile, { type: "closePanel" }).panel, null);
-  assert.equal(run(profile, { type: "closePanel" }).view, profile.view);
+test("closePanel closes any page and keeps the view", () => {
+  const notes = run(initialNav, { type: "openPanel", panel: "notifications" });
+  assert.equal(notes.panel, "notifications");
+  assert.equal(run(notes, { type: "closePanel" }).panel, null);
+  assert.equal(run(notes, { type: "closePanel" }).view, notes.view);
 });
 
 test("openReview without a pull request shows For you and focuses nothing", () => {
@@ -135,7 +153,8 @@ test("Machine opens over any view, toggles closed, and any view tab leaves it", 
 
 test("MachinePage has no Back button or onBack prop and keeps the Machine heading", () => {
   const pageSrc = readFileSync(new URL("../client/MachinePage.tsx", import.meta.url), "utf8");
-  assert.match(pageSrc, /export function MachinePage\(\{ openAgent \}: \{ openAgent\?: \(agentId: string\) => void \}\)/);
+  assert.match(pageSrc, /export function MachinePage\(\{ openAgent, repo, onRunSettings \}: \{ openAgent\?: \(agentId: string\) => void; repo\?: string; onRunSettings\?\(\): void \}\)/);
+  assert.match(pageSrc, /<ProvidersPanel feed=\{feed\} repo=\{repo\} onRunSettings=\{onRunSettings\} \/>/);
   assert.match(pageSrc, /<MachineDecisions openAgent=\{openAgent\} \/>/);
   assert.doesNotMatch(pageSrc, /\bonBack\b/);
   assert.doesNotMatch(pageSrc, /ChevronLeft|common\.back|backA11y/);
@@ -143,7 +162,8 @@ test("MachinePage has no Back button or onBack prop and keeps the Machine headin
   const screenSrc = readFileSync(new URL("../client/Screen.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(screenSrc, /<MachinePage[^>]*onBack/);
   assert.match(screenSrc, /\{machineOpen \? <MachinePage openAgent=\{openAgent\} \/> : content\}/);
-  assert.match(screenSrc, /machine: \(\) => <MachinePage openAgent=\{openAgent\} \/>/);
+  // With a repository the page also links to Run settings at the selected profile; the reduced row above onboarding has none.
+  assert.match(screenSrc, /machine: \(\) => <MachinePage openAgent=\{openAgent\} repo=\{repo\} onRunSettings=\{\(\) => openSettings\("profile", "machine"\)\} \/>/);
 });
 
 test("Screen: the reduced toolbar toggles Machine closed with no repository", () => {
@@ -159,7 +179,6 @@ test("switchRepo keeps the Machine page open and still drops the repository requ
   assert.equal(switched.focusPr, null);
   assert.equal(switched.apmRun, null);
   assert.equal(switched.runsFilter, null);
-  assert.equal(switched.configRepo, undefined);
 });
 
 test("machineLinkStep: a machine link opens the page once, also when configured or ready changes with the same params", () => {
