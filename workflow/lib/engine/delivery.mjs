@@ -27,6 +27,7 @@ import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { WORKTREE_SETTINGS } from "../providers/index.mjs";
 import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
 import { commentBody } from "./comment-body.mjs";
+import { blockingItems } from "../corrections.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verdictInfoFor, COMPLETED } from "../verdict.mjs";
@@ -234,6 +235,16 @@ async function agentActive(engine, backend, r) {
   }
 }
 
+// The stable outcome entries of a run's findings: `<run>:f<n>` per reviewer finding, `<run>:b<n>` per top-level
+// Blocking item of a verifier fail (1-based), each open. Other roles and statuses have none (undefined). The entries stay
+// top-level on the run record: `run.result` is never changed, so report validation holds.
+export function initialFindingOutcomes(run, report, text) {
+  let ids = null;
+  if (run.role === "reviewer" && report.status === "reviewed") ids = (report.findings || []).map((_, i) => `${run.run}:f${i + 1}`);
+  else if (run.role === "verifier" && report.status === "fail") ids = blockingItems(text).map((_, i) => `${run.run}:b${i + 1}`);
+  return ids ? ids.map((id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null })) : undefined;
+}
+
 // Collect: for each ended run, the last message, then the outbox file; re-ask up to `engine.reasks` (2) times; then
 // no_report with the sources checked.
 export async function collect(engine, runs) {
@@ -301,7 +312,7 @@ export async function collect(engine, runs) {
       // A privacy-refused report is never recorded as reported: it is re-asked, and past the budget the run is no_report.
       if (!privacyRefusal && !designRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
-        transition(engineState(engine), r.run, "reported", { result: found.report, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+        transition(engineState(engine), r.run, "reported", { result: found.report, ...(initialFindingOutcomes(r, found.report, found.text) ? { findingOutcomes: initialFindingOutcomes(r, found.report, found.text) } : {}), quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
         continue;
       }

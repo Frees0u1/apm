@@ -96,6 +96,9 @@ export function verifierFailJob(engine, run, res, now = engine.now()) {
     role: "implementer", phase: "revise", issue, pr, cause: run.run, head: res.head ?? null, source: "verifier",
     text: `The verifier failed head ${shortSha(res.head, 12) || "(unknown)"}: ${res.summary}. Fix every blocking item and nit in its report on the PR.`,
   };
+  // Run records from before `findingOutcomes` have none: the text stays as it was.
+  const ids = Array.isArray(run.findingOutcomes) ? run.findingOutcomes.map((o) => o.id).filter(Boolean) : [];
+  if (ids.length) job.text += ` Blocking item IDs, in the order of the report: ${ids.join(", ")}.`;
   const tolerated = engine.config?.verifier?.failsTolerated ?? DEFAULT_FAILS_TOLERATED;
   const fails = failStreak(listRuns(engineState(engine), { role: "verifier", uncached: true }), pr, reworkedAt(engineState(engine), pr));
   if (fails.length <= tolerated) return job;

@@ -1680,3 +1680,19 @@ test("collect: an ended run whose agent already runs a new turn goes back to run
   assert.equal(got.delivery?.asks ?? 0, 0);
   assert.deepEqual(s.mem.sent, []);
 });
+
+test("initialFindingOutcomes: stable open IDs for reviewer findings and verifier Blocking items, none for other runs (AC-1, AC-2)", async () => {
+  const { initialFindingOutcomes } = await import("../workflow/lib/engine/delivery.mjs");
+  const open = (id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null });
+  const reviewer = { run: "r1", role: "reviewer" };
+  const found = [{ file: "a.mjs", scenario: "s", suggestion: "x" }, { file: "b.mjs", scenario: "t", suggestion: "y" }];
+  assert.deepEqual(initialFindingOutcomes(reviewer, { status: "reviewed", findings: found }, ""), [open("r1:f1"), open("r1:f2")]);
+  assert.deepEqual(initialFindingOutcomes(reviewer, { status: "reviewed", findings: [] }, ""), []);
+  assert.equal(initialFindingOutcomes(reviewer, { status: "failed" }, ""), undefined);
+  const verifier = { run: "v1", role: "verifier" };
+  const text = "### Blocking\n- first\n  - nested detail\n- second\n\n### Nits\n- nit";
+  assert.deepEqual(initialFindingOutcomes(verifier, { status: "fail" }, text), [open("v1:b1"), open("v1:b2")]);
+  assert.deepEqual(initialFindingOutcomes(verifier, { status: "fail" }, "no section"), []);
+  assert.equal(initialFindingOutcomes(verifier, { status: "pass" }, text), undefined);
+  assert.equal(initialFindingOutcomes({ run: "i1", role: "implementer" }, { status: "awaiting-approval" }, text), undefined);
+});
