@@ -112,6 +112,7 @@ function compactRunRecord(record) {
   if (!object(record)) return null;
   const row = pick(record, runKeys);
   if (Object.hasOwn(row, "blocking") && !(Number.isSafeInteger(row.blocking) && row.blocking >= 0)) delete row.blocking;
+  delete row.outcomes; // a raw `outcomes` key on the record is not the projected counts
   if (Array.isArray(record.findingOutcomes)) {
     // Counts only: no reason, id or resolvedByRun text. Other statuses are not counted.
     row.outcomes = { fixed: 0, rejected: 0, open: 0 };
