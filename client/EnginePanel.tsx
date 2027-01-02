@@ -35,7 +35,7 @@ type ActionsIn = { state: string; canControl: boolean; isOffOrDraining: boolean;
 function EngineActions(i: ActionsIn) {
   const t = useT();
   const out: ReactNode[] = [];
-  if (i.canControl) out.push(<Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={t(controlLabel(i.state, i.isOffOrDraining))} a11y={i.state === "no-new" ? `${t("engine.control.menuA11y")} · ${t("engine.control.noNewStateHint")}` : t("engine.control.menuA11y")} expanded={i.menuOpen} disabled={i.busy} onPress={i.onControl} />);
+  if (i.canControl) out.push(<Btn key="engine-ctl" kind="secondary" iconRight="ChevronDown" label={t(controlLabel(i.state, i.isOffOrDraining))} a11y={t("engine.control.menuA11y")} title={i.state === "no-new" ? t("engine.control.noNewStateHint") : undefined} expanded={i.menuOpen} disabled={i.busy} onPress={i.onControl} />);
   if (i.state === "error") out.push(<Btn key="retry" kind="secondary" label={t("engine.action.retryNow")} a11y={t("engine.action.retryNowA11y")} disabled={i.busy} onPress={i.onTick} />);
   if (i.state === "supervisor-missing") out.push(<Btn key="start" kind="accent" label={t("engine.action.startSupervisor")} a11y={t("engine.action.startSupervisorA11y")} disabled={i.busy} onPress={i.onStart} />);
   if (i.state === "unset") out.push(<Btn key="setup" kind="secondary" label={t("engine.action.setUp")} a11y={t("engine.action.setUpA11y")} onPress={i.onSetup} />);
