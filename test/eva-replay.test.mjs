@@ -163,10 +163,11 @@ test("AC-4 (#2940): counts.notReplayableByClass uses the stored case class, or u
   const [d1, c1] = pair({ detector: "failures", kind: "eva.failure", cls: "regression" });
   const [d2, c2] = pair({ detector: "hotspot", ref: "other-ref" });
   const { result } = await run({ cases: [d1, c1, d2, c2] });
-  assert.deepEqual(result.counts.notReplayableByClass, { "detector-not-replayable": { regression: 2, unknown: 2 }, "input-not-replayable": {} });
+  // The failures source replays only ci-unresolved, so another class is an input that replay does not replay.
+  assert.deepEqual(result.counts.notReplayableByClass, { "detector-not-replayable": { unknown: 2 }, "input-not-replayable": { regression: 2 } });
   assert.ok(result.cases.some((c) => c.class === "regression"));
   const [dp, cp] = pair({ detector: "failures", kind: "eva.failure", cls: "__proto__" });
-  const proto = (await run({ cases: [dp, cp] })).result.counts.notReplayableByClass["detector-not-replayable"];
+  const proto = (await run({ cases: [dp, cp] })).result.counts.notReplayableByClass["input-not-replayable"];
   assert.equal(Object.getOwnPropertyDescriptor(proto, "__proto__").value, 2);
   const [d3, c3] = pair({ kind: "eva.failure" });
   const second = (await run({ cases: [d3, c3] })).result;
@@ -393,4 +394,99 @@ test("beforeCase: yielded stops the run before the case, and the cases that did 
   const skipped = (await run({ cases: [d1, c1], beforeCase: () => (++asked, "yielded") })).result;
   assert.equal(asked, 0);
   assert.equal(skipped.stopped, null);
+});
+
+// ---- The failures source: repository commands in the clone -----------------------------------------------------------
+
+// A failures pair: the detect case is at the commit with the broken link and its control at the commit that fixes it.
+const failuresPair = (over = {}) => pair({ detector: "failures", kind: "eva.failure", cls: "ci-unresolved", ...over });
+// The check `test -f docs/missing.md` fails at shaA and passes at shaB.
+const COMMANDS = { setup: "true", checks: ["test -f docs/missing.md"], test: "true" };
+const outcomes = (result) => result.cases.map((c) => [c.outcome, c.reason ?? null]);
+const shCalls = (calls) => calls.filter(([cmd]) => cmd === "sh").map(([, args]) => args[1]);
+
+test("AC-1 (#2941): a failing check at base gives detected, and the control where all checks pass gives cleanPass", async () => {
+  const calls = [];
+  const spawn = (...a) => (calls.push(a), realSpawn(...a));
+  const { result } = await run({ cases: failuresPair(), commands: COMMANDS, spawn, attempts: 1 });
+  assert.deepEqual(outcomes(result).sort(), [["cleanPass", null], ["detected", null]]);
+  assert.ok(result.cases.every((c) => c.class === "ci-unresolved"), "both rows carry the stored class");
+  assert.equal(result.counts.byClass["ci-unresolved"].detected, 1);
+  // Each case ran setup, then the check, then the test. The detect case stops at the failing check.
+  const ran = shCalls(calls);
+  assert.deepEqual(ran.filter((c) => c === "true").length, 3, "setup and test of the control, setup of the detect case");
+  assert.equal(ran.filter((c) => c === "test -f docs/missing.md").length, 2);
+  // The detector worker never starts for a failures case.
+  assert.equal(calls.filter(([cmd]) => cmd === process.execPath).length, 0);
+});
+
+test("AC-2 (#2941): each command runs in the clone with the env allowlist and the meter watch, and a spent limit is budget, never missed", async () => {
+  const seen = [];
+  const watched = [];
+  const meter = { allow: () => true, watch: (child, { scratch }) => (watched.push(scratch), { stop: () => null }) };
+  const spawn = (cmd, args, opts) => (cmd === "sh" && seen.push({ cwd: opts.cwd, env: opts.env }), realSpawn(cmd, args, opts));
+  const saved = { ...process.env };
+  process.env.GH_TOKEN = "t1";
+  try {
+    await run({ cases: failuresPair(), commands: COMMANDS, spawn, meter, attempts: 1 });
+  } finally {
+    delete process.env.GH_TOKEN;
+    Object.assign(process.env, saved);
+  }
+  assert.equal(seen.length, 5);
+  for (const { cwd, env: e } of seen) {
+    assert.ok(cwd.endsWith(`${path.sep}repo`) && cwd.includes(`${path.sep}clones${path.sep}`));
+    assert.deepEqual(Object.keys(e).filter((k) => !["PATH", "HOME", "LANG", "TZ", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"].includes(k)), []);
+  }
+  assert.equal(watched.length, 9, "clone, checkout and the commands of both cases are watched");
+  // The meter reports a spent limit on the first check of the first case: unreplayable (budget), and the run stops on it.
+  let n = 0;
+  const spent = { allow: () => true, watch: (child, { report }) => (++n === 4 && queueMicrotask(() => report("cpuTime")), { stop: () => null }) };
+  const { result } = await run({ cases: failuresPair(), commands: COMMANDS, meter: spent, attempts: 1, killGraceMs: 50 });
+  assert.deepEqual([result.stopped, result.limit], ["budget", "cpuTime"]);
+  assert.ok(result.cases.every((c) => c.outcome === "unreplayable" && c.reason === "budget"));
+  assert.deepEqual(names(path.join(dir(), "clones")), []);
+});
+
+test("AC-2 (#2941): a failing setup is unreplayable, a command that cannot start is unstable, and the yield hook runs before a failures case", async () => {
+  const setup = (await run({ cases: failuresPair(), commands: { ...COMMANDS, setup: "exit 3" }, attempts: 1 })).result;
+  assert.deepEqual([...new Set(outcomes(setup).map((o) => o.join(":")))], ["unreplayable:setup-failed"]);
+  const noStart = (cmd, args, opts) => {
+    if (cmd === "sh") throw new Error("cannot start");
+    return realSpawn(cmd, args, opts);
+  };
+  const broken = (await run({ cases: failuresPair(), commands: COMMANDS, spawn: noStart, attempts: 1 })).result;
+  assert.deepEqual([...new Set(outcomes(broken).map((o) => o.join(":")))], ["unstable:command-error"]);
+  assert.equal(broken.quarantine.length, 2);
+  let asked = 0;
+  await run({ cases: failuresPair(), commands: COMMANDS, beforeCase: () => (++asked, true), attempts: 1 });
+  assert.equal(asked, 2);
+  const yielded = (await run({ cases: failuresPair(), commands: COMMANDS, beforeCase: () => "yielded", attempts: 1 })).result;
+  assert.equal(yielded.stopped, "yielded");
+});
+
+test("AC-3 (#2941): with no plain check and no test command a failures case is unreplayable (command-missing) and no clone starts", async () => {
+  const calls = [];
+  let asked = 0;
+  const spawn = (...a) => (calls.push(a), realSpawn(...a));
+  const beforeCase = () => (++asked, true);
+  for (const commands of [undefined, {}, { setup: "true" }, { setup: "true", checks: ["", "  "], test: " " }]) {
+    const { result } = await run({ cases: failuresPair(), commands, spawn, beforeCase });
+    assert.deepEqual([...new Set(outcomes(result).map((o) => o.join(":")))], ["unreplayable:command-missing"]);
+    assert.equal(result.stopped, null);
+  }
+  assert.equal(calls.length, 0);
+  assert.equal(asked, 0);
+  assert.deepEqual(names(path.join(dir(), "clones")), []);
+  // A doc-links pair is not affected by the missing commands.
+  assert.deepEqual(outcomes((await run({ attempts: 1 })).result).sort(), [["cleanPass", null], ["detected", null]]);
+});
+
+test("AC-5 (#2941): a 1.0 failure case has no class and is input-not-replayable, with no clone", async () => {
+  const calls = [];
+  const [d, c] = failuresPair({ cls: undefined });
+  const { result } = await run({ cases: [d, c], commands: COMMANDS, spawn: (...a) => (calls.push(a), realSpawn(...a)) });
+  assert.deepEqual([...new Set(outcomes(result).map((o) => o.join(":")))], ["unreplayable:input-not-replayable"]);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(result.counts.notReplayableByClass["input-not-replayable"], { unknown: 2 });
 });

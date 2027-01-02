@@ -492,6 +492,9 @@ test("eva:replay: the command statically imports only Node built-ins and the gat
   assert.deepEqual([...reached].filter((f) => EXPERIMENT.test(f)), []);
   // The experiment modules load only through import() calls of the command.
   for (const mod of ["case-store", "replay", "replay-limits"]) assert.ok(src.includes(`import("./experiments/${mod}.mjs")`), mod);
+  // The config of the source checkout loads only through import() too, after the gate.
+  for (const mod of ["../../workflow/lib/config.mjs", "../../shared/config-schema.mjs"]) assert.ok(src.includes(`import("${mod}")`), mod);
+  assert.equal(reached.has("workflow/lib/config.mjs"), false, "no static path to the config loader");
   // Control: the same walk finds the library when it starts there, so a static edge to it would fail the check above.
   assert.ok([...walkImports(PACKAGE_ROOT, ["scripts/eva/experiments/replay-limits.mjs"])].some((f) => EXPERIMENT.test(f)));
 });
