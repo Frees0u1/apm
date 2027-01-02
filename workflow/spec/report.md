@@ -677,8 +677,11 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 | `invalid` | The sample or the candidate does not pass validation. |
 | `no-control` | No clean control is proven. |
 | `no-revision` | A failure candidate has no `sha:` evidence. |
+| `not-replayable` | [Replay runs](#replay-runs) cannot run the item: its detector, input kind or class is not in `scripts/eva/experiments/sources.mjs`. |
 | `other-repository` | The sample belongs to another repository. |
 | `private-content` | The sample holds private content. |
+
+The freeze applies the replay source list to each item after validation and before it claims a control. Replay reads the same list with the same detector ID, input kind and class. An item with the reason `not-replayable` claims no control, so it causes no `duplicate`. The `failures` entry of the list has no class that replay can run. So each failure candidate that has a `sha:` base is `not-replayable` until a class enters the list.
 
 `counts` is `{ candidates, cases, controls, excluded, byReason, bySplit }`. `cases` counts failure cases and `controls` counts controls. `candidates` equals `cases + excluded`. `excluded` equals the sum of `byReason`. `bySplit` counts every case record, controls included.
 
@@ -693,6 +696,8 @@ Each sample passes `validateSample`. `source` and `detector.id` are `"eslint-sup
 ## Replay case store
 
 [`scripts/eva/cases.mjs`](../../scripts/eva/cases.mjs) is the command `npm run eva:cases`. [`scripts/eva/experiments/case-store.mjs`](../../scripts/eva/experiments/case-store.mjs) is the store. They freeze Phase 1 output with `freezeCases` and keep the cases of one repository. The `replay` capability of [Eva experiment permissions](config.md#eva-experiment-permissions) must be granted for that repository. The command does not run replays or isolated checks. The [Replay command](#replay-command) does that.
+
+**What the store holds.** The store holds only cases that replay can run. A detector needs samples from two or more revisions before it gives cases, because a control is a later revision. A detector that replay cannot run gives no case: the freeze counts it as `not-replayable` ([Replay cases](#replay-cases)). A case that an older run stored for such a detector stays in the store until it expires. Replay reports it `unreplayable` with the reason `detector-not-replayable`.
 
 **Command.** `npm run eva:cases -- --repo <owner/repo> [flags]`.
 
