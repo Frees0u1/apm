@@ -27,8 +27,8 @@ import { hasManualLabel, issueFromBranch } from "../protocol.mjs";
 import { WORKTREE_SETTINGS } from "../providers/index.mjs";
 import { extractReport, FENCE, reportSchema, reportText } from "../report.mjs";
 import { commentBody } from "./comment-body.mjs";
-import { blockingItems } from "../corrections.mjs";
 import { assertPublicText } from "../../../server/github-privacy.mjs";
+import { blockingItems } from "../corrections.mjs";
 import { extractPlan, PLAN_FENCE, planOptions } from "../plan.mjs";
 import { verdictInfoFor, COMPLETED } from "../verdict.mjs";
 import { askOpenOf, askSettledOf } from "./decisions.mjs";
@@ -359,7 +359,11 @@ export async function collect(engine, runs) {
       if (!privacyRefusal && !designRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
         const findingOutcomes = initialFindingOutcomes(r, found.report, found.text);
-        transition(engineState(engine), r.run, "reported", { result: found.report, findingOutcomes, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+        // A verifier pass or fail with report text keeps its Blocking count. Any other report is no sample: the key
+        // stays in the patch with no value, so a count from an earlier report of the same run is dropped.
+        const blocking = r.role === "verifier" && ["pass", "fail"].includes(found.report.status) && found.text
+          ? blockingItems(found.text).length : undefined;
+        transition(engineState(engine), r.run, "reported", { blocking, result: found.report, findingOutcomes, quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
         continue;
       }
@@ -384,7 +388,7 @@ export async function collect(engine, runs) {
         currentError && /^failed to construct executor: unknown model key\b/i.test(turn.error)) {
       const lastError = "The executor could not start because the session model key is unknown.";
       transition(engineState(engine), r.run, "no_report", {
-        note: lastError, skills: await readSkills(engine, backend, r),
+        blocking: undefined, note: lastError, skills: await readSkills(engine, backend, r),
         delivery: { ...r.delivery, checked, lastError, stallCause: UNKNOWN_MODEL_KEY },
       }, now);
       out.push({ run: r.run, to: "no_report", checked });
@@ -428,7 +432,7 @@ export async function collect(engine, runs) {
       transition(engineState(engine), r.run, "reported", { result: unknownReport(r.run, error), skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source: "none", path: null, at: new Date(now).toISOString(), text: "", checked, lastError: error } }, now);
       out.push({ run: r.run, to: "reported", source: "none", unknown: true });
     } else {
-      transition(engineState(engine), r.run, "no_report", { note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
+      transition(engineState(engine), r.run, "no_report", { blocking: undefined, note: `no report: ${lastError}`, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), checked, lastError, refusal: designRefusal ?? r.delivery?.refusal ?? null, evidence: privacyRefusal ? (r.delivery?.evidence ?? []) : withEvidence(r, stale ? null : turn, now) } }, now);
       out.push({ run: r.run, to: "no_report", checked });
     }
   }

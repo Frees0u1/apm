@@ -120,6 +120,19 @@ export function hostOverload(reading, cfg, share = 1) {
   return out;
 }
 
+// The numbers behind hostOverload, as data: { kind: "host", cpuPercent?, cpuLimit?, load5?, loadLimit?, cores?, memory? }.
+// It holds only the measures that are over their limit, with the same test and the same rounding as the reason text.
+export function hostCause(reading, cfg, share = 1) {
+  const cause = { kind: "host" };
+  const { cpuPercent, load5, cores, memoryPressure } = reading ?? {};
+  if (Number.isFinite(cpuPercent) && cpuPercent > cfg.maxCpuPercent * share) Object.assign(cause, { cpuPercent: Math.round(cpuPercent), cpuLimit: cfg.maxCpuPercent });
+  if (Number.isFinite(load5) && cores > 0 && load5 / cores > cfg.maxLoadPerCore * share) {
+    Object.assign(cause, { load5: Number(load5.toFixed(1)), loadLimit: Number((cfg.maxLoadPerCore * cores).toFixed(1)), cores });
+  }
+  const level = PRESSURE[cfg.memoryPressure];
+  if (level && Number.isInteger(memoryPressure) && memoryPressure >= level) cause.memory = PRESSURE_NAME[memoryPressure] ?? String(memoryPressure);
+  return cause;
+}
 
 // The reading the limits judge: the CPU times become the CPU share over the samples in the state doc (a new engine
 // process goes on with them).
@@ -254,7 +267,7 @@ export function syncHostLoadPause(engine, now = engine.now?.() ?? Date.now()) {
   // An extend keeps the entry and its id (and the reason of the first reading), so the pause stays one signal.
   const entry = mine
     ? store.extendRuntime(mine.id, until, { by: "engine" })
-    : store.addRuntime({ kind: "pause", noNew: true, until, reason: `${HOST_REASON} ${detail}`, by: "engine" }, { by: "engine" });
+    : store.addRuntime({ kind: "pause", noNew: true, until, reason: `${HOST_REASON} ${detail}`, cause: hostCause(reading, cfg), by: "engine" }, { by: "engine" });
   events.append({ kind: "engine.host_pause", pauseId: entry.id, until, ...reading }, now);
   if (mine) tellLongPause(engine, mine, detail, now);
   return { action: mine ? "extend" : "pause", detail };

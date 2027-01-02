@@ -983,6 +983,13 @@ test("holds: splitHolds, holdWho and holdRelease read what the hold records (#96
   assert.deepEqual([holds.map((e) => e.id), rest.map((e) => e.id)], [["h"], ["h", "e"]]);
 });
 
+test("runtimeEntrySchema keeps the cause of an engine pause entry (#2927)", () => {
+  const cause = { kind: "host", cpuPercent: 95, cpuLimit: 85 };
+  const entry = runtimeEntrySchema.parse({ id: "p", kind: "pause", at: iso(0), by: "engine", noNew: true, reason: "host: CPU 95% busy (limit 85%)", cause });
+  assert.deepEqual(entry.cause, cause);
+  assert.equal(runtimeEntrySchema.parse({ id: "p", kind: "pause", at: iso(0), by: "engine", reason: "host: CPU 95% busy (limit 85%)" }).cause, undefined);
+});
+
 test("runtimeEntrySchema and runtimeWhat support unattended-allow, and ZodError formats cleanly", async () => {
   const byRole = { id: "u1", kind: "unattended-allow" as const, at: iso(0), by: "alice", role: "implementer", until: iso(-3600_000), reason: "overnight" };
   const byRun = { id: "u2", kind: "unattended-allow" as const, at: iso(0), by: "alice", run: "abc123", until: iso(-3600_000), reason: "overnight" };

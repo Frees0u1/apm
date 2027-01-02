@@ -111,6 +111,7 @@ export function activitySource(dir) {
 function compactRunRecord(record) {
   if (!object(record)) return null;
   const row = pick(record, runKeys);
+  if (Object.hasOwn(row, "blocking") && !(Number.isSafeInteger(row.blocking) && row.blocking >= 0)) delete row.blocking;
   if (object(record.backend)) row.backend = pick(record.backend, ["agentId"]);
   if (object(record.result)) {
     row.result = pick(record.result, ["status", "head"]);

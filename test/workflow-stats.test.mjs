@@ -6,6 +6,9 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
+import { createRun, newRun, updateRun } from "../workflow/lib/engine/runs.mjs";
+import { updateActivity } from "../workflow/lib/engine/state/activity.mjs";
+import { deliverySource, filesState } from "../workflow/lib/engine/state/files.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { deliveryFrom } from "../workflow/lib/delivery-stats.mjs";
@@ -255,6 +258,39 @@ test("stats: engine runs in Paseo worktrees and archived Codex sessions count, w
   assert.deepEqual(group(runs, "role").map((r) => r.key).sort(), ["implementer", "other", "verifier"]);
   assert.deepEqual(group(runs, "provider").map((r) => r.key).sort(), ["claude", "codex"]);
   fs.rmSync(tmp, { recursive: true, force: true });
+}));
+
+test("stats: a valid activity projection keeps the session key and the worktree, so collect() matches the engine run", () => withTempCache(() => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "apm-stats-proj-"));
+  try {
+    const dir = path.join(tmp, "state");
+    const state = filesState(dir);
+    const at = Date.parse("2026-12-04T09:00:00Z");
+    const paseo = "/p/w1/agent-issue-2399"; // a Paseo worktree outside the primary checkout
+    createRun(state, newRun({ run: "r1", role: "implementer", issue: 2399 }, at), at);
+    updateRun(state, "r1", { providerSessionKey: sha("cx1"), cwd: paseo }, at + 1000);
+    assert.equal(updateActivity(dir), "published");
+    const inventory = () => fs.readdirSync(dir, { recursive: true }).sort().map((name) => {
+      const file = path.join(dir, name);
+      const stat = fs.statSync(file);
+      return [name, stat.isDirectory() ? null : stat.mtimeMs];
+    });
+    const before = inventory();
+    assert.equal(deliverySource(dir).projection, true);
+    const { runRecords } = readStatsState(dir, 0);
+    assert.deepEqual(inventory(), before); // read only
+    const registry = registryOf(runRecords);
+    assert.ok(registry.session("cx1"));
+    assert.deepEqual(registry.cwds, [paseo]);
+    const archived = path.join(tmp, "codex", "archived_sessions");
+    fs.mkdirSync(archived, { recursive: true });
+    fs.writeFileSync(path.join(archived, "rollout-a.jsonl"), codexSession("cx1", paseo, "Fix the failing test.").map((l) => JSON.stringify(l)).join("\n"));
+    const config = { root: "/x/repo", worktreeDir: ".worktrees", stats: { prices: {} } };
+    const runs = collect(config, { root: "/x/repo", projects: path.join(tmp, "none"), sessions: path.join(tmp, "none2"), archived, runRecords });
+    assert.deepEqual(runs.map((r) => [r.id, r.role, r.issue]), [["cx1", "implementer", 2399]]);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 }));
 
 test("stats: a Codex session id that equals a record's key sets the role, and the maintainer's own session in the checkout does not match a record folder", () => {

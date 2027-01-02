@@ -6,6 +6,7 @@ import { acceptRefusal, requestChangesPayload, requestChangesRefusal, newestPhas
 import { splitTrackers } from "../shared/trackers.ts";
 import { BLOCKED_TEMPLATE, breakdownOf, epicOf, issueSchema, keyOf, type Issue, activeImplementerRun, boardColumns, canMove, canMoveTo, columnOf, DEFAULT_STATES, DEFAULT_WORKFLOW, dropTarget, requestChangesPr, STALE_HEAD, ISSUE_CARD_ACTIONS_ORDER, issuePrimaryAction, issueStage, linkedPrForIssue, moveRefusal, importLegacy, closingWorkFor, issueSheetActions, pausedLine, pausedWorkFor, progressPercent, runWorkControls, workControls, markerRegex, settingsSchema, STALE_DESIGN, startWorkRefusal, unblockProblem, unblockTarget, uniqRepos, upgradeConfig, workflowSchema, workingRunForIssue, type EngineStatus, type Inbox, type Pr, type RepoEngineSnapshot, type RunRow, type RuntimeEntry } from "../shared/contracts.ts";
 import { alreadyRunningDescription, waitForRunAgent } from "../client/startWorkFlow.ts";
+import { defaultCardInnerWidth, estimateFooterWidth, footerFitsAgents, widerLabel } from "../client/footer-fit.ts";
 import { t as translate } from "../client/i18n/index.ts";
 import { parseLegacy } from "../server/config.ts";
 import { resolveWorkflow } from "../server/workflow.ts";
@@ -933,4 +934,135 @@ test("splitTrackers puts epics and standalone split parents in trackers, hides B
   assert.deepEqual(splitTrackers(plain, ["Blocked"]), { trackers: [], rest: plain });
   // An epic whose body lists no items hides nothing.
   assert.deepEqual(splitTrackers([card("a/r", 1, "Backlog", { epic: epicOn([]) }), card("a/r", 2, "Backlog")], ["Blocked"]).rest.map((i) => i.number), [2]);
+});
+
+test("Tasks IssueCard puts stage and WaitingChip in IssueTags and keeps a single-row footer (#2901)", () => {
+  const src = fs.readFileSync(path.resolve(import.meta.dirname, "../client/TaskBoard.tsx"), "utf8");
+  const card = src.match(/function IssueCard[\s\S]*?\n\}\n\n\/\/ The empty Tasks state/)?.[0];
+  const tags = src.match(/function IssueTags[\s\S]*?\n\}\n\n\/\/ Blocked card preview/)?.[0];
+  assert.ok(card && tags, "IssueCard and IssueTags exist in client/TaskBoard.tsx");
+
+  // Stage chip and WaitingChip live in IssueTags, not in the footer row.
+  assert.match(card, /<IssueTags issue=\{issue\} stage=\{stage\} waiting=\{waiting\} \/>/);
+  assert.doesNotMatch(card, /\{stage \? <Chip label=\{stage\} \/> : null\}/);
+  assert.doesNotMatch(card, /<WaitingChip waiting=\{waiting\} \/>/);
+  assert.match(tags, /cardTags\(issue\.chips, stage\)/);
+  assert.match(tags, /\{stage \? <Chip label=\{stage\} \/> : null\}/);
+  assert.match(tags, /<WaitingChip waiting=\{waiting\} \/>/);
+
+  // WaitingChip is not nested inside an `accessible` wrapper (so its own tooltip and accessibilityLabel stay intact)
+  // and remains mounted when no static tags exist (so its exit fade completes).
+  const outerAccessible = tags.match(/return \(\s*<View accessible\b/);
+  assert.equal(outerAccessible, null, "IssueTags outer container must not mask WaitingChip with accessible");
+  // WaitingChip keeps one tree position whatever hasStaticTags is, so it never remounts (no second entry spring, exit fade kept).
+  assert.doesNotMatch(tags, /if \(!hasStaticTags\) return/);
+  assert.equal((tags.match(/<WaitingChip /g) ?? []).length, 1, "one WaitingChip element in IssueTags");
+  assert.match(tags, /\{hasStaticTags \? \(\s*<View accessible[\s\S]*?\) : null\}\s*<WaitingChip waiting=\{waiting\} \/>/);
+
+  // Footer row is non-wrapping and keeps at least space[2] (8 px) between Move and the primary action.
+  const footerStart = card.indexOf("onFooterLayout");
+  assert.ok(footerStart > 0, "IssueCard tracks footer layout width");
+  const footer = card.slice(footerStart);
+  assert.match(footer, /flexWrap: "nowrap"/);
+  assert.doesNotMatch(footer, /flexWrap: "wrap"/);
+  assert.match(footer, /gap: compact \? space\[2\] \+ optical : space\[2\]/);
+
+  // AgentRow placement measures the wider Move label, so it does not change while a move runs.
+  assert.match(card, /widerLabel\(t\("tasks\.card\.move"\), t\("tasks\.card\.moving"\)\)/);
+  // The number never shrinks; the right group and the Move text shrink when the fixed controls overflow.
+  assert.doesNotMatch(footer, /<Meta shrink/);
+  assert.match(footer, /flexShrink: 1, minWidth: 0/);
+  assert.match(footer, /color: c\.foregroundMuted, flexShrink: 1 \}\}>\{p\.moving/);
+});
+
+test("footerFitsAgents keeps a one-row footer at 244 px and 272 px in en and zh-CN (#2901)", () => {
+  const inner244 = defaultCardInnerWidth(false, 244);
+  const inner272 = defaultCardInnerWidth(false, 272);
+  assert.equal(inner244, 214);
+  assert.equal(inner272, 242);
+
+  // Without agents: every standard card type fits inside both 244 px and 272 px columns.
+  for (const [numberText, moveLabel, primaryLabel] of [
+    ["#43", "Move", "Start now"],
+    ["#43", "变更状态", "立即开始"],
+    ["#44", "Move", "Open agent"],
+    ["#44", "变更状态", "打开 Agent"],
+    ["#45", "Move", "Review"],
+    ["#45", "变更状态", "评审"],
+    ["#46", "Move", "Answer"],
+    ["#46", "变更状态", "回答"],
+    ["#47", "Move", "Resume"],
+    ["#47", "变更状态", "恢复"],
+    ["#52", "变更状态", "评审设计"],
+  ] as const) {
+    const est = estimateFooterWidth({
+      innerWidth: inner244, numberText, moveLabel, primaryLabel,
+      shownAgents: 0, hiddenAgents: 0, touch: false, compact: false,
+    });
+    assert.ok(est.withoutAgents <= inner244, `${numberText} ${moveLabel} ${primaryLabel} (${est.withoutAgents}px) fits 244 px column (${inner244}px)`);
+  }
+
+  // Moving state: the wider label is measured, so placement is the same at rest and during a move.
+  assert.equal(widerLabel("Move", "Moving…"), "Moving…");
+  assert.equal(widerLabel("变更状态", "正在变更状态…"), "正在变更状态…");
+  for (const [moveLabel, numberText, primaryLabel] of [
+    ["Moving…", "#2901", "Review"], ["Moving…", "#2901", "Start now"],
+  ] as const) {
+    const est = estimateFooterWidth({ innerWidth: inner244, numberText, moveLabel, primaryLabel, shownAgents: 0, hiddenAgents: 0, touch: false, compact: false });
+    assert.ok(est.withoutAgents <= inner244, `en moving ${primaryLabel} (${est.withoutAgents}px) fits ${inner244}px`);
+  }
+  // The longest actions during a move are estimated over 214 px (the estimate is conservative): the Move text and the right
+  // group shrink (flexShrink 1) and the number keeps its width, so the row stays one row. The overflow stays small.
+  for (const [moveLabel, primaryLabel] of [["正在变更状态…", "评审设计"], ["Moving…", "Review design"], ["Moving…", "Open agent"]] as const) {
+    const over = estimateFooterWidth({ innerWidth: inner244, numberText: "#2901", moveLabel, primaryLabel, shownAgents: 0, hiddenAgents: 0, touch: false, compact: false }).withoutAgents - inner244;
+    assert.ok(over <= 30, `${moveLabel} + ${primaryLabel} overflows the estimate by ${over}px, small enough for the Move text to absorb`);
+  }
+  // Reviewer scenario: 1 agent + Review in en at 244 px. Rest label fits, moving label does not; the wider label gives one answer.
+  const rest = footerFitsAgents({ innerWidth: inner244, numberText: "#2901", moveLabel: "Move", primaryLabel: "Review", shownAgents: 1, hiddenAgents: 0, touch: false, compact: false });
+  const moving = footerFitsAgents({ innerWidth: inner244, numberText: "#2901", moveLabel: "Moving…", primaryLabel: "Review", shownAgents: 1, hiddenAgents: 0, touch: false, compact: false });
+  assert.notEqual(rest, moving, "the two labels disagree, so the caller must pass the wider one (client/TaskBoard.tsx IssueCard)");
+
+  // Working card with 4 agents (2 shown + "+2") moves AgentRow above the footer at both 244 px and 272 px.
+  const widths: number[] = [inner244, inner272];
+  for (const [moveLabel, primaryLabel] of [["Move", "Open agent"], ["变更状态", "打开 Agent"]] as const) {
+    for (const w of widths) {
+      assert.equal(footerFitsAgents({
+        innerWidth: w, numberText: "#44", moveLabel, primaryLabel,
+        shownAgents: 2, hiddenAgents: 2, touch: false, compact: false,
+      }), false, `4 agents must move above footer at innerWidth=${w} (${moveLabel})`);
+    }
+  }
+
+  // 1 agent on Working fits in the 272 px column, and moves above the footer at 244 px when the row overflows.
+  assert.equal(footerFitsAgents({
+    innerWidth: inner272, numberText: "#44", moveLabel: "Move", primaryLabel: "Open agent",
+    shownAgents: 1, hiddenAgents: 0, touch: false, compact: false,
+  }), true);
+  assert.equal(footerFitsAgents({
+    innerWidth: inner244, numberText: "#44", moveLabel: "变更状态", primaryLabel: "打开 Agent",
+    shownAgents: 1, hiddenAgents: 0, touch: false, compact: false,
+  }), false);
+
+  // 1 agent with a short action (Review) fits even in a 244 px column.
+  assert.equal(footerFitsAgents({
+    innerWidth: inner244, numberText: "#45", moveLabel: "Move", primaryLabel: "Review",
+    shownAgents: 1, hiddenAgents: 0, touch: false, compact: false,
+  }), true);
+
+  // Read-only preview (no Move or primary action) keeps even 4 agents in the footer at 244 px.
+  assert.equal(footerFitsAgents({
+    innerWidth: inner244, numberText: "#44", moveLabel: null, primaryLabel: null,
+    shownAgents: 2, hiddenAgents: 2, touch: false, compact: false,
+  }), true);
+
+  // Phone (compact/touch): 1 agent fits in the 306 px inner width; 4 agents move above the footer.
+  const phoneInner = defaultCardInnerWidth(true);
+  assert.equal(footerFitsAgents({
+    innerWidth: phoneInner, numberText: "#44", moveLabel: "变更状态", primaryLabel: "打开 Agent",
+    shownAgents: 1, hiddenAgents: 0, touch: true, compact: true,
+  }), true);
+  assert.equal(footerFitsAgents({
+    innerWidth: phoneInner, numberText: "#44", moveLabel: "变更状态", primaryLabel: "打开 Agent",
+    shownAgents: 2, hiddenAgents: 2, touch: true, compact: true,
+  }), false);
 });
