@@ -1,7 +1,8 @@
-// The images of a PR body, and the bytes of the ones on the pr-assets branch. The body is text from a PR author: a URL in
+// The images of a PR body, and the bytes of the ones on the configured asset branch. The body is text from a PR author: a URL in
 // it is never fetched as it stands. assetPath accepts one exact form, and the read path is built only from its parts.
 import { base64Bytes, IMAGE_TYPES, imageTypeOf, type ImageType } from "../shared/request.ts";
 import { GH_SIGNED_OUT } from "../shared/contracts.ts";
+import { assetBranchErrors, DEFAULT_ASSET_BRANCH } from "../shared/config-schema.mjs";
 import { sameName } from "../shared/helpers.mjs";
 
 type PrImage = { index: number; caption: string; kind: "asset" | "link"; url: string };
@@ -11,15 +12,17 @@ type PrImageResult = { ok: true; mimeType: ImageType; data: string } | { ok: fal
 // 5 MiB of bytes is about 6.7 MiB of base64, under the 8 MiB maxBuffer of gh() in server/gh.ts.
 export const PR_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 
-const ASSET_URL = /^https:\/\/github\.com\/([A-Za-z0-9._-]+)\/([A-Za-z0-9._-]+)\/blob\/pr-assets\/pr-(\d+)\/([A-Za-z0-9._-]+)\?raw=true$/;
+const ASSET_REPO = /^https:\/\/github\.com\/([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)\/blob\//;
 
-// The file name of a pr-assets image of PR `number` in `repo` (owner/name, any letter case), or null for any other URL.
-export function assetPath(url: string, repo: string, number: number): string | null {
-  const m = ASSET_URL.exec(url);
-  if (!m) return null;
-  const [, owner, name, n, file] = m;
-  if (!sameName(`${owner}/${name}`, repo)) return null;
-  if (n !== String(number)) return null;
+// Only the repository name is case insensitive. Match the branch literally, including slashes.
+export function assetPath(url: string, repo: string, number: number, branch = DEFAULT_ASSET_BRANCH): string | null {
+  const m = ASSET_REPO.exec(url);
+  if (!m || !sameName(m[1], repo) || assetBranchErrors(branch).length) return null;
+  const prefix = `${m[0]}${branch}/pr-${number}/`;
+  const suffix = "?raw=true";
+  if (!url.startsWith(prefix) || !url.endsWith(suffix)) return null;
+  const file = url.slice(prefix.length, -suffix.length);
+  if (!/^[A-Za-z0-9._-]+$/.test(file)) return null;
   if (file === "." || file === "..") return null;
   return file;
 }
@@ -47,7 +50,7 @@ const attr = (tag: string, name: string) => {
 const unamp = (s: string) => s.replace(/&amp;/gi, "&");
 
 // Every image of the whole body, in body order, with its offset `at` in `text` (the body with its code blanked, same positions).
-export function scanImages(body: string, repo: string, number: number): { text: string; images: (PrImage & { at: number })[] } {
+export function scanImages(body: string, repo: string, number: number, branch?: string): { text: string; images: (PrImage & { at: number })[] } {
   const text = withoutCode(body);
   const defs = new Map<string, string>();
   // Every part is bounded and no label or caption crosses a line: the body is the PR author's text, and an unbounded
@@ -70,17 +73,18 @@ export function scanImages(body: string, repo: string, number: number): { text: 
     text,
     images: found.map((f, index) => ({
       index, caption: f.caption.trim(), url: f.url, at: f.at,
-      kind: assetPath(f.url, repo, number) ? "asset" : "link",
+      kind: assetPath(f.url, repo, number, branch) ? "asset" : "link",
     })),
   };
 }
 
 // Every image of the whole body, in body order: inline, reference-style and <img> tags. Code is skipped.
-export const imagesOf = (body: string, repo: string, number: number): PrImage[] =>
-  scanImages(body, repo, number).images.map(({ at: _at, ...img }) => img);
+export const imagesOf = (body: string, repo: string, number: number, branch?: string): PrImage[] =>
+  scanImages(body, repo, number, branch).images.map(({ at: _at, ...img }) => img);
 
 export type PrImageDeps = {
   checkRepo: (repo: string) => Promise<unknown>;
+  readAssetBranch?: (repo: string) => Promise<string>;
   readBody: (repo: string, number: number) => Promise<string>;
   ghJson: <T>(args: string[]) => Promise<T>;
 };
@@ -97,8 +101,8 @@ function reasonOf(e: unknown): PrImageReason {
 
 // The base64 of the file, or the reason it cannot be read. The size is checked before any download.
 type Content = { content: string } | { reason: PrImageReason };
-async function fileContent(deps: PrImageDeps, repo: string, number: number, file: string): Promise<Content> {
-  const entry = await deps.ghJson<Entry | Entry[]>(["api", `repos/${repo}/contents/pr-${number}/${file}?ref=pr-assets`]);
+async function fileContent(deps: PrImageDeps, repo: string, number: number, file: string, branch: string): Promise<Content> {
+  const entry = await deps.ghJson<Entry | Entry[]>(["api", `repos/${repo}/contents/pr-${number}/${file}?ref=${encodeURIComponent(branch)}`]);
   if (Array.isArray(entry) || entry.type !== "file") return { reason: "missing" };
   if (typeof entry.size !== "number" || entry.size > PR_IMAGE_MAX_BYTES) return { reason: "too-large" };
   if (entry.content) return entry.encoding === "base64" ? { content: entry.content } : { reason: "failed" };
@@ -114,11 +118,12 @@ export async function readPrImage(deps: PrImageDeps, input: { repo: string; numb
   const { repo, number, index } = input;
   await deps.checkRepo(repo);
   try {
-    const image = Number.isInteger(index) ? imagesOf(await deps.readBody(repo, number), repo, number)[index] : undefined;
+    const branch = deps.readAssetBranch ? await deps.readAssetBranch(repo) : DEFAULT_ASSET_BRANCH;
+    const image = Number.isInteger(index) ? imagesOf(await deps.readBody(repo, number), repo, number, branch)[index] : undefined;
     if (!image) return fail("missing");
-    const file = image.kind === "asset" ? assetPath(image.url, repo, number) : null;
+    const file = image.kind === "asset" ? assetPath(image.url, repo, number, branch) : null;
     if (!file) return fail("not-image");
-    const got = await fileContent(deps, repo, number, file);
+    const got = await fileContent(deps, repo, number, file, branch);
     if ("reason" in got) return fail(got.reason);
     const data = got.content.replace(/\s/g, "");
     if (base64Bytes(data) > PR_IMAGE_MAX_BYTES) return fail("too-large");

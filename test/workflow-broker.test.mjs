@@ -1083,6 +1083,10 @@ test("pr-assets push: files land on the pr-assets branch under pr-<n>/, the push
   chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4);
   const original = Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
   for (const name of ["a.png", "b.png"]) fs.writeFileSync(path.join(work, "shots", name), original);
+  const custom = { cwd: work, pr: 6, files: ["shots/a.png"], branch: "ci/pr-assets" };
+  assert.throws(() => pushPrAssets({ ...custom, branch: "../main" }), /assetBranch/);
+  assert.deepEqual(pushPrAssets(custom), ["https://github.com/acme/widgets/blob/ci/pr-assets/pr-6/a.png?raw=true"]);
+  assert.ok(sh(remote, "rev-parse", "refs/heads/ci/pr-assets"));
   const read = (pr, name) => execFileSync("git", ["show", `pr-assets:pr-${pr}/${name}`], { cwd: remote });
   const marker = path.join(remote, "rejected");
   // The test git config has an empty template, so a new repository has no hooks folder.
