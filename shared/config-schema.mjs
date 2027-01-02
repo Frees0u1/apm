@@ -69,6 +69,9 @@ export const DEFAULT_DOMAINS = [
 // knows no repository's layout, so each repository names its own (APM's are in its .github/apm/config.yml).
 export const DEFAULT_CRITICAL_PATHS = [];
 
+// Repository-relative globs that count as repository documents for docSkills (workflow/lib/skill-check.mjs).
+export const DEFAULT_DOC_PATHS = ["docs/**", "README*", "CONTRIBUTING*"];
+
 // Keys the schema no longer has, by the object that held them: validation refuses them with a pointer to the
 // migration (never a silent alias, never an unknown-key warning that an upgrade could delete).
 const staleMessage = (key, to) => `${key}: removed; run \`apm-flow migrate\` to move it to ${to}`;
@@ -147,6 +150,14 @@ export const notAKey = (key, hint = "") => {
   return STALE_KEYS[k] ?? RETIRED_KEYS[k] ?? `${key}: not a config key${hint}`;
 };
 
+export const DEFAULT_ASSET_BRANCH = "pr-assets";
+const ASSET_BRANCH_PATTERN = "^(?!HEAD$)(?!.*\\.\\.)(?!.*\\.lock(?:/|$))(?!.*\\.(?:/|$))[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$";
+const assetBranchName = new RegExp(ASSET_BRANCH_PATTERN);
+
+export function assetBranchErrors(value) {
+  return typeof value === "string" && assetBranchName.test(value) ? [] : ["assetBranch: use a valid ASCII branch name such as ci/pr-assets"];
+}
+
 // The longest `guidance` value, in characters. The CLI and the board check it through guidanceErrors.
 export const GUIDANCE_MAX_LENGTH = 4000;
 // The length bound counts code points, the unit of JSON Schema `maxLength`: an emoji counts as one character.
@@ -199,7 +210,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 // `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
 // the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
 const HOME_OF_TOP = {
-  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "docPaths", "designSkills", "selfReview", "submit", "intake", "assetBranch", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
   settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier", "mcp"],
 };
@@ -231,6 +242,7 @@ export const SCHEMA = setHomes(obj({
     setup: str({ min: 1, doc: "the command that installs the dependencies in the container before `commands.test`; default `commands.setup`, else `npm ci`" }),
     outputs: list(str({ min: 1 }), { doc: "repository-relative paths that the kit copies from the container back to the checkout after the run; nothing else is copied back; default none" }),
   }, { scope: "repo", doc: "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host" }),
+  assetBranch: str({ scope: "repo", default: DEFAULT_ASSET_BRANCH, pattern: ASSET_BRANCH_PATTERN }),
   branchPrefix: str({ scope: "repo", default: "agent/issue-", min: 1 }),
   worktreeDir: str({ scope: "repo", default: ".worktrees" }),
   worktreeSeeds: list(
@@ -254,7 +266,11 @@ export const SCHEMA = setHomes(obj({
   verification: list(obj({ name: str({ min: 1, pattern: "^[a-z0-9][a-z0-9-]*$" }), paths: list(str({ min: 1 }), { min: 1 }), artifact: str({ min: 1 }), command: str({ min: 1 }), browser: bool({ default: false, doc: "true when the command starts a browser: new implementer work whose plan touches these paths is not given to a provider that cannot run one" }) }, { required: ["name", "paths", "artifact", "command"] }), { scope: "repo", default: [], doc: "what a change under some paths must show: a unique name (the PR body's `Verification: <name>` section), the artifact the PR body carries and the one plain command that makes it (for example paths client/** and artifact Before/After screenshots from npm run screenshots); the verifier reads it, the implementer runs the command, and the broker treats it as a test" }),
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   docSkills: map(str(), { scope: "any", default: {}, keyPattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off" }),
-  selfReview: obj({ enabled: bool({ default: false }) }, { scope: "any", doc: "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence" }),
+  docPaths: list(str({ min: 1, relPath: true }), { scope: "repo", default: DEFAULT_DOC_PATHS, doc: "repository-relative globs for files that count as repository documents for docSkills (for example docs/**, README*, CONTRIBUTING*); replaces the kit default, and an empty list selects no documents" }),
+  selfReview: obj({
+    enabled: bool({ default: false }),
+    skill: str({ default: "ponytail-review", pattern: "^[A-Za-z0-9_][A-Za-z0-9_-]*(:[A-Za-z0-9_][A-Za-z0-9_-]*)*$" }),
+  }, { scope: "any", doc: "When enabled, the implementer runs the selected skill before handover. The verifier checks the Self-review entry and skill trace." }),
   followUps: obj({ schedule: bool({ default: true, doc: "false stops all scheduled follow-up reports; `apm-flow follow-up report` still runs one on demand" }) }, { scope: "policy" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }), reloadStalledPlugin: bool({ default: true, doc: "the report job reloads the APM plugin (`paseo plugin reload apm`) once when the engine has not ticked for 10 minutes; false leaves the reload to the maintainer" }) }, { scope: "policy" }),
   review: obj(
@@ -582,6 +598,7 @@ export function validateValue(value, n = SCHEMA, at = []) {
 const checkString = (value, n, { errors, where }) => {
   if (typeof value !== "string") errors.push(`${where}: ${typeName(n)}, not ${JSON.stringify(value)}`);
   else if (n.min && value.length < n.min) errors.push(`${where}: must not be empty`);
+  else if (n.relPath && (!value.trim() || !safeRelPath(value))) errors.push(`${where}: "${value}" must be a non-empty relative glob inside the repository (no absolute paths, .., or .git)`);
   else if (n.max !== undefined && tooLong(value, n.max)) errors.push(`${where}: at most ${n.max} characters`);
   else if (n.noControl && hasControlChar(value)) errors.push(`${where}: ${NO_CONTROL_MESSAGE}`);
   else if (n.pattern && !new RegExp(n.pattern).test(value)) errors.push(`${where}: "${value}" does not match ${n.pattern}`);

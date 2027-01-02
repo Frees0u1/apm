@@ -9,14 +9,17 @@ import { execFileSync } from "node:child_process";
 const need = (spec) => loadChecked(() => import(spec));
 const lib = (name) => need(`../${name}.mjs`);
 
-// Screenshots to the pr-assets branch (design 7.3): apm-flow pr-assets push <pr> <file...> [--agent <name>]
+// Screenshots to the configured asset branch (design 7.3): apm-flow pr-assets push <pr> <file...> [--agent <name>]
 export async function prAssets(cli) {
   const { sub, option, positional, fail, print, errPrint } = cli;
   if (sub !== "push") fail("pr-assets push <pr> <file...> [--agent <name>]");
   const { pushPrAssets } = await lib("prassets");
   const [pr, ...files] = positional(2);
   try {
-    const urls = pushPrAssets({ cwd: cli.cwd, pr: Number(pr), files, agent: option("--agent", cli.env.APM_AGENT || "apm"), log: (m) => errPrint(m) });
+    const { repoAssetBranch } = await lib("config");
+    const { statePath } = await lib("state");
+    const branch = repoAssetBranch(cli.cwd, statePath(cli.cwd, cli.env));
+    const urls = pushPrAssets({ branch, cwd: cli.cwd, pr: Number(pr), files, agent: option("--agent", cli.env.APM_AGENT || "apm"), log: (m) => errPrint(m) });
     return print(urls.join("\n"));
   } catch (e) {
     return fail(e.message);

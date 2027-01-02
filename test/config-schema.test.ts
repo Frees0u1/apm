@@ -28,6 +28,15 @@ test("config schema: kit defaults equal the defaults the old validator fills in"
   assert.deepEqual((kit.engine as { startRetry: unknown }).startRetry, { count: 2, delaysSeconds: [30, 120] });
 });
 
+test("self-review accepts exact names and rejects paths and patterns", () => {
+  for (const skill of ["team-review", "team:review"]) {
+    assert.deepEqual(validateValue({ selfReview: { skill } }).errors, []);
+  }
+  for (const skill of ["", "..", "a/b", "team:*", null, 42]) {
+    assert.ok(validateValue({ selfReview: { skill } }).errors.length);
+  }
+});
+
 test("config schema: commands.test has no default; a config without commands gives an empty test command (#1850)", () => {
   assert.equal((kitDefaults().commands as { test: string }).test, "");
   assert.equal((parseConfig("maintainers: [alice]\nlabels: []\n").config.commands as { test: string }).test, "");
@@ -106,6 +115,14 @@ test("config schema: submit.language is a repository default that a profile or a
   const base = { id: "x", at: "2026-12-06T10:00:00Z", by: "alice", kind: "override", key: "submit.language", until: "2026-12-06T18:00:00Z" };
   assert.deepEqual(validateRuntimeEntry({ ...base, value: "zh-CN" }), []);
   assert.ok(validateRuntimeEntry({ ...base, value: "Chinese" }).length);
+});
+
+test("asset branch names", () => {
+  assert.deepEqual([scopeOf("assetBranch"), homeOf("assetBranch"), kitDefaults().assetBranch], ["repo", "repo", "pr-assets"]);
+  for (const assetBranch of ["ci/pr-assets", "A.b_2", "pr-assets"]) assert.deepEqual(validateValue({ assetBranch }).errors, []);
+  for (const assetBranch of ["", "HEAD", "-x", "a..b", "a.", "a.lock/b", "a.lock", "x y", "x\n", "x?", "x#", "a//b", "a/%", null]) {
+    assert.ok(validateValue({ assetBranch }).errors.length);
+  }
 });
 
 test("config schema: guidance is a repository string of at most 4000 characters with no control characters but newline and tab (#2682)", () => {
@@ -270,8 +287,8 @@ test("config schema: workflow/spec/config.schema.json is generated from the sche
 // A copy of the table in section P2 of workflow/spec/config.md. A leaf takes the row with the longest matching prefix.
 const P2: Record<string, Home> = {
   maintainers: "repo", labels: "repo", issueTypes: "repo", commands: "repo", checks: "repo", verification: "repo",
-  docSkills: "repo", designSkills: "repo", selfReview: "repo", submit: "repo", intake: "repo",
-  branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
+  docSkills: "repo", docPaths: "repo", designSkills: "repo", selfReview: "repo", submit: "repo", intake: "repo",
+  assetBranch: "repo", branchPrefix: "repo", worktreeDir: "repo", worktreeSeeds: "repo", testContainer: "repo", dependsPattern: "repo", nativeStatus: "repo",
   approveCommand: "repo", board: "repo", verifierMemory: "repo", agentPrefix: "repo", guidance: "repo",
   handoverPreflight: "repo", skillPreflight: "repo", promptLayoutExperiment: "repo",
   handoverRulesExperiment: "repo",
@@ -443,4 +460,22 @@ test("legacy parsing fills each missing idle limit independently", () => {
     const engine = config.engine as Record<string, number>;
     assert.deepEqual([engine.snapshotIdleWebhookMaxSeconds, engine.snapshotIdleNoWebhookMaxSeconds], expected);
   }
+});
+
+test("config schema: docPaths accepts repository-relative globs, defaults to common docs, and stays repo-only (AC-1)", () => {
+  assert.equal(scopeOf("docPaths"), "repo");
+  assert.equal(homeOf("docPaths"), "repo");
+  assert.deepEqual(kitDefaults().docPaths, ["docs/**", "README*", "CONTRIBUTING*"]);
+  assert.deepEqual(validateValue({ docPaths: [] }), { errors: [], warnings: [] });
+  assert.deepEqual(validateValue({ docPaths: ["handbook/**", "[Rr][Ee][Aa][Dd][Mm][Ee]*", "skills/*/SKILL.md"] }), { errors: [], warnings: [] });
+  for (const bad of ["", "   ", "/abs/**", "../escape/**", "docs/../x.md", ".git/**", ".", "C:\\docs\\**"]) {
+    assert.ok(validateValue({ docPaths: [bad] }).errors.length > 0, `expected error for ${JSON.stringify(bad)}`);
+  }
+  assert.ok(validateValue({ docPaths: "docs/**" }).errors.length > 0);
+  assert.ok(validateValue({ docPaths: [42] }).errors.length > 0);
+  for (const home of ["profile", "settings"] as const) {
+    assert.ok(validateHomeFile({ docPaths: ["docs/**"] }, { home, label: home }).errors.some((e) => e.includes("docPaths") && e.includes(".github/apm/config.yml")));
+  }
+  assert.deepEqual(misplacedKeys({ docPaths: ["docs/**"] }, ["policy"]), ["docPaths"]);
+  assert.ok(validateRuntimeEntry({ id: "a", kind: "override", at: "t", by: "x", key: "docPaths", value: [] }).some((e) => /repository fact/.test(e)));
 });

@@ -12,7 +12,7 @@ import { ENV_NAME_PATTERN } from "../../../shared/mcp-config.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { configHome } from "../../../server/apm-paths.mjs";
 import { machineProfilesDir, settingsPath, stateDirOf } from "./paths.mjs";
-import { getIn, resolveConfig } from "./resolve.mjs";
+import { getIn, resolveConfig, resolveMaintainers } from "./resolve.mjs";
 import { parseSettings } from "./settings.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -29,6 +29,7 @@ const EVA_INVALID = "not valid: the node must be a mapping of the keys above wit
 const NAME_INVALID = "not valid: the value is not an environment variable name";
 const LEGACY_LAYOUT = "the repository still uses the old profile layout (an active file). Run apm-flow migrate.";
 const UNRESOLVED = "the config cannot be resolved. Run apm-flow config check for the reason.";
+const MAINTAINERS_NOTE = '"@owner" in the file';
 const ENV_NAME = new RegExp(ENV_NAME_PATTERN);
 const URL_SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 const URL_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi;
@@ -170,7 +171,11 @@ export function configKeys(store, { primary, env = process.env } = {}) {
   for (const [key, chain] of r.sources) {
     const win = chain.at(-1);
     if (win.replaced) continue;
-    rows.push(...rowsOf(key, getIn(r.config, key), win, store, ctx));
+    const value = getIn(r.config, key);
+    const made = rowsOf(key, key === "maintainers" && Array.isArray(value) ? resolveMaintainers(value, store.slug) : value, win, store, ctx);
+    // The row shows the logins; the note tells a reader that the file keeps the placeholder.
+    if (key === "maintainers" && Array.isArray(value) && value.includes("@owner")) for (const row of made) row.note = MAINTAINERS_NOTE;
+    rows.push(...made);
   }
   rows.push(...handRows(store));
   rows.sort((a, b) => Number(a.key > b.key) - Number(a.key < b.key));

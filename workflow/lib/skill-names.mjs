@@ -1,6 +1,7 @@
-// The skills every role may load with no permission wait: the repository's configured design and writing skills and the
+// The skills every role may load with no permission wait: the repository's configured design, writing and self-review skills and the
 // kit's own workflow skills (the `skills/` folder of the package). Matching is by exact name; no wildcard is ever made.
 // Kept apart from skills.mjs so the provider adapters (tool-rules.mjs) can import it without a cycle.
+import { SCHEMA } from "../../shared/config-schema.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,11 +23,20 @@ const kitSkills = () => {
   return kitCache;
 };
 
+const reviewSkill = SCHEMA.fields.selfReview.fields.skill;
+const reviewName = new RegExp(reviewSkill.pattern);
+
+export function selfReviewSkill(config) {
+  const name = config?.selfReview?.skill;
+  if (name === undefined) return reviewSkill.default;
+  return typeof name === "string" && reviewName.test(name) ? name : null;
+}
+
 // config: the repository config. Returns the de-duplicated names, empty ones removed.
 export function configuredSkills(config) {
   const ds = config?.designSkills || {};
   const doc = config?.docSkills && typeof config.docSkills === "object" ? Object.values(config.docSkills) : [];
-  const selfReview = config?.selfReview?.enabled === true ? ["ponytail-review"] : [];
+  const selfReview = config?.selfReview?.enabled === true ? [selfReviewSkill(config)] : [];
   const names = [ds.primary, ...(Array.isArray(ds.secondary) ? ds.secondary : []), ...doc, ...selfReview, ...kitSkills()];
   return [...new Set(names.filter((n) => typeof n === "string" && n.trim() !== "").map((n) => n.trim()))];
 }

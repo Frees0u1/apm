@@ -303,6 +303,15 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   assert.deepEqual(experimentVersion({ ...promptHashes(cfg), skillPreflight: false, selfReview: true }), experimentVersion({ ...promptHashes(cfg), selfReview: true }));
 });
 
+test("the preflight hash and both variants use the selected review skill", () => {
+  const options = { skill: "team-review" };
+  for (const findings of [true, false]) {
+    assert.match(PREFLIGHT_LINES(findings, options).join("\n"), /team-review/);
+    assert.doesNotMatch(PREFLIGHT_LINES(findings, { ...options, selfReview: false }).join("\n"), /team-review/);
+  }
+  assert.notEqual(experimentVersion(options).preflight, experimentVersion({}).preflight);
+});
+
 test("the preflight checks the ponytail-review run and the remerge-diff result only with selfReview on (#1799)", () => {
   const ponytail = /`ponytail-review` ran on the range of the latest Self-review entry.*names the tool, the range and the head.*run it in this turn/;
   const remerge = /Self-review range holds a merge commit.*`git show --remerge-diff <merge commit>` result.*`workflow\/spec\/merge\.md`, section 2/;
@@ -467,9 +476,10 @@ test("verifier prompt: the engine's facts name the handover range and the review
   assert.deepEqual(handoverRange(null), { current: null, previous: null, handovers: 0 });
   bindAgent(filesState(dir), 12, { agent: { agentId: "ag" }, provider: "claude", model: "sonnet" }, "new", Date.parse("2026-12-10T10:00:00Z"));
   recordHandover(filesState(dir), 12, a, Date.parse("2026-12-10T10:10:00Z"));
-  const l = createLauncher({ ...config, selfReview: { enabled: true } }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
+  const l = createLauncher({ ...config, selfReview: { enabled: true, skill: "team-review" } }, dir, { backend: "paseo", branchExists: () => true, snapshot: () => snap(), checkout: () => "/tmp/checkout" });
   const job = { role: "verifier", issue: 12, pr: 30 };
   let p = l.build(job, { job }, { run: "v1" }).prompt;
+  assert.match(p, /team-review verdict and skill trace/);
   assert.match(p, new RegExp(`Handover head ${a}; this is the first handover`));
   // No review record is not "no reviewer planned".
   assert.match(p, /The engine has no reviewer record for this PR/);
@@ -606,6 +616,22 @@ test("implementer prompt: the skill line names only configured and installed ski
   const revise = { pr: 30, phase: "revise", turn: { kind: "revise", events: [] } };
   assert.doesNotMatch(build(cfg, ["Working"], revise, { phase: "revise" }), /Load before the first edit/);
   assert.match(build(cfg, ["Working", "Design"], revise, { phase: "revise" }), /Load before the first edit/);
+});
+
+test("implementer prompt: skill line names effective docPaths for default, custom and empty lists (AC-3)", (t) => {
+  const root = skillRoot(t, ["zz-design-2837", "zz-doc-2837"]);
+  const baseCfg = { ...config, root, designSkills: { primary: "zz-design-2837", secondary: [] }, docSkills: { en: "zz-doc-2837" } };
+  const build = (c, issueLabels = ["Working"]) => createLauncher(c, "/state", { backend: "paseo", branchExists: () => false, snapshot: () => snap({ issues: [{ number: 12, title: "T", body: "", labels: issueLabels.map((name) => ({ name })), items: [], complete: true }] }), checkout: () => "/tmp/c" })
+    .build({ role: "implementer", issue: 12 }, { provider: "claude", job: { phase: "implement" } }, { run: "r1" }).prompt;
+  // Default docPaths.
+  assert.match(build(baseCfg), /for a repository document \(docs\/\*\*, README\*, CONTRIBUTING\*\) in en, the `zz-doc-2837` skill/);
+  // Custom docPaths.
+  assert.match(build({ ...baseCfg, docPaths: ["handbook/**", "guides/*.md"] }), /for a repository document \(handbook\/\*\*, guides\/\*\.md\) in en, the `zz-doc-2837` skill/);
+  // Empty docPaths omits document skills (and omits the line altogether for non-Design work).
+  assert.doesNotMatch(build({ ...baseCfg, docPaths: [] }), /Load before the first edit/);
+  const designEmpty = build({ ...baseCfg, docPaths: [] }, ["Working", "Design"]);
+  assert.match(designEmpty, /for design work, the `zz-design-2837` skill/);
+  assert.doesNotMatch(designEmpty, /for a repository document/);
 });
 
 test("promptHashes do not change with configured skills (AC-4)", (t) => {

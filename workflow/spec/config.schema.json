@@ -104,6 +104,13 @@
       "x-apm-home": "repo",
       "description": "the test container of `apm-flow test`: with this key (an empty mapping is valid) `apm-flow test` runs `commands.test` in a Linux container on a copy of the checkout; without it, on the host"
     },
+    "assetBranch": {
+      "type": "string",
+      "pattern": "^(?!HEAD$)(?!.*\\.\\.)(?!.*\\.lock(?:/|$))(?!.*\\.(?:/|$))[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$",
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo",
+      "default": "pr-assets"
+    },
     "branchPrefix": {
       "type": "string",
       "minLength": 1,
@@ -344,17 +351,37 @@
       "description": "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off",
       "default": {}
     },
+    "docPaths": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo",
+      "description": "repository-relative globs for files that count as repository documents for docSkills (for example docs/**, README*, CONTRIBUTING*); replaces the kit default, and an empty list selects no documents",
+      "default": [
+        "docs/**",
+        "README*",
+        "CONTRIBUTING*"
+      ]
+    },
     "selfReview": {
       "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean",
           "default": false
+        },
+        "skill": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*(:[A-Za-z0-9_][A-Za-z0-9_-]*)*$",
+          "default": "ponytail-review"
         }
       },
       "x-apm-scope": "any",
       "x-apm-home": "repo",
-      "description": "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence"
+      "description": "When enabled, the implementer runs the selected skill before handover. The verifier checks the Self-review entry and skill trace."
     },
     "followUps": {
       "type": "object",
