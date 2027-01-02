@@ -1082,7 +1082,7 @@ The output is `{ v, kind: "eva.counts", complete, reason?, windows, coverage, â€
 - **Hotfixes and reverts per merged PR**: `(hotfixes + reverts) / merged PRs` (omitted when 0 merged PRs).
 - **Corrections by kind**: rows from **Corrections** (grouped by `From`: verifier fail vs. maintainer comment) and **Reviewer findings**.
 - **Named-check share**: rows with a valid `<kind>: <target>` (excluding `none:`) over all rows, with per-kind counts; `none:` rows counted separately.
-- **Verifier fail reasons**: `### Blocking` items from trusted verifier `fail` comments, classified by keyword into checklist areas (corrections, reviewer findings, self-review, screenshots, local tests, verifier memory, plan/AC, maintainer comment) or `other`.
+- **Verifier fail reasons**: `### Blocking` items from trusted verifier `fail` comments, classified by keyword into checklist areas (corrections, reviewer findings, self-review, screenshots, local tests, verifier memory, plan/AC, maintainer comment) or `other`. Local tests include the [test runner commands](permissions.md) in prose or inline code. This includes `npm --prefix dir run test`. File references alone do not count. The first matching area in the listed order wins.
 
 **Autonomy rule.** Do not expand agent autonomy (fewer reviewers or approvals) until these metrics show a clean loop. Record a baseline on the tracking issue (#382) and re-read when each workstream closes; the tool does not enforce this.
 

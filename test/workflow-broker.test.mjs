@@ -20,6 +20,34 @@ import { rolePolicy } from "../workflow/lib/policy.mjs";
 const ctx = { worktree: "/r/.worktrees/issue-1", repo: "/r", commands: { test: "npm test", setup: "npm ci" }, checks: { typecheck: "npm run typecheck", "lint-skills": "npm run lint:skills" }, verification: [{ paths: ["client/**"], artifact: "screenshots", command: "npm run screenshots" }] };
 // The kit's own apm-flow script: the only script the node form of apm-flow trusts.
 const KIT = path.resolve(import.meta.dirname, "..", "bin", "apm-flow.mjs");
+
+test("test access covers only the named runner and task", () => {
+  assert.notEqual(ask("verifier", bash("mvn test")).decision, "approve");
+  const linked = { ...ctx, realpath: (file) => file.endsWith("/gradlew") ? "/outside/gradlew" : file };
+  assert.notEqual(classify({ kind: "command", command: "./gradlew test" }, linked)?.cap, "test");
+  assert.notEqual(classify({ kind: "command", command: "./app/gradlew -p app check" }, linked)?.cap, "test");
+  const cap = (command) => classify({ kind: "command", command }, ctx)?.cap;
+  for (const command of ["mvn test", "mvn -B -f app/pom.xml verify", "go -C app test ./...", "cargo test --manifest-path app/Cargo.toml",
+    "uv run --directory app pytest", "uv run pytest", "pytest app/", "gradle check", "./gradlew test",
+    "./app/gradlew -p app check", "jest", "mocha", "rspec"]) assert.equal(cap(command), "test", command);
+  for (const command of ["mvn test install", "gradle build", "gradle test --init-script x", "jest --config x", "go -C ../app test",
+    "cargo test --manifest-path /tmp/Cargo.toml", "./app/gradlew -p other check", "uv run --with x pytest", "pytest $DIR",
+    "/tmp/gradlew test", "env mvn test", "pytest ../outside", "pytest -p plugin"])
+    assert.notEqual(cap(command), "test", command);
+});
+test("npm prefix requires an explicit test command", () => {
+  const base = { test: "node --test" };
+  for (const dir of [".", "app"]) {
+    const command = "npm --prefix " + dir + " run test";
+    const request = { kind: "command", command };
+    for (const npmScripts of [null, { base, tree: { ...base, pretest: "make" }, npmrcSame: true },
+      { base, tree: base, npmrcSame: false }]) {
+      assert.notEqual(classify(request, { ...ctx, npmScripts })?.cap, "test", command);
+    }
+    assert.equal(classify(request, { ...ctx, commands: { test: command } })?.cap, "test");
+  }
+});
+
 const bash = (command, id = "p1") => ({ id, provider: "codebuddy", name: "Bash", kind: "tool", input: { command } });
 const edit = (file) => ({ id: "p2", provider: "claude", name: "Edit", kind: "tool", input: { file_path: file } });
 const ask = (role, request, grants = []) => decide({ run: { role, provider: "codebuddy" }, policy: rolePolicy({}, role), grants, request, ctx });
