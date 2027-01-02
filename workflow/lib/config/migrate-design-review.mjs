@@ -6,9 +6,11 @@
 //      carries the old label moves to `DesignReview`, and the old label stays for closed items.
 //   2. Config: the state label entry and board.unblockTo in every local profile (a backup is kept),
 //      `.github/apm/config.yml`, `.github/apm.example.yml` and a legacy `.github/apm.yml` of this checkout. The entry gets `aliases: [PendingDesign]`.
+//      Only the changed text is written: every other byte of the file stays (renameInText).
 // This file and shared/state-alias.mjs are the only code that knows the old name.
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 import { canonicalState, isLegacyState, LEGACY_STATES } from "../../../shared/state-alias.mjs";
 import { REPO_CONFIG_PATH } from "../../../shared/repo-config.mjs";
@@ -50,6 +52,100 @@ export function renameInDoc(doc) {
     count += 1;
   }
   return count;
+}
+
+const QUOTES = { PLAIN: "", QUOTE_DOUBLE: '"', QUOTE_SINGLE: "'" };
+
+// The new name written over a scalar, in the same quotes; null for a block scalar.
+function renameScalar(node) {
+  if (!YAML.isScalar(node) || !(node.type in QUOTES)) return null;
+  const q = QUOTES[node.type];
+  return { start: node.range[0], end: node.range[1], insert: `${q}${NEW}${q}` };
+}
+
+// The offset after the last value of a map, or null when it ends in a block collection or a block scalar.
+function mapEnd(map) {
+  const last = map.items.at(-1);
+  const node = last?.value ?? last?.key;
+  if (!node || (!map.flow && !(YAML.isScalar(node) && node.type in QUOTES) && !node.flow)) return null;
+  return node.range[1];
+}
+
+// The offset of the line break at or after `at` (before a `\r`), or the end of the text.
+function lineEnd(text, at) {
+  const i = text.indexOf("\n", at);
+  if (i < 0) return text.length;
+  return text[i - 1] === "\r" ? i - 1 : i;
+}
+
+// A new `key: value` entry after the last entry of a flow or block map.
+function addEntry(text, map, entry) {
+  const end = mapEnd(map);
+  if (end === null) return null;
+  if (map.flow) return { start: end, end, insert: `, ${entry}` };
+  const key = map.items.at(-1).key.range[0];
+  const indent = key - (text.lastIndexOf("\n", key - 1) + 1);
+  const at = lineEnd(text, end);
+  return { start: at, end: at, insert: `${text.includes("\r\n") ? "\r\n" : "\n"}${" ".repeat(indent)}${entry}` };
+}
+
+// The lines of one block sequence entry, or null when they hold other text.
+function removeEntry(text, map) {
+  const end = map.flow ? map.range[1] : mapEnd(map);
+  const start = text.lastIndexOf("\n", map.range[0] - 1) + 1;
+  if (end === null || !/^[ \t]*-[ \t]*$/.test(text.slice(start, map.range[0]))) return null;
+  const stop = lineEnd(text, end);
+  if (!/^[ \t]*(#.*)?$/.test(text.slice(end, stop))) return null;
+  const next = text.indexOf("\n", stop);
+  return { start, end: next < 0 ? text.length : next + 1, insert: "" };
+}
+
+// The text edits that make the same change as renameInDoc, at the source positions of the original nodes; null for a
+// form that they do not cover.
+function textEdits(doc, text) {
+  const edits = [];
+  const labels = doc.get("labels", true);
+  if (YAML.isSeq(labels)) {
+    const names = new Set(labels.items.filter((m) => YAML.isMap(m) && m.get("group") === "state").map((m) => m.get("name")));
+    for (const item of labels.items) {
+      if (!YAML.isMap(item) || item.get("group") !== "state" || !isLegacyState(item.get("name"))) continue;
+      if (names.has(NEW)) {
+        edits.push(removeEntry(text, item));
+        continue;
+      }
+      const old = item.get("name");
+      edits.push(renameScalar(item.get("name", true)));
+      const aliases = item.get("aliases", true);
+      if (aliases === undefined) edits.push(addEntry(text, item, `aliases: [${old}]`));
+      else if (!YAML.isSeq(aliases)) return null;
+      else if (!aliases.items.some((a) => (YAML.isScalar(a) ? a.value : a) === old)) {
+        const last = aliases.items.at(-1);
+        if (!aliases.flow || !last) return null;
+        edits.push({ start: last.range[1], end: last.range[1], insert: `, ${old}` });
+      }
+    }
+  }
+  const board = doc.get("board", true);
+  if (YAML.isMap(board) && isLegacyState(board.get("unblockTo"))) edits.push(renameScalar(board.get("unblockTo", true)));
+  return edits.includes(null) ? null : edits;
+}
+
+// The migrated text of a config file and the number of changed entries. Only the changed text is edited, so the
+// comments, quotes, line breaks and spaces of the rest stay. When the edit does not give the same data as renameInDoc,
+// or the file has a form that it does not cover, the text is the full document written again.
+export function renameInText(text) {
+  const doc = YAML.parseDocument(text);
+  const expected = doc.clone();
+  const count = renameInDoc(expected);
+  if (!count) return { text, count };
+  const edits = textEdits(doc, text);
+  if (edits) {
+    let next = text;
+    for (const e of edits.sort((a, b) => b.start - a.start)) next = next.slice(0, e.start) + e.insert + next.slice(e.end);
+    const parsed = YAML.parseDocument(next);
+    if (!parsed.errors.length && isDeepStrictEqual(parsed.toJS(), expected.toJS())) return { text: next, count };
+  }
+  return { text: String(expected), count };
 }
 
 // The config files of this checkout and the local profiles that name the old state: [{ file, kind, count }].
@@ -129,10 +225,10 @@ export function applyDesignReview(plan, { store, gh, by, now = () => Date.now() 
   const stamp = new Date(now()).toISOString().replace(/[:.]/g, "-");
   for (const c of plan.config) {
     const text = fs.readFileSync(c.file, "utf8");
-    const doc = YAML.parseDocument(text);
-    if (!renameInDoc(doc)) continue;
+    const next = renameInText(text);
+    if (!next.count) continue;
     if (c.kind === "profile") atomicWrite(path.join(store.dir, "backup", `${path.basename(c.file, ".yml")}.yml.${stamp}`), text);
-    atomicWrite(c.file, String(doc));
+    atomicWrite(c.file, next.text);
     done.config += 1;
   }
   store.event?.("migrate.design-review", { by, repo: plan.repo, rename: done.rename, items: done.items, config: done.config });
