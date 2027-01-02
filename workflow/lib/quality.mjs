@@ -5,6 +5,7 @@
 import { CHECK_KINDS, blockingItems, fromKind, checkCell, parseCorrections } from "./corrections.mjs";
 import { extractReport, trustedReport } from "./report.mjs";
 import { sameName, utcDay } from "../../shared/helpers.mjs";
+import { runnerMention } from "./test-runners.mjs";
 
 export const FAIL_AREAS = ["corrections", "reviewer findings", "self-review", "screenshots", "local tests", "verifier memory", "plan/AC", "maintainer comment"];
 // First match wins, most specific first. Anything else is "other".
@@ -21,7 +22,8 @@ const AREA_PATTERNS = [
 // Backticked spans and path-like words (they name files and lines) are dropped first, so a file called memory.mjs or
 // corrections.mjs does not decide the area; the patterns match whole words.
 const prose = (text) => String(text).replace(/`[^`]*`/g, " ").replace(/\S*[/\\]\S*|\S+\.(?:mjs|cjs|js|ts|tsx|md|json|ya?ml|py|go|rs|java):?\d*/g, " ");
-export const failArea = (text) => AREA_PATTERNS.find(([, re]) => re.test(prose(text)))?.[0] ?? "other";
+export const failArea = (text) => AREA_PATTERNS.find(([area, re]) =>
+  re.test(prose(text)) || (area === "local tests" && runnerMention(text)))?.[0] ?? "other";
 
 const REVERT_BODY = /(^|\n)\s*Reverts\s+#\d+|This reverts commit/i;
 export const isRevert = (pr) => /^\s*(\[[^\]]*\]\s*)?Revert\b/i.test(pr.title || "") || REVERT_BODY.test(pr.body || "");

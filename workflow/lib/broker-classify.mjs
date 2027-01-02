@@ -9,7 +9,8 @@ import { bareAssignment, followPlain, looseSafe, plainLine, unresolved, zshSuffi
 import { SPAWN_IN_CODE } from "./broker-local.mjs";
 import { checkEntries } from "../../shared/config-schema.mjs";
 import { npmRunScript } from "./broker-npm.mjs";
-import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inScratch, inTempArea, inTree, pathWords, readTarget, readable, sedPrint } from "./broker-paths.mjs";
+import { testRunner } from "./test-runners.mjs";
+import { READ_UNSAFE, SORT_WRITE, cdTarget, dataEnv, expands, findStarts, inGitDir, inScratch, inTempArea, inTree, pathWords, readTarget, readable, realOrAncestor, sedPrint } from "./broker-paths.mjs";
 import { lookup } from "./manifest.mjs";
 import { parseArgs } from "./cli-args.mjs";
 import { FLAGS } from "./cli-flags.mjs";
@@ -55,7 +56,6 @@ const CLASSIFIERS = [
   [SPAWN_AGENT, "spawn-agent"],
   // A test runner pointed at files (the worktree's own): `node --test test/x.mjs`, never `node -e`.
   [/^node( --[\w-]+(=\S+)?| --import \S+)* --test( \S+)+$/, "test"],
-  [/^(npx vitest run|pytest|cargo test|go test)\b/, "test"],
   [/^(cat|head|tail|wc|ls|pwd|grep|rg|stat|file|diff|sort|cut|tr|echo|basename|dirname|which|true)\b/, "read"],
   // A pause (no path); `uniq` with at most one path word (a second word is its output file); `cmp` and `md5` of readable
   // files. `jq` has its own check (broker-jq.mjs).
@@ -609,6 +609,18 @@ function apmScriptFacts(part, ctx) {
   return rewritten || dirUnknown ? { ...ctx, apmScript: { rewritten, dirUnknown } } : ctx;
 }
 
+function runnerPath(file, ctx) {
+  if (file.startsWith("/") || file.split("/").some((part) => part.startsWith("-")) || !treePath(file, ctx)) return false;
+  if (!ctx.realpath) return true;
+  const root = ctx.realpath(ctx.worktree);
+  const target = realOrAncestor(path.resolve(ctx.cwd ?? ctx.worktree, file), ctx);
+  return !!root && !!target && isInside(target, root) && !inGitDir(target, { worktree: root });
+}
+
+function directTest(part, ctx) {
+  return !part.env.length && !ctx.leaves && !part.rewritten && testRunner(part.words, (file) => runnerPath(file, ctx));
+}
+
 function classifyPart(part, ctx0) {
   const settled = settledPart(part, ctx0);
   if (settled !== undefined) return settled;
@@ -618,7 +630,7 @@ function classifyPart(part, ctx0) {
   if (!stripped || (stripped.dir && !readable(stripped.dir, ctx))) return null;
   const words = withoutNodeProfiling(stripped.words, (d) => inScratch(d, ctx));
   const git = words === stripped.words ? stripped : { ...stripped, words };
-  const c = classifyGit(part, git, ctx);
+  const c = directTest(part, ctx) ? { cap: "test" } : classifyGit(part, git, ctx);
   // A profile is a file the command writes: like a redirect, it needs the role's `write`.
   const profiles = words !== stripped.words;
   if (fileWrites(part).length === 0) return profiles && c && "apm" in c ? (c.apm ? { ...c, redirect: true } : null) : c;

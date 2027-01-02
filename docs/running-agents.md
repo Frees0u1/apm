@@ -162,6 +162,8 @@ The JSON includes `costUsd`, `tokens`, and `unpriced` from transcript runs for t
 
 `apm-flow stats --quality [--limit <n>]` adds a section read from GitHub (requiring `gh` and taking longer than offline `stats`; the board's Stats view runs plain `stats --json`). It reads PRs merged in the `--since` window up to `--limit` (default `200`). GitHub lists PRs by creation time, so if the read hits the limit, the output warns, `quality.truncated` is `true`, and you should raise `--limit`.
 
+Verifier failure statistics count runner commands such as `mvn test` and `./gradlew check` under local tests, even in inline code. A reviewer finding takes priority.
+
 With `--json`, the figures appear in `quality`:
 
 - Merged PRs, reverts, hotfixes, and hotfixes plus reverts per merged PR.

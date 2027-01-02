@@ -92,6 +92,8 @@ Each role maps to a policy (a list of capabilities such as `read`, `test`, `writ
 
 Only `implement` includes `test`. The implementer runs typecheck and related tests before each push and the full suite before each handover; every other role reads GitHub CI.
 
+The broker recognizes direct test commands such as `go -C api test ./...`, `cargo test --manifest-path core/Cargo.toml`, `uv run pytest`, `mvn verify` and `./gradlew check`. It also recognizes `jest`, `mocha`, `rspec`, `pytest` and `npx vitest run`. See the [permission rules](../workflow/spec/permissions.md) for the folder forms.
+
 APM compiles each policy per provider (Claude Code and CodeBuddy tool rules, Codex sandbox flags, `agy` rules) and takes each role's allowed `apm-flow` commands from the command manifest. Run `apm-flow permissions policy [<role>] --provider <name>` to inspect the result. Override a policy in your local profile with `permissions.policies.<policy>: [capabilities]`.
 
 When an agent requests something its compiled rules leave open, the permission broker evaluates it:

@@ -258,7 +258,7 @@ export async function test(cli) {
   const { withFileLock } = await lib("mutex");
   return runTest({
     command: config.commands.test, cwd: root, testSlots: config.engine?.hostLoad?.testSlots ?? null, env: cli.env, stderr: cli.stderr,
-    ...containerSettings(config),
+    ...containerSettings(config, root),
     onEnd: (record) => appendTestRun(() => stateDir(primaryRoot(root)), () => ({ ...record, head: headOf(root) }), cli.stderr, withFileLock),
   });
 }
