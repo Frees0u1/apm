@@ -88,6 +88,16 @@ test("validateEntry: decision, role or *, match and an ISO until", () => {
   assert.match(validateEntry({ role: "planner", match: "x", decision: "allow", until: "tomorrow" }).join(), /until/);
 });
 
+test("validateEntry: a `command ` prefix is refused on a local glob entry and kept on a rule (#2880)", () => {
+  const base = { role: "planner", decision: "allow" };
+  assert.match(validateEntry({ ...base, match: " command npm view *", scope: "local" }).join(), /"npm view \*"/);
+  assert.match(validateEntry({ ...base, match: "command x", grammar: "glob", scope: "repo" }).join(), /"x"/);
+  assert.deepEqual(validateEntry({ ...base, match: "command x", scope: "repo" }), []);
+  assert.deepEqual(validateEntry({ ...base, match: "command x", scope: "local", grammar: "rule" }), []);
+  assert.deepEqual(validateEntry({ ...base, match: "command x" }), []);
+  assert.deepEqual(validateEntry({ ...base, match: "commandx *", scope: "local" }), []);
+});
+
 test("select: a derived id selects an old rule; equal rules are ambiguous and name their candidates", () => {
   const list = normalizeEntries({ repoRules: { implementer: [{ match: "m", decision: "allow" }, { match: "m", decision: "allow" }, { match: "n", decision: "deny" }] } });
   assert.equal(selectEntry(list, derivedId("repo", "implementer", "n", "deny")).match, "n");

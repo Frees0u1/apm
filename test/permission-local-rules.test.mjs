@@ -133,10 +133,14 @@ test("AC-5: entry list shows the rules as local-rules; edit and remove change pe
   // A timed local rule is allowed: roleRules applies `until`.
   entryEdit(store, "loc-view", { until: "2099-01-01T00:00:00Z", by: "alice" });
   assert.equal(YAML.parse(fs.readFileSync(store.permissionsFile, "utf8")).rules.implementer[0].until, "2099-01-01T00:00:00.000Z");
+  // A local rule is a rule, not a glob entry: it keeps the `command ` prefix on edit.
+  entryEdit(store, "loc-view", { match: "command npm view --json *", by: "alice" });
+  assert.equal(YAML.parse(fs.readFileSync(store.permissionsFile, "utf8")).rules.implementer[0].match, "command npm view --json *");
+  entryEdit(store, "loc-view", { match: "command npm view *", by: "alice" });
   entryRemove(store, status.id, { by: "alice" });
   assert.equal(YAML.parse(fs.readFileSync(store.permissionsFile, "utf8")).rules.implementer.some((r) => r.match === "command git status"), false);
   assert.equal(fs.readFileSync(exampleFile, "utf8"), before);
-  assert.equal(events(store, "permission.entry.edit").length, 2);
+  assert.equal(events(store, "permission.entry.edit").length, 4);
   assert.equal(events(store, "permission.entry.remove").length, 1);
   // The next resolve sees the edit and the removal.
   assert.deepEqual(rulesOf(store).slice(0, 2), ["ask npm view *", "ask npm ls"]);

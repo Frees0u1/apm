@@ -101,10 +101,24 @@ export function selectEntry(list, selector) {
   throw new Error(`${selector} matches ${hits.length} entries; nothing was changed:\n${hits.map((e) => `- ${e.source} ${e.role} ${e.decision} ${JSON.stringify(e.match)}`).join("\n")}\nGive a rule an id in its file to tell them apart.`);
 }
 
+// The bare command glob of a local glob entry that starts with `command `, else null. A local entry matches the command
+// text itself, so the prefix (the `rules` form) matches no request. Mirrored by client/permission-settings.ts.
+export function localCommandBare(match) {
+  if (typeof match !== "string") return null;
+  return /^command\s+(.+)$/s.exec(match.trim())?.[1].trim() || null;
+}
+
+function prefixErrors(e) {
+  const glob = e.grammar === "glob" || (e.grammar === undefined && e.scope === "local");
+  const bare = glob ? localCommandBare(e.match) : null;
+  return bare ? [`match: a local entry matches the command text, so drop the \`command \` prefix: ${JSON.stringify(bare)}. Use \`--scope repo\` for a \`command <glob>\` rule`] : [];
+}
+
 // Errors of one entry (the model's shape), as strings. Used before every write.
 export function validateEntry(e) {
   const errors = [];
   if (!isObj(e)) return ["entry: must be a mapping"];
+  errors.push(...prefixErrors(e));
   if (!RULE_DECISIONS.includes(e.decision)) errors.push(`decision: one of ${RULE_DECISIONS.join(", ")}`);
   if (!RULE_KEYS.includes(e.role)) errors.push(`role: one of ${RULE_KEYS.join(", ")}`);
   if (typeof e.match !== "string" || !e.match.trim()) errors.push("match: required");

@@ -28,7 +28,7 @@ import { describeEntry } from "./runtime.mjs";
 import { parseSettings, selectMachineProfile, selectProfile } from "./settings.mjs";
 import { machineProfilesDir } from "./paths.mjs";
 import { ConfigStore, parseUntil } from "./store.mjs";
-import { isActive, legacyEntries } from "./permission-entries.mjs";
+import { isActive, legacyEntries, localCommandBare } from "./permission-entries.mjs";
 import { effectiveRules, ruleLayers } from "../rule-list.mjs";
 import { POLICY_ROLES } from "../policy.mjs";
 
@@ -711,7 +711,8 @@ const entryJson = ({ locator, ...rest }) => rest;
 
 export function entryList(store, { all = false, json = false } = {}) {
   const list = store.permissionEntries({ includeExpired: all });
-  const warn = legacyWarning(store);
+  const prefixed = list.filter((e) => e.grammar === "glob" && localCommandBare(e.match)).map((e) => `warning: ${e.id} matches no command: drop the \`command \` prefix of ${JSON.stringify(e.match)} (use ${JSON.stringify(localCommandBare(e.match))}). Fix it with \`apm-flow permissions entry edit ${e.id} --match <glob>\`.`);
+  const warn = [legacyWarning(store), ...prefixed].filter(Boolean).join("\n") || undefined;
   if (json) return { json: list.map(entryJson), warn };
   const now = store.now();
   return { out: list.length ? list.map((e) => describeEntryLine(e, now)).join("\n") : "no permission entries", warn };
