@@ -968,6 +968,42 @@ test("reconcileHot retries sync:line and sync:dir on the next tick if syncPublic
   expectHot(dir, now);
 });
 
+test("the projection holds outcome counts only for a record with findingOutcomes, with no reason text", (t) => {
+  const dir = temp(t);
+  write(dir, today, `${event}\n`);
+  const os = [{ id: "a:f1", status: "fixed", reason: null }, { id: "a:f2", status: "rejected", reason: "secret reason", resolvedByRun: "z" }, { id: "a:f3", status: "open" }, { id: "a:f4", status: "weird" }];
+  write(dir, "runs/2026-12-20/a.json", JSON.stringify({ ...run, run: "a", findingOutcomes: os }));
+  write(dir, "runs/2026-12-20/b.json", JSON.stringify({ ...run, run: "b", findingOutcomes: [] }));
+  write(dir, "runs/2026-12-20/c.json", JSON.stringify({ ...run, run: "c" }));
+  assert.equal(updateActivity(dir), "published");
+  const read = readActivity(dir);
+  assert.equal(read.status, "valid");
+  const rows = Object.fromEntries(read.cache.runs.map(({ row }) => [row.run, row]));
+  assert.deepEqual(rows.a.outcomes, { fixed: 1, rejected: 1, open: 1 });
+  assert.deepEqual(rows.b.outcomes, { fixed: 0, rejected: 0, open: 0 });
+  assert.equal(Object.hasOwn(rows.c, "outcomes"), false);
+  assert.equal(JSON.stringify(rows).includes("secret reason"), false);
+  assert.equal(Object.hasOwn(rows.a, "findingOutcomes"), false);
+  rebuildMatches(dir);
+});
+
+test("a shard row whose outcomes has a bad count, a missing key or an extra key is invalid, and a row with no outcomes is valid", (t) => {
+  const dir = temp(t);
+  write(dir, today, `${event}\n`);
+  write(dir, "runs/2026-12-20/a.json", JSON.stringify({ ...run, run: "a", findingOutcomes: [{ id: "a:f1", status: "fixed" }] }));
+  assert.equal(updateActivity(dir), "published");
+  const entry = readActivity(dir).manifest.meta.shards.find((s) => s.key === "2026-12-20");
+  const body = JSON.parse(fs.readFileSync(path.join(shardsDir(dir), entry.name), "utf8"));
+  const seal = ({ meta, runs, events }) => ({ meta, runs, events, checksum: sha256(JSON.stringify({ meta, runs, events })) });
+  const withOutcomes = (outcomes) => seal({ ...body, runs: body.runs.map((g) => ({ ...g, row: { ...g.row, outcomes } })) });
+  const without = seal({ ...body, runs: body.runs.map((g) => ({ ...g, row: Object.fromEntries(Object.entries(g.row).filter(([k]) => k !== "outcomes")) })) });
+  assert.equal(checkShard(seal(body), sha256), "valid");
+  assert.equal(checkShard(without, sha256), "valid");
+  for (const bad of [{ fixed: -1, rejected: 0, open: 0 }, { fixed: 1.5, rejected: 0, open: 0 }, { fixed: 1, rejected: 0 }, { fixed: 1, rejected: 0, open: 0, extra: 1 }, { fixed: "1", rejected: 0, open: 0 }, []]) {
+    assert.equal(checkShard(withOutcomes(bad), sha256), "invalid", JSON.stringify(bad));
+  }
+});
+
 test("the projection keeps a valid blocking count, drops an invalid one and leaves an absent one absent", (t) => {
   const dir = temp(t);
   write(dir, today, `${event}\n`);

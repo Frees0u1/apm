@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { createLineReader, fsLineDeps } from "../server/line.ts";
 import { checkManifest, PROJECTION_VERSION } from "../shared/line-history.mjs";
 import { lineAt, lineBrief, lineEvents } from "../workflow/lib/engine/history.mjs";
+import { deliveryStats } from "../workflow/lib/delivery-stats.mjs";
 import { createRun, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { readActivity, updateActivity } from "../workflow/lib/engine/state/activity.mjs";
 import { filesState, readOnlyState } from "../workflow/lib/engine/state/files.mjs";
@@ -458,6 +459,35 @@ test("v3 sharded equivalence: lineAt, lineBrief, engine line and rebuild-line ma
     assert.deepEqual(JSON.parse(JSON.stringify(await board.lineBrief("local/repo", issue))), JSON.parse(JSON.stringify(lineBrief(folded, { issue }))));
   }
   assert.deepEqual(cliCalls, []);
+});
+
+test("byRoleModel outcome figures are the same from the source records and from the projection", (t) => {
+  const dir = temp(t);
+  const day = path.join(dir, "runs", "2026-12-10");
+  fs.mkdirSync(day, { recursive: true });
+  const rec = (run, role, extra) => ({ v: 2, run, role, provider: "claude", model: "opus", state: "recorded", routed: true, ref: { issue: 1, pr: 1 }, times: { admitted: "2026-12-10T01:00:00Z", started: "2026-12-10T01:00:00Z", updated: "2026-12-10T02:00:00Z" }, ...extra });
+  const out = (status) => ({ id: `x:${status}`, status, reason: status === "rejected" ? "private reason" : null });
+  const records = [
+    rec("a", "reviewer", { result: { status: "reviewed", findings: [{}, {}, {}] }, findingOutcomes: [out("fixed"), out("rejected"), out("open")] }),
+    rec("b", "reviewer", { result: { status: "reviewed", findings: [{}, {}] } }),
+    rec("c", "reviewer", { result: { status: "reviewed", findings: [] }, findingOutcomes: [] }),
+    rec("d", "verifier", { result: { status: "fail" }, blocking: 2, findingOutcomes: [out("fixed"), out("fixed")] }),
+    rec("e", "verifier", { result: { status: "fail" }, blocking: 3 }),
+  ];
+  for (const r of records) fs.writeFileSync(path.join(day, `${r.run}.json`), JSON.stringify(r));
+  fs.writeFileSync(path.join(dir, "runs", "active.json"), "{}");
+  updateActivity(dir);
+  const projected = readOnlyState(dir);
+  assert.equal(projected.projection, true);
+  assert.equal(JSON.stringify(projected.runs()).includes("private reason"), false);
+  const win = { since: Date.parse("2026-12-09T00:00:00Z"), until: Date.parse("2026-12-11T00:00:00Z") };
+  const figures = (state) => deliveryStats(state.runs(), [], win).byRoleModel.map(({ role, outcomes, acceptedRate }) => ({ role, outcomes, acceptedRate }));
+  const fromProjection = figures(projected);
+  assert.deepEqual(fromProjection, figures(readOnlyState(withoutProjection(t, dir))));
+  assert.deepEqual(fromProjection, [
+    { role: "reviewer", outcomes: { fixed: 1, rejected: 1, open: 1, unknown: 2 }, acceptedRate: { rate: 0.5, n: 2 } },
+    { role: "verifier", outcomes: { fixed: 2, rejected: 0, open: 0, unknown: 3 }, acceptedRate: { rate: 1, n: 2 } },
+  ]);
 });
 
 test("checkManifest accepts an entry with a valid shard index or none, and refuses a malformed index", (t) => {
