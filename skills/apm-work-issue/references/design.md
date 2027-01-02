@@ -15,9 +15,9 @@ Read this file before your first edit in `Design` mode, in a design-draft revise
 
 - Label the screenshots **Before** and **After**. Use the same views, the same states and comparable viewport sizes for both sets.
 - Name the files `.apm/tmp/<short sha>-before-<view>.png` and `.apm/tmp/<short sha>-after-<view>.png`.
-- Push them with `apm-flow pr-assets push <PR> <file...>`. The push goes to the `pr-assets` branch, path `pr-<PR>/` (`<kit>/workflow/spec/design-review.md`, section 2). Embed each screenshot by URL, and give its commit.
+- Push them with `apm-flow pr-assets push <PR> <file...>`. The push goes to `assetBranch` (default `pr-assets`), path `pr-<PR>/` (`<kit>/workflow/spec/design-review.md`, section 2). Embed each screenshot by URL, and give its commit.
 - Never commit a screenshot to the branch of the PR. `gh --attach` refuses GitHub App tokens: do not use it.
-- The push to `pr-assets` can fail. Block after such a failure and say the failure in the block.
+- The push to the asset branch can fail. Block after such a failure and say the failure in the block.
 - The verifier fails a UI PR without the images.
 - Read `verification` from `apm-flow config`. When no entry has `paths` that match your change, run your capture command one time. Use the plain command that the plan or the repository names. The broker then asks the maintainer. Never hand back "no allowed command" without that request. If the maintainer refuses, block and name the refused command.
 - For a UI change, produce the artifact of each matching `verification` entry of `apm-flow config`, with its `command`. Run `apm-flow artifacts --design` before the hand-back. It lists each missing part.

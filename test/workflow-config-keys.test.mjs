@@ -45,6 +45,8 @@ test("each level and layer: kit, repo, settings, settings:<repo>, profile and ru
     return { level, layer, file, change };
   };
   // A kit default is changed where its key lives: review.maxReviewers has its home in a profile.
+  assert.equal(homeOf("assetBranch"), "repo");
+  assert.equal(rowOf(r, "assetBranch").change, "pr");
   assert.equal(homeOf("review.maxReviewers"), "profile");
   assert.deepEqual(pick("review.maxReviewers"), { level: "kit", layer: "kit", file: "kit", change: "board" });
   assert.deepEqual(pick("maintainers"), { level: "repo", layer: "repo", file: ".github/apm/config.yml", change: "pr" });
