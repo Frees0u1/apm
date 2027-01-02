@@ -22,6 +22,10 @@ export async function config(cli) {
     return cli.emit(cmd, () => (sub === "get" ? v2.configGet : v2.configExplain)(store, cli.arg(2), { json, primary }));
   }
   if (sub && !sub.startsWith("-")) cli.fail(await cli.usage(cmd));
+  if (flag("--keys")) {
+    const { store, primary } = v2ctx();
+    return cli.emit(cmd, () => v2.configKeyList(store, { json: flag("--json"), primary }));
+  }
   const view = flag("--view");
   if (view || flag("--sources")) {
     const { store, primary, root } = v2ctx();

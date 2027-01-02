@@ -18,7 +18,7 @@ import { allParticipatingProviders, allParticipatingTargets, applyPermissionMode
 import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { COMMIT, CONTRACT, installed, readableProblem, VERSION } from "./skills.mjs";
-import { skillAllowOverridden } from "./skill-names.mjs";
+import { selfReviewSkill, skillAllowOverridden } from "./skill-names.mjs";
 import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { identityScopeCheck } from "./doctor-identity-scope.mjs";
@@ -39,14 +39,16 @@ import { confineStale, sharedFolders } from "./engine/confine.mjs";
 import { readSession } from "./supervisor-session.mjs";
 import { hotUpdateNote, mcpSessionServersCheck, preflight, providerCapabilitiesCheck } from "./preflight.mjs";
 import { ignore } from "../../shared/ignore.mjs";
-import { checkEntries } from "../../shared/config-schema.mjs";
+import { depsState } from "./doctor-deps.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationCaptureCheck, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
+export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationCaptureCheck, verificationUiCheck };
+
+import { missingImage } from "./test-container.mjs";
 
 const SETUP = "run the apm-setup skill";
 
@@ -126,18 +128,19 @@ export function docSkillsCheck(provider, entries, find) {
   );
 }
 
-// Configured self-review skill (selfReview.enabled): when enabled, ponytail-review must be installed for every participating provider.
-export function selfReviewSkillCheck(provider, enabled, find) {
+// Configured self-review skill (selfReview.enabled): when enabled, the selected skill must be installed for every participating provider.
+export function selfReviewSkillCheck(provider, enabled, find, skill = selfReviewSkill()) {
   if (!enabled) return null;
-  const found = find("ponytail-review");
+  if (!skill) return check(`self-review.skill.${provider}`, false, "invalid selfReview.skill");
+  const found = find(skill);
   if (found === null) {
-    return check(`self-review.skill.${provider}`, true, `self-review skill not checked for ${provider}: ponytail-review`);
+    return check(`self-review.skill.${provider}`, true, `self-review skill not checked for ${provider}: ${skill}`);
   }
   return check(
     `self-review.skill.${provider}`,
     found === true,
-    found === true ? `self-review skill installed for ${provider}: ponytail-review` : `configured self-review skill not installed for ${provider}: ponytail-review`,
-    `install ponytail-review for ${provider} (user or repository skills), or set selfReview.enabled: false in your local profile (apm-flow profile set)`,
+    found === true ? `self-review skill installed for ${provider}: ${skill}` : `configured self-review skill not installed for ${provider}: ${skill}`,
+    `install ${skill} for ${provider} (user or repository skills), or set selfReview.enabled: false in the repository config`,
   );
 }
 
@@ -493,10 +496,10 @@ function providerChecks(config, p, { root, read, dir, now }) {
     const find = finderFor(name);
     add(designSkillsCheck(name, designNames, find));
     add(docSkillsCheck(name, docEntries, find));
-    add(selfReviewSkillCheck(name, selfReviewEnabled, find));
+    add(selfReviewSkillCheck(name, selfReviewEnabled, find, selfReviewSkill(config)));
   }
   // The kit's own skills are installed by the skills.<provider> checks; only the configured design, writing and self-review skills are looked up here.
-  const configuredNames = [...new Set([...designNames, ...docEntries.map((e) => e.skill), ...(selfReviewEnabled ? ["ponytail-review"] : [])].filter(Boolean))];
+  const configuredNames = [...new Set([...designNames, ...docEntries.map((e) => e.skill), ...(selfReviewEnabled ? [selfReviewSkill(config)] : [])].filter(Boolean))];
   for (const name of participating.filter((x) => COMPILED_PROVIDERS.includes(x) && providerFor(x)?.settingsFiles && !skillAllowOverridden(config, "implementer"))) {
     const compiledAllow = compile(config, "implementer", name, {}).settings?.permissions?.allow || [];
     const fileAllow = providerFor(name).settingsFiles(root, os.homedir()).flatMap((f) => {
@@ -662,7 +665,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   add(fseventsdCheck(config, p));
   add(sessionTmpCheck(p));
   add(commandsTestCheck(config));
-  add(verificationUiCheck(config, root));
+  for (const r of [verificationUiCheck(config, root), verificationCaptureCheck(config)]) add(r);
   add(toolsOxipngCheck(config, root, { which: p.which, platform: process.platform }));
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
@@ -793,29 +796,13 @@ export function rulesGapsCheck(config, { grants = [], cwd = config.root, state =
   return check("rules.gaps", !gaps.length, gaps.length ? `${gaps.length} gap(s): ${gaps.slice(0, 3).join("; ")}${gaps.length > 3 ? "; ..." : ""}` : "every command the workflow mandates is allowed, every forbidden one denied", "apm-flow permissions explain <role> '<command>' shows the rule; add one under permissions.rules.<role> in your local profile, or fix the rule that allows too much", "warn");
 }
 
-// The dependency install of an npm repository, judged without running anything: stale when `node_modules` is
-// missing, was not installed from the lockfile (no `node_modules/.package-lock.json`), or the lockfile changed
-// after the last install. Only a repository whose test, setup or check commands actually run npm is judged; any
-// other stack's install is the repository's own `commands.setup`, which doctor cannot date. Returns null when
-// not applicable, else { stale, reason }.
-export function depsState(config, { root, exists, mtime }) {
-  if (!exists(path.join(root, "package.json"))) return null;
-  const commands = [config?.commands?.test, config?.commands?.setup, ...checkEntries(config?.checks).map((c) => c.command)];
-  if (!commands.some((c) => typeof c === "string" && /\bnpm\b/.test(c))) return null;
-  const nm = path.join(root, "node_modules");
-  if (!exists(nm)) return { stale: true, reason: "node_modules is missing" };
-  const lock = path.join(root, "package-lock.json");
-  if (exists(lock)) {
-    const marker = path.join(nm, ".package-lock.json");
-    if (!exists(marker)) return { stale: true, reason: "node_modules was not installed from package-lock.json (no .package-lock.json inside it)" };
-    if ((mtime(marker) ?? 0) < (mtime(lock) ?? 0)) return { stale: true, reason: "package-lock.json changed after the last install" };
-  }
-  return { stale: false, reason: "node_modules matches package-lock.json" };
-}
+export { depsState };
 
 // deps: the install the repository's own checks run against. A warning: CI installs from the lockfile itself,
 // so this only bites local runs (typecheck, lint, tests) on this machine.
 export function depsCheck(config, opts) {
+  const reason = config.testContainer && missingImage(config.testContainer, opts.exists(path.join(opts.root, "package.json")));
+  if (reason) return [check("testContainer", false, reason, "If the image needs a dependency install, set testContainer.setup or commands.setup.", "warn")];
   const state = depsState(config, opts);
   if (!state) return [];
   const setup = typeof config?.commands?.setup === "string" && config.commands.setup.trim() ? config.commands.setup.trim() : null;

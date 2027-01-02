@@ -3,6 +3,7 @@
 // and always looks at the whole diff.
 import { execFileSync } from "node:child_process";
 import path from "node:path";
+import { branchOrGuess, originHead } from "./default-branch.mjs";
 import { effortForRole, modelForRole } from "./protocol.mjs";
 import { withSettings } from "./agysettings.mjs";
 import { expandCommand, resolveProvider } from "./providers.mjs";
@@ -94,11 +95,7 @@ export function changedFiles(root, base, head = "HEAD") {
 }
 
 export function defaultBase(root) {
-  try {
-    return execFileSync("git", ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  } catch {
-    return "origin/main";
-  }
+  return `origin/${branchOrGuess(originHead(root), "review base")}`;
 }
 
 export function formatPlan(slices) {

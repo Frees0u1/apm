@@ -101,6 +101,20 @@ test("imageSpec: a Dockerfile that is a link, a device or outside the checkout i
   }
 });
 
+test("Go root with a nested npm project needs an explicit image before probing", async () => {
+  const root = tmp();
+  fs.writeFileSync(path.join(root, "go.mod"), "");
+  fs.mkdirSync(path.join(root, "web"));
+  fs.writeFileSync(path.join(root, "web/package.json"), "{}");
+  const runtime = fakeRuntime();
+  const result = await prepareContainer({ command: "go test", cwd: root, runtime, dirs: NO_DIRS });
+  assert.match(result.reason, /testContainer.image/);
+  assert.deepEqual(runtime.calls, []);
+  assert.equal(containerSettings({ testContainer: { image: "go" } }, root).setup, "");
+  fs.writeFileSync(path.join(root, "package.json"), "{}");
+  assert.equal(containerSettings({ testContainer: {} }, root).setup, "npm ci");
+});
+
 test("containerSettings: an empty commands.setup of the resolved config gives npm ci; testContainer.setup and commands.setup win in that order", () => {
   assert.deepEqual(containerSettings({ commands: { setup: "" } }), { runner: "host", container: {}, setup: "npm ci" });
   assert.equal(containerSettings({ commands: { setup: "make deps" } }).setup, "make deps");
@@ -164,6 +178,7 @@ test("runArgs: the checkout and the git objects mount read-only, the cache is a 
 
 test("prepareContainer: probe, sweep of dead wrappers, image build, run, outputs copied back and the container removed", async () => {
   const root = tmp();
+  fs.writeFileSync(path.join(root, "package.json"), "{}");
   const rt = fakeRuntime({ list: ["apm-test-111", "apm-test-222", "apm-test-bad"] });
   const box = await prepareContainer({
     command: "npm test", setup: "npm ci", cwd: root, cfg: { outputs: ["coverage", "out/r.xml"] }, env: {}, runtime: rt, pid: 222, dirs: NO_DIRS, alive: (p) => p === 222,
@@ -201,6 +216,7 @@ test("finish: an output that leaves the checkout through a link is not copied; t
 
 test("prepareContainer: a configured image builds nothing; an unsafe output or a failed build is a reason, not a throw", async () => {
   const root = tmp();
+  fs.writeFileSync(path.join(root, "package.json"), "{}");
   const rt = fakeRuntime();
   assert.equal((await prepareContainer({ command: "x", cwd: root, cfg: { image: "i" }, env: {}, runtime: rt, dirs: NO_DIRS })).ok, true);
   assert.deepEqual(kinds(rt, "build"), []);
@@ -214,6 +230,7 @@ test("prepareContainer: a configured image builds nothing; an unsafe output or a
 
 test("secrets: no neverFollow name, no GH_TOKEN and no GITHUB_TOKEN reaches the run call or the build call", async () => {
   const root = tmp();
+  fs.writeFileSync(path.join(root, "package.json"), "{}");
   const names = ["PATH", "HOME", "NODE_OPTIONS", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "GIT_ASKPASS", "GH_TOKEN", "GITHUB_TOKEN", "APM_SECRET", "PASEO_TOKEN", "CLAUDE_KEY", "npm_config_userconfig", "NPM_TOKEN", "TMPDIR", "AWS_SECRET_ACCESS_KEY"];
   const env = { CI: "true", ...Object.fromEntries(names.map((n) => [n, `secret-${n}`])) };
   const rt = fakeRuntime();
@@ -274,6 +291,7 @@ test("no test starts a real container runtime: the default runtime is never call
 // runTest in this process, with a slot folder and a checkout of the test's own.
 async function runBox(over = {}) {
   const dir = tmp();
+  fs.writeFileSync(path.join(dir, "package.json"), "{}");
   const err = sink();
   const code = await runTest({
     command: "npm test", cwd: dir, testSlots: 1, cores: 12, stderr: err, runner: "container", container: {}, setup: "npm ci",
@@ -305,6 +323,7 @@ test("runTest, container: an empty command prints the skip line and asks the run
 
 // A command for the host fallback: exits with 3 and says that it ran.
 function hostCommand(dir) {
+  fs.writeFileSync(path.join(dir, "package.json"), "{}");
   const file = path.join(dir, "host.mjs");
   fs.writeFileSync(file, "process.stdout.write(''); process.exit(3);\n");
   return [process.execPath, file].map(quote).join(" ");
@@ -399,6 +418,7 @@ process.exit(await runTest({ command: "npm test", cwd, testSlots: 1, cores: 12, 
 // Starts the harness, waits until the log matches `ready`, sends `signal` and returns what happened.
 async function signalRun({ mode, ready, signal }) {
   const dir = tmp();
+  fs.writeFileSync(path.join(dir, "package.json"), "{}");
   const harness = path.join(dir, "harness.mjs");
   fs.writeFileSync(harness, HARNESS);
   const log = path.join(dir, "log");

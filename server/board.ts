@@ -524,7 +524,7 @@ type Detail = {
 // The quick summary only gathers facts already on GitHub, no model call: size, checks, files, latest verdict comment.
 export async function summarize(repo: string, number: number) {
   await checkRepo(repo);
-  const { verdictPattern, maintainers, appSlug } = (await repoWorkflow(repo)).workflow;
+  const { verdictPattern, maintainers, appSlug, assetBranch } = (await repoWorkflow(repo)).workflow;
   const me = await whoami();
   const owner = repo.split("/")[0];
   const d = await ghJson<Detail>(["pr", "view", String(number), "-R", repo, "--json", "headRefOid,body,additions,deletions,changedFiles,files,statusCheckRollup,comments,labels"]);
@@ -541,7 +541,7 @@ export async function summarize(repo: string, number: number) {
     files: d.files.map((f) => f.path),
     verdict: verdictComment(d.comments, d.headRefOid, labelNames(d), re, trustedLogins([me, ...maintainers.map((m) => (m === "@owner" ? owner : m))], appSlug)),
     body: d.body.slice(0, 1500),
-    images: groupedImagesOf(d.body, repo, number),
+    images: groupedImagesOf(d.body, repo, number, assetBranch),
   };
 }
 
@@ -549,6 +549,7 @@ export async function summarize(repo: string, number: number) {
 export const prImage = (repo: string, number: number, index: number) =>
   readPrImage({
     checkRepo,
+    readAssetBranch: async (r) => (await repoWorkflow(r)).workflow.assetBranch,
     readBody: async (r, n) => (await ghJson<{ body: string }>(["pr", "view", String(n), "-R", r, "--json", "body"])).body,
     ghJson,
   }, { repo, number, index });

@@ -1,4 +1,5 @@
 import { defineRpc, defineSettings, defineSubscription } from "@getpaseo/plugin";
+import { DEFAULT_ASSET_BRANCH } from "./config-schema.mjs";
 import { z } from "zod";
 import { progressSchema } from "./progress.ts";
 import { withHeartbeat } from "./heartbeat.ts";
@@ -7,7 +8,7 @@ import { AGENT_ROLES } from "./agents.ts";
 import { sameName } from "./helpers.mjs";
 import { WATCHED_EVENT_LIST } from "./webhook-events.mjs";
 import { isoTimeSchema, lineAtSchema, lineBriefSchema } from "./agents-line.ts";
-import { askDraftSchema, attentionPageSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, permissionViewSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
+import { askDraftSchema, attentionPageSchema, configKeysSchema, configViewSchema, engineStatusSchema, forYouFeedSchema, handbackCheckResultSchema, inboxSchema, intakeDraftEditSchema, mergedPageSchema, narrativeSchema, notifyLogSchema, permissionViewSchema, runsFeedSchema, runsPageSchema, runtimeFeedSchema, sourceSchema, usageSampleSchema } from "./panel.ts";
 import { permissionAnswerEntryShape, permissionEntryInput, permissionMatchShape, permissionMatchSchema, replayPreviewSchema } from "./permission-panel.ts";
 import { daysNeedAt, followUpAddShape, followUpAtDays, followUpId, followUpTrial } from "./follow-up-panel.ts";
 import { intakeSchema, submitSchema, labelSchema, MAX_IMAGES, requestIdPattern, requestImageSchema, requestRowSchema, typeDiscrepancySchema } from "./request.ts";
@@ -237,7 +238,9 @@ export type SidebarSummary = z.infer<typeof sidebarSummarySchema>;
 export const sidebarSummary = defineSubscription({ name: "apm.sidebar", input: z.object({ dayStart: z.number() }), event: withHeartbeat(sidebarSummarySchema) });
 export const machineFeed = defineSubscription({ name: "apm.machine", input: z.object({}), event: withHeartbeat(machineFeedSchema) });
 export const configGet = defineRpc({ name: "apm.config.get", input: repoIn, output: configViewSchema });
-export const permissionsGet = defineRpc({ name: "apm.permissions.get", input: repoIn, output: permissionViewSchema });
+// Every key of one repository with its level, layer, file label and change path (`config --keys --json`).
+export const configKeys = defineRpc({ name: "apm.config.keys", input: repoIn, output: configKeysSchema });
+export const permissionsGet =defineRpc({ name: "apm.permissions.get", input: repoIn, output: permissionViewSchema });
 export const configExplain = defineRpc({ name: "apm.config.explain", input: repoIn.extend({ key: z.string().min(1) }), output: z.object({ key: z.string(), value: z.unknown().optional(), chain: z.array(sourceSchema).optional(), leaves: z.record(z.string(), z.array(sourceSchema)).optional() }) });
 export const notifyLog = defineRpc({ name: "apm.notify.log", input: repoIn, output: z.object({ entries: notifyLogSchema }) });
 export const outboxList = defineRpc({ name: "apm.outbox.list", input: repoIn, output: z.object({ messages: z.array(narrativeSchema) }) });
@@ -378,7 +381,6 @@ export const permissionEntryEdit = defineRpc({ name: "apm.permissions.entry.edit
 export const permissionEntryRemove = defineRpc({ name: "apm.permissions.entry.remove", input: repoIn.extend({ id: z.string().min(1) }), output: ok });
 export const permissionReplay = defineRpc({ name: "apm.permissions.replay", input: repoIn.extend({ entry: permissionEntryInput.pick({ role: true, match: true, decision: true, scope: true }) }), output: replayPreviewSchema });
 
-// One repository's workflow, resolved from its .github/apm.yml (server/workflow.ts). Defaults are the kit's.
 export const workflowSchema = z.object({
   // Board columns = issue state labels, at most one per open issue; the board orders them (BOARD_ORDER).
   stateLabels: z.array(z.string().min(1)).min(1, "Add at least one state label").default(DEFAULT_STATES),
@@ -399,6 +401,7 @@ export const workflowSchema = z.object({
   maintainers: z.array(z.string()).default([]),
   // The App the agents write as (`identity: app`), whose reports the board shows as the latest verdict; "" otherwise.
   appSlug: z.string().default(""),
+  assetBranch: z.string().default(DEFAULT_ASSET_BRANCH),
   // Branch prefix that maps a PR branch back to its issue (e.g. "agent/issue-72" -> `#72`).
   branchPrefix: z.string().min(1).default("agent/issue-"),
 });

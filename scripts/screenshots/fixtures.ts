@@ -138,6 +138,16 @@ const out = {
     ],
     grants: [{ id: "g1", role: "implementer", pattern: "npm test", by: "maintainer", at: "2026-12-09T10:00:00Z" }],
   },
+  // The key list: one row for each key with its level, layer, file label and change path. A string name, as below.
+  "apm.config.keys": {
+    repo: REPO, profile: activeProfile, revision: "r1", warnings: [], errors: [],
+    rows: [
+      { key: "maintainers", value: ["maintainer"], level: "repo", layer: "repo", file: ".github/apm/config.yml", keyPath: "maintainers", home: "repo", change: "pr" },
+      { key: "quota.pausePercent", value: 90, level: "machine", layer: "settings", file: "settings.yml", keyPath: "quota.pausePercent", home: "settings", change: "board" },
+      { key: "review.maxReviewers", value: 1, level: "kit", layer: "kit", file: "kit", keyPath: "review.maxReviewers", home: "repo", change: "pr" },
+      { key: `repos.${REPO}.experiments.eva.enabled`, value: null, level: "machine", layer: `settings:${REPO}`, file: "settings.yml", keyPath: `repos.${REPO}.experiments.eva.enabled`, home: "settings", change: "hand", note: "not set" },
+    ],
+  },
   // The permission panel: the effective list of two roles and the user entries behind some of its rows. The name is a string so a --ref run still builds against a base without the RPC.
   "apm.permissions.get": {
     permissionRules: (scenario === "missing" ? ["follow-up"] : ["implementer", "planner"]).map((role) => ({

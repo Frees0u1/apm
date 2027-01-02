@@ -22,6 +22,7 @@ board:
   unblockTo: Ready          # where "Reply & unblock" moves a blocked card
   verdictPattern: "verdict|review"  # newest PR comment matching this near its start = the verdict
 
+assetBranch: pr-assets
 branchPrefix: agent/issue-
 worktreeDir: .worktrees
 # Optional repo-relative directories to clone from the primary checkout into new implementer worktrees with copy-on-write.
@@ -88,11 +89,16 @@ designSkills:
 # asd-ste100 (Simplified Technical English) for English and stc (Simplified Technical Chinese) for Chinese.
 docSkills: {}   # recommended: {en: asd-ste100, zh: stc}
 
-# Code self-review before handover (ponytail-review): when enabled, the implementer runs ponytail-review before
-# handover and records a Self-review entry in the PR body, and the verifier checks both the entry and the
-# ponytail-review skill-load evidence. apm-flow doctor fails if enabled and ponytail-review is missing on any
-# participating provider.
+# Repository-relative globs that count as repository documents for docSkills.
+# Replaces the kit default (docs/**, README*, CONTRIBUTING*). An empty list ([]) selects no documents.
+docPaths:
+  - "docs/**"
+  - "README*"
+  - "CONTRIBUTING*"
+
+# Enable review before handover. Doctor checks the selected skill for each provider.
 selfReview:
+  skill: ponytail-review
   enabled: false   # recommended: true
 
 # The run policy (dispatch.provider, providers, roles, capacity, quota percentages, reviewers) lives in a machine

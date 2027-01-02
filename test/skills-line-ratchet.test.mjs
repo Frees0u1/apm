@@ -77,3 +77,42 @@ test("apm-supervisor lint: rejects double-quoted supervisor say values and accep
     }
   }
 });
+
+test("kit citations: a kit file is cited as <kit>/<path>, and <kit> is explained in the same file (#2840)", () => {
+  const opts = { kind: "reference", dirName: "x", commands: CLI_COMMANDS };
+  const ok = "See `<kit>/workflow/spec/report.md`. `<kit>` is the package root of the installed kit: `apm-flow version --root` prints it.\n";
+  assert.deepEqual(lintText(ok, opts), []);
+  // Prefixes that only look like a kit path: an escaping `../` path and a shell variable fail like a bare path.
+  for (const bare of ["See `workflow/spec/report.md`.", "See workflow/lib/core-contracts.mjs.", "Read (`workflow/spec/merge.md`, section 2).", "See `../../workflow/spec/merge.md`.", "See $KIT/workflow/spec/x.md.", "See `./workflow/lib/a.mjs`."]) {
+    const problems = lintText(`${bare}\n`, opts);
+    assert.equal(problems.length, 1, bare);
+    assert.match(problems[0], /cites a kit file as a worktree path/);
+  }
+  assert.match(lintText("See `<kit>/workflow/spec/report.md`.\n", opts).join("\n"), /without saying where it is/);
+  // The command named in an unrelated sentence does not say what <kit> is.
+  assert.match(lintText("See `<kit>/workflow/spec/report.md`. Run `apm-flow version --root` for the path.\n", opts).join("\n"), /without saying where it is/);
+  // Agents and skills get the same check; a repository path that only looks alike (docs/workflow/...) is no kit citation.
+  assert.deepEqual(lintText("---\nname: x\ndescription: Does a thing when asked.\n---\nSee `docs/workflow/spec/a.md`.\n", { kind: "agent", dirName: "x", commands: CLI_COMMANDS }), []);
+  assert.equal(lintText("---\nname: x\ndescription: Does a thing when asked.\n---\nSee `workflow/spec/a.md`.\n", { kind: "agent", dirName: "x", commands: CLI_COMMANDS }).length, 1);
+});
+
+test("installed links: a link that leaves the installed unit fails even when its target exists (#2840)", () => {
+  const { skillsDir, agentsDir } = fixture();
+  fs.mkdirSync(path.join(skillsDir, "two"));
+  fs.writeFileSync(path.join(skillsDir, "two", "SKILL.md"), body("two", 1));
+  fs.writeFileSync(path.join(skillsDir, "one", "local.md"), "# local\n");
+  const refs = path.join(skillsDir, "one", "references");
+  fs.mkdirSync(refs);
+  fs.writeFileSync(path.join(refs, "up.md"), "[own skill](../SKILL.md) [local](../local.md) [site](https://example.com/a) [top](#top)\n");
+  assert.deepEqual(lintAll(skillsDir, agentsDir, CLI_COMMANDS, 100), []);
+  fs.writeFileSync(path.join(refs, "up.md"), "[sibling](../../two/SKILL.md) [agent](../../../agents/two.md)\n\n[def]: ../../two/SKILL.md\n  [indented]: ../../../agents/two.md\n[ok]: ../local.md\n");
+  const problems = lintAll(skillsDir, agentsDir, CLI_COMMANDS, 100);
+  assert.equal(problems.filter((p) => /references\/up\.md: link leaves the installed skill folder/.test(p)).length, 4, problems.join("\n"));
+  // A skill entry and an agent file are units too; the agent owns no sibling path, not even an existing one.
+  fs.writeFileSync(path.join(refs, "up.md"), "# ok\n");
+  fs.writeFileSync(path.join(skillsDir, "one", "SKILL.md"), `${body("one", 1)}[other](../two/SKILL.md)\n`);
+  fs.writeFileSync(path.join(agentsDir, "two.md"), `${body("two", 1)}[skill](../skills/one/SKILL.md)\n`);
+  const more = lintAll(skillsDir, agentsDir, CLI_COMMANDS, 100);
+  assert.ok(more.some((p) => /skills\/one\/SKILL\.md: link leaves/.test(p)), more.join("\n"));
+  assert.ok(more.some((p) => /agents\/two\.md: link leaves/.test(p)), more.join("\n"));
+});

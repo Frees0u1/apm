@@ -95,6 +95,15 @@ test("quality: definitions", () => {
   assert.deepEqual(blockingItems("### Blocking\n- one\n  continued\n2. two\n\n### Nits\n- no"), ["one continued", "two"]);
   assert.deepEqual(blockingItems("### Blocking\n- none\n"), []);
   assert.equal(failArea("nothing matches"), "other");
+  assert.equal(failArea("`./gradlew check` failed"), "local tests");
+  assert.equal(failArea("reviewer saw mvn test fail"), "reviewer findings");
+  assert.equal(failArea("see src/jest.js"), "other");
+  for (const command of ["npm --prefix app run test", "go -C api test ./...", "cargo test --manifest-path core/Cargo.toml",
+    "uv run pytest", "mvn -B verify", "./app/gradlew -p app check", "jest", "mocha", "rspec", "npx vitest run",
+    "node --import ./test/setup.mjs --test test/a.mjs"]) {
+    assert.equal(failArea("Failed " + command), "local tests", command);
+    assert.equal(failArea("Failed `" + command + "`"), "local tests", command);
+  }
 });
 
 test("quality: a hotfix counts even when the regressed PR merged before the window", () => {

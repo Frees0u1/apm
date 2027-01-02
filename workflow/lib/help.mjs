@@ -23,6 +23,8 @@ Setup
                                             the selected profile, then runtime overrides; --sources names the layer
                                             and the profile selection behind every value;
                                             --view --json: the sources, profiles and permission grants as one object
+  config --keys [--json]                    one row for each key: value, level (kit, repo, machine), layer, file label,
+                                            key path in the file and change path (pr, board, hand, none)
   config get <key> [--json]                 one effective value
   config explain <key> [--json]             the home file of a key, any runtime override and the chain of values,
                                             layer by layer, and which one wins
@@ -406,7 +408,7 @@ Work
   engine ack <key>... [--by <who>]          ack queued signals
   pr-assets push <pr> <file...> [--agent <name>]
                                             put image files (png, jpg, gif, webp, svg) from inside the worktree on
-                                            the pr-assets branch under pr-<pr>/ and print the URLs that render
+                                            assetBranch (default pr-assets) under pr-<pr>/ and print the URLs that render
                                             inline in the PR description
   webhook secret                            print a random 64-character secret for the board's webhook
   webhook setup --url <payload url> [--repo <owner/name>]... [--secret-stdin]
@@ -518,7 +520,7 @@ Work
 
 Maintenance
   lint                                      lint the kit's own skills and agents
-  version`;
+  version [--root]                          print the version; --root prints the kit's package root (<kit> in skills)`;
 
 // The HELP lines for one command, with their continuation lines.
 export function usage(cmd) {

@@ -74,7 +74,7 @@ export function scan(config, gh, { withUnanswered = false } = {}) {
     .map((pr) => ({ number: pr.number, title: pr.title, handedBack: labelNames(pr).includes("PendingReview") || (pr.closingIssuesReferences || []).some((c) => issues.some((i) => i.number === c.number && labelNames(i).includes("PendingReview"))), isDraft: pr.isDraft, author: pr.author?.login || "", headSha: pr.headRefOid || null, headBranch: pr.headRefName, baseBranch: pr.baseRefName, crossRepository: pr.isCrossRepository, reviewDecision: pr.reviewDecision, issue: issueFromBranch(config.branchPrefix, pr.headRefName), working: (pr.labels || []).some((l) => l.name === "Working"), manual: hasManualLabel(pr), checks: { statusCheckRollup: pr.statusCheckRollup || [], checkState: pr.checkState ?? null }, conflicting: pr.mergeable === "CONFLICTING" }))
     .filter((pr) => !pr.manual && !(pr.issue != null && manualIssues.has(pr.issue)))
     .filter((pr) => pr.issue || (pr.crossRepository === false && !pr.isDraft && !pr.working &&
-      pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch && pr.headBranch !== "main" &&
+      pr.reviewDecision !== "CHANGES_REQUESTED" && pr.headSha && pr.headBranch &&
       pr.headBranch !== pr.baseBranch && pr.baseBranch && pr.baseBranch === (defaultBranch ??= gh.defaultBranch())))
     .map((pr) => {
       const items = gh.prItems(pr.number);

@@ -22,7 +22,7 @@ If only the old shared file exists or the repository still has an `active` file,
 
 The loader ignores old overrides of repository keys and gives W9. It keeps other keys in the same override. Use `apm-flow override rm <id>` to remove the entry. New overrides of repository keys are errors.
 
-Use `apm-flow config explain <key>` to see the home, source and override. Use `apm-flow config --sources` for the layers and selection. `apm-flow config check` checks each file by home. `apm-flow doctor` gives W2 when both shared paths exist.
+Use `apm-flow config explain <key>` to see the home, source and override. Use `apm-flow config --sources` for the layers and selection. Use `apm-flow config --keys` to see every key with its level (`kit`, `repo` or `machine`), its layer, the file label, the key path in that file and the change path. The change path is `pr` for the repository file, `board` for `settings.yml` and a profile, `hand` for a key that only a hand edit can set (such as `repos.<owner/repo>.experiments.eva`) and `none` for a key with no home. An environment variable that a config value names shows only as `set` or `not set`. Add `--json` for the full rows. The output holds no absolute path, and a URL shows only its scheme (`https://<host>`). `apm-flow config check` checks each file by home. `apm-flow doctor` gives W2 when both shared paths exist.
 
 In the new layout, `profile use` sets the default in `settings.yml`. Use `--repo` to select a profile for one registered repository. Use `--clear` with `--repo` to remove that choice. Without a default, that repository has no run policy. Without `--repo`, the command changes only the default. A repository with its own selection does not change, and the output names `--repo` for it. For a repository other than the current checkout, the follow-up lines name its checkout, because `profile drain` and `engine handoff` act on the current checkout.
 
@@ -80,6 +80,8 @@ A repository with a web UI and no `verification` entry gets a proposal from `apm
 
 An entry can set `browser: true` (default `false`) when its command starts a browser. New implementer work whose plan touches the paths of such an entry does not start on a provider that cannot run a browser. A plan can also carry the mark itself. A plan whose acceptance criterion names the command of such an entry counts as browser work too. Codex runs a browser command outside its sandbox after the broker approves the request. A config without the key keeps working. It gets no routing by `paths` until it sets the key, but a plan marked `browser: true` is still routed. See [headless permissions](headless-permissions.md#browser-work-and-codex).
 
+An entry with `browser: true` can declare `capture` with three keys. `command` is the script head (`npm run <script>`, `node <file>` or `./<file>`). `sources` lists the globs of the files that must equal the default branch byte for byte. `flags` lists the long options that the command can carry (default none). The Autopilot capture gate reads `capture` from the default branch only ([supervisor](supervisor.md)). Without `capture`, the gate refuses the capture command, and `apm-flow doctor` warns (`verification.capture`). `apm-flow init --propose` prints a `capture` block that matches the proposed command.
+
 This repository's `verification` list has five entries. `screenshots` and `motion` set `browser: true`:
 
 - `screenshots` (`client/**`): before and after screenshots (`npm run screenshots`).
@@ -90,7 +92,7 @@ This repository's `verification` list has five entries. `screenshots` and `motio
 
 ```yaml
 # .github/apm/config.yml (committed)
-maintainers: ["@owner"]           # "@owner" is the repository owner
+maintainers: ["@owner"]           # "@owner" is the repository owner. The file keeps it. Every config read prints the login; Settings adds a note
 commands:
   test: npm test                  # no default: set your own full test command (go test ./..., mvn -B verify)
   setup: npm ci
@@ -127,7 +129,7 @@ Every reader looks for `.github/apm/config.yml` first and `.github/apm.example.y
 
 In the primary checkout the engine reads `.github/apm/config.yml` at the recorded default-branch commit. After the rename PR merges, use `apm-flow resume` to refresh the record.
 
-This reference refreshes when those checkouts start, not on every tick. One exception exists. When the config at the recorded commit is invalid, the next `engine tick` records the newest default-branch commit one time and loads the config again. A merged fix then takes effect with no maintainer step. The error names the recorded commit (`origin/main@<sha12>`) and `apm-flow resume`. That command records the newest commit by hand. `apm-flow doctor` gives the same fix. Linked worktrees, and a primary checkout with no recorded base yet, read their own working-tree file. `apm-flow config check` validates the file in your working tree. `apm-flow doctor` instead checks the recorded copy in a linked worktree too, so a PR that renames a state does not fail it; it warns `config.tree` when the checkout's own file is invalid for the installed `apm-flow`. `apm-flow doctor` warns `repo.checkout` when the primary checkout is on the default branch and behind it; run `git merge --ff-only origin/main` there.
+This reference refreshes when those checkouts start, not on every tick. One exception exists. When the config at the recorded commit is invalid, the next `engine tick` records the newest default-branch commit one time and loads the config again. A merged fix then takes effect with no maintainer step. The error names the recorded commit (`origin/<default branch>@<sha12>`) and `apm-flow resume`. That command records the newest commit by hand. `apm-flow doctor` gives the same fix. Linked worktrees, and a primary checkout with no recorded base yet, read their own working-tree file. `apm-flow config check` validates the file in your working tree. `apm-flow doctor` instead checks the recorded copy in a linked worktree too, so a PR that renames a state does not fail it; it warns `config.tree` when the checkout's own file is invalid for the installed `apm-flow`. `apm-flow doctor` warns `repo.checkout` when the primary checkout is on the default branch and behind it; run `git merge --ff-only origin/<default branch>` there.
 
 ### Worktree seeding (`worktreeSeeds`)
 
@@ -305,18 +307,20 @@ engine:
 
 `testSlots` does not affect the guard. It limits the full test runs of the implementers: `apm-flow test` runs `commands.test` in the checkout root, and it first waits for a free slot that all checkouts of the host share. Use a whole number of 0 or more. `0` turns the slot off. `null` gives one slot for each 6 cores, and at least 1. `CI` set also turns the slot off. When `commands.test` is empty, `apm-flow test` prints a warning, takes no slot and exits 0. See [Test slots](development.md#test-slots).
 
-The repository key `testContainer` in `.github/apm/config.yml` selects where `apm-flow test` runs `commands.test`. With the key, it runs the command in a Linux container, on a copy of the checkout that lives in the container. An empty mapping (`testContainer: {}`) is valid and uses the default image. Without the key, it runs the command on the host. The tests of some repositories cannot run in a Linux container, for example tests that need macOS or a host service. Such a repository sets no `testContainer`. The container runtime is a Docker-compatible CLI (`docker`). If no runtime answers, or the container does not start, `apm-flow test` prints one warning line that names the reason and runs the command on the host. The keys of `testContainer` tune the container:
+The repository key `testContainer` in `.github/apm/config.yml` selects where `apm-flow test` runs `commands.test`. With the key, it runs the command in a Linux container, on a copy of the checkout that lives in the container. An empty mapping (`testContainer: {}`) uses the default image if the root has a `package.json`. Without the key, it runs the command on the host. The tests of some repositories cannot run in a Linux container, for example tests that need macOS or a host service. Such a repository sets no `testContainer`. The container runtime is a Docker-compatible CLI (`docker`). If no runtime answers, or the container does not start, `apm-flow test` prints one warning line that names the reason and runs the command on the host. The keys of `testContainer` tune the container:
 
 ```yaml
 testContainer:
   image: node:22         # an image; or `dockerfile: path/in/repo/Dockerfile`, never both
-  setup: npm ci          # the install command; default: commands.setup, else `npm ci`
+  setup: npm ci          # the install command; default: commands.setup, else `npm ci` for a root package only
   outputs: [coverage]    # repository-relative paths that the kit copies back after the run
 ```
 
 The machine key `engine.hostLoad.testRunner` is removed and has no effect. While a machine file still holds it, the config gives a warning. Add `testContainer` to the repository config by PR. Then remove `engine.hostLoad.testRunner` with `apm-flow settings unset engine.hostLoad.testRunner` or `apm-flow profile unset <profile> engine.hostLoad.testRunner`. `apm-flow migrate` does not copy the key.
 
-With no `image` and no `dockerfile`, the kit builds `node:<major>` (from `engines.node` in `package.json`) with `git` and `python3`. See the container runner in [Test slots](development.md#test-slots).
+With a root `package.json` and no `image` and no `dockerfile`, the kit builds `node:<major>` (from `engines.node` in `package.json`) with `git` and `python3`. See the container runner in [Test slots](development.md#test-slots).
+
+Other roots, including those with only a nested package, need `testContainer.image` or `testContainer.dockerfile`. If you relied on Node, set the image explicitly. Set `testContainer.setup` or `commands.setup` if the image needs a dependency install. Otherwise the runner skips setup. Without an image or Dockerfile, doctor warns and the runner uses the host with a warning.
 
 Over a limit, the engine writes a pause of its own. `apm-flow runtime ls` and the board show it with a reason such as `host: CPU 93% busy (limit 85%)`. The engine removes the pause when the CPU share and the load are back at 80% of their limits or less. The CPU share is the main limit: a test run starts many short processes, and they raise the load average far above the number of cores on a CPU that is not full. When the pause has held for 30 minutes, the engine tells you one time (`engine.host-overloaded`). A pause for memory pressure lasts its full `holdMinutes`. `apm-flow resume` removes it earlier, but the next tick writes it again while the overload stays: to work through an overload, raise the limits or set `enabled: false`. The engine leaves your own pause as it is. Set the keys in a local profile (policy scope).
 
@@ -350,6 +354,7 @@ apm-flow settings set 'notifications.events["pr.ready"].channel' inbox
 apm-flow override add dispatch.capacity.implementer 1 --for 2h --reason "one issue at a time"
 apm-flow config explain dispatch.capacity.implementer   # the home file, the selected profile and any override, then the chain of layers with the winner marked
 apm-flow config --sources                   # every value with its layer (settings, settings:<owner/repo>, profile:<name>, host, override) and the profile selection
+apm-flow config --keys [--json]             # one row for each key: value, level (kit, repo, machine), layer, file label, key path and change path (pr, board, hand, none)
 apm-flow config --view --json               # the sources, the profiles and the permission grants as one JSON object
 apm-flow pause --no-new --reason "wind down" # no new issues from Ready/Backlog; in-flight PRs finish revise and verify, and approved ones merge
 apm-flow pause --reason "away" --for 3h     # graceful off (drain): live runs finish and report; nothing new starts
@@ -483,8 +488,19 @@ Run `apm-flow repos prune [--dry-run] [--json]` to remove stale registry entries
 Every configured skill must be installed for every participating provider. `apm-flow doctor` fails with an error (`design.skills.<provider>`, `doc.skills.<provider>`, `self-review.skill.<provider>`) if any configured skill is missing on any participating provider, and `apm-setup` installs accepted recommended skills across all participating providers. Every role loads a configured skill, and the kit's own `apm-*` skills, with no permission wait on Claude and CodeBuddy: the policy allows `Skill(<name>)` for each exact name, and no other skill. `apm-flow doctor` warns (`skills.permission.<provider>`) when an installed configured skill has no allow rule.
 
 - **`designSkills`:** Names one primary skill for `Design` work and up to two secondary skills. The kit recommends `oil-ui`, and a repository puts its recommendation in `.github/apm/config.yml` (this repository uses `oil-ui`). The implementer loads the primary before design work. The turn prompt names it for a `Design` issue and for a plan that needs a browser or touches UI paths. The verifier fails a PR whose runs did not load an installed primary.
-- **`docSkills`:** Maps a document language to a writing skill, for example `docSkills: {en: asd-ste100}`. Every role uses the matching skill when writing or revising repository docs, skill and agent files, contribution docs, and GitHub issue, PR, and comment text. A file without a language tag in its name uses `submit.language` (`en` by default). For repository documents an installed skill is required: the implementer loads it before the first edit, and the verifier fails a PR whose runs did not load it. For GitHub text it stays a recommendation. An exact language tag wins; otherwise the base language applies (`en-US` uses `en`). For English, the kit and this repository recommend `asd-ste100` (Simplified Technical English). For Chinese, both recommend `stc` (Simplified Technical Chinese). Developers can override it in a local profile or disable a language with an empty string (`docSkills: {en: ""}`).
-- **`selfReview`:** Opt-in code self-review before handover (`selfReview: { enabled: true | false }`, kit default `false`, enabled in this repository). When `enabled: true`, the implementer runs `ponytail-review` before handover and records a **Self-review** entry in the PR body, and the verifier checks both the entry and the `ponytail-review` skill-load evidence. When `enabled: false`, the implementer skips self-review and the verifier requires neither.
+- **`docSkills`:** Maps a document language to a writing skill, for example `docSkills: {en: asd-ste100}`. Every role uses the matching skill when writing or revising repository documents (files matched by `docPaths`) and GitHub issue, PR, and comment text. A file without a language tag in its name uses `submit.language` (`en` by default). For repository documents an installed skill is required: the implementer loads it before the first edit, and the verifier fails a PR whose runs did not load it. For GitHub text it stays a recommendation. An exact language tag wins; otherwise the base language applies (`en-US` uses `en`). For English, the kit and this repository recommend `asd-ste100` (Simplified Technical English). For Chinese, both recommend `stc` (Simplified Technical Chinese). Developers can override it in a local profile or disable a language with an empty string (`docSkills: {en: ""}`).
+- **`docPaths`:** Lists repository-relative globs for files that count as repository documents for `docSkills`. The kit default is `["docs/**", "README*", "CONTRIBUTING*"]`. Matching is case-sensitive on all hosts and includes hidden files and folders under `**` and `*` (for example `docs/.vitepress/config.md`). A configured list replaces the kit default. An empty list (`[]`) selects no repository documents. Set `docPaths` in `.github/apm/config.yml` by PR. When a repository config omits `docPaths`, `apm-flow doctor` warns (`config.warn`) that the kit default drops `workflow/spec/**`, `skills/*/SKILL.md`, `agents/*.md`, and lowercase `readme*`/`contributing*.md`, and adds all root `CONTRIBUTING*` files. To keep the former six rules, set:
+
+  ```yaml
+  docPaths:
+    - "docs/**"
+    - "workflow/spec/**"
+    - "[Rr][Ee][Aa][Dd][Mm][Ee]*"
+    - "[Cc][Oo][Nn][Tt][Rr][Ii][Bb][Uu][Tt][Ii][Nn][Gg]*.[Mm][Dd]"
+    - "skills/*/SKILL.md"
+    - "agents/*.md"
+  ```
+- **`selfReview`:** Set `selfReview.skill` to an exact name such as `team-review` or `team:review`. The default is `ponytail-review`. Set `selfReview.enabled: true` to run the skill before each handover. The verifier checks the **Self-review** entry and the skill trace. The kit disables handover review by default. Stand-alone polish uses the selected skill in both rounds regardless of this switch.
 
 ### Models, pools, reasoning effort, and multi-provider routing
 

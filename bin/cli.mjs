@@ -118,7 +118,9 @@ async function helpCommand(cli) {
 }
 
 async function versionCommand(cli) {
-  cli.print((await lib("skills")).VERSION);
+  const skills = await lib("skills");
+  // --root: the installed kit copy (the apm-flow package root) that shipped skills cite as <kit>.
+  cli.print(cli.flag("--root") ? skills.PACKAGE_ROOT : skills.VERSION);
 }
 
 // Every command, alias included, and its handler. Only help and version are inline; every other handler is in a
