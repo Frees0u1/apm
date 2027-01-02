@@ -1,7 +1,7 @@
 // The engine's facts (shared/engine-chips.ts `engineChips`), for the Agents booth and the Engine panel: one subtitle line (the
 // reason, then what clears it), then a wrapping row of secondary chips.
 import { Text, View } from "react-native";
-import type { EngineChip, EngineChipAction, EngineChipTone } from "../shared/contracts";
+import { shownChips, type EngineChip, type EngineChipAction, type EngineChipTone } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
 import { Chip, Press, useUi } from "./kit";
 import { radius, space, type } from "./tokens";
@@ -15,7 +15,7 @@ export function EngineChips({ chips, label, subtitle, onAction }: { chips: reado
   const t = useT();
   const color: Record<EngineChipTone, string> = { ok: c.statusSuccess, warn: c.statusWarning, danger: c.statusDanger, muted: c.foregroundMuted };
   // On a phone the muted chips go first, when a chip that needs a look remains; the subtitle and the label keep every fact.
-  const shown = compact && chips.some((x) => x.tone !== "muted") ? chips.filter((x) => x.tone !== "muted") : chips;
+  const shown = shownChips(chips, compact);
   if (!shown.length && !subtitle) return null;
   // Grouping with `accessible` hides nested buttons from screen readers on iOS and Android, so turn it off when a chip is pressable.
   const hasButton = Boolean(onAction && shown.some((x) => x.action));

@@ -49,6 +49,12 @@ export function engineChips(s: EngineStatus, runtime: readonly RuntimeEntry[] | 
   };
 }
 
+// The chips a row draws. On a phone the muted chips go first, when a chip that needs a look remains. The subtitle is never a
+// chip, so this never drops it.
+export function shownChips(chips: readonly EngineChip[], compact: boolean): readonly EngineChip[] {
+  return compact && chips.some((x) => x.tone !== "muted") ? chips.filter((x) => x.tone !== "muted") : chips;
+}
+
 // What the booth draws: the live line's chips, else (replay, or a state with no chip) its string facts as muted chips. A
 // line with a `subtitle` field (string or null) comes from the live engine: its chips are complete, and its facts are only the accessible label.
 export function boothChips(head: Pick<EngineHead, "facts" | "chips" | "subtitle"> | null): EngineChip[] {

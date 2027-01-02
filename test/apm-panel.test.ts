@@ -19,7 +19,7 @@ import {
   untilText, decisionSchema, engineStatusSchema, handbackCheckResultSchema, holdMeta, holdTitle, HOLD_STAGES, inboxSchema, mergeEntrySchema, prCardMeta, mergeQueueSchema, runsPageSchema, type EngineStatus, type Inbox, type MergeEntry, type MergeQueue, type Panel, type RunRow,
 } from "../shared/panel.ts";
 
-import { engineChips, parseProviderReason } from "../shared/engine-chips.ts";
+import { engineChips, parseProviderReason, shownChips } from "../shared/engine-chips.ts";
 import { engineHeadSchema } from "../shared/agents-line.ts";
 import { HEARTBEAT_MS } from "../shared/heartbeat.ts";
 import { createFeedReceiver, isDelta } from "../shared/feed-delta.ts";
@@ -2238,6 +2238,16 @@ test("engine pause subtitle: each reason row, the legacy text fallback, who and 
   assert.equal(sub({ until, reason: "x" }), `x · Resumes ${clock(until, NOW)}`);
   assert.match(String(engineChips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "engine", noNew: true, until, reason: "x" }] }), null, null, NOW, { timeZone: "Asia/Tokyo" }).subtitle), /Resumes \d\d:\d\d$|Resumes \w{3} \d\d:\d\d$/);
   assert.equal(sub({ until: { labelled: "release" }, reason: "x" }), "x · until labelled release");
+});
+
+test("engine chips: on a phone the muted chips go, a warn chip stays, and the reason subtitle is never a chip (#2928)", () => {
+  const hold = { id: "h", kind: "hold" as const, at: iso(0), by: "m" };
+  const line = engineChips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "engine", noNew: true, reason: "host: CPU 87% busy (limit 85%)", cause: { kind: "host", cpuPercent: 87, cpuLimit: 85 } }] }), [hold] as never, false, NOW);
+  assert.deepEqual(line.chips.map((x) => [x.key, x.tone]), [["active", "muted"], ["holds", "warn"], ["live", "warn"]]);
+  assert.deepEqual(shownChips(line.chips, true).map((x) => x.key), ["holds", "live"], "compact: muted chips drop");
+  assert.deepEqual(shownChips(line.chips, false).map((x) => x.key), ["active", "holds", "live"]);
+  assert.equal(line.subtitle, "Host CPU 87% (limit 85%) · Resume by hand", "the subtitle is its own field: compact drops no part of it");
+  assert.deepEqual(shownChips(line.chips.filter((x) => x.tone === "muted"), true).map((x) => x.key), ["active"], "only muted chips: all stay");
 });
 
 test("engine pause subtitle: provider pauses and quota give a reason and a resume time (#2928)", () => {
