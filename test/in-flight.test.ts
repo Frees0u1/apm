@@ -359,6 +359,42 @@ test("#2638 finding 4: a tag with no reset time or actor shows no dangling segme
 const zhI18n = createI18n(CATALOGS);
 zhI18n.setLanguage("zh-CN");
 const tZh = zhI18n.t;
+
+test("#2862: quota labels and terms round only the displayed percent", () => {
+  for (const [locale, translate] of [["en", t], ["zh-CN", tZh]] as const) {
+    for (const [percent, expected] of [[89.15656659999999, "89%"], [89.6, "90%"], [null, "0%"]] as const) {
+      for (const resetsAt of [null, "2026-12-30T16:50:44Z"]) {
+        const refusal = {
+          kind: "quota" as const, role: null, busy: null, cap: null, provider: "codex",
+          window: "5-hour", percent, threshold: null, resetsAt, by: null,
+        };
+        for (const by of [undefined, null, "engine"]) {
+          const wait = {
+            kind: "sync" as const, position: 1, why: null,
+            fact: by === undefined ? null : {
+              ...refusal, kind: "paused" as const, window: null, percent: null, resetsAt: null, by,
+            },
+          };
+          const facts = factsWith({
+            stage: "queued", merge: merge({ inbox: { count: 1, kinds: ["sync-main"], refusal } }),
+            now: NOW, wait, timeZone: "UTC", locale, t: translate,
+          });
+          const tag = facts.find((f) => f.class === (by === undefined ? "quota" : "paused"));
+          assert.ok(tag);
+          assert.equal(tag.label.includes(expected), true, tag.label);
+          assert.ok(tag.term);
+          assert.ok(tag.term.includes(expected), tag.term);
+          assert.ok(tag.label.includes("5-hour"));
+          assert.ok(tag.term?.includes("codex"));
+          if (resetsAt) assert.ok(tag.label.includes(whenText(resetsAt, "UTC", locale)));
+          if (by) assert.ok(tag.label.includes(by));
+          assert.equal(refusal.percent, percent);
+        }
+      }
+    }
+  }
+});
+
 const card2 = () => {
   const wait = {
     kind: "sync" as const, position: 4, why: "capacity: 5 of 5 implementer slots busy",
