@@ -11,7 +11,7 @@ import { phaseOf } from "../shared/markers.mjs";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { memoryBackend } from "../workflow/lib/engine/backends/memory.mjs";
 import { cliEngine } from "../workflow/lib/engine/cli.mjs";
-import { designHandoverRefusal, excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, reportIn, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
+import { collect, designHandoverRefusal, excludeOutbox, outboxDir, outboxReport, pendingReviewJobs, readOutbox, reask, reportIn, verifierTimeouts } from "../workflow/lib/engine/delivery.mjs";
 import { finalTurn } from "../workflow/lib/engine/backends/test-support.mjs";
 import { reportContract } from "../workflow/lib/engine/launcher.mjs";
 import { archiveAfterPublish, botGh, COMMENT_MAX, commentBody, makePublisher, targetOf } from "../workflow/lib/engine/publisher.mjs";
@@ -1715,4 +1715,53 @@ test("collect: a needs-user verifier report, and a reviewer report, keep no bloc
   const got2 = await collectOne(s2, r, report({ role: "reviewer", pr: 30, issue: null, status: "reviewed", next: "review", head: HEAD, run: r.run, findings: [] }, "### Blocking\n\n- first"));
   assert.equal(got2.state, "reported");
   assert.equal(Object.hasOwn(got2, "blocking"), false);
+});
+
+test("initialFindingOutcomes: stable open IDs for reviewer findings and verifier Blocking items, none for other runs (AC-1, AC-2)", async () => {
+  const { initialFindingOutcomes } = await import("../workflow/lib/engine/delivery.mjs");
+  const open = (id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null });
+  const reviewer = { run: "r1", role: "reviewer" };
+  const found = [{ file: "a.mjs", scenario: "s", suggestion: "x" }, { file: "b.mjs", scenario: "t", suggestion: "y" }];
+  assert.deepEqual(initialFindingOutcomes(reviewer, { status: "reviewed", findings: found }, ""), [open("r1:f1"), open("r1:f2")]);
+  assert.deepEqual(initialFindingOutcomes(reviewer, { status: "reviewed", findings: [] }, ""), []);
+  assert.equal(initialFindingOutcomes(reviewer, { status: "failed" }, ""), undefined);
+  const verifier = { run: "v1", role: "verifier" };
+  const text = "### Blocking\n- first\n  - nested detail\n- second\n\n### Nits\n- nit";
+  assert.deepEqual(initialFindingOutcomes(verifier, { status: "fail" }, text), [open("v1:b1"), open("v1:b2")]);
+  assert.deepEqual(initialFindingOutcomes(verifier, { status: "fail" }, "no section"), []);
+  assert.equal(initialFindingOutcomes(verifier, { status: "pass" }, text), undefined);
+  assert.equal(initialFindingOutcomes({ run: "i1", role: "implementer" }, { status: "awaiting-approval" }, text), undefined);
+});
+
+test("collect: a run reported again with another status drops the findingOutcomes of its first report (#2915)", async (t) => {
+  const s = setup(t, { prs: [openPr()] });
+  const r = await verifierRun(s);
+  const blocking = "### Blocking\n- first\n- second\n";
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD, run: r.run }, blocking));
+  s.advance(30_000);
+  await collect(s.engine, [runs.transition(s.dir, r.run, "ended", {}, s.engine.now())]);
+  assert.deepEqual(runs.readRun(s.dir, r.run).findingOutcomes.map((o) => o.id), [`${r.run}:b1`, `${r.run}:b2`]);
+  // The publisher sent the report back: the run works again and reports a pass.
+  runs.transition(s.dir, r.run, "running", {}, s.engine.now());
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "All checks pass."));
+  s.advance(30_000);
+  await collect(s.engine, [runs.transition(s.dir, r.run, "ended", {}, s.engine.now())]);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.result.status, "pass");
+  assert.ok(!("findingOutcomes" in got), "a pass has no findingOutcomes");
+});
+
+test("publisher: a reviewer run with top-level findingOutcomes publishes, and result.findings keeps its four keys (#2915)", async () => {
+  const gh = fakeGh({ prs: { 30: ghPr(["PendingReview"]) } });
+  const findings = [{ file: "src/a.mjs", line: 3, scenario: "two ticks take the lease", suggestion: "check the pid" }];
+  const result = { v: 1, run: "rv1", role: "reviewer", issue: 12, pr: 30, status: "reviewed", next: "review", needs: null, summary: "one finding", head: HEAD, findings };
+  const run = {
+    run: "rv1", role: "reviewer", ref: { issue: 12, pr: 30 }, result,
+    findingOutcomes: [{ id: "rv1:f1", status: "open", reason: null, resolvedByRun: null, resolvedAt: null }],
+    delivery: { text: "One finding." },
+  };
+  const out = await makePublisher({ config, gh })(run);
+  assert.equal(out.comment, "posted");
+  assert.equal(gh.items.get(30).length, 1);
+  assert.deepEqual(Object.keys(run.result.findings[0]).sort(), ["file", "line", "scenario", "suggestion"]);
 });

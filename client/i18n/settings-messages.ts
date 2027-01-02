@@ -2,8 +2,10 @@
 // `common.*` text those views share. Kept apart from en.ts so neither file passes the file-size limit; en.ts spreads it.
 // A value is a string or a plural object ({ one, other, ... }); `{name}` marks a value from `t(key, values)`.
 import type { Message } from "../../shared/i18n/catalogs/en.mjs";
+import { settingsKeysMessages } from "./settings-keys-messages.ts";
 
 export const settingsMessages = {
+  ...settingsKeysMessages,
   "settings.timeZone.title": "Time zone",
   "settings.timeZone.row": "Report time zone",
   "settings.timeZone.hostDefault": "Host default: {zone}",

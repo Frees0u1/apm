@@ -8,7 +8,7 @@ import test from "node:test";
 import { KIT_ROOT, parseConfig } from "../workflow/lib/config.mjs";
 import { startHold } from "../workflow/lib/engine/delivery.mjs";
 import { bindAgent, readBinding } from "../workflow/lib/engine/implementers.mjs";
-import { pickProvider, readReview, reviewGate, reviewHold, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
+import { findingsText, pickProvider, readReview, reviewGate, reviewHold, reviewStep, reviewSummary } from "../workflow/lib/engine/reviews.mjs";
 import { createRun, listRuns, newRun, transition } from "../workflow/lib/engine/runs.mjs";
 import { fill } from "../workflow/lib/engine/queue.mjs";
 import { writeJson } from "../workflow/lib/engine/store.mjs";
@@ -80,7 +80,7 @@ test("reviewer gate: the verifier waits for every reviewer, then for the impleme
   assert.equal(inbox.length, 1, "one review-fix turn for all findings");
   assert.equal(inbox[0].kind, "review-fix");
   assert.equal(inbox[0].head, null, "findings are not dropped when the head moves");
-  assert.match(inbox[0].text, /2 of 2[\s\S]*1\. \[lease\] src\/a\.mjs:3: two ticks take the lease Suggestion: check the pid/);
+  assert.match(inbox[0].text, /2 of 2[\s\S]*1\. \(\S+:f1\) \[lease\] src\/a\.mjs:3: two ticks take the lease Suggestion: check the pid/);
   assert.match(reviewGate(filesState(dir), 30, 12), /not addressed the reviewers' findings yet/);
   // Sent once only.
   assert.deepEqual((await reviewStep(engine, snap(), runs)).sent, []);
@@ -420,4 +420,16 @@ test("reviewers: no stall is recorded again for a PR whose drop is pending or do
   await filesState(dir).doc("drops").update(() => ({ v: 1, drops: [] }));
   unbind(filesState(dir), 12, engine.now(), "given up");
   assert.deepEqual((await reviewStep(engine, snap(), [run(j1, "no_report")])).stalled, [], "drop done: no binding");
+});
+
+test("findingsText: a legacy slot finding with no id gets one from the slot run, a slot with no run gets none (AC-3, AC-4)", () => {
+  const f = { file: "a.mjs", scenario: "s", suggestion: "x" };
+  const rec = { pr: 30, h0: "a".repeat(40), planned: 2, slots: [
+    { status: "returned", focus: "one", run: "r9", findings: [f, { ...f, id: "r9:f2" }] },
+    { status: "returned", focus: "two", run: null, findings: [f] },
+  ] };
+  const text = findingsText(rec);
+  assert.match(text, /1\. \(r9:f1\) \[one\]/);
+  assert.match(text, /2\. \(r9:f2\) \[one\]/);
+  assert.match(text, /3\. \[two\] a\.mjs/);
 });
