@@ -103,8 +103,6 @@ export const ALLOW = [
   { file: "skills/apm-setup/SKILL.md", token: "Frees0u1/apm", reason: "the kit's install source (npm install -g github:<owner>/apm)" },
   // The kit's own spec ships under workflow/ and states.md is a legitimate source for the lifecycle. Its path is also
   // this repository's state-chart verification path, so the literal match cannot tell the two uses apart.
-  { file: "skills/apm-work-issue/SKILL.md", token: "workflow/spec/states.md", reason: "kit spec file shipped in the package, not an APM-only path" },
-  { file: "skills/apm-plan-issue/SKILL.md", token: "workflow/spec/states.md", reason: "kit spec file shipped in the package, not an APM-only path" },
   // Spec files that name a command or variable of this repository. Each entry is one file and one token. None of them
   // tells an agent to run or set it: design-review.md has no entry, because its instructions must stay portable.
   { file: "workflow/spec/permissions.md", token: "APM_KEEP_BUILD", when: /\(but `APM_KEEP_BUILD`\)/, reason: "lists the variable that the broker reads as data (workflow/lib/broker-vars.mjs); it does not tell agents to set it" },

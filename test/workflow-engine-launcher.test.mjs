@@ -292,7 +292,8 @@ test("skillPreflight off keeps the prompt hashes and experimentVersion at their 
   // The time zone rule changes the prompt again. Fix the zone so the hashes are independent of the host.
   // The handover evidence rules moved into the implementer prompt, so template, layout and preflightTemplate moved
   // once more; the preflight hash did not.
-  const PINNED = { template: "3cabbfb2ef8bb830", layout: "3cabbfb2ef8bb830", preflightTemplate: "6bfd184123671384", preflight: "0b56ff8213fe0fbf" };
+  // Shipped text then cited kit files as <kit>/workflow/...: the report-spec line, the language rule and the merge line moved all four.
+  const PINNED = { template: "cfd56c4648535fa5", layout: "cfd56c4648535fa5", preflightTemplate: "fc1ae32f1959bfe3", preflight: "4912ad49589c9ea6" };
   const cfg = { ...config, report: { ...config.report, timeZone: "UTC" }, skillPreflight: false, selfReview: { enabled: true } };
   const got = {
     template: promptHashes(cfg).template, layout: promptHashes(cfg).layout,
@@ -314,7 +315,7 @@ test("the preflight hash and both variants use the selected review skill", () =>
 
 test("the preflight checks the ponytail-review run and the remerge-diff result only with selfReview on (#1799)", () => {
   const ponytail = /`ponytail-review` ran on the range of the latest Self-review entry.*names the tool, the range and the head.*run it in this turn/;
-  const remerge = /Self-review range holds a merge commit.*`git show --remerge-diff <merge commit>` result.*`workflow\/spec\/merge\.md`, section 2/;
+  const remerge = /Self-review range holds a merge commit.*`git show --remerge-diff <merge commit>` result.*`<kit>\/workflow\/spec\/merge\.md`, section 2/;
   for (const findings of [false, true]) {
     const on = PREFLIGHT_LINES(findings, { selfReview: true }).join("\n");
     assert.match(on, ponytail);

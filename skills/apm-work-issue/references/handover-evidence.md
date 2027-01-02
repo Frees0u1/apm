@@ -1,6 +1,6 @@
 # Handover evidence rules
 
-The engine puts this text in each implementer prompt when the key `handoverRulesExperiment` is `false`, or when the issue is in the treatment arm (`workflow/spec/context-experiment.md`). Outside the engine, read it before your first handover.
+The engine puts this text in each implementer prompt when the key `handoverRulesExperiment` is `false`, or when the issue is in the treatment arm (`<kit>/workflow/spec/context-experiment.md`; `<kit>` is the package root of the installed kit; `apm-flow version --root` prints it). Outside the engine, read it before your first handover.
 
 - **Implement step 3.** Check that the test fails without the fix. A double that already acts fixed gives no evidence.
 - **Implement step 4.** For each unmet AC, run a command to confirm the cause.

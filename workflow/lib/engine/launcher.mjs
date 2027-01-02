@@ -33,6 +33,7 @@ import { enqueueJobs } from "./queue.mjs";
 import { readQueue } from "./store.mjs";
 import { agentProject } from "./agent-projects.mjs";
 import { ensureCheckout } from "./checkouts.mjs";
+import { branchOrGuess, originHead } from "../default-branch.mjs";
 import { filesState } from "./state/index.mjs";
 import { defaultGit, findIssueWorktree, reuseText, worktreeLeftovers } from "./worktrees.mjs";
 
@@ -380,7 +381,7 @@ export function reportContract(job, run, stablePrefix = false) {
     "Use repository-relative paths for files; never put a local home path, a token or a private machine detail in your report. The privacy guard refuses such text and the engine sends it back to you.",
   ];
   const envelope = [
-    `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (workflow/spec/report.md). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
+    `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (\`<kit>/workflow/spec/report.md\`; \`<kit>\` is the package root of the installed kit; \`apm-flow version --root\` prints it). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
     ...(OPTION_ROLES.includes(job.role) ? ["For a maintainer decision, end with a needs-user report containing the question and any options. Do not also open a native question widget. The engine delivers the answer in a later turn."] : []),
   ];
   // The pointer must resolve in every repository APM manages: the kit's spec files are not in its worktree, the CLI is.
@@ -487,7 +488,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
   // issue's labels and its implementer runs. A read error never stops the verifier: it gives { unavailable: true }.
   const verifierSkills = (job, cwd, snap, labels, head) => {
     try {
-      const files = changedFiles(cwd, `origin/${snap?.defaultBranch || "main"}`, head ?? "HEAD");
+      const files = changedFiles(cwd, `origin/${branchOrGuess(snap?.defaultBranch || originHead(config.root), "verifier skill check")}`, head ?? "HEAD");
       const runs = job.issue ? runsOf(job.issue) : [];
       const { required, loaded, missing, reasons } = skillsOf({ config, files, labels, runs });
       return { required, loaded, missing, reasons };
@@ -520,7 +521,8 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       let cwd = config.root;
       if (job.role !== "implementer") {
         // Prepare the detached checkout before building the prompt so a failed checkout never builds or starts a run.
-        cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head: expectedHead, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
+        const defaultBranch = branchOrGuess(snap?.defaultBranch || originHead(config.root), "launcher checkout");
+        cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head: expectedHead, base: defaultBranch } : { branch: defaultBranch });
       }
       // The implementer's worktree: the one stored on the create intent when this is a retried create (the same source as
       // the first attempt, whatever git lists now), else the lookup. The turn may go to a live session instead of a new
