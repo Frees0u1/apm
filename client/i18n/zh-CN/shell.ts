@@ -210,7 +210,6 @@ const shell: Partial<Record<MessageKey, Message>> = {
   "shell.machine.decisions": "决策",
   "shell.machine.decisionsEmpty": "本机没有待决策的事项。",
   "shell.machine.decisionRefused": "这次回答没有送达任何仓库。",
-  "shell.machine.providers": "Provider",
   "shell.machine.host": "主机",
   "shell.machine.host.hostname": "主机名",
   "shell.machine.host.plugin": "插件",
