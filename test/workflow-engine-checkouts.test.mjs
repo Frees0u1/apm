@@ -203,6 +203,8 @@ test("checkout: a call with a base and no branch writes no guess warning; with n
   t.mock.method(process.stderr, "write", (s) => { lines.push(String(s)); return true; });
   ensureCheckout(root, dir, "w1", { pr: 30, base: "main" });
   assert.deepEqual(lines, []);
+  assert.equal(git(ensureCheckout(root, dir, "w0", { branch: "main" }), "rev-parse", "HEAD"), main);
+  assert.deepEqual(lines, []);
   git(root, "remote", "set-head", "origin", "main");
   const plan = ensureCheckout(root, dir, "w2", {});
   assert.equal(git(plan, "rev-parse", "HEAD"), main);
