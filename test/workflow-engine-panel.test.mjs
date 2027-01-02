@@ -286,7 +286,7 @@ test("panel: each quota window carries its agy pool and whether the gate treats 
   const resetsAt = new Date(T0 + 3600_000).toISOString();
   const w = (id, label, usedPct) => ({ id, label, usedPct, resetsAt });
   const at = new Date(T0).toISOString();
-  const windows = [w("g5", "Gemini · Session", 95), w("gw", "Gemini · Weekly", 99), w("c5", "Claude and GPT · Session", 10), w("cw", "Claude and GPT · Weekly", 100)];
+  const windows = [w("g5", "Gemini · Session", 95), w("gw", "Gemini · Weekly", 97), w("c5", "Claude and GPT · Session", 10), w("cw", "Claude and GPT · Weekly", 98)];
   writeJson(path.join(dir, "usage.json"), { v: 1, at, providers: { antigravity: { status: "ok", fetchedAt: at, windows, error: null } } });
   const agy = panelState({ config: cfg, dir, store, now: T0 }).providers.find((x) => x.name === "agy");
   assert.deepEqual(providerSchema.parse(agy).targets, ["agy:gemini", "agy:claude-gpt"]);

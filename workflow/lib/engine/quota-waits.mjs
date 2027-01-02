@@ -47,7 +47,7 @@ function quotaResets(engine, now) {
         if (mine && entry?.retryAt > now) resets.push(Date.parse(entry.resetsAt ?? ""));
       }
       const s = quotaSettingsFor(engine.config, target);
-      const window = s.enabled ? quotaCheck(engine.config, usage, target, s.pausePercent, now) : null;
+      const window = s.enabled ? quotaCheck(engine.config, usage, target, s.pausePercent, { now, weeklyPct: s.weeklyAskPercent }) : null;
       if (window?.over) resets.push(window.resetsAt ?? NaN);
     }
     const ahead = resets.filter((t) => Number.isFinite(t) && t > now);

@@ -6,8 +6,9 @@ import test from "node:test";
 import YAML from "yaml";
 import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
-import { backlogBudget, quotaSettingsFor, quotaThresholdsFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
-import { issue, setup } from "./engine-tick-helper.mjs";
+import { openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { backlogBudget, formatQuota, overQuotaTargets, quotaSettingsFor, quotaThresholdsFor, refreshQuota, syncQuotaPauses, usageAvailable, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { attachStore, issue, setup } from "./engine-tick-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
 const base = parseConfig(template.replace("[octocat]", "[alice]")).config;
@@ -69,16 +70,161 @@ test("admission and Backlog use the per-provider startWorkPercent, and lift by t
   assert.equal(backlogBudget(backlogOn(noOverride), high, NOW).ok, true);
 });
 
-test("weeklyQuotaAsks opens the ask at the per-provider weeklyAskPercent", (t) => {
+test("weekly threshold pauses the provider or pool until reset, lifts on reset or raised threshold, and leaves Off pauses untouched (AC-1..AC-4, AC-7)", (t) => {
   const { engine } = setup(t, { issues: [issue(1, ["Ready"])] });
+  const store = attachStore(t, engine);
   const now = engine.now();
   const resetsAt = new Date(now + 3 * 24 * 3600_000).toISOString();
-  const weekly = (used) => ({ v: 1, at: new Date(now).toISOString(), providers: { claude: { status: "ok", fetchedAt: new Date(now).toISOString(), windows: [{ id: "7d", label: "Weekly", usedPct: used, resetsAt }] } } });
+  const weekly = (used, provider = "claude", extra = {}) => ({
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: {
+      [provider]: {
+        status: "available",
+        fetchedAt: new Date(now).toISOString(),
+        windows: [
+          { id: "5h", label: "5h", usedPct: 20, resetsAt: new Date(now + 3600_000).toISOString() },
+          { id: "7d", label: "Weekly", usedPct: used, resetsAt, ...extra },
+        ],
+      },
+    },
+  });
+
+  // Global weeklyAskPercent (98): 40% is under it.
   engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: {} } };
-  assert.deepEqual(weeklyQuotaAsks(engine, weekly(40), now), [], "40% is under the global 98%");
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(40), now), [], "40% is under global 98%");
+  assert.equal(usageProviderStatus(engine.config, weekly(40), now)("claude").available, true);
+
+  // Per-provider weeklyAskPercent (30): 40% triggers an engine quota pause until weekly reset (AC-1) and admission refuses (AC-7).
   engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: { claude: { weeklyAskPercent: 30 } } } };
-  assert.deepEqual(weeklyQuotaAsks(engine, weekly(20), now), [], "20% is under the provider's 30%: no ask");
-  assert.equal(weeklyQuotaAsks(engine, weekly(40), now).length, 1, "40% is over the provider's 30%");
+  const paused = syncQuotaPauses(engine.config, store, weekly(40), now);
+  assert.deepEqual(paused.map((p) => [p.provider, p.action]), [["claude", "pause"]]);
+  const [entry] = store.runtime({ kind: "pause" });
+  assert.equal(entry.provider, "claude");
+  assert.equal(entry.by, "engine");
+  assert.match(entry.reason, /^quota: Weekly 40% >= 30%/);
+  assert.equal(entry.until, resetsAt);
+  const st = usageProviderStatus(engine.config, weekly(40), now)("claude");
+  assert.equal(st.available, false, "admission refuses at or above weeklyAskPercent (AC-7)");
+  assert.equal(st.threshold, 30);
+  assert.equal(st.resetsAt, resetsAt);
+  assert.deepEqual(overQuotaTargets(engine.config, weekly(40), now), ["claude"]);
+  assert.match(formatQuota(engine.config, weekly(40), {}, now)[0], /Weekly 40% >= 30%/);
+  assert.equal(usageAvailable(engine.config, weekly(40), "claude", now), false, "usageAvailable respects weeklyAskPercent below pausePercent");
+  assert.equal(backlogBudget({ ...engine.config, dispatch: { ...engine.config.dispatch, backlog: { ...engine.config.dispatch.backlog, enabled: true, quotaPercent: 70 } } }, weekly(40), now).ok, false, "backlogBudget respects weeklyAskPercent below backlog quotaPercent");
+
+  // Unknown usage does not clear the weekly pause.
+  assert.deepEqual(syncQuotaPauses(engine.config, store, null, now), [], "unknown usage keeps pause");
+  assert.equal(store.runtime({ kind: "pause" }).length, 1);
+
+  // AC-3: raising weeklyAskPercent above current use clears the pause with the same usage report.
+  engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: { claude: { weeklyAskPercent: 50 } } } };
+  const clearedByRaise = syncQuotaPauses(engine.config, store, weekly(40), now);
+  assert.deepEqual(clearedByRaise.map((p) => [p.provider, p.action]), [["claude", "clear"]]);
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+  assert.equal(usageProviderStatus(engine.config, weekly(40), now)("claude").available, true);
+
+  // Re-pause at 60%, then AC-2: clear when usage drops below threshold or after weekly reset.
+  assert.equal(syncQuotaPauses(engine.config, store, weekly(60), now)[0].action, "pause");
+  assert.equal(syncQuotaPauses(engine.config, store, weekly(10), now)[0].action, "clear", "usage drop clears pause");
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+
+  // AC-2 (rollover): after resetsAt, the expired weekly window no longer holds the pause.
+  const afterReset = Date.parse(resetsAt) + 1000;
+  const freshAfterReset = {
+    v: 1,
+    at: new Date(afterReset).toISOString(),
+    providers: {
+      claude: {
+        status: "available",
+        fetchedAt: new Date(afterReset).toISOString(),
+        windows: [
+          { id: "5h", label: "5h", usedPct: 20, resetsAt: new Date(afterReset + 3600_000).toISOString() },
+          { id: "7d", label: "Weekly", usedPct: 60, resetsAt },
+        ],
+      },
+    },
+  };
+  assert.equal(syncQuotaPauses(engine.config, store, weekly(60), now)[0].action, "pause");
+  assert.equal(syncQuotaPauses(engine.config, store, freshAfterReset, afterReset)[0].action, "clear", "rollover past resetsAt clears pause");
+  assert.equal(store.runtime({ kind: "pause" }).length, 0);
+
+  // AC-4: a maintainer pause (Off) is never replaced or removed by the weekly check.
+  const manual = store.addRuntime({ kind: "pause", provider: "claude", reason: "manual off", by: "alice" });
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(80), now), [], "over threshold does not replace manual pause");
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(10), now), [], "under threshold does not remove manual pause");
+  assert.deepEqual(store.runtime({ kind: "pause" }).map((e) => [e.id, e.by]), [[manual.id, "alice"]]);
+  store.removeRuntime((e) => e.id === manual.id, { by: "test", reason: "cleanup" });
+
+  // AC-1 (pool precedence): per-pool weeklyAskPercent pauses only that pool.
+  engine.config = {
+    ...engine.config,
+    dispatch: { ...engine.config.dispatch, provider: "agy:gemini", providers: ["agy:gemini", "agy:claude-gpt"] },
+    quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: { agy: { weeklyAskPercent: 80 }, "agy:gemini": { weeklyAskPercent: 40 } } },
+  };
+  const poolUsage = {
+    v: 1,
+    at: new Date(now).toISOString(),
+    providers: {
+      antigravity: {
+        status: "available",
+        fetchedAt: new Date(now).toISOString(),
+        windows: [
+          { id: "gemini_7d", label: "Gemini Weekly", usedPct: 50, resetsAt },
+          { id: "claude_7d", label: "Claude Weekly", usedPct: 50, resetsAt },
+        ],
+      },
+    },
+  };
+  assert.deepEqual(syncQuotaPauses(engine.config, store, poolUsage, now).map((p) => [p.provider, p.action]), [["agy:gemini", "pause"]]);
+  assert.equal(usageProviderStatus(engine.config, poolUsage, now)("agy:gemini").available, false);
+  assert.equal(usageProviderStatus(engine.config, poolUsage, now)("agy:claude-gpt").available, true);
+});
+
+test("refreshQuota creates no kind:quota decision and dismisses open legacy quota decisions (AC-5, AC-6)", async (t) => {
+  const { dir, engine } = setup(t, { issues: [issue(1, ["Ready"])] });
+  const store = attachStore(t, engine);
+  const now = engine.now();
+  const resetsAt = new Date(now + 3 * 24 * 3600_000).toISOString();
+  engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 50, providers: {} } };
+  engine.backends = {
+    paseo: {
+      usage: async () => ({
+        fetchedAt: new Date(now).toISOString(),
+        providers: [{
+          providerId: "claude",
+          status: "available",
+          fetchedAt: new Date(now).toISOString(),
+          windows: [{ id: "7d", label: "Weekly", usedPct: 60, resetsAt }],
+        }],
+      }),
+    },
+  };
+
+  // Seed an open legacy `kind: "quota"` decision from an older engine.
+  const { decision: legacy } = requestDecision(dir, {
+    kind: "quota",
+    key: `quota:claude@${resetsAt}`,
+    target: "provider-claude",
+    ref: null,
+    maintainerOnly: true,
+    question: "claude is at Weekly 60% of its weekly quota. Pause it until the reset?",
+    options: [
+      { id: "pause", label: "Pause claude", effect: "pauses claude", maintainerOnly: true },
+      { id: "continue", label: "Keep using it", effect: "nothing changes", maintainerOnly: true },
+    ],
+    context: { provider: "claude", until: resetsAt },
+  }, now - 60_000);
+  assert.equal(openDecisions(dir).length, 1);
+
+  const res = await refreshQuota(engine);
+  assert.equal(res.asks, undefined, "refreshQuota emits no weekly asks (AC-5)");
+  assert.deepEqual(res.dismissed, [legacy.id], "legacy quota decision is dismissed (AC-6)");
+  assert.equal(openDecisions(dir).length, 0, "no open quota decision remains");
+  const after = readDecision(dir, legacy.id);
+  assert.equal(after.status, "dismissed");
+  assert.match(after.dismissed.reason, /weekly quota pause/i);
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude" && e.by === "engine").length, 1, "engine wrote a weekly quota pause instead");
 });
 
 test("the schema and the validator accept the per-provider keys and refuse out-of-range values by name", () => {
