@@ -37,7 +37,7 @@ export function NonBlockingControl({ state, disabled, onToggle, onSaveWait }: Pr
       <View style={{ flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: space[2] }}>
         <Switch value={enabled} disabled={disabled} label={t("engine.nonBlocking.toggleA11y")} onValueChange={onToggle} />
         <Text style={{ fontSize: type.meta.fontSize, fontWeight: "600", color: enabled ? c.statusSuccess : c.foregroundMuted }}>
-          {t(enabled ? "engine.nonBlocking.active" : "engine.nonBlocking.off", { wait: formatted })}
+          {t(enabled ? "engine.nonBlocking.active" : "engine.nonBlocking.off")}
         </Text>
         <View style={{ width: 80 }}>
           <SettingInput
@@ -57,9 +57,8 @@ export function NonBlockingControl({ state, disabled, onToggle, onSaveWait }: Pr
           disabled={disabled || !dirty || !parsed.ok}
           onPress={() => { if (parsed.ok) onSaveWait(`${parsed.minutes}m`); }}
         />
-        <Text style={{ fontSize: type.caption.fontSize, color: c.foregroundMuted }}>{t("engine.nonBlocking.range")}</Text>
       </View>
-      {error ? <Text style={{ fontSize: type.meta.fontSize, color: c.statusDanger }}>{error}</Text> : null}
+      {error ? <Text style={{ fontSize: type.meta.fontSize, color: c.statusDanger }}>{error} · {t("engine.nonBlocking.range")}</Text> : null}
     </View>
   );
 }

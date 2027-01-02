@@ -480,6 +480,16 @@ The footer has one row with two zones. Take over or hand back and Open PR are qu
 | Review sheet › Send | control |
 | Review sheet › Cancel revise | control |
 
+## Review sheet
+
+Component `Summary` in `client/ReviewBoard.tsx`.
+
+The facts box names the checks result and the verifier verdict one time. The summary below it lists the checks only when a check failed or runs: failing checks first, then running ones, then passing ones. When every check passed, a quiet Details button opens and closes the list. The Latest verdict section shows only when the verifier comment adds findings (a failing or needs-user report, a passing report with Blocking or Nits items, or a custom comment), or as a translated word when the facts box has no Verifier chip.
+
+| Name | Kind |
+|---|---|
+| Review sheet › Check details | control |
+
 ## Review sheet images
 
 Component `Thumb` in `client/PrImages.tsx`.
@@ -819,6 +829,8 @@ Component `SupervisorOutbox` in `client/SupervisorOutbox.tsx`.
 ## APM row
 
 Component `Row` in `client/panel-kit.tsx`.
+
+**APM › Supervisor says** uses this row for `Now`, `Stuck` and `Needs you`, with the label first. Parts with no content fold into one **Nothing** row.
 
 | Name | Kind |
 |---|---|
