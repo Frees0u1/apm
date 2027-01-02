@@ -967,3 +967,21 @@ test("reconcileHot retries sync:line and sync:dir on the next tick if syncPublic
   assert.deepEqual(order, []);
   expectHot(dir, now);
 });
+
+test("the projection keeps a valid blocking count, drops an invalid one and leaves an absent one absent", (t) => {
+  const dir = temp(t);
+  write(dir, today, `${event}\n`);
+  write(dir, "runs/2026-12-20/a.json", JSON.stringify({ ...run, run: "a", blocking: 2 }));
+  write(dir, "runs/2026-12-20/b.json", JSON.stringify({ ...run, run: "b", blocking: 0 }));
+  write(dir, "runs/2026-12-20/c.json", JSON.stringify({ ...run, run: "c", blocking: -1 }));
+  write(dir, "runs/2026-12-20/d.json", JSON.stringify({ ...run, run: "d", blocking: "2" }));
+  write(dir, "runs/2026-12-20/e.json", JSON.stringify({ ...run, run: "e" }));
+  assert.equal(updateActivity(dir), "published");
+  const read = readActivity(dir);
+  assert.equal(read.status, "valid");
+  const rows = Object.fromEntries(read.cache.runs.map(({ row }) => [row.run, row]));
+  assert.equal(rows.a.blocking, 2);
+  assert.equal(rows.b.blocking, 0);
+  for (const name of ["c", "d", "e"]) assert.equal(Object.hasOwn(rows[name], "blocking"), false, name);
+  rebuildMatches(dir);
+});

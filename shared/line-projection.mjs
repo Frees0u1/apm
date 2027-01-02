@@ -72,7 +72,7 @@ export function projectionSource(cache, today = () => utcDay(Date.now())) {
 
 // The projection's format (docs/design.md 10.12.2): the keys a compact row may hold, and the checks both readers apply.
 export const PROJECTION_VERSION = 4;
-export const RUN_KEYS = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result", "providerSessionKey", "cwd"];
+export const RUN_KEYS = ["v", "run", "role", "phase", "profile", "ref", "provider", "model", "attempt", "state", "times", "note", "backend", "result", "providerSessionKey", "cwd", "blocking"];
 export const EVENT_KEYS = [
   "at", "kind", "type", "run", "from", "to", "note", "issue", "pr", "title", "pool", "requeued",
   "decision", "again", "request", "subject", "answer", "resolution", "by", "waitMs", "entry",
@@ -94,6 +94,7 @@ const HEX = /^[0-9a-f]{64}$/;
 const DECIMAL = /^-?(?:0|[1-9]\d*)$/;
 const fits = (row, keys) => object(row) && Object.keys(row).every((key) => keys.includes(key));
 const validRun = (row) => row === null || (fits(row, RUN_KEYS) &&
+  (!Object.hasOwn(row, "blocking") || (Number.isSafeInteger(row.blocking) && row.blocking >= 0)) &&
   (!object(row.result) || (fits(row.result, ["status", "head", "findings"]) &&
     (!Object.hasOwn(row.result, "findings") ||
       (Number.isSafeInteger(row.result.findings) && row.result.findings >= 0 && row.result.findings <= 0xffffffff)))));

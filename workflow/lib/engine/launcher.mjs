@@ -12,7 +12,7 @@ import { parseTarget } from "../providers.mjs";
 import { providerFor } from "../providers/index.mjs";
 import { branchFor, isMaintainer } from "../protocol.mjs";
 import { allDecisions } from "./decisions.mjs";
-import { ALLOWS_ROLES, ALLOWS_RUN, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SAME_AS_ROLES, SUBSCRIBE_ROLES } from "../report.mjs";
+import { ALLOWS_ROLES, ALLOWS_RUN, FINDING_RESULT_STATUSES, OPTION_IDS, OPTION_ROLES, reportSchema, ROUTES, SAME_AS_ROLES, SUBSCRIBE_ROLES } from "../report.mjs";
 import { jobProblems } from "./admit.mjs";
 import { workspaceTitle } from "./backend.mjs";
 import { outboxRel } from "./delivery.mjs";
@@ -382,6 +382,7 @@ export function reportContract(job, run, stablePrefix = false) {
   ];
   const envelope = [
     `Your final message ends with exactly one \`\`\`apm-report fenced JSON block, nothing after it (\`<kit>/workflow/spec/report.md\`; \`<kit>\` is the package root of the installed kit; \`apm-flow version --root\` prints it). Set "run": "${run}", "role": "${job.role}", "issue": ${job.issue ?? "null"}, "pr": ${job.pr ?? "null"}; status is one of ${Object.keys(ROUTES[job.role]).join(", ")}. Text above the block is the details for the GitHub trail.`,
+    ...(job.role === "implementer" ? ["When this turn lists reviewer finding IDs (`<run>:f<n>`) or verifier Blocking item IDs (`<run>:b<n>`), an `awaiting-approval` or `design-review` report answers every listed ID in `findingResults` [{ id, status, reason }]: `fixed`, or `rejected` with a non-empty reason. An ID with no answer stays open."] : []),
     ...(OPTION_ROLES.includes(job.role) ? ["For a maintainer decision, end with a needs-user report containing the question and any options. Do not also open a native question widget. The engine delivers the answer in a later turn."] : []),
   ];
   // The pointer must resolve in every repository APM manages: the kit's spec files are not in its worktree, the CLI is.
@@ -430,6 +431,7 @@ export function codexOutputSchema(job, run) {
       recommend: { type: ["string", "null"], enum: [...OPTION_IDS, null] },
       recommendWhy: nullable("string"),
     } : {}),
+    ...(job.role === "implementer" ? { findingResults: { type: ["array", "null"], items: { type: "object", additionalProperties: false, required: ["id", "status", "reason"], properties: { id: { type: "string" }, status: { type: "string", enum: FINDING_RESULT_STATUSES }, reason: nullable("string") } } } } : {}),
     ...(SAME_AS_ROLES.includes(job.role) ? { sameAs: nullable("string") } : {}),
     ...(SUBSCRIBE_ROLES.includes(job.role) ? { subscribe } : {}),
     ...(job.role === "reviewer" ? {

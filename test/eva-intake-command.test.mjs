@@ -592,3 +592,36 @@ test("AC-3: a live run from a checkout that is not the --repo repository refuses
   assert.equal(gh.calls.length, 0);
   assert.deepEqual(names(intakeDir()), []);
 });
+
+const writeProposals = (proposals) => fs.writeFileSync(path.join(tmp, "report.json"), JSON.stringify({ collectors: [{ id: "proposals", result: { v: 2, kind: "eva.proposals", repository: SLUG, proposals } }] }));
+
+test("AC-1, AC-3: two not-replayed proposals print one line each, the unchanged summary line, then the count line", async () => {
+  writeProposals([{ ...proposal("n1"), detector: "other" }, { ...proposal("n2"), detector: "other" }]);
+  const r = await cmd(fast);
+  assert.equal(r.code, 0, r.err);
+  assert.deepEqual(r.out.split("\n").filter(Boolean), ["not eligible n1: not-replayed", "not eligible n2: not-replayed", "published 0 simulated issue(s) of 0 candidate(s); stopped: no", "rejected not-replayed: 2"]);
+});
+
+test("AC-2: a reason with count 0 prints no line and the count lines follow the order of REJECTION_REASONS", async () => {
+  writeProposals([{ ...proposal("s1"), revision: "b".repeat(40) }, { ...proposal("n1"), detector: "other" }, proposal("k1")]);
+  const r = await cmd(fast);
+  assert.equal(r.code, 0, r.err);
+  const lines = r.out.split("\n").filter((l) => l.startsWith("rejected "));
+  assert.deepEqual(lines, ["rejected not-replayed: 1", "rejected stale: 1"]);
+  assert.match(r.out, /published 1 simulated issue\(s\) of 1 candidate\(s\); stopped: no\n/);
+});
+
+test("AC-4: a key with an intent entry is a candidate and is not listed as rejected; an empty or multi-line key prints on one line", async () => {
+  writeProposals([{ ...proposal("k1"), revision: "b".repeat(40) }, { ...proposal("a\nb"), detector: "other" }, { ...proposal(""), detector: "other" }]);
+  fs.mkdirSync(intakeDir(), { recursive: true });
+  const entry = { key: "k1", fingerprint: "f-k1", state: "intent", attempts: 1, intentAt: at(NOW - HOUR), updatedAt: at(NOW - HOUR), issue: null, evidence: { issues: [], prs: [] } };
+  fs.writeFileSync(path.join(intakeDir(), "journal.json"), `${JSON.stringify({ v: 1, kind: "eva.intake-journal", repository: SLUG, entries: [entry] })}\n`);
+  const r = await cmd(fast);
+  assert.equal(r.code, 0, r.err);
+  assert.doesNotMatch(r.out, /not eligible k1/);
+  assert.match(r.out, /skipped k1: stale/);
+  assert.match(r.out, /^not eligible "a\\nb": invalid$/m);
+  assert.match(r.out, /^not eligible \(no key\): invalid$/m);
+  assert.match(r.out, /^rejected invalid: 2$/m);
+  assert.doesNotMatch(r.out, /rejected stale/);
+});
