@@ -353,6 +353,8 @@ const apm: Partial<Record<MessageKey, Message>> = {
   "agents.booth.host.net": "网络",
   "agents.booth.host.io": "IO",
   "agents.booth.host.diskFree": "可用 {size}",
+  "agents.booth.host.mb": "{n} MB",
+  "agents.booth.host.gb": "{n} GB",
   "agents.booth.host.netValue": "↓{rx} ↑{tx} MB/s",
   "agents.booth.host.ioValue": "读 {read} 写 {write} MB/s",
   "agents.booth.host.ioTotal": "{total} MB/s",

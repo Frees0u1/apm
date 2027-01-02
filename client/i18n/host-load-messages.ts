@@ -11,6 +11,8 @@ export const hostLoadMessages = {
   "agents.booth.host.net": "NET",
   "agents.booth.host.io": "IO",
   "agents.booth.host.diskFree": "{size} free",
+  "agents.booth.host.mb": "{n} MB",
+  "agents.booth.host.gb": "{n} GB",
   "agents.booth.host.netValue": "↓{rx} ↑{tx} MB/s",
   "agents.booth.host.ioValue": "r{read} w{write} MB/s",
   "agents.booth.host.ioTotal": "{total} MB/s",
