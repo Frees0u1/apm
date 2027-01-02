@@ -7,12 +7,12 @@
 // config gives a fixed message, never the text of the exception.
 import os from "node:os";
 import path from "node:path";
-import { HOME_FILES, homeOf, joinKey, splitKey } from "../../../shared/config-schema.mjs";
+import { SCHEMA, HOME_FILES, homeOf, joinKey, nodeAt, splitKey } from "../../../shared/config-schema.mjs";
 import { ENV_NAME_PATTERN } from "../../../shared/mcp-config.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { configHome } from "../../../server/apm-paths.mjs";
 import { machineProfilesDir, settingsPath, stateDirOf } from "./paths.mjs";
-import { getIn, resolveConfig, resolveMaintainers } from "./resolve.mjs";
+import { getIn, repoLayer, resolveConfig, resolveMaintainers } from "./resolve.mjs";
 import { parseSettings } from "./settings.mjs";
 
 const isObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
@@ -156,7 +156,38 @@ function handRows(store) {
   return EVA_LEAVES.map((leaf) => (leaf in node ? row(`${base}.${leaf}`, node[leaf]) : row(`${base}.${leaf}`, null, "not set")));
 }
 
-// The key list of one repository: { profile, selection, revision, rows, warnings, errors }. It is a read only.
+function* repoLeaves(node = SCHEMA, parts = []) {
+  if (node.t !== "object" || node.open) {
+    const key = joinKey(parts);
+    if (homeOf(key) === "repo") yield key;
+    return;
+  }
+  for (const [name, child] of Object.entries(node.fields)) {
+    if (!node.removed?.includes(name)) yield* repoLeaves(child, [...parts, name]);
+  }
+}
+
+// The gates use the recorded commit even in a linked worktree.
+function addRepoRows(rows, store, repoFile, rejected) {
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  for (const key of repoLeaves()) {
+    if (byKey.has(key)) continue;
+    const row = { ...baseRow(key, null, { layer: "repo", file: repoFile }, store), note: cleanText("not set", store, rejected) };
+    rows.push(row);
+    byKey.set(key, row);
+  }
+  const base = repoLayer(store.root, stateDirOf(store.slug, store.env), { fromBase: true });
+  for (const key of ["verification", "coreContracts.paths", "coreContracts.tests"]) {
+    const row = byKey.get(key);
+    if (!base.base) {
+      row.note = cleanText("This value is not from the default branch. The gates use no value.", store, rejected);
+      continue;
+    }
+    row.value = cleanValue(getIn(base.raw, key) ?? nodeAt(key).default, store, rejected);
+  }
+}
+
+// The key list of one repository. It is a read only.
 export function configKeys(store, { primary, env = process.env } = {}) {
   let r;
   try {
@@ -164,7 +195,15 @@ export function configKeys(store, { primary, env = process.env } = {}) {
   } catch (e) {
     // The message of the exception can name a file of this machine: the result holds a fixed text instead.
     ignore("a config that cannot be resolved gives a fixed message, not the text of the exception", e);
-    return { profile: null, revision: "", rows: [], warnings: [], errors: [isLegacyLayout(store) ? LEGACY_LAYOUT : UNRESOLVED] };
+    const result = { profile: null, revision: "", rows: [], warnings: [], errors: [isLegacyLayout(store) ? LEGACY_LAYOUT : UNRESOLVED] };
+    // The old location needs migration. Show its label without using its values.
+    try {
+      const source = repoLayer(store.root, stateDirOf(store.slug, store.env), { migration: true });
+      if (source.legacy) result.repoFile = cleanText(fileLabel(store, source), store);
+    } catch (error) {
+      ignore("the file label is optional when the config cannot be read", error);
+    }
+    return result;
   }
   const ctx = { env, rejected: [] };
   const rows = [];
@@ -178,9 +217,16 @@ export function configKeys(store, { primary, env = process.env } = {}) {
     rows.push(...made);
   }
   rows.push(...handRows(store));
-  rows.sort((a, b) => Number(a.key > b.key) - Number(a.key < b.key));
   const clean = (text) => cleanText(text, store, ctx.rejected);
-  return { profile: r.profile?.name ?? null, selection: store.selection(), revision: r.revision, rows, warnings: r.warnings.map(clean), errors: r.errors.map(clean) };
+  const repoFile = clean(fileLabel(store, r.layers.find((src) => src.layer === "repo") ?? { layer: "repo" }));
+  try {
+    addRepoRows(rows, store, repoFile, ctx.rejected);
+  } catch (error) {
+    ignore("the recorded config cannot be read", error);
+    return { profile: null, revision: "", rows: [], warnings: [], errors: [UNRESOLVED] };
+  }
+  rows.sort((a, b) => Number(a.key > b.key) - Number(a.key < b.key));
+  return { repoFile, profile: r.profile?.name ?? null, selection: store.selection(), revision: r.revision, rows, warnings: r.warnings.map(clean), errors: r.errors.map(clean) };
 }
 
 function isLegacyLayout(store) {
@@ -196,7 +242,7 @@ const show = (v) => (v === undefined || v === null ? "(not set)" : JSON.stringif
 
 // One line for each row: key, value, level/layer, file, change path.
 export function formatKeys(result) {
-  const lines = result.rows.map((x) => `${x.key}  ${show(x.value).slice(0, 80)}${x.secret ? ` (${x.secret})` : ""}${x.note ? ` (${x.note})` : ""}  ${x.level}/${x.layer}  ${x.file}  ${x.change}`);
+  const lines = result.rows.map((x) => `${x.key}  ${show(x.value).slice(0, 80)}${x.secret ? ` (${x.secret})` : ""}${x.note && x.note !== "not set" ? ` (${x.note})` : ""}  ${x.level}/${x.layer}  ${x.file}  ${x.change}`);
   for (const w of result.warnings) lines.push(`warning: ${w}`);
   for (const e of result.errors) lines.push(`error: ${e}`);
   return lines.join("\n");

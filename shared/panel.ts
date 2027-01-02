@@ -574,6 +574,7 @@ export const configKeyRowSchema = z.object({
 });
 export type ConfigKeyRow = z.infer<typeof configKeyRowSchema>;
 export const configKeysSchema = z.object({
+  repoFile: z.string().optional(),
   repo: z.string(), revision: z.string(), profile: z.string().nullable(), selection: selectionSchema.optional(),
   rows: z.array(configKeyRowSchema), warnings: z.array(z.string()), errors: z.array(z.string()),
 });

@@ -3,6 +3,9 @@
 import { cli, HOMES, ok, repo } from "./config-v2-cli-helper.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { stateDirOf } from "../workflow/lib/config/paths.mjs";
+import { writeRepoBase } from "../workflow/lib/config/repo-base.mjs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -33,6 +36,52 @@ function setup({ repoFile = REPO_FILE } = {}) {
   return { env, root, store, settings, profile, keys: (opts) => configKeys(store, { env: {}, ...opts }) };
 }
 const rowOf = (result, key) => result.rows.find((r) => r.key === key);
+
+test("unset repository leaves and trust defaults without a recorded commit", () => {
+  const m = setup();
+  const result = m.keys();
+  assert.equal(result.repoFile, ".github/apm/config.yml");
+  for (const key of ["testContainer.image", "testContainer.dockerfile", "testContainer.setup", "testContainer.outputs"]) {
+    assert.deepEqual(rowOf(result, key), { key, keyPath: key, value: null, level: "repo", layer: "repo", home: "repo", change: "pr", file: result.repoFile, note: "not set" });
+  }
+  for (const key of ["verification", "coreContracts.paths", "coreContracts.tests"]) {
+    assert.deepEqual(rowOf(result, key).value, []);
+    assert.match(rowOf(result, key).note, /not from the default branch/);
+  }
+  fs.renameSync(path.join(m.root, result.repoFile), path.join(m.root, ".github/apm.example.yml"));
+  clearResolvedConfig();
+  assert.equal(m.keys().repoFile, ".github/apm.example.yml");
+});
+
+test("trust keys use the recorded commit even when the checkout differs", () => {
+  const m = setup();
+  const file = path.join(m.root, ".github/apm/config.yml");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=alice", "-c", "user.email=alice@example.org", ...args], { cwd: m.root, encoding: "utf8" }).trim();
+  git("init", "-q", "-b", "main");
+  fs.writeFileSync(file, REPO_FILE + "coreContracts: {paths: [base/**], tests: [test/**]}\nverification: [{name: base, paths: [src/**], artifact: proof, command: npm test}]\n");
+  git("add", ".");
+  git("commit", "-qm", "base");
+  const sha = git("rev-parse", "HEAD");
+  writeRepoBase(stateDirOf(SLUG, m.env), { branch: "main", sha });
+  fs.writeFileSync(file, REPO_FILE + "coreContracts: {paths: [other/**], tests: [other/**]}\nverification: []\n");
+  const result = m.keys();
+  assert.equal(result.repoFile, `origin/main@${sha.slice(0, 12)}:.github/apm/config.yml`);
+  assert.deepEqual(rowOf(result, "coreContracts.paths").value, ["base/**"]);
+  assert.deepEqual(rowOf(result, "coreContracts.tests").value, ["test/**"]);
+  assert.equal(rowOf(result, "verification").value[0].name, "base");
+  const linked = path.join(m.root, "linked");
+  git("worktree", "add", "-q", "--detach", linked, sha);
+  fs.copyFileSync(file, path.join(linked, ".github/apm/config.yml"));
+  const store = new ConfigStore({ root: linked, slug: SLUG, env: m.env });
+  const local = configKeys(store);
+  assert.equal(local.repoFile, ".github/apm/config.yml");
+  for (const key of ["verification", "coreContracts.paths", "coreContracts.tests"]) {
+    assert.deepEqual(rowOf(local, key).value, rowOf(result, key).value);
+  }
+  for (const secret of [m.root, os.homedir(), os.hostname()]) {
+    if (secret.length > 3) assert.equal(JSON.stringify(result).includes(secret), false);
+  }
+});
 
 test("each level and layer: kit, repo, settings, settings:<repo>, profile and runtime", () => {
   const m = setup();

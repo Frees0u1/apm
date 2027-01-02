@@ -2,11 +2,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
-import { changePathOf, configKeysKey, keysFor, machineGroups, machineLayerOf, placeOf, rowsOfLevel, shownValue, uniqueRows } from "../client/settings-layout.ts";
+import { changePathOf, configKeysKey, keysFor, machineGroups, machineLayerOf, placeOf, rowFile, rowsOfLevel, shownValue, uniqueRows } from "../client/settings-layout.ts";
 
 const row = (over: Partial<ConfigKeyRow> & { key: string }): ConfigKeyRow => ({
   value: 1, level: "machine", layer: "settings", file: "settings.yml", keyPath: over.key, home: "settings", change: "board", ...over,
 });
+test("Repository includes kit defaults by home and shows the repository file", () => {
+  const names = ["docPaths", "selfReview.skill", "assetBranch", "coreContracts.paths", "coreContracts.tests", "verification"];
+  const defaults = names.map((key) => row({ key, home: "repo", level: "kit", layer: "kit", file: "kit", change: "pr" }));
+  const machine = row({ key: "override", home: "repo" });
+  assert.deepEqual(rowsOfLevel([...defaults, machine], "repo"), defaults);
+  assert.deepEqual(rowsOfLevel(defaults, "kit"), []);
+  assert.deepEqual(rowsOfLevel([machine], "machine"), [machine]);
+  for (const file of [".github/apm/config.yml", ".github/apm.example.yml", "origin/main@123456789abc:.github/apm/config.yml"]) {
+    assert.equal(rowFile(defaults[0], file), file);
+    assert.equal(rowFile(row({ key: "testContainer.image", level: "repo", layer: "repo", home: "repo", note: "not set" }), file), file);
+    assert.equal(rowFile(machine, file), machine.file);
+  }
+  assert.equal(rowFile(defaults[0]), "kit");
+});
+
 const rows: ConfigKeyRow[] = [
   row({ key: "a.kit", level: "kit", layer: "kit", file: "kit", home: "settings" }),
   row({ key: "b.kit.none", level: "kit", layer: "kit", file: "kit", home: null, change: "none" }),
