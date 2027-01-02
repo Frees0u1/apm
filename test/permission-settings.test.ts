@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { writableOwner, runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
+import { writableOwner, runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, localCommandBare, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
@@ -97,6 +97,23 @@ test("formErrors: an empty match, a repo entry for every role and a repo expiry 
   assert.deepEqual(formErrors({ ...emptyForm("*"), scope: "repo", match: "command x" }), ["repoRole"]);
   assert.deepEqual(formErrors({ ...emptyForm("planner"), scope: "repo", match: "command x", expiry: "1d" }), ["repoExpiry"]);
   assert.deepEqual(formErrors({ ...emptyForm("*"), match: "npm *" }), []);
+});
+
+test("formErrors: a local glob entry refuses a `command ` prefix on add and edit; a rule keeps it (#2880)", () => {
+  const f = { ...emptyForm("implementer"), match: " command npm view *" };
+  assert.deepEqual(formErrors(f), ["localCommandPrefix"]);
+  assert.equal(localCommandBare(f.match), "npm view *");
+  assert.equal(canSave(f, null), false);
+  assert.equal(localCommandBare("command -v node"), null);
+  assert.deepEqual(formErrors({ ...f, match: "command -v *" }), []);
+  assert.equal(previewable(f, false), false);
+  assert.deepEqual(formErrors({ ...f, scope: "repo" }), []);
+  const glob = entry({ grammar: "glob", match: "rm *" });
+  assert.deepEqual(formErrors({ ...formOf(glob), match: "command rm *" }, glob), ["localCommandPrefix"]);
+  assert.equal(canSave({ ...formOf(glob), match: "command rm *" }, glob), false);
+  const rule = entry({ id: "rule-local-rules-x", grammar: "rule", match: "command npm test", source: "local-rules" });
+  assert.deepEqual(formErrors({ ...formOf(rule), match: "command npm run *" }, rule), []);
+  assert.equal(canSave({ ...formOf(rule), match: "command npm run *" }, rule), true);
 });
 
 test("addInput: trims, leaves out an empty reason and `none` expiry, maps a duration to `for`", () => {
