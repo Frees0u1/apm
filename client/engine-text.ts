@@ -46,11 +46,13 @@ export function quietRow(quiet: QuietState, t: Translate, timeZone?: string): { 
   return { title, meta, chip: reason, a11y: t("engine.quietReasonA11y", { reason: meta ? `${reason}, ${meta}` : reason }) };
 }
 
-// A Supervisor says part with no content: blank, a leading word "nothing", or a whole value of none, -, 无, 没有 or 暂无.
-// "no autopilot rights" and "没有自动驾驶权限" say something, so they stay.
+// A Supervisor says part with no content: blank, a whole value of none, -, 无, 没有 or 暂无, or a short "nothing" phrase
+// with no other words ("nothing", "nothing is stuck", "nothing needs you", "nothing to report", "nothing right now").
+// A message that only starts with "nothing" (`nothing merges until the rebase`) or says "no autopilot rights" stays.
+const NOTHING_PHRASE = /^nothing(?: (?:is|are))?(?: (?:stuck|blocked|waiting|needed|needs you|to report|right now|else))?[.!]?$/;
 export function saysNothing(text: string): boolean {
   const v = text.trim().toLowerCase();
-  return v === "" || /^nothing(?![\p{L}\p{N}_])/u.test(v) || ["none", "-", "无", "没有", "暂无"].includes(v);
+  return v === "" || NOTHING_PHRASE.test(v) || ["none", "-", "无", "没有", "暂无"].includes(v);
 }
 
 export type FoldKey = "provider";

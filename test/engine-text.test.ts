@@ -10,8 +10,8 @@ const stopped = (run: string) => ({ run }) as StoppedRun;
 const pause = (p: object) => p as AllPause;
 
 test("Supervisor says folds parts with no content and keeps real messages (#2902)", () => {
-  for (const v of ["", "  ", "nothing", "Nothing is stuck", "nothing.", "none", "-", "无", "没有", "暂无"]) assert.equal(saysNothing(v), true, v);
-  for (const v of ["no autopilot rights", "没有自动驾驶权限", "waiting, nothing else", "nothingness", "none of the PRs merge", "#12 stuck"]) assert.equal(saysNothing(v), false, v);
+  for (const v of ["", "  ", "nothing", "Nothing is stuck", "nothing stuck", "nothing needs you", "nothing right now", "nothing to report.", "nothing.","none", "-", "无", "没有", "暂无"]) assert.equal(saysNothing(v), true, v);
+  for (const v of ["no autopilot rights", "没有自动驾驶权限", "waiting, nothing else", "nothingness", "nothing merges until #98 is rebased", "nothing is running because all providers are paused", "nothing else, but PR #42 needs approval","none of the PRs merge", "#12 stuck"]) assert.equal(saysNothing(v), false, v);
 });
 
 test("compact folds only the supervisor provider; machine rows live on the Machine page (#2634)", () => {
