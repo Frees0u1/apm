@@ -415,7 +415,7 @@ export function syncQuotaPauses(config, store, usage, now = Date.now()) {
       // Only when no other pause of the provider stands: a maintainer's pause is theirs.
       if (entries.some((e) => e.kind === "pause" && e.provider === target && !isQuotaPause(e, target))) continue;
       const cause = { kind: "quota", providers: [target], ...(c.window ? { window: c.window } : {}), ...(Number.isFinite(c.windowUsed) ? { usedPct: Math.round(c.windowUsed) } : {}), ...(Number.isFinite(c.pct) ? { limitPct: c.pct } : {}) };
-      store.addRuntime({ kind: "pause", provider: target, until, reason, cause, by: "engine" },{ replace: (e) => isQuotaPause(e, target), by: "engine", replaceReason: "quota changed" });
+      store.addRuntime({ kind: "pause", provider: target, until, reason, cause, by: "engine" }, { replace: (e) => isQuotaPause(e, target), by: "engine", replaceReason: "quota changed" });
       out.push({ provider: target, action: "pause", detail: c.detail });
     } else if (mine.length && c.detail !== "usage unknown") {
       store.removeRuntime((e) => isQuotaPause(e, target), { by: "engine", reason: "quota reset" });
