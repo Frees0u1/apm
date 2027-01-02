@@ -280,7 +280,8 @@ const CONTRACT_EXTS = new Set(["proto", "graphql", "gql"]);
 const CONTRACT_NAME = /^(?:openapi|swagger|asyncapi)\.(?:ya?ml|json)$|^contracts?\.[a-z]+$/i;
 
 function proposeContractPaths(files) {
-  const byExt = files.filter((f) => CONTRACT_EXTS.has(ext(f))).map((f) => `**/*.${ext(f)}`);
+  // Detect by the lower-case extension, but keep the extension as written: the gate matches globs case-sensitively.
+  const byExt = files.filter((f) => CONTRACT_EXTS.has(ext(f))).map((f) => `**/*${path.posix.extname(f)}`);
   const byName = files.filter((f) => CONTRACT_NAME.test(path.posix.basename(f)) && !CONTRACT_EXTS.has(ext(f)));
   return uniq([...byExt, ...byName]);
 }
@@ -386,10 +387,17 @@ function formatRepoKeys(keys, repoConfig = REPO_CONFIG_PATH) {
   return out;
 }
 
+const FILE_KEYS = new Set(["coreContracts.paths", "coreContracts.tests", "docPaths"]);
+
 export function formatProposal(p) {
   const repoConfig = p.repoConfig ?? REPO_CONFIG_PATH;
   const keys = p.repoKeys?.length ? ["", ...formatRepoKeys(p.repoKeys, repoConfig)] : [];
-  if (!p.stacks.length) return p.verification.length ? [...formatVerification(p.verification, repoConfig), ...keys].join("\n") : NO_STACK;
+  if (!p.stacks.length) {
+    // With no stack, the keys count only when a file gave a value: selfReview and assetBranch are defaults for any tree.
+    const fromFiles = p.repoKeys?.some((k) => FILE_KEYS.has(k.key) && k.value.length);
+    const parts = [...(p.verification.length ? formatVerification(p.verification, repoConfig) : []), ...(fromFiles ? [...(p.verification.length ? [""] : []), ...formatRepoKeys(p.repoKeys, repoConfig)] : [])];
+    return parts.length ? parts.join("\n") : NO_STACK;
+  }
   const out = [`Detected: ${p.stacks.map((s) => `${s.stack} (${s.marker})`).join(", ")}`, "", `Proposed checks (apm-flow init --checks writes them to ${repoConfig}):`];
   const names = Object.keys(p.checks);
   if (!names.length) out.push("  none (no package.json defines a typecheck, lint or test script)");

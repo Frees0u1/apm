@@ -615,8 +615,8 @@ test("#2843 AC-3: coreContractGlobsCheck warns for a coreContracts or docPaths g
   assert.match(bad.detail, /coreContracts\.tests `tests\/\*\*`/);
   assert.match(bad.detail, /docPaths `manual\/\*\*`/);
   assert.doesNotMatch(bad.detail, /`api\/\*\*`/);
-  // The kit default for docPaths lists globs for many layouts, so it is not checked; nothing to check or no file list gives no line.
-  assert.equal(coreContractGlobsCheck({ docPaths: ["docs/**", "README*", "CONTRIBUTING*"] }, files), null);
+  // An absent docPaths key (the kit default) is not checked; nothing to check or no file list gives no line.
+  assert.equal(coreContractGlobsCheck({ docPaths: ["docs/**", "README*", "CONTRIBUTING*"] }, files, { docPathsSet: false }), null);
   assert.equal(coreContractGlobsCheck({}, files), null);
   assert.equal(coreContractGlobsCheck({ coreContracts: { paths: ["x/**"] } }, null), null);
 });
@@ -663,4 +663,48 @@ test("#2843 AC-8: the repository's own coreContracts, docPaths and capture comma
   const files = spawnSync("git", ["ls-files", "-z"], { cwd: PACKAGE_ROOT, encoding: "utf8" }).stdout.split("\0").filter(Boolean);
   assert.equal(coreContractGlobsCheck(config, files).ok, true, coreContractGlobsCheck(config, files).detail);
   assert.equal(verificationCaptureCommandCheck(config, PACKAGE_ROOT).ok, true);
+});
+
+test("#2843 review: coreContractGlobsCheck matches each glob with the matcher that uses it", async () => {
+  const { coreContractGlobsCheck } = await import("../workflow/lib/doctor.mjs");
+  // A folder-style glob on a file name: the gate finds no file, so doctor must not report a match.
+  const a = coreContractGlobsCheck({ coreContracts: { paths: ["api/schema.proto/**"] } }, ["api/schema.proto"]);
+  assert.equal(a.ok, false);
+  // The document check reads hidden folders under `**`, so docs/** matches docs/.vitepress/config.md.
+  const b = coreContractGlobsCheck({ docPaths: ["docs/**"] }, ["docs/.vitepress/config.md"]);
+  assert.equal(b.ok, true);
+  // An explicit docPaths equal to the kit default is checked; an absent key is not.
+  const defaults = { docPaths: ["docs/**", "README*", "CONTRIBUTING*"] };
+  const set = coreContractGlobsCheck(defaults, ["README.md"], { docPathsSet: true });
+  assert.equal(set.ok, false);
+  assert.match(set.detail, /docPaths `docs\/\*\*`/);
+  assert.match(set.detail, /docPaths `CONTRIBUTING\*`/);
+  assert.equal(coreContractGlobsCheck(defaults, ["README.md"], { docPathsSet: false }), null);
+});
+
+test("#2843 review: runDoctor names an invalid assetBranch and warns for unmatched globs through the entry point", () => {
+  const withConfig = (edit) => {
+    const repo = orderRepo("apm-doctor-asset-");
+    const file = path.join(repo, ".github", "apm", "config.yml");
+    fs.writeFileSync(file, edit(fs.readFileSync(file, "utf8")));
+    return repo;
+  };
+  const bad = withConfig((t) => t.replace(/^assetBranch:.*$/m, 'assetBranch: "pr assets"'));
+  try {
+    const r = runDoctor({ cwd: bad, offline: true, probe: orderProbe });
+    assert.equal(byId(r, "config").ok, false);
+    const named = byId(r, "assetBranch");
+    assert.deepEqual([named?.ok, named?.level], [false, "warn"]);
+  } finally {
+    fs.rmSync(bad, { recursive: true, force: true });
+  }
+  const dead = withConfig((t) => `${t}\ncoreContracts:\n  paths:\n    - nothing/here/**\n`);
+  try {
+    const r = runDoctor({ cwd: dead, offline: true, probe: { ...orderProbe, trackedFiles: () => ["src/a.js"] } });
+    const globs = byId(r, "core-contracts.globs");
+    assert.equal(globs?.ok, false);
+    assert.match(globs.detail, /coreContracts\.paths `nothing\/here\/\*\*`/);
+  } finally {
+    fs.rmSync(dead, { recursive: true, force: true });
+  }
 });

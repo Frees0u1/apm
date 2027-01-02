@@ -178,7 +178,7 @@ function initProposals(cli, { root, force }, { formatProposal, proposeBaseline, 
   const p = proposeBaseline(root);
   if (cli.flag("--propose")) return cli.print(cli.flag("--json") ? JSON.stringify(p, null, 2) : formatProposal(p));
   // --checks and --ci write only stack proposals: a repository with a UI and no stack has nothing for them.
-  if (!p.stacks.length) return cli.print(formatProposal({ ...p, verification: [] }));
+  if (!p.stacks.length) return cli.print(formatProposal({ ...p, verification: [], repoKeys: [] }));
   if (cli.flag("--checks")) {
     const example = path.join(root, p.repoConfig);
     if (!fs.existsSync(example)) cli.fail(`${p.repoConfig} is missing. Run apm-flow init first.`);

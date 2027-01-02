@@ -100,7 +100,8 @@ test("stack: no marker file is an empty proposal, not an error", () => {
     const { repoKeys, ...rest } = p;
     assert.deepEqual(rest, { stacks: [], checks: {}, repoConfig: ".github/apm/config.yml", ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [], permissions: [] });
     assert.equal(repoKeys.length, 5, "the repository keys are proposed with no stack too");
-    assert.equal(formatProposal(p), NO_STACK, "a tree with no stack and no UI prints the plain message");
+    assert.match(formatProposal(p), /docPaths: README\*/, "a file-derived key is printed with no stack");
+    assert.equal(formatProposal({ ...p, repoKeys: p.repoKeys.map((k) => ({ ...k, value: [] })) }), NO_STACK, "no stack, no UI and nothing from files: the plain message");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -465,5 +466,30 @@ test("#2843 AC-2: the proposed verification entry passes the capture gate parse 
     }
   } finally {
     for (const dir of cases) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2843 review: a repository with only a contract file and a README prints the keys in text", () => {
+  const repo = repoWith({ "openapi.yaml": "", "README.md": "" });
+  try {
+    fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), "maintainers: [alice]\n");
+    const text = cliIn(repo, "init", "--propose").stdout;
+    assert.doesNotMatch(text, /No stack detected/);
+    assert.match(text, /coreContracts\.paths: openapi\.yaml/);
+    assert.match(text, /docPaths: README\*/);
+    const j = JSON.parse(cliIn(repo, "init", "--propose", "--json").stdout);
+    assert.equal(j.repoKeys.length, 5);
+    assert.match(cliIn(repo, "init", "--checks").stdout, /No stack detected/, "--checks prints no keys");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("#2843 review: a contract extension keeps its case in the proposed glob", () => {
+  const dir = tree({ "api/Service.PROTO": "" });
+  try {
+    assert.deepEqual(keyOf(proposeBaseline(dir), "coreContracts.paths").value, ["**/*.PROTO"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

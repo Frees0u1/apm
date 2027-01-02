@@ -6,7 +6,9 @@ import path from "node:path";
 import YAML from "yaml";
 import { check } from "./doctor.mjs";
 import { ignore } from "../../shared/ignore.mjs";
-import { DEFAULT_DOC_PATHS, DEFAULT_DOMAINS, assetBranchErrors, checkEntries } from "../../shared/config-schema.mjs";
+import { DEFAULT_DOMAINS, assetBranchErrors, checkEntries } from "../../shared/config-schema.mjs";
+import { isContractTestFile, isCoreContractFile } from "./core-contracts.mjs";
+import { isRepositoryDocument } from "./skill-check.mjs";
 import { pathsOverlap } from "./plan.mjs";
 import { detectWebUi, uiSample } from "./stack.mjs";
 
@@ -202,19 +204,20 @@ export function coreContractsCheck(config) {
 
 // core-contracts.globs: a `coreContracts.paths`, `coreContracts.tests` or `docPaths` glob that matches no tracked file.
 // Such a glob has no effect, often because it came from another repository. `docPaths` is checked only when the
-// repository sets it (the kit default lists globs for many layouts on purpose). A warning; `files` is the
-// `git ls-files` list, or null when it could not be read (no check then). No result when no glob is left to check.
-export function coreContractGlobsCheck(config, files) {
+// repository sets it (`docPathsSet`: the kit default lists globs for many layouts on purpose). Each glob is matched
+// with the matcher that uses it (the core-contract gate, or the document check of `docSkills`), so a match here is a
+// match there. A warning; `files` is the `git ls-files` list, or null when it could not be read (no check then). No
+// result when no glob is left to check.
+export function coreContractGlobsCheck(config, files, { docPathsSet = true } = {}) {
   if (!Array.isArray(files)) return null;
   const list = (v) => (Array.isArray(v) ? v.filter((g) => typeof g === "string" && g.trim()) : []);
-  const docs = JSON.stringify(config?.docPaths) === JSON.stringify(DEFAULT_DOC_PATHS) ? [] : list(config?.docPaths);
   const all = [
-    ...list(config?.coreContracts?.paths).map((g) => ({ key: "coreContracts.paths", g })),
-    ...list(config?.coreContracts?.tests).map((g) => ({ key: "coreContracts.tests", g })),
-    ...docs.map((g) => ({ key: "docPaths", g })),
+    ...list(config?.coreContracts?.paths).map((g) => ({ key: "coreContracts.paths", g, match: (f) => isCoreContractFile(f, [g]) })),
+    ...list(config?.coreContracts?.tests).map((g) => ({ key: "coreContracts.tests", g, match: (f) => isContractTestFile(f, [g]) })),
+    ...(docPathsSet ? list(config?.docPaths) : []).map((g) => ({ key: "docPaths", g, match: (f) => isRepositoryDocument(f, [g]) })),
   ];
   if (!all.length) return null;
-  const dead = all.filter(({ g }) => !files.some((f) => pathsOverlap(f, g)));
+  const dead = all.filter(({ match }) => !files.some(match));
   return check(
     "core-contracts.globs",
     !dead.length,
@@ -279,7 +282,7 @@ export function repoPathChecks(config, p, root) {
   return [
     reviewPathsCheck(config.review, files),
     coreContractsCheck(config),
-    coreContractGlobsCheck(config, files),
+    coreContractGlobsCheck(config, files, { docPathsSet: !(config.v2?.warnings ?? []).some((w) => /: docPaths is not set;/.test(w)) }),
   ];
 }
 

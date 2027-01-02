@@ -414,6 +414,8 @@ export function configChecks(cwd) {
     if (e.code === "NO_PROFILE") fix = "apm-flow migrate --apply (after a dry run), or apm-flow init";
     if (e.code === "REPO_BASE_INVALID") fix = `the config at the recorded commit ${shortSha(e.base.sha, 12)} of ${e.base.branch} is invalid. If a fix merged, run apm-flow resume to record the newest default-branch commit (the engine does it on its next tick). Otherwise fix the config on ${e.base.branch}`;
     add(check("config", false, e.message, fix));
+    // The schema refuses an invalid assetBranch, so doctor stops here: name the key with its own line as well.
+    if (/(?:^|\s)assetBranch\b/.test(e.message)) add(check("assetBranch", false, "assetBranch is not a valid branch name: the config is refused, so doctor stopped after the config check", "set assetBranch in .github/apm/config.yml to a valid branch name (the default is pr-assets)", "warn"));
     return { config: null, results };
   }
   return { config, results };
