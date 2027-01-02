@@ -17,6 +17,16 @@ const withKeys = (yaml) => {
   return YAML.stringify({ ...doc, ...over, board: { ...doc.board, ...(over.board || {}) }, dispatch: { ...doc.dispatch, ...(over.dispatch || {}) } });
 };
 
+test("config: the CLI and the board agree on asset branch names", () => {
+  for (const name of ["ci/images", "pr-assets", "HEAD", "a..b", "a.lock", "-main", "a?b", ""]) {
+    const text = withKeys(`assetBranch: "${name}"`);
+    const cli = parseConfig(text).errors.filter((e) => e.startsWith("assetBranch:"));
+    const board = resolveWorkflow(text);
+    assert.deepEqual(board.error?.match(/assetBranch: [^;]*/g) ?? [], cli);
+    assert.equal(board.workflow.assetBranch, cli.length ? "" : name);
+  }
+});
+
 test("config: the CLI and the board accept and reject the same board keys", () => {
   const cases = [
     ["approveCommand: \"\"", true],
@@ -270,12 +280,16 @@ test("design review: docs, spec, skills and verifier state the same requirements
     const text = read(rel);
     assert.match(text, /design-review\.md/, `${rel} links the design review spec`);
     for (const term of ["**Before**", "**After**", "Figma"]) assert.ok(text.includes(term), `${rel} names ${term}`);
+    assert.match(text, /assetBranch/);
     assert.match(text, /pr-assets/, `${rel} hosts screenshots on the pr-assets branch`);
     assert.match(text, /reason|why there is none|why not/i, `${rel} keeps the no-Figma fallback`);
   }
   // Those who upload or check the images say why --attach is out, or name the hosted URL forms.
   for (const rel of ["docs/workflow.md", "skills/apm-work-issue/SKILL.md"]) assert.ok(read(rel).includes("--attach") && read(rel).includes("GitHub App"), `${rel} says --attach refuses GitHub App tokens`);
-  for (const form of ["blob/pr-assets/", "github.com/user-attachments/"]) assert.ok(read("agents/apm-verifier.md").includes(form), `verifier accepts ${form}`);
+  for (const form of ["apm-flow config get assetBranch", "blob/<assetBranch>/", "github.com/user-attachments/"]) assert.ok(read("agents/apm-verifier.md").includes(form), `verifier accepts ${form}`);
+  for (const rel of ["workflow/lib/help.mjs", "docs/board.md", "workflow/spec/permissions.md", "workflow/spec/design-review.md", "server/board.ts"]) {
+    assert.match(read(rel), /assetBranch/, rel);
+  }
   const spec = read("workflow/spec/design-review.md");
   for (const term of ["every revision", "pr-assets", "?raw=true", "installation tokens", "no screenshot files", "Screenshots at <short sha>", "AI credits", "rate limits", "generate_figma_design", "Copy link to selection", "send_code_to_figma", "`verification` entry", "static HTML prototype", "Capture: none", "get_design_context", "get_screenshot", "get_metadata", "generate_image", "send_prompt"]) assert.ok(spec.includes(term), `design-review.md covers ${term}`);
   // The free HTML path and its forbidden tools are named wherever the agent or the maintainer reads about Figma.

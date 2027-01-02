@@ -267,6 +267,43 @@ exec "${realGit}" "$@"
   return { realGit, remote, logs, push, calls, work: fs.realpathSync(work) };
 }
 
+test("linked worktree cannot redirect asset push or config get", async (t) => {
+  const { work, realGit } = wrappedGit(t);
+  const { prAssets } = await import("../workflow/lib/cli/github.mjs");
+  const { configGet } = await import("../workflow/lib/config/commands.mjs");
+  const { ConfigStore } = await import("../workflow/lib/config/store.mjs");
+  const { statePath, repoSlug } = await import("../workflow/lib/state.mjs");
+  const { writeRepoBase } = await import("../workflow/lib/config/repo-base.mjs");
+  const git = (...args) => {
+    const result = spawnSync(realGit, args, { cwd: work, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const config = ".github/apm/config.yml";
+  fs.mkdirSync(path.dirname(path.join(work, config)), { recursive: true });
+  fs.writeFileSync(path.join(work, config), "assetBranch: ci/images\n");
+  git("add", config);
+  git("commit", "-qm", "base");
+  const cwd = path.join(work, "linked");
+  git("worktree", "add", "-q", "--detach", cwd);
+  fs.writeFileSync(path.join(cwd, config), "assetBranch: main\n");
+  fs.writeFileSync(path.join(cwd, "shot.png"), PNG);
+  const env = { ...process.env, XDG_STATE_HOME: path.join(work, "state") };
+  const dir = statePath(cwd, env);
+  const store = new ConfigStore({ root: cwd, slug: repoSlug(cwd), env });
+  const read = () => configGet(store, "assetBranch").out;
+  const push = () => prAssets({
+    cwd, env, sub: "push", option: () => "codex", positional: () => ["1", "shot.png"],
+    fail: (message) => { throw new Error(message); }, print: String, errPrint: () => {},
+  });
+  writeRepoBase(dir, { branch: "main", sha: git("rev-parse", "HEAD") });
+  assert.equal(read(), "ci/images");
+  assert.match(await push(), /blob\/ci\/images\/pr-1\//);
+  writeRepoBase(dir, { branch: "main", sha: "0".repeat(40) });
+  assert.throws(read, /assetBranch/);
+  await assert.rejects(push(), /assetBranch/);
+});
+
 test("pr-assets fetches and pushes from the worktree folder, so the identity wrappers see this repository (#2392)", (t) => {
   const { realGit, remote, push, calls, work } = wrappedGit(t);
   assert.deepEqual(push(), ["https://github.com/acme/repo/blob/pr-assets/pr-1/shot.png?raw=true"]);
