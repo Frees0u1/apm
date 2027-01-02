@@ -163,7 +163,8 @@ async function replayRun(d, opts, mods, limits, handles) {
   }
   state.timer = watchGrant(d, opts.repo, ctl);
   const meter = d.makeMeter(mods, { env: d.env, slug: opts.repo, limits, clock: d.clock, signal: ctl.signal });
-  const run = (cmd, args, o) => trackChild(d.kernelLimits ? d.spawn(...mods.limits.limitedCommand(limits, cmd, args), o) : d.spawn(cmd, args, o));
+  // `repoCommand` marks a repository command: the library sets it, and it never reaches the real spawn.
+  const run = (cmd, args, { repoCommand = false, ...o } = {}) => trackChild(d.kernelLimits ? d.spawn(...mods.limits.limitedCommand(limits, cmd, args, { repoCommand }), o) : d.spawn(cmd, args, o));
   const beforeCase = yieldHook(d, opts.repo, limits, ctl, mods);
   const sourceRoot = opts.source ?? d.cwd;
   const commands = await d.readCommands(sourceRoot, d.env);

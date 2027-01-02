@@ -210,17 +210,27 @@ export function normalizeCommands(commands) {
   return { setup: str(commands?.setup), checks, test: str(commands?.test) };
 }
 
+// Exit codes of a shell whose child ended by a signal (128 + signal): SIGABRT (V8 heap abort), SIGKILL (out of memory), SIGXCPU
+// (CPU limit) and SIGXFSZ (file size limit).
+const SIGNAL_EXIT_LIMITS = Object.freeze({ 134: "memory", 137: "memory", 152: "cpuTime", 153: "disk" });
+
 // Runs the repository commands in the clone: setup, each plain check, then the test. Each command is `sh -c <command>` in the
 // clone, through runChild, so it gets the meter watch, the kernel limits, the env allowlist, the abort and the grant check.
 // A failing setup is unreplayable (no evidence either way). The first failing check or test is the failure that the case records.
-async function runCommands(ctx, c, { repo, env, cut }) {
+async function runCommands(ctx, c, { repo, env, tmp, cut }) {
   const { setup, checks, test } = ctx.commands;
+  // The temp folder is inside the scratch folder, so the disk watch counts it and the cleanup removes it.
+  const cmdEnv = { ...env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
   const cmds = [...(setup ? [{ kind: "setup", command: setup }] : []), ...checks.map((command) => ({ kind: "check", command })), ...(test ? [{ kind: "check", command: test }] : [])];
   for (const { kind, command } of cmds) {
     allowed(ctx);
-    const r = await runChild(ctx, "sh", ["-c", command], { cwd: repo, env });
+    const r = await runChild(ctx, "sh", ["-c", command], { cwd: repo, env: cmdEnv, repoCommand: true });
     if (cut(r)) return cut(r);
     if (r.code === null) return { status: "unstable", reason: "command-error" };
+    // The kernel limits reach nested processes, but the meter sees only the leader. A nested process that a limit ended makes
+    // the shell exit with 128 + signal. That is a spent limit, not a finding.
+    const limit = SIGNAL_EXIT_LIMITS[r.code];
+    if (limit) return { status: "unreplayable", reason: "budget", limit };
     if (r.code !== 0) return kind === "setup" ? { status: "unreplayable", reason: "setup-failed" } : { status: "found", class: c.class ?? "unknown" };
   }
   return { status: "notFound" };
@@ -234,8 +244,10 @@ async function attempt(ctx, c) {
   const repo = path.join(scratch, "repo");
   const home = path.join(scratch, "home");
   const hooks = path.join(scratch, "hooks");
+  const tmp = path.join(scratch, "tmp");
   fs.mkdirSync(home, { recursive: true });
   fs.mkdirSync(hooks, { recursive: true });
+  fs.mkdirSync(tmp, { recursive: true });
   ctx.scratch = scratch;
   // A child that the meter stopped ends the attempt: the case is unreplayable (budget) and the run stops on that limit.
   const cut = (r) => (r.spent ? { status: "unreplayable", reason: "budget", limit: r.spent } : null);
@@ -249,7 +261,7 @@ async function attempt(ctx, c) {
     if (cut(checkout)) return cut(checkout);
     if (checkout.code !== 0) return { status: "unreplayable", reason: "base-unavailable" };
     allowed(ctx);
-    if (isFailures(c)) return await runCommands(ctx, c, { repo, env, cut });
+    if (isFailures(c)) return await runCommands(ctx, c, { repo, env, tmp, cut });
     const args = [WORKER, JSON.stringify({ detector: c.environment.detector.id, root: repo, revision: c.base, repository: c.repository })];
     const w = await runChild(ctx, process.execPath, args, { cwd: repo, env });
     if (cut(w)) return cut(w);

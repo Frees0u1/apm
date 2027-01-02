@@ -180,6 +180,28 @@ test("limitedCommand runs the child under soft CPU and memory limits and gives t
   // The script really skips `ulimit -v` for 0 and runs the child: a real shell, no other process.
   const [shell, shellArgs] = limitedCommand(limits, process.execPath, ["-e", "process.stdout.write('ok')"]);
   assert.equal(spawnSync(shell, shellArgs, { encoding: "utf8" }).stdout, "ok");
+  // A repository command gets no address-space limit and no heap flag: node, npm and other tools run in nested processes.
+  const [, repo] = limitedCommand(limits, "sh", ["-c", "npm test"], { execPath: "/n/node", repoCommand: true });
+  assert.deepEqual(repo.slice(2), ["sh", "7", "0", "sh", "-c", "npm test"]);
+  // The same command without the marker keeps the address-space limit.
+  assert.equal(limitedCommand(limits, "sh", ["-c", "x"], { execPath: "/n/node" })[1][4], String(300 * 1024));
+});
+
+test("a repository command reaches the spawn wrapper with no address-space limit, and the marker never reaches the real spawn", async () => {
+  storeFailures();
+  const seen = [];
+  const f = fakes((c) => queueMicrotask(() => c.end(0)));
+  const spawn = (cmd, args, o) => (seen.push({ cmd, args, o }), f.spawn(cmd, args, o));
+  const r = await cmd([], { spawn, kernelLimits: true, readCommands: async () => ({ checks: ["check-cmd"] }) });
+  assert.equal(r.code, 0, r.err);
+  const wrapped = seen.filter((s) => s.args.includes("check-cmd"));
+  assert.ok(wrapped.length > 0);
+  for (const s of wrapped) {
+    assert.equal(s.args[4], "0", "no address-space limit");
+    assert.equal("repoCommand" in s.o, false);
+  }
+  const git = seen.find((s) => s.args.includes("clone"));
+  assert.equal(git.args[4], String(DEFAULT_REPLAY_LIMITS.memoryMiB * 1024), "git keeps the address-space limit");
 });
 
 // One row for each limit: what the worker child does, how the size walk answers, and the flags. The meter is the real one

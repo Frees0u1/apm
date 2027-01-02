@@ -436,7 +436,10 @@ test("AC-2 (#2941): each command runs in the clone with the env allowlist and th
   assert.equal(seen.length, 5);
   for (const { cwd, env: e } of seen) {
     assert.ok(cwd.endsWith(`${path.sep}repo`) && cwd.includes(`${path.sep}clones${path.sep}`));
-    assert.deepEqual(Object.keys(e).filter((k) => !["PATH", "HOME", "LANG", "TZ", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT"].includes(k)), []);
+    assert.deepEqual(Object.keys(e).filter((k) => !["PATH", "HOME", "LANG", "TZ", "GIT_CONFIG_NOSYSTEM", "GIT_TERMINAL_PROMPT", "TMPDIR", "TMP", "TEMP"].includes(k)), []);
+    // The temp folder is inside the scratch folder (the parent of the repo folder), so the disk watch counts it.
+    const scratch = path.dirname(cwd);
+    for (const k of ["TMPDIR", "TMP", "TEMP"]) assert.equal(e[k], path.join(scratch, "tmp"));
   }
   assert.equal(watched.length, 9, "clone, checkout and the commands of both cases are watched");
   // The meter reports a spent limit on the first check of the first case: unreplayable (budget), and the run stops on it.
@@ -489,4 +492,26 @@ test("AC-5 (#2941): a 1.0 failure case has no class and is input-not-replayable,
   assert.deepEqual([...new Set(outcomes(result).map((o) => o.join(":")))], ["unreplayable:input-not-replayable"]);
   assert.equal(calls.length, 0);
   assert.deepEqual(result.counts.notReplayableByClass["input-not-replayable"], { unknown: 2 });
+});
+
+test("a command that exits like a shell whose child a limit ended is budget, never detected or falseAlarm", async () => {
+  for (const [code, limit] of [[152, "cpuTime"], [137, "memory"], [134, "memory"], [153, "disk"]]) {
+    const { result } = await run({ cases: failuresPair(), commands: { checks: [`exit ${code}`] }, attempts: 1 });
+    assert.deepEqual([result.stopped, result.limit], ["budget", limit], `exit ${code}`);
+    assert.ok(result.cases.every((c) => c.outcome === "unreplayable" && c.reason === "budget"), `exit ${code}`);
+  }
+  // An ordinary non-zero exit is still a finding.
+  const plain = (await run({ cases: failuresPair(), commands: { checks: ["exit 1"] }, attempts: 1 })).result;
+  assert.deepEqual(plain.cases.map((c) => c.outcome).sort(), ["detected", "falseAlarm"]);
+});
+
+test("a command writes its temporary files in the scratch folder, and the cleanup removes them", async () => {
+  const seen = [];
+  const spawn = (cmd, args, opts) => (cmd === "sh" && seen.push(opts.env.TMPDIR), realSpawn(cmd, args, opts));
+  // The command fails when it cannot write in its temp folder. All commands pass, so the detect case is missed.
+  const { result } = await run({ cases: failuresPair(), commands: { checks: ['echo x > "$TMPDIR/probe"'] }, spawn, attempts: 1 });
+  assert.deepEqual(result.cases.map((c) => c.outcome).sort(), ["cleanPass", "missed"]);
+  assert.equal(seen.length, 2);
+  for (const t of seen) assert.equal(fs.existsSync(t), false, "removed with the scratch folder");
+  assert.deepEqual(names(path.join(dir(), "clones")), []);
 });
