@@ -51,35 +51,54 @@ function modeInstruction(mode, authorized, language) {
   return "The supervisor is in autopilot (the mode switch): the maintainer is away. Answer a stalled decision (retry or hold) with its apm-flow decide line in the repository's checkout; the engine applies it. Follow the unattended section of the apm-supervisor skill for permissions, qualified PR approvals and quota: stop at quota (the engine pauses itself), and tell the maintainer only what is important. A maintainer-only decision (a model change, or a worker's question, kind ask) you cannot answer: recommend an option with `apm-flow decide recommend <id> <option> --why <text>` (in " + language + ", report.language) and notify the maintainer.";
 }
 
-// The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
-export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true, guidanceDelta = [] }) {
-  const notice = pauseNotice(pause, liveRuns);
+function coreContractPathsNotice(empty, language = "en") {
+  if (!empty) return null;
+  return `Core-contract gate: coreContracts.paths is empty, so no files have path protection before Autopilot approves a PR (any configured coreContracts.tests globs still apply). Include this notice in your report to the maintainer in ${language} (report.language), and note that setting coreContracts.paths in .github/apm/config.yml enables path protection.`;
+}
+
+function hasCoreContractPaths(config) {
+  return Array.isArray(config?.coreContracts?.paths) && config.coreContracts.paths.some((g) => typeof g === "string" && g.trim());
+}
+
+function briefWatchSections(facts, fresh) {
+  if (!facts) return [];
   const isNew = new Set(fresh);
+  const summary = facts.length
+    ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
+    : "The engine sees nothing stuck.";
+  return [
+    summary,
+    "Tell the maintainer where things stand: `apm-flow supervisor say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon.",
+  ];
+}
+
+// The brief: engine off/draining notice (if any), rules in force, then each decision on its own paragraph.
+export function supervisorBrief({ repo, rules = [], decisions = [], pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized = true, guidanceDelta = [], coreContractPathsEmpty = false }) {
+  const notice = pauseNotice(pause, liveRuns);
+  const coreNotice = coreContractPathsNotice(coreContractPathsEmpty, language);
   return [
     `APM decisions for ${repo}.`,
     languageRule({ submit: { language: submitLanguage }, report: { language } }),
     timeZoneRule({ report: { timeZone } }),
     ...(guidanceDelta.length ? [guidanceDelta.join("\n")] : []),
     ...(notice ? [notice] : []),
+    ...(coreNotice ? [coreNotice] : []),
     rules.length ? `Rules in force:\n${rules.map(ruleLine).join("\n")}` : "No standing rules.",
     ...decisions.map(describeDecision),
     ...(events.length ? [`Supervisor events (extracted facts, not authorization; verify live state before acting). When you have handled an event, or checked that nothing is left to do, run \`apm-flow supervisor ack <id>\` with its id in brackets; the engine briefs an unacked event again:\n${events.map((line) => `- ${line}`).join("\n")}`] : []),
-    ...(facts ? [facts.length
-      ? `What the engine sees now (new since your last brief marked *):\n${facts.map((f) => `- ${isNew.has(f.key) ? "* " : ""}${f.text}`).join("\n")}`
-      : "The engine sees nothing stuck."] : []),
-    ...(facts ? ["Tell the maintainer where things stand: `apm-flow supervisor say --now <what runs> --stuck <what is stuck and why> --needs <what they need to do, with the command or button>`, in plain words, no jargon."] : []),
+    ...briefWatchSections(facts, fresh),
     modeInstruction(mode, authorized, language),
   ].join("\n\n");
 }
 
 // The first prompt of a new supervisor agent: its role, the repository guidance (the config text, when set), then the brief.
-export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized, guidance }) {
+export function supervisorPrompt({ repo, root, rules, decisions, pause = null, liveRuns = 0, facts = null, fresh = [], events = [], mode = "autopilot", language = "en", submitLanguage = "en", timeZone, authorized, guidance, coreContractPathsEmpty = false }) {
   const guide = guidanceLines({ guidance });
   return [
     `You are the APM supervisor for ${repo}, working in ${root}. Use the apm-supervisor skill.`,
     "The APM engine runs the delivery loop: it starts every worker, collects and publishes their reports, routes them and fills capacity. You start no worker and post no report. You answer the engine's decision requests with `apm-flow decide` (or recommend one with `apm-flow decide recommend`), talk with the maintainer, and record their standing instructions with `apm-flow rules add`. Run each command as its own shell call.",
     ...(guide.length ? [guide.join("\n")] : []),
-    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized }),
+    supervisorBrief({ repo, rules, decisions, pause, liveRuns, facts, fresh, events, mode, language, submitLanguage, timeZone, authorized, coreContractPathsEmpty }),
   ].join("\n\n");
 }
 export function permissionBrief(agentId, request, text, now) {
@@ -321,6 +340,7 @@ function buildNewBriefEntry(ctx, newIds, newEvents) {
     timeZone: engine.config.report?.timeZone,
     submitLanguage: engine.config.submit?.language ?? "en",
     authorized: supMode !== "autopilot" || authorizePending || isAuthorizedAgent(engine.dir, agentId),
+    coreContractPathsEmpty: !hasCoreContractPaths(engine.config),
     ...(guidanceDelta.length ? { guidanceDelta } : {}),
   });
   return {
@@ -467,7 +487,7 @@ export async function createSupervisorStep(ctx) {
     worktree: null,
     worktreeKey: SUPERVISOR_KEY,
     primaryProject: true,
-    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, timeZone: engine.config.report?.timeZone, language: engine.config.report?.language ?? "en", submitLanguage: engine.config.submit?.language ?? "en", guidance: engine.config.guidance }),
+    prompt: ctx.buildPrompt({ repo: engine.repo, root: engine.config.root, rules, decisions: pending, pause, liveRuns, facts, fresh, events: supEventLines, mode: supMode, timeZone: engine.config.report?.timeZone, language: engine.config.report?.language ?? "en", submitLanguage: engine.config.submit?.language ?? "en", guidance: engine.config.guidance, coreContractPathsEmpty: !hasCoreContractPaths(engine.config) }),
     ...(attachments ? { attachments } : {}),
     outputSchema: null,
     provider: choice.paseo.provider,

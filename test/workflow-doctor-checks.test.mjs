@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { atLeast, blockedCheck, checksCheck, commandsTestCheck, depsCheck, depsState, fseventsdCheck, MIN_NODE, MIN_NODE_LABEL, nodeCheck, parseVersion, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, toolsOxipngCheck, verificationUiCheck } from "../workflow/lib/doctor.mjs";
+import { atLeast, blockedCheck, checksCheck, commandsTestCheck, coreContractsCheck, depsCheck, depsState, fseventsdCheck, MIN_NODE, MIN_NODE_LABEL, nodeCheck, parseVersion, pluginPinCheck, providerUserRulesCheck, reviewPathsCheck, runDoctor, toolsOxipngCheck, verificationUiCheck } from "../workflow/lib/doctor.mjs";
 import { checkTools } from "../workflow/lib/cli/setup.mjs";
 import { identityScopeCheck } from "../workflow/lib/doctor-identity-scope.mjs";
 import { DEFAULT_DOMAINS } from "../shared/config-schema.mjs";
@@ -352,6 +352,19 @@ test("reviewPathsCheck: no line for the built-in domains, no globs, or an unread
   assert.equal(reviewPathsCheck({ criticalPaths: [], domains: DEFAULT_DOMAINS }, ["src/app.py"]), null);
   assert.equal(reviewPathsCheck({}, ["src/app.py"]), null);
   assert.equal(reviewPathsCheck({ criticalPaths: ["nothing/**"] }, null), null);
+});
+
+test("coreContractsCheck: warns when coreContracts.paths is empty and passes when nonempty (#2835 AC-5)", () => {
+  for (const cfg of [{}, { coreContracts: {} }, { coreContracts: { paths: [], tests: ["specs/**/*.ts"] } }]) {
+    const r = coreContractsCheck(cfg);
+    assert.deepEqual([r.id, r.ok, r.level], ["core-contracts", false, "warn"], JSON.stringify(cfg));
+    assert.match(r.detail, /coreContracts\.paths/);
+    assert.match(r.fix, /coreContracts\.paths/);
+    assert.match(r.fix, /\.github\/apm\/config\.yml/);
+  }
+  const ok = coreContractsCheck({ coreContracts: { paths: ["src/core/**"], tests: [] } });
+  assert.deepEqual([ok.id, ok.ok], ["core-contracts", true]);
+  assert.match(ok.detail, /1 path glob/);
 });
 
 test("codex.userRules: asks the broker per Codex role, warns on unapproved allow rules across stacks, and never modifies the file", (t) => {

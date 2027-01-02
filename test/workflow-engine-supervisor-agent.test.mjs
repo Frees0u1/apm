@@ -2384,3 +2384,42 @@ test("supervisor: enters quiet period and pauses ledger clock without busy alert
   assert.equal(engine.state.events.read({ kind: "supervisor.escalate" }).length, 0, "no busy alert during quiet period");
   assert.equal(engine.state.doc("supervisor").get().ledger[entry.id].undeliveredAlerted, undefined);
 });
+
+test("supervisor initial prompt and later briefs warn when coreContracts.paths is empty and suppress when nonempty (#2835 AC-5)", async (t) => {
+  const { dir, mem, engine } = setup(t);
+  engine.config.report = { ...engine.config.report, language: "zh-CN" };
+  engine.config.coreContracts = { paths: [], tests: ["specs/**/*.ts"] };
+  const opts = [{ id: "retry", label: "Retry", effect: "retries" }, { id: "hold", label: "Hold", effect: "holds" }];
+  decisions.requestDecision(dir, {
+    kind: "stalled", key: "stall:cc1", target: "issue-1", ref: { issue: 1 }, question: "Stuck?",
+    options: opts,
+  }, T0);
+  const first = await briefSupervisor(engine);
+  assert.equal(first.created, true);
+  const firstPrompt = mem.agents.get(first.agentId).spec.prompt;
+  assert.match(firstPrompt, /coreContracts\.paths is empty/);
+  assert.match(firstPrompt, /no files have path protection/);
+  assert.match(firstPrompt, /zh-CN \(report\.language\)/);
+
+  // Later brief to the same agent also includes the notice while coreContracts.paths stays empty.
+  idle(mem, first.agentId);
+  decisions.requestDecision(dir, {
+    kind: "stalled", key: "stall:cc2", target: "issue-2", ref: { issue: 2 }, question: "Stuck 2?",
+    options: opts,
+  }, T0 + 1000);
+  const second = await briefSupervisor(engine);
+  assert.equal(second.created, false);
+  const laterText = mem.sent.at(-1).text;
+  assert.match(laterText, /coreContracts\.paths is empty/);
+  assert.match(laterText, /zh-CN \(report\.language\)/);
+
+  // Nonempty coreContracts.paths suppresses the notice in later briefs and fresh initial prompts.
+  engine.config.coreContracts = { paths: ["src/core/**"], tests: [] };
+  idle(mem, first.agentId);
+  decisions.requestDecision(dir, {
+    kind: "stalled", key: "stall:cc3", target: "issue-3", ref: { issue: 3 }, question: "Stuck 3?",
+    options: opts,
+  }, T0 + 2000);
+  await briefSupervisor(engine);
+  assert.doesNotMatch(mem.sent.at(-1).text, /coreContracts\.paths is empty/);
+});

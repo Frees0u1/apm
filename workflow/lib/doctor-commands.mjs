@@ -149,6 +149,23 @@ export function reviewPathsCheck(review, files) {
   );
 }
 
+// core-contracts: with no coreContracts.paths declared, Autopilot approves PRs with no path-level core-contract
+// protection. A warning, not a failure; a nonempty coreContracts.paths list suppresses the warning.
+export function coreContractsCheck(config) {
+  const paths = Array.isArray(config?.coreContracts?.paths)
+    ? config.coreContracts.paths.filter((g) => typeof g === "string" && g.trim())
+    : [];
+  return check(
+    "core-contracts",
+    paths.length > 0,
+    paths.length > 0
+      ? `core-contract gate protects ${paths.length} path glob(s)`
+      : "coreContracts.paths is empty: the Autopilot core-contract gate has no protected paths",
+    "set coreContracts.paths in .github/apm/config.yml to list repository-relative globs that require maintainer review before Autopilot approves a PR",
+    "warn",
+  );
+}
+
 // The tracked files of the checkout, or null when git cannot list them.
 export function trackedFiles(root) {
   try {

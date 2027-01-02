@@ -7,10 +7,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { applyRenamedKeys, validateHomeFile } from "../../shared/config-schema.mjs";
 import { firstLine, sameName, shortSha } from "../../shared/helpers.mjs";
 import { ignore } from "../../shared/ignore.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { unattendedAllow } from "./config/commands.mjs";
+import { repoLayer } from "./config/resolve.mjs";
 import { durationMs } from "./engine/asktimeout.mjs";
 import { listRuns, readRun } from "./engine/runs.mjs";
 import { readSnapshot } from "./engine/snapshot.mjs";
@@ -178,7 +180,27 @@ function readFileAtRef(prNum, slug, filePath, ref, ghExec) {
   return out;
 }
 
-function assertNoCoreContractChanges({ prNum, slug, baseOid, head, changedFiles, ghExec }) {
+function readCoreContractsFromBase({ root, dir, defaultBranch, prNum }) {
+  let layer;
+  try {
+    layer = repoLayer(root, dir, { fromBase: true, strict: true, branch: defaultBranch });
+  } catch (e) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: ${firstLine(e)}`);
+  }
+  const renamed = applyRenamedKeys(layer.raw);
+  const home = validateHomeFile(renamed.raw, { home: "repo", label: layer.file });
+  if (home.errors.length > 0) {
+    throw gateError("core-contract", `PR #${prNum} core-contract check failed: invalid repository config at ${layer.file}: ${home.errors[0]}`);
+  }
+  const cc = renamed.raw.coreContracts;
+  return {
+    paths: Array.isArray(cc?.paths) ? cc.paths : [],
+    tests: Array.isArray(cc?.tests) ? cc.tests : [],
+  };
+}
+
+function assertNoCoreContractChanges({ prNum, slug, root, dir, defaultBranch, baseOid, head, changedFiles, ghExec }) {
+  const { paths, tests } = readCoreContractsFromBase({ root, dir, defaultBranch, prNum });
   if (!FULL_SHA.test(String(baseOid || ""))) {
     throw gateError("core-contract", `PR #${prNum} core-contract check failed: PR baseRefOid is missing or invalid`);
   }
@@ -187,7 +209,7 @@ function assertNoCoreContractChanges({ prNum, slug, baseOid, head, changedFiles,
   const testEntries = files.filter((f) => {
     if (f.status === "added" || f.status === "copied") return false;
     const basePath = f.status === "renamed" ? f.previous_filename : f.filename;
-    return isContractTestFile(basePath);
+    return isContractTestFile(basePath, tests);
   });
 
   const baseText = {};
@@ -208,7 +230,7 @@ function assertNoCoreContractChanges({ prNum, slug, baseOid, head, changedFiles,
     }
   }
 
-  const changes = contractChanges({ files, baseText, headText });
+  const changes = contractChanges({ files, baseText, headText, paths, tests });
   if (changes.length > 0) {
     const summary = changes
       .map((c) => (c.kind === "file" ? c.file : `${c.file} (${c.name})`))
@@ -282,7 +304,7 @@ export function approvePrGated({ dir, root, pr, head, maintainers = null, reason
       throw gateError("checks", `PR #${prNum} has non-green checks: ${badChecks.map((c) => `${c.name}(${c.bucket || c.state})`).join(", ")}`);
     }
 
-    assertNoCoreContractChanges({ prNum, slug, baseOid: view.baseRefOid, head, changedFiles: view.changedFiles, ghExec });
+    assertNoCoreContractChanges({ prNum, slug, root, dir, defaultBranch, baseOid: view.baseRefOid, head, changedFiles: view.changedFiles, ghExec });
 
     note = String(reason || "").trim();
     const body = `automated review: verified head ${head} (verifier run ${proof.run}).${note ? ` ${note}` : ""}`;

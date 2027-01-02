@@ -199,7 +199,7 @@ const providerBlock = obj({ ...providerBlockFields, pools: map(obj(providerBlock
 // `scope` still drives the current readers. These rows set `home` on the top-level nodes, and the rows below them on
 // the children whose home differs from the parent. The provider pool keys (models, roles, efforts) set it inline.
 const HOME_OF_TOP = {
-  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
+  repo: ["maintainers", "labels", "issueTypes", "commands", "checks", "verification", "docSkills", "designSkills", "selfReview", "coreContracts", "submit", "intake", "branchPrefix", "worktreeDir", "worktreeSeeds", "dependsPattern", "nativeStatus", "approveCommand", "board", "verifierMemory", "agentPrefix", "guidance", "handoverPreflight", "skillPreflight", "promptLayoutExperiment", "handoverRulesExperiment", "testContainer"],
   profile: ["dispatch", "balancer"],
   settings: ["identity", "appSlug", "notify", "notifications", "report", "engine", "state", "supervisor", "stats", "quota", "providers", "schedule", "followUps", "verifier", "mcp"],
 };
@@ -265,6 +265,13 @@ export const SCHEMA = setHomes(obj({
       criticalPaths: list(str({ min: 1 }), { default: DEFAULT_CRITICAL_PATHS, scope: "repo", doc: "globs whose change needs at least one reviewer in the plan" }),
     },
     { scope: "any" },
+  ),
+  coreContracts: obj(
+    {
+      paths: list(str({ min: 1, pattern: "\\S" }), { default: [], doc: "repository-relative path globs whose change blocks Autopilot approval and requires maintainer review" }),
+      tests: list(str({ min: 1, pattern: "\\S" }), { default: [], doc: "repository-relative test file globs scanned for top-level `contract: ` tests" }),
+    },
+    { scope: "repo", doc: "repository paths and contract test files protected by the Autopilot core-contract gate (workflow/spec/supervisor.md)" },
   ),
   approveCommand: str({ scope: "repo", default: "/approve", pattern: "^\\S+$" }),
   report: obj({ language: str({ default: "en", pattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$" }), timeZone: str({ doc: "IANA time zone or UTC. Default: host time zone." }) }, { scope: "policy" }),

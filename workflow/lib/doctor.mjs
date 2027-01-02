@@ -43,10 +43,10 @@ import { checkEntries } from "../../shared/config-schema.mjs";
 import { firstLine, shortSha } from "../../shared/helpers.mjs";
 import { labelNames } from "../../shared/queue-order.mjs";
 import { repoSlug, stateDir } from "./state.mjs";
-import { checksCheck, commandsTestCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
+import { checksCheck, commandsTestCheck, coreContractsCheck, listWorkflows, reviewPathsCheck, sessionTmpCheck, toolsOxipngCheck, trackedFiles, verificationUiCheck } from "./doctor-commands.mjs";
 import { providerUserRulesCheck, providerUserRulesChecks } from "./doctor-user-rules.mjs";
 
-export { checksCheck, commandsTestCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
+export { checksCheck, commandsTestCheck, coreContractsCheck, providerUserRulesCheck, reviewPathsCheck, toolsOxipngCheck, verificationUiCheck };
 
 const SETUP = "run the apm-setup skill";
 
@@ -667,6 +667,7 @@ function toolingChecks(config, p, { root, read, dir, now }) {
   for (const r of checksCheck(config.checks, { root, which: p.which, exists: p.exists, workflows: (p.listWorkflows || listWorkflows)(root, read) })) add(r);
   for (const r of depsCheck(config, { root, exists: p.exists, mtime: p.mtime ?? (() => null) })) add(r);
   add(reviewPathsCheck(config.review, (p.trackedFiles || trackedFiles)(root)));
+  add(coreContractsCheck(config));
   // The engine's preflight, run fresh and cached for the engine (preflight.mjs). Its identity line repeats the
   // identity checks above, so doctor leaves it out.
   const pre = preflight({ config, root, dir, probe: p, now, force: true });

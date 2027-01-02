@@ -1,24 +1,19 @@
-// Single list of core contracts that require maintainer review before merge.
-// The planner skill, the verifier text, and `approvePrGated` all refer to this module.
+// Core-contract diff check for PRs that require maintainer review before Autopilot approves them.
+// The kit ships no repository-specific paths or test globs; each repository declares `coreContracts` in
+// `.github/apm/config.yml`, and `approvePrGated` reads that declaration from the recorded `repo-base` commit.
 import { createRequire } from "node:module";
+import path from "node:path";
 import { ignore } from "../../shared/ignore.mjs";
 
 export const CONTRACT_MARK = "contract: ";
 
-export const CORE_CONTRACT_FILES = Object.freeze([
-  "workflow/lib/manifest.mjs",
-  "workflow/lib/policy.mjs",
-  "workflow/lib/engine/supervisor-agent.mjs",
-  "workflow/lib/supervisor-gates.mjs",
-  "workflow/lib/core-contracts.mjs",
-]);
+// Kit default is empty: repositories declare their own protected paths in `coreContracts.paths`.
+export const CORE_CONTRACT_FILES = Object.freeze([]);
+export const DEFAULT_CORE_CONTRACTS = Object.freeze({
+  paths: Object.freeze([]),
+  tests: Object.freeze([]),
+});
 
-// Host-side runner scripts of the fixture capture: the Autopilot capture gate trusts the default branch, so a change here
-// needs a maintainer. The `.ts` and `.tsx` files in the folder run in the browser page and are not listed.
-const CAPTURE_RUNNER_RE = /^scripts\/screenshots\/[^/]+\.mjs$/;
-
-const CORE_CONTRACT_FILE_SET = new Set(CORE_CONTRACT_FILES);
-const TEST_FILE_RE = /^test\/.*\.(?:[cm]?[jt]sx?)$/;
 const SIMPLE_ESCAPES = Object.freeze({ n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", "0": "\0" });
 const REGEX_PREV_KEYWORDS = new Set([
   "return", "throw", "case", "in", "of", "typeof", "void", "delete",
@@ -42,13 +37,23 @@ export function normalizeRepoPath(filePath) {
   return String(filePath || "").replace(/\\/g, "/").replace(/^(?:\.\/|\/)+/, "");
 }
 
-function isCoreContractFile(filePath) {
+function matchesAnyGlob(filePath, globs) {
   const file = normalizeRepoPath(filePath);
-  return CORE_CONTRACT_FILE_SET.has(file) || CAPTURE_RUNNER_RE.test(file);
+  if (!file || !Array.isArray(globs) || globs.length === 0) return false;
+  for (const raw of globs) {
+    if (typeof raw !== "string") continue;
+    const glob = normalizeRepoPath(raw.trim());
+    if (glob && path.posix.matchesGlob(file, glob)) return true;
+  }
+  return false;
 }
 
-export function isContractTestFile(filePath) {
-  return TEST_FILE_RE.test(normalizeRepoPath(filePath));
+export function isCoreContractFile(filePath, paths = []) {
+  return matchesAnyGlob(filePath, paths);
+}
+
+export function isContractTestFile(filePath, tests = []) {
+  return matchesAnyGlob(filePath, tests);
 }
 
 function isWs(ch) {
@@ -405,7 +410,7 @@ function sameBlockMultiset(baseBlocks, headBlocks) {
   return true;
 }
 
-function collectTestChanges(entry, baseText, headText, changes) {
+function collectTestChanges(entry, baseText, headText, tests, changes) {
   const status = String(entry.status || "modified");
   if (status === "added" || status === "copied") return;
 
@@ -414,7 +419,7 @@ function collectTestChanges(entry, baseText, headText, changes) {
   // A deleted or renamed file counts as removed at the head.
   const removedAtHead = status === "removed" || status === "renamed";
   const basePath = status === "renamed" ? prevFilename : filename;
-  if (!basePath || !isContractTestFile(basePath)) return;
+  if (!basePath || !isContractTestFile(basePath, tests)) return;
 
   const baseTests = extractContractTests(readSource(baseText, basePath), basePath);
   if (baseTests.size === 0) return;
@@ -430,8 +435,9 @@ function collectTestChanges(entry, baseText, headText, changes) {
 // Pure diff check for core contracts.
 // `files` is the PR file list: `[{ filename, status, previous_filename? }]`.
 // `baseText` and `headText` map repo-relative file paths to file contents (object, Map, or function).
+// `paths` and `tests` are repository-relative glob lists from `coreContracts` in `.github/apm/config.yml`.
 // Returns `[{ kind: "file" | "test", file, name }]`.
-export function contractChanges({ files = [], baseText = {}, headText = {} } = {}) {
+export function contractChanges({ files = [], baseText = {}, headText = {}, paths = [], tests = [] } = {}) {
   const changes = [];
   const seenFiles = new Set();
 
@@ -441,12 +447,12 @@ export function contractChanges({ files = [], baseText = {}, headText = {} } = {
     const prevFilename = entry.previous_filename ? normalizeRepoPath(entry.previous_filename) : "";
 
     for (const candidate of [prevFilename, filename]) {
-      if (candidate && isCoreContractFile(candidate) && !seenFiles.has(candidate)) {
+      if (candidate && isCoreContractFile(candidate, paths) && !seenFiles.has(candidate)) {
         seenFiles.add(candidate);
         changes.push({ kind: "file", file: candidate, name: candidate });
       }
     }
-    collectTestChanges(entry, baseText, headText, changes);
+    collectTestChanges(entry, baseText, headText, tests, changes);
   }
 
   return changes;

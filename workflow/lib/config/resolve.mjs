@@ -95,43 +95,25 @@ export { isPrimaryCheckout };
 // tree is read instead in a linked worktree (an implementer's branch may change the config in its PR), in a primary
 // checkout where nothing is recorded yet, and, with a warning, when the recorded commit cannot be read.
 // fromBase (doctor and `apm-flow test`) reads the recorded commit in a linked worktree too, so a PR's own config never judges the machine.
+// strict (approval gate) refuses every working-tree fallback: missing repo-base, wrong branch, unreadable commit or missing config file all throw.
 // The file is chosen by the shared rule of section P6 (shared/repo-config.mjs): the new path, else the old path, at one
 // commit or in one working tree. The result names the path it read (`rel`) and carries W2 when both exist.
-export function repoLayer(root, stateDir, { fromBase = false, migration = false } = {}) {
-  const select = migration ? pickMigrationConfig : pickRepoConfig;
-  const fromTree = () => {
-    const pick = select((rel) => fs.existsSync(path.join(root, rel)));
-    if (!pick.path) return { raw: null };
-    const file = path.join(root, pick.path);
-    return { raw: parseYamlFile(file, pick.path), file, rel: pick.path, legacy: pick.legacy, warnings: pick.warnings };
-  };
-  const primary = fromBase ? true : isPrimaryCheckout(root);
-  const base = primary === true ? readRepoBase(stateDir) : null;
-  // transient: the layer fell back because a git question failed, so a later read may differ with no file change.
-  if (!base) return primary === null && readRepoBase(stateDir) ? { ...fromTree(), transient: true } : fromTree();
-  let texts;
-  try {
-    // The file at a commit never changes, so it is read once for each (checkout, commit, path); a failed read is not kept.
-    const readAt = (rel) =>
-      immutable(`${root}\0${base.sha}\0${rel}`, () => {
-        // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
-        git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
-        try {
-          return { text: git(root, ["--no-replace-objects", "show", `${base.sha}:${rel}`]) };
-        } catch (e) {
-          if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { text: null };
-          throw e;
-        }
-      }).text;
-    texts = Object.fromEntries(REPO_CONFIG_PATHS.map((rel) => [rel, readAt(rel)]));
-  } catch (e) {
-    return { ...fromTree(), transient: true, warning: `recorded commit ${shortSha(base.sha, 12)} of ${base.branch} cannot be read (${firstLine(e.stderr || e.message)}); the repository config comes from the working tree` };
-  }
-  const pick = pickMigrationConfig((rel) => texts[rel] !== null);
-  if (pick.legacy && !migration) throw Object.assign(new Error(E1), { code: "REPO_BASE_INVALID", base });
-  if (!pick.path) return { raw: null };
-  const label = `origin/${base.branch}@${shortSha(base.sha, 12)}:${pick.path}`;
-  const text = texts[pick.path];
+function readRepoTextsAtBase(root, base) {
+  const readAt = (rel) =>
+    immutable(`${root}\0${base.sha}\0${rel}`, () => {
+      // No replace refs: refs/replace/* is shared by every worktree, so an agent could swap the recorded commit's content.
+      git(root, ["--no-replace-objects", "cat-file", "-e", `${base.sha}^{commit}`]);
+      try {
+        return { text: git(root, ["--no-replace-objects", "show", `${base.sha}:${rel}`]) };
+      } catch (e) {
+        if (/exists on disk, but not in|does not exist in|path '.*' does not exist/.test(String(e.stderr))) return { text: null };
+        throw e;
+      }
+    }).text;
+  return Object.fromEntries(REPO_CONFIG_PATHS.map((rel) => [rel, readAt(rel)]));
+}
+
+function parseRepoBaseText(text, label, base) {
   let raw;
   try {
     raw = YAML.parse(text) ?? {};
@@ -139,7 +121,50 @@ export function repoLayer(root, stateDir, { fromBase = false, migration = false 
     throw baseInvalid(`${label}: not valid YAML: ${firstLine(e)}`, base);
   }
   if (!isObj(raw)) throw baseInvalid(`${label}: the file must be a mapping`, base);
-  return { raw, file: label, rel: pick.path, legacy: pick.legacy, warnings: pick.warnings };
+  return raw;
+}
+
+function repoLayerFromTree(root, migration) {
+  const select = migration ? pickMigrationConfig : pickRepoConfig;
+  const pick = select((rel) => fs.existsSync(path.join(root, rel)));
+  if (!pick.path) return { raw: null };
+  const file = path.join(root, pick.path);
+  return { raw: parseYamlFile(file, pick.path), file, rel: pick.path, legacy: pick.legacy, warnings: pick.warnings };
+}
+
+function resolveRepoBase(root, stateDir, { fromBase, strict, branch }) {
+  const primary = (fromBase || strict) ? true : isPrimaryCheckout(root);
+  const base = primary === true ? readRepoBase(stateDir) : null;
+  if (!base) {
+    if (strict) throw Object.assign(new Error("recorded default-branch commit (repo-base) is missing"), { code: "REPO_BASE_MISSING" });
+    return { base: null, transient: primary === null && Boolean(readRepoBase(stateDir)) };
+  }
+  if (strict && branch && base.branch !== branch) {
+    throw Object.assign(new Error(`recorded default-branch commit is for ${base.branch}, not ${branch}`), { code: "REPO_BASE_BRANCH_MISMATCH", base });
+  }
+  return { base, transient: false };
+}
+
+export function repoLayer(root, stateDir, { fromBase = false, migration = false, strict = false, branch = null } = {}) {
+  const { base, transient } = resolveRepoBase(root, stateDir, { fromBase, strict, branch });
+  if (!base) return transient ? { ...repoLayerFromTree(root, migration), transient: true } : repoLayerFromTree(root, migration);
+  let texts;
+  try {
+    texts = readRepoTextsAtBase(root, base);
+  } catch (e) {
+    const msg = `recorded commit ${shortSha(base.sha, 12)} of ${base.branch} cannot be read (${firstLine(e.stderr || e.message)})`;
+    if (strict) throw Object.assign(new Error(msg), { code: "REPO_BASE_UNREADABLE", base });
+    return { ...repoLayerFromTree(root, migration), transient: true, warning: `${msg}; the repository config comes from the working tree` };
+  }
+  const pick = pickMigrationConfig((rel) => texts[rel] !== null);
+  if (pick.legacy && !migration) throw Object.assign(new Error(E1), { code: "REPO_BASE_INVALID", base });
+  if (!pick.path) {
+    if (strict) throw Object.assign(new Error(`no repository config file at origin/${base.branch}@${shortSha(base.sha, 12)}`), { code: "REPO_BASE_NO_CONFIG", base });
+    return { raw: null };
+  }
+  const label = `origin/${base.branch}@${shortSha(base.sha, 12)}:${pick.path}`;
+  const raw = parseRepoBaseText(texts[pick.path], label, base);
+  return { raw, file: label, rel: pick.path, legacy: pick.legacy, warnings: pick.warnings, base };
 }
 
 // The error of a repository config that is invalid at the recorded base commit. The hint is on the first line (a reader
