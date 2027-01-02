@@ -156,7 +156,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
    | Run | 运行 | A worker run. Keep the placeholder `{run}` |
    | Turn off (engine) | 停用 | Engine control. 关闭 stays for Close and for an off switch |
    | Drain (engine) | 收尾 | Start no new Agent. Live runs finish |
-   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes. The state reads 已停止领取 |
+   | No new work (engine) | 停止领取 | Pick no new issue. In-flight work finishes. The state reads 暂停领取 (`Not taking work`) |
    | Hold, held, park | 挂起 | A held issue, PR or start. Not 搁置 or 暂挂. The engine does not start work on it until the hold ends |
    | Provider | 提供方 | A model provider such as claude. Also use 监督者提供方 and 实现者提供方. Do not use provider, `Provider` or 提供商 |
    | Agent | Agent | Kept in English, also in the decision cards. Not 代理 |
@@ -167,7 +167,7 @@ Additional repository lint rules (there is no separate `workflow/spec` page for 
 
    A hold that ends is a status change. Describe it as 挂起已解除. A suspended run never uses 挂起 or 休眠: it reads 等你处理 (see the Runs table below), and 等待状态已清除 when the suspension ends.
 
-   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use the same 等你处理 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The panel state words follow the engine control terms: `kit.panel.status.state.no-new` reads 已停止领取, and the off state, its header line and the hard-off text read 已停用 and 强制停用. The client keys `engine.provider.notInProfile`, `engine.profile.*`, `engine.providers.*` and `followUp.noProfile` read 配置档.
+   The `kit.panel.*` keys (`kit.panel.status.*`, `kit.panel.holds.*` and `kit.panel.runs.*`) follow these terms. No `kit.panel.*` value names a workflow label, so `labelNames` has no entry for it. A test in `test/i18n-zh-CN.test.ts` fails when a `kit.panel.*` value uses 搁置 or `Provider`, or 配置 without 档, or when a hold title or a suspended-run text uses the other term. The client keys `runs.suspended.*` and `brief.suspended.title` use the same 等你处理 for a suspended run. The keys `agents.idle.held`, `agents.idle.heldReason` and `agents.booth.holds` show a hold, so they correctly use 挂起. The panel state words follow the engine control terms: `kit.panel.status.state.no-new` reads 暂停领取, and the off state, its header line and the hard-off text read 已停用 and 强制停用. The client keys `engine.provider.notInProfile`, `engine.profile.*`, `engine.providers.*` and `followUp.noProfile` read 配置档.
 
    The Runs and Agents keys `runs.*` and `agents.*` follow this guide. Use these terms on both screens:
 
@@ -228,7 +228,7 @@ Reviewed batches:
   - A `{what}` placeholder takes a space on each side in `common.retryWhat` and `common.loadFailed`, because the value can be Latin text such as a provider name.
   - A button state uses the short form (`common.saving` is 保存中). A hint or error is a full sentence that ends with 。.
 - **Engine controls.** The `engine.*` keys of `client/i18n/zh-CN/apm.ts`: the APM panel, the engine control menu, providers, supervisor mode, non-blocking control and GitHub status. Use 停用, 收尾 and 停止领取 as in the glossary. Do not use slang such as 不接新活 or the word 排空. `engine.pause.intro.noNew` is the only key that names workflow labels (`Ready`, `Backlog`), and `labelNames` checks it.
-  - The engine button shows the state with `engine.control.noNewState` (已停止领取) and `engine.control.draining` (正在收尾). The menu row, sheet title and confirm button use the action form (停止领取, 收尾).
+  - The engine button shows the state with `engine.control.noNewState` (暂停领取, with the hint `engine.control.noNewStateHint`: 进行中的工作会继续) and `engine.control.draining` (正在收尾). The menu row, sheet title and confirm button use the action form (停止领取, 收尾).
   - The shared state words in `shared/i18n/catalogs/zh-CN.mjs` (`kit.panel.status.state.no-new`, `kit.panel.status.header.noNew`, `kit.panel.status.state.stopped`) use the glossary terms 停止领取, 收尾 and 停用.
   - The sidebar engine tile (`sidebar.engine.*`, shown by `engineOf` in `client/sidebarView.ts`) shows the state of the engine, not a switch. It reads 已启用 and 已停用, and `sidebar.engine.someOn` reads `{running}/{repos} 已启用`. 关闭 stays for a notification channel that is off.
 
