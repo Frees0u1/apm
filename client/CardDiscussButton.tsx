@@ -1,7 +1,6 @@
 // Start discussion on a Needs you card (docs/design.md 9.3.1): one quiet button with one robot icon, the same on every card
 // kind. A press opens a temporary discussion session through `apm.card.discuss` and opens its agent. The card stays in Needs
 // you. A failure shows on the card (`CardDiscussError`) and the card stays open.
-import { View } from "react-native";
 import { useT } from "./i18n";
 import { Btn, InlineError } from "./kit";
 import type { CardEnv } from "./NeedsYou";
@@ -11,12 +10,11 @@ import type { CardEnv } from "./NeedsYou";
 const DISCUSS_ICON = "BotMessageSquare";
 
 // `subject` names the card in the accessible label. `start` replaces the call for the decision card, which keeps `apm.decision.discuss`.
-// `pushRight` (default) puts the button at the right end of a wrapping action row. A card's `right` slot takes `pushRight={false}`.
-export function CardDiscussButton({ p, subject, start, pushRight = true }: { p: CardEnv; subject: string; start?: () => Promise<{ agentId: string }>; pushRight?: boolean }) {
+export function CardDiscussButton({ p, subject, start }: { p: CardEnv; subject: string; start?: () => Promise<{ agentId: string }> }) {
   const t = useT();
   const { openAgent, cardKey } = p;
   if (!openAgent) return null;
-  const button = (
+  return (
     <Btn
       kind="quiet"
       icon={DISCUSS_ICON}
@@ -35,7 +33,6 @@ export function CardDiscussButton({ p, subject, start, pushRight = true }: { p: 
       }}
     />
   );
-  return pushRight ? <View style={{ marginLeft: "auto" }}>{button}</View> : button;
 }
 
 // The inline error of a failed press, under the card's own answer error.
