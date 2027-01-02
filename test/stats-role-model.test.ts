@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { deliveryStatsSchema } from "../shared/stats.ts";
 import { t, setLanguage } from "../client/i18n/index.ts";
-import { labelWithDefinition, rateCell, roleCell, roleGroups, roleModelLabel, ROLE_COLUMNS, SMALL_SAMPLE, tipContent, type RoleKey, type RoleModelRow } from "../client/stats-kpis.ts";
+import { labelWithDefinition, rateCell, roleCell, roleGroups, roleModelLabel, roleModelState, ROLE_COLUMNS, SMALL_SAMPLE, tipContent, type RoleKey, type RoleModelRow } from "../client/stats-kpis.ts";
 
 const row = (o: Partial<RoleModelRow> & { role: RoleKey }): RoleModelRow => ({ provider: "claude", model: "opus", runs: 3, costUsd: 1.5, unpriced: false, ...o });
 const heads = (role: RoleKey) => ROLE_COLUMNS[role].map((c) => t(`stats.rm.col.${c.id}`));
@@ -45,6 +45,40 @@ test("the row label reads the whole row and says when PRs are shared", () => {
   }
   assert.ok(!roleModelLabel({ ...r, sharedPrs: 0 }, t).includes("shared"));
   assert.ok(roleModelLabel(row({ role: "verifier", firstVerdictFail: { rate: null, n: 0 } }), t).includes("first-verdict Fail rate none"));
+});
+
+test("a partly priced cost is spoken as partly priced", () => {
+  const label = roleModelLabel(row({ role: "implementer", costUsd: 31.2, unpriced: true, costPerMerged: 15.6 }), t);
+  assert.ok(label.includes("estimated cost $31.20, partly priced"));
+  assert.ok(label.includes("cost per merged PR $15.60, partly priced"));
+  assert.ok(!roleModelLabel(row({ role: "implementer", costUsd: 31.2 }), t).includes("partly"));
+});
+
+test("Blocking: no verdict with a number is unknown, not 0; a partial count shows its coverage", () => {
+  const blocking = ROLE_COLUMNS.verifier[3]!;
+  const perBlock = ROLE_COLUMNS.verifier[2]!;
+  const none = row({ role: "verifier", verifications: 8, blocking: 0, blockingN: 0, costPerBlocking: 0 });
+  assert.equal(roleCell(blocking, none), "–");
+  assert.equal(roleCell(perBlock, none), "–");
+  assert.ok(roleModelLabel(none, t).includes("Blocking items none"));
+  const some = row({ role: "verifier", verifications: 8, blocking: 3, blockingN: 2, costPerBlocking: 3.2 });
+  assert.equal(roleCell(blocking, some), "3 (2/8)");
+  assert.ok(roleModelLabel(some, t).includes("Blocking items 3, counted over 2 of 8 verifications"));
+  assert.equal(roleCell(blocking, row({ role: "verifier", verifications: 8, blocking: 3, blockingN: 8 })), "3");
+  assert.equal(roleCell(blocking, row({ role: "verifier", verifications: 8, blocking: 3 })), "3", "an older CLI with no blockingN: full coverage");
+});
+
+test("the compact line writes a sample count in brackets, so the joining dot is not a second figure", () => {
+  const firstPass = ROLE_COLUMNS.planner[3]!;
+  const r = row({ role: "planner", firstPass: { rate: 0.8, n: 10 } });
+  assert.equal(roleCell(firstPass, r, true), "80% (10)");
+  assert.equal(roleCell(firstPass, r), "80% · 10");
+});
+
+test("the section gate: no field is hidden, an empty array is empty, rows are rows", () => {
+  assert.equal(roleModelState({}), "hidden");
+  assert.equal(roleModelState({ byRoleModel: [] }), "empty");
+  assert.equal(roleModelState({ byRoleModel: [row({ role: "planner" })] }), "rows");
 });
 
 test("the label carries the definition of the tip, and zh-CN has every key", () => {

@@ -214,6 +214,8 @@ export const statsMessages = {
   "stats.rm.say.failRate": "first-verdict Fail rate",
   "stats.rm.rateSpoken": { one: "{value} from {count} sample", other: "{value} from {count} samples" },
   "stats.rm.shared": { one: "{count} shared", other: "{count} shared" },
+  "stats.rm.partly": "{cost}, partly priced",
+  "stats.rm.blockingPartial": "{count}, counted over {n} of {total} verifications",
   "stats.rm.sharedSpoken": { one: "{count} PR shared with another row", other: "{count} PRs shared with another row" },
   "stats.rm.a11y": "{role}, {provider} {model}: {parts}",
   "stats.tip.byRoleModel.counts": "Runs per role, provider and model. Each role shows its own figures. A rate shows its sample count; a rate over fewer than 5 samples shows the count.",

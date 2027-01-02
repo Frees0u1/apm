@@ -217,6 +217,8 @@ const stats: Partial<Record<MessageKey, Message>> = {
   "stats.rm.say.failRate": "首次裁决未通过率",
   "stats.rm.rateSpoken": { other: "{value}，样本 {count} 个" },
   "stats.rm.shared": { other: "{count} 个共享" },
+  "stats.rm.partly": "{cost}，部分已定价",
+  "stats.rm.blockingPartial": "{count}，只统计了 {total} 次验证中的 {n} 次",
   "stats.rm.sharedSpoken": { other: "{count} 个 PR 与其他行共享" },
   "stats.rm.a11y": "{role}，{provider} {model}：{parts}",
   "stats.tip.byRoleModel.counts": "按角色、提供方和模型统计运行。每个角色显示自己的指标。比率附样本数；样本少于 5 个时显示计数。",

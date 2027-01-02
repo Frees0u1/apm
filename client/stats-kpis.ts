@@ -212,10 +212,17 @@ export const SMALL_SAMPLE = 5;
 
 // n = 0 or no rate: "–". A small sample: the count the rate stands for ("2/3"). Otherwise the rate with its sample count ("80% · 10").
 // A mean (findings per review) is a number, not a percentage; its small-sample form is the total over the samples.
-export function rateCell(r: CountedRate | undefined, mean = false): string {
+export function rateCell(r: CountedRate | undefined, mean = false, compact = false): string {
   if (!r || r.n === 0 || r.rate === null) return "–";
   if (r.n < SMALL_SAMPLE) return `${num(r.rate * r.n)}/${r.n}`;
-  return `${mean ? num(r.rate) : percent(r.rate)} · ${r.n}`;
+  const value = mean ? num(r.rate) : percent(r.rate);
+  return compact ? `${value} (${r.n})` : `${value} · ${r.n}`;
+}
+
+// Whether By role · model is shown: an older CLI sends no field (hidden), an empty array has no row (empty).
+export function roleModelState(d: Pick<DeliveryStats, "byRoleModel">): "hidden" | "empty" | "rows" {
+  if (d.byRoleModel === undefined) return "hidden";
+  return d.byRoleModel.length === 0 ? "empty" : "rows";
 }
 
 type CountField = "runs" | "plans" | "prs" | "merged" | "reviseRounds" | "reviews" | "findings" | "verifications" | "blocking";
@@ -242,21 +249,32 @@ export const ROLE_COLUMNS: Record<RoleKey, RoleCol[]> = {
 };
 const ROLE_ORDER: RoleKey[] = ["planner", "implementer", "reviewer", "verifier", "unknown"];
 
-// One cell. A null cost is "–", never $0.00; an unpriced row carries the star.
-export function roleCell(col: RoleCol, r: RoleModelRow): string {
-  if (col.kind === "count") return r[col.field] === undefined ? "–" : String(r[col.field]);
+// The CLI counts Blocking items only over the verdicts that report a number (blockingN). None: the figure is unknown, not 0.
+// Fewer than all verifications: the count covers part of them.
+const blockingUnknown = (r: RoleModelRow) => r.blockingN === 0;
+const blockingPartial = (r: RoleModelRow) => r.blockingN !== undefined && r.blockingN > 0 && r.blockingN < (r.verifications ?? 0);
+
+// One cell. A null cost is "–", never $0.00; an unpriced row carries the star. `compact` is the phone line, where " · " joins
+// the figures, so a sample count reads "71% (7)" there.
+export function roleCell(col: RoleCol, r: RoleModelRow, compact = false): string {
+  if (col.kind === "count") {
+    if (col.field === "blocking" && blockingUnknown(r)) return "–";
+    if (r[col.field] === undefined) return "–";
+    return col.field === "blocking" && blockingPartial(r) ? `${r.blocking} (${r.blockingN}/${r.verifications})` : String(r[col.field]);
+  }
   if (col.kind === "cost") {
     const v = r[col.field];
-    return v == null ? "–" : money(v, r.unpriced);
+    return v == null || (col.field === "costPerBlocking" && blockingUnknown(r)) ? "–" : money(v, r.unpriced);
   }
-  return rateCell(r[col.field], col.mean);
+  return rateCell(r[col.field], col.mean, compact);
 }
 
-// The same figure for a screen reader: a rate names its sample count, a missing figure is "none".
+// The same figure for a screen reader: a rate names its sample count, a partly priced cost and a partial count say so, a missing figure is "none".
 function roleSpoken(col: RoleCol, r: RoleModelRow, t: Translate): string {
   const text = roleCell(col, r);
-  if (col.kind === "count") return text;
-  if (col.kind === "cost") return text === "–" ? t("stats.agent.none") : text.replace("*", "");
+  if (text === "–") return t("stats.agent.none");
+  if (col.kind === "count") return col.field === "blocking" && blockingPartial(r) ? t("stats.rm.blockingPartial", { count: r.blocking ?? 0, n: r.blockingN ?? 0, total: r.verifications ?? 0 }) : text;
+  if (col.kind === "cost") return r.unpriced ? t("stats.rm.partly", { cost: text.replace("*", "") }) : text;
   const rate = r[col.field];
   if (!rate || rate.n === 0 || rate.rate === null) return t("stats.agent.none");
   return t("stats.rm.rateSpoken", { value: col.mean ? num(rate.rate) : percent(rate.rate), count: rate.n });
