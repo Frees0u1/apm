@@ -1681,6 +1681,42 @@ test("collect: an ended run whose agent already runs a new turn goes back to run
   assert.deepEqual(s.mem.sent, []);
 });
 
+// The Blocking count of a verifier report is kept on the run record.
+const collectOne = async (s, run, text) => {
+  s.mem.finish(run.run, text);
+  s.advance(30_000);
+  await tick(s.engine);
+  return runs.readRun(s.dir, run.run);
+};
+
+test("collect: a verifier pass or fail with text keeps the Blocking count; 0 is a sample", async (t) => {
+  const s = setup(t);
+  const pass = await verifierRun(s);
+  const got = await collectOne(s, pass, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: pass.run }, "### Blocking\n\nnone\n\n### Nits\n\n- a nit"));
+  assert.equal(got.state, "reported");
+  assert.equal(got.blocking, 0);
+  const s2 = setup(t);
+  const fail = await verifierRun(s2);
+  const got2 = await collectOne(s2, fail, report({ role: "verifier", pr: 30, issue: null, status: "fail", next: "implementer", head: HEAD, run: fail.run }, "### Blocking\n\n- first\n- second\n  more of second\n- third\n\n### Nits\n\n- a nit"));
+  assert.equal(got2.blocking, 3);
+});
+
+test("collect: a needs-user verifier report, and a reviewer report, keep no blocking field", async (t) => {
+  const s = setup(t);
+  const v = await verifierRun(s);
+  const got = await collectOne(s, v, report({ role: "verifier", pr: 30, issue: null, status: "needs-user", next: "maintainer", needs: "Which one?", head: HEAD, run: v.run }, "### Blocking\n\n- first"));
+  assert.equal(got.state, "reported");
+  assert.equal(Object.hasOwn(got, "blocking"), false);
+  const s2 = setup(t);
+  const r = runs.createRun(s2.dir, runs.newRun({ repo: "acme/widgets", issue: 12, pr: 30, role: "reviewer", run: "rv1" }, s2.engine.now()), s2.engine.now());
+  runs.transition(s2.dir, r.run, "starting", {}, s2.engine.now());
+  const handle = s2.mem.create({ labels: { "apm.repo": "acme/widgets", "apm.role": "reviewer", "apm.run": "rv1" }, idempotencyKey: "rv1" });
+  runs.transition(s2.dir, r.run, "running", { backend: handle, cwd: s2.wt }, s2.engine.now());
+  const got2 = await collectOne(s2, r, report({ role: "reviewer", pr: 30, issue: null, status: "reviewed", next: "review", head: HEAD, run: r.run, findings: [] }, "### Blocking\n\n- first"));
+  assert.equal(got2.state, "reported");
+  assert.equal(Object.hasOwn(got2, "blocking"), false);
+});
+
 test("initialFindingOutcomes: stable open IDs for reviewer findings and verifier Blocking items, none for other runs (AC-1, AC-2)", async () => {
   const { initialFindingOutcomes } = await import("../workflow/lib/engine/delivery.mjs");
   const open = (id) => ({ id, status: "open", reason: null, resolvedByRun: null, resolvedAt: null });
@@ -1713,6 +1749,37 @@ test("collect: a run reported again with another status drops the findingOutcome
   const got = runs.readRun(s.dir, r.run);
   assert.equal(got.result.status, "pass");
   assert.ok(!("findingOutcomes" in got), "a pass has no findingOutcomes");
+});
+
+test("collect: a run reported again with a non-sample status drops the blocking count of its first report", async (t) => {
+  const s = setup(t, { prs: [openPr()] });
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD, run: r.run }, "### Blocking\n- first\n- second\n"));
+  s.advance(30_000);
+  await collect(s.engine, [runs.transition(s.dir, r.run, "ended", {}, s.engine.now())]);
+  assert.equal(runs.readRun(s.dir, r.run).blocking, 2);
+  runs.transition(s.dir, r.run, "running", {}, s.engine.now());
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "needs-user", next: "maintainer", needs: "Which one?", head: HEAD, run: r.run }, "### Blocking\n- first\n"));
+  s.advance(30_000);
+  await collect(s.engine, [runs.transition(s.dir, r.run, "ended", {}, s.engine.now())]);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.result.status, "needs-user");
+  assert.ok(!("blocking" in got), "a needs-user report has no blocking count");
+});
+
+test("publisher: a privacy bounce takes the blocking count off the run", async (t) => {
+  const s = setup(t, { publisher: true, gh: fakeGh({ prs: { 30: ghPr() } }) });
+  s.engine.publisher = async () => {
+    throw new Error("GitHub publication refused: possible private information (home path). Remove it locally and retry.");
+  };
+  const r = await verifierRun(s);
+  s.mem.finish(r.run, report({ role: "verifier", pr: 30, issue: null, status: "pass", next: "maintainer", head: HEAD }, "### Blocking\n- first\n- second\n"));
+  s.advance(30_000);
+  await tick(s.engine);
+  const got = runs.readRun(s.dir, r.run);
+  assert.equal(got.state, "running", "bounced to the same session");
+  assert.ok(got.delivery.sanitizeAttempts >= 1);
+  assert.ok(!("blocking" in got), "the refused report leaves no count");
 });
 
 test("publisher: a reviewer run with top-level findingOutcomes publishes, and result.findings keeps its four keys (#2915)", async () => {

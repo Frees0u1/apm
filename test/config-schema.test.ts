@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, notAKey, REPO_SETTINGS_KEYS, RETIRED_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
+import { coherence, HOMES, homeOf, kitDefaults, misplacedByHome, misplacedKeys, nodeAt, notAKey, REPO_SETTINGS_KEYS, RUNTIME_ENTRY, RETIRED_KEYS, scopeOf, SCHEMA, suggest, toJsonSchema, validateHomeFile, validateRuntimeEntry, validateValue } from "../shared/config-schema.mjs";
 import type { Home, SchemaNode } from "../shared/config-schema.mjs";
 import { hostTimeZone } from "../shared/time-zone.mjs";
 import { safeRelPath } from "../shared/safe-rel-path.mjs";
@@ -163,6 +163,9 @@ test("config schema: runtime entries are typed by kind", () => {
   assert.ok(validateRuntimeEntry({ ...base, kind: "override", key: "maintainers", value: [] })[0].includes("repository fact"));
   assert.ok(validateRuntimeEntry({ ...base, kind: "defer" }).some((e) => e.includes("issue is required")));
   assert.deepEqual(validateRuntimeEntry({ ...base, kind: "defer", issue: 3, until: { labelled: "Size:*" } }), []);
+  assert.deepEqual(validateRuntimeEntry({ ...base, kind: "pause", reason: "host: CPU 95% busy (limit 85%)", cause: { kind: "host", cpuPercent: 95, cpuLimit: 85 } }), []);
+  assert.deepEqual(validateValue({ ...base, kind: "pause", cause: { kind: "quota", providers: ["claude"] } }, RUNTIME_ENTRY, ["runtime"]).warnings, [], "cause is a known key");
+  assert.ok(validateRuntimeEntry({ ...base, kind: "pause", cause: { kind: 5 } }).length, "a cause kind is a string");
   assert.ok(validateRuntimeEntry({ ...base, kind: "pause", until: "soon" }).some((e) => e.includes("not a time")));
   assert.ok(validateRuntimeEntry({ ...base, kind: "nope" }).length);
   // A cooldown is a provider pause with an end; the fleet hold is gone.
