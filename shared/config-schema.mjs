@@ -12,6 +12,7 @@
 // or `prepend` (the later layer's items come first, for ordered rules where the first match wins).
 
 import { resolveTimeZone } from "./time-zone.mjs";
+import { schemaToJsonSchema } from "./config-schema-json.mjs";
 import { NOTIFY_EVENT_IDS } from "./notify-events.mjs";
 import { safeRelPath } from "./safe-rel-path.mjs";
 import { DEFAULT_TRUSTED_DOMAINS, DOMAIN_PATTERN } from "./trusted-domains.mjs";
@@ -874,40 +875,7 @@ export function coherence(config, env = process.env) {
 }
 
 // JSON Schema (draft 2020-12) for editors and docs; workflow/spec/config.schema.json is generated from it.
-export function toJsonSchema(n = SCHEMA, top = true) {
-  const meta = {};
-  if (n.doc) meta.description = n.doc;
-  if (n.default !== undefined) meta.default = n.default;
-  const out = JSON_SCHEMAS[n.t]?.(n);
-  if (n.scope) out["x-apm-scope"] = n.scope;
-  if (n.home) out["x-apm-home"] = n.home;
-  const res = { ...out, ...meta };
-  return top ? { $schema: "https://json-schema.org/draft/2020-12/schema", $id: "https://github.com/Frees0u1/apm/workflow/spec/config.schema.json", title: "APM configuration (one layer)", ...res } : res;
-}
-
-// The JSON Schema of each node tag (the children go through `toJsonSchema`).
-const lowerBound = (n) => (n.exclusiveMin ? { exclusiveMinimum: n.min } : { minimum: n.min });
-const numberSchema = (n) => ({ type: n.t, ...(n.min !== undefined ? lowerBound(n) : {}), ...(n.max !== undefined ? { maximum: n.max } : {}) });
-const propertyNames = (n) => {
-  if (n.keys) return { propertyNames: { enum: n.keys } };
-  return n.keyPattern ? { propertyNames: { pattern: n.keyPattern } } : {};
-};
-const JSON_SCHEMAS = {
-  any: () => ({}),
-  null: () => ({ type: "null" }),
-  string: (n) => {
-    const pattern = n.pattern ?? (n.noControl ? NO_CONTROL_PATTERN : undefined);
-    return { type: "string", ...(n.min ? { minLength: n.min } : {}), ...(n.max !== undefined ? { maxLength: n.max } : {}), ...(pattern ? { pattern } : {}) };
-  },
-  boolean: () => ({ type: "boolean" }),
-  integer: numberSchema,
-  number: numberSchema,
-  enum: (n) => ({ enum: n.values }),
-  list: (n) => ({ type: "array", items: toJsonSchema(n.items, false), ...(n.min ? { minItems: n.min } : {}), ...(n.max !== undefined ? { maxItems: n.max } : {}) }),
-  object: (n) => ({ type: "object", properties: Object.fromEntries(Object.entries(n.fields).map(([k, f]) => [k, toJsonSchema(f, false)])), ...(n.required ? { required: n.required } : {}) }),
-  map: (n) => ({ type: "object", additionalProperties: toJsonSchema(n.values, false), ...propertyNames(n) }),
-  union: (n) => ({ anyOf: n.variants.map((v) => toJsonSchema(v, false)) }),
-};
+export const toJsonSchema = (n = SCHEMA, top = true) => schemaToJsonSchema(n, top, { noControlPattern: NO_CONTROL_PATTERN });
 
 // Snapshot of a live run cancelled by a hard off (`pause --now`), kept on the pause entry so `resume` can requeue it.
 export const STOPPED_RUN = obj({

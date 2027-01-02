@@ -462,7 +462,6 @@ test("legacy parsing fills each missing idle limit independently", () => {
   }
 });
 
-<<<<<<< HEAD
 test("coreContracts: repo-home lists of nonempty globs with empty defaults (#2835 AC-1)", () => {
   assert.equal(scopeOf("coreContracts"), "repo");
   assert.equal(homeOf("coreContracts"), "repo");
