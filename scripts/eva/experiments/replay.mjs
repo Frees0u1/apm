@@ -207,7 +207,15 @@ function parseWorker(stdout) {
 export function normalizeCommands(commands) {
   const str = (v) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const checks = Array.isArray(commands?.checks) ? commands.checks.map(str).filter((v) => v !== null) : [];
-  return { setup: str(commands?.setup), checks, test: str(commands?.test) };
+  return { setup: str(commands?.setup), checks, test: str(commands?.test), coverage: normalizeCoverage(commands?.coverage) };
+}
+
+// `commands.coverage` as { command, lcov }, or null. The LCOV path must be a relative path with no `..` segment.
+function normalizeCoverage(cov) {
+  const command = typeof cov?.command === "string" ? cov.command.trim() : "";
+  const lcov = typeof cov?.lcov === "string" ? cov.lcov.trim() : "";
+  if (!command || !lcov || path.isAbsolute(lcov) || path.win32.isAbsolute(lcov) || lcov.split(/[\\/]/).includes("..")) return null;
+  return { command, lcov };
 }
 
 // Exit codes of a shell whose child ended by a signal (128 + signal): SIGABRT (V8 heap abort), SIGKILL (out of memory), SIGXCPU
@@ -236,6 +244,39 @@ async function runCommands(ctx, c, { repo, env, tmp, cut }) {
   return { status: "notFound" };
 }
 
+// Runs setup, then the coverage command, in the clone, then the coverage-gaps worker on the clone files and the LCOV file.
+// A failing coverage command is no finding: failing tests can still write the LCOV. Only the LCOV counts. No LCOV, or an LCOV whose
+// real path leaves the clone, is unreplayable (detector-error) and never a miss.
+async function runCoverage(ctx, c, { repo, env, tmp, cut }) {
+  const { setup, coverage } = ctx.commands;
+  const cmdEnv = { ...env, TMPDIR: tmp, TMP: tmp, TEMP: tmp };
+  const cmds = [...(setup ? [{ kind: "setup", command: setup }] : []), { kind: "coverage", command: coverage.command }];
+  for (const { kind, command } of cmds) {
+    allowed(ctx);
+    const r = await runChild(ctx, "sh", ["-c", command], { cwd: repo, env: cmdEnv, repoCommand: true });
+    if (cut(r)) return cut(r);
+    if (r.code === null) return { status: "unstable", reason: "command-error" };
+    const limit = SIGNAL_EXIT_LIMITS[r.code];
+    if (limit) return { status: "unreplayable", reason: "budget", limit };
+    if (kind === "setup" && r.code !== 0) return { status: "unreplayable", reason: "setup-failed" };
+  }
+  let lcov;
+  try {
+    const realRepo = fs.realpathSync(repo);
+    lcov = fs.realpathSync(path.resolve(repo, coverage.lcov));
+    if (!lcov.startsWith(realRepo + path.sep) || !fs.statSync(lcov).isFile()) return { status: "unreplayable", reason: "detector-error" };
+  } catch {
+    return { status: "unreplayable", reason: "detector-error" };
+  }
+  allowed(ctx);
+  const args = [WORKER, JSON.stringify({ detector: c.environment.detector.id, root: repo, revision: c.base, repository: c.repository, lcov })];
+  const w = await runChild(ctx, process.execPath, args, { cwd: repo, env });
+  if (cut(w)) return cut(w);
+  const parsed = parseWorker(w.stdout);
+  if (parsed?.ok !== true) return { status: "unreplayable", reason: "detector-error" };
+  return classifyAttempt({ detector: c.environment.detector.id, ref: c.input.ref }, parsed);
+}
+
 // One attempt: a fresh clone, a detached checkout of `base` with hooks off, then one worker child (a detector) or the repository
 // commands (a failures case). The scratch folder is removed in `finally`, also after an error or an abort.
 async function attempt(ctx, c) {
@@ -262,6 +303,7 @@ async function attempt(ctx, c) {
     if (checkout.code !== 0) return { status: "unreplayable", reason: "base-unavailable" };
     allowed(ctx);
     if (isFailures(c)) return await runCommands(ctx, c, { repo, env, tmp, cut });
+    if (isCoverage(c)) return await runCoverage(ctx, c, { repo, env, tmp, cut });
     const args = [WORKER, JSON.stringify({ detector: c.environment.detector.id, root: repo, revision: c.base, repository: c.repository })];
     const w = await runChild(ctx, process.execPath, args, { cwd: repo, env });
     if (cut(w)) return cut(w);
@@ -286,12 +328,15 @@ function removeScratch(ctx, scratch) {
 // A source with classes needs a class: a 1.0 case has none, so it is "unknown" and replay refuses it.
 const replayableCase = (c) => replayable({ detector: c.environment.detector.id, input: c.input.kind, class: c.class ?? "unknown" });
 const isFailures = (c) => c.environment.detector.id === FAILURES_ID;
+const isCoverage = (c) => c.environment.detector.id === "coverage-gaps";
 
 // The reason a case has no attempt, or null. A failures case with no plain check and no test command has nothing to run.
+// A coverage-gaps case with no `commands.coverage` has nothing to run either.
 function notReplayable(c, cmds) {
   const why = replayableCase(c);
   if (why) return why;
-  return isFailures(c) && cmds.checks.length === 0 && !cmds.test ? "command-missing" : null;
+  if (isFailures(c) && cmds.checks.length === 0 && !cmds.test) return "command-missing";
+  return isCoverage(c) && !cmds.coverage ? "command-missing" : null;
 }
 
 // Writes replay.json. The gate and the signal are asked again just before the rename, so a revocation or an abort during the

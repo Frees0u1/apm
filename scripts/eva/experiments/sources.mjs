@@ -7,6 +7,7 @@ import { COLLECTOR_ID as FAILURES_ID } from "../failures.mjs";
 export const REPLAYABLE_SOURCES = Object.freeze([
   Object.freeze({ detector: "doc-links", input: "eva.sample" }),
   Object.freeze({ detector: "eslint-suppressions", input: "eva.sample" }),
+  Object.freeze({ detector: "coverage-gaps", input: "eva.sample" }),
   Object.freeze({ detector: FAILURES_ID, input: "eva.failure", classes: Object.freeze(["ci-unresolved"]) }),
 ]);
 

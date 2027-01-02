@@ -67,7 +67,7 @@ async function readCommands(root, env) {
     const [{ loadConfig }, { checkEntries }] = await Promise.all([import("../../workflow/lib/config.mjs"), import("../../shared/config-schema.mjs")]);
     const config = loadConfig(root, { env });
     const checks = checkEntries(config.checks).filter((e) => e.paths === null).map((e) => e.command);
-    return { setup: config.commands?.setup, checks, test: config.commands?.test };
+    return { setup: config.commands?.setup, checks, test: config.commands?.test, coverage: config.commands?.coverage };
   } catch {
     return {};
   }
