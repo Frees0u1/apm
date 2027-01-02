@@ -82,6 +82,7 @@ export default {
     "kit.decision.handback.suggest.label": "使用 Agent {agentId}",
     "kit.decision.handback.suggestTitled.label": "使用 Agent {agentId}（{title}）",
     "kit.decision.handback.suggest.effect": "在 #{issue} 的 worktree 中工作的 Agent {agentId} 将成为 implementer 并处理等待事件",
+    // 仅用于旧版已存储的 `kind: "quota"` 决策卡片渲染。
     "kit.decision.quota.question": "{provider} 的每周额度已使用 {quota}。是否暂停至重置？",
     "kit.decision.quota.questionUntil": "{provider} 的每周额度已使用 {quota}，将于 {until} 重置。是否暂停至重置？",
     "kit.decision.quota.pause.label": "暂停 {provider}",

@@ -24,7 +24,7 @@ import { readBinding, bindAgent, postEvent, setRefusal } from "../workflow/lib/e
 import { mergePr } from "../workflow/lib/engine/merge.mjs";
 import { outsideBlockedStep } from "../workflow/lib/engine/outside-blocked.mjs";
 import { liveInboxPart, panelState } from "../workflow/lib/engine/panel.mjs";
-import { writeUsage, normalizeUsage, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
+import { writeUsage, normalizeUsage } from "../workflow/lib/engine/quota.mjs";
 import { QUOTA_HANDOFF_AFTER_MS, quotaWaitStep } from "../workflow/lib/engine/quota-waits.mjs";
 import { openFollowUpMissingCard } from "../workflow/lib/engine/follow-up-missing.mjs";
 import { addFollowUp } from "../workflow/lib/engine/follow-ups.mjs";
@@ -398,31 +398,46 @@ test("AC-5: describeDecision CLI line and GitHub decision comments stay English"
   assert.doesNotMatch(posted[0].body, /阻塞|搁置/);
 });
 
-// Helpers for the remaining engine decision card builders.
+// Legacy stored `kind: "quota"` cards (no longer opened by quota.mjs, kept in catalogs for stored decisions).
 function openQuotaCards(t) {
   const dir = makeDir(t);
-  const engine = makeEngine(dir, {
-    config: {
-      root: dir,
-      maintainers: ["alice"],
-      branchPrefix: "agent/issue-",
-      dispatch: { provider: "claude", providers: ["claude", "codex"], roles: { implementer: ["claude", "codex"] } },
-      quota: { enabled: true, weeklyAskPercent: 90 },
-    },
-  });
-  const usage = {
-    at: new Date(T0).toISOString(),
-    providers: {
-      claude: {
-        windows: [{ id: "7d", label: "7d", usedPct: 95, resetsAt: "2026-12-30T00:00:00.000Z" }],
-      },
-      codex: {
-        windows: [{ id: "7d", label: "7d", usedPct: 92, resetsAt: null }],
-      },
-    },
+  const engine = makeEngine(dir);
+  const makeLegacy = (provider, quota, until) => {
+    const { decision } = requestDecision(engine.state, {
+      kind: "quota",
+      key: `quota:${provider}@${until ?? "no-reset"}`,
+      target: `provider-${provider}`,
+      ref: null,
+      maintainerOnly: true,
+      question: `${provider} is at ${quota} of its weekly quota${until ? `, reset ${until}` : ""}. Pause it until the reset?`,
+      questionMsg: until
+        ? { key: "kit.decision.quota.questionUntil", vars: { provider, quota, until } }
+        : { key: "kit.decision.quota.question", vars: { provider, quota } },
+      facts: { quota },
+      options: [
+        {
+          id: "pause", label: `Pause ${provider}`, labelMsg: { key: "kit.decision.quota.pause.label", vars: { provider } },
+          effect: `${provider} starts no new runs until ${until ?? "you resume it"}; running work finishes`,
+          effectMsg: until
+            ? { key: "kit.decision.quota.pauseUntil.effect", vars: { provider, until } }
+            : { key: "kit.decision.quota.pause.effect", vars: { provider } },
+          maintainerOnly: true,
+        },
+        {
+          id: "continue", label: "Keep using it", labelMsg: { key: "kit.decision.quota.continue.label" },
+          effect: "nothing changes; asked again only after the weekly reset",
+          effectMsg: { key: "kit.decision.quota.continue.effect" },
+          maintainerOnly: true,
+        },
+      ],
+      context: { provider, until },
+    }, T0);
+    return { provider, card: readDecision(engine.state, decision.id) };
   };
-  const opened = weeklyQuotaAsks(engine, usage, T0);
-  return opened.map((x) => ({ provider: x.provider, card: readDecision(engine.state, x.decision) }));
+  return [
+    makeLegacy("claude", "7d 95%", "2026-12-30T00:00:00Z"),
+    makeLegacy("codex", "7d 92%", null),
+  ];
 }
 
 async function openQuotaHandoffCards(t) {

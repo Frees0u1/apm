@@ -53,7 +53,7 @@ import { attentionRuns, normalizeQueued, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
 import { snapshotReadMaxAgeMs } from "../../../shared/snapshot-age.mjs";
-import { isLongWindow, poolOfWindow, quotaCheck, quotaSettingsFor, quotaThresholdsFor, readUsage, readUsageHistory, usageFor } from "./quota.mjs";
+import { poolOfWindow, quotaCheck, quotaSettingsFor, quotaThresholdsFor, readUsage, readUsageHistory, usageFor, windowLimit } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
@@ -183,7 +183,7 @@ function gate(config, usage, targets, now, recoveryStatus) {
     if (recovery.hard) return { ...recovery, pausePercent: null };
     const s = quotaSettingsFor(config, t);
     if (!s.enabled) return { available: true, detail: "guard off", pausePercent: null, resetsAt: null };
-    const c = quotaCheck(config, usage, t, s.pausePercent, now);
+    const c = quotaCheck(config, usage, t, s.pausePercent, { now, weeklyPct: s.weeklyAskPercent });
     return { available: !c.over, detail: c.detail, pausePercent: s.pausePercent, resetsAt: c.resetsAt };
   });
   const open = st.find((s) => s.available);
@@ -206,13 +206,13 @@ function quietBlock(quiet, config, dir, now) {
 }
 
 // The windows the quota gate refuses: for each participating target with the guard on, the windows that target sees
-// (usageFor) that quotaCheck's rule marks over (a weekly window at 100%, any other at the target's pause threshold).
+// (usageFor) that quotaCheck's rule marks over (a weekly window at weeklyAskPercent, any other at pausePercent).
 function blockedWindows(config, usage, targets, now) {
   const blocked = new Set();
   for (const t of targets) {
     const s = quotaSettingsFor(config, t);
     if (!s.enabled) continue;
-    for (const w of usageFor(config, usage, t, now)?.windows ?? []) if (isLongWindow(w) ? w.usedPct >= 100 : w.usedPct >= s.pausePercent) blocked.add(w);
+    for (const w of usageFor(config, usage, t, now)?.windows ?? []) if (w.usedPct >= windowLimit(config, t, w, s.pausePercent, s.weeklyAskPercent)) blocked.add(w);
   }
   return blocked;
 }

@@ -83,6 +83,7 @@ export default {
     "kit.decision.handback.suggest.label": "Use agent {agentId}",
     "kit.decision.handback.suggestTitled.label": "Use agent {agentId} ({title})",
     "kit.decision.handback.suggest.effect": "agent {agentId}, working in the worktree of #{issue}, becomes the implementer and takes the waiting events",
+    // Legacy-only: kept so stored `kind: "quota"` decisions from older engines still render.
     "kit.decision.quota.question": "{provider} is at {quota} of its weekly quota. Pause it until the reset?",
     "kit.decision.quota.questionUntil": "{provider} is at {quota} of its weekly quota, reset {until}. Pause it until the reset?",
     "kit.decision.quota.pause.label": "Pause {provider}",

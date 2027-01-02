@@ -3,8 +3,8 @@
 //                        Reply / Give up; the answer is posted, lifts the engine's Blocked and wakes the worker (asks.mjs)
 //   implementer-handoff  move an issue's implementer to another model (maintainer-only; the supervisor may recommend)
 //   stalled              a recorded stall (stalls.json): retry or hold (the supervisor or the maintainer answers)
-//   quota                a provider's weekly window at quota.weeklyAskPercent: pause it until the reset, or continue
-//                        (maintainer-only; quota.mjs weeklyQuotaAsks)
+//   quota                legacy only: replaced by the engine's weekly quota pause in quota.mjs; open cards from older
+//                        engines are dismissed on tick (kept in DECISION_KINDS for stored decisions)
 //   quota-handoff        a run that has waited 2 hours for quota while another provider of its role has quota: move it
 //                        there or keep waiting (maintainer-only; quota-waits.mjs)
 // At most one decision is open per target (issue or PR) and kind: a newer request supersedes the older one, which is

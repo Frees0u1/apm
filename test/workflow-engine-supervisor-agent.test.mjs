@@ -17,7 +17,7 @@ import * as runs from "../workflow/lib/engine/runs.mjs";
 import { handoffTargets } from "../workflow/lib/engine/control.mjs";
 import { panelState } from "../workflow/lib/engine/panel.mjs";
 import { BRIEF_RETRY_BASE_MS, BRIEF_RETRY_MAX, answerSupervisorPermission, briefSupervisor, brokerSupervisor, findSupervisor, supervisorBrief, supervisorChoice, pinnedChoice } from "../workflow/lib/engine/supervisor-agent.mjs";
-import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus, weeklyQuotaAsks } from "../workflow/lib/engine/quota.mjs";
+import { formatQuota, normalizeUsage, readUsage, syncManualQuotaPauses, syncQuotaPauses, usageFor, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
 import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { allSignals, enqueue, pendingSignals, permissionKey } from "../workflow/lib/engine/signals.mjs";
 import { writeSnapshot } from "../workflow/lib/engine/snapshot.mjs";
@@ -476,33 +476,37 @@ test("quota: weekly 99% is advisory, while an exhausted weekly window stops disp
       { id: "weekly", label: "Weekly", usedPct: week, resetsAt: "2026-12-10T10:00:00Z" },
     ] }],
   }, T0);
-  // Weekly 99%, session 60%: no pause, new work may start, the detail still names both windows.
-  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0), []);
-  assert.deepEqual(usageProviderStatus(engine.config, weekly(99), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 99%", window: null, percent: null, threshold: null, resetsAt: null });
-  assert.equal(usageProviderStatus(engine.config, weekly(99.9), T0)("claude").available, true, "display rounding must not create an early wall");
-  const exhausted = usageProviderStatus(engine.config, weekly(100), T0);
-  assert.equal(exhausted("claude").available, false);
-  assert.equal(exhausted("claude", { startWork: true }).available, false);
-  assert.match(exhausted("claude").detail, /Weekly 100% >= 100%/);
-  assert.deepEqual(weeklyQuotaAsks(engine, weekly(100), T0), []);
-  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(100), T0).map((p) => p.action), ["pause"]);
+  // Weekly 97%, session 60%: under weeklyAskPercent (98), no pause, new work may start, detail names both windows.
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(97), T0), []);
+  assert.deepEqual(usageProviderStatus(engine.config, weekly(97), T0)("claude", { startWork: true }), { available: true, detail: "Session 60%, Weekly 97%", window: null, percent: null, threshold: null, resetsAt: null });
+  assert.equal(usageProviderStatus(engine.config, weekly(97.9), T0)("claude").available, true, "display rounding must not create an early wall");
+  // At weeklyAskPercent (98): admission refuses and syncQuotaPauses writes an engine pause until the weekly reset.
+  const atWeekly = usageProviderStatus(engine.config, weekly(98), T0);
+  assert.equal(atWeekly("claude").available, false);
+  assert.equal(atWeekly("claude", { startWork: true }).available, false);
+  assert.match(atWeekly("claude").detail, /Weekly 98% >= 98%/);
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(98), T0).map((p) => p.action), ["pause"]);
   assert.equal(store.runtime().find((e) => e.kind === "pause").until, "2026-12-10T10:00:00.000Z");
-  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(100), T0), []);
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(98), T0), []);
   assert.deepEqual(syncQuotaPauses(engine.config, store, null, T0), [], "unknown usage must not clear the wall");
-  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(99), T0).map((p) => p.action), ["clear"]);
+  assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(97), T0).map((p) => p.action), ["clear"]);
   // The session window still pauses.
   assert.deepEqual(syncQuotaPauses(engine.config, store, weekly(50, 99), T0).map((p) => p.action), ["pause"]);
   store.removeRuntime((e) => e.kind === "pause", { by: "test", reason: "reset" });
-  // Under 98% weekly: no ask. At 98%: one maintainer-only decision, not asked again for the same reset.
-  assert.deepEqual(weeklyQuotaAsks(engine, weekly(97), T0), []);
-  const [ask] = weeklyQuotaAsks(engine, weekly(98), T0);
-  assert.equal(ask.provider, "claude");
-  const d = decisions.readDecision(dir, ask.decision);
-  assert.equal(d.kind, "quota");
-  assert.equal(d.maintainerOnly, true);
-  assert.deepEqual(d.options.map((o) => o.id), ["pause", "continue"]);
-  assert.deepEqual(weeklyQuotaAsks(engine, weekly(99), T0), []);
-  // `pause` writes a maintainer's pause until the weekly reset; an agent's answer is refused.
+  // Legacy `kind: "quota"` card answered before upgrade still applies: `pause` writes a maintainer pause, agent answer refused.
+  const { decision: d } = decisions.requestDecision(dir, {
+    kind: "quota",
+    key: "quota:claude@2026-12-10T10:00:00Z",
+    target: "provider-claude",
+    ref: null,
+    maintainerOnly: true,
+    question: "claude is at Weekly 98% of its weekly quota, reset 2026-12-10T10:00:00Z. Pause it until the reset?",
+    options: [
+      { id: "pause", label: "Pause claude", effect: "pauses claude", maintainerOnly: true },
+      { id: "continue", label: "Keep using it", effect: "nothing changes", maintainerOnly: true },
+    ],
+    context: { provider: "claude", until: "2026-12-10T10:00:00Z" },
+  }, T0);
   applyDecision(engine, { ...d, answer: { option: "pause", by: "supervisor", fromAgent: true } }, { authorized: false, now: T0 });
   assert.equal(store.runtime({ kind: "pause" }).length, 0);
   applyDecision(engine, { ...d, answer: { option: "pause", by: "maint" } }, { authorized: true, now: T0 });
