@@ -125,6 +125,16 @@ test("AC-2 (#2942): no LCOV written, an LCOV that is no file, or an LCOV that le
     assert.deepEqual(kinds(result), ["unreplayable:detector-error"], coverage.command);
     assert.ok(result.cases.every((c) => c.outcome !== "missed"));
   }
+  // An LCOV file that exists but holds no usable record of the case file is no proof that the gap is absent: unreplayable, not missed.
+  const unusable = [
+    { command: "mkdir -p out && : > out/e.info", lcov: "out/e.info" },
+    { command: "mkdir -p out && printf 'SF:other/x.mjs\\nend_of_record\\n' > out/e.info", lcov: "out/e.info" },
+    { command: "mkdir -p out && printf 'not lcov at all\\n' > out/e.info", lcov: "out/e.info" },
+  ];
+  for (const coverage of unusable) {
+    const { result } = await run({ commands: { coverage } });
+    assert.deepEqual(kinds(result), ["unreplayable:detector-error"], coverage.command);
+  }
   // A worker that cannot read the LCOV or that fails is detector-error too.
   const fail = (cmd, args, opts) => (cmd === process.execPath ? realSpawn(process.execPath, ["-e", "process.exit(1)"], opts) : realSpawn(cmd, args, opts));
   assert.deepEqual(kinds((await run({ spawn: fail })).result), ["unreplayable:detector-error"]);

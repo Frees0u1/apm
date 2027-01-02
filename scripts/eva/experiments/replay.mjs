@@ -269,7 +269,7 @@ async function runCoverage(ctx, c, { repo, env, tmp, cut }) {
     return { status: "unreplayable", reason: "detector-error" };
   }
   allowed(ctx);
-  const args = [WORKER, JSON.stringify({ detector: c.environment.detector.id, root: repo, revision: c.base, repository: c.repository, lcov })];
+  const args = [WORKER, JSON.stringify({ detector: c.environment.detector.id, root: repo, revision: c.base, repository: c.repository, lcov, target: c.input.path })];
   const w = await runChild(ctx, process.execPath, args, { cwd: repo, env });
   if (cut(w)) return cut(w);
   const parsed = parseWorker(w.stdout);
