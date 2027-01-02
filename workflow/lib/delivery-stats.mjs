@@ -102,7 +102,7 @@ const VERDICTS = ["pass", "fail"];
 const isVerdict = (r) => r.role === "verifier" && VERDICTS.includes(r.result?.status);
 const isPlanned = (r) => r.role === "planner" && r.result?.status === "planned";
 const CLASSES = ["planner", "implementer", "reviewer", "verifier"];
-const newRow = (role, provider, model) => ({ role, provider, model, runs: 0, costUsd: null, unpriced: false, _prs: new Set(), _m: { merged: 0, shared: 0, fp: 0, rw: 0, rounds: 0, plans: 0, pfp: 0, pn: 0, prw: 0, reviews: 0, findings: 0, ver: 0, blocking: 0, blockingN: 0, fv: 0, fvn: 0 } });
+const newRow = (role, provider, model) => ({ role, provider, model, runs: 0, costUsd: null, unpriced: false, _prs: new Set(), _m: { fixed: 0, rejected: 0, open: 0, unknown: 0, merged: 0, shared: 0, fp: 0, rw: 0, rounds: 0, plans: 0, pfp: 0, pn: 0, prw: 0, reviews: 0, findings: 0, ver: 0, blocking: 0, blockingN: 0, fv: 0, fvn: 0 } });
 
 // The row table: get(role, provider, model), keyOf(record), which keys a record by the main model of all its joined
 // transcripts, and providerOf(record, transcript), the one provider rule for both.
@@ -144,6 +144,30 @@ function addCost(row, cost, perModel = false) {
   else if (perModel) row.unpriced = true;
 }
 
+// The outcome counts of a record: from the full `findingOutcomes` array (source records) or the compact `outcomes` object
+// (projection rows). Null for a legacy record that has neither: its result is unknown.
+function outcomeCounts(r) {
+  const c = { fixed: 0, rejected: 0, open: 0 };
+  if (Array.isArray(r.findingOutcomes)) {
+    for (const o of r.findingOutcomes) if (o && Object.hasOwn(c, o.status)) c[o.status]++;
+    return c;
+  }
+  const o = r.outcomes;
+  if (!o || typeof o !== "object") return null;
+  for (const k of Object.keys(c)) c[k] = Number.isSafeInteger(o[k]) && o[k] >= 0 ? o[k] : 0;
+  return c;
+}
+
+// Adds the outcomes of a record, or `unknownN` to unknown when the record has none.
+function addOutcomes(m, r, unknownN) {
+  const c = outcomeCounts(r);
+  if (!c) {
+    m.unknown += unknownN;
+    return;
+  }
+  for (const k of Object.keys(c)) m[k] += c[k];
+}
+
 // The figures of one record in the window.
 function addRunFigures(row, r) {
   const m = row._m;
@@ -153,9 +177,11 @@ function addRunFigures(row, r) {
   if (r.role === "reviewer") {
     m.reviews++;
     m.findings += findingsOf(r);
+    addOutcomes(m, r, findingsOf(r));
   }
   if (!isVerdict(r)) return;
   m.ver++;
+  if (r.result.status === "fail") addOutcomes(m, r, Number.isSafeInteger(r.blocking) && r.blocking >= 0 ? r.blocking : 0);
   if (Number.isSafeInteger(r.blocking) && r.blocking >= 0) {
     m.blocking += r.blocking;
     m.blockingN++;
@@ -206,8 +232,9 @@ export function roleModelRows(runs, pairs, transcripts, { since, until }) {
     const c = row.costUsd;
     if (row.role === "planner") return { ...row, plans: m.plans, costPerPlan: per(c, m.plans), firstPass: rate(m.pfp, m.pn), rework: rate(m.prw, m.pn) };
     if (row.role === "implementer") return { ...row, prs: _prs.size, merged: m.merged, sharedPrs: m.shared, firstPass: rate(m.fp, m.merged), rework: rate(m.rw, m.merged), reviseRounds: m.rounds, costPerMerged: per(c, m.merged) };
-    if (row.role === "reviewer") return { ...row, reviews: m.reviews, findings: m.findings, findingsPerReview: rate(m.findings, m.reviews), costPerFinding: per(c, m.findings) };
-    if (row.role === "verifier") return { ...row, verifications: m.ver, blocking: m.blocking, blockingN: m.blockingN, firstVerdictFail: rate(m.fv, m.fvn), costPerBlocking: per(c, m.blocking) };
+    const quality = { outcomes: { fixed: m.fixed, rejected: m.rejected, open: m.open, unknown: m.unknown }, acceptedRate: rate(m.fixed, m.fixed + m.rejected) };
+    if (row.role === "reviewer") return { ...row, reviews: m.reviews, findings: m.findings, findingsPerReview: rate(m.findings, m.reviews), costPerFinding: per(c, m.findings), ...quality };
+    if (row.role === "verifier") return { ...row, verifications: m.ver, blocking: m.blocking, blockingN: m.blockingN, firstVerdictFail: rate(m.fv, m.fvn), costPerBlocking: per(c, m.blocking), ...quality };
     return row;
   });
   return out.sort((a, b) => ROLE_ORDER.indexOf(a.role) - ROLE_ORDER.indexOf(b.role) || a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));

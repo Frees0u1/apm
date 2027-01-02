@@ -204,6 +204,27 @@ test("byRoleModel: planner, implementer, reviewer and verifier figures on one fi
   assert.deepEqual([ver.verifications, ver.blocking, ver.blockingN, ver.firstVerdictFail, ver.costPerBlocking], [2, 2, 1, { rate: 1, n: 1 }, 0.0625]);
 });
 
+test("byRoleModel: accepted rate counts fixed and rejected only; open and unknown stay out; a row with no sample gives null", () => {
+  const o = (...s) => s.map((status) => ({ status }));
+  const runs = [
+    rec("r1", "reviewer", "claude", "opus", T0 + 1e6, { result: { status: "reviewed", findings: [{}, {}, {}, {}] }, findingOutcomes: o("fixed", "fixed", "rejected", "open") }),
+    rec("r2", "reviewer", "claude", "opus", T0 + 2e6, { result: { status: "reviewed", findings: [{}, {}] } }),
+    rec("r3", "reviewer", "codex", "gpt-a", T0 + 3e6, { result: { status: "reviewed", findings: [{}] }, outcomes: { fixed: 0, rejected: 0, open: 1 } }),
+    rec("v1", "verifier", "claude", "opus", T0 + 4e6, { result: { status: "fail" }, blocking: 3 }),
+    rec("v2", "verifier", "claude", "opus", T0 + 5e6, { result: { status: "pass" } }),
+  ];
+  const rs = rows(runs, [], []);
+  const rev = pick(rs, "reviewer", "claude", "opus");
+  assert.deepEqual(rev.outcomes, { fixed: 2, rejected: 1, open: 1, unknown: 2 });
+  assert.deepEqual(rev.acceptedRate, { rate: 0.667, n: 3 });
+  const zero = pick(rs, "reviewer", "codex", "gpt-a");
+  assert.deepEqual(zero.outcomes, { fixed: 0, rejected: 0, open: 1, unknown: 0 });
+  assert.deepEqual(zero.acceptedRate, { rate: null, n: 0 });
+  const ver = pick(rs, "verifier", "claude", "opus");
+  assert.deepEqual(ver.outcomes, { fixed: 0, rejected: 0, open: 0, unknown: 3 });
+  assert.deepEqual(ver.acceptedRate, { rate: null, n: 0 });
+});
+
 test("byRoleModel: a run counts for its main model, the cost of the other models goes to their rows, and the row costs add up", () => {
   const ts = fixtureTranscripts();
   const rs = rows(fixtureRuns(), ts);

@@ -968,6 +968,25 @@ test("reconcileHot retries sync:line and sync:dir on the next tick if syncPublic
   expectHot(dir, now);
 });
 
+test("the projection holds outcome counts only for a record with findingOutcomes, with no reason text", (t) => {
+  const dir = temp(t);
+  write(dir, today, `${event}\n`);
+  const os = [{ id: "a:f1", status: "fixed", reason: null }, { id: "a:f2", status: "rejected", reason: "secret reason", resolvedByRun: "z" }, { id: "a:f3", status: "open" }, { id: "a:f4", status: "weird" }];
+  write(dir, "runs/2026-12-20/a.json", JSON.stringify({ ...run, run: "a", findingOutcomes: os }));
+  write(dir, "runs/2026-12-20/b.json", JSON.stringify({ ...run, run: "b", findingOutcomes: [] }));
+  write(dir, "runs/2026-12-20/c.json", JSON.stringify({ ...run, run: "c" }));
+  assert.equal(updateActivity(dir), "published");
+  const read = readActivity(dir);
+  assert.equal(read.status, "valid");
+  const rows = Object.fromEntries(read.cache.runs.map(({ row }) => [row.run, row]));
+  assert.deepEqual(rows.a.outcomes, { fixed: 1, rejected: 1, open: 1 });
+  assert.deepEqual(rows.b.outcomes, { fixed: 0, rejected: 0, open: 0 });
+  assert.equal(Object.hasOwn(rows.c, "outcomes"), false);
+  assert.equal(JSON.stringify(rows).includes("secret reason"), false);
+  assert.equal(Object.hasOwn(rows.a, "findingOutcomes"), false);
+  rebuildMatches(dir);
+});
+
 test("the projection keeps a valid blocking count, drops an invalid one and leaves an absent one absent", (t) => {
   const dir = temp(t);
   write(dir, today, `${event}\n`);
