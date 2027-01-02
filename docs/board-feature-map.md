@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-170 views, 440 sites.
+171 views, 439 sites.
 
 ## Board
 
@@ -627,11 +627,21 @@ Component `PermissionCard` in `client/NeedsYou.tsx`.
 
 Component `CardDiscussButton` in `client/CardDiscussButton.tsx`.
 
-One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), at the right end of the action row or in the right slot next to the card's own action. It shows only when the board can open an agent.
+One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), rightmost in the one action row or in the right slot after the card's own action. It shows only when the board can open an agent.
 
 | Name | Kind |
 |---|---|
 | Needs you › Start discussion | control |
+
+## Needs you
+
+Component `ChoiceBubbles` in `client/ChoiceBubbles.tsx`.
+
+One pressable bubble per option on decision cards and question cards.
+
+| Name | Kind |
+|---|---|
+| Needs you › Choice bubble | control |
 
 ## Needs you
 
@@ -665,7 +675,6 @@ Component `DecisionCard` in `client/NeedsYou.tsx`.
 | Needs you › Cancel confirm | control |
 | Needs you › Add note | control |
 | Needs you › Reply other | control |
-| Needs you › Letter answer | control |
 | Needs you › Note | control |
 | Needs you › Send note | control |
 | Needs you › Cancel note | control |
@@ -677,7 +686,6 @@ Component `QuestionCard` in `client/NeedsYou.tsx`.
 
 | Name | Kind |
 |---|---|
-| Needs you › Question option | control |
 | Needs you › Custom answer | control |
 | Needs you › Send answer | control |
 | Needs you › Open question chat | control |

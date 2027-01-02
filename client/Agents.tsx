@@ -67,7 +67,7 @@ export function AgentsProvider(p: { items: { agents: LedgerAgentView[] }[]; supe
 }
 
 // The agents of one PR or issue card (current and past), merged and ordered; [] outside a provider.
-function useCardAgents(item: AgentCardTarget, activeOnly: boolean): { list: CardAgent[]; press(a: CardAgent): (() => void) | null } {
+export function useCardAgents(item: AgentCardTarget, activeOnly: boolean): { list: CardAgent[]; press(a: CardAgent): (() => void) | null } {
   const ctx = useContext(AgentsContext);
   return useMemo(() => {
     if (!ctx) return { list: [], press: () => null };

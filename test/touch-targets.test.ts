@@ -23,7 +23,7 @@ test("Phone controls use a real 44 by 44 layout box", () => {
       assert.match(body, /<Skeleton h=\{touch \? touchBox.minHeight : 36\}/);
     }
   }
-  assert.match(source("NeedsYou"), /<Btn .*label=\{letters.get/);
+  assert.match(source("ChoiceBubbles"), /touch \? \{ minHeight: touchBox\.minHeight \} : null/);
   assert.match(kit, /minHeight: touch \|\| p.full \? 44/);
   assert.match(kit, /touch && !p.shrink \? \{ minWidth: 44 \}/);
   assert.match(kit, /width: 36, height: 20/);

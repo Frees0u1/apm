@@ -29,7 +29,7 @@ function Shown({ waiting, visible }: { waiting: Waiting; visible: boolean }) {
   const enter = useEnter(visible, { reduceMotion, appear: true, distance: 4 });
   if (!enter.mounted) return null;
   return (
-    <Animated.View style={enter.style}>
+    <Animated.View style={[enter.style, { alignSelf: "flex-start" }]}>
       <View accessibilityLabel={`${waiting.label}. ${waiting.detail}`} {...{ title: waiting.detail }}>
         <Chip icon={waiting.icon} tone={c[TONE[waiting.tone]]} label={waiting.label} />
       </View>
