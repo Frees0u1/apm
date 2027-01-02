@@ -1,6 +1,7 @@
 // The Agents tab prototype's data (docs/design.md section 10): the line in each state the design shows, typed by the
 // client's own line types and the card avatar's CardAgent, so the fixtures cannot drift from what the view draws.
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
+import type { HostSample } from "../../shared/host-sample.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
 export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "brief-stale", "brief-queued", "history", "history-invalid", "lite", "planned", "planned-shut"] as const;
@@ -88,6 +89,17 @@ const live: LineData = {
 // engine running; `warnings`: Paused, Quota wait, Running, Permission ask and Awaiting approval; `backoff`: Backing off
 // on every plate (the GitHub rate limit); `engine`: the provider out for quota, Next: PR at merge.
 const min = 60_000;
+// The booth's host load (apm.host.sample): a Linux host with every metric; in `engine` a macOS host (one combined disk
+// rate); in `warnings` a host whose disk, network and disk-rate reads fail (those metrics are null and not shown).
+function hostFixture(state: AgentsState, now: number): HostSample {
+  const host: HostSample = { at: new Date(now).toISOString(), cpu: 42, memUsed: 11.4e9, memTotal: 16e9, diskFree: 120e9, netIn: 3.1e6, netOut: 0.4e6, ioRead: 1.2e6, ioWrite: 0.3e6, ioTotal: null };
+  const over: Partial<Record<AgentsState, Partial<HostSample>>> = {
+    engine: { cpu: 18, memUsed: 13.1e9, ioRead: null, ioWrite: null, ioTotal: 1.5e6 },
+    warnings: { diskFree: null, netIn: null, netOut: null, ioRead: null, ioWrite: null },
+  };
+  return { ...host, ...over[state] };
+}
+
 export function engineFeeds(state: AgentsState, now: number = Date.now()): Record<string, unknown> {
   const iso = (ms: number) => new Date(ms).toISOString();
   const quota = state === "engine";
@@ -137,9 +149,11 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
       handoff: [{ target: "codex", available: true, detail: null }, { target: "agy:gemini", available: false, detail: "paused: maintenance" }],
     }];
   }
+  const hostFeed = hostFixture(state, now);
   // An empty line: nothing runs, waits or queues.
   if (state === "empty") {
     return {
+      "apm.host.sample": hostFeed,
       "apm.engine.status": status,
       "apm.inbox": { repo: "acme/widgets", decisions: [], permissions: [], noVerdict: [], mergeQueue: null, error: null },
       "apm.runs": { repo: "acme/widgets", runs: [], runsTotal: 0, runsMore: 0, runsCursor: null, queued: [], error: null },
@@ -147,6 +161,7 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
     };
   }
   return {
+    "apm.host.sample": hostFeed,
     "apm.engine.status": status,
     "apm.inbox": { repo: "acme/widgets", decisions: [], permissions: [permission], noVerdict: [], mergeQueue, error: null },
     "apm.runs": { repo: "acme/widgets", runs, runsTotal: runs.length, runsMore: 0, runsCursor: null, queued: queuedJobs, error: null },

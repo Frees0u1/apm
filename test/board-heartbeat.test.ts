@@ -319,6 +319,7 @@ const SUBSCRIPTIONS: Record<string, PluginSubscriptionContract> = {
   sidebarSummary: contracts.sidebarSummary,
   machineFeed: contracts.machineFeed,
   lineChanged: contracts.lineChanged,
+  hostSample: contracts.hostSample,
   requestsFeed: contracts.requestsFeed,
   boardChanges: contracts.boardChanges,
 };
