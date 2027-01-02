@@ -1,8 +1,8 @@
 // The Settings layout (client/settings-layout.ts): levels, machine layers, change paths, secrets and the repository check.
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { ConfigKeyRow, ConfigKeys, ConfigView } from "../shared/panel.ts";
-import { changePathOf, configKeysKey, keysFor, keysLinked, machineGroups, machineLayerOf, placeOf, readOnly, rowsOfLevel, shownValue, uniqueRows } from "../client/settings-layout.ts";
+import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
+import { changePathOf, configKeysKey, keysFor, machineGroups, machineLayerOf, placeOf, rowsOfLevel, shownValue, uniqueRows } from "../client/settings-layout.ts";
 
 const row = (over: Partial<ConfigKeyRow> & { key: string }): ConfigKeyRow => ({
   value: 1, level: "machine", layer: "settings", file: "settings.yml", keyPath: over.key, home: "settings", change: "board", ...over,
@@ -44,8 +44,6 @@ test("change paths: PR, board home, override, hand edit, none; a kit default nam
   assert.equal(changePathOf(rows[5]), "profile");
   assert.equal(changePathOf(rows[6]), "override");
   assert.equal(changePathOf(rows[7]), "hand");
-  // Kit, Repository, hand-edit and unplaced rows have no write action of their own.
-  for (const i of [0, 1, 2, 7]) assert.equal(readOnly(rows[i]), true, rows[i].key);
 });
 
 test("a secret row shows Set or Not set and never the name behind it; an unset hand-edit key shows no value", () => {
@@ -56,15 +54,11 @@ test("a secret row shows Set or Not set and never the name behind it; an unset h
 });
 
 const keys = (repo: string, revision: string): ConfigKeys => ({ repo, revision, profile: null, rows: [], warnings: [], errors: [] });
-const view = (repo: string, revision: string) => ({ repo, revision }) as ConfigView;
 
-test("a late key read for another repository is dropped; controls link only when both reads carry one revision", () => {
+test("a late key read for another repository is dropped", () => {
   assert.equal(keysFor(keys("acme/other", "r1"), "acme/widgets"), undefined);
   assert.equal(keysFor(keys("Acme/Widgets", "r1"), "acme/widgets")?.revision, "r1");
-  assert.equal(keysLinked(keys("acme/widgets", "r1"), view("acme/widgets", "r1"), "acme/widgets"), true);
-  assert.equal(keysLinked(keys("acme/widgets", "r1"), view("acme/widgets", "r2"), "acme/widgets"), false);
-  assert.equal(keysLinked(keys("acme/widgets", "r1"), view("acme/other", "r1"), "acme/widgets"), false);
-  assert.equal(keysLinked(undefined, view("acme/widgets", "r1"), "acme/widgets"), false);
+  assert.equal(keysFor(undefined, "acme/widgets"), undefined);
 });
 
 test("the key read has one query per repository, under the configuration key that every refresh invalidates", () => {

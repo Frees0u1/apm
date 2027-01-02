@@ -45,7 +45,7 @@ function KeyRow({ row }: { row: ConfigKeyRow }) {
     <SettingRow label={row.key} mono wrapLabel
       badge={<Pill text={t("settings.key.pill", { level, layer: row.layer })} />}
       note={(
-        <View accessible accessibilityLabel={t("settings.key.rowA11y", { key: row.key, level, change })} style={{ gap: space[1] }}>
+        <View style={{ gap: space[1] }}>
           <Text selectable style={{ ...meta, fontFamily: MONO }}>{t("settings.key.where", { file: row.file, path: row.keyPath })}</Text>
           <Text style={meta}>{change}{row.note ? ` · ${row.note}` : ""}</Text>
         </View>

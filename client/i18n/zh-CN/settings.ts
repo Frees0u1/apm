@@ -407,7 +407,6 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.key.where": "{file} · {path}",
   "settings.key.what": "{repo} 的设置来源",
   "settings.key.pill": "{level} · {layer}",
-  "settings.key.rowA11y": "{key}，{level}，{change}",
   "settings.repo.label": "仓库",
   "settings.repo.a11y": "仓库 {repo}。更换",
   "settings.back": "返回",

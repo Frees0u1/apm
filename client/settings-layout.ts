@@ -2,11 +2,10 @@
 // level (Kit, Repository, This machine) and, on this machine, by layer; the change path of each row; and the check that a read
 // belongs to the repository on screen. Pure, so node tests it.
 import { sameName } from "../shared/helpers.mjs";
-import type { ConfigKeyRow, ConfigKeys, ConfigView } from "../shared/panel.ts";
+import type { ConfigKeyRow, ConfigKeys } from "../shared/panel.ts";
 import type { SettingsTarget } from "./screen-nav.ts";
 
 export type Level = ConfigKeyRow["level"];
-export const LEVELS: readonly Level[] = ["kit", "repo", "machine"];
 
 // The groups of This machine: the top-level settings (settings.yml, the host preferences and the local permission rules),
 // the repository's own part of settings.yml, the selected profile and the runtime overrides.
@@ -59,9 +58,6 @@ export function changePathOf(row: ConfigKeyRow): ChangePath {
   return row.home === "profile" ? "profile" : "settings";
 }
 
-// A row is writable from the board only on this machine and only through an existing control (Run settings, Board preferences).
-export const readOnly = (row: ConfigKeyRow) => row.level !== "machine" || row.change === "hand" || row.change === "none" || row.change === "pr";
-
 // What a row shows as its value: a secret shows only Set or Not set, never the value behind it.
 export type ShownValue = { kind: "secret"; state: "set" | "not set" } | { kind: "unset" } | { kind: "value"; value: unknown };
 export function shownValue(row: ConfigKeyRow): ShownValue {
@@ -70,13 +66,9 @@ export function shownValue(row: ConfigKeyRow): ShownValue {
   return { kind: "value", value: row.value };
 }
 
-// A key read counts only for the repository on screen. A late answer for another repository is dropped (the caller reads again),
-// and controls link to rows only when the value read (`config.get`) carries the same revision.
+// A key read counts only for the repository on screen. A late answer for another repository is dropped (the caller reads again).
 export function keysFor(keys: ConfigKeys | undefined, repo: string): ConfigKeys | undefined {
   return keys && sameName(keys.repo, repo) ? keys : undefined;
-}
-export function keysLinked(keys: ConfigKeys | undefined, view: ConfigView | undefined, repo: string): boolean {
-  return !!keysFor(keys, repo) && !!view && sameName(view.repo, repo) && view.revision === keys!.revision;
 }
 
 // The query key of the key list: under ["apm", "config"], so a refresh of the configuration reads it again.
