@@ -736,22 +736,23 @@ test("merge queue: the schema reads v2 entries and older payloads", () => {
   assert.equal(v1.prs[0]?.position, undefined);
 });
 
-test("merge queue: the hold card says approved only when the approval covers the current head", () => {
+test("merge queue: the hold card title is #n title, and the meta says approved only when the approval covers the current head", () => {
   const e = entry({ stage: "held", why: "blocked", needsYou: true });
-  assert.equal(holdTitle(e), "PR #7 approved, held: blocked");
+  assert.equal(holdTitle(e), "#7 Fix it");
+  assert.equal(holdTitle(e, "Fix the row"), "#7 Fix the row");
+  assert.equal(holdTitle(e, null), "#7");
+  assert.equal(holdMeta(e), "approved, held: blocked · #70");
   const stale = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: "bbbbbbb2222" });
-  assert.equal(holdTitle(stale), "PR #7 held: blocked");
-  assert.equal(holdMeta(stale), "approved bbbbbbb (stale) · #70");
+  assert.equal(holdMeta(stale), "held: blocked · approved bbbbbbb (stale) · #70");
   const none = entry({ stage: "held", why: "blocked", needsYou: true, approvedHead: null, approvedBy: null });
-  assert.equal(holdTitle(none), "PR #7 held: blocked");
-  assert.equal(holdMeta(none), "#70");
+  assert.equal(holdMeta(none), "held: blocked · #70");
 });
 
 test("merge queue: the hold card meta drops clears-when and the head, and keeps the issue only when there is one", () => {
   const held = entry({ stage: "held", why: "blocked", needsYou: true, clears: "the maintainer answers" });
-  assert.equal(holdMeta(held), "#70", "an approval of the current head is left to the title");
-  assert.equal(holdMeta({ ...held, issue: null }), "");
-  assert.equal(holdMeta({ ...held, issue: null, approvedHead: "bbbbbbb2222" }), "approved bbbbbbb (stale)");
+  assert.equal(holdMeta(held), "approved, held: blocked · #70");
+  assert.equal(holdMeta({ ...held, issue: null }), "approved, held: blocked");
+  assert.equal(holdMeta({ ...held, issue: null, approvedHead: "bbbbbbb2222" }), "held: blocked · approved bbbbbbb (stale)");
 });
 
 test("Needs you: the PR card meta is the reason and the issues, with no hold facts", () => {

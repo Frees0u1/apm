@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-168 views, 437 sites.
+169 views, 439 sites.
 
 ## Board
 
@@ -395,14 +395,14 @@ Component `PrPreviewList` in `client/ReviewBoard.tsx`.
 
 ## Machine page
 
-Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
+Component `ProfileMenu` in `client/ProvidersPanel.tsx`.
 
 | Name | Kind |
 |---|---|
-| Profile picker | view |
-| Machine page › Run settings | control |
-| Machine page › Active profile | control |
+| Machine page › Profile menu | control |
+| Machine page › Profile menu list | control |
 | Machine page › Profile choice | control |
+| Machine page › Run settings | control |
 
 ## Machine page
 
@@ -479,6 +479,16 @@ The footer has one row with two zones. Take over or hand back and Open PR are qu
 | Review sheet › Revise | control |
 | Review sheet › Send | control |
 | Review sheet › Cancel revise | control |
+
+## Review sheet
+
+Component `Summary` in `client/ReviewBoard.tsx`.
+
+The facts box names the checks result and the verifier verdict one time. The summary below it lists the checks only when a check failed or runs: failing checks first, then running ones, then passing ones. When every check passed, a quiet Details button opens and closes the list. The Latest verdict section shows only when the verifier comment adds findings (a failing or needs-user report, a passing report with Blocking or Nits items, or a custom comment), or as a translated word when the facts box has no Verifier chip.
+
+| Name | Kind |
+|---|---|
+| Review sheet › Check details | control |
 
 ## Review sheet images
 
@@ -584,6 +594,7 @@ Component `PrCard` in `client/NeedsYou.tsx`.
 | Name | Kind |
 |---|---|
 | Needs you › Review PR | control |
+| Needs you › Open review of an approved PR | control |
 
 ## Needs you
 
@@ -1153,7 +1164,7 @@ Component `AlreadyRunningBody` in `client/AlreadyRunningDialog.tsx`.
 
 Component `ApmConfigPage` in `client/ApmSettings.tsx`.
 
-The Run settings section of Settings.
+The Run settings section of Settings. Each row shows a plain label with the config key below it as a muted monospace line. The source badge does not show for a value from the kit default.
 
 | Name | Kind |
 |---|---|

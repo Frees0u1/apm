@@ -120,7 +120,7 @@ export const GROUPS = [
     controls: [["Cancel", '{t("common.cancel")}'], ["Save", '{t("followUp.editSchedule.saveA11y")}']],
   },
   { view: "PR preview", file: "ReviewBoard.tsx", component: "PrPreviewList", controls: [["Open PR on GitHub", '{t("review.snapshot.open", { n: p.number, title: p.title })}']] },
-  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProvidersPanel", sheets: [["Profile picker", '{t("engine.providers.title")}']], controls: [["Run settings", '{t("engine.providers.runSettingsA11y", { repo })}'], ["Active profile", '{t("engine.providers.profileLinkA11y", { profile: profile ?? t("engine.providers.noActiveProfile") })}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name })}']] },
+  { view: "Machine page", file: "ProvidersPanel.tsx", component: "ProfileMenu", controls: [["Profile menu", '{t("engine.providers.profileLinkA11y", { profile: name })}'], ["Profile menu list", '{t("engine.providers.profileMenu")}'], ["Profile choice", '{t("engine.providers.profilePickA11y", { name: n })}'], ["Run settings", '{t("engine.providers.runSettingsA11y", { repo: p.repo ?? "" })}']] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "AutoSwitch", controls: [["Auto switch", "{label}"]] },
   { view: "Machine page", file: "ProvidersPanel.tsx", component: "StateIndicator", controls: [["Provider state indicator", "{ind.a11y}"]] },
   { view: "Machine page", file: "QuotaThresholds.tsx", component: "ThresholdButtons", controls: [["Threshold (Session or Week)", '{t(FRONT_A11Y[field], { key: cardKey, value: values[field], source: sourceText(th.source[field], t, zone) })}']] },
@@ -139,6 +139,7 @@ export const GROUPS = [
       ["Send", '{t("review.sheet.sendA11y", { n: pr.number })}'],
       ["Cancel revise", '{t("review.sheet.cancelRevise")}'],    ],
   },
+  { view: "Review sheet", file: "ReviewBoard.tsx", component: "Summary", note: "The facts box names the checks result and the verifier verdict one time. The summary below it lists the checks only when a check failed or runs: failing checks first, then running ones, then passing ones. When every check passed, a quiet Details button opens and closes the list. The Latest verdict section shows only when the verifier comment adds findings (a failing or needs-user report, a passing report with Blocking or Nits items, or a custom comment), or as a translated word when the facts box has no Verifier chip.", controls: [["Check details", '{t(checksOpen ? "review.sheet.hideCheckDetailsA11y" : "review.sheet.showCheckDetailsA11y")}']] },
   { view: "Review sheet images", file: "PrImages.tsx", component: "Thumb", note: "The Images section of the review sheet shows the images of the full PR body, in body order, below the description and outside its 240-pixel clip. The images keep the groups of the body: a table shows as rows of cells under their column labels, and the other images as thumbnails under their heading. A thumbnail loads only while it is on screen. A thumbnail opens the image viewer. A failed image shows an error with Retry for that image only.", controls: [["Image thumbnail", "{name}"]] },
   { view: "Review sheet images", file: "PrImages.tsx", component: "LinkImage", controls: [["Image link", '{t("review.images.linkA11y", { name })}']] },
   { view: "Image viewer", file: "ImageViewer.tsx", component: "Glass", note: "The viewer opens over the review sheet on a thumbnail and starts at Fit. The buttons are Close, Previous, Next, Zoom out, Fit, 100% and Zoom in. Previous, Next and the arrow keys move between images in the order on screen. The top bar names the column and the row of a table image, and the group. Escape closes the viewer only. On a phone the picture fills the screen, a pinch zooms and a drag pans. Both button bars sit inside the safe area, and each button is at least 44 by 44 px and responds to a tap. Close returns focus to the thumbnail and keeps the sheet's scroll position.", controls: [["Viewer button", "{p.label}"]] },
@@ -165,7 +166,7 @@ export const GROUPS = [
     ],
   },
   { view: "Needs you", file: "NeedsYou.tsx", component: "FilterRow", controls: [["Filter chip", "{`${t(chip.labelKey)}, ${chip.count}`}"]] },
-  { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", '{t("needsYou.reviewPr", { n: it.pr })}']] },
+  { view: "Needs you", file: "NeedsYou.tsx", component: "PrCard", controls: [["Review PR", '{t("needsYou.reviewPr", { n: it.pr })}'], ["Open review of an approved PR", '{t("needsYou.openReviewOf", { n: it.pr })}']] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "MergeHoldCard", controls: [["Open review", '{t("needsYou.openReviewOf", { n: e.pr })}']] },
   { view: "Needs you", file: "NeedsYou.tsx", component: "FollowUpCard", controls: [["Report", '{t("needsYou.followUp.reportA11y", { title: it.followUp.title })}']] },
   {
@@ -314,7 +315,7 @@ export const GROUPS = [
   },
 
   // ── APM settings ─────────────────────────────────────────────
-  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", note: "The Run settings section of Settings.", controls: [["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
+  { view: "APM configuration", file: "ApmSettings.tsx", component: "ApmConfigPage", note: "The Run settings section of Settings. Each row shows a plain label with the config key below it as a muted monospace line. The source badge does not show for a value from the kit default.", controls: [["Discard", '{t("settings.apm.discardA11y")}'], ["Review and save", '{t("settings.apm.reviewA11y")}']] },
   {
     view: "Discard edits dialog", file: "ApmSettings.tsx", component: "DiscardEditsDialog", sheets: [["Discard edits dialog", '{t("settings.apm.discardTitle", { count: leaving?.n ?? 0 })}']],
     controls: [["Keep editing", '{t("settings.apm.keepEditing")}'], ["Discard", '{action ?? t("settings.apm.discardLeave")}']],

@@ -15,6 +15,7 @@ import {
   type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type SaveFile, type Source,
 } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
+import { rowLabel, showsSourceBadge } from "./setting-labels";
 import { useBoardTimeZone } from "./language";
 import { localDate } from "../shared/time-zone.mjs";
 import { AnchoredMenu, Banner, Btn, CommandRow, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
@@ -420,7 +421,7 @@ function OverridesStrip({ repo, view, toast, onChanged }: { repo: string; view: 
   return (
     <SettingGroup title={t("settings.apm.overrides")}>
       {entries.map((e) => (
-        <SettingRow key={e.id} label={e.key ?? ""} mono wrapLabel
+        <SettingRow key={e.id} {...rowLabel(e.key ?? "", t)} wrapLabel
           trailing={<Btn kind="quiet" label={t("settings.apm.remove")} a11y={t("settings.apm.removeA11y", { key: e.key ?? "" })} state={flight.busy(`rm:${e.id}`) ? "busy" : undefined} disabled={flight.busy(`rm:${e.id}`)}
             onPress={() => void flight.run(`rm:${e.id}`, () => release({ repo, id: e.id })).then((ran) => { if (ran) { toast.show(t("settings.apm.overrideRemoved"), { variant: "success" }); onChanged(); } }, (err) => toast.error(msg(err)))} />}>
           <Text style={{ fontSize: type.body.fontSize, lineHeight: type.body.lineHeight, color: c.foreground }}>{[runtimeWhat(e, t), untilText(e.until, now, t, timeZone), t("settings.apm.by", { name: e.by }), e.reason].filter(Boolean).join(" · ")}</Text>
@@ -463,8 +464,8 @@ function ValueRow({ row, gen, edit, onEdit, onMenu }: { row: ConfigRow; gen: num
     <SettingInput key={`${gen}:${showValue(row.value)}`} label={row.key} value={showValue(value)} mono={mono} onChangeText={(s) => onEdit(parseValue(s, row.key))} invalid={!!errors.length} />
   );
   return (
-    <SettingRow label={row.key} mono wrapLabel inline={bool && row.editable} error={errors.length ? errors.join("; ") : null}
-      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
+    <SettingRow {...rowLabel(row.key, t)} wrapLabel inline={bool && row.editable} error={errors.length ? errors.join("; ") : null}
+      badge={showsSourceBadge(row.source) ? <SourceBadge source={row.source} /> : undefined} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
       note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>{t("settings.apm.edited")}</Text> : null}>
       {control}
     </SettingRow>
@@ -488,8 +489,8 @@ function CapacityRow({ row, edit, onEdit, onMenu, onOverride }: { row: ConfigRow
     </Press>
   );
   return (
-    <SettingRow label={row.key} mono wrapLabel error={errors.length ? errors.join("; ") : null}
-      badge={<SourceBadge source={row.source} />} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
+    <SettingRow {...rowLabel(row.key, t)} wrapLabel error={errors.length ? errors.join("; ") : null}
+      badge={showsSourceBadge(row.source) ? <SourceBadge source={row.source} /> : undefined} trailing={<MenuTrigger label={t("settings.apm.moreFor", { key: row.key })} onOpen={onMenu} />}
       note={edited ? <Text style={{ fontSize: type.caption.fontSize, fontWeight: type.caption.fontWeight, color: c.foregroundMuted }}>{t("settings.apm.edited")}</Text> : null}>
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2], alignSelf: compact ? "stretch" : "flex-start" }}>
         <View role="group" accessibilityLabel={t("settings.apm.stepperGroup", { key: row.key, min })} style={{ flexDirection: "row", alignItems: "center", height: size, borderRadius: radius.control, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface0 }}>
