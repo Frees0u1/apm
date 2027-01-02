@@ -251,6 +251,17 @@ type Messages = {
   readonly "kit.panel.chips.until": string;
   readonly "kit.panel.chips.stoppedRuns": Plural;
   readonly "kit.panel.chips.resumes": string;
+  readonly "kit.panel.chips.pauseHostCpu": string;
+  readonly "kit.panel.chips.pauseHostLoad": string;
+  readonly "kit.panel.chips.pauseHostMemory": string;
+  readonly "kit.panel.chips.pauseHostBusy": string;
+  readonly "kit.panel.chips.pauseHostText": string;
+  readonly "kit.panel.chips.pauseQuota": string;
+  readonly "kit.panel.chips.pauseQuotaNone": string;
+  readonly "kit.panel.chips.pauseQuotaText": string;
+  readonly "kit.panel.chips.pauseManual": string;
+  readonly "kit.panel.chips.pausedBy": string;
+  readonly "kit.panel.chips.resumeManual": string;
   readonly "kit.panel.status.quota.unavailable": string;
   readonly "kit.panel.status.provider.pausedQuota": string;
   readonly "kit.panel.status.provider.paused": string;

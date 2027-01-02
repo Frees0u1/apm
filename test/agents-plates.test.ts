@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { booth as boothRaw, liveLine as liveLineRaw, plates as platesRaw } from "../client/agents-plates.ts";
 import { getLanguage, setLanguage, t } from "../client/i18n/index.ts";
 import type { LineData } from "../shared/agents-line.ts";
+import { boothChips } from "../shared/engine-chips.ts";
 import { laneGroups, type LaneIssue } from "../client/agents-line.ts";
 
 const plates = (s: Parameters<typeof platesRaw>[0], now: number) => platesRaw(s, now, t);
@@ -132,7 +133,10 @@ test("booth: word, tone and running for each engine state", () => {
   const b = (st: unknown) => booth(st as never, [], null, NOW);
   assert.deepEqual([b(status()).word, b(status()).tone, b(status()).running], ["Running", "ok", true]);
   const noNew = b(status({ pauses: [pause({ noNew: true })] }));
-  assert.deepEqual([noNew.word, noNew.tone, noNew.running], ["No new work", "warn", true]);
+  assert.deepEqual([noNew.word, noNew.tone, noNew.running], ["Not taking work", "warn", true]);
+  assert.equal(noNew.subtitle, "Maintainer paused · Resume by hand", "the booth head carries the subtitle");
+  assert.deepEqual(boothChips(noNew).map((x) => x.key), [], "no chip repeats the subtitle (no run is active here)");
+  assert.ok(noNew.facts.join(" ").includes("maintainer"), "the accessible facts keep every fact");
   const stopped = b(status({ pauses: [pause({ hard: true })] }));
   assert.deepEqual([stopped.word, stopped.tone, stopped.running], ["Off", "muted", false]);
   const paused = b(status({ pauses: [pause({ hard: true, until: at(30) })] }));
@@ -157,7 +161,7 @@ test("booth: quota pause names the provider, usage and resume time", () => {
 test("booth: the chips carry the facts as labels, with the tone for need of action", () => {
   const holds = [{ id: "h1", kind: "hold", at: at(-9), by: "m" }];
   const run = booth(status(), holds as never, false, NOW);
-  assert.deepEqual((run.chips ?? []).map((c) => [c.key, c.tone]), [["holds", "warn"], ["live", "warn"], ["tick", "muted"]]);
+  assert.deepEqual((run.chips ?? []).map((c) => [c.key, c.tone]), [["holds", "warn"], ["live", "warn"]]);
   const keys = (run.chips ?? []).map((c) => c.key);
   assert.equal(new Set(keys).size, keys.length);
   const quota = booth(status({ providers: [provider({
@@ -165,9 +169,11 @@ test("booth: the chips carry the facts as labels, with the tone for need of acti
     status: { available: false, kind: "threshold", detail: null, pausePercent: 90, resetsAt: at(75) },
     quota: { error: null, windows: [{ name: "5h", usedPercent: 92, resetsAt: at(75) }] },
   })] }), [], true, NOW);
-  assert.deepEqual((quota.chips ?? []).slice(0, 2).map((c) => [c.label, c.tone]), [["claude 5h 92%", "warn"], [`Resumes ${(quota.chips ?? [])[1].label.slice(8)}`, "warn"]]);
+  assert.deepEqual((quota.chips ?? []).slice(0, 1).map((c) => [c.label, c.tone]), [["claude 5h 92%", "muted"]]);
+  assert.match(quota.subtitle ?? "", /^Provider quota used up \(claude\) · Resumes \d\d:\d\d$/);
   const maintainer = booth(status({ pauses: [pause({ hard: true, until: at(30) })] }), [], null, NOW);
-  assert.ok((maintainer.chips ?? []).some((c) => c.key === "until" && c.tone === "warn"));
+  assert.match(maintainer.subtitle ?? "", / · Resumes \d\d:\d\d$/);
+  assert.ok(!(maintainer.chips ?? []).some((c) => ["until", "by", "since"].includes(c.key)));
   assert.ok((maintainer.facts[0] ?? "").startsWith("off since"), "the accessible text keeps the full line");
 });
 
@@ -184,7 +190,7 @@ test("booth: one run that needs attention reads 'needs', and zh-CN facts and chi
     const b = booth(status({ panel: { attention: 1, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)", msg: { key: "kit.panel.status.header.slowTick", vars: { seconds: 41, limit: 60 } } }] } }), [], null, NOW);
     assert.deepEqual(b.facts.slice(0, 2), ["上次心跳用时 41 秒（上限 60 秒）", "1 项需要处理"]);
     assert.deepEqual((b.chips ?? []).map((c) => c.label).slice(0, 2), ["上次心跳用时 41 秒（上限 60 秒）", "1 项需要处理"]);
-    assert.ok((b.chips ?? []).some((c) => c.key === "tick" && c.label.startsWith("心跳")), "the tick chip reads from the catalog");
+    assert.ok(b.facts.some((f) => f.startsWith("上次触发")), "the tick fact reads from the catalog");
   } finally {
     setLanguage(before);
   }
@@ -478,8 +484,8 @@ test("liveLine: waitsOnYou and paused-plate checks do not compare translated str
 test("booth: the chips and the header line show the board zone", () => {
   const until = new Date(NOW + 12 * 3600_000).toISOString(); // Sat 02:05 in UTC, Sat 11:05 in Tokyo
   const paused = status({ pauses: [pause({ hard: true, until })] });
-  const label = (zone: string, key: string) => (booth(paused, [], null, NOW, zone).chips ?? []).find((c) => c.key === key)?.label;
-  assert.equal(label("Asia/Tokyo", "until"), "Until Sat 11:05");
-  assert.equal(label("UTC", "until"), "Until Sat 02:05");
+  const subtitle = (zone: string) => booth(paused, [], null, NOW, zone).subtitle;
+  assert.equal(subtitle("Asia/Tokyo"), "Maintainer paused · Resumes Sat 11:05");
+  assert.equal(subtitle("UTC"), "Maintainer paused · Resumes Sat 02:05");
   assert.match(booth(paused, [], null, NOW, "Asia/Tokyo").facts[0] ?? "", /until Sat 11:05$/);
 });

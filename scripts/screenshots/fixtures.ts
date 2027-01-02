@@ -36,6 +36,7 @@ const pr = (number: number, title: string, column: string, over: object = {}) =>
 // login (the gh login read never answers, the board reads do), login-slow (it answers after LOGIN_DELAY_MS), quiet (nothing waits on you: an empty inbox), onboarding (no repository), signedout (onboarding with gh signed out),
 // prs-slow (only the PR list answers after LOGIN_DELAY_MS), prs-error (the PR list and the login fail; the local PR preview answers in every scenario),
 // issues-slow (only the full issue list answers after LOGIN_DELAY_MS: Tasks shows the local issue preview first), issues-error (the issue list fails; the preview stays under the error and Retry),
+// engine-paused (the engine's own host load pause: the Engine panel shows one title and one subtitle; use with --views apm),
 // repos (two repositories: the title is a picker; the engine feeds answer the same for both),
 // gh-several, gh-stale, gh-signedout, gh-missing (the GitHub group of Settings; use with --views settings),
 // queue-paused (the merge queue is paused with a long reason: its In flight rows say so), providers-none (no provider tile: the empty line),
@@ -656,7 +657,9 @@ const apmEvents = {
       ],
       watch: { at: null, digest: null, facts: [{ key: "idle:issue-87", kind: "idle", issue: 87, pr: null, text: "#87 has been Working for 3 h with nothing running on it", since: ago(3 * 60 * minute) }] }, models: [],
     },
-    pauses: [], overrides: [], openDecisions: 0, counts: { runs: 3, waits: inboxItems(inbox).length },
+    // engine-paused: the engine's own host load pause, with its cause (the Engine panel shows one title and one subtitle).
+    pauses: scenario === "engine-paused" ? [{ id: "pause-host", kind: "pause", at: ago(6 * minute), by: "engine", noNew: true, until: new Date(Date.now() + 25 * minute).toISOString(), reason: "host: CPU 87% busy (limit 85%)", cause: { kind: "host", cpuPercent: 87, cpuLimit: 85 } }] : [],
+    overrides: [], openDecisions: 0, counts: { runs: 3, waits: inboxItems(inbox).length },
   }),
   "apm.inbox": inbox,
   // The machine feed (Toolbar › Machine): one machine decision and one actionable health item, so the badge shows 2.

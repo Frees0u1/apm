@@ -2112,15 +2112,16 @@ test("apm server: each part's cache is its own: a read of one part is not served
 });
 
 test("engine chips: each state shows its facts as labels with the tone that says whether they need action", () => {
-  const chips = (s: EngineStatus, runtime: never[] | null = null, live: boolean | null = null) => engineChips(s, runtime, live, NOW);
+  const line = (s: EngineStatus, runtime: never[] | null = null, live: boolean | null = null) => engineChips(s, runtime, live, NOW);
+  const chips = (s: EngineStatus, runtime: never[] | null = null, live: boolean | null = null) => line(s, runtime, live).chips;
   const tones = (cs: ReturnType<typeof chips>) => Object.fromEntries(cs.map((x) => [x.key, x.tone]));
   const unique = (cs: ReturnType<typeof chips>) => assert.equal(new Set(cs.map((x) => x.key)).size, cs.length, "no fact twice");
-  // Running: only the tick, in muted. The supervisor mode and the state word are not chips.
-  const running = chips(status());
-  assert.deepEqual(running.map((x) => [x.key, x.label, x.tone]), [["tick", "Tick 12 s ago", "muted"]]);
+  // Running: no chip and no subtitle. The tick age is in `tick` (the accessible label), not a chip. The state word is the title.
+  const running = line(status());
+  assert.deepEqual([running.title, running.subtitle, running.chips, running.tick], ["Running", null, [], "Tick 12 s ago"]);
   // A fact that needs action is warn: attention, slow tick, holds, live updates off.
   const busy = chips(status({ attention: 3, alerts: [{ kind: "slow-tick", text: "last tick took 41 s (limit 60 s)" }] }), [{ id: "h", kind: "hold", at: iso(0), by: "m" }] as never, false);
-  assert.deepEqual(tones(busy), { slow: "warn", attention: "warn", holds: "warn", live: "warn", tick: "muted" });
+  assert.deepEqual(tones(busy), { slow: "warn", attention: "warn", holds: "warn", live: "warn" });
   unique(busy);
   // Live updates on shows nothing.
   assert.equal(chips(status(), [], true).some((x) => x.key === "live"), false);
@@ -2131,22 +2132,26 @@ test("engine chips: each state shows its facts as labels with the tone that says
   assert.equal(chips(status({ stale: true })).find((x) => x.key === "stale")?.tone, "warn");
   // Maintainer pause with an end and a reason, and a hard off.
   const pause = { id: "pause-1", kind: "pause" as const, at: iso(0), by: "maintainer", until: new Date(NOW + 3600_000).toISOString(), reason: "freeze" };
-  const paused = chips(status({ runs: [], runtime: [pause] }));
-  assert.deepEqual(paused.map((x) => x.label).slice(0, 2), ["Maintainer", `Since ${clock(pause.at, NOW)}`]);
-  assert.deepEqual(tones(paused), { by: "warn", since: "muted", until: "warn", reason: "muted", tick: "muted" });
-  assert.ok(chips(status({ runs: [], runtime: [{ ...pause, until: undefined, hard: true }] })).some((x) => x.label === "Hard off"));
-  // Draining and no new work.
-  assert.deepEqual(chips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", drain: true }] })).slice(0, 2).map((x) => x.label), ["1 run left", "By alice"]);
-  const noNew = chips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", noNew: true }] }));
-  assert.deepEqual(noNew.map((x) => x.label).slice(0, 3), ["Finishing in-flight", "1 run active", "By alice"]);
+  const paused = line(status({ runs: [], runtime: [pause] }));
+  assert.deepEqual([paused.title, paused.subtitle, paused.chips], ["Paused", `freeze · Maintainer paused · Resumes ${clock(pause.until, NOW)}`, []]);
+  const hard = line(status({ runs: [], runtime: [{ ...pause, until: undefined, hard: true }] }));
+  assert.equal(hard.subtitle, "freeze · Maintainer paused · Resume by hand");
+  assert.deepEqual(hard.chips.map((x) => [x.label, x.tone]), [["Hard off", "muted"]]);
+  // Draining and no new work: the state word and one subtitle; run counts are muted chips.
+  const draining = line(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", drain: true }] }));
+  assert.deepEqual([draining.title, draining.subtitle, draining.chips.map((x) => x.label)], ["Draining", "alice paused · Resume by hand", ["1 run left"]]);
+  const noNew = line(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "alice", noNew: true }] }));
+  assert.deepEqual([noNew.title, noNew.subtitle, noNew.chips.map((x) => x.label)], ["Not taking work", "alice paused · Resume by hand", ["1 run active"]]);
+  assert.ok(![...paused.chips, ...noNew.chips, ...draining.chips].some((x) => ["mode", "by", "since", "until", "reason"].includes(x.key)), "no mode, who, since, until or reason chip remains");
   // Quota: one chip per provider out, then the resume time; all warn.
   const over = (name: string, used: number, resetsAt: string) => ({
     name, allowed: true, running: [], pause: null, quota: { error: null, windows: [{ name: "5h", usedPercent: used, resetsAt }] },
     status: { available: false, kind: "threshold", detail: `5h ${used}% >= 90%`, pausePercent: 90, resetsAt },
   });
-  const quota = chips(status({ providers: [over("claude", 92, iso(-3600_000)), over("codex", 95, iso(-7200_000))] }));
-  assert.deepEqual(quota.slice(0, 3).map((x) => x.label), ["claude 5h 92%", "codex 5h 95%", `Resumes ${clock(iso(-3600_000), NOW)}`]);
-  assert.ok(quota.slice(0, 3).every((x) => x.tone === "warn"));
+  const quotaLine = line(status({ providers: [over("claude", 92, iso(-3600_000)), over("codex", 95, iso(-7200_000))] }));
+  const quota = quotaLine.chips;
+  assert.deepEqual([quotaLine.title, quotaLine.subtitle], ["Paused (quota)", `Provider quota used up (claude, codex) · Resumes ${clock(iso(-3600_000), NOW)}`]);
+  assert.deepEqual(quota.map((x) => x.label), ["claude 5h 92%", "codex 5h 95%"]);
   unique(quota);
   // Supervisor missing.
   const missing = chips(status({ supervisor: null, decisions: [{ id: "d-1", kind: "stalled", question: "q", facts: null, options: [], ref: null, run: null, at: iso(0), maintainerOnly: false, recommendation: null }] }));
@@ -2159,15 +2164,15 @@ test("engine chips: the host start budget stays on the Machine page, not on the 
   const s = status();
   const hostThrottle = { at: iso(0), cpuPercent: 78, limit: 85, left: 0, reason: "host: CPU 78% busy (limit 85%), one new start per 5 minutes" };
   const throttled = engineChips({ ...s, panel: { ...s.panel!, hostThrottle } }, null, null, NOW);
-  assert.deepEqual(throttled.map((x) => [x.key, x.label, x.tone]), [["tick", "Tick 12 s ago", "muted"]]);
-  assert.equal(engineChips({ ...s, panel: { ...s.panel!, hostThrottle: null } }, null, null, NOW).some((x) => x.key === "host"), false, "no budget: no chip");
+  assert.deepEqual(throttled.chips, [], "no chip for the start budget");
+  assert.equal(engineChips({ ...s, panel: { ...s.panel!, hostThrottle: null } }, null, null, NOW).chips.some((x) => x.key === "host"), false, "no budget: no chip");
   assert.ok(engineStatusSchema.parse({ ...s, panel: { ...s.panel!, hostThrottle } }).panel?.hostThrottle, "the status contract keeps the field");
 });
 
 test("engine chips: an over-limit fseventsd reading stays on the Machine page, not on the repository APM tab (#2634)", () => {
   const s = status();
   const hostFseventsd = { at: iso(0), rssMB: 9420, limitMB: 1024 };
-  const withChip = (st: EngineStatus) => engineChips(st, null, null, NOW).find((x) => x.key === "fseventsd");
+  const withChip = (st: EngineStatus) => engineChips(st, null, null, NOW).chips.find((x) => x.key === "fseventsd");
   assert.equal(withChip({ ...s, panel: { ...s.panel!, hostFseventsd } }), undefined, "machine signal: no chip on the APM tab");
   const pause = { id: "p", kind: "pause" as const, at: iso(0), by: "alice", noNew: true };
   const paused = status({ runtime: [pause] });
@@ -2185,15 +2190,65 @@ test("apm server: partOf keeps hostFseventsd in the status feed, full and compac
   const compact = partOf("acme/widgets", "status", read, host, { now: NOW, compact: true }) as EngineStatus;
   assert.deepEqual(full.panel?.hostFseventsd, hostFseventsd);
   assert.deepEqual(compact.panel?.hostFseventsd, hostFseventsd);
-  assert.equal(engineChips(full, null, null, NOW).some((x) => x.key === "fseventsd"), false, "the APM tab shows no machine chip");
+  assert.equal(engineChips(full, null, null, NOW).chips.some((x) => x.key === "fseventsd"), false, "the APM tab shows no machine chip");
   assert.equal(status().panel?.hostFseventsd, null, "no reading: null in the feed");
 });
 
 test("engine chips: the header's facts all appear, none twice", () => {
   const until = new Date(NOW + 3600_000).toISOString();
   const s = status({ runs: [], runtime: [{ id: "pause-1", kind: "pause", at: iso(0), by: "alice", until, reason: "freeze" }] });
-  const text = engineChips(s, null, null, NOW).map((x) => x.label).join(" ");
+  const line = engineChips(s, null, null, NOW);
+  const text = [line.subtitle, ...line.chips.map((x) => x.label)].join(" ");
   for (const fact of ["alice", "freeze", clock(until, NOW)]) assert.equal(text.split(fact).length - 1, 1, fact);
+  // The accessible label (the header line) keeps every fact the visible layout shows.
+  const label = engineHeader(s, NOW).line;
+  for (const fact of ["alice", "freeze", clock(until, NOW)]) assert.ok(label.includes(fact), `label: ${fact}`);
+});
+
+test("engine pause subtitle: each reason row, the legacy text fallback, who and the clear text (#2928)", () => {
+  const until = new Date(NOW + 3600_000).toISOString();
+  const sub = (over: object, tr?: Translate) => engineChips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "engine", noNew: true, ...over }] }), null, null, NOW, { tr }).subtitle;
+  // 1. host cause.
+  assert.equal(sub({ cause: { kind: "host", cpuPercent: 87, cpuLimit: 85 }, reason: "host: CPU 87% busy (limit 85%)" }), "Host CPU 87% (limit 85%) · Resume by hand");
+  assert.equal(sub({ cause: { kind: "host", load5: 9.5, loadLimit: 8, memory: "warn" } }), "Host load 9.5 (limit 8), Host memory warn · Resume by hand");
+  assert.equal(sub({ cause: { kind: "host" } }), "Host busy · Resume by hand");
+  assert.equal(sub({ cause: { kind: "host", cpuPercent: 87, cpuLimit: 85 } }, zhTr), "主机 CPU 87%（上限 85%） · 手动恢复");
+  // 2. quota cause.
+  assert.equal(sub({ cause: { kind: "quota", providers: ["claude", "codex"] } }), "Provider quota used up (claude, codex) · Resume by hand");
+  assert.equal(sub({ cause: { kind: "quota", providers: ["claude", "codex"] } }, zhTr), "提供方额度用完（claude, codex） · 手动恢复");
+  // 3. legacy entry, no cause: the engine's own prefixes.
+  assert.equal(sub({ reason: "host: CPU 93% busy (limit 85%)" }), "Host CPU 93% (limit 85%) · Resume by hand");
+  assert.equal(sub({ reason: "host: CPU 93% busy (limit 85%), load 9" }), "Host: CPU 93% busy (limit 85%), load 9 · Resume by hand");
+  assert.equal(sub({ reason: "quota: every provider of the profile is quota-paused (claude, codex)" }), "Provider quota used up (claude, codex) · Resume by hand");
+  assert.equal(sub({ reason: "quota: something else" }), "Provider quota: something else · Resume by hand");
+  // 4. unknown prefix: the raw text. 5. a maintainer's reason as written.
+  assert.equal(sub({ reason: "disk: full" }), "disk: full · Resume by hand");
+  assert.equal(sub({ by: "alice", reason: "wind down" }), "wind down · alice paused · Resume by hand");
+  // 6. no reason.
+  assert.equal(sub({}), "Paused by hand · Resume by hand");
+  assert.equal(sub({}, zhTr), "手动暂停 · 手动恢复");
+  // Who shows only when by is not engine.
+  assert.equal(sub({ by: "alice" }), "alice paused · Resume by hand");
+  assert.equal(sub({ by: "maintainer" }), "Maintainer paused · Resume by hand");
+  assert.equal(sub({ by: "alice" }, zhTr), "alice 暂停 · 手动恢复");
+  assert.ok(!String(sub({ reason: "wind down" })).includes("paused"), "by engine: no who");
+  // The clear text: HH:MM with until, in the report zone, and a hand resume without it.
+  assert.equal(sub({ until, reason: "wind down" }), `wind down · Resumes ${clock(until, NOW)}`);
+  assert.equal(sub({ until, reason: "wind down" }, zhTr), `wind down · ${clock(until, NOW, zhTr)} 恢复`);
+  assert.equal(sub({ until, reason: "x" }), `x · Resumes ${clock(until, NOW)}`);
+  assert.match(String(engineChips(status({ runtime: [{ id: "p", kind: "pause", at: iso(0), by: "engine", noNew: true, until, reason: "x" }] }), null, null, NOW, { timeZone: "Asia/Tokyo" }).subtitle), /Resumes \d\d:\d\d$|Resumes \w{3} \d\d:\d\d$/);
+  assert.equal(sub({ until: { labelled: "release" }, reason: "x" }), "x · until labelled release");
+});
+
+test("engine pause subtitle: provider pauses and quota give a reason and a resume time (#2928)", () => {
+  const until = new Date(NOW + 3600_000).toISOString();
+  const later = new Date(NOW + 7200_000).toISOString();
+  const provider = (name: string, pause: object) => ({ name, allowed: true, running: [], pause: { id: `p-${name}`, kind: "pause", at: iso(0), by: "alice", provider: name, ...pause }, quota: null, status: null });
+  const paused = engineChips(status({ providers: [provider("claude", { until: later, reason: "maintenance" }), provider("codex", { until })] as never }), null, null, NOW);
+  assert.deepEqual([paused.title, paused.subtitle], ["Paused", `maintenance · Resumes ${clock(until, NOW)}`]);
+  assert.deepEqual(paused.chips.map((x) => x.key), ["provider:claude", "provider:codex"]);
+  const manual = engineChips(status({ providers: [provider("claude", {})] as never }), null, null, NOW);
+  assert.equal(manual.subtitle, "Paused by hand · Resume by hand");
 });
 
 test("provider reason: the balancer's headroom text parses, any other text does not", () => {
@@ -2699,9 +2754,9 @@ test("clock, untilText and the engine header show the report zone's hour, day te
   const s = status({ runs: [], runtime: [pause] });
   assert.equal(engineHeader(s, NOW, ENGLISH, TOKYO).line, "off since 19:00 by alice until Mon 01:30");
   assert.equal(engineHeader(s, NOW, ENGLISH, "UTC").line, "off since 10:00 by alice until 16:30");
-  const chips = (zone?: string) => engineChips(s, null, null, NOW, { timeZone: zone }).map((x) => x.label);
-  assert.deepEqual(chips(TOKYO).filter((x) => /^(Since|Until)/.test(x)), ["Since 19:00", "Until Mon 01:30"]);
-  assert.deepEqual(chips("UTC").filter((x) => /^(Since|Until)/.test(x)), ["Since 10:00", "Until 16:30"]);
+  const subtitle = (zone?: string) => engineChips(s, null, null, NOW, { timeZone: zone }).subtitle;
+  assert.equal(subtitle(TOKYO), "alice paused · Resumes Mon 01:30");
+  assert.equal(subtitle("UTC"), "alice paused · Resumes 16:30");
   const hold = runtimeEntrySchema.parse({ id: "h", kind: "hold", at: iso(0), by: "supervisor", issue: 4, until: nextDay });
   assert.match(holdRelease(hold, NOW, ENGLISH, TOKYO), /Lifts itself at Mon 01:30\.$/);
   assert.equal(sourceBadge({ layer: "runtime", until: nextDay }, NOW, ENGLISH, TOKYO).text, "override · until Mon 01:30");
@@ -2737,16 +2792,17 @@ const zhTr: Translate = { message: (msg, fallback) => renderMessage("zh-CN", msg
 const enTr: Translate = { message: (msg, fallback) => renderMessage("en", msg, fallback) };
 
 test("engine chips: the attention chip agrees with its verb at one, zero and two (#2536) and is the only chip with an action (#2542)", () => {
-  const chip = (n: number, tr?: Translate) => engineChips(status({ attention: n }), null, null, NOW, { tr }).find((x) => x.key === "attention");
+  const chip = (n: number, tr?: Translate) => engineChips(status({ attention: n }), null, null, NOW, { tr }).chips.find((x) => x.key === "attention");
   const label = (n: number, tr?: Translate) => chip(n, tr)?.label;
   assert.equal(label(1), "1 needs attention");
   assert.equal(label(2), "2 need attention");
   assert.equal(label(0), undefined, "no run needs attention: no chip");
   assert.equal(chip(1)?.action, "attention");
   assert.equal(chip(2)?.action, "attention");
-  const parsed = engineHeadSchema.parse({ word: "Running", tone: "ok", facts: ["1 needs attention"], chips: engineChips(status({ attention: 1 }), null, null, NOW), running: true });
+  const parsed = engineHeadSchema.parse({ word: "Running", tone: "ok", facts: ["1 needs attention"], chips: engineChips(status({ attention: 1 }), null, null, NOW).chips, running: true });
   assert.equal(parsed.chips?.find((x) => x.key === "attention")?.action, "attention");
-  assert.equal(parsed.chips?.find((x) => x.key === "tick")?.action, undefined);
+  assert.equal(parsed.subtitle, undefined, "a line without a subtitle (an older replay record) still parses");
+  assert.equal(engineHeadSchema.parse({ word: "Paused", tone: "warn", facts: [], subtitle: "Paused by hand · Resume by hand", running: false }).subtitle, "Paused by hand · Resume by hand");
   assert.equal(label(1, enTr), "1 needs attention");
   assert.equal(label(2, enTr), "2 need attention");
   assert.equal(label(1, zhTr), "1 项需要处理");
@@ -2774,26 +2830,32 @@ test("engine chips: every state reads from the board language, and no translator
     ["error", { ...status(), host: { checkout: "/x", running: false, lastTick: null, error: "snapshot: GitHub 502" } }, null, null],
     ["stale", status({ stale: true }), null, null],
   ];
-  const labels = (c: (typeof cases)[number], tr?: Translate) => engineChips(c[1], c[2], c[3], NOW, { tr }).map((x) => [x.key, x.label, x.tone, x.icon]);
+  const lineOf = (c: (typeof cases)[number], tr?: Translate) => engineChips(c[1], c[2], c[3], NOW, { tr });
+  const labels = (c: (typeof cases)[number], tr?: Translate) => lineOf(c, tr).chips.map((x) => [x.key, x.label, x.tone, x.icon]);
+  const texts = (c: (typeof cases)[number], tr?: Translate) => [lineOf(c, tr).title, lineOf(c, tr).subtitle, lineOf(c, tr).tick];
   for (const c of cases) {
     assert.deepEqual(labels(c, enTr), labels(c), `${c[0]}: the English catalog gives the fallback text, with the same keys, tones and icons`);
     assert.deepEqual(labels(c, ENGLISH), labels(c), c[0]);
-    for (const ch of engineChips(c[1], c[2], c[3], NOW)) {
+    assert.deepEqual(texts(c, enTr), texts(c), `${c[0]}: title, subtitle and tick read the same from the English catalog`);
+    for (const ch of lineOf(c).chips) {
       assert.equal(ch.action, ch.key === "attention" ? "attention" : undefined, `${c[0]}:${ch.key} action`);
     }
   }
   const zh = (name: string) => labels(cases.find((x) => x[0] === name)!, zhTr).map((x) => x[1] as string);
-  assert.deepEqual(zh("running"), ["1 项需要处理", "2 个挂起", "实时更新未开启", "心跳 12 秒前"]);
+  const zhText = (name: string) => texts(cases.find((x) => x[0] === name)!, zhTr);
+  assert.deepEqual(zh("running"), ["1 项需要处理", "2 个挂起", "实时更新未开启"]);
+  assert.deepEqual(zhText("running"), ["运行中", null, "心跳 12 秒前"]);
   assert.equal(zh("slow")[0], "上次心跳用时 41 秒（上限 60 秒）");
   assert.equal(zh("slowLegacy")[0], "last tick took 41 s (limit 60 s)", "an older alert keeps its English text");
-  assert.deepEqual(zh("noNew").slice(0, 3), ["只收尾进行中的任务", "1 个运行进行中", "由 alice"]);
-  assert.deepEqual(zh("draining").slice(0, 2), ["还剩 1 个运行", "由 alice"]);
+  assert.deepEqual(zh("noNew"), ["1 个运行进行中"]);
+  assert.deepEqual(zhText("noNew").slice(0, 2), ["暂停领取", "alice 暂停 · 手动恢复"]);
+  assert.deepEqual(zh("draining"), ["还剩 1 个运行"]);
+  assert.deepEqual(zhText("draining").slice(0, 2), ["收尾中", "alice 暂停 · 手动恢复"]);
   const stopped = zh("stopped");
-  assert.equal(stopped[0], "维护者");
-  assert.equal(stopped[1], "强制停用");
-  assert.match(stopped[2], /^自 .+ 起$/);
-  assert.match(stopped[3], /^至 .+$/);
-  assert.match(zh("quota").join("|"), /^claude 5h 92%\|.+ 恢复/);
+  assert.deepEqual(stopped, ["强制停用"]);
+  assert.match(String(zhText("stopped")[1]), /^freeze · 维护者 暂停 · .+ 恢复$/);
+  assert.match(String(zhText("quota")[1]), /^提供方额度用完（claude） · .+ 恢复$/);
+  assert.deepEqual(zh("quota"), ["claude 5h 92%"]);
   assert.equal(zh("missing")[0], "重新授权后启动");
   assert.equal(zh("missingQuota")[0], "已授权，等待额度");
   assert.equal(zh("error")[0], "心跳失败：snapshot: GitHub 502");

@@ -599,7 +599,7 @@ export const ENGINE_STATES = ["running", "no-new", "draining", "paused", "quota"
 export type EngineState = (typeof ENGINE_STATES)[number];
 export const ENGINE: Record<EngineState, { icon: string; word: string; color: "statusSuccess" | "statusWarning" | "statusDanger" | "foregroundMuted" }> = {
   running: { icon: "Activity", word: "Running", color: "statusSuccess" },
-  "no-new": { icon: "CirclePause", word: "No new work", color: "statusWarning" },
+  "no-new": { icon: "CirclePause", word: "Not taking work", color: "statusWarning" },
   draining: { icon: "CirclePause", word: "Draining", color: "statusWarning" },
   paused: { icon: "CirclePause", word: "Paused", color: "statusWarning" },
   quota: { icon: "CirclePause", word: "Paused (quota)", color: "statusWarning" },
