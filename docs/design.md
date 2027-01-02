@@ -2631,3 +2631,112 @@ The card writes only the top level of `settings.yml`, as the plan says (14.6). T
 New controls in the live map (`scripts/feature-map/map.mjs`): **Machine page › Threshold (Session or Week)**, **Machine page › Threshold slider (Session or Week)**, **Machine page › Save thresholds**, **Machine page › Cancel threshold edit** and **Machine page › Auto switch**. One component draws each Session and Week pair, so each pair has one name. **Auto switch** replaces the name **Machine page › Provider mode (Auto or Off)**. The other card parts keep their live names.
 
 The build under #2681 (PR #2700) adds: the panel field and the RPC of 14.6 with tests (`test/machine.test.ts` with a pool that only one repository knows, `test/provider-tiles.test.ts` with a tile key that has no `thresholds` entry, the engine panel test), the front with the Auto switch and the back (`client/ProvidersPanel.tsx`, a new `client/QuotaThresholds.tsx`, `PercentSlider` in `client/kit.tsx`), the motion constants, the i18n strings (English and `zh-CN`), thresholds in `scripts/screenshots/machine-fixture.ts`, and the documents (`docs/board.md`, this section, `docs/configuration.md`, `workflow/spec/engine.md`, `workflow/spec/config.md`).
+
+## 15. Provider card state indicator (issue #2876)
+
+Status: **design draft** (#2876). The provider card on the Machine page (9.3, 14) shows its state with one colour indicator at the bottom right. The long status line under the dials moves into a tooltip on that indicator. The Auto switch gets smaller and shows its word. The dial centre always shows the session percent. When this design is built, it replaces the status line of 9.3 and 14.2 and the running indicator of 14.2. Sources: `oil-ui` (visual) and `oil-motion-effect` (motion, 15.5). Prototype: [`provider-state.html`](design/provider-state.html) (`?lang=zh|en|both&theme=light|dark|both&tips=1&motion=reduce`). Each of the 12 states in 15.2 shows three times: wide (208 px), compact (168 px), and wide with an open tooltip. All figures in the prototype are fixture data.
+
+### 15.1 Auto switch
+
+- **Size.** The track is 18 px high (20 px today), with a 12 px thumb (16 px today). The width follows the word: about 44 px for `Auto`, 40 px for `自动`. The press target stays 44 px high (`hitSlop`).
+- **Auto.** A filled green track (`autoSwitchColors(c).on`, 4.5:1 to the card). The word `Auto` (zh-CN `自动`) is on the left, at 11/600 in `onInk`. The thumb is on the right, also in `onInk`.
+- **Off.** An outlined track: a 1 px edge in `autoSwitchColors(c).off` (3:1 to the card, as in 14.2) on the card colour. The thumb is on the left, in the same grey. The word `Off` (zh-CN `关闭`) is on the right, in `foregroundMuted`. Filled against outlined tells the two states apart also for a reader who cannot see green.
+- **Behaviour and accessibility.** No change from 14.2: `accessibilityRole="switch"`, `checked` for Auto, the name `<key> Auto` and the result of a press as the hint. The word on the track is not a second label. A screen reader reads only the switch name and its checked state.
+
+### 15.2 State indicator
+
+The indicator is one button at the right of the bottom row. It takes the place of the running mark of 14.2. It is an 8 px dot in a state colour inside a 16 px box, and an optional count after the dot (11/500, tabular, `foreground`). The bottom row keeps the indicator at the right of the last line of threshold chips. On a narrow card the chips wrap inside their own box, and the indicator stays on the same line as the last chip.
+
+| Colour | Dot | Count | State |
+|---|---|---|---|
+| Green (`statusSuccess`) | Filled, with a turning 3/4 arc around it | Runs on the provider | Auto, quota available, one or more runs |
+| Green | Filled | none | Auto, quota available, no run |
+| Yellow (`statusWarning`) | Filled | Runs that wait for quota, when more than 0 | Auto, quota pause: the session threshold, the weekly threshold, or a recovery check |
+| Red (`statusDanger`) | Filled | Runs that wait for quota, when more than 0 | Auto, quota wall: the provider refused work (`status.available` is false and no pause holds) |
+| Grey (`autoSwitchColors(c).off`) | Filled | none | The provider takes no new work: Off, or not in the active profile |
+| The colour of the state | Hollow (a 2 px ring) | as above | The usage of the provider is unknown, or the quota read failed |
+
+The colours are graphics, not text, so each colour has at least 3:1 to the card (WCAG 1.4.11). In light, the prototype moves the yellow to `#c26a05` for this reason.
+
+The 12 rows of the issue map as follows. Rows 6, 9, 10, 11 and 12 are design decisions.
+
+| # | Case | Indicator | Reason |
+|---|---|---|---|
+| 1 | Auto, quota OK, runs | Green, turning arc, run count | |
+| 2 | Auto, quota OK, no run | Green dot | |
+| 3 | Auto, session window at `pausePercent` | Yellow, waiting count | |
+| 4 | Auto, weekly window at the weekly threshold | Yellow, waiting count | |
+| 5 | Auto, provider reports no quota | Red, waiting count | |
+| 6 | Auto, recovery probe | Yellow | The engine holds the provider and tests it. This is a wait, not a refusal. Red stays for the one state where the provider said no. |
+| 7 | Off, no expiry | Grey | |
+| 8 | Off, with an expiry | Grey | |
+| 9 | Pool tile that inherits the base pause | The colour of the base state (grey when the base is Off) | The pool takes work only when its base does. The tooltip names the base. |
+| 10 | Usage unknown or quota read error | The colour of the state, hollow | The engine state is known. Only the quota figures are not known. A hollow dot says "figures missing" and keeps the state colour. |
+| 11 | Provider not in the active profile | Grey | Grey means "takes no new work". The switch still shows Auto, and the tooltip says why the provider takes no work. |
+| 12 | Quota guard off | The colour of the state | The guard changes no state. The tooltip adds `No auto-pause`, and the threshold figures use `foregroundMuted` (14.2). |
+
+**Count of runs that wait for quota.** The count uses a new optional field `waiting` on each machine provider: a list of run ids. `shared/machine.mjs` fills it from the panel of each repository: runs in state `suspended` for that provider, and queued entries that carry that `provider`. It removes duplicates in the same way as `running`. A pool tile counts only the entries for its own key. A feed from an older plugin has no `waiting` field. Then yellow and red show no count.
+
+### 15.3 Tooltip
+
+- **Open and close.** A press on the indicator opens the tooltip. A second press, a press outside the tooltip, or Escape closes it. On web, a mouse hover also opens it, and it closes when the pointer leaves. Focus stays on the indicator. After Escape, focus returns to the indicator. Only one tooltip on the page is open at a time.
+- **Place and look.** The tooltip sits inside the card, above the bottom row, aligned to the right edge of the indicator, with an arrow to the indicator. Its maximum width is the card width minus 12 px. Light theme: background `#27272a`, text `#fafafa`. Dark theme: background `#3f3f46`, text `#fafafa`. Text 12/17, padding 6 px by 8 px, corner 6 px.
+- **Text.** The first line is the state in bold. Each fact after it has its own line. The tooltip has no line that repeats a figure of the dials. The engine writes the pause reason. The tooltip shows it as it is, in the language of the engine. Times use the board time zone (`whenText`).
+
+| State line | en | zh-CN |
+|---|---|---|
+| Auto, no pause | `Auto · Normal` | `自动 · 正常` |
+| Session threshold pause | `Auto · Quota pause` | `自动 · 额度暂停` |
+| Weekly threshold pause | `Auto · Weekly threshold pause` | `自动 · 周门限暂停` |
+| Quota wall | `Auto · Quota wall` | `自动 · 撞额度墙` |
+| Recovery probe | `Auto · Recovery check` | `自动 · 恢复检查` |
+| Usage unknown or read error | `Auto · Quota unknown` | `自动 · 额度未知` |
+| Not in the active profile | `Auto · Not in profile` | `自动 · 不在配置中` |
+| Off, no expiry | `Off` | `关闭` |
+| Off, with an expiry | `Off until 21:00` | `关闭至 21:00` |
+
+| Fact line, in this order when present | en | zh-CN |
+|---|---|---|
+| Base of a pool tile that inherits a pause | `From agy` | `来自 agy` |
+| Pause reason | `Reason: <reason>` | `原因：<reason>` |
+| Reset of a quota pause or a quota wall | `Resets 18:00` | `18:00 重置` |
+| Runs on the provider | `2 runs` | `2 个运行` |
+| Runs that wait for quota | `1 run waits for quota` | `1 个运行等待额度` |
+| Probe run | `Probe run #2841` | `检查运行 #2841` |
+| Quota read error | `Quota read failed: <error>` | `额度读取失败：<error>` |
+| Quota guard off | `No auto-pause` | `无自动暂停` |
+
+- **Weekly or session pause.** A quota pause is a weekly threshold pause when its reset is the same instant as the reset of the weekly window (`sameInstant`). Otherwise it is a session pause.
+
+### 15.4 Dial and speed gauge
+
+- **Dial centre.** The centre always shows the percent left of the session window, with no word. A dial with no session window shows `–` in the centre.
+- **Line under the dial.** The weekly percent left with its word: `Week 45%` (zh-CN `周 45%`). A bare `Week` or `周` never shows. The colour follows the weekly ring: `foreground`, amber text when the ring is amber, `statusDanger` when it is red. The reset countdown (`↻ 2h 10m`) stays on the next line and names the reset of the session window.
+- **No word "left".** The card shows no `left` and no `剩余`: not under the dial, not in the Fable row (`fable: 62%`) and not in the status text. The dial keeps its accessible label (`dialLabel`), which still says `left`, because that label is not visible text.
+- **Unknown usage.** The grey dial shows `–` and one line `Usage unknown` (zh-CN `用量未知`).
+- **Speed.** A speed of zero and an unknown speed both show `–` in the gauge and the line `No speed` (zh-CN `暂无速度`). The gauge never shows `0%/h`.
+
+### 15.5 Motion
+
+| Trigger | Object | Purpose | Feel |
+|---|---|---|---|
+| One or more runs on the provider | The arc around the green dot | Shows work in progress | One turn in 1200 ms, linear, no end (the `RunningMark` loop of 14.2) |
+| Tooltip opens | The tooltip | Connects the text to the indicator | Opacity and a 2 px rise from the indicator side, 120 ms, ease-out |
+| Tooltip closes | The tooltip | Clears the card | The reverse, 80 ms, ease-in |
+| Switch press | The thumb | Confirms the new mode | `snap`, as in 14.2 |
+
+Reduced motion: the arc stops and stays still, the tooltip shows and hides at once, and the thumb moves at once. Only a card with running runs has a turning arc, so a page shows one loop for each busy provider.
+
+### 15.6 Accessibility
+
+- The indicator has `accessibilityRole="button"`, `aria-expanded` and a label that says the state and its facts in words: `codex state: Auto, Quota pause, Resets 18:00, 1 run waits for quota. Press for details` (zh-CN `codex 状态：自动，额度暂停，18:00 重置，1 个运行等待额度。按下查看详情`). A screen reader user gets the full text without an open tooltip.
+- On web, the tooltip has `role="tooltip"`, and the indicator names it with `aria-describedby`.
+- The press target of the indicator is 44 px high (`hitSlop`).
+- The switch and the threshold chips keep their labels and hints (14.2, 14.7).
+
+### 15.7 Rejected
+
+- *Keep the status line and add the indicator.* The status line wraps on a 208 px card (`Off · paused codex from machine decision` takes 2 lines). The issue asks to remove it.
+- *A red indicator for the recovery probe.* Red then means two things: the provider refused work, and the engine tests the provider.
+- *A warning mark on the dial for a quota read error.* The dial already shows `–`. The state indicator is the one place the reader looks for state.
+- *A count of waiting runs on green.* A green provider takes work, so no run waits for its quota.

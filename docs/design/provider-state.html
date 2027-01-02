@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Provider card: state indicator (issue #2876)</title>
+<style>
+  :root { --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", Roboto, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font); background: #e4e4e7; color: #18181b; }
+  header.top { position: sticky; top: 0; z-index: 50; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 16px; background: #fafafa; border-bottom: 1px solid #d4d4d8; font-size: 13px; }
+  header.top h1 { font-size: 15px; margin: 0 8px 0 0; }
+  header.top label { display: inline-flex; gap: 4px; align-items: center; }
+  main { padding: 16px; display: grid; gap: 24px; }
+  .board { padding: 16px; border-radius: 12px; }
+  .board h2 { margin: 0 0 4px; font-size: 15px; font-weight: 600; }
+  .board p.sub { margin: 0 0 12px; font-size: 12px; }
+  .grid { display: grid; grid-template-columns: 28px repeat(3, max-content); gap: 16px 20px; align-items: start; }
+  .grid .num { font: 600 12px/1 var(--font); padding-top: 14px; }
+  .grid .colhead { font: 600 11px/14px var(--font); text-transform: uppercase; letter-spacing: .04em; }
+  .caseline { grid-column: 2 / span 3; font-size: 12px; margin: -10px 0 0; }
+
+  /* One card. The sizes of the board: 208 px wide, 168 px compact (ProvidersPanel flexBasis). */
+  .card { position: relative; border-radius: 12px; padding: 0 8px 8px; display: flex; flex-direction: column; gap: 4px; }
+  .card.wide { width: 208px; }
+  .card.compact { width: 168px; }
+  .head { display: flex; align-items: center; justify-content: space-between; gap: 4px; min-height: 44px; }
+  .name { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0; }
+  .vm { width: 14px; height: 14px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; font: 700 9px/1 var(--font); color: #fff; flex: none; }
+  .title { font: 600 14px/20px var(--font); overflow-wrap: anywhere; }
+  .plan { font: 500 11px/14px var(--font); padding: 1px 4px; border-radius: 999px; white-space: nowrap; }
+
+  /* The Auto switch: 18 px high, the word on the track. Auto: filled green, word left, thumb right. Off: outlined, thumb left, word right. */
+  .sw { flex: none; display: inline-flex; align-items: center; gap: 3px; height: 18px; padding: 0 2px 0 6px; border-radius: 999px; border: 1px solid transparent; font: 600 11px/1 var(--font); cursor: pointer; background: none; position: relative; }
+  .sw::after { content: ""; position: absolute; inset: -13px -4px; } /* 44 px press target */
+  .sw .th { width: 12px; height: 12px; border-radius: 999px; flex: none; }
+  .sw.off { flex-direction: row-reverse; padding: 0 6px 0 2px; }
+  .sw:focus-visible, .ind:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .meters { display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px; row-gap: 8px; }
+  .face { width: 64px; display: flex; flex-direction: column; align-items: center; }
+  .face.wide { width: 108px; }
+  .ring { position: relative; width: 52px; height: 52px; display: flex; align-items: center; justify-content: center; }
+  .ring svg { position: absolute; inset: 0; width: 52px; height: 52px; }
+  .ring .c { position: relative; font: 600 12px/1 var(--font); font-variant-numeric: tabular-nums; max-width: 44px; white-space: nowrap; }
+  .ring .c small { font-size: 9px; font-weight: 500; }
+  .l1 { font: 600 11px/16px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .l2 { font: 500 11px/14px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .l3 { font: 400 12px/16px var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  /* The bottom row: the chips wrap inside their own box; the indicator keeps its place at the right of the last chip line. */
+  .foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 4px; min-height: 28px; }
+  .chips { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding-bottom: 4px; }
+  .foot .ind { flex: none; }
+  .chips .t { font: 500 11px/14px var(--font); }
+  .chip { height: 20px; padding: 0 4px; border-radius: 999px; display: inline-flex; align-items: center; gap: 2px; font: 500 11px/14px var(--font); }
+  .chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* The state indicator: a 8 px dot in the state colour; a turning 3/4 arc around it while runs run; a count after it. */
+  .ind { margin-left: auto; min-height: 28px; min-width: 28px; display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 2px; border: 0; background: none; cursor: pointer; border-radius: 6px; position: relative; font: 500 11px/14px var(--font); font-variant-numeric: tabular-nums; }
+  .ind::after { content: ""; position: absolute; inset: -8px -4px; } /* 44 px press target */
+  .mark { position: relative; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
+  .dot { width: 8px; height: 8px; border-radius: 999px; }
+  .dot.hollow { background: transparent !important; border: 2px solid; }
+  .arc { position: absolute; inset: 0; border-radius: 999px; border: 2px solid transparent; animation: turn 1200ms linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  .reduce .arc { animation: none; }
+  @media (prefers-reduced-motion: reduce) { .arc { animation: none; } .tip { transition: none; } }
+
+  /* The tooltip: inside the card, above the bottom row, right-aligned to the indicator. */
+  .tip { position: absolute; right: 6px; bottom: 38px; z-index: 5; max-width: calc(100% - 12px); padding: 6px 8px; border-radius: 6px; font: 400 12px/17px var(--font); opacity: 0; transform: translateY(2px); pointer-events: none; transition: opacity 80ms ease-in, transform 80ms ease-in; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+  .tip.open { opacity: 1; transform: none; pointer-events: auto; transition: opacity 120ms ease-out, transform 120ms ease-out; }
+  .tip .s { font-weight: 600; }
+  .tip div + div { margin-top: 1px; }
+  .tip::after { content: ""; position: absolute; right: 12px; bottom: -4px; width: 8px; height: 8px; transform: rotate(45deg); background: inherit; }
+
+  /* Legend */
+  .legend { display: grid; grid-template-columns: max-content 1fr; gap: 6px 12px; font-size: 12px; align-items: center; }
+  .legend .mark { vertical-align: middle; }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Provider card · state indicator · #2876</h1>
+  <label><input type="checkbox" id="tips"> Open every tooltip</label>
+  <label><input type="checkbox" id="reduce"> Reduced motion</label>
+  <label>Language <select id="lang"><option value="both">zh-CN + en</option><option value="zh">zh-CN</option><option value="en">en</option></select></label>
+  <label>Theme <select id="theme"><option value="both">light + dark</option><option value="light">light</option><option value="dark">dark</option></select></label>
+  <span style="color:#71717a">All figures are fixture data. Press an indicator or a switch to try it.</span>
+</header>
+<main id="main"></main>
+<script>
+const THEMES = {
+  light: { page: "#ffffff", card: "#f4f4f5", s2: "#e7e7ea", fg: "#18181b", muted: "#63636b", accent: "#2f6df6",
+    green: "#16a34a", yellow: "#c26a05", red: "#dc2626", gray: "#85858f",
+    swOn: "#15803d", swInk: "#f4f4f5", swOff: "#85858f", swOffThumb: "#85858f",
+    ring: { track: "#e4e4e7", success: "#16a34a", warning: "#d97706", danger: "#dc2626", unknown: "#a1a1aa" },
+    warnText: "#a35a05", tipBg: "#27272a", tipFg: "#fafafa" },
+  dark: { page: "#18181b", card: "#1f1f23", s2: "#2c2c30", fg: "#fafafa", muted: "#a1a1aa", accent: "#6d9bff",
+    green: "#34d399", yellow: "#fbbf24", red: "#f87171", gray: "#7c7c84",
+    swOn: "#34d399", swInk: "#1f1f23", swOff: "#7c7c84", swOffThumb: "#a1a1aa",
+    ring: { track: "#2c2c30", success: "#34d399", warning: "#fbbf24", danger: "#f87171", unknown: "#71717a" },
+    warnText: "#fbbf24", tipBg: "#3f3f46", tipFg: "#fafafa" },
+};
+
+const T = {
+  en: { auto: "Auto", off: "Off", thresholds: "Thresholds:", session: "Session", week: "Week", noSpeed: "No speed", unknown: "Usage unknown",
+    normal: "Normal", quotaPause: "Quota pause", weekPause: "Weekly threshold pause", wall: "Quota wall", probe: "Recovery check", quotaUnknown: "Quota unknown", notInProfile: "Not in profile",
+    offUntil: (t) => `Off until ${t}`, runs: (n) => n === 1 ? "1 run" : `${n} runs`, waiting: (n) => n === 1 ? "1 run waits for quota" : `${n} runs wait for quota`,
+    resets: (t) => `Resets ${t}`, reason: (r) => `Reason: ${r}`, from: (b) => `From ${b}`, readFailed: (e) => `Quota read failed: ${e}`, noAutoPause: "No auto-pause", probeRun: (n) => `Probe run #${n}`,
+    a11y: (key, parts) => `${key} state: ${parts}. Press for details`, fable: (n) => `fable: ${n}`,
+    swA11y: (key) => `${key} Auto`,
+  },
+  zh: { auto: "自动", off: "关闭", thresholds: "门限：", session: "会话", week: "周", noSpeed: "暂无速度", unknown: "用量未知",
+    normal: "正常", quotaPause: "额度暂停", weekPause: "周门限暂停", wall: "撞额度墙", probe: "恢复检查", quotaUnknown: "额度未知", notInProfile: "不在配置中",
+    offUntil: (t) => `关闭至 ${t}`, runs: (n) => `${n} 个运行`, waiting: (n) => `${n} 个运行等待额度`,
+    resets: (t) => `${t} 重置`, reason: (r) => `原因：${r}`, from: (b) => `来自 ${b}`, readFailed: (e) => `额度读取失败：${e}`, noAutoPause: "无自动暂停", probeRun: (n) => `检查运行 #${n}`,
+    a11y: (key, parts) => `${key} 状态：${parts}。按下查看详情`, fable: (n) => `fable：${n}`,
+    swA11y: (key) => `${key} 自动`,
+  },
+};
+const WHEN = { en: { "18:00": "18:00", "19:30": "19:30", "21:00": "21:00", "mon": "Mon 09:00" }, zh: { "18:00": "18:00", "19:30": "19:30", "21:00": "21:00", "mon": "周一 09:00" } };
+const VENDOR = { codex: ["#10a37f", "C"], claude: ["#d97757", "A"], agy: ["#4285f4", "G"], muse: ["#8b5cf6", "M"], opencode: ["#52525b", "O"] };
+
+// The 12 rows of the issue's state table. tone: green | yellow | red | gray. hollow: the quota figures are unknown.
+const ROWS = [
+  { n: 1, key: "codex", plan: "pro", mode: "auto", tone: "green", running: 2, waiting: 0, s: 62, w: 45, sTone: "success", wTone: "success", reset: "2h 10m", speed: "18",
+    state: (t) => [t.auto, t.normal], lines: (t) => [t.runs(2)], caseText: "Auto, quota OK, 2 runs" },
+  { n: 2, key: "claude", plan: "max", mode: "auto", tone: "green", running: 0, waiting: 0, s: 88, w: 71, sTone: "success", wTone: "success", reset: "4h 05m", speed: "0", fable: "62%",
+    state: (t) => [t.auto, t.normal], lines: () => [], caseText: "Auto, quota OK, no run (speed 0)" },
+  { n: 3, key: "codex", plan: "pro", mode: "auto", tone: "yellow", running: 0, waiting: 1, s: 8, w: 40, sTone: "warning", wTone: "success", reset: "1h 20m", speed: "44",
+    state: (t) => [t.auto, t.quotaPause], lines: (t, l) => [t.resets(WHEN[l]["18:00"]), t.waiting(1)], caseText: "Auto, session window at pausePercent" },
+  { n: 4, key: "codex", plan: "pro", mode: "auto", tone: "yellow", running: 0, waiting: 3, s: 70, w: 2, sTone: "success", wTone: "warning", reset: "3h 40m", speed: null,
+    state: (t) => [t.auto, t.weekPause], lines: (t, l) => [t.resets(WHEN[l].mon), t.waiting(3)], caseText: "Auto, weekly window at the weekly threshold" },
+  { n: 5, key: "claude", plan: "max", mode: "auto", tone: "red", running: 0, waiting: 2, s: 0, w: 30, sTone: "danger", wTone: "success", reset: "50m", speed: null, fable: "40%",
+    state: (t) => [t.auto, t.wall], lines: (t, l) => [t.resets(WHEN[l]["19:30"]), t.waiting(2)], caseText: "Auto, provider reports no quota (quota wall)" },
+  { n: 6, key: "agy:gemini", plan: null, mode: "auto", tone: "yellow", running: 0, waiting: 0, s: 0, w: 55, sTone: "danger", wTone: "success", reset: "12m", speed: null,
+    state: (t) => [t.auto, t.probe], lines: (t) => [t.probeRun(2841)], caseText: "Auto, recovery probe: yellow (the engine waits, no wall yet)" },
+  { n: 7, key: "codex", plan: "pro", mode: "off", tone: "gray", running: 0, waiting: 0, s: 64, w: 48, sTone: "success", wTone: "success", reset: "2h 30m", speed: null,
+    state: (t) => [t.off], lines: (t) => [t.reason("paused codex from machine decision")], caseText: "Off, pause with no expiry" },
+  { n: 8, key: "muse", plan: null, mode: "off", tone: "gray", running: 0, waiting: 0, s: 91, w: 80, sTone: "success", wTone: "success", reset: "4h 50m", speed: null,
+    state: (t, l) => [t.offUntil(WHEN[l]["21:00"])], lines: (t) => [t.reason("quota hand-off")], caseText: "Off, pause with an expiry (--for / --until)" },
+  { n: 9, key: "agy:claude", plan: null, mode: "off", tone: "gray", running: 0, waiting: 0, s: 77, w: 66, sTone: "success", wTone: "success", reset: "3h 00m", speed: null,
+    state: (t) => [t.off], lines: (t) => [t.from("agy"), t.reason("paused agy from the CLI")], caseText: "Pool tile inherits the base pause: colour of the base state" },
+  { n: 10, key: "muse", plan: null, mode: "auto", tone: "green", hollow: true, running: 0, waiting: 0, s: null, w: null, reset: null, speed: null, unknown: true,
+    state: (t) => [t.auto, t.quotaUnknown], lines: (t) => [t.readFailed("usage request timed out")], caseText: "Usage unknown or quota read error: state colour, hollow dot" },
+  { n: 11, key: "opencode", plan: null, mode: "auto", tone: "gray", running: 0, waiting: 0, s: 93, w: 88, sTone: "success", wTone: "success", reset: "4h 40m", speed: null,
+    state: (t) => [t.auto, t.notInProfile], lines: () => [], caseText: "Provider not in the active profile: grey (takes no work)" },
+  { n: 12, key: "claude", plan: "max", mode: "auto", tone: "green", running: 0, waiting: 0, s: 54, w: 61, sTone: "success", wTone: "success", reset: "1h 55m", speed: "9", fable: "58%", guardOff: true,
+    state: (t) => [t.auto, t.normal], lines: (t) => [t.noAutoPause], caseText: "Quota guard off: colour of the state, muted threshold figures" },
+];
+
+// Port of dialSvg / speedGaugeSvg in shared/quota-gauge.ts (64 px viewBox, 270 degree rings).
+const STROKE = 5, GAP = 2, START = 135, SWEEP = 270;
+const polar = (c, r, d) => [(c + r * Math.cos(d * Math.PI / 180)).toFixed(2), (c + r * Math.sin(d * Math.PI / 180)).toFixed(2)];
+const arc = (c, r, a, b, stroke, extra = "") => { const p = polar(c, r, a), q = polar(c, r, b); return `<path d="M${p[0]} ${p[1]} A${r} ${r} 0 ${b - a > 180 ? 1 : 0} 1 ${q[0]} ${q[1]}" fill="none" stroke="${stroke}"${extra} stroke-width="${STROKE}"/>`; };
+function dialSvg(w, s, wTone, sTone, col) {
+  const c = 32;
+  const rings = [[w, wTone], [s, sTone]].map(([v, tone], i) => {
+    const r = c - STROKE / 2 - i * (STROKE + GAP);
+    if (v == null) return arc(c, r, START, START + SWEEP, col.track);
+    const red = tone === "danger";
+    let out = arc(c, r, START, START + SWEEP, red ? col.danger : col.track, red ? ' stroke-opacity="0.35"' : "");
+    if (!v) return out;
+    const end = START + SWEEP * Math.min(v, 99.999) / 100;
+    out += arc(c, r, START, end, col[tone]);
+    const [dx, dy] = polar(c, r, end);
+    return out + (v < 100 ? `<circle cx="${dx}" cy="${dy}" r="${STROKE / 2}" fill="${col[tone]}"/>` : "");
+  });
+  return `<svg viewBox="0 0 64 64">${rings.join("")}</svg>`;
+}
+function speedSvg(pos, color, track, mark) {
+  const c = 32, r = c - STROKE / 2, at = (v) => START + SWEEP * Math.min(Math.max(v, 0), 1);
+  const fill = pos > 0 ? arc(c, r, at(0), at(pos), color) : "";
+  const marks = [[.333, "5 h"], [.667, "1 h"]].map(([p, l]) => { const d = at(p), a = polar(c, r - 3.5, d), b = polar(c, r + 3.5, d), tx = polar(c, r + 8, d); return `<path d="M${a[0]} ${a[1]} L${b[0]} ${b[1]}" stroke="${mark}" stroke-width="1.5"/><text x="${tx[0]}" y="${tx[1]}" font-size="7" text-anchor="middle" dominant-baseline="middle" fill="${mark}">${l}</text>`; }).join("");
+  return `<svg viewBox="0 0 64 64">${arc(c, r, at(0), at(1), track)}${fill}${marks}</svg>`;
+}
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+
+let uid = 0;
+function card(row, lang, themeName, size, pinned = false) {
+  const th = THEMES[themeName], t = T[lang];
+  const id = `c${++uid}`;
+  const toneColor = th[row.tone];
+  const [vc, vl] = VENDOR[row.key.split(":")[0]];
+  const on = row.mode === "auto";
+  const sw = on
+    ? `<button class="sw on" role="switch" aria-checked="true" aria-label="${esc(t.swA11y(row.key))}" style="background:${th.swOn};color:${th.swInk}"><span>${t.auto}</span><span class="th" style="background:${th.swInk}"></span></button>`
+    : `<button class="sw off" role="switch" aria-checked="false" aria-label="${esc(t.swA11y(row.key))}" style="border-color:${th.swOff};color:${th.muted}"><span>${t.off}</span><span class="th" style="background:${th.swOffThumb}"></span></button>`;
+  // Dial: the centre is always the session percent; the line under it is the weekly percent with its word; then the reset.
+  let dial;
+  if (row.unknown) {
+    dial = `<div class="face"><div class="ring">${dialSvg(null, null, null, null, th.ring)}<span class="c" style="color:${th.muted}">–</span></div><div class="l2" style="color:${th.muted}">${t.unknown}</div></div>`;
+  } else {
+    const centreColor = row.sTone === "danger" ? th.red : row.sTone === "warning" ? th.warnText : th.fg;
+    const weekColor = row.wTone === "warning" ? th.warnText : row.wTone === "danger" ? th.red : th.fg;
+    const fable = row.fable ? `<div class="l3" style="color:${th.muted}">${t.fable(row.fable)}</div>` : "";
+    dial = `<div class="face${row.fable ? " wide" : ""}"><div class="ring">${dialSvg(row.w, row.s, row.wTone, row.sTone, th.ring)}<span class="c" style="color:${centreColor}">${row.s}<small>%</small></span></div>`
+      + `<div class="l1" style="color:${weekColor}">${t.week} ${row.w}%</div>`
+      + (row.reset ? `<div class="l2" style="color:${th.muted}">↻ ${row.reset}</div>` : "") + fable + `</div>`;
+  }
+  const sp = row.speed == null || row.speed === "0" ? null : Number(row.speed);
+  const pos = sp ? Math.min(1, Math.log(sp / 4) / Math.log(5) / 3) : 0;
+  const spColor = sp ? (sp > 30 ? th.ring.warning : th.ring.success) : th.muted;
+  const speed = row.unknown ? "" : `<div class="face"><div class="ring">${speedSvg(pos, spColor, th.ring.track, th.muted)}<span class="c" style="color:${sp ? th.fg : th.muted}">${sp ? `${sp}<small>%/h</small>` : "–"}</span></div>${sp ? "" : `<div class="l2" style="color:${th.muted}">${t.noSpeed}</div>`}</div>`;
+  const chipFig = row.guardOff ? th.muted : th.fg;
+  const chips = `<div class="chips"><span class="t" style="color:${th.muted}" aria-hidden="true">${t.thresholds}</span>`
+    + `<span class="chip" style="background:${th.s2}"><span style="color:${th.muted}">${t.session}</span><b style="color:${chipFig}">90%</b></span>`
+    + `<span class="chip" style="background:${th.s2}"><span style="color:${th.muted}">${t.week}</span><b style="color:${chipFig}">98%</b></span></div>`;
+  // Indicator: dot in the state colour; arc only with running runs; count = running runs (green) or waiting runs (yellow, red).
+  const count = row.running > 0 ? row.running : (row.tone === "yellow" || row.tone === "red") && row.waiting > 0 ? row.waiting : 0;
+  const arcEl = row.running > 0 ? `<span class="arc" style="border-top-color:${toneColor};border-right-color:${toneColor};border-bottom-color:${toneColor}"></span>` : "";
+  const dot = `<span class="dot${row.hollow ? " hollow" : ""}" style="background:${toneColor};border-color:${toneColor}"></span>`;
+  const state = row.state(t, lang), lines = row.lines(t, lang);
+  const a11y = t.a11y(row.key, [...state, ...lines].join(lang === "zh" ? "，" : ", "));
+  const ind = `<button class="ind" aria-label="${esc(a11y)}" aria-describedby="${id}-tip" aria-expanded="false" data-tip="${id}-tip"${pinned ? " data-pinned" : ""} style="color:${th.muted}"><span class="mark">${arcEl}${dot}</span>${count ? `<span style="color:${th.fg}">${count}</span>` : ""}</button>`;
+  const tip = `<div class="tip" id="${id}-tip" role="tooltip" style="background:${th.tipBg};color:${th.tipFg}"><div class="s">${esc(state.join(" · "))}</div>${lines.map((x) => `<div>${esc(x)}</div>`).join("")}</div>`;
+  return `<div class="card ${size}" style="background:${th.card};color:${th.fg};--accent:${th.accent}">`
+    + `<div class="head"><div class="name"><span class="vm" style="background:${vc}" aria-hidden="true">${vl}</span><span class="title">${row.key}</span>${row.plan ? `<span class="plan" style="background:${th.s2};color:${th.muted}">${row.plan}</span>` : ""}</div>${sw}</div>`
+    + `<div class="meters">${dial}${speed}</div>`
+    + `<div class="foot">${chips}${ind}</div>${tip}</div>`;
+}
+
+function legend(lang, themeName) {
+  const th = THEMES[themeName], t = T[lang];
+  const m = (tone, opts = {}) => `<span class="mark">${opts.arc ? `<span class="arc" style="border-top-color:${th[tone]};border-right-color:${th[tone]};border-bottom-color:${th[tone]}"></span>` : ""}<span class="dot${opts.hollow ? " hollow" : ""}" style="background:${th[tone]};border-color:${th[tone]}"></span></span>${opts.n ? ` <b style="font:500 11px var(--font)">${opts.n}</b>` : ""}`;
+  const rows = lang === "zh" ? [
+    [m("green", { arc: true, n: 2 }), "自动，有额度，有运行在跑（转圈 + 运行数）"],
+    [m("green"), "自动，有额度，没有运行"],
+    [m("yellow", { n: 1 }), "自动，额度暂停（会话或周门限）或恢复检查；数字 = 等待额度的运行"],
+    [m("red", { n: 2 }), "自动，撞额度墙（服务商拒绝）；数字 = 等待额度的运行"],
+    [m("gray"), "不接新活：关闭，或不在当前配置中"],
+    [m("green", { hollow: true }), "空心：额度读不到，颜色仍按状态"],
+  ] : [
+    [m("green", { arc: true, n: 2 }), "Auto, quota available, runs on the provider (turning arc + run count)"],
+    [m("green"), "Auto, quota available, no run"],
+    [m("yellow", { n: 1 }), "Auto, quota pause (session or weekly threshold) or recovery check; count = runs that wait for quota"],
+    [m("red", { n: 2 }), "Auto, quota wall (the provider refused work); count = runs that wait for quota"],
+    [m("gray"), "Takes no new work: Off, or not in the active profile"],
+    [m("green", { hollow: true }), "Hollow: quota figures unknown; the colour still follows the state"],
+  ];
+  return `<div class="legend" style="color:${th.fg}">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join("")}</div>`;
+}
+
+function render() {
+  uid = 0;
+  const langs = { both: ["zh", "en"], zh: ["zh"], en: ["en"] }[document.getElementById("lang").value];
+  const themes = { both: ["light", "dark"], light: ["light"], dark: ["dark"] }[document.getElementById("theme").value];
+  let html = "";
+  for (const theme of themes) for (const lang of langs) {
+    const th = THEMES[theme];
+    html += `<section class="board" style="background:${th.page};color:${th.fg}" data-theme="${theme}" data-lang="${lang}">`
+      + `<h2>${lang === "zh" ? "中文" : "English"} · ${theme}</h2><p class="sub" style="color:${th.muted}">${lang === "zh" ? "宽卡 208 px · 紧凑卡 168 px" : "Wide card 208 px · compact card 168 px"}</p>`
+      + legend(lang, theme) + `<div style="height:16px"></div>`
+      + `<div class="grid"><span></span><span class="colhead" style="color:${th.muted}">${lang === "zh" ? "宽" : "Wide"}</span><span class="colhead" style="color:${th.muted}">${lang === "zh" ? "紧凑" : "Compact"}</span><span class="colhead" style="color:${th.muted}">${lang === "zh" ? "按下指示灯后" : "After a press on the indicator"}</span>`;
+    for (const row of ROWS) {
+      html += `<span class="num" style="color:${th.muted}">${row.n}</span>${card(row, lang, theme, "wide")}${card(row, lang, theme, "compact")}${card(row, lang, theme, "wide", true)}`
+        + `<span></span><p class="caseline" style="color:${th.muted}">${esc(row.caseText)}</p>`;
+    }
+    html += `</div></section>`;
+  }
+  const main = document.getElementById("main");
+  main.innerHTML = html;
+  main.classList.toggle("reduce", document.getElementById("reduce").checked);
+  setAll(document.getElementById("tips").checked);
+}
+
+function setTip(btn, open) {
+  const tip = document.getElementById(btn.dataset.tip);
+  tip.classList.toggle("open", open);
+  btn.setAttribute("aria-expanded", String(open));
+}
+function setAll(open) { document.querySelectorAll(".ind").forEach((b) => setTip(b, open || b.hasAttribute("data-pinned"))); }
+
+document.addEventListener("click", (e) => {
+  const ind = e.target.closest(".ind");
+  const sw = e.target.closest(".sw");
+  if (ind) { const open = ind.getAttribute("aria-expanded") !== "true"; document.querySelectorAll(".ind[aria-expanded=true]:not([data-pinned])").forEach((b) => b !== ind && setTip(b, false)); setTip(ind, open); return; }
+  if (sw) { const langOf = sw.closest("[data-lang]").dataset.lang, t = T[langOf], theme = THEMES[sw.closest("[data-theme]").dataset.theme];
+    const on = sw.getAttribute("aria-checked") !== "true";
+    sw.setAttribute("aria-checked", String(on)); sw.className = `sw ${on ? "on" : "off"}`;
+    sw.style.background = on ? theme.swOn : "none"; sw.style.borderColor = on ? "transparent" : theme.swOff; sw.style.color = on ? theme.swInk : theme.muted;
+    sw.innerHTML = `<span>${on ? t.auto : t.off}</span><span class="th" style="background:${on ? theme.swInk : theme.swOffThumb}"></span>`; return; }
+  if (!e.target.closest(".tip")) document.querySelectorAll(".ind[aria-expanded=true]:not([data-pinned])").forEach((b) => setTip(b, false));
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  const open = document.activeElement?.closest?.(".ind[aria-expanded=true]");
+  document.querySelectorAll(".ind[aria-expanded=true]:not([data-pinned])").forEach((b) => setTip(b, false));
+  if (open) open.focus();
+});
+// Mouse: hover shows the tooltip of that indicator while "open every tooltip" is off.
+document.addEventListener("mouseover", (e) => { const ind = e.target.closest(".ind"); if (ind && !document.getElementById("tips").checked) setTip(ind, true); });
+document.addEventListener("mouseout", (e) => { const ind = e.target.closest(".ind"); if (ind && !ind.hasAttribute("data-pinned") && !document.getElementById("tips").checked && !ind.contains(e.relatedTarget)) setTip(ind, false); });
+
+const q = new URLSearchParams(location.search);
+if (q.get("lang")) document.getElementById("lang").value = q.get("lang");
+if (q.get("theme")) document.getElementById("theme").value = q.get("theme");
+if (q.get("tips") === "1") document.getElementById("tips").checked = true;
+if (q.get("motion") === "reduce") document.getElementById("reduce").checked = true;
+["tips", "reduce", "lang", "theme"].forEach((id) => document.getElementById(id).addEventListener("change", render));
+render();
+</script>
+</body>
+</html>
