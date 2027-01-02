@@ -53,7 +53,7 @@ import { attentionRuns, normalizeQueued, recentPromotions } from "./cli.mjs";
 import { recentRelays } from "./relay.mjs";
 import { CARD_FACTS_MAX_AGE_MS, CARD_FACTS_VERSION } from "../../../shared/card-facts.mjs";
 import { snapshotReadMaxAgeMs } from "../../../shared/snapshot-age.mjs";
-import { poolOfWindow, quotaCheck, quotaSettingsFor, quotaThresholdsFor, readUsage, readUsageHistory, usageFor, windowLimit } from "./quota.mjs";
+import { poolOfWindow, providerGate, quotaSettingsFor, quotaThresholdsFor, readUsage, readUsageHistory, usageFor, windowLimit } from "./quota.mjs";
 
 // Runs that ended longer ago than this are left out unless they still need someone ("All · 24 h" on the board).
 export const RECENT_MS = 24 * 3600_000;
@@ -174,27 +174,6 @@ function runtimeEntries(store, now, snap = null) {
   }
 }
 
-// The quota gate admission applies (usageProviderStatus) over a provider's targets: available when any target is;
-// else the blocked target that resets first. null when no participating target names the provider.
-function gate(config, usage, targets, now, recoveryStatus) {
-  if (!targets.length) return null;
-  const st = targets.map((t) => {
-    const recovery = recoveryStatus(t);
-    if (recovery.hard) return { ...recovery, pausePercent: null };
-    const s = quotaSettingsFor(config, t);
-    if (!s.enabled) return { available: true, detail: "guard off", pausePercent: null, resetsAt: null };
-    const c = quotaCheck(config, usage, t, s.pausePercent, { now, weeklyPct: s.weeklyAskPercent });
-    return { available: !c.over, detail: c.detail, pausePercent: s.pausePercent, resetsAt: c.resetsAt };
-  });
-  const open = st.find((s) => s.available);
-  const blocked = st.filter((s) => !s.available).sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
-  const s = open ?? blocked;
-  const probed = !open && s.kind === "probe";
-  const probe = probed ? { probe: s.probe } : {};
-  const kind = probed ? "probe" : "threshold";
-  return { available: Boolean(open), kind: open ? null : kind, detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null, ...probe };
-}
-
 // The quiet block of the supervisor for the panel. When every supervisor candidate is held by a recovery probe only,
 // it adds `cause: "probe"` and the first candidate's probe fact. Other quiet blocks keep their shape.
 function quietBlock(quiet, config, dir, now) {
@@ -232,7 +211,7 @@ function providers(config, dir, runs, pauses, now) {
   return names.map((name) => {
     const u = usageFor(config, usage, name, now);
     const mine = targets.filter((t) => parseTarget(t).provider === name);
-    const status = gate(config, usage, mine, now, recoveryStatus);
+    const status = providerGate(config, usage, mine, now, recoveryStatus);
     const blocked = blockedWindows(config, usage, mine, now);
     const withHistory = (w) => ({
       ...windowBlock(config, name, w, blocked),

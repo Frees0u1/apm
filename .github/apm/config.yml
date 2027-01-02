@@ -160,7 +160,8 @@ verification:
 # recommends oil-ui. Each developer may choose their own in a machine profile.
 designSkills:
   primary: oil-ui
-  secondary: []
+  secondary:
+    - oil-motion-effect
 
 # Writing skills by document language (a BCP 47 tag to a skill name): every role writes and revises repository
 # documents, the kit's skills and agent files, contribution documents, and GitHub issue, PR and comment text with

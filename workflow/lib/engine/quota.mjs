@@ -357,6 +357,27 @@ export function usageProviderStatus(config, usage, now = Date.now(), { runs = nu
   };
 }
 
+// The quota gate admission applies (usageProviderStatus) over a provider's targets: available when any target is;
+// else the blocked target that resets first. null when no participating target names the provider.
+export function providerGate(config, usage, targets, now, recoveryStatus) {
+  if (!targets.length) return null;
+  const st = targets.map((t) => {
+    const recovery = recoveryStatus(t);
+    if (recovery.hard) return { ...recovery, pausePercent: null };
+    const s = quotaSettingsFor(config, t);
+    if (!s.enabled) return { available: true, detail: "guard off", pausePercent: null, resetsAt: null };
+    const c = quotaCheck(config, usage, t, s.pausePercent, { now, weeklyPct: s.weeklyAskPercent });
+    return { available: !c.over, detail: c.detail, pausePercent: s.pausePercent, resetsAt: c.resetsAt };
+  });
+  const open = st.find((s) => s.available);
+  const blocked = st.filter((s) => !s.available).sort((a, b) => (a.resetsAt ?? Infinity) - (b.resetsAt ?? Infinity))[0];
+  const s = open ?? blocked;
+  const probed = !open && s.kind === "probe";
+  const probe = probed ? { probe: s.probe } : {};
+  const kind = probed ? "probe" : "threshold";
+  return { available: Boolean(open), kind: open ? null : kind, detail: s.detail ?? null, pausePercent: s.pausePercent ?? null, resetsAt: s.resetsAt ? new Date(s.resetsAt).toISOString() : null, ...probe };
+}
+
 // Every provider target the active profile uses, for any role. Normalized like `allParticipatingTargets`: a bare
 // base is redundant next to the same base's pools, so quota pauses track per pool.
 export const profileProviders = (config) => normalizeTargets(DISPATCH_ROLES.flatMap((r) => roleProviders(config, r)));
