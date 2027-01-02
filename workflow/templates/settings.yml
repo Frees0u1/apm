@@ -31,7 +31,7 @@
 #   pausePercent: 90
 #   # startWorkPercent: 75  # Optional earlier stop for starting new implementation work. The quota probe, the quota
 #   #                       # hand-off and the engine-wide pause handle a quota wall (#1208, #1826, #1849, #1851).
-#   weeklyAskPercent: 98    # ask the maintainer when the weekly window passes this value (the kit default)
+#   weeklyAskPercent: 98    # pause the provider when the weekly window reaches this value (the kit default)
 #   # Optional per-provider overrides:
 #   providers: { claude: { pausePercent: 98 }, "agy:gemini": { pausePercent: 90 } }
 

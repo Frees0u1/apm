@@ -49,7 +49,7 @@ export function pickProvider(opts) {
     const s = quotaSettingsFor(config, target);
     const pct = startWork && s.startWorkPercent != null ? Math.min(s.pausePercent, s.startWorkPercent) : s.pausePercent;
     if (paused.has(target)) row.excluded = "paused";
-    else if (s.enabled && quotaCheck(config, usage, target, pct, now).over) row.excluded = "over quota";
+    else if (s.enabled && quotaCheck(config, usage, target, pct, { now, weeklyPct: s.weeklyAskPercent }).over) row.excluded = "over quota";
     else if (isAvailable && !isAvailable(target)) row.excluded = "unavailable";
     ranked.push(row);
   });
