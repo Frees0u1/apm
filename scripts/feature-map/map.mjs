@@ -478,6 +478,7 @@ export const GROUPS = [
 // name is in both.
 export const PROPOSED = [
   { title: "Stats", design: 2600, implement: 2601, prototype: "design/stats.html", names: ["Stats › Retry supervisor day"] },
+  { title: "the provider card", design: 2876, implement: 2876, prototype: "design/provider-state.html", names: ["Machine page › Provider state indicator"] },
 ];
 
 // The flat entries the test and the renderer use: { name, kind, view, file, component, match, count }.

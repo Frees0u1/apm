@@ -1643,3 +1643,9 @@ Component `CheckoutRow` in `client/Stats.tsx`.
 These names apply to the [prototype](design/stats.html) only. Move them to the live map in #2601.
 
 - Stats › Retry supervisor day
+
+## Proposed controls for the provider card (#2876)
+
+These names apply to the [prototype](design/provider-state.html) only. Move them to the live map in #2876.
+
+- Machine page › Provider state indicator

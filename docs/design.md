@@ -2645,7 +2645,7 @@ Status: **design draft** (#2876). The provider card on the Machine page (9.3, 14
 
 ### 15.2 State indicator
 
-The indicator is one button at the right of the bottom row. It takes the place of the running mark of 14.2. It is an 8 px dot in a state colour inside a 16 px box, and an optional count after the dot (11/500, tabular, `foreground`). The bottom row keeps the indicator at the right of the last line of threshold chips. On a narrow card the chips wrap inside their own box, and the indicator stays on the same line as the last chip.
+The indicator is one button at the right of the bottom row. Its feature map name is **Machine page › Provider state indicator** (proposed in `scripts/feature-map/map.mjs`). It takes the place of the running mark of 14.2. It is an 8 px dot in a state colour inside a 16 px box, and an optional count after the dot (11/500, tabular, `foreground`). The bottom row keeps the indicator at the right of the last line of threshold chips. On a narrow card the chips wrap inside their own box, and the indicator stays on the same line as the last chip.
 
 | Colour | Dot | Count | State |
 |---|---|---|---|
