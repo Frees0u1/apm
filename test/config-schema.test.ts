@@ -28,6 +28,15 @@ test("config schema: kit defaults equal the defaults the old validator fills in"
   assert.deepEqual((kit.engine as { startRetry: unknown }).startRetry, { count: 2, delaysSeconds: [30, 120] });
 });
 
+test("self-review accepts exact names and rejects paths and patterns", () => {
+  for (const skill of ["team-review", "team:review"]) {
+    assert.deepEqual(validateValue({ selfReview: { skill } }).errors, []);
+  }
+  for (const skill of ["", "..", "a/b", "team:*", null, 42]) {
+    assert.ok(validateValue({ selfReview: { skill } }).errors.length);
+  }
+});
+
 test("config schema: commands.test has no default; a config without commands gives an empty test command (#1850)", () => {
   assert.equal((kitDefaults().commands as { test: string }).test, "");
   assert.equal((parseConfig("maintainers: [alice]\nlabels: []\n").config.commands as { test: string }).test, "");

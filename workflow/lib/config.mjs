@@ -19,6 +19,7 @@ import { resolveTimeZone } from "../../shared/time-zone.mjs";
 import { baseInvalid, repoLayer, resolveConfig } from "./config/resolve.mjs";
 import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
+import { selfReviewSkill } from "./skill-names.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
 
@@ -72,7 +73,7 @@ const DEFAULTS = {
   verification: [],
   designSkills: { primary: "", secondary: [] },
   docSkills: {},
-  selfReview: { enabled: false },
+  selfReview: kitDefaults(SCHEMA.fields.selfReview),
   schedule: { jobs: [], intervalMinutes: 10, reloadStalledPlugin: true },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
@@ -384,6 +385,10 @@ function checkSkills(c, raw, errors) {
     }
   if (raw.selfReview !== undefined && !isObj(raw.selfReview)) errors.push("selfReview: a mapping with {enabled: true|false}");
   else if (typeof c.selfReview.enabled !== "boolean") errors.push("selfReview.enabled: use true or false");
+
+  if (!selfReviewSkill(c)) {
+    errors.push("selfReview.skill: use an exact skill name such as team-review or team:review");
+  }
 }
 
 // The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.

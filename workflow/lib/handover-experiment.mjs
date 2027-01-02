@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { selfReviewSkill } from "./skill-names.mjs";
 
 const VERSION = "handover-preflight-v2";
 const LAYOUT_VERSION = "prompt-layout-v1";
@@ -12,15 +13,15 @@ const FOLLOW_UP_MS = FOLLOW_UP_HOURS * 36e5;
 
 // The advisory preflight the preflight arm adds to an implementer prompt. Lives here so the version hash covers it.
 // `skills` (config `skillPreflight`) adds the skill pre-check. `selfReview` adds the Self-review checks: the
-// ponytail-review run and the remerge-diff result of a merge in the range (workflow/spec/merge.md section 2).
-export const PREFLIGHT_LINES = (reviewerFindings, { skills = false, selfReview = true } = {}) => [
+// selected skill run and the remerge-diff result of a merge in the range (workflow/spec/merge.md section 2).
+export const PREFLIGHT_LINES = (reviewerFindings, { skills = false, selfReview = true, skill = selfReviewSkill() } = {}) => [
   "",
   "Before reporting `awaiting-approval`, run this advisory preflight on the PR you are handing over:",
   "- Run `apm-flow artifacts <pr>` and `apm-flow corrections <pr>` separately. Fix reported omissions in this turn.",
   ...(reviewerFindings ? ["- Use the reviewer findings already read to check that each one has a row in the PR's Reviewer findings table. The corrections command can pass when the table is absent or empty."] : []),
   ...(selfReview ? [
     "- Match the PR's full head SHA to your handover report. Check the latest Self-review entry covers the range from the previous handover, or the whole PR on the first handover, and quotes the actual Must fix, Should fix and Nit verdict.",
-    "- Confirm that `ponytail-review` ran on the range of the latest Self-review entry, and that the entry names the tool, the range and the head. If it did not run, run it in this turn and record the entry.",
+    `- Confirm that \`${skill}\` ran on the range of the latest Self-review entry, and that the entry names the tool, the range and the head. If it did not run, run it in this turn and record the entry.`,
     "- When the Self-review range holds a merge commit, check that the entry records the `git show --remerge-diff <merge commit>` result for that merge (`workflow/spec/merge.md`, section 2).",
   ] : ["- Match the PR's full head SHA to your handover report."]),
   "- Check the required local check commands, results and tested commit SHAs in the PR body against the final handover head. Fix missing or stale evidence before handing over.",
@@ -35,9 +36,9 @@ const sha = (text) => createHash("sha256").update(text).digest("hex").slice(0, 1
 // holds no task content (the role prompt of a placeholder job, its layout without the preflight, and the preflight).
 // `rules` is the hash of the handover rules text. The caller passes it only when handoverRulesExperiment is on, so a
 // run record of a repository with the key off gets no extra field.
-export const experimentVersion = ({ commit, version, template, layout, skillPreflight = false, selfReview = true, rules = null }) => ({
+export const experimentVersion = ({ commit, version, template, layout, skillPreflight = false, selfReview = true, skill = selfReviewSkill(), rules = null }) => ({
   commit: commit ?? null, version: version ?? null, template, layout,
-  preflight: sha(JSON.stringify([PREFLIGHT_LINES(false, { skills: skillPreflight, selfReview }), PREFLIGHT_LINES(true, { skills: skillPreflight, selfReview })])),
+  preflight: sha(JSON.stringify([PREFLIGHT_LINES(false, { skills: skillPreflight, selfReview, skill }), PREFLIGHT_LINES(true, { skills: skillPreflight, selfReview, skill })])),
   ...(rules ? { rules } : {}),
 });
 export const hashText = sha;

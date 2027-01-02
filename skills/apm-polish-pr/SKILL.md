@@ -2,7 +2,7 @@
 name: apm-polish-pr
 description: Turn the current branch into a reviewed pull request in three rounds. Round one is a self-review. Round two uses independent reviewers in parallel. Use `apm-flow review plan` to plan round two. Round three is a final self-review. Fix findings after each round. Merge the pull request with `apm-flow merge` after the maintainer approves the final head. Then delete temporary items. Use this skill when a user asks to polish the PR. Use this skill in stand-alone use. Inside the APM workflow, the engine starts the reviewers. The apm-work-issue skill completes a self-review before each handover.
 license: MIT
-compatibility: Requires git, GitHub CLI 2.48+, the apm-flow CLI, the public ponytail skills (ponytail-review), and each review provider's review tool (checked by apm-flow doctor).
+compatibility: Requires git, GitHub CLI 2.48+, the apm-flow CLI, the configured self-review skill, and each review provider's review tool (checked by apm-flow doctor).
 ---
 
 # Polish a PR
@@ -21,9 +21,9 @@ You run every `git` command as its own shell call. You run every `gh` command as
 - The PR body has four parts. Part one states what users will notice. Part two states the method. Part three states the check scope. Part three names the local checks and the head. Part three names CI on the PR. Part three names a real environment. Part four states known limits. If a PR exists, you reuse that PR.
 - You open the PR with the human reviewer. The apm-work-issue "The reviewer is set when the PR is created" rule states the method.
 
-## 1. Round one: self-review with ponytail-review
+## 1. Round one: self-review with the selected skill
 
-You run the ponytail-review skill on the whole PR (`<default>...HEAD`). You are the implementing agent. The skill call must be a real skill call. A self-check under the skill name does not satisfy this rule. If the skill is not installed, you install the skill first: https://github.com/DietrichGebert/ponytail. You fix every Must fix item. You fix every Should fix item. You fix Nice to have items if the cost is low.
+Run `apm-flow config get selfReview`. Use `skill` in both rounds even when `enabled` is false. Use `ponytail-review` if the skill key is absent. Run the selected skill on the whole PR (`<default>...HEAD`). You are the implementing agent. The skill call must be a real skill call. A self-check under the skill name does not satisfy this rule. If a custom skill is missing, name it and follow the repository's installation instructions. For the default skill, use https://github.com/DietrichGebert/ponytail. You fix every Must fix item. You fix every Should fix item. You fix Nice to have items if the cost is low.
 
 ## 2. Round two: independent reviewers in parallel
 
@@ -55,9 +55,9 @@ You do not add your own suspicions to the brief. Suspicions in the brief only pr
 
 You check every finding yourself before action. You read the named lines. You check the scenario. You record the reason for each rejection. You fix each finding that holds. **You fix a valid finding even when the finding is small.** "Small scale" never justifies a skip. "Rarely happens" never justifies a skip. You raise the finding with the maintainer only under two conditions. The fix would change behavior the maintainer approved. The fix cost is far greater than the value the fix saves.
 
-## 3. Round three: final self-review with ponytail-review
+## 3. Round three: final self-review with the selected skill
 
-You push all changes first. You then ask for approval. Before the approval request, you run ponytail-review again. You run the skill on the final diff. You hand over the PR only when only Nice to have items remain. If Must fix items remain, you fix those items. You then repeat this round. You repeat this round at most twice.
+You push all changes first. You then ask for approval. Before the approval request, you run the selected skill again. You run the skill on the final diff. You hand over the PR only when only Nice to have items remain. If Must fix items remain, you fix those items. You then repeat this round. You repeat this round at most twice.
 
 ## After every round
 
