@@ -244,7 +244,7 @@ function addRepoLayer({ add, warnings, errors }, repo) {
   const name = path.isAbsolute(repo.file) ? repo.rel : repo.file;
   warnings.push(...renamed.warnings.map((w) => `${name}: ${w}`));
   if (renamed.raw.docPaths === undefined) {
-    warnings.push(`${name}: docPaths is not set; using kit default (docs/**, README*, CONTRIBUTING*), which drops workflow/spec/**, skills/*/SKILL.md and agents/*.md and adds all root CONTRIBUTING* files. Set docPaths in ${name} by PR to declare your repository's document globs (or docPaths: [] for none).`);
+    warnings.push(`${name}: docPaths is not set; using kit default (docs/**, README*, CONTRIBUTING*), which drops workflow/spec/**, skills/*/SKILL.md, agents/*.md, and lowercase readme*/contributing*.md, and adds all root CONTRIBUTING* files. Set docPaths in ${name} by PR to declare your repository's document globs (or docPaths: [] for none).`);
   }
   if (repo.legacy) {
     // W7: a key of the old repository file whose home is another file. It still applies, in the position of this layer.

@@ -15,11 +15,68 @@ export function docPathsOf(config) {
   return Array.isArray(config?.docPaths) ? config.docPaths : DEFAULT_DOC_PATHS;
 }
 
+const REGEXP_SPECIAL = /[.+^$()|\\\]}]/;
+
+// Host-independent, case-sensitive, dot-aware POSIX glob matcher: avoids Node's matchesGlob macOS nocase quirk on
+// wildcard segments and matches hidden entries (such as docs/.vitepress/config.md) under `**` and `*`.
+function matchDocGlob(rel, glob) {
+  let out = "^";
+  for (let i = 0; i < glob.length; i++) {
+    const ch = glob[i];
+    if (ch === "*") {
+      if (glob[i + 1] === "*") {
+        if (glob[i + 2] === "/") {
+          out += "(?:.+/)?";
+          i += 2;
+        } else if (i > 0 && glob[i - 1] === "/" && i + 2 === glob.length) {
+          out += ".+";
+          i += 1;
+        } else {
+          out += ".*";
+          i += 1;
+        }
+      } else {
+        out += "[^/]*";
+      }
+    } else if (ch === "?") {
+      out += "[^/]";
+    } else if (ch === "[") {
+      const end = glob.indexOf("]", i + 1);
+      if (end > i + 1) {
+        let body = glob.slice(i + 1, end);
+        if (body.startsWith("!")) body = "^" + body.slice(1);
+        out += `[${body.replace(/\\/g, "\\\\")}]`;
+        i = end;
+      } else {
+        out += "\\[";
+      }
+    } else if (ch === "{") {
+      const end = glob.indexOf("}", i + 1);
+      if (end > i + 1) {
+        const alts = glob.slice(i + 1, end).split(",").map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+        out += `(?:${alts.join("|")})`;
+        i = end;
+      } else {
+        out += "\\{";
+      }
+    } else if (REGEXP_SPECIAL.test(ch)) {
+      out += `\\${ch}`;
+    } else {
+      out += ch;
+    }
+  }
+  try {
+    return new RegExp(`${out}$`).test(rel);
+  } catch {
+    return false;
+  }
+}
+
 // A repository document (the files matched by docPaths) and its language tag: README.zh-CN.md -> zh-CN.
 export function isRepositoryDocument(file, docPaths = DEFAULT_DOC_PATHS) {
   if (typeof file !== "string" || !file) return false;
   const rel = file.replaceAll("\\", "/").replace(/^\.\//, "");
-  return docPaths.some((glob) => typeof glob === "string" && glob && path.posix.matchesGlob(rel, glob));
+  return docPaths.some((glob) => typeof glob === "string" && glob && matchDocGlob(rel, glob));
 }
 export function languageOf(file, fallback) {
   const m = /\.([a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)\.(?:md|mdx|txt)$/.exec(path.posix.basename(file));

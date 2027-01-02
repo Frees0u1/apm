@@ -258,6 +258,7 @@ test("config: docPaths validates in direct parseConfig and warns in doctor when 
   const omitWarn = resolved.warnings.find((w) => /docPaths is not set/.test(w));
   assert.ok(omitWarn, resolved.warnings.join("\n"));
   assert.match(omitWarn, /workflow\/spec\/\*\*/);
+  assert.match(omitWarn, /lowercase readme\*\/contributing\*\.md/);
   assert.match(omitWarn, /CONTRIBUTING\*/);
   assert.match(omitWarn, /by PR/);
   // Doctor surfaces the warning as config.warn.

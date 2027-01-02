@@ -49,11 +49,14 @@ test("skillCheck: an untagged document uses submit.language, and en when it is n
 
 test("skillCheck: the file-name tag wins over submit.language; default docPaths match common docs", () => {
   assert.deepEqual(check({ files: ["README.zh-CN.md"] }).required, ["zh-writer"]);
-  assert.deepEqual(check({ files: ["docs/a.md", "README.md", "CONTRIBUTING.md", "CONTRIBUTING.txt"] }).required, ["asd-ste100"]);
-  assert.deepEqual(check({ files: ["server/docs.ts", "client/README.tsx", "skills/x/SKILL.md", "agents/v.md", "workflow/spec/a.md"] }).required, []);
+  assert.deepEqual(check({ files: ["docs/a.md", "docs/.vitepress/config.md", "README.md", "CONTRIBUTING.md", "CONTRIBUTING.txt"] }).required, ["asd-ste100"]);
+  assert.deepEqual(check({ files: ["server/docs.ts", "client/README.tsx", "skills/x/SKILL.md", "agents/v.md", "workflow/spec/a.md", "readme.md", "contributing.md"] }).required, []);
   assert.equal(isRepositoryDocument("docs/guide.md"), true);
+  assert.equal(isRepositoryDocument("docs/.vitepress/config.md"), true);
   assert.equal(isRepositoryDocument("README.md"), true);
+  assert.equal(isRepositoryDocument("readme.md"), false);
   assert.equal(isRepositoryDocument("CONTRIBUTING.md"), true);
+  assert.equal(isRepositoryDocument("contributing.md"), false);
   assert.equal(isRepositoryDocument("skills/x/SKILL.md"), false);
 });
 
@@ -81,9 +84,9 @@ test("APM config docPaths preserves all six former path rules (AC-4)", () => {
   const former = [/^docs\//, /^workflow\/spec\//, /^README[^/]*$/i, /^CONTRIBUTING[^/]*\.md$/i, /^skills\/[^/]+\/SKILL\.md$/, /^agents\/[^/]+\.md$/];
   const samples = [
     // Rule 1: docs/**
-    "docs/guide.md", "docs/sub/deep/guide.zh-CN.md", "docs/notes.txt", "DOCS/guide.md", "my-docs/guide.md", "sub/docs/guide.md", "server/docs.ts",
+    "docs/guide.md", "docs/sub/deep/guide.zh-CN.md", "docs/.vitepress/config.md", "docs/.x.md", "docs/notes.txt", "DOCS/guide.md", "my-docs/guide.md", "sub/docs/guide.md", "server/docs.ts",
     // Rule 2: workflow/spec/**
-    "workflow/spec/config.md", "workflow/spec/nested/a.md", "WORKFLOW/spec/config.md", "workflow/spec.md", "other/workflow/spec/a.md",
+    "workflow/spec/config.md", "workflow/spec/nested/a.md", "workflow/spec/.x.md", "WORKFLOW/spec/config.md", "workflow/spec.md", "other/workflow/spec/a.md",
     // Rule 3: README* (case-insensitive, root only)
     "README", "README.md", "README.zh-CN.md", "README.txt", "readme.md", "ReadMe.MD", "client/README.tsx", "sub/README.md", "MY_README.md",
     // Rule 4: CONTRIBUTING*.md (case-insensitive, root only, .md extension)
@@ -91,12 +94,12 @@ test("APM config docPaths preserves all six former path rules (AC-4)", () => {
     // Rule 5: skills/*/SKILL.md (exact depth and case)
     "skills/apm-work-issue/SKILL.md", "skills/x/SKILL.md", "skills/SKILL.md", "skills/a/b/SKILL.md", "skills/x/skill.md", "skills/x/references/a.md", "other/skills/x/SKILL.md",
     // Rule 6: agents/*.md (exact depth, case and .md extension)
-    "agents/apm-verifier.md", "agents/v.md", "agents/sub/v.md", "agents/v.txt", "AGENTS/v.md", "other/agents/v.md",
+    "agents/apm-verifier.md", "agents/v.md", "agents/sub/v.md", "agents/v.txt", "agents/v.MD", "AGENTS/v.md", "other/agents/v.md",
   ];
   for (const file of samples) {
     const expected = former.some((re) => re.test(file));
     const actual = isRepositoryDocument(file, apmDocPaths);
-    assert.equal(actual, expected, `${file}: expected ${expected}, got ${actual} (matched: ${JSON.stringify(apmDocPaths.filter((g) => path.posix.matchesGlob(file, g)))})`);
+    assert.equal(actual, expected, `${file}: expected ${expected}, got ${actual}`);
   }
 });
 
