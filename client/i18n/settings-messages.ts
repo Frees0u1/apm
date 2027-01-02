@@ -498,6 +498,8 @@ export const settingsMessages = {
   "settings.keyLabel.commands.test": "Test command",
   "settings.keyLabel.commands.setup": "Setup command",
   "settings.keyLabel.commands.deploy": "Deploy command",
+  "settings.keyLabel.commands.coverage.command": "Coverage command",
+  "settings.keyLabel.commands.coverage.lcov": "Coverage LCOV file",
   "settings.keyLabel.checks": "Checks",
   "settings.keyLabel.verification": "Verification",
   "settings.keyLabel.designSkills.primary": "Main design skill",

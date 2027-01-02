@@ -325,6 +325,15 @@ test("AC-2 (#2944): a sample of a detector that replay cannot run gives no case 
   assert.ok(freeze().cases.length > 0, "a doc-links sample still gives cases");
 });
 
+test("AC-4 (#2942): coverage-gaps samples freeze into detect and clean cases, with no not-replayable exclusion", () => {
+  const cov = SAMPLES.map((s) => sample(s.target.path, s.class, R.indexOf(s.observation.revision), { target: s.target, evidence: s.evidence, detector: { id: "coverage-gaps", version: "1.0-cc1" } }));
+  const r = freeze({ samples: cov });
+  assert.ok(r.cases.length > 0);
+  assert.equal(r.counts.byReason["not-replayable"] ?? 0, 0);
+  assert.ok(r.cases.every((c) => c.environment.detector.id === "coverage-gaps" && c.input.kind === "eva.sample"));
+  assert.deepEqual(new Set(r.cases.map((c) => c.expected)), new Set(["detect", "clean"]));
+});
+
 test("AC-3 (#2944): a failure candidate with a sha: base is not-replayable while the failures entry replays no class", () => {
   const sha = `sha:${rev(5)}`;
   const records = [{ kind: "eva.revert", pr: 5, evidence: `sha:${rev(6)}` }];
