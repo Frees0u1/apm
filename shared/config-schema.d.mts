@@ -12,6 +12,7 @@ export interface SchemaNode {
   exclusiveMin?: boolean;
   pattern?: string;
   noControl?: boolean;
+  relPath?: boolean;
   values?: unknown[];
   items?: SchemaNode;
   fields?: Record<string, SchemaNode>;
@@ -94,6 +95,7 @@ export const CAPABILITY_NAMES: string[];
 export const DEFAULT_RESERVED_LOOPBACK_PORTS: number[];
 export function reservedLoopbackPorts(env?: Record<string, string | undefined>): number[];
 export const DEFAULT_DOMAINS: { name: string; paths: string[]; focus: string }[];
+export const DEFAULT_DOC_PATHS: string[];
 export const SCHEMA: SchemaNode;
 export const STOPPED_RUN: SchemaNode;
 export const RUNTIME_ENTRY: SchemaNode;

@@ -25,7 +25,7 @@ import { readReview, reviewSummary } from "./reviews.mjs";
 import { listRuns, readRun } from "./runs.mjs";
 import { issueNeedsBrowser, issueTouchesUi } from "../plan.mjs";
 import { FOLLOW_UP_FENCE, FOLLOW_UP_SCHEMA, FOLLOW_UP_STATUSES, REPORT_LIMITS as L, getFollowUp } from "./follow-ups.mjs";
-import { skillHints, skillsOf } from "../skill-check.mjs";
+import { DEFAULT_DOC_PATHS, skillHints, skillsOf } from "../skill-check.mjs";
 import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs } from "./queue.mjs";
@@ -267,14 +267,16 @@ function browserEscalationLines(provider, browser) {
 }
 
 // The skill line of an implementer turn: which configured, installed skill to load for which kind of change, before the
-// first edit. hints: { design, docs } from skillHints (null or empty: no line). A turn that has no skill to name gets none.
+// first edit. hints: { design, docs, docPaths } from skillHints (null or empty: no line). A turn that has no skill to name gets none.
 function skillLines(hints, wanted) {
   if (!hints || !wanted) return [];
-  const docs = Object.entries(hints.docs ?? {});
+  const docPaths = Array.isArray(hints.docPaths) ? hints.docPaths : DEFAULT_DOC_PATHS;
+  const docs = docPaths.length ? Object.entries(hints.docs ?? {}) : [];
   if (!hints.design && !docs.length) return [];
+  const docScope = docPaths.join(", ");
   const parts = [
     ...(hints.design ? [`for design work, the \`${hints.design}\` skill`] : []),
-    ...docs.map(([language, name]) => `for a repository document (docs/, workflow/spec/, README*, CONTRIBUTING.md, skills and agents files) in ${language}, the \`${name}\` skill`),
+    ...docs.map(([language, name]) => `for a repository document (${docScope}) in ${language}, the \`${name}\` skill`),
   ];
   return ["", `Load each skill by name. Load before the first edit: ${parts.join("; ")}. A change with no repository document and no design work needs no skill. Name the skill you used for each kind of work, or the reason there was none, in your handover.`];
 }

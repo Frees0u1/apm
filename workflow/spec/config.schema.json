@@ -344,6 +344,21 @@
       "description": "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off",
       "default": {}
     },
+    "docPaths": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "x-apm-scope": "repo",
+      "x-apm-home": "repo",
+      "description": "repository-relative globs for files that count as repository documents for docSkills (for example docs/**, README*, CONTRIBUTING*); replaces the kit default, and an empty list selects no documents",
+      "default": [
+        "docs/**",
+        "README*",
+        "CONTRIBUTING*"
+      ]
+    },
     "selfReview": {
       "type": "object",
       "properties": {

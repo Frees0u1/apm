@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import YAML from "yaml";
 import { KIT_ROOT, docSkillFor, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
-import { designSkillsCheck, docSkillsCheck, selfReviewSkillCheck } from "../workflow/lib/doctor.mjs";
+import { clearResolvedConfig, resolveConfig } from "../workflow/lib/config/resolve.mjs";
+import { ConfigStore } from "../workflow/lib/config/store.mjs";
+import { configChecks, designSkillsCheck, docSkillsCheck, selfReviewSkillCheck } from "../workflow/lib/doctor.mjs";
 import { checkIssues, planSync } from "../workflow/lib/labels.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -218,4 +222,60 @@ test("supervisor defaults apply with no supervisor key; explicit values stay (#2
   }
   const { config } = parseConfig("supervisor:\n  rotateAfterBriefs: 0\n  provider: claude\n");
   assert.deepEqual([config.supervisor.rotateAfterBriefs, config.supervisor.rotateAfterHours, config.supervisor.provider], [0, 12, "claude"]);
+});
+
+test("config: docPaths validates in direct parseConfig and warns in doctor when omitted (AC-1, AC-5)", (t) => {
+  assert.deepEqual(parseConfig(template).config.docPaths, ["docs/**", "README*", "CONTRIBUTING*"]);
+  assert.deepEqual(parseConfig("maintainers: [alice]\nlabels: []\n").config.docPaths, ["docs/**", "README*", "CONTRIBUTING*"]);
+  assert.deepEqual(parseConfig("maintainers: [alice]\nlabels: []\ndocPaths: []\n").config.docPaths, []);
+  assert.match(parseConfig("maintainers: [alice]\nlabels: []\ndocPaths: docs/**\n").errors.join(), /docPaths:/);
+  for (const bad of ["", "   ", "/abs/**", "../escape/**", ".git/**"]) {
+    assert.match(parseConfig(`maintainers: [alice]\nlabels: []\ndocPaths: [${JSON.stringify(bad)}]\n`).errors.join(), /docPaths\[0\]/);
+  }
+  const baseRepoYaml = template.replace(/\n# Repository-relative globs[\s\S]*?(?=\n\n# Code self-review)/, "");
+  const makeRepo = (docPathsYaml) => {
+    clearResolvedConfig();
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-docpaths-"));
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "apm-docpaths-home-"));
+    t.after(() => {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(home, { recursive: true, force: true });
+    });
+    fs.mkdirSync(path.join(dir, ".github", "apm"), { recursive: true });
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    execFileSync("git", ["remote", "add", "origin", "https://github.com/acme/widgets.git"], { cwd: dir });
+    fs.writeFileSync(path.join(dir, ".github", "apm", "config.yml"), `${baseRepoYaml}\n${docPathsYaml}`);
+    fs.mkdirSync(path.join(home, "profiles"), { recursive: true });
+    fs.writeFileSync(path.join(home, "settings.yml"), "profiles:\n  default: p\n");
+    fs.writeFileSync(path.join(home, "profiles", "p.yml"), "dispatch:\n  provider: claude\n");
+    const env = { ...process.env, APM_CONFIG_HOME: home, XDG_STATE_HOME: path.join(home, "state") };
+    const store = new ConfigStore({ root: dir, slug: "acme/widgets", env });
+    return { dir, env, store };
+  };
+  // Omitted docPaths warns with changed coverage and migration guidance.
+  const omitted = makeRepo("");
+  const resolved = resolveConfig(omitted.store);
+  const omitWarn = resolved.warnings.find((w) => /docPaths is not set/.test(w));
+  assert.ok(omitWarn, resolved.warnings.join("\n"));
+  assert.match(omitWarn, /workflow\/spec\/\*\*/);
+  assert.match(omitWarn, /CONTRIBUTING\*/);
+  assert.match(omitWarn, /by PR/);
+  // Doctor surfaces the warning as config.warn.
+  const prevHome = process.env.APM_CONFIG_HOME;
+  const prevState = process.env.XDG_STATE_HOME;
+  process.env.APM_CONFIG_HOME = omitted.env.APM_CONFIG_HOME;
+  process.env.XDG_STATE_HOME = omitted.env.XDG_STATE_HOME;
+  t.after(() => {
+    if (prevHome === undefined) delete process.env.APM_CONFIG_HOME;
+    else process.env.APM_CONFIG_HOME = prevHome;
+    if (prevState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = prevState;
+  });
+  const docRes = configChecks(omitted.dir).results;
+  const warnCheck = docRes.find((c) => c.id === "config.warn");
+  assert.ok(warnCheck && warnCheck.level === "warn", JSON.stringify(docRes));
+  assert.match(warnCheck.detail, /docPaths is not set/);
+  // Explicit list (including empty) suppresses the warning.
+  assert.equal(resolveConfig(makeRepo("docPaths:\n  - docs/**\n").store).warnings.some((w) => /docPaths is not set/.test(w)), false);
+  assert.equal(resolveConfig(makeRepo("docPaths: []\n").store).warnings.some((w) => /docPaths is not set/.test(w)), false);
 });

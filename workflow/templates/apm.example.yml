@@ -88,6 +88,13 @@ designSkills:
 # asd-ste100 (Simplified Technical English) for English and stc (Simplified Technical Chinese) for Chinese.
 docSkills: {}   # recommended: {en: asd-ste100, zh: stc}
 
+# Repository-relative globs that count as repository documents for docSkills.
+# Replaces the kit default (docs/**, README*, CONTRIBUTING*). An empty list ([]) selects no documents.
+docPaths:
+  - "docs/**"
+  - "README*"
+  - "CONTRIBUTING*"
+
 # Code self-review before handover (ponytail-review): when enabled, the implementer runs ponytail-review before
 # handover and records a Self-review entry in the PR body, and the verifier checks both the entry and the
 # ponytail-review skill-load evidence. apm-flow doctor fails if enabled and ponytail-review is missing on any
