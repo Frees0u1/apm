@@ -209,8 +209,9 @@ function card(row, lang, themeName, size, pinned = false) {
   const chips = `<div class="chips"><span class="t" style="color:${th.muted}" aria-hidden="true">${t.thresholds}</span>`
     + `<span class="chip" style="background:${th.s2}"><span style="color:${th.muted}">${t.session}</span><b style="color:${chipFig}">90%</b></span>`
     + `<span class="chip" style="background:${th.s2}"><span style="color:${th.muted}">${t.week}</span><b style="color:${chipFig}">98%</b></span></div>`;
-  // Indicator: dot in the state colour; arc only with running runs; count = running runs (green) or waiting runs (yellow, red).
-  const count = row.running > 0 ? row.running : (row.tone === "yellow" || row.tone === "red") && row.waiting > 0 ? row.waiting : 0;
+  // Indicator: dot in the state colour; the arc whenever runs run (any colour); count = running runs on green and grey,
+  // waiting runs on yellow and red (a quota pause stops only new work, so runs can still run while others wait).
+  const count = row.tone === "yellow" || row.tone === "red" ? row.waiting : row.running;
   const arcEl = row.running > 0 ? `<span class="arc" style="border-top-color:${toneColor};border-right-color:${toneColor};border-bottom-color:${toneColor}"></span>` : "";
   const dot = `<span class="dot${row.hollow ? " hollow" : ""}" style="background:${toneColor};border-color:${toneColor}"></span>`;
   const state = row.state(t, lang), lines = row.lines(t, lang);

@@ -2638,7 +2638,7 @@ Status: **design draft** (#2876). The provider card on the Machine page (9.3, 14
 
 ### 15.1 Auto switch
 
-- **Size.** The track is 18 px high (20 px today), with a 12 px thumb (16 px today). The width follows the word: about 44 px for `Auto`, 40 px for `自动`. The press target stays 44 px high (`hitSlop`).
+- **Size.** The track is 18 px high (20 px today), with a 12 px thumb (16 px today). The width follows the word. The press target stays 44 px high (`hitSlop`).
 - **Auto.** A filled green track (`autoSwitchColors(c).on`, 4.5:1 to the card). The word `Auto` (zh-CN `自动`) is on the left, at 11/600 in `onInk`. The thumb is on the right, also in `onInk`.
 - **Off.** An outlined track: a 1 px edge in `autoSwitchColors(c).off` (3:1 to the card, as in 14.2) on the card colour. The thumb is on the left, in the same grey. The word `Off` (zh-CN `关闭`) is on the right, in `foregroundMuted`. Filled against outlined tells the two states apart also for a reader who cannot see green.
 - **Behaviour and accessibility.** No change from 14.2: `accessibilityRole="switch"`, `checked` for Auto, the name `<key> Auto` and the result of a press as the hint. The word on the track is not a second label. A screen reader reads only the switch name and its checked state.
@@ -2649,12 +2649,14 @@ The indicator is one button at the right of the bottom row. It takes the place o
 
 | Colour | Dot | Count | State |
 |---|---|---|---|
-| Green (`statusSuccess`) | Filled, with a turning 3/4 arc around it | Runs on the provider | Auto, quota available, one or more runs |
-| Green | Filled | none | Auto, quota available, no run |
+| Green (`statusSuccess`) | Filled | Runs on the provider, when more than 0 | Auto, quota available |
 | Yellow (`statusWarning`) | Filled | Runs that wait for quota, when more than 0 | Auto, quota pause: the session threshold, the weekly threshold, or a recovery check |
 | Red (`statusDanger`) | Filled | Runs that wait for quota, when more than 0 | Auto, quota wall: the provider refused work (`status.available` is false and no pause holds) |
-| Grey (`autoSwitchColors(c).off`) | Filled | none | The provider takes no new work: Off, or not in the active profile |
+| Grey (`autoSwitchColors(c).off`) | Filled | Runs on the provider, when more than 0 | The provider takes no new work: Off, or not in the active profile |
 | The colour of the state | Hollow (a 2 px ring) | as above | The usage of the provider is unknown, or the quota read failed |
+
+- **Arc.** A turning 3/4 arc in the dot colour goes around the dot while one or more runs run on the provider, in every colour. A pause stops only new work, so runs can still run on a yellow, red or grey provider (for example Off with drain).
+- **Count.** Green and grey count the runs on the provider. Yellow and red count the runs that wait for quota, because that is the number the reader needs while quota is short. The tooltip gives both numbers when both are more than 0.
 
 The colours are graphics, not text, so each colour has at least 3:1 to the card (WCAG 1.4.11). In light, the prototype moves the yellow to `#c26a05` for this reason.
 
