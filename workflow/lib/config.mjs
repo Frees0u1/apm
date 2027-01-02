@@ -20,6 +20,7 @@ import { resolveTimeZone } from "../../shared/time-zone.mjs";
 import { baseInvalid, repoLayer, resolveConfig } from "./config/resolve.mjs";
 import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
+import { selfReviewSkill } from "./skill-names.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
 
@@ -73,7 +74,7 @@ const DEFAULTS = {
   designSkills: { primary: "", secondary: [] },
   docSkills: {},
   docPaths: DEFAULT_DOC_PATHS,
-  selfReview: { enabled: false },
+  selfReview: kitDefaults(SCHEMA.fields.selfReview),
   schedule: { jobs: [], intervalMinutes: 10, reloadStalledPlugin: true },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
@@ -389,6 +390,10 @@ function checkSkills(c, raw, errors) {
     c.docPaths.forEach((p, i) => {
       if (!p.trim() || !safeRelPath(p)) errors.push(`docPaths[${i}]: "${p}" must be a non-empty relative glob inside the repository (no absolute paths, .., or .git)`);
     });
+
+  if (!selfReviewSkill(c)) {
+    errors.push("selfReview.skill: use an exact skill name such as team-review or team:review");
+  }
 }
 
 // The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.

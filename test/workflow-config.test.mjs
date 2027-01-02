@@ -185,13 +185,23 @@ test("config: docSkills maps a language to a writing skill, enforced by doctor",
 });
 
 test("config: selfReview.enabled toggles ponytail-review and doctor enforces it", () => {
-  assert.deepEqual(parseConfig(template).config.selfReview, { enabled: false });
-  assert.deepEqual(parseConfig(repoConfig).config.selfReview, { enabled: true });
-  const errorsFor = (yaml) => parseConfig(template.replace(/^selfReview:\n {2}enabled:.*$/m, yaml)).errors.join();
+  assert.deepEqual(parseConfig(template).config.selfReview, { enabled: false, skill: "ponytail-review" });
+  assert.deepEqual(parseConfig(repoConfig).config.selfReview, { enabled: true, skill: "ponytail-review" });
+  const errorsFor = (yaml) => parseConfig(template.replace(/^selfReview:\n {2}skill:.*\n {2}enabled:.*$/m, yaml)).errors.join();
   assert.equal(errorsFor("selfReview: {enabled: true}"), "");
   assert.equal(errorsFor("selfReview: {enabled: false}"), "");
   assert.match(errorsFor("selfReview: {enabled: 'yes'}"), /selfReview\.enabled: use true or false/);
   assert.match(errorsFor("selfReview: true"), /selfReview: a mapping/);
+  for (const name of ["team-review", "team:review"]) {
+    assert.equal(errorsFor(`selfReview: {skill: "${name}"}`), "");
+  }
+  for (const name of ["", "..", "../review", "a/b", "a\\b", "*", "team:*", "a b"]) {
+    assert.match(errorsFor(`selfReview: {skill: '${name}'}`), /selfReview\.skill/);
+  }
+  const find = (name) => name === "team-review";
+  assert.equal(selfReviewSkillCheck("claude", true, find, "team-review").ok, true);
+  assert.match(selfReviewSkillCheck("claude", true, () => null, "team-review").detail, /not checked.*team-review/);
+  assert.match(selfReviewSkillCheck("claude", true, find, "other").fix, /install other/);
   assert.equal(selfReviewSkillCheck("claude", false, () => false), null);
   assert.equal(selfReviewSkillCheck("claude", true, () => true).ok, true);
   const miss = selfReviewSkillCheck("claude", true, () => false);
@@ -232,7 +242,7 @@ test("config: docPaths validates in direct parseConfig and warns in doctor when 
   for (const bad of ["", "   ", "/abs/**", "../escape/**", ".git/**"]) {
     assert.match(parseConfig(`maintainers: [alice]\nlabels: []\ndocPaths: [${JSON.stringify(bad)}]\n`).errors.join(), /docPaths\[0\]/);
   }
-  const baseRepoYaml = template.replace(/\n# Repository-relative globs[\s\S]*?(?=\n\n# Code self-review)/, "");
+  const baseRepoYaml = template.replace(/\n# Repository-relative globs[\s\S]*?(?=\n\n)/, "");
   const makeRepo = (docPathsYaml) => {
     clearResolvedConfig();
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "apm-docpaths-"));

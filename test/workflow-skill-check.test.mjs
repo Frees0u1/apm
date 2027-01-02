@@ -137,6 +137,12 @@ test("skillHints: a plugin skill (unknown install state) is named; a skill known
   assert.deepEqual(empty.docPaths, []);
 });
 
+test("self-review requires the selected name even when the default was loaded", () => {
+  const input = { config: { ...config, selfReview: { enabled: true, skill: "team-review" } }, files: ["src/a.mjs"] };
+  assert.deepEqual(check({ ...input, skills: ["ponytail-review"] }).missing, ["team-review"]);
+  assert.deepEqual(check({ ...input, skills: ["team-review"] }).loaded, ["team-review"]);
+});
+
 test("skillCheck: selfReview.enabled requires ponytail-review when true and omits it when false", () => {
   const on = check({ config: { ...config, selfReview: { enabled: true } }, files: ["src/a.mjs"], skills: [] });
   assert.deepEqual([on.required, on.loaded, on.missing], [["ponytail-review"], [], ["ponytail-review"]]);

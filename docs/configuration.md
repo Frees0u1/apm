@@ -496,7 +496,7 @@ Every configured skill must be installed for every participating provider. `apm-
     - "skills/*/SKILL.md"
     - "agents/*.md"
   ```
-- **`selfReview`:** Opt-in code self-review before handover (`selfReview: { enabled: true | false }`, kit default `false`, enabled in this repository). When `enabled: true`, the implementer runs `ponytail-review` before handover and records a **Self-review** entry in the PR body, and the verifier checks both the entry and the `ponytail-review` skill-load evidence. When `enabled: false`, the implementer skips self-review and the verifier requires neither.
+- **`selfReview`:** Set `selfReview.skill` to an exact name such as `team-review` or `team:review`. The default is `ponytail-review`. Set `selfReview.enabled: true` to run the skill before each handover. The verifier checks the **Self-review** entry and the skill trace. The kit disables handover review by default. Stand-alone polish uses the selected skill in both rounds regardless of this switch.
 
 ### Models, pools, reasoning effort, and multi-provider routing
 

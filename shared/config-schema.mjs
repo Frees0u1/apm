@@ -258,7 +258,10 @@ export const SCHEMA = setHomes(obj({
   designSkills: obj({ primary: str({ default: "" }), secondary: list(str(), { default: [], max: 2 }) }, { scope: "any" }),
   docSkills: map(str(), { scope: "any", default: {}, keyPattern: "^[a-z]{2,3}(-[A-Za-z0-9]+)*$", doc: "language tag (en, zh-CN) to the writing skill for text in that language; an empty value turns that language off" }),
   docPaths: list(str({ min: 1, relPath: true }), { scope: "repo", default: DEFAULT_DOC_PATHS, doc: "repository-relative globs for files that count as repository documents for docSkills (for example docs/**, README*, CONTRIBUTING*); replaces the kit default, and an empty list selects no documents" }),
-  selfReview: obj({ enabled: bool({ default: false }) }, { scope: "any", doc: "when true, the implementer runs ponytail-review before handover and records a Self-review entry, and the verifier checks both the entry and the ponytail-review skill-load evidence" }),
+  selfReview: obj({
+    enabled: bool({ default: false }),
+    skill: str({ default: "ponytail-review", pattern: "^[A-Za-z0-9_][A-Za-z0-9_-]*(:[A-Za-z0-9_][A-Za-z0-9_-]*)*$" }),
+  }, { scope: "any", doc: "When enabled, the implementer runs the selected skill before handover. The verifier checks the Self-review entry and skill trace." }),
   followUps: obj({ schedule: bool({ default: true, doc: "false stops all scheduled follow-up reports; `apm-flow follow-up report` still runs one on demand" }) }, { scope: "policy" }),
   schedule: obj({ jobs: list(oneOf(SCHEDULE_JOBS), { default: [] }), intervalMinutes: int({ default: 10, min: 1 }), reloadStalledPlugin: bool({ default: true, doc: "the report job reloads the APM plugin (`paseo plugin reload apm`) once when the engine has not ticked for 10 minutes; false leaves the reload to the maintainer" }) }, { scope: "policy" }),
   review: obj(

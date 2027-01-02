@@ -95,11 +95,9 @@ docPaths:
   - "README*"
   - "CONTRIBUTING*"
 
-# Code self-review before handover (ponytail-review): when enabled, the implementer runs ponytail-review before
-# handover and records a Self-review entry in the PR body, and the verifier checks both the entry and the
-# ponytail-review skill-load evidence. apm-flow doctor fails if enabled and ponytail-review is missing on any
-# participating provider.
+# Enable review before handover. Doctor checks the selected skill for each provider.
 selfReview:
+  skill: ponytail-review
   enabled: false   # recommended: true
 
 # The run policy (dispatch.provider, providers, roles, capacity, quota percentages, reviewers) lives in a machine

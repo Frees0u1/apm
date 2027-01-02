@@ -26,6 +26,7 @@ import { listRuns, readRun } from "./runs.mjs";
 import { issueNeedsBrowser, issueTouchesUi } from "../plan.mjs";
 import { FOLLOW_UP_FENCE, FOLLOW_UP_SCHEMA, FOLLOW_UP_STATUSES, REPORT_LIMITS as L, getFollowUp } from "./follow-ups.mjs";
 import { DEFAULT_DOC_PATHS, skillHints, skillsOf } from "../skill-check.mjs";
+import { selfReviewSkill } from "../skill-names.mjs";
 import { SIGNALS } from "./subscription.mjs";
 import { readSnapshot } from "./snapshot.mjs";
 import { enqueueJobs } from "./queue.mjs";
@@ -159,7 +160,7 @@ function taskLines(job, config) {
         ...browserEscalationLines(job.provider, job.browser === true),
         ...skillLines(job.skillHints, phase === "implement" || job.skillHints?.isDesign),
         ...loopbackLines(config),
-        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true }) : []),
+        ...(job.handoverPreflight && (phase === "implement" || reviewerFindings) ? PREFLIGHT_LINES(reviewerFindings, { skills: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, skill: selfReviewSkill(config) }) : []),
         // Every phase gets the rules, except a control-arm issue of the handover rules experiment (`handoverRules: false`).
         ...(job.handoverRules === false ? [] : ["", handoverRules()]),
       ];
@@ -288,11 +289,12 @@ function verifyFacts(v, config = {}) {
   const lines = ["", "Engine facts for the process checks:"];
   const { current, previous } = v.range ?? {};
   if (config.selfReview?.enabled === true) {
+    lines.push(`- Check the ${selfReviewSkill(config)} verdict and skill trace.`);
     lines.push(current
       ? `- Handover head ${current}; ${previous ? `the latest self-review covers ${previous}..${current}` : "this is the first handover, so the self-review covers the whole change"}.`
       : "- No handover head is recorded; take the range from the PR body's latest self-review entry and check it starts at the previous handover.");
   } else {
-    lines.push("- Self-review is disabled (`selfReview.enabled: false`); do not require a Self-review entry or a `ponytail-review` skill trace.");
+    lines.push("- Self-review is disabled (`selfReview.enabled: false`); do not require a Self-review entry or a self-review skill trace.");
   }
   const r = v.reviews;
   if (!r) lines.push("- The engine has no reviewer record for this PR. Read the plan comment for the planned reviewers.");
@@ -561,7 +563,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
         return { ...common, cwd, worktree: null, worktreeKey: null, project: agentProject(dir, snap?.repo ?? run.repo) };
       }
       // The implementer's worktree workspace joins the repository's agents project too, like every other role's.
-      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, ...promptHashes(config, { handoverPreflight: preflightOn }), ...(config.handoverRulesExperiment === true ? { rules: hashText(handoverRules()) } : {}) });
+      common.experimentVersion = experimentVersion({ commit: COMMIT, version: VERSION, skillPreflight: config.skillPreflight === true, selfReview: config.selfReview?.enabled === true, skill: selfReviewSkill(config), ...promptHashes(config, { handoverPreflight: preflightOn }), ...(config.handoverRulesExperiment === true ? { rules: hashText(handoverRules()) } : {}) });
       return { ...common, kitVersion, guidanceHash: guidanceHash(config), cwd: config.root, worktree: wt.spec, worktreeKey: wt.key, project: agentProject(dir, snap?.repo ?? run.repo), ...(wt.blocked ? { blocked: wt.blocked } : {}) };
     },
     // A new agent is about to start in `built`'s existing worktree: reads what the folder holds (or takes `stored`, the
