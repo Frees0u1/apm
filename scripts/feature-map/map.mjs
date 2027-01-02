@@ -52,7 +52,7 @@ export const GROUPS = [
 
   // ── For you (view id "reviews") ──────────────────────────────────────────────────
   { view: "In flight", file: "InFlight.tsx", component: "InFlight", controls: [["Collapse or expand", '{shown ? t("inFlight.collapse") : t("inFlight.expand")}']] },
-  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit." },
+  { view: "In flight row", file: "InFlight.tsx", component: "Row", controls: [["Open agent, review or GitHub", "{label}"]], note: "An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text." },
   { view: "In flight row", file: "InFlight.tsx", component: "ExpandControl", controls: [["Show or hide details", "{label}"]], note: "A 44 px column at the right edge of a PR row that has facts. It opens the details: one line for each tag group, with the full texts and the clearing condition." },
   { view: "Recently merged", file: "RecentlyMerged.tsx", component: "RecentlyMerged", controls: [["Collapse or expand", '{shown ? t("merged.collapse") : t("merged.expand")}']] },
   { view: "Recently merged pager", file: "RecentlyMerged.tsx", component: "Pager", controls: [["Newer or older merges", "{label}"]] },
@@ -394,9 +394,10 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
-    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
+    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Repository and Kit group read-only rows by purpose with a group info tip on each heading and one tab-level file and change-path header. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
     controls: [["Open About", '{t("settings.board.aboutA11y")}'], ["Groups", '{t("settings.level.a11y")}'], ["Machine sections", '{t("settings.section.a11y")}']],
   },
+  { view: "Settings", file: "SettingsLevels.tsx", component: "GroupTip", controls: [["Group info tip", "(no label)"]] },
   { view: "Settings", file: "SettingsView.tsx", component: "BackButton", controls: [["Back", '{toAbout ? t("settings.backAboutA11y") : t("settings.backA11y")}']] },
   {
     view: "Settings", file: "SettingsView.tsx", component: "RepoSwitch", sheets: [["Settings repository sheet", '{t("settings.board.chooseRepos")}']],

@@ -2,8 +2,10 @@
 // AI, Agent, PR and Rebase stay in English. A plural value has one form, `other`.
 import type { MessageKey } from "../index.ts";
 import type { Message } from "../catalogs/en.ts";
+import settingsKeys from "./settings-keys.ts";
 
 const settings: Partial<Record<MessageKey, Message>> = {
+  ...settingsKeys,
   "common.ago": "{age}前",
   "common.age.m": "{n} 分钟",
   "common.age.h": "{n} 小时",

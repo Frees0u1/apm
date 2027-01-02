@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { FAIL_CAUSE_NAMES, failCause, handoverAssignment, handoverReport, layoutAssignment, MATURE_TARGET_PER_CELL, RULES_TARGET_PER_ARM, rulesReport as rulesReportOf } from "../workflow/lib/handover-experiment.mjs";
+import { FAIL_CAUSE_NAMES, failCause, handoverAssignment, handoverReport, layoutAssignment, MATURE_TARGET_PER_CELL, RULES_EARLY_MIN_DAYS, RULES_EARLY_MIN_MATURE, RULES_EARLY_Z, RULES_TARGET_PER_ARM, rulesReport as rulesReportOf } from "../workflow/lib/handover-experiment.mjs";
 
 const HOUR = 36e5;
 const base = Date.UTC(2026, 11, 1);
@@ -317,6 +317,65 @@ test("failCause gives the first matching class and other for the rest", () => {
   assert.equal(failCause(undefined), "other");
   assert.deepEqual(FAIL_CAUSE_NAMES, ["failed-before", "self-review", "final-head", "unmet-ac", "docs-drift", "deviations", "corrections", "other"]);
   assert.equal(RULES_TARGET_PER_ARM, 83);
+});
+
+test("the early adoption constants", () => {
+  assert.deepEqual([RULES_EARLY_MIN_DAYS, RULES_EARLY_MIN_MATURE, RULES_EARLY_Z], [3, 30, -3]);
+});
+
+// `perArm` mature issues in each arm. Control issue i has 1 + (i % 2) verifier fails. The treatment issue has `treatFails(i)`.
+function earlyStudy(perArm, treatFails = (i) => i % 2) {
+  const runs = [];
+  const add = (arm, issue, fails) => {
+    runs.push(rr(`${arm}${issue}`, issue, 1, "implement", arm), rr(`${arm}${issue}b`, issue, 2, "revise", arm));
+    for (let k = 0; k < fails; k++) runs.push(verifier(`v${issue}-${k}`, issue, 2, "fail", "x"));
+  };
+  for (let i = 0; i < perArm; i++) add("control", i + 1, 1 + (i % 2));
+  for (let i = 0; i < perArm; i++) add("treatment", i + 1001, treatFails(i));
+  return runs;
+}
+
+test("rulesReport early: all three computed conditions met", () => {
+  const { early } = rulesReport(earlyStudy(30), [], [], [], [], { now: Date.parse(day(10)) });
+  assert.deepEqual(early.met, { days: true, mature: true, z: true });
+  assert.equal(early.ready, true);
+  assert.deepEqual([early.minDays, early.minMature, early.zLimit], [3, 30, -3]);
+  assert.equal(early.days, 4.5);
+});
+
+test("rulesReport early: each single condition alone makes it not ready", () => {
+  const few = rulesReport(earlyStudy(29), [], [], [], [], { now: Date.parse(day(10)) }).early;
+  assert.deepEqual(few.met, { days: true, mature: false, z: true });
+  assert.equal(few.ready, false);
+  const young = rulesReport(earlyStudy(30), [], [], [], [], { now: Date.parse(day(5)) }).early;
+  assert.deepEqual(young.met, { days: false, mature: true, z: true });
+  assert.equal(young.days, 2);
+  assert.equal(young.ready, false);
+  // Treatment fails as often as control: the z is near 0.
+  const weak = rulesReport(earlyStudy(30, (i) => 1 + (i % 2)), [], [], [], [], { now: Date.parse(day(10)) }).early;
+  assert.deepEqual(weak.met, { days: true, mature: true, z: false });
+  assert.equal(weak.ready, false);
+});
+
+test("rulesReport early: the limit is strict and a null z never passes", () => {
+  // No verifier fails in either arm: the SD is 0 and z is null.
+  const noFails = earlyStudy(30).filter((r) => r.role !== "verifier");
+  const nullZ = rulesReport(noFails, [], [], [], [], { now: Date.parse(day(10)) });
+  assert.equal(nullZ.h1.z, null);
+  assert.equal(nullZ.early.met.z, false);
+  assert.equal(nullZ.early.ready, false);
+});
+
+test("rulesReport early: no enrolled issue gives null days, and since replaces the first start", () => {
+  const none = rulesReport([], [], [], [], [], { now: Date.parse(day(10)) }).early;
+  assert.equal(none.days, null);
+  assert.deepEqual(none.met, { days: false, mature: false, z: false });
+  const runs = earlyStudy(30);
+  const now = Date.parse(day(5));
+  assert.equal(rulesReport(runs, [], [], [], [], { now }).early.days, 2);
+  const given = rulesReport(runs, [], [], [], [], { now, since: Date.parse(day(-4)) }).early;
+  assert.equal(given.days, 4.5);
+  assert.equal(given.met.days, true);
 });
 
 test("failCause classifies the six missed verifier summaries and hyphen/space variants", () => {
