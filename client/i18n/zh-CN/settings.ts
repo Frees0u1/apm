@@ -471,6 +471,8 @@ const settings: Partial<Record<MessageKey, Message>> = {
   "settings.keyLabel.commands.test": "测试命令",
   "settings.keyLabel.commands.setup": "安装命令",
   "settings.keyLabel.commands.deploy": "部署命令",
+  "settings.keyLabel.commands.coverage.command": "覆盖率命令",
+  "settings.keyLabel.commands.coverage.lcov": "覆盖率 LCOV 文件",
   "settings.keyLabel.checks": "检查",
   "settings.keyLabel.verification": "验证项",
   "settings.keyLabel.designSkills.primary": "主设计技能",

@@ -4,6 +4,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
+import { ignore } from "../../shared/ignore.mjs";
 import { sampleId, validateSample } from "./sample.mjs";
 import { REPO, SAFE_PATH, SHA } from "./snapshot.mjs";
 
@@ -273,6 +274,27 @@ function listFiles(root, roots, depthLimit = MAX_DEPTH) {
   };
   for (const r of roots) walk(r.replace(/\/+$/, ""), 0);
   return out;
+}
+
+// The candidate files under `roots` as [{ path, text }], read in one sync pass with no shared budget (for replay in a clone).
+// It applies the same rules as the collector: no symlink, a canonical path, a known extension, no excluded path, and a real
+// path that stays inside the real root. Returns { files, root: [rootAbs, realRoot] }. Throws when the root does not resolve.
+export function readRootFiles(root, roots = DEFAULT_ROOTS) {
+  const rootAbs = path.resolve(root);
+  const realRoot = fs.realpathSync(rootAbs);
+  const files = [];
+  for (const c of listFiles(rootAbs, roots)) {
+    if (c.symlink || !canonicalPath(c.rel) || pathExclusion(c.rel)) continue;
+    try {
+      const abs = path.join(rootAbs, c.rel);
+      const real = fs.realpathSync(abs);
+      if (real !== realRoot && !real.startsWith(realRoot + path.sep)) continue;
+      files.push({ path: c.rel, text: fs.readFileSync(abs, "utf8") });
+    } catch (e) {
+      ignore("an unreadable file is skipped, as the collector counts it missing", e);
+    }
+  }
+  return { files, root: [rootAbs, realRoot] };
 }
 
 // A collector for runCollectors. Every read goes through ctx.read, so the shared budget applies. It writes no file.

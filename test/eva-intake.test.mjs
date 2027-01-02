@@ -72,11 +72,25 @@ test("invalid: a broken proposal record is rejected, a good one is not", () => {
 
 test("not-replayed: a failure class or a detector with no replay is rejected, a replayed detector is not", () => {
   const failure = proposal({ detector: "failures", class: "regression", kind: "diagnosis", revision: null });
-  const cov = proposal({ detector: "coverage-gaps", class: "complex-uncovered-branch" });
-  const out = checkIntake(input({ proposals: proposalsOf(failure, cov, proposal()) }));
+  const other = proposal({ detector: "dead-code", class: "unused-export" });
+  const out = checkIntake(input({ proposals: proposalsOf(failure, other, proposal()) }));
   assert.deepEqual(reasons(out), ["not-replayed", "not-replayed"]);
   assert.equal(out.eligible.length, 1);
-  assert.deepEqual([...INTAKE_DETECTORS], ["doc-links", "eslint-suppressions", "failures"]);
+  assert.deepEqual([...INTAKE_DETECTORS], ["doc-links", "eslint-suppressions", "coverage-gaps", "failures"]);
+});
+
+test("AC-4 (#2942): a coverage-gaps proposal passes after replay passes for its class, and is rejected without that replay", () => {
+  const cov = () => proposal({ detector: "coverage-gaps", class: "complex-uncovered-branch" });
+  const covRows = (over = {}) => [
+    row({ id: "g1", pair: "g2", detector: "coverage-gaps", class: "complex-uncovered-branch", outcome: "detected", ...over }),
+    row({ id: "g2", pair: "g1", detector: "coverage-gaps", class: "complex-uncovered-branch", outcome: "cleanPass" }),
+  ];
+  const replay = (over) => replayOf({ cases: [...passingRows(), ...covRows(over)] });
+  const ok = checkIntake(input({ proposals: proposalsOf(cov()), replay: replay() }));
+  assert.equal(ok.eligible.length, 1);
+  assert.deepEqual(ok.rejections, []);
+  assert.deepEqual(reasons(checkIntake(input({ proposals: proposalsOf(cov()), replay: replay({ outcome: "missed" }) }))), ["replay-failed"]);
+  assert.deepEqual(reasons(checkIntake(input({ proposals: proposalsOf(cov()), replay: replayOf() }))), ["replay-failed"]);
 });
 
 test("AC-5 (#2941): a ci-unresolved proposal passes after replay passes for its class, with revision null and no stale check", () => {
@@ -102,7 +116,7 @@ test("AC-2 (#2940): counts.notReplayedByClass counts the not-replayed rejections
     proposal({ detector: "failures", class: "regression", kind: "diagnosis", revision: null }),
     proposal({ detector: "failures", class: "regression", kind: "diagnosis", revision: null, fingerprint: "f2" }),
     proposal({ detector: "failures", class: "flaky", kind: "diagnosis", revision: null }),
-    proposal({ detector: "coverage-gaps", class: "complex-uncovered-branch" }),
+    proposal({ detector: "dead-code", class: "complex-uncovered-branch" }),
     proposal(),
   ];
   const out = checkIntake(input({ proposals: proposalsOf(...ps) }));

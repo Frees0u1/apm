@@ -231,6 +231,26 @@
         "deploy": {
           "type": "string",
           "default": ""
+        },
+        "coverage": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "the command that runs the tests with coverage and writes an LCOV file (for example npm run coverage)"
+            },
+            "lcov": {
+              "type": "string",
+              "minLength": 1,
+              "description": "the LCOV file that the command writes, relative to the checkout"
+            }
+          },
+          "required": [
+            "command",
+            "lcov"
+          ],
+          "description": "optional, no default: Eva replay runs the command in a clone at the base revision and reads the LCOV file to replay coverage-gaps cases. Without it, coverage-gaps cases are not replayable"
         }
       },
       "x-apm-scope": "repo",

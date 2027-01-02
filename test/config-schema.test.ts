@@ -44,6 +44,19 @@ test("config schema: commands.test has no default; a config without commands giv
   assert.match(tpl, /^ {2}test: ""$/m, "the template writes no test command");
 });
 
+test("config schema: commands.coverage is optional with no default, and its lcov path stays inside the checkout (#2942)", () => {
+  assert.equal("coverage" in (kitDefaults().commands as object), false, "no default");
+  assert.equal("coverage" in (parseConfig("maintainers: [alice]\nlabels: []\ncommands: {test: npm test}\n").config.commands as object), false, "an old config stays valid");
+  assert.deepEqual(validateValue({ commands: { test: "npm test" } }).errors, []);
+  assert.deepEqual(validateValue({ commands: { coverage: { command: "npm run coverage", lcov: "coverage/lcov.info" } } }).errors, []);
+  for (const lcov of ["../lcov.info", "/tmp/lcov.info", "", "a/../../b"]) {
+    assert.ok(validateValue({ commands: { coverage: { command: "c", lcov } } }).errors.length, `lcov ${JSON.stringify(lcov)}`);
+  }
+  // Both fields are required.
+  assert.ok(validateValue({ commands: { coverage: { command: "c" } } }).errors.length);
+  assert.ok(validateValue({ commands: { coverage: { lcov: "a.info" } } }).errors.length);
+});
+
 test("config schema: unknown keys are warnings with a suggestion, wrong types are errors", () => {
   const r = validateValue({ dispatch: { maxOpenIssue: 2, capacity: { implementer: "2" } }, quota: { pausePercent: 120 }, reprot: {} });
   assert.ok(r.warnings.includes("dispatch.maxOpenIssue: unknown key (did you mean dispatch.maxOpenIssues?)"), r.warnings.join());

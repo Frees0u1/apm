@@ -289,6 +289,8 @@ const MONO_KEYS = new Set([
   "commands.test",
   "commands.setup",
   "commands.deploy",
+  "commands.coverage.command",
+  "commands.coverage.lcov",
   "selfReview.skill",
   "designSkills.primary",
   "submit.language",
