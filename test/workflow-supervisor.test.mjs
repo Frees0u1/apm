@@ -788,3 +788,197 @@ test("claimSession hands an engine agent's fresh claim to the authorized agent o
   assert.equal(claimSession(dir, { now, paseoAgentId: "e2", authorizedAgentId: "e3" }).ok, false, "not authorized, not the engine's agent");
   assert.equal(claimSession(dir, { now, paseoAgentId: "e1", authorizedAgentId: "e3", id: "x" }).resumed, true, "the holder resumes");
 });
+
+test("approvePrGated evaluates live reviews for changes-requested (#2864 AC-1, AC-2, AC-3, AC-4)", async (t) => {
+  const { dir, engine, ask } = authSetup(t);
+  ask("stall:a");
+  setMode(dir, "autopilot", { by: "alice", now: T0, authorize: true });
+  const auto = await briefSupervisor(engine);
+  const st = stateOf(dir);
+  const oldHead1 = "d50b92a000000000000000000000000000000001";
+  const oldHead2 = "26a78eb000000000000000000000000000000002";
+  const curHead = "5a68ecc7b0000000000000000000000000000003";
+  const tReview1 = new Date(T0 - 60_000).toISOString();
+  const tReview2 = new Date(T0 - 40_000).toISOString();
+  const tReady = new Date(T0 - 20_000).toISOString();
+  const tVerified = new Date(T0 - 10_000).toISOString();
+  const tAfterVerified = new Date(T0 - 5_000).toISOString();
+
+  st.snapshot.set({ v: 1, defaultBranch: "main", issues: [], prs: [{ number: 283, title: "Settings page" }] });
+
+  const makeGh = ({ reviewDecision = "CHANGES_REQUESTED", reviews = [], timeline = [], timelineError = null }) => {
+    const calls = [];
+    const ghExec = (args) => {
+      calls.push(args);
+      if (args[0] === "api" && args[1] === "user") return "alice";
+      if (args[0] === "pr" && args[1] === "view") {
+        return JSON.stringify({ state: "OPEN", headRefOid: curHead, baseRefOid: "0".repeat(40), isDraft: false, isCrossRepository: false, baseRefName: "main", mergeable: "MERGEABLE", reviewDecision, labels: [], author: { login: "bot" }, changedFiles: 0 });
+      }
+      if (args[0] === "api" && String(args[1]).endsWith("/reviews") && args.includes("--paginate")) {
+        return reviews.map((r) => JSON.stringify(r)).join("\n");
+      }
+      if (args[0] === "api" && String(args[1]).endsWith("/timeline") && args.includes("--paginate")) {
+        if (timelineError) throw timelineError;
+        return timeline.map((ev) => JSON.stringify(ev)).join("\n");
+      }
+      if (args[0] === "api" && String(args[1]).includes("/files")) return "[]";
+      if (args[0] === "pr" && args[1] === "checks") return JSON.stringify([{ name: "ci", bucket: "pass", state: "SUCCESS" }]);
+      if (args[0] === "api" && args.includes("POST")) return JSON.stringify({ id: 901 });
+      throw new Error(`unexpected gh ${args.join(" ")}`);
+    };
+    return { ghExec, calls };
+  };
+
+  let runSeq = 0;
+  const setVerifier = (deliveryText, verifiedAt = tVerified) => {
+    runSeq += 1;
+    createRun(st, {
+      v: 2,
+      run: `ver-2864-${runSeq}`,
+      role: "verifier",
+      state: "recorded",
+      ref: { issue: 28, pr: 283 },
+      targetHead: curHead,
+      times: { admitted: new Date(T0 + runSeq * 10).toISOString(), reported: verifiedAt },
+      result: { status: "pass", head: curHead },
+      delivery: { text: deliveryText },
+    }, T0 + runSeq * 10);
+  };
+
+  // AC-1: older-head maintainer change requests cleared by verifier pass (matched by SHA / review id / quoted body); timeline not called.
+  setVerifier(`### Maintainer comments\n- Review 101 (${oldHead1.slice(0, 7)}): "Fix layout spacing" — respected in ${curHead.slice(0, 7)}.\n- Review 102 (${oldHead2.slice(0, 7)}): "Rename header label" — respected.\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const ac1Ok = makeGh({
+    reviews: [
+      { id: 101, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "Fix layout spacing" },
+      { id: 102, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead2, submittedAt: tReview2, body: "Rename header label" },
+    ],
+  });
+  const res1 = approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: ac1Ok.ghExec, now: T0 + 1000 });
+  assert.equal(res1.pr, 283);
+  assert.ok(!ac1Ok.calls.some((a) => String(a[1] || "").endsWith("/timeline")), "timeline is not read when verifier clears all reviews");
+
+  // AC-1 negative: verifier marks review as not respected (or omits it) -> refuses with changes-requested and records { reviewer, head }.
+  setVerifier(`### Maintainer comments\n- Review 101 (${oldHead1.slice(0, 7)}): "Fix layout spacing" — not respected.\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const ac1Neg = makeGh({
+    reviews: [{ id: 101, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "Fix layout spacing" }],
+    timeline: [],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: ac1Neg.ghExec, now: T0 + 1100 }), /alice.*d50b92a/);
+  const failed1 = st.doc("supervisor").get()?.outcomes?.[`pr:283:${curHead}`];
+  assert.equal(failed1?.code, "changes-requested");
+  assert.deepEqual(failed1?.vars, { reviewer: "alice", head: "d50b92a" });
+
+  // AC-1 negative: review submitted after verifier report time cannot be cleared by that earlier verifier report.
+  setVerifier(`### Maintainer comments\n- Review 103 (${oldHead1.slice(0, 7)}): respected.\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``, tVerified);
+  const ac1Late = makeGh({
+    reviews: [{ id: 103, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tAfterVerified, body: "Late request" }],
+    timeline: [],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: ac1Late.ghExec, now: T0 + 1150 }), /alice.*d50b92a/);
+
+  // AC-2: older-head maintainer change request cleared by a strictly later non-bot maintainer ready_for_review event.
+  setVerifier(`### Maintainer comments\n- None.\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const ac2Ok = makeGh({
+    reviews: [{ id: 104, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "Design change" }],
+    timeline: [{ event: "ready_for_review", actor: "alice", bot: false, createdAt: tReady }],
+  });
+  const res2 = approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: ac2Ok.ghExec, now: T0 + 1200 });
+  assert.equal(res2.pr, 283);
+
+  // AC-2 negatives: ready_for_review predates review, comes from non-maintainer or bot, or timeline read fails.
+  for (const [label, timeline, timelineError, match] of [
+    ["predates review", [{ event: "ready_for_review", actor: "alice", bot: false, createdAt: new Date(T0 - 90_000).toISOString() }], null, /alice.*d50b92a/],
+    ["equal timestamp", [{ event: "ready_for_review", actor: "alice", bot: false, createdAt: tReview1 }], null, /alice.*d50b92a/],
+    ["non-maintainer", [{ event: "ready_for_review", actor: "carol", bot: false, createdAt: tReady }], null, /alice.*d50b92a/],
+    ["bot actor", [{ event: "ready_for_review", actor: "alice", bot: true, createdAt: tReady }], null, /alice.*d50b92a/],
+    ["timeline error", [], new Error("502 bad gateway"), /timeline could not be read/],
+  ]) {
+    const gh = makeGh({
+      reviews: [{ id: 104, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "Design change" }],
+      timeline,
+      timelineError,
+    });
+    assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: gh.ghExec, now: T0 + 1300 }), match, label);
+  }
+
+  // AC-3: current-head change request always refuses (even if verifier mentions it or design was accepted).
+  setVerifier(`### Maintainer comments\n- Review 105 (${curHead.slice(0, 7)}): respected.\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const ac3Cur = makeGh({
+    reviews: [{ id: 105, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: curHead, submittedAt: tReview1, body: "Still broken" }],
+    timeline: [{ event: "ready_for_review", actor: "alice", bot: false, createdAt: tReady }],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: ac3Cur.ghExec, now: T0 + 1400 }), /alice.*5a68ecc/);
+  const failedCur = st.doc("supervisor").get()?.outcomes?.[`pr:283:${curHead}`];
+  assert.equal(failedCur?.code, "changes-requested");
+  assert.deepEqual(failedCur?.vars, { reviewer: "alice", head: "5a68ecc" });
+
+  // AC-3: non-maintainer active change request refuses even on an older head.
+  const ac3NonMaint = makeGh({
+    reviews: [{ id: 106, login: "carol", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "External blocker" }],
+    timeline: [{ event: "ready_for_review", actor: "alice", bot: false, createdAt: tReady }],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: ac3NonMaint.ghExec, now: T0 + 1450 }), /carol.*d50b92a/);
+  assert.equal(st.doc("supervisor").get()?.outcomes?.[`pr:283:${curHead}`]?.code, "changes-requested");
+
+  // AC-3: reviewDecision === CHANGES_REQUESTED with no matching active review row fails closed without vars.
+  const ac3NoRow = makeGh({ reviewDecision: "CHANGES_REQUESTED", reviews: [] });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: ac3NoRow.ghExec, now: T0 + 1500 }), /unresolved change requests/);
+  const failedNoRow = st.doc("supervisor").get()?.outcomes?.[`pr:283:${curHead}`];
+  assert.equal(failedNoRow?.code, "changes-requested");
+  assert.equal(failedNoRow?.vars, undefined);
+
+  // Negated "respected: no" does not clear an older-head review.
+  setVerifier(`### Maintainer comments\n- Review 107 (${oldHead1.slice(0, 7)}): respected: no\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const negatedColon = makeGh({
+    reviews: [{ id: 107, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "Fix edge case" }],
+    timeline: [],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: negatedColon.ghExec, now: T0 + 1550 }), /alice.*d50b92a/);
+
+  // A later APPROVED review from the same reviewer clears their earlier change request; DISMISSED/COMMENTED are inactive.
+  const clearedByApprove = makeGh({
+    reviewDecision: "REVIEW_REQUIRED",
+    reviews: [
+      { id: 108, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "Fix" },
+      { id: 109, login: "alice", bot: false, state: "APPROVED", commit: oldHead2, submittedAt: tReview2, body: "LGTM" },
+      { id: 110, login: "carol", bot: false, state: "DISMISSED", commit: curHead, submittedAt: tReady, body: "Dismissed" },
+      { id: 111, login: "carol", bot: false, state: "COMMENTED", commit: curHead, submittedAt: tReady, body: "Note" },
+    ],
+  });
+  const resCleared = approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: clearedByApprove.ghExec, now: T0 + 1600 });
+  assert.equal(resCleared.pr, 283);
+  assert.ok(!clearedByApprove.calls.some((a) => String(a[1] || "").endsWith("/timeline")));
+
+  // Two active change requests on the same older commit do not clear via shared commit SHA,
+  // and any negated matching entry blocks clearance even when an earlier matching entry says respected.
+  setVerifier(`### Maintainer comments\n- ${oldHead1.slice(0, 7)} "rename X": respected\n- ${oldHead1.slice(0, 7)} "drop Y": not respected\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const sharedCommit = makeGh({
+    reviews: [
+      { id: 112, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "rename X" },
+      { id: 113, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview2, body: "drop Y" },
+    ],
+    timeline: [],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: sharedCommit.ghExec, now: T0 + 1650 }), /alice.*d50b92a/);
+
+  // Contradictory entries for the same review (positive first, negated second) refuse.
+  setVerifier(`### Maintainer comments\n- Review 114: respected\n- Review 114: not respected\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  const contradictory = makeGh({
+    reviews: [{ id: 114, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body: "check logic" }],
+    timeline: [],
+  });
+  assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: contradictory.ghExec, now: T0 + 1680 }), /alice.*d50b92a/);
+
+  // Short unquoted review bodies (< 20 chars) and backtick code spans do not falsely clear unrelated reviews.
+  setVerifier(`### Maintainer comments\n- "please cover the fallback": respected; tests added in \`supervisor-gates.mjs\`.\n\`\`\`apm-report\n{"v":1,"role":"verifier","issue":28,"pr":283,"status":"pass","next":"maintainer","needs":null,"summary":"ok","head":"${curHead}"}\n\`\`\``);
+  for (const [label, body] of [
+    ["short unquoted body", "tests"],
+    ["backtick path in body", "please check supervisor-gates.mjs error path"],
+  ]) {
+    const gh = makeGh({
+      reviews: [{ id: 115, login: "alice", bot: false, state: "CHANGES_REQUESTED", commit: oldHead1, submittedAt: tReview1, body }],
+      timeline: [],
+    });
+    assert.throws(() => approvePrGated({ dir, root: dir, pr: 283, head: curHead, maintainers: ["alice"], paseoAgentId: auto.agentId, ghExec: gh.ghExec, now: T0 + 1700 }), /alice.*d50b92a/, label);
+  }
+});
