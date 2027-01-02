@@ -19,15 +19,14 @@ guidance: |
   This rule adds no approval step. Do not ask for a decision on this rule alone.
 
   For APM design drafts, use the local prototype host first.
-  Put static HTML, CSS, JS and images in the worktree's .apm/tmp/proto/ with index.html as entry.
+  Put static HTML, CSS, JS and images in .apm/tmp/proto/ with index.html as entry.
   If no draft exists, call create_draft with the PR number. Default slug: pr-<n>.
-  For each change, call push_revision with the absolute path to .apm/tmp/proto/ or inline files for a small prototype.
+  For each change, call push_revision with the absolute path to .apm/tmp/proto/ or inline files.
   In the PR body, use the returned reference: Prototype: design-draft-host <slug>/r<N>.
   Never call delete_revision or delete_draft unless a maintainer asks.
   Omit preview URLs, host names and network addresses from PRs, comments and commits.
   After a successful push, make no Figma file and write no Capture line.
-  Use Figma per workflow/spec/design-review.md only when the tool is missing or the connection, the host or the push fails. Report the failure at handover.
-  Never upload elsewhere.
+  Use Figma (workflow/spec/design-review.md) only if the host tool, connection or push fails. Report it at handover.
 
 # Add the advisory handover preflight to implementer implementation and reviewer-findings turns (enabled by default).
 handoverPreflight: true
