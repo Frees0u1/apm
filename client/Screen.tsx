@@ -238,7 +238,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     else if (action.kind === "notifications") openNotifications(action.repo);
     else if (action.kind === "view") {
       const handlers: Record<ParamView, () => void> = {
-        needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(action.repo), running: () => openRuns(action.repo), stats: () => dispatch({ type: "showView", view: "stats" }),
+        needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), running: () => openRuns(params?.repo), stats: () => dispatch({ type: "showView", view: "stats" }),
       };
       guard(() => { if (action.repo) switchRepo(action.repo); handlers[action.view](); });
     } else if (action.kind === "repo") switchRepo(action.repo);
