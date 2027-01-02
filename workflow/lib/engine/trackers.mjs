@@ -3,6 +3,7 @@ import { engineState } from "./state/index.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { hasManualLabel, isEpic, marker, STATES } from "../protocol.mjs";
 import { filedChildren } from "./publisher.mjs";
+import { allDecisions, requestDecision } from "./decisions.mjs";
 
 
 // The tracker a merged child belongs to (its `Part of #<parent>` line), closed once every child the engine filed in
@@ -51,10 +52,28 @@ export function trackerProblems(issues) {
   return out;
 }
 
+// Whether an issue body has an exit-criteria section: a level-2 or level-3 heading "Exit criteria" (any case, an
+// optional trailing colon) with at least one non-empty line before the next heading (spec: states.md, Epics).
+export function hasExitCriteria(body) {
+  const lines = String(body ?? "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^#{2,3}[ \t]+exit criteria[ \t]*:?[ \t]*#*[ \t]*$/i.test(lines[i].trim())) continue;
+    for (const line of lines.slice(i + 1)) {
+      if (/^#{1,6}\s/.test(line)) break;
+      if (line.trim()) return true;
+    }
+  }
+  return false;
+}
+
+const holdsForExit = (p) => isEpic(p) && hasExitCriteria(p.body);
+const epicExitKey =(n) => `epic-exit:${n}`;
+
 // One tracker: ticks the box of every child that is closed (`isClosed(n)`; `known` is a child known closed) and, when
-// every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked }. A tracker that is
-// not open, lists no engine-filed child, or does not list `known` is left alone.
-export function finishTracker(gh, parent, { known = null, isClosed = (n) => issueRead(gh, n)?.state === "closed", p = null } = {}) {
+// every filed child is closed, comments, closes it and clears its state. Returns { closed, ticked, held? }. A tracker
+// that is not open, lists no engine-filed child, or does not list `known` is left alone. An epic with an exit-criteria
+// section is not closed (`held: "exit-criteria"`): a maintainer checks the criteria first. `force` skips that hold.
+export function finishTracker(gh, parent, { known = null, isClosed = (n) => issueRead(gh, n)?.state === "closed", p = null, force = false } = {}) {
   // (the default read throws for a deleted child: the merge path's step catches it, the sweep passes its own isClosed)
   p ??= issueRead(gh, parent);
   const kids = Object.values(filedChildren(p?.body));
@@ -64,6 +83,7 @@ export function finishTracker(gh, parent, { known = null, isClosed = (n) => issu
   const ticked = body !== p.body;
   if (ticked) gh.json("api", "-X", "PATCH", `repos/{owner}/{repo}/issues/${parent}`, "-f", `body=${body}`);
   if (closed.size < kids.length) return { closed: false, ticked };
+  if (!force && holdsForExit(p)) return { closed: false, ticked, held: "exit-criteria" };
   gh.comment(parent, `${marker("done")}\nEvery child issue is closed (${kids.map((n) => `#${n}`).join(", ")}): the APM engine closes this tracker.`);
   gh.gh("issue", "close", String(parent));
   gh.setState(parent, STATES, null); // lifecycle: tracker-close
@@ -88,6 +108,44 @@ export function closeFinishedTracker(gh, issue, opts = {}) {
     body = p.body;
   }
   return out;
+}
+
+const exitCardExists = (engine, n) => allDecisions(engineState(engine)).some((d) => d.key === epicExitKey(n));
+
+const hasUnticked = (body) => /^\s*[-*] \[ \] #\d+\b.*<!-- apm:child \S+ -->/m.test(String(body));
+// A held epic whose items are all gone, whose boxes are all ticked and whose card exists: the sweep reads nothing for it.
+const heldAndSettled = (engine, t, allGone) => allGone && holdsForExit(t) && !hasUnticked(t.body) && exitCardExists(engine, t.number);
+
+// A held epic (all items closed, exit criteria in its body): one comment and one maintainer card, each safe to repeat.
+// A card in any status counts, so a "keep open" answer does not open a new card on every tick; the comment is found on
+// GitHub by its marker, so a new engine state does not post it twice.
+function epicExitCheck(engine, t, kids) {
+  const gh = engine.gh;
+  const n = t.number;
+  if (exitCardExists(engine, n)) return;
+  const list = kids.map((k) => `#${k}`).join(", ");
+  if (!gh.issueItems(n).some((c) => (c.body || "").includes(marker("epic-exit")))) {
+    gh.comment(n, `${marker("epic-exit")}\nEvery item of this epic is closed (${list}). The epic stays open: its body has exit criteria that a maintainer must check. The engine opened a decision card for the maintainer to close the epic or keep it open.`);
+  }
+  const { created } = requestDecision(engineState(engine), {
+    kind: "ask", key: epicExitKey(n), target: `issue-${n}`, ref: { issue: n, pr: null }, maintainerOnly: true,
+    context: { epicExit: true, issue: n },
+    question: `Every item of epic #${n} is closed (${list}). The epic has exit criteria that need a check. Close the epic, or keep it open?`,
+    questionMsg: { key: "kit.decision.epicExit.question", vars: { issue: n, items: list } },
+    options: [
+      {
+        id: "close-epic", label: "Close the epic", labelMsg: { key: "kit.decision.epicExit.close.label" },
+        effect: `closes #${n} as completed and clears its state labels`,
+        effectMsg: { key: "kit.decision.epicExit.close.effect", vars: { issue: n } },
+      },
+      {
+        id: "keep", label: "Keep it open", labelMsg: { key: "kit.decision.epicExit.keep.label" },
+        effect: `changes nothing: #${n} stays open until you record evidence or file follow-up work and close it`,
+        effectMsg: { key: "kit.decision.epicExit.keep.effect", vars: { issue: n } },
+      },
+    ],
+  }, engine.now());
+  if (created) engineState(engine).events.append({ kind: "tracker.exit-check", issue: n }, engine.now());
 }
 
 // The tick's tracker sweep: an open tracker (engine-filed `apm:child` lines, not Manual) with a child that is no longer
@@ -120,13 +178,18 @@ export function trackerSweep(engine, snap) {
     const kids = Object.values(filedChildren(t.body));
     const gone = kids.filter((n) => !open.has(n));
     if (!gone.length) continue;
+    // A held epic whose card exists and whose boxes are all ticked has nothing left to read or post.
+    if (heldAndSettled(engine, t, gone.length === kids.length)) continue;
     // Something to do: a box to tick, or every child is gone so the tracker can close (a close that failed halfway, or
     // boxes ticked by hand, is retried here).
     const unticked = new Set([...String(t.body).matchAll(/^\s*[-*] \[ \] #(\d+)\b.*<!-- apm:child \S+ -->/gm)].map((m) => Number(m[1])));
     if (gone.length < kids.length && !gone.some((n) => unticked.has(n))) continue;
     try {
       // The children are confirmed before the tracker is read: one that never reads closed costs no tracker read.
-      if (!gone.some(isClosed) || !finishTracker(gh, t.number, { isClosed }).closed) continue;
+      if (!gone.some(isClosed)) continue;
+      const res = finishTracker(gh, t.number, { isClosed });
+      if (res.held) epicExitCheck(engine, t, kids);
+      if (!res.closed) continue;
       for (const n of [t.number, ...closeFinishedTracker(gh, t.number, { body: t.body, isClosed })]) {
         live.set(n, true);
         out.push(n);

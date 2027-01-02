@@ -82,6 +82,11 @@ export default {
     "kit.decision.handback.suggest.label": "使用 Agent {agentId}",
     "kit.decision.handback.suggestTitled.label": "使用 Agent {agentId}（{title}）",
     "kit.decision.handback.suggest.effect": "在 #{issue} 的 worktree 中工作的 Agent {agentId} 将成为 implementer 并处理等待事件",
+    "kit.decision.epicExit.question": "Epic #{issue} 的所有子项（{items}）均已关闭。该 Epic 有退出标准，需要检查。关闭 Epic，还是保持打开？",
+    "kit.decision.epicExit.close.label": "关闭 Epic",
+    "kit.decision.epicExit.close.effect": "将 #{issue} 按已完成关闭，并清除其状态标签",
+    "kit.decision.epicExit.keep.label": "保持打开",
+    "kit.decision.epicExit.keep.effect": "不做任何更改：#{issue} 保持打开，直到你记录证据或提交后续工作并自行关闭",
     // 仅用于旧版已存储的 `kind: "quota"` 决策卡片渲染。
     "kit.decision.quota.question": "{provider} 的每周额度已使用 {quota}。是否暂停至重置？",
     "kit.decision.quota.questionUntil": "{provider} 的每周额度已使用 {quota}，将于 {until} 重置。是否暂停至重置？",
