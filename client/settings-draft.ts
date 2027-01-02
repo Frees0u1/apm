@@ -58,6 +58,34 @@ export const timeZonePatch = (tz: TimeZoneDraft, current: TimeZoneCurrent | null
   return null;
 };
 
+// Number of unsaved edits in Board preferences and Time zone: one per changed field, plus one when Time zone is dirty.
+export function boardDraftCount(
+  saved: Pick<Settings, "repos" | "ghUser" | "ghPath" | "requests" | "webhook" | "sidebar" | "web">,
+  draft: Pick<Draft, "repos" | "ghUser" | "ghPath" | "requests" | "notify" | "sidebar" | "web" | "timeZone">,
+  tzCurrent: TimeZoneCurrent | null,
+): number {
+  let n = 0;
+  if (saved.repos.join("\n") !== draft.repos.join("\n")) n++;
+  if (saved.sidebar !== draft.sidebar) n++;
+  if (saved.webhook.notify !== draft.notify) n++;
+  if (saved.web.enabled !== draft.web.enabled) n++;
+  if (saved.web.host !== draft.web.host) n++;
+  if (saved.web.port !== draft.web.port) n++;
+  if (saved.web.allowPublic !== draft.web.allowPublic) n++;
+  if (saved.requests.provider !== draft.requests.provider) n++;
+  if (saved.requests.model !== draft.requests.model) n++;
+  if (saved.ghUser !== draft.ghUser) n++;
+  if (saved.ghPath !== draft.ghPath) n++;
+  if (timeZoneDirty(draft.timeZone, tzCurrent)) n++;
+  return n;
+}
+
+export type SettingsDirty = { leave: number; repoSwitch: number };
+// Leaving Settings drops both drafts (Board preferences + Time zone + Run settings); switching repository remounts only Run settings.
+export function settingsDirtyCounts(board: number, runs: number): SettingsDirty {
+  return { leave: board + runs, repoSwitch: runs };
+}
+
 const valuesOf = (settings: Extract<DraftAction, { type: "load" }>["settings"]): DraftValues => ({
   ghUser: settings.ghUser, ghPath: settings.ghPath, repos: settings.repos, requests: settings.requests, notify: settings.webhook.notify, sidebar: settings.sidebar, web: settings.web,
 });

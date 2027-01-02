@@ -114,7 +114,7 @@ export const settingsMessages = {
   "settings.apm.review": "Review and save",
   "settings.apm.reviewA11y": "Review and save the changes",
   "settings.apm.discardTitle": { one: "Discard {count} change?", other: "Discard {count} changes?" },
-  "settings.apm.discardBody": "The profile edits on this page are not saved.",
+  "settings.apm.discardBody": "The edits on this page are not saved.",
   "settings.apm.keepEditing": "Keep editing",
   "settings.apm.discardLeave": "Discard the changes and leave",
   "settings.apm.discardSwitch": "Discard the changes and switch",

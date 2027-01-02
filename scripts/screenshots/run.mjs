@@ -86,7 +86,7 @@ if (badFrames.length) { console.error(`Unknown --frames ${badFrames.join(",")}; 
 const reduce = args.motion === "reduce";
 const SHEETS = ["review-sheet", "review-sheet-confirm", "review-sheet-approved", "review-sheet-revise", "review-sheet-images", "review-sheet-viewer"];
 const PERMISSIONS = new Set(["settings-picker", "settings-permissions", "settings-details", "settings-add", "settings-edit", "settings-remove"]);
-const SETTINGS = new Set(["settings", "settings-repo", "settings-kit", "settings-about", "settings-live", "settings-notifications", ...PERMISSIONS]);
+const SETTINGS = new Set(["settings", "settings-repo", "settings-kit", "settings-about", "settings-live", "settings-notifications", "settings-discard", ...PERMISSIONS]);
 
 // In a compact window the first PR card is far down the Needs you list: the PRs filter chip brings the PR cards up.
 async function pickPrFilter(page, compact) {
@@ -156,7 +156,7 @@ async function setSheetWidth(page, width, what) {
 }
 
 async function openSettings(page, view, scenario) {
-  if (PERMISSIONS.has(view)) await page.reload();
+  if (PERMISSIONS.has(view) || view === "settings-discard") { await page.reload(); await page.waitForTimeout(800); }
   const settingsTitle = await tr(page, "settings.board.title", "Settings");
   // A previous About view left its page open; Back shows the Settings form again.
   await page.getByLabel(await tr(page, "settings.about.backA11y", "Back to Settings")).first().click({ timeout: 1000 }).catch(optionalStep);
@@ -179,6 +179,12 @@ async function openSettings(page, view, scenario) {
   }
   if (PERMISSIONS.has(view)) await openPermissions(page, view, scenario);
   if (view === "settings-about") { await page.getByLabel(await tr(page, "settings.board.aboutA11y", "Open About")).first().click({ timeout: 3000 }); await page.waitForTimeout(400); }
+  if (view === "settings-discard") {
+    await page.getByRole("switch", { name: await tr(page, "settings.board.richSidebar", "Rich sidebar") }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(200);
+    await page.getByText(await tr(page, LABEL_KEY.tasks, LABEL.tasks), { exact: true }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+  }
 }
 
 async function openPermissions(page, view, scenario) {
@@ -254,7 +260,7 @@ const CONFIG_OPENER_STEPS = {
 };
 
 // Returns "page", "legacy" or "missing" (configCaptureResult): "missing" fails the run and saves no image.
-async function openApmConfig(page) {
+async function openApmConfig(page, view = "apm-config") {
   for (const name of CONFIG_OPENERS) if (await CONFIG_OPENER_STEPS[name](page)) break;
   await page.waitForTimeout(400);
   const titleRe = patternFromTemplate(await tr(page, "settings.apm.pageTitle", "APM configuration · __REPO__", { repo: "__REPO__" }), { __REPO__: ".*" });
@@ -263,7 +269,16 @@ async function openApmConfig(page) {
   const legacyPane = (await page.getByLabel("Settings pane").getByRole("tab", { name: "APM", exact: true, selected: true }).count()) > 0;
   const runsTab = await tr(page, "settings.section.runs", "Run settings");
   const settingsRuns = (await page.getByRole("tab", { name: runsTab, exact: true, selected: true }).count()) > 0;
-  return configCaptureResult({ settingsRuns, pageHeading, legacyPane });
+  const status = configCaptureResult({ settingsRuns, pageHeading, legacyPane });
+  if (status !== "missing" && view === "apm-config-save") {
+    await page.getByLabel(await tr(page, "settings.apm.increase", "Increase {key}", { key: "dispatch.capacity.planner" })).first().click({ timeout: 3000 });
+    await page.getByLabel("quota.pausePercent", { exact: true }).first().fill("85");
+    await page.getByLabel("dispatch.permissionMode", { exact: true }).first().fill("auto");
+    await page.waitForTimeout(200);
+    await page.getByRole("button", { name: await tr(page, "settings.apm.reviewA11y", "Review and save the changes") }).first().click({ timeout: 3000 });
+    await page.waitForTimeout(400);
+  }
+  return status;
 }
 
 // The agents-sheet and agent-profile views, from a fresh page: Tasks (on a phone its In progress column), then the agents list
@@ -618,8 +633,8 @@ try {
         await page.waitForTimeout(600);
       } else if (view === "agents-sheet" || view === "agent-profile") {
         await openAgents(page, view, s.compact);
-      } else if (view === "apm-config") {
-        if (await openApmConfig(page) === "missing") {
+      } else if (view === "apm-config" || view === "apm-config-save") {
+        if (await openApmConfig(page, view) === "missing") {
           failures.push(`${view} ${size} ${theme}: neither the APM configuration heading nor the Settings APM pane shows after the opener; no image saved`);
           // Lite mode and an open Settings panel must not reach the next view.
           await page.reload();
@@ -713,7 +728,7 @@ try {
       await page.screenshot({ path: file });
       console.log(file);
       // The Agents Lite mode lives in memory until the page reloads: apm-config opens through it, so later views start fresh.
-      if (view === "apm-config") { await page.reload(); await page.waitForTimeout(800); }
+      if (view === "apm-config" || view === "apm-config-save" || view === "settings-discard") { await page.reload(); await page.waitForTimeout(800); }
       // --check links: the first Recently merged title link (For you) opens its PR once on Enter and once more on a click.
       // It runs after the screenshot, because it reloads the page. The shim of openExternalUrl records each call in window.__openedUrls.
       // A missing link, or a call count other than one per action, fails the run.

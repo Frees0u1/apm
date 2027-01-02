@@ -5,20 +5,20 @@ import { copyText, Icon, ScrollView, TextInput, useToast, type ToastApi } from "
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { permissionsKey, writeRefreshKeys } from "./settings-layout";
 import { useConfigReads } from "./settings-reads";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createElement, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ScrollFocus } from "./scroll-focus";
 import { createRequestGuard } from "./requestGuard";
 import { Platform, Pressable, Text, View } from "react-native";
 import {
   canStepDown, capacityRows, changeErrors, CONFIG_GROUPS, configExplain, configRows, grantRevoke, OVERRIDE_FOR, overrideAdd, overrideUntil, parseValue, permissionsGet, profileDiff, profileExport,
-  profileNew, profileSave, profileUse, repoFileOf, resetLayerOf, runtimeRelease, runtimeWhat, saveTargetOf, settingsSave, showValue, sourceBadge, splitSave, stepMin, stepText, stepValue, untilText, valueAt,
-  type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type Source,
+  profileNew, profileSave, profileUse, repoFileOf, resetLayerOf, runtimeRelease, runtimeWhat, saveFileOf, saveTargetOf, settingsSave, showValue, sourceBadge, splitSave, stepMin, stepText, stepValue, untilText, valueAt,
+  type ConfigGroup, type ConfigRow, type ConfigView, type OverrideFor, type RuntimeEntry, type SaveFile, type Source,
 } from "../shared/contracts";
 import { useT, type MessageKey } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { localDate } from "../shared/time-zone.mjs";
 import { AnchoredMenu, Banner, Btn, CommandRow, IconButton, InlineError, MONO, msg, PickRow, Press, SettingGroup, SettingInput, SettingRow, Sheet, Skeleton, Switch, useUi } from "./kit";
-import { createFlight, focusRowControl, parseMigrationWarning, profileChoice, needsProfile, REVOKE_CONFIRM_MS, runSaves, saveTargets, type Flight, type MigrationWarning } from "./apm-config-actions";
+import { createFlight, focusRowControl, parseMigrationWarning, profileChoice, needsProfile, REVOKE_CONFIRM_MS, runSaves, saveTargets, splitDottedKey, type Flight, type MigrationWarning } from "./apm-config-actions";
 import { useConfirm } from "./useConfirm";
 import { cssEscaper, type FocusDoc } from "./focus-opener";
 import { contentWidth, optical, radius, space, type } from "./tokens";
@@ -645,7 +645,7 @@ function Grants({ repo, view, toast, onChanged }: { repo: string; view: ConfigVi
 /* ---------- Save (9.4.5) and override (9.4.6) dialogs ---------- */
 
 // What was saved, kept when the dialog switches to its confirmed state: the edits are cleared and the config refetched by then.
-type Saved = { k: string; a: unknown; b: unknown }[];
+type Saved = { k: string; a: unknown; b: unknown; where: SaveFile }[];
 
 function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: Edits; toast: ToastApi; onClose(): void; onSaved(keys: string[]): void }) {
   const { c } = useUi();
@@ -660,7 +660,7 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
   const bad = keys.some((k) => errors[k].length);
   // Each key saves to its home: the profile badge or the settings.yml badge shows where.
   const name = saveTargets(p.view, p.edits) || (p.view.profile ?? "");
-  const rows: Saved = done?.rows ?? keys.map((k) => ({ k, a: valueAt(p.view.config, k), b: p.edits[k] === null ? undefined : p.edits[k] }));
+  const rows: Saved = done?.rows ?? keys.map((k) => ({ k, a: valueAt(p.view.config, k), b: p.edits[k] === null ? undefined : p.edits[k], where: saveFileOf(p.view, k) }));
   const badgeOf = (k: string): Source => {
     const target = saveTargetOf(p.view, k);
     return target.to === "profile" ? { layer: "profile", profile: p.view.profile ?? "" } : { layer: "settings", ...(target.repo ? { repo: target.repo } : {}) };
@@ -705,10 +705,17 @@ function SaveDialog(p: { open: boolean; repo: string; view: ConfigView; edits: E
       <View style={{ borderRadius: radius.panel, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1 }}>
         {rows.map((r, i) => (
           <View key={r.k} style={{ paddingHorizontal: space[3], paddingVertical: space[2], gap: space[1], borderTopWidth: i ? 1 : 0, borderColor: c.border }}>
-            <View style={{ flexDirection: "row", alignItems: "center", gap: space[2] }}>
-              <Text style={{ flex: 1, fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{r.k}</Text>
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: space[2] }}>
+              <Text style={{ fontSize: type.body.fontSize, fontWeight: "600", color: c.foreground }}>{r.k}</Text>
               {done ? <Icon name="Check" size={14} color={c.statusSuccess} /> : <SourceBadge source={badgeOf(r.k)} />}
             </View>
+            <Text selectable style={{ fontFamily: MONO, fontSize: type.meta.fontSize, lineHeight: type.meta.lineHeight, color: c.foregroundMuted }}>
+              {Platform.OS === "web"
+                ? splitDottedKey(t("settings.key.where", { file: r.where.file, path: r.where.keyPath })).map((seg, idx, arr) => (
+                  <Text key={idx}>{seg}{idx < arr.length - 1 ? createElement("wbr" as never) : null}</Text>
+                ))
+                : t("settings.key.where", { file: r.where.file, path: r.where.keyPath })}
+            </Text>
             <OldNew a={r.a} b={r.b} />
             {!done && errors[r.k]?.length ? <InlineError text={errors[r.k].join("; ")} /> : null}
           </View>

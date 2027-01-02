@@ -31,10 +31,11 @@ import { space } from "./tokens";
 import { useBoardSubscription } from "./board-subscription";
 import { usePrs, usePrPreview, HighlightContext, LiveContext, ReposContext, FocusPrContext, OpenNeedsContext } from "./board-context";
 import { Onboarding, SettingsView } from "./SettingsView";
+import type { SettingsDirty } from "./settings-draft";
 import { TaskBoard, NO_PRS } from "./TaskBoard";
 import { ReviewBoard } from "./ReviewBoard";
 import { refreshSupervisorDay, SUPERVISOR_DAY_KEY } from "./SupervisorDay";
-import { initialNav, machineLink, machineLinkStep, navReducer, type BoardView, type SettingsFrom, type SettingsTarget } from "./screen-nav";
+import { discardCountsAfter, findConfiguredRepo, initialNav, machineLink, machineLinkStep, navReducer, paramNavAction, type BoardView, type ParamView, type SettingsFrom, type SettingsTarget } from "./screen-nav";
 import { MachineProvider } from "./MachineContext";
 import { MachineButton, MachinePage } from "./MachinePage";
 import { ApmBrandMark } from "./brand";
@@ -88,12 +89,13 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   if (place !== lastPlace) { setLastPlace(place); setAgentsFull(false); }
   const full = agentsFullOn(agentsFull, view, panel !== null);
   const settingsOpen = panel === "settings";
-  // Unsaved profile edits on the configuration page: every way off the page goes through `guard`, which asks first.
-  const dirtyRef = useRef(0);
-  const reportDirty = useCallback((n: number) => { dirtyRef.current = n; }, []);
-  const [leaving, setLeaving] = useState<{ n: number; go(): void } | null>(null);
-  const guard = (go: () => void) => {
-    if (dirtyRef.current > 0) setLeaving({ n: dirtyRef.current, go });
+  // Unsaved edits in Settings: leaving Settings asks about Board preferences, Time zone and Run settings; a repository switch asks only about Run settings.
+  const dirtyRef = useRef<SettingsDirty>({ leave: 0, repoSwitch: 0 });
+  const reportDirty = useCallback((d: SettingsDirty) => { dirtyRef.current = d; }, []);
+  const [leaving, setLeaving] = useState<{ n: number; scope: "leave" | "repoSwitch"; go(): void } | null>(null);
+  const guard = (go: () => void, scope: "leave" | "repoSwitch" = "leave") => {
+    const n = dirtyRef.current[scope];
+    if (n > 0) setLeaving({ n, scope, go });
     else go();
   };
   // The toolbar's Machine button opens the page, or closes it when it is open.
@@ -101,7 +103,7 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const toggleMachine = () => guard(() => dispatch(machineOpen ? { type: "closePanel" } : { type: "openMachine" }));
   const discardAndGo = () => {
     const go = leaving?.go;
-    dirtyRef.current = 0;
+    dirtyRef.current = discardCountsAfter(dirtyRef.current, leaving?.scope ?? "leave");
     setLeaving(null);
     go?.();
   };
@@ -119,17 +121,22 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   // A configured repository named by a link, a notification or a chip is selected first; its name is the one in the list.
   // A switch drops the requests aimed at the old repository (a Review focus, a run to open), so they cannot fire when it is chosen again.
   // Choosing the repository already selected moves nothing, so it asks about no edits (the page would stay mounted with them).
-  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { dispatch({ type: "switchRepo" }); choose(name); }) : choose(name));
+  const switchRepo = (name: string) => (isRepoSwitch(name, repo) ? guard(() => { dispatch({ type: "switchRepo" }); choose(name); }, "repoSwitch") : choose(name));
   const select = (name: string | undefined) => {
-    const own = name ? repos.find((r) => sameName(r, name)) : undefined;
+    const own = findConfiguredRepo(repos, name);
     if (own) switchRepo(own);
     return own;
   };
   // The notifications page of the selected repository (a board notice names it with `notifications` and `repo`; Settings links to it).
-  const openNotifications = (name?: string) => guard(() => {
-    if (name && !select(name)) return;
-    dispatch({ type: "openPanel", panel: "notifications" });
-  });
+  // Check the repository before guarding so an unknown repository link never prompts to discard or zeroes dirty counts.
+  const openNotifications = (name?: string) => {
+    const own = findConfiguredRepo(repos, name);
+    if (name && !own) return;
+    guard(() => {
+      if (own) switchRepo(own);
+      dispatch({ type: "openPanel", panel: "notifications" });
+    });
+  };
   const openApm = (name?: string) => guard(() => {
     select(name);
     dispatch({ type: "openApm" });
@@ -197,12 +204,16 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
   const retry = () => { void store.reload(); void who.refetch(); };
   const openAgent = useMemo(() => (navigation ? (agentId: string) => navigation.openAgent({ agentId }) : undefined), [navigation]);
   // Show a filed issue: the Tasks board, the card outlined, the list fetched again so the card is there.
-  const showIssue = (name: string, number: number) => guard(() => {
-    const own = select(name);
+  // Check the repository before guarding so an unknown repository link never prompts to discard or zeroes dirty counts.
+  const showIssue = (name: string, number: number) => {
+    const own = findConfiguredRepo(repos, name);
     if (!own) return;
-    dispatch({ type: "showIssue", key: `${own}#${number}` });
-    void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
-  });
+    guard(() => {
+      switchRepo(own);
+      dispatch({ type: "showIssue", key: `${own}#${number}` });
+      void qc.invalidateQueries({ queryKey: ["apm", "issues"] });
+    });
+  };
   useEffect(() => {
     if (!highlight) return;
     const timer = setTimeout(() => dispatch({ type: "clearHighlight" }), 2000);
@@ -222,9 +233,15 @@ export function ApmScreen({ theme, layout, params, navigation }: PluginScreenPro
     // The repositories come with the settings: until they are read, a repository named by the params cannot be matched, so the command waits.
     if (!configured) return;
     // A board notice carries `notifications` (a nonce) and `repo`, no `issue`: it opens the notifications page of that repository.
-    if (params?.issue && params.repo) showIssue(params.repo, Number(params.issue));
-    else if (params?.notifications && params.repo) openNotifications(params.repo);
-    else guard(() => { select(params?.repo); ({ needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), running: () => openRuns(params?.repo), stats: () => dispatch({ type: "showView", view: "stats" }) } as Record<string, () => void>)[params?.view ?? ""]?.(); });
+    const action = paramNavAction(params, repos, repo);
+    if (action.kind === "issue") showIssue(action.repo, action.issue);
+    else if (action.kind === "notifications") openNotifications(action.repo);
+    else if (action.kind === "view") {
+      const handlers: Record<ParamView, () => void> = {
+        needs: needsValue.open, reviews: () => openReview(null), apm: () => openApm(params?.repo), running: () => openRuns(params?.repo), stats: () => dispatch({ type: "showView", view: "stats" }),
+      };
+      guard(() => { if (action.repo) switchRepo(action.repo); handlers[action.view](); });
+    } else if (action.kind === "repo") switchRepo(action.repo);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- applies a one-shot navigation command (params) that arrives from outside; it cannot be derived from state
     if (params?.preview) setCompose((x) => ({ ...x, preview: { id: params.preview!, nonce: (x.preview?.nonce ?? 0) + 1 } }));
     else if (params?.requests) setCompose((x) => ({ ...x, list: x.list + 1 }));

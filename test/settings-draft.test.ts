@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { draftReducer, initialDraft, isValidTimeZone, timeZoneDirty, timeZonePatch, type Draft, type DraftAction } from "../client/settings-draft.ts";
+import { boardDraftCount, draftReducer, initialDraft, isValidTimeZone, settingsDirtyCounts, timeZoneDirty, timeZonePatch, type Draft, type DraftAction } from "../client/settings-draft.ts";
 import { settingsMessages } from "../client/i18n/settings-messages.ts";
 import zhSettings from "../client/i18n/zh-CN/settings.ts";
 import { saveTargetOf } from "../shared/panel-settings.ts";
@@ -151,4 +151,45 @@ test("SettingsView has no repeated block of six setters: Save and Discard both l
   const src = readFileSync(new URL("../client/SettingsView.tsx", import.meta.url), "utf8");
   assert.equal(src.match(/dispatch\(\{ type: "load", settings: /g)?.length, 2);
   assert.doesNotMatch(src, /setGhUser|setGhPath|setNotify|setSidebar|setGen/);
+});
+
+test("boardDraftCount counts every unsaved Board preferences field and Time zone edit, and settingsDirtyCounts splits leave vs repoSwitch", () => {
+  const tzStored = { zone: "Asia/Singapore", host: "Europe/Berlin", stored: true };
+  const tzHost = { zone: "Europe/Berlin", host: "Europe/Berlin", stored: false };
+  const clean = initialDraft(stored);
+  assert.equal(boardDraftCount(stored, clean, tzStored), 0);
+  assert.equal(boardDraftCount(stored, clean, null), 0);
+
+  // Each Board preferences field counts as one change.
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "repos", value: ["acme/a", "acme/b"] }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "sidebar", value: "rich" }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "notify", value: true }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "web", value: { ...stored.web, enabled: true } }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "web", value: { ...stored.web, host: "0.0.0.0" } }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "web", value: { ...stored.web, port: 8791 } }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "web", value: { ...stored.web, allowPublic: true } }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "requests", value: { provider: "claude", model: "" } as Settings["requests"] }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "requests", value: { provider: "", model: "opus" } as Settings["requests"] }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "ghUser", value: "hub" }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "edit", field: "ghPath", value: "/opt/gh" }), tzStored), 1);
+
+  // Time zone edit and reset (only when stored) count as one change each.
+  assert.equal(boardDraftCount(stored, run(clean, { type: "editTimeZone", value: "UTC" }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "resetTimeZone", stored: true }), tzStored), 1);
+  assert.equal(boardDraftCount(stored, run(clean, { type: "resetTimeZone", stored: false }), tzHost), 0);
+
+  // Multiple edits sum across Board preferences and Time zone.
+  const multi = run(
+    clean,
+    { type: "edit", field: "sidebar", value: "rich" },
+    { type: "edit", field: "ghUser", value: "hub" },
+    { type: "editTimeZone", value: "UTC" },
+  );
+  assert.equal(boardDraftCount(stored, multi, tzStored), 3);
+
+  // Leaving Settings sums Board preferences + Time zone + Run settings; a repository switch counts only Run settings.
+  assert.deepEqual(settingsDirtyCounts(0, 0), { leave: 0, repoSwitch: 0 });
+  assert.deepEqual(settingsDirtyCounts(3, 0), { leave: 3, repoSwitch: 0 });
+  assert.deepEqual(settingsDirtyCounts(3, 2), { leave: 5, repoSwitch: 2 });
+  assert.deepEqual(settingsDirtyCounts(0, 2), { leave: 2, repoSwitch: 2 });
 });

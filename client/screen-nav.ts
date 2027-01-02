@@ -1,7 +1,10 @@
 // Where the Board screen is (client/Screen.tsx): the view, the page that replaces it, and the one-shot requests the views
 // consume (a Review focus, a run to open, a Runs filter, a Lite request, a Needs you request, a card to outline). These change
 // together, so one reducer holds them. Each action is one thing the user asked for. Pure: no React here, so node tests it.
+import { isRepoSwitch } from "../shared/contracts.ts";
+import { sameName } from "../shared/helpers.mjs";
 import type { RunFilter } from "../shared/panel.ts";
+import type { SettingsDirty } from "./settings-draft.ts";
 
 export type BoardView = "tasks" | "reviews" | "stats" | "apm" | "agents" | "docs";
 type Panel = "settings" | "notifications" | "machine";
@@ -27,6 +30,51 @@ export function machineLinkStep(handled: string | null, paramKey: string, isMach
   if (!isMachine) return { open: false, handled: null };
   if (!ready || handled === paramKey) return { open: false, handled };
   return { open: true, handled: paramKey };
+}
+
+// Finds a configured repository by case-insensitive name. Callers check this before running a leave guard so an unknown
+// repository link never prompts to discard or zeroes the dirty counts while Settings stays open.
+export function findConfiguredRepo(repos: readonly string[], name: string | undefined): string | undefined {
+  return name ? repos.find((r) => sameName(r, name)) : undefined;
+}
+
+// The dirty counts that remain after confirming Discard: a repository switch drops only Run settings edits, while Board
+// preferences stay mounted; leaving Settings drops both.
+export function discardCountsAfter(dirty: SettingsDirty, scope: "leave" | "repoSwitch"): SettingsDirty {
+  return scope === "repoSwitch"
+    ? { leave: Math.max(0, dirty.leave - dirty.repoSwitch), repoSwitch: 0 }
+    : { leave: 0, repoSwitch: 0 };
+}
+
+export type ParamView = "needs" | "reviews" | "apm" | "running" | "stats";
+const PARAM_VIEWS = new Set<string>(["needs", "reviews", "apm", "running", "stats"]);
+type ParamNavAction =
+  | { kind: "issue"; repo: string; issue: number }
+  | { kind: "notifications"; repo: string }
+  | { kind: "view"; view: ParamView; repo?: string }
+  | { kind: "repo"; repo: string }
+  | { kind: "noop" };
+
+// Resolves a non-machine screen-params link into the navigation that will actually run, so `Screen` only applies the
+// `leave` guard when Settings is really closing and uses `repoSwitch` for a repository-only switch.
+export function paramNavAction(params: Record<string, string | undefined> | null | undefined, repos: readonly string[], currentRepo: string): ParamNavAction {
+  if (!params) return { kind: "noop" };
+  if (params.issue && params.repo) {
+    const own = findConfiguredRepo(repos, params.repo);
+    return own ? { kind: "issue", repo: own, issue: Number(params.issue) } : { kind: "noop" };
+  }
+  if (params.notifications && params.repo) {
+    const own = findConfiguredRepo(repos, params.repo);
+    return own ? { kind: "notifications", repo: own } : { kind: "noop" };
+  }
+  if (params.view && PARAM_VIEWS.has(params.view)) {
+    return { kind: "view", view: params.view as ParamView, repo: findConfiguredRepo(repos, params.repo) };
+  }
+  if (params.repo) {
+    const own = findConfiguredRepo(repos, params.repo);
+    if (own && isRepoSwitch(own, currentRepo)) return { kind: "repo", repo: own };
+  }
+  return { kind: "noop" };
 }
 
 export type NavState = {
