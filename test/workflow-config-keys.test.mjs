@@ -67,7 +67,7 @@ test("trust keys use the recorded commit even when the checkout differs", () => 
   const file = path.join(m.root, ".github/apm/config.yml");
   const git = (...args) => execFileSync("git", ["-c", "user.name=alice", "-c", "user.email=alice@example.org", ...args], { cwd: m.root, encoding: "utf8" }).trim();
   git("init", "-q", "-b", "main");
-  fs.writeFileSync(file, REPO_FILE + "coreContracts: {paths: [base/**], tests: [test/**]}\nverification: [{name: base, paths: [src/**], artifact: proof, command: npm test}]\n");
+  fs.writeFileSync(file, REPO_FILE + "coreContracts: {paths: [base/**], tests: [test/**]}\nverification: [{name: base, paths: [src/**], artifact: proof, command: npm test, browser: true, capture: {command: npm test, sources: [src/**]}}]\n");
   fs.writeFileSync(path.join(m.root, ".github/apm.example.yml"), REPO_FILE);
   git("add", ".");
   git("commit", "-qm", "base");
@@ -79,6 +79,7 @@ test("trust keys use the recorded commit even when the checkout differs", () => 
   assert.deepEqual(rowOf(result, "coreContracts.paths").value, ["base/**"]);
   assert.deepEqual(rowOf(result, "coreContracts.tests").value, ["test/**"]);
   assert.equal(rowOf(result, "verification").value[0].name, "base");
+  assert.deepEqual(rowOf(result, "verification").value[0].capture, { command: "npm test", sources: ["src/**"] });
   assert.match(rowOf(result, "verification").note, /capture gate ignores the base file/);
   assert.equal(rowOf(result, "coreContracts.paths").note, undefined);
   const linked = path.join(m.root, "linked");
