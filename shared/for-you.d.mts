@@ -177,7 +177,7 @@ export type InFlightRow = {
 };
 
 /** Who approved: `by` is the login and `via` the kind of approver; null while the merge record lacks them. */
-export type ApprovalFact = { by: string | null; via: "maintainer" | "supervisor" | null };
+export type ApprovalFact = { by: string | null; via: "maintainer" | "supervisor" | null; head?: string | null };
 
 /**
  * Result of `classifyForYou`.

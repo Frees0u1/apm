@@ -326,15 +326,26 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   useEffect(() => { setMs(confirming && !confirm.warning && !pending ? 5000 : null); }, [setMs, confirming, confirm.warning, pending]);
   const stale = failed && isStale(failed.error);
   // The Approved stamp (docs/design.md 2.3.2a): the sheet stays open after a confirmed Approve and shows it in place of the
-  // Approve and Revise actions. A just-sent approve of this head counts before the list catches up; an approved-at-head PR
-  // shows it at rest when the sheet opens. The server's fact (In flight row, Needs you item) names a supervisor approval.
+  // Approve and Revise actions. A confirmed approve of this head counts once the server accepted it (while it runs the footer
+  // keeps the disabled "Approving…" button, and a refusal shows its error and no stamp); an approved-at-head PR shows it at
+  // rest when the sheet opens. The server's fact (In flight row, Needs you item) names a supervisor approval, and counts only
+  // for the head this sheet shows. The Approve and Revise buttons leave only for an approval of the user's own.
   const me = useMe(pr.repo);
   const fact = useContext(ForYouContext).get(pr.repo.toLowerCase());
-  const approval = fact?.inFlight?.find((r) => r.pr === pr.number)?.approval
+  const factOf = fact?.inFlight?.find((r) => r.pr === pr.number)?.approval
     ?? fact?.needsYou?.items.flatMap((it) => (it.kind === "pr" && it.pr === pr.number && it.approval ? [it.approval] : []))[0];
-  const sentApprove = !design && (last?.variables?.kind === "approve" || last?.variables?.kind === "own") && last.variables.headSha === pr.headSha && last.status !== "error";
+  const approval = factOf?.head === pr.headSha ? factOf : undefined;
+  const sentApprove = !design && (last?.variables?.kind === "approve" || last?.variables?.kind === "own") && last.variables.headSha === pr.headSha && last.status === "success";
   const mine = sentApprove || pr.approved;
   const stamp = mine || approval ? stampOf({ approval, mine, me }) : null;
+  // An approve sent from this sheet instance: only this one plays the landing; a sheet opened later on an approved PR shows it at rest.
+  const [justSent, setJustSent] = useState(false);
+  // When the stamp replaces the focused Approve button, focus moves to the stamp box, which also announces itself (live region).
+  const stampBox = useRef<View>(null);
+  const stamped = Boolean(stamp);
+  useEffect(() => {
+    if (justSent && stamped) (stampBox.current as unknown as { focus?: () => void } | null)?.focus?.();
+  }, [justSent, stamped]);
   // The message of the newest Revise, shown once in the footer while it is sent and after (not on a refusal: the error shows).
   // The message box shows only where Revise is offered: a PR that left To review while it was open closes it.
   const boxOpen = writing && canAct && !pending;
@@ -361,7 +372,7 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
 
   // The footer groups. Take over / Open on GitHub hide while a confirm, a pending action or the Revise box shows.
   const showLeft = !(boxOpen || pending || confirming);
-  const showDecision = !stamp && (boxOpen || confirming || canAct);
+  const showDecision = !(stamp && mine) && (boxOpen || confirming || canAct);
   const [fit, setFit] = useState({ avail: 0, labels: 0, icons: 0, decision: 0 });
   const measure = (key: "labels" | "icons" | "decision", w: number) => { const v = Math.ceil(w); setFit((f) => (f[key] === v ? f : { ...f, [key]: v })); };
   const mode = footerMode({ ...fit, decision: showDecision ? fit.decision : 0, gap: space[2] });
@@ -395,7 +406,7 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
     <Btn key="main" kind={confirming || pending ? confirm.confirmKind : "accent"} icon={confirming || pending ? undefined : "Check"} disabled={inert || pending} shrink
       a11y={confirming ? confirm.confirmA11y : t(design ? "review.sheet.acceptA11y" : "review.sheet.approveA11y", { n: pr.number })}
       label={pending ? t(ACT_PENDING[last!.variables!.kind]) : confirming ? confirmLabel(confirm, verb, t) : verb}
-      onPress={go(inert, () => { if (confirmSha !== null) { if (send({ kind: confirm.actionKind, headSha: confirmSha }) && closesSheet(confirm.actionKind)) onClose(); } else { clearActErrors(qc, actKey); pin.press(sha); } })} />,
+      onPress={go(inert, () => { if (confirmSha !== null) { if (send({ kind: confirm.actionKind, headSha: confirmSha })) { if (closesSheet(confirm.actionKind)) onClose(); else setJustSent(true); } } else { clearActErrors(qc, actKey); pin.press(sha); } })} />,
   ] : [];
   const decisionButtons = (inert: boolean): ReactElement[] => [...boxButtons(inert), ...reviseButton(inert), ...mainButton(inert)];
 
@@ -403,7 +414,7 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
   // and retrying never need a scroll.
   const footer = (
     <>
-      {failed ? <InlineError text={stale ? staleMessage(failed.variables.kind) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { if (send(failed.variables) && closesSheet(failed.variables.kind)) onClose(); } : undefined} /> : null}
+      {failed ? <InlineError text={stale ? staleMessage(failed.variables.kind) : msg(failed.error)} onRetry={canRetryAct(!!stale, listed) ? () => { if (send(failed.variables)) { if (closesSheet(failed.variables.kind)) onClose(); else if (failed.variables.kind !== "revise") setJustSent(true); } } : undefined} /> : null}
       {sent ? <Text accessibilityLabel={t("review.sheet.sentMessage")} style={{ fontSize: type.meta.fontSize, color: c.foregroundMuted }}>{sent}</Text> : null}
       {boxOpen ? <Multiline label={t("review.sheet.message")} hideLabel autoFocus initial={text} onChange={setText} /> : null}
       {notice.mounted && confirm.warning ? (
@@ -455,8 +466,9 @@ function ReviewSheet({ pr, listed, canSend, onClose }: { pr: Pr; listed: boolean
     <>
       {handBack.sheet}
       {stamp ? (
-        <View style={{ position: "relative", minHeight: 96, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
-          <StampLayer stamp={stamp} label={stampLabel(stamp, t)} animate={sentApprove} />
+        <View ref={stampBox} accessible accessibilityLiveRegion="polite" tabIndex={-1} accessibilityLabel={stampLabel(stamp, t)}
+          style={{ position: "relative", minHeight: 96, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface1, overflow: "hidden" }}>
+          <StampLayer stamp={stamp} label="" animate={justSent} />
         </View>
       ) : null}
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space[2] }}>

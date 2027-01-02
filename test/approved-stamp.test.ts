@@ -33,11 +33,11 @@ test("AC-2: every approved merge-queue stage carries the approval fact with the 
   });
   assert.doesNotThrow(() => forYouSchema.parse(result));
   const by = new Map(result.inFlight.map((r) => [r.pr, r.approval]));
-  assert.deepEqual(by.get(1), { by: "alice", via: "maintainer" });
-  assert.deepEqual(by.get(2), { by: "bot", via: "supervisor" });
-  assert.deepEqual(by.get(3), { by: null, via: null });
-  assert.deepEqual(by.get(4), { by: null, via: null });
-  assert.deepEqual(by.get(5), { by: "alice", via: "maintainer" });
+  assert.deepEqual(by.get(1), { by: "alice", via: "maintainer", head: H1 });
+  assert.deepEqual(by.get(2), { by: "bot", via: "supervisor", head: H1 });
+  assert.deepEqual(by.get(3), { by: null, via: null, head: H1 });
+  assert.deepEqual(by.get(4), { by: null, via: null, head: H1 });
+  assert.deepEqual(by.get(5), { by: "alice", via: "maintainer", head: H1 });
 });
 
 test("AC-2: a stage the merge queue does not hold carries no fact (ci-failed, conflict, verifying, coding)", () => {
@@ -74,8 +74,8 @@ test("AC-9: a row and a PR item without the fact parse and the compact feed carr
     mergeQueue: { paused: null, holds: [], prs: [entry(30, "next", { approvedBy: "alice", approvedVia: "maintainer" })] },
   });
   const wire = compactForYou({ ...result, followUps: [] } as never) as { inFlight: { pr: number; approval?: unknown }[] };
-  assert.deepEqual(wire.inFlight[0].approval, { by: "alice", via: "maintainer" });
-  assert.deepEqual(inFlightRowSchema.parse({ ...wire.inFlight[0], issues: [] }).approval, { by: "alice", via: "maintainer" });
+  assert.deepEqual(wire.inFlight[0].approval, { by: "alice", via: "maintainer", head: H1 });
+  assert.deepEqual(inFlightRowSchema.parse({ ...wire.inFlight[0], issues: [] }).approval, { by: "alice", via: "maintainer", head: H1 });
 });
 
 test("AC-4: the approver line names the login, the supervisor, or the signed-in login after an optimistic approve", () => {
@@ -116,4 +116,40 @@ test("AC-6: card text keeps 4.5:1 over the stamp color in a light and a dark the
   }
   // A token that does not parse draws nothing rather than a wrong color.
   assert.equal(stampColor({ ...themes[0], statusSuccess: "hsl(140 50% 50%)" }), themes[0].surface1);
+});
+
+test("AC-2 (reviewer): a head-matched hold record on a ci-failed, conflict or blocked PR gives no fact, and a held row with a match does", () => {
+  const holds = [
+    entry(40, "waiting", { approvedBy: "alice", approvedVia: "maintainer" }),
+    entry(41, "waiting", { approvedBy: "alice", approvedVia: "maintainer" }),
+    entry(42, "waiting", { approvedBy: "alice", approvedVia: "maintainer" }),
+  ];
+  const result = classifyForYou({
+    prs: [pr(40, { checks: "fail" }), pr(41, { conflicting: true }), pr(42, { blocked: true })],
+    mergeQueue: { paused: null, holds, prs: [] },
+  });
+  const stages = new Map(result.inFlight.map((r) => [r.pr, r.stage]));
+  assert.deepEqual([stages.get(40), stages.get(41), stages.get(42)], ["ci-failed", "conflict", "blocked"]);
+  for (const r of result.inFlight) assert.equal(r.approval, undefined, `${r.pr} ${r.stage}`);
+});
+
+test("AC-1 (reviewer): a Needs you PR item carries the fact only when the supervisor handled it at a head-matched record; the fact names its head", () => {
+  const record = entry(50, "awaiting-approval", { approvedBy: "bot", approvedVia: "supervisor" });
+  const run = (status?: { state: string }) => classifyForYou({
+    prs: [pr(50, { approved: false })],
+    mergeQueue: { paused: null, holds: [record], prs: [] },
+    supervisorMode: status ? "autopilot" : null,
+    supervisorInbox: status ? { byKey: { [`pr:50:${H1}`]: { state: status.state, note: null, at: null } }, handled: [] } : null,
+  });
+  const item = (r: ReturnType<typeof run>) => r.needsYou.items.find((i) => i.kind === "pr" && i.pr === 50) as { approval?: unknown } | undefined;
+  assert.equal(item(run())?.approval, undefined, "not autopilot");
+  assert.equal(item(run({ state: "pending" }))?.approval, undefined, "pending");
+  assert.deepEqual(item(run({ state: "handled" }))?.approval, { by: "bot", via: "supervisor", head: H1 });
+});
+
+test("AC-6 (reviewer): when no share keeps the text at 4.5:1, the stamp draws nothing", () => {
+  const c = { surface1: "#ffffff", foreground: "#18181b", foregroundMuted: "#757575", statusSuccess: "#16a34a" };
+  // Muted text on white is already near the limit: every green share lowers it under 4.5:1.
+  assert.ok(contrast(parse(c.foregroundMuted)!, parse(c.surface1)!) >= 4.5);
+  assert.equal(stampColor(c), c.surface1);
 });

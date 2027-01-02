@@ -39,17 +39,17 @@ type Tokens = { surface1: string; foreground: string; foregroundMuted: string; s
 const MIXES = [0.2, 0.16, 0.12, 0.08, 0.05];
 // The one color of the stamp: `statusSuccess` mixed into the surface it sits on, with no alpha. The share steps down until the
 // foreground and the muted text both read at 4.5:1 over it, in a light and in a dark theme. A token that does not parse
-// leaves the surface as given, so the stamp is invisible and nothing is unreadable.
+// leaves the surface as given, so the stamp is invisible and nothing is unreadable. The same holds when no share keeps both
+// at 4.5:1 (a theme whose muted text is already near the limit on `surface1`): the stamp then draws nothing.
 export function stampColor(c: Tokens): string {
   const fg = parse(c.foreground), muted = parse(c.foregroundMuted);
   if (!fg || !muted || !parse(c.surface1) || !parse(c.statusSuccess)) return c.surface1;
-  let last = c.surface1;
   for (const k of MIXES) {
-    last = mixColor(c.surface1, c.statusSuccess, k);
-    const bg = parse(last)!;
-    if (contrast(fg, bg) >= 4.5 && contrast(muted, bg) >= 4.5) return last;
+    const color = mixColor(c.surface1, c.statusSuccess, k);
+    const bg = parse(color)!;
+    if (contrast(fg, bg) >= 4.5 && contrast(muted, bg) >= 4.5) return color;
   }
-  return last;
+  return c.surface1;
 }
 
 // Which act closes the review sheet when it is sent: only Accept on a design draft. Approve and the own-PR approve comment keep

@@ -74,6 +74,8 @@ export type InFlightMerge = z.infer<typeof inFlightMergeSchema>;
 export const approvalFactSchema = z.object({
   by: z.string().nullable().default(null),
   via: z.enum(["maintainer", "supervisor"]).nullable().default(null),
+  // The head the fact holds at: the review sheet uses the fact only for the head it shows.
+  head: z.string().nullable().optional(),
 });
 export type ApprovalFact = z.infer<typeof approvalFactSchema>;
 export const inFlightRowSchema = z.object({
