@@ -319,6 +319,7 @@ const SUBSCRIPTIONS: Record<string, PluginSubscriptionContract> = {
   sidebarSummary: contracts.sidebarSummary,
   machineFeed: contracts.machineFeed,
   lineChanged: contracts.lineChanged,
+  hostSample: contracts.hostSample,
   requestsFeed: contracts.requestsFeed,
   boardChanges: contracts.boardChanges,
 };
@@ -333,4 +334,12 @@ test("contracts: every subscription's event schema accepts heartbeatEvent() and 
     assert.ok(parsed.success, `${key} (${contract.name}): wrap its event schema with withHeartbeat`);
     assert.equal(isHeartbeat(parsed.data), true, `${key} (${contract.name}): the parsed heartbeat must stay a heartbeat, not match the data schema`);
   }
+});
+
+// A board that opens a subscription the server does not handle retries it with backoff for as long as the view shows
+// (docs/board.md "Subscription recovery"), so the contract and its handler come in the same change.
+test("contracts: the plugin server registers a handler for every subscription", () => {
+  const server = readFileSync(new URL("../index.server.ts", import.meta.url), "utf8");
+  const missing = Object.keys(SUBSCRIPTIONS).filter((key) => !new RegExp(`^ {2}handle\\(${key},`, "m").test(server));
+  assert.deepEqual(missing, [], "register each subscription of shared/contracts.ts with handle(<contract>, …) in index.server.ts");
 });
