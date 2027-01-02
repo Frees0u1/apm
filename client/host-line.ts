@@ -1,32 +1,35 @@
-// The host-load line of the booth in Agents › Full flow (docs/board.md): the plugin server's sample (`apm.host.sample`) as
-// short label and value pairs. A metric that the host cannot read is null in the sample and has no pair here.
+// The host-load gauges of the booth in Agents › Full flow (docs/board.md): the plugin server's sample (`apm.host.sample`)
+// as an icon and a number per metric. The words are for screen readers only (`label`). A metric that the host cannot read
+// is null in the sample and has no gauge here.
 import type { HostSample } from "../shared/contracts.ts";
-import type { MessageKey, Translate } from "./i18n";
+import type { Translate } from "./i18n";
 
-type HostItem = { key: "cpu" | "mem" | "disk" | "net" | "io"; label: string; value: string };
+type HostItem = { key: "cpu" | "mem" | "disk"; icon: "Cpu" | "MemoryStick" | "HardDrive"; value: string; label: string };
 
 const MB = 1e6;
 const GB = 1e9;
-// A figure with one decimal below `limit` and none from it. It rounds first, so 9.96 is "10", not "10.0".
-const short = (v: number, limit: number) => { const r = Math.round(v * 10) / 10; return r < limit ? r.toFixed(1) : String(Math.round(r)); };
-// A rate in MB/s: one decimal below 10.
-const rate = (bytes: number) => short(bytes / MB, 10);
-// A size: GB with one decimal below 100; MB below 1 GB.
-const size = (bytes: number, t: Translate) => bytes < GB
-  ? t("agents.booth.host.mb", { n: Math.round(bytes / MB) })
-  : t("agents.booth.host.gb", { n: short(bytes / GB, 100) });
+// A size: GB with one decimal below 100 and none from 100 (it rounds first, so 99.96 is "100"); MB below 1 GB.
+const size = (bytes: number, t: Translate) => {
+  if (bytes < GB) return t("agents.booth.host.mb", { n: Math.round(bytes / MB) });
+  const r = Math.round((bytes / GB) * 10) / 10;
+  return t("agents.booth.host.gb", { n: r < 100 ? r.toFixed(1) : String(Math.round(r)) });
+};
 const pct = (v: number) => `${Math.round(Math.min(100, Math.max(0, v)))}%`;
-const both = (a: number | null, b: number | null): a is number => a !== null && b !== null;
 
 export function hostItems(s: HostSample | null, t: Translate): HostItem[] {
   if (!s) return [];
   const out: HostItem[] = [];
-  const add = (key: HostItem["key"], value: string) => out.push({ key, label: t(`agents.booth.host.${key}` as MessageKey), value });
-  if (s.cpu !== null) add("cpu", pct(s.cpu));
-  if (both(s.memUsed, s.memTotal) && s.memTotal! > 0) add("mem", pct((s.memUsed / s.memTotal!) * 100));
-  if (s.diskFree !== null) add("disk", t("agents.booth.host.diskFree", { size: size(s.diskFree, t) }));
-  if (both(s.netIn, s.netOut)) add("net", t("agents.booth.host.netValue", { rx: rate(s.netIn), tx: rate(s.netOut!) }));
-  if (both(s.ioRead, s.ioWrite)) add("io", t("agents.booth.host.ioValue", { read: rate(s.ioRead), write: rate(s.ioWrite!) }));
-  else if (s.ioTotal !== null) add("io", t("agents.booth.host.ioTotal", { total: rate(s.ioTotal) }));
+  if (s.cpu !== null) {
+    const value = pct(s.cpu);
+    out.push({ key: "cpu", icon: "Cpu", value, label: t("agents.booth.host.cpu", { value }) });
+  }
+  if (s.memUsed !== null && s.memTotal !== null && s.memTotal > 0) {
+    const value = pct((s.memUsed / s.memTotal) * 100);
+    out.push({ key: "mem", icon: "MemoryStick", value, label: t("agents.booth.host.mem", { value }) });
+  }
+  if (s.diskFree !== null) {
+    const value = size(s.diskFree, t);
+    out.push({ key: "disk", icon: "HardDrive", value, label: t("agents.booth.host.disk", { value }) });
+  }
   return out;
 }

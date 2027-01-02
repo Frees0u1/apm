@@ -89,13 +89,13 @@ const live: LineData = {
 // engine running; `warnings`: Paused, Quota wait, Running, Permission ask and Awaiting approval; `backoff`: Backing off
 // on every plate (the GitHub rate limit); `engine`: the provider out for quota, Next: PR at merge.
 const min = 60_000;
-// The booth's host load (apm.host.sample): a Linux host with every metric; in `engine` a macOS host (one combined disk
-// rate); in `warnings` a host whose disk, network and disk-rate reads fail (those metrics are null and not shown).
+// The booth's host load (apm.host.sample): every metric; other values in `engine`; in `warnings` a host whose disk read
+// fails (that metric is null and not shown).
 function hostFixture(state: AgentsState, now: number): HostSample {
-  const host: HostSample = { at: new Date(now).toISOString(), cpu: 42, memUsed: 11.4e9, memTotal: 16e9, diskFree: 120e9, netIn: 3.1e6, netOut: 0.4e6, ioRead: 1.2e6, ioWrite: 0.3e6, ioTotal: null };
+  const host: HostSample = { at: new Date(now).toISOString(), cpu: 42, memUsed: 11.4e9, memTotal: 16e9, diskFree: 120e9 };
   const over: Partial<Record<AgentsState, Partial<HostSample>>> = {
-    engine: { cpu: 18, memUsed: 13.1e9, ioRead: null, ioWrite: null, ioTotal: 1.5e6 },
-    warnings: { diskFree: null, netIn: null, netOut: null, ioRead: null, ioWrite: null },
+    engine: { cpu: 18, memUsed: 13.1e9, diskFree: 45.7e9 },
+    warnings: { diskFree: null },
   };
   return { ...host, ...over[state] };
 }

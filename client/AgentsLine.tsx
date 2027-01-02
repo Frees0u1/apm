@@ -221,20 +221,21 @@ function SupervisorRobot({ sup, openAgent, profile, onProfile: setProfile }: { s
   );
 }
 
-// The booth's host-load gauges: a short label and a value per metric the host can read. Display only, no motion: the
-// values change in place every 15 s. On a wide screen the gauges stand right of the engine word (they wrap in their own
-// box); on a phone they are the last row under the chips. `row`: this place is the row under the chips (phone only).
+// The booth's host-load gauges: a muted icon and a number per metric the host can read (CPU, memory, free disk); the
+// words go only to screen readers. Display only, no motion: the values change in place every 15 s. On a wide screen the
+// gauges stand right of the engine word; on a phone they are the last row under the chips. `row`: this place is the row
+// under the chips (phone only).
 function HostGauges({ host, row }: { host: HostSample | null; row: boolean }) {
   const { compact } = useUi();
   const t = useT();
   const items = hostItems(host, t);
   if (!items.length || row !== compact) return null;
   return (
-    <View accessible accessibilityLabel={t("agents.booth.host.a11y", { items: items.map((i) => `${i.label} ${i.value}`).join(", ") })}
-      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: compact ? "flex-start" : "flex-end", columnGap: space[3], rowGap: optical, flexShrink: 1, minWidth: 0 }}>
+    <View accessible accessibilityLabel={t("agents.booth.host.a11y", { items: items.map((i) => i.label).join(", ") })}
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: compact ? "flex-start" : "flex-end", columnGap: space[3], rowGap: optical, flexShrink: 1, minWidth: 0 }}>
       {items.map((i) => (
-        <View key={i.key} style={{ flexDirection: "row", alignItems: "baseline", gap: space[1] }}>
-          <Text style={{ fontSize: type.caption.fontSize, fontWeight: "700", color: F.muted, letterSpacing: 1 }}>{i.label}</Text>
+        <View key={i.key} style={{ flexDirection: "row", alignItems: "center", gap: space[1] }}>
+          <Icon name={i.icon} size={13} color={F.muted} />
           <Text numberOfLines={1} style={{ fontSize: type.meta.fontSize, fontWeight: "500", color: F.text, fontVariant: TABULAR }}>{i.value}</Text>
         </View>
       ))}
