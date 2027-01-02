@@ -312,7 +312,8 @@ export async function collect(engine, runs) {
       // A privacy-refused report is never recorded as reported: it is re-asked, and past the budget the run is no_report.
       if (!privacyRefusal && !designRefusal) {
         if (r.quotaProbe) clearQuotaRejection(engine.dir, r.quotaProbe, now);
-        transition(engineState(engine), r.run, "reported", { result: found.report, ...(initialFindingOutcomes(r, found.report, found.text) ? { findingOutcomes: initialFindingOutcomes(r, found.report, found.text) } : {}), quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
+        const findingOutcomes = initialFindingOutcomes(r, found.report, found.text);
+        transition(engineState(engine), r.run, "reported", { result: found.report, ...(findingOutcomes ? { findingOutcomes } : {}), quotaProbe: null, skills: await readSkills(engine, backend, r), delivery: { ...(r.delivery || {}), source, path: source === "outbox" ? outboxReport(r.cwd, r.run) : null, at: at ?? new Date(now).toISOString(), text: found.text, checked } }, now);
         out.push({ run: r.run, to: "reported", source });
         continue;
       }
