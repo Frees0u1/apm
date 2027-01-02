@@ -11,7 +11,7 @@ import { REPOSITORY_GROUP, SourceBadge } from "./ApmSettings";
 import { useT, type MessageKey } from "./i18n";
 import { Banner, LoadError, MONO, msg, SettingGroup, SettingRow, Skeleton, useUi } from "./kit";
 import { useConfigReads } from "./settings-reads";
-import { changePathOf, keyProblems, machineGroups, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
+import { changePathOf, keyProblems, machineGroups, rowFile, rowsOfLevel, shownValue, type ChangePath, type Level, type MachineLayer } from "./settings-layout";
 import { radius, space, type } from "./tokens";
 
 const CHANGE_TEXT: Record<ChangePath, MessageKey> = {
@@ -40,7 +40,7 @@ function Problems({ q, keys, repo }: { q: UseQueryResult<ConfigKeys>; keys: Conf
   return <>{texts.map((text) => <Banner key={text} text={text} onRetry={() => void q.refetch()} />)}</>;
 }
 
-function KeyRow({ row }: { row: ConfigKeyRow }) {
+function KeyRow({ row, repoFile }: { row: ConfigKeyRow; repoFile?: string }) {
   const { c } = useUi();
   const t = useT();
   const shown = shownValue(row);
@@ -55,7 +55,7 @@ function KeyRow({ row }: { row: ConfigKeyRow }) {
       badge={<Pill text={t("settings.key.pill", { level, layer: row.layer })} />}
       note={(
         <View style={{ gap: space[1] }}>
-          <Text selectable style={{ ...meta, fontFamily: MONO }}>{t("settings.key.where", { file: row.file, path: row.keyPath })}</Text>
+          <Text selectable style={{ ...meta, fontFamily: MONO }}>{t("settings.key.where", { file: rowFile(row, repoFile), path: row.keyPath })}</Text>
           <Text style={meta}>{change}{row.note ? ` · ${row.note}` : ""}</Text>
         </View>
       )}>
@@ -91,7 +91,7 @@ export function LevelKeys({ repo, level }: { repo: string; level: "kit" | "repo"
     <View style={{ gap: space[3] }}>
       <Problems q={q} keys={keys} repo={repo} />
       <SettingGroup title={t(LEVEL_TEXT[level])}>
-        {rows.length ? rows.map((r) => <KeyRow key={r.key} row={r} />) : <Empty />}
+        {rows.length ? rows.map((r) => <KeyRow key={r.key} row={r} repoFile={keys?.repoFile} />) : <Empty />}
       </SettingGroup>
     </View>
   );

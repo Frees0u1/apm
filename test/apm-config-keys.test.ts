@@ -9,6 +9,12 @@ import { configExplain, configGet, configKeys, permissionsGet } from "../shared/
 const row = { key: "maintainers", value: ["alice"], level: "repo", layer: "repo", file: ".github/apm/config.yml", keyPath: "maintainers", home: "repo", change: "pr" };
 const out = { profile: "top3", revision: "r1", rows: [row], warnings: [], errors: [] };
 
+test("the repository file label is optional", () => {
+  const input = { ...out, repo: "acme/widgets" };
+  assert.equal(configKeys.output.parse(input).repoFile, undefined);
+  assert.equal(configKeys.output.parse({ ...input, repoFile: row.file }).repoFile, row.file);
+});
+
 function fake(output: unknown) {
   const calls: string[][] = [];
   const deps = {
