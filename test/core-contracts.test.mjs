@@ -224,7 +224,7 @@ test("contractChanges reports the host-side capture runner scripts but not the b
     contractChanges({ files: [{ filename: "scripts/screenshots/y.mjs", previous_filename: "scripts/screenshots/x.mjs", status: "renamed" }] }).map((c) => c.file),
     ["scripts/screenshots/x.mjs", "scripts/screenshots/y.mjs"],
   );
-  for (const filename of ["scripts/screenshots/harness.tsx", "scripts/screenshots/fixtures.ts", "scripts/screenshots/sub/x.mjs", "client/app.mjs"]) {
+  for (const filename of ["scripts/screenshots/frames.json", "scripts/screenshots/harness.tsx", "scripts/screenshots/fixtures.ts", "scripts/screenshots/sub/x.mjs", "client/app.mjs"]) {
     assert.deepEqual(contractChanges({ files: [{ filename, status: "modified" }] }), [], filename);
   }
 });
@@ -330,6 +330,36 @@ test("approvePrGated refuses rewritten contract assertion, removed/renamed contr
   assert.equal(approved.head, head);
   assert.ok(callsOk.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
   assert.ok(callsOk.some((a) => a[0] === "api" && String(a[1]).includes(`/compare/${BASE_OID}...${head}`)), "compare uses verified baseRefOid");
+});
+
+test("#2829: approvePrGated approves a frames.json-only PR and refuses runner script edits with core-contract", (t) => {
+  const { dir, agentId, pr, head } = setupApproveEnv(t, { pr: 44 });
+
+  // Changing only scripts/screenshots/frames.json is not a core contract change -> approved.
+  const callsFrames = [];
+  const ghFramesOnly = makeGh({
+    files: [{ filename: "scripts/screenshots/frames.json", status: "modified" }],
+    calls: callsFrames,
+  });
+  const approved = approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], reason: "new frame", paseoAgentId: agentId, ghExec: ghFramesOnly, now: T0 + 200 });
+  assert.equal(approved.pr, pr);
+  assert.equal(approved.head, head);
+  assert.ok(callsFrames.some((a) => a.includes("event=APPROVE") && a.includes(`commit_id=${head}`)));
+
+  // Changing scripts/screenshots/run.mjs or scripts/screenshots/frames.mjs -> refused with core-contract.
+  for (const runnerFile of ["scripts/screenshots/run.mjs", "scripts/screenshots/frames.mjs"]) {
+    const callsRunner = [];
+    const ghRunner = makeGh({
+      files: [{ filename: runnerFile, status: "modified" }],
+      calls: callsRunner,
+    });
+    assert.throws(
+      () => approvePrGated({ dir, root: dir, pr, head, maintainers: ["alice"], paseoAgentId: agentId, ghExec: ghRunner, now: T0 + 300 }),
+      (err) => err.gateCode === "core-contract" && err.message.includes(runnerFile),
+      runnerFile,
+    );
+    assert.ok(!callsRunner.some((a) => a.includes("event=APPROVE")));
+  }
 });
 
 test("reviewer findings #1-#5: head/base race, missing/duplicate changedFiles, invalid status, undefined content, and regex after if-condition", (t) => {

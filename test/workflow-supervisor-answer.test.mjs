@@ -111,6 +111,35 @@ for (const [provider, name, input] of [
   });
 }
 
+test("#2829: capture gate refuses allow when scripts/screenshots/frames.json differs from repo-base", async (t) => {
+  const s = setup(t);
+  const git = (...args) => execFileSync("git", ["-C", s.root, "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "core.autocrlf=false", ...args], { encoding: "utf8" }).trim();
+  for (const file of ["client", "shared", "scripts/screenshots", "package.json"]) {
+    fs.cpSync(file, path.join(s.worktree, file), { recursive: true });
+    fs.cpSync(file, path.join(s.root, file), { recursive: true });
+  }
+  git("init", "-q", "-b", "main");
+  git("add", "-f", "client", "shared", "scripts", "package.json");
+  git("commit", "-q", "-m", "base");
+  const sha = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", sha);
+  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+  writeRepoBase(s.dir, { branch: "main", sha });
+  const input = { command: "npm run screenshots -- --out .apm/tmp/after" };
+  const q = { id: HOOK.id, name: "Bash", kind: "tool", input };
+  s.seedRun([q], { provider: "claude", ask: { subject: input.command } });
+
+  const wtFrames = path.join(s.worktree, "scripts/screenshots/frames.json");
+  const original = fs.readFileSync(wtFrames, "utf8");
+  fs.writeFileSync(wtFrames, `${original}\n`);
+  await assert.rejects(s.call({}), /screen capture/);
+  assert.equal(s.responses.length, 0);
+
+  fs.writeFileSync(wtFrames, original);
+  await s.call({});
+  assert.equal(s.responses.length, 1);
+});
+
 test("#2694: the CLI refuses allow on an ineligible capture or an unreadable subject, and leaves the one worker request pending", async (t) => {
   for (const subject of ["npm run screenshots", "screencapture -x out.png", "npm run snapshot", ""]) {
     const s = setup(t);
