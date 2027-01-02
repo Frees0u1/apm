@@ -32,6 +32,7 @@ import { enqueueJobs } from "./queue.mjs";
 import { readQueue } from "./store.mjs";
 import { agentProject } from "./agent-projects.mjs";
 import { ensureCheckout } from "./checkouts.mjs";
+import { branchOrGuess, originHead } from "../default-branch.mjs";
 import { filesState } from "./state/index.mjs";
 import { defaultGit, findIssueWorktree, reuseText, worktreeLeftovers } from "./worktrees.mjs";
 
@@ -483,7 +484,7 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
   // issue's labels and its implementer runs. A read error never stops the verifier: it gives { unavailable: true }.
   const verifierSkills = (job, cwd, snap, labels, head) => {
     try {
-      const files = changedFiles(cwd, `origin/${snap?.defaultBranch || "main"}`, head ?? "HEAD");
+      const files = changedFiles(cwd, `origin/${branchOrGuess(snap?.defaultBranch || originHead(config.root), "verifier skill check")}`, head ?? "HEAD");
       const runs = job.issue ? runsOf(job.issue) : [];
       const { required, loaded, missing, reasons } = skillsOf({ config, files, labels, runs });
       return { required, loaded, missing, reasons };
@@ -516,7 +517,8 @@ export function createLauncher(config, dir, { state = filesState(dir), backend =
       let cwd = config.root;
       if (job.role !== "implementer") {
         // Prepare the detached checkout before building the prompt so a failed checkout never builds or starts a run.
-        cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head: expectedHead, base: snap?.defaultBranch || "main" } : { branch: snap?.defaultBranch || "main" });
+        const defaultBranch = branchOrGuess(snap?.defaultBranch || originHead(config.root), "launcher checkout");
+        cwd = checkout(config.root, dir, run.run, job.pr ? { pr: job.pr, head: expectedHead, base: defaultBranch } : { branch: defaultBranch });
       }
       // The implementer's worktree: the one stored on the create intent when this is a retried create (the same source as
       // the first attempt, whatever git lists now), else the lookup. The turn may go to a live session instead of a new

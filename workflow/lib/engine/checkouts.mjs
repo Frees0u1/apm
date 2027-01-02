@@ -7,6 +7,7 @@ import path from "node:path";
 import { firstLine } from "../../../shared/helpers.mjs";
 import { ignore } from "../../../shared/ignore.mjs";
 import { atomicWrite } from "../atomic-write.mjs";
+import { branchOrGuess } from "../default-branch.mjs";
 import { hasHandle, listRuns, ownsTarget, TERMINAL_STATES } from "./runs.mjs";
 import { stateOf } from "./state/index.mjs";
 import { fileKey, unfileKey } from "./store.mjs";
@@ -22,7 +23,7 @@ export const checkoutDir = (dir, run) => path.join(checkoutsDir(dir), fileKey(ru
 // (`head` names the commit wanted), else the origin `branch`. An existing checkout of the run is reused when its HEAD
 // matches `head` (or when no specific `head` was requested) and refreshed when stale. A fetch, commit resolution, or
 // checkout failure throws: the run fails to start, it never falls back to the issue worktree. Returns the checkout's path.
-export function ensureCheckout(root, dir, run, { pr = null, head = null, branch = "main", base = branch } = {}) {
+export function ensureCheckout(root, dir, run, { pr = null, head = null, branch = branchOrGuess(null, "checkout"), base = branch } = {}) {
   const target = checkoutDir(dir, run);
   const existing = fs.existsSync(path.join(target, ".git"));
   if (existing) {
