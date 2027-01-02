@@ -1,6 +1,6 @@
 # Local context experiment
 
-The offline script in [the guide](../../docs/development.md#measuring-claude-implementer-context-costs) reads the engine runs of this origin and the Claude Code projects directory. The directory is under `CLAUDE_CONFIG_DIR`, or the default home. Each window uses admission time, with an inclusive start and an exclusive end, and filters by profile. The script reads run records from the runs folder and its dated subfolders. Only Claude implementer turns are priced from transcripts. Turns of any other provider stay in the sample. They are excluded from cost means with the reason "no usage source" and counted for each provider. Comparison groups also include the provider.
+The offline script in `docs/development.md` ("Measuring Claude implementer context costs") reads the engine runs of this origin and the Claude Code projects directory. The directory is under `CLAUDE_CONFIG_DIR`, or the default home. Each window uses admission time, with an inclusive start and an exclusive end, and filters by profile. The script reads run records from the runs folder and its dated subfolders. Only Claude implementer turns are priced from transcripts. Turns of any other provider stay in the sample. They are excluded from cost means with the reason "no usage source" and counted for each provider. Comparison groups also include the provider.
 
 - The unit is a completed implementer turn that ends at or before the cutoff. Only parent transcript requests in the run workspace between admission and end count. A user turn header and the report run ID anchor the attribution. A duplicate request ID counts once. Subagents are excluded. Missing matches, unfinished turns and unsupported models are excluded from cost means. The report shows the count of malformed lines. Incomplete usage or an unknown cache lifetime fails the calculation.
 - The gap is the elapsed time between the preceding assistant record in the same transcript and the first observed response of the turn. First and later refer to the issue in each observation window. Compare only turns with equal phase, configured model, effort, position and gap band (under one hour, or at least one hour). An unknown gap has no match. Weight the baseline group means by the observed matched turn counts. A missing match or a zero denominator gives no percentage.
@@ -27,7 +27,7 @@ The handover report lists the distinct `commits`, `templates`, `layouts` and `pr
 
 ## Prompt layout
 
-**Status (2026-12-22, #1373): retired (no-op; original layout retained).** `promptLayoutExperiment` defaults to `false` and is ignored on new turns so existing local configs do not warn. See [the experiment report](../../docs/reports/context-experiment-handover-and-layout.md).
+**Status (2026-12-22, #1373): retired (no-op; original layout retained).** `promptLayoutExperiment` defaults to `false` and is ignored on new turns so existing local configs do not warn. See `docs/reports/context-experiment-handover-and-layout.md`.
 
 During the study, with `promptLayoutExperiment: true`, a second stable hash assigned each issue to the original prompt layout or the stable-prefix layout. The two hashes used distinct, fixed, randomly generated salts, giving independent assignment with about one quarter of issues in each combination when both experiments were on. Both versioned assignments were logged on each implementer run.
 
@@ -77,7 +77,7 @@ The `handover` report prints `<cell>: <mature>/<target> mature` for each cell an
 
 ## Study outcome (2026-12-22, #1373)
 
-All four cells passed the 22-mature-issue target (38 / 37 / 40 / 43; 158 mature Claude issues total). Full figures, window splits, confounders and root-cause analysis are recorded in [docs/reports/context-experiment-handover-and-layout.md](../../docs/reports/context-experiment-handover-and-layout.md).
+All four cells passed the 22-mature-issue target (38 / 37 / 40 / 43; 158 mature Claude issues total). Full figures, window splits, confounders and root-cause analysis are recorded in `docs/reports/context-experiment-handover-and-layout.md`.
 
 - **Handover preflight adopted:** 4-cell main effect on handover revises per mature issue was `-0.29` (SE `0.110`, `z = -2.59 < -1.96`), consistent across concurrency windows (`-29%` to `-64%`), with no cost or merge-time regression. Rolled out to 100% of eligible implementer turns (`handoverPreflight: true` by default).
 - **Stable-prefix layout retired:** cache read share showed no lift (first request `-0.6` pp; `<1h` warm turns `0.0` pp at the `99.0%` ceiling) because Claude Code injects dynamic worktree context upstream of the user prompt and initial-request writes account for only `5.4%` of total cost. Combining `stable-prefix` with `preflight` also showed a negative interaction (`+0.58` handover revises/issue, `z = +2.62`). The original prompt layout is retained and `promptLayoutExperiment` is now a retired no-op.
@@ -144,7 +144,7 @@ The result report and the adopt-or-retire decision are tracked by #2801.
 
 ## Planned Eva trials
 
-The studies above grant no permission for [Eva strategy trials](../../docs/project-eva/README.md#experimental-scope).
+The studies above grant no permission for Eva strategy trials (`docs/project-eva/README.md`, Experimental scope).
 Require the local `strategyTrials` grant and explicit maintainer selection of the repository and tasks before assignment.
 Exclude unselected requests. Keep synthetic cases offline. Freeze the baseline and bound exposure before the first assignment.
 Stop on revocation, harm or excess cost. Keep the baseline if evidence is incomplete.

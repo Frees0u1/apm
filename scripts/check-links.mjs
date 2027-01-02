@@ -11,7 +11,55 @@ import { extractLinks, resolveLocalTarget } from "./eva/doc-links.mjs";
 // Links into them are still checked. A trailing `/**` matches a whole directory.
 export const EXCLUDE = ["CHANGELOG.md", "docs/workflow-kit-plan.md", "docs/design.md", "docs/architecture-v2/**"];
 
+const PACKAGED_SPEC_ROOTS = ["workflow/spec/"];
+
 const isExcluded = (file, exclude) => exclude.some((p) => (p.endsWith("/**") ? file.startsWith(p.slice(0, -2)) : file === p));
+
+function globToRegex(pattern) {
+  let re = "^";
+  for (let i = 0; i < pattern.length; i++) {
+    const ch = pattern[i];
+    if (ch === "*") {
+      if (pattern[i + 1] === "*") {
+        if (pattern[i + 2] === "/") {
+          re += "(?:.*/)?";
+          i += 2;
+        } else {
+          re += ".*";
+          i += 1;
+        }
+      } else {
+        re += "[^/]*";
+      }
+    } else if (ch === "?") {
+      re += "[^/]";
+    } else if (/[.+^${}()|[\]\\]/.test(ch)) {
+      re += `\\${ch}`;
+    } else {
+      re += ch;
+    }
+  }
+  return new RegExp(`${re}$`);
+}
+
+function compilePackageMatcher(entries) {
+  const matchers = [];
+  for (const raw of entries) {
+    const entry = raw.replace(/^\.\//, "").replace(/^\/+/, "");
+    if (!entry) continue;
+    if (entry.endsWith("/")) {
+      const dir = entry.slice(0, -1);
+      matchers.push((p) => p === dir || p.startsWith(entry));
+    } else if (/[*?]/.test(entry)) {
+      const re = globToRegex(entry);
+      matchers.push((p) => re.test(p));
+    } else {
+      const prefix = `${entry}/`;
+      matchers.push((p) => p === entry || p.startsWith(prefix));
+    }
+  }
+  return (p) => matchers.some((fn) => fn(p));
+}
 
 // GitHub heading slug: lowercase, drop punctuation except "-" and "_", spaces become "-".
 // Code spans stay literal: strip links and tags only from the text outside them.
@@ -59,9 +107,23 @@ export function headingAnchors(text) {
   return anchors;
 }
 
+function checkLinkProblem(file, link, { files, exists, fragmentOk, checkPackaged, inPackage }) {
+  if (link.kind === "external" || link.kind === "rootAbsolute") return null;
+  if (link.kind === "fragmentOnly") return fragmentOk(file, link.raw) ? null : "anchor";
+  const resolved = resolveLocalTarget(file, link.raw);
+  if (!resolved.ok) return checkPackaged ? "unshipped" : null;
+  if (resolved.self) return fragmentOk(file, link.raw) ? null : "anchor";
+  if (!exists(resolved.path)) return "missing";
+  if (checkPackaged && !inPackage(resolved.path)) return "unshipped";
+  if (files.has(resolved.path) && !fragmentOk(resolved.path, link.raw)) return "anchor";
+  return null;
+}
+
 // files: Map<path, text> of every Markdown file; exists(path): true for a tracked file or directory.
-export function checkLinks({ files, exists, exclude = EXCLUDE }) {
+// packagedFiles: optional package.json `files` array; when set, relative links in `packagedRoots` must stay inside it.
+export function checkLinks({ files, exists, exclude = EXCLUDE, packagedFiles = null, packagedRoots = PACKAGED_SPEC_ROOTS }) {
   const problems = [];
+  const inPackage = Array.isArray(packagedFiles) ? compilePackageMatcher(packagedFiles) : null;
   const anchorCache = new Map();
   const anchorsOf = (p) => {
     if (!anchorCache.has(p)) anchorCache.set(p, headingAnchors(files.get(p)));
@@ -82,24 +144,10 @@ export function checkLinks({ files, exists, exclude = EXCLUDE }) {
 
   for (const [file, text] of files) {
     if (isExcluded(file, exclude)) continue;
+    const checkPackaged = inPackage !== null && packagedRoots.some((root) => file.startsWith(root));
     for (const link of extractLinks(text).links) {
-      if (link.kind === "external" || link.kind === "rootAbsolute") continue;
-      const report = (problem) => problems.push({ file, line: link.line, link: link.raw, problem });
-      if (link.kind === "fragmentOnly") {
-        if (!fragmentOk(file, link.raw)) report("anchor");
-        continue;
-      }
-      const resolved = resolveLocalTarget(file, link.raw);
-      if (!resolved.ok) continue;
-      if (resolved.self) {
-        if (!fragmentOk(file, link.raw)) report("anchor");
-        continue;
-      }
-      if (!exists(resolved.path)) {
-        report("missing");
-        continue;
-      }
-      if (files.has(resolved.path) && !fragmentOk(resolved.path, link.raw)) report("anchor");
+      const problem = checkLinkProblem(file, link, { files, exists, fragmentOk, checkPackaged, inPackage });
+      if (problem) problems.push({ file, line: link.line, link: link.raw, problem });
     }
   }
   return problems;
@@ -116,7 +164,9 @@ function main() {
   for (const p of tracked.filter((f) => f.endsWith(".md"))) {
     if (fs.existsSync(`${root}/${p}`)) files.set(p, fs.readFileSync(`${root}/${p}`, "utf8"));
   }
-  const problems = checkLinks({ files, exists: (p) => trackedSet.has(p) || dirs.has(p) });
+  const pkg = JSON.parse(fs.readFileSync(`${root}/package.json`, "utf8"));
+  const packagedFiles = Array.isArray(pkg.files) ? pkg.files : null;
+  const problems = checkLinks({ files, exists: (p) => trackedSet.has(p) || dirs.has(p), packagedFiles });
   for (const p of problems) console.error(`${p.file}:${p.line} ${p.link} — ${p.problem}`);
   if (problems.length) process.exit(1);
 }
