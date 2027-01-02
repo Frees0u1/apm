@@ -237,3 +237,20 @@ test("configKeyList returns the text form and the JSON form", () => {
   assert.match(configKeyList(m.store).out, /^maintainers /m);
   assert.equal(configKeyList(m.store, { json: true }).json.rows.length > 0, true);
 });
+
+test("Settings data includes docPaths with effective value, repo home and PR change method (AC-6)", () => {
+  const def = setup();
+  const defRow = rowOf(def.keys(), "docPaths");
+  assert.deepEqual(defRow.value, ["docs/**", "README*", "CONTRIBUTING*"]);
+  assert.equal(defRow.home, "repo");
+  assert.equal(defRow.change, "pr");
+  assert.equal(defRow.level, "kit");
+
+  const custom = setup({ repoFile: `${REPO_FILE}docPaths:\n  - handbook/**\n` });
+  const customRow = rowOf(custom.keys(), "docPaths");
+  assert.deepEqual(customRow.value, ["handbook/**"]);
+  assert.equal(customRow.home, "repo");
+  assert.equal(customRow.change, "pr");
+  assert.equal(customRow.level, "repo");
+  assert.equal(customRow.file, ".github/apm/config.yml");
+});
