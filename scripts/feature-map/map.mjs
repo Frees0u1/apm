@@ -179,8 +179,13 @@ export const GROUPS = [
   },
   {
     view: "Needs you", file: "CardDiscussButton.tsx", component: "CardDiscussButton",
-    note: "One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), at the right end of the action row or in the right slot next to the card's own action. It shows only when the board can open an agent.",
+    note: "One button with one robot icon on every card kind (permission, question, intake, follow-up missing, decision, merge hold, PR, follow-up report), rightmost in the one action row or in the right slot after the card's own action. It shows only when the board can open an agent.",
     controls: [["Start discussion", '{t("needsYou.discuss.startFor", { subject })}']],
+  },
+  {
+    view: "Needs you", file: "ChoiceBubbles.tsx", component: "ChoiceBubbles",
+    note: "One pressable bubble per option on decision cards and question cards.",
+    controls: [["Choice bubble", "{label}"]],
   },
   { view: "Needs you", file: "NeedsYou.tsx", component: "EditEntryButton", controls: [["Edit entry", '{t("needsYou.permission.editEntryA11y", { pattern: q.pattern })}']] },
   {
@@ -194,14 +199,13 @@ export const GROUPS = [
       ["Details", '{t(detailsOpen ? "needsYou.decision.hideDetailsFor" : "needsYou.decision.showDetailsFor", { id: d.id })}'], ["Copy run ID", '{t("needsYou.decision.copyRunA11y", { run: runId })}'],
       ["Open chat", '{t("needsYou.openChatFor", { name: d.id })}'],
       ["Confirm", '{t("needsYou.decision.confirmA11y", { id: d.id, label: optionLabel(o) })}'], ["Cancel confirm", "{cancelConfirmA11y(o)}"],
-      ["Add note", '{t("needsYou.decision.addNoteA11y", { id: d.id })}'], ["Reply other", '{answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))}'], ["Letter answer", "{answerA11y(o, marked?.option === o.id)}"], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
+      ["Add note", '{t("needsYou.decision.addNoteA11y", { id: d.id })}'], ["Reply other", '{answerA11y(replyOption, recommendedWorkflow === replyOption, t("needsYou.decision.replyOther"))}'], ["Note", "{noteLabel}"], ["Send note", '{t("needsYou.decision.sendFor", { label: notingLabel, id: d.id })}'], ["Cancel note", '{t("needsYou.decision.cancelNote", { id: d.id })}'],
       ["Rule-gap pattern", '{t("needsYou.decision.patternFor", { id: d.id })}'],
     ],
   },
   {
     view: "Needs you", file: "NeedsYou.tsx", component: "QuestionCard",
     controls: [
-      ["Question option", '{t(item.multiSelect ? "needsYou.question.toggle" : "needsYou.question.select", { option: opt.label, question: shownQuestion(item.question) })}'],
       ["Custom answer", '{t("needsYou.question.customAnswer", { question: shownQuestion(item.question) })}'],
       ["Send answer", '{t("needsYou.question.sendA11y", { who })}'],
       ["Open question chat", '{t("needsYou.openChatFor", { name: who })}'],
@@ -390,9 +394,10 @@ export const GROUPS = [
   // ── Settings ─────────────────────────────────────────────────
   {
     view: "Settings", file: "SettingsView.tsx", component: "SettingsView",
-    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
+    note: "Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Repository and Kit group read-only rows by purpose with a group info tip on each heading and one tab-level file and change-path header. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).",
     controls: [["Open About", '{t("settings.board.aboutA11y")}'], ["Groups", '{t("settings.level.a11y")}'], ["Machine sections", '{t("settings.section.a11y")}']],
   },
+  { view: "Settings", file: "SettingsLevels.tsx", component: "GroupTip", controls: [["Group info tip", "(no label)"]] },
   { view: "Settings", file: "SettingsView.tsx", component: "BackButton", controls: [["Back", '{toAbout ? t("settings.backAboutA11y") : t("settings.backA11y")}']] },
   {
     view: "Settings", file: "SettingsView.tsx", component: "RepoSwitch", sheets: [["Settings repository sheet", '{t("settings.board.chooseRepos")}']],

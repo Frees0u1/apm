@@ -66,6 +66,13 @@ test("the card shows every priority, the size and Design, but no type or other m
   assert.deepEqual(cardTags(issueChips([], "Task", repo)), []);
 });
 
+test("cardTags omits a tag matching the stage chip so optimistic moves never duplicate Design (#2901)", () => {
+  const c = issueChips(["Priority:P1", "Size:M", "Design"], "Feature", repo, null, 9);
+  assert.deepEqual(text(cardTags(c, "Design")), ["P1", "Size M"]);
+  assert.deepEqual(text(cardTags(c, "Coding")), ["P1", "Size M", "Design"]);
+  assert.deepEqual(text(cardTags(c, null)), ["P1", "Size M", "Design"]);
+});
+
 test("the Planned chip shows for a planned issue before dispatch, and clears in a working state or with a breakdown (#1770)", () => {
   const card = (over: object = {}) => ({ planned: true, breakdown: null, state: "Ready", ...over });
   for (const state of ["Backlog", "Ready", "Triage", "Blocked", null]) assert.equal(showPlannedTag(card({ state })), true, String(state));

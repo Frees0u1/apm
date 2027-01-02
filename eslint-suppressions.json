@@ -135,9 +135,6 @@
   "client/TaskBoard.tsx": {
     "complexity": {
       "count": 2
-    },
-    "no-nested-ternary": {
-      "count": 6
     }
   },
   "client/TaskBrief.tsx": {
