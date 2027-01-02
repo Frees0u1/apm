@@ -101,10 +101,27 @@ export function selectEntry(list, selector) {
   throw new Error(`${selector} matches ${hits.length} entries; nothing was changed:\n${hits.map((e) => `- ${e.source} ${e.role} ${e.decision} ${JSON.stringify(e.match)}`).join("\n")}\nGive a rule an id in its file to tell them apart.`);
 }
 
-// Errors of one entry (the model's shape), as strings. Used before every write.
-export function validateEntry(e) {
+// The bare command glob of a local glob entry that starts with `command `, else null. A local entry matches the command
+// text itself, so the prefix (the `rules` form) matches no request. Mirrored by client/permission-settings.ts.
+export function localCommandBare(match) {
+  if (typeof match !== "string") return null;
+  const bare = /^command\s+(.+)$/s.exec(match.trim())?.[1].trim();
+  // `command -v node` is the shell builtin with a flag: a real command line, not the rule form.
+  return bare && !bare.startsWith("-") ? bare : null;
+}
+
+// The refusal of a `command ` prefix on a local glob entry. `skip` leaves it out: an edit that keeps an old match.
+export function prefixErrors(e, skip) {
+  const glob = e.grammar === "glob" || (e.grammar === undefined && e.scope === "local");
+  const bare = glob && !skip ? localCommandBare(e.match) : null;
+  return bare ? [`match: a local entry matches the command text, so drop the \`command \` prefix: ${JSON.stringify(bare)}. A \`command <glob>\` rule goes in the repository config (\`entry add --scope repo\`)`] : [];
+}
+
+// Errors of one entry (the model's shape), as strings. Used before every write. `skipPrefix` leaves out the prefix check.
+export function validateEntry(e, skipPrefix) {
   const errors = [];
   if (!isObj(e)) return ["entry: must be a mapping"];
+  errors.push(...prefixErrors(e, skipPrefix));
   if (!RULE_DECISIONS.includes(e.decision)) errors.push(`decision: one of ${RULE_DECISIONS.join(", ")}`);
   if (!RULE_KEYS.includes(e.role)) errors.push(`role: one of ${RULE_KEYS.join(", ")}`);
   if (typeof e.match !== "string" || !e.match.trim()) errors.push("match: required");

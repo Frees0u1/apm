@@ -714,7 +714,7 @@ export class ConfigStore {
         if (changes[k] === null || changes[k] === "") delete next[k];
         else next[k] = changes[k];
       }
-      const errors = validateEntry(next);
+      const errors = validateEntry(next, !("match" in changes));
       if (cur.source === "grants" && next.decision !== "allow") errors.push("decision: a grant is allow-only; remove it and add an entry");
       if (cur.grammar === "rule" && changes.until) errors.push(...this.#ruleLimits(cur, changes.until));
       if (errors.length) throw new Error(`not edited:\n- ${errors.join("\n- ")}`);

@@ -10,7 +10,7 @@ import { localDate, localDateTime } from "../shared/time-zone.mjs";
 import { useT, type MessageKey } from "./i18n";
 import { useBoardTimeZone } from "./language";
 import { Btn, InlineError, msg, SettingInput, Sheet, useUi } from "./kit";
-import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, writableOwner, type Expiry, type Form, type PanelRow } from "./permission-settings";
+import { addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, localCommandBare, patchForm, previewable, byOwner, appliesToAll, kitCount, runtimeExpiry, writableOwner, type Expiry, type Form, type PanelRow } from "./permission-settings";
 import { createRequestGuard } from "./requestGuard";
 import { optical, radius, space, type } from "./tokens";
 import { useConfirm } from "./useConfirm";
@@ -175,7 +175,7 @@ function EntrySheet(p: { repo: string; file: string; role: string; entry: Permis
   const [busy, setBusy] = useState(false);
   const set = (patch: Partial<Form>) => setForm((f) => patchForm(f, patch));
   const lim = limits(p.entry, form.scope);
-  const errors = formErrors(form);
+  const errors = formErrors(form, p.entry);
   const editing = !!p.entry;
   const preview = useReplayPreview(p.repo, form, previewable(form, editing));
   const submit = async () => {
@@ -217,6 +217,7 @@ function EntrySheet(p: { repo: string; file: string; role: string; entry: Permis
       {label(t("settings.perm.pattern"))}
       <SettingInput value={form.match} onChangeText={(v) => set({ match: v })} label={t("settings.perm.pattern")} mono autoFocus />
       {errors.includes("match") && form.match.length ? <InlineError text={t("settings.perm.err.match")} /> : null}
+      {errors.includes("localCommandPrefix") ? <InlineError text={t("settings.perm.err.localCommandPrefix", { glob: localCommandBare(form.match) ?? "" })} /> : null}
       {errors.includes("repoRole") ? <InlineError text={t("settings.perm.err.repoRole")} /> : null}
       {lim.noExpiry ? null : (
         <>
