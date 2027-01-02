@@ -184,7 +184,7 @@ Component `InFlight` in `client/InFlight.tsx`.
 
 Component `Row` in `client/InFlight.tsx`.
 
-An issue row opens the agent or the issue on GitHub. A PR row has one line of tags: the stage chip with its primary term, then the secondary tags and a `+N` count for the tags that do not fit.
+An issue row opens the agent or the issue on GitHub. A PR row has one line: the stage chip, then the primary term and the secondary facts as plain meta text, and a `+N` count for the facts that do not fit. The expand control shows only when the details add text.
 
 | Name | Kind |
 |---|---|
