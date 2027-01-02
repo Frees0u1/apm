@@ -4,7 +4,7 @@
 
 Every view and control of the board client has one shared name, `View › Name`. Skills, issues, PRs and the Before/After screenshots use these names. How the map works and how to add an entry: [board.md](board.md#feature-map).
 
-165 views, 433 sites.
+167 views, 436 sites.
 
 ## Board
 
@@ -400,6 +400,7 @@ Component `ProvidersPanel` in `client/ProvidersPanel.tsx`.
 | Name | Kind |
 |---|---|
 | Profile picker | view |
+| Machine page › Run settings | control |
 | Machine page › Active profile | control |
 | Machine page › Profile choice | control |
 
@@ -1142,9 +1143,10 @@ Component `AlreadyRunningBody` in `client/AlreadyRunningDialog.tsx`.
 
 Component `ApmConfigPage` in `client/ApmSettings.tsx`.
 
+The Run settings section of Settings.
+
 | Name | Kind |
 |---|---|
-| APM configuration › Back | control |
 | APM configuration › Discard | control |
 | APM configuration › Review and save | control |
 
@@ -1262,16 +1264,6 @@ Component `ExplainSheet` in `client/ApmSettings.tsx`.
 |---|---|
 | Explain sheet | view |
 
-## Permissions group
-
-Component `PermissionsGroup` in `client/ApmSettings.tsx`.
-
-Reads the rules when it opens: at once from Settings › Permissions, else on a press.
-
-| Name | Kind |
-|---|---|
-| Permissions group › Show rules | control |
-
 ## Grants
 
 Component `Grants` in `client/ApmSettings.tsx`.
@@ -1308,6 +1300,15 @@ Component `RuleLine` in `client/PermissionSettings.tsx`.
 | Name | Kind |
 |---|---|
 | Permission rule › Rule details | control |
+
+## Permission rule
+
+Component `EntryActions` in `client/PermissionSettings.tsx`.
+
+Only the rules of This machine have Edit and Remove. Kit and shared rules have none.
+
+| Name | Kind |
+|---|---|
 | Permission rule › Edit | control |
 | Permission rule › Remove | control |
 
@@ -1364,9 +1365,31 @@ Component `RichSidebar` in `client/Sidebar.tsx`.
 
 Component `SettingsView` in `client/SettingsView.tsx`.
 
+Three groups (This machine, Repository, Kit) under the repository selector. This machine has four sections: Board preferences, Run settings, Permissions and Sources. Back shows after a shortcut opened Settings, and after Repository values opened the Repository group from About (it returns to About).
+
 | Name | Kind |
 |---|---|
 | Settings › Open About | control |
+| Settings › Groups | control |
+| Settings › Machine sections | control |
+
+## Settings
+
+Component `BackButton` in `client/SettingsView.tsx`.
+
+| Name | Kind |
+|---|---|
+| Settings › Back | control |
+
+## Settings
+
+Component `RepoSwitch` in `client/SettingsView.tsx`.
+
+| Name | Kind |
+|---|---|
+| Settings repository sheet | view |
+| Settings › Repository | control |
+| Settings › Repository choice | control |
 
 ## Settings
 
@@ -1374,9 +1397,6 @@ Component `BoardSettings` in `client/SettingsView.tsx`.
 
 | Name | Kind |
 |---|---|
-| Permission repository | view |
-| Settings › Permissions | control |
-| Settings › Select repository | control |
 | Settings › Rich sidebar | control |
 | Settings › Notifications | control |
 | Settings › Open the notification events | control |
@@ -1495,6 +1515,7 @@ Component `About` in `client/About.tsx`.
 | About › Back | control |
 | About › Refresh | control |
 | About › Copy diagnostics | control |
+| About › Open repository values | control |
 
 ## About line
 
