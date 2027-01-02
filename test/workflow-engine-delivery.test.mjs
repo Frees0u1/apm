@@ -433,6 +433,11 @@ test("publisher: a handover moves an open PR with no state label when its draft 
     await makePublisher({ config: base, gh })(run("awaiting-approval"));
     assert.deepEqual(gh.events, ["comment 30", "label 12 PendingReview"], labels.join());
   }
+  // A runtime hold on the PR leaves it as it is.
+  const held = withDraft(false, { 12: ["Working"], 30: [] });
+  const store = { runtime: () => [{ kind: "hold", pr: 30, by: "maintainer", reason: "hold" }] };
+  await makePublisher({ config: base, gh: held, store })(run("awaiting-approval"));
+  assert.deepEqual(held.events, ["comment 30", "label 12 PendingReview"]);
   // A failed draft read leaves the PR as it is.
   const failing = handoverGh([], { 12: ["Working"], 30: [] });
   const api = failing.json;
