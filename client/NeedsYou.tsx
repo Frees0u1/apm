@@ -22,6 +22,7 @@ import { createRequestGuard } from "./requestGuard";
 import { useMarkSeen } from "./FollowUps";
 import { statusText } from "./follow-ups";
 import type { ForYouShown } from "./RepoEngines";
+import { stampOf } from "./approved-stamp";
 import { Group, Meta, Row, Title } from "./panel-kit";
 import { Btn, Chip, IconButton, INPUT_FONT_COMPACT, InlineError, MONO, Press, SettingInput, Skeleton, touchBox, useUi } from "./kit";
 import { confirmKey, isArmed } from "./confirmKey";
@@ -743,7 +744,9 @@ function PrCard({ p, it }: { p: CardEnv; it: PrItem }) {
     : <Btn kind="secondary" label={t("needsYou.review")} a11y={t("needsYou.reviewPr", { n: it.pr })} disabled={!p.canOpenReview(p.repo, it.pr)} onPress={() => p.onOpenReview(p.repo, it.pr)} />;
   const sup = useSupervisorRow(p.status, approved);
   const reason = prRowReason({ ...it, reason: t.message(it.reasonMsg, it.reason) }, p.status);
-  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason }))} right={<>{review}{discussTrail(p, <View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${it.pr}`} /></View>)}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
+  // The stamp shows only on the supervisor-approved row; the approver's login comes with the server's fact once the snapshot has it.
+  const stamp = approved ? stampOf({ approval: it.approval, handled: true }) : null;
+  return <Row first={p.first} icon="GitPullRequest" iconColor={c.statusSuccess} stamp={stamp} tag={p.tag} {...sup} title={p.strong(`#${it.pr}${it.title ? ` ${it.title}` : ""}`)} meta={p.tagged(prCardMeta({ ...it, reason }))} right={<>{review}{discussTrail(p, <View style={{ marginLeft: "auto" }}><CardDiscussButton p={p} subject={`#${it.pr}`} /></View>)}</>}><SupervisorNote p={p} /><CardDiscussError p={p} /></Row>;
 }
 
 // A follow-up report that needs the maintainer: the follow-up's title, its status and age, the action, and Report. Report takes

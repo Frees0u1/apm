@@ -40,6 +40,23 @@
         { "op": "shoot", "count": 10 }
       ]
     },
+    "approve-stamp": {
+      "page": "board",
+      "steps": [
+        { "op": "tab", "name": "For you", "optional": true },
+        { "op": "wait", "ms": 400 },
+        { "op": "clickRole", "role": "tab", "name": { "i18n": { "key": "needsYou.filter.prs", "fallback": "PRs" }, "match": "prefix" }, "optional": true, "when": "compact" },
+        { "op": "wait", "ms": 300, "when": "compact" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "needsYou.reviewPr", "fallback": "Review PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 600 },
+        { "op": "require", "role": "dialog", "message": "the review sheet did not open" },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "review.sheet.approveA11y", "fallback": "Approve PR #__NUM__", "vars": { "n": "__NUM__" } }, "slots": { "__NUM__": "digits" } }, "optional": true },
+        { "op": "wait", "ms": 300 },
+        { "op": "shoot", "count": 1 },
+        { "op": "clickRole", "role": "button", "name": { "i18n": { "key": "review.sheet.approveA11y", "fallback": "Approve PR #", "vars": { "n": "" } }, "match": "prefix" }, "optional": true },
+        { "op": "shoot", "count": 12 }
+      ]
+    },
     "move": {
       "page": "board",
       "builtin": "move"
