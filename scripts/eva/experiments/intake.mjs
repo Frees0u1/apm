@@ -4,10 +4,11 @@
 // current revision, the time, the replay result, the stored cases and the local lineage, open work and decisions.
 import { PROPOSALS_KIND, PROPOSALS_VERSION, SLOT_LIMIT } from "../proposals.mjs";
 import { ID, REPO, SHA } from "../snapshot.mjs";
+import { REPLAYABLE_DETECTORS, replayable } from "./sources.mjs";
 
 export const INTAKE_VERSION = 1;
 export const INTAKE_KIND = "eva.intake-eligibility";
-export const INTAKE_DETECTORS = Object.freeze(["doc-links", "eslint-suppressions"]);
+export const INTAKE_DETECTORS = REPLAYABLE_DETECTORS;
 export const GENERATED_P3_LIMIT = SLOT_LIMIT;
 export const DEFAULT_MAX_REPLAY_AGE_MS = 7 * 86_400_000;
 export const LINEAGE_NODE_LIMIT = 1000;
@@ -206,7 +207,7 @@ export function checkIntake(args = {}) {
 
   const reasonOf = (p) => {
     if (!proposalUsable(p)) return "invalid";
-    if (!INTAKE_DETECTORS.includes(p.detector)) return "not-replayed";
+    if (replayable({ detector: p.detector, class: p.class })) return "not-replayed";
     if (replayReason) return replayReason;
     if (!passes(p.detector, p.class)) return "replay-failed";
     if (p.revision !== currentRevision) return "stale";
@@ -239,6 +240,10 @@ export function checkIntake(args = {}) {
 
   rejections.sort((a, b) => cmpStr(a.reason, b.reason) || cmpStr(a.class ?? "", b.class ?? "") || cmpStr(a.key, b.key));
   const byReason = Object.fromEntries(REJECTION_REASONS.map((r) => [r, rejections.filter((x) => x.reason === r).length]));
+  // A Map and Object.fromEntries keep a class such as "__proto__" as an own key; plain assignment would drop it.
+  const notReplayed = new Map();
+  for (const r of rejections) if (r.reason === "not-replayed") notReplayed.set(r.class ?? "unknown", (notReplayed.get(r.class ?? "unknown") ?? 0) + 1);
+  const notReplayedByClass = Object.fromEntries(notReplayed);
   return {
     v: INTAKE_VERSION,
     kind: INTAKE_KIND,
@@ -247,6 +252,6 @@ export function checkIntake(args = {}) {
     budget: { slots: slotCount, human, generated, free, selected: eligible.length },
     eligible,
     rejections,
-    counts: { proposals: proposals.proposals.length, eligible: eligible.length, rejected: rejections.length, byReason },
+    counts: { proposals: proposals.proposals.length, eligible: eligible.length, rejected: rejections.length, byReason, notReplayedByClass },
   };
 }
