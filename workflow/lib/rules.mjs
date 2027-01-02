@@ -748,8 +748,19 @@ export function matches(match, unit) {
   let m = /^mcp ([^/\s]+)\/(\S+)$/.exec(match);
   if (m) return unit.kind === "mcp" && glob(m[1], unit.server) && glob(m[2], unit.tool);
   m = /^command (.+)$/.exec(match);
-  if (m) return unit.kind === "command" && glob(m[1], unit.words.join(" "));
+  if (m) return unit.kind === "command" && glob(m[1], unit.words.join(" ")) && wordAligned(m[1], unit.words);
   return false;
+}
+
+// The joined words must also fit the pattern word by word: the literal words before the first `*` are whole words, and a
+// pattern with no `*` has as many words as the command. Without this, the one quoted word `'run screenshots --'` joins to the
+// same text as the words `run screenshots --`, and a rule for one npm script would allow `npm --prefix <dir> '<script> --' publish`.
+// A star inside a word (`command npm --prefix .apm/tmp/* run x *`) keeps the whole words before it: `npm --prefix `.
+function wordAligned(pattern, words) {
+  const star = pattern.indexOf("*");
+  if (star < 0) return pattern.split(" ").length === words.length;
+  const head = pattern.slice(0, pattern.slice(0, star).lastIndexOf(" ") + 1);
+  return !head || words.slice(0, head.trim().split(" ").length).join(" ") + " " === head;
 }
 
 // The first rule that matches: { decision, match } or null.
