@@ -197,7 +197,10 @@ function TagLine({ stage, primary, secondary, open, onHidden }: {
   const hidden = secondary.length - fit.shown;
   // The closed fit drives the expand control (`inFlightHasMore`), so an open row keeps its control.
   const closedHidden = secondary.length - closed.shown;
-  useEffect(() => { onHidden?.(closedHidden); }, [closedHidden, onHidden]);
+  // Only a measured fit counts. While the copies measure again (a term or the language changed), Row keeps the last
+  // count, so the control and the open details do not unmount for those frames. No facts: the count is 0 at once.
+  const reportable = isReportable(secondary.length, measured, line);
+  useEffect(() => { if (reportable) onHidden?.(closedHidden); }, [reportable, closedHidden, onHidden]);
   const lead = Boolean(primary?.term) || fit.shown > 0;
   return (
     <View onLayout={(e) => setLine(Math.floor(e.nativeEvent.layout.width))}
@@ -209,14 +212,15 @@ function TagLine({ stage, primary, secondary, open, onHidden }: {
         <View key={measureKey} aria-hidden accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none"
           style={{ position: "absolute", left: 0, top: 0, opacity: 0, flexDirection: "row", gap: space[1] }}>
           <ChipUnit stage={stage} term={primary?.term ?? null} onLayout={measure("chip")} onTermLayout={measure("term")} />
-          {secondary.map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot onLayout={measure(i)} />)}
+          {secondary.map((f, i) => <MetaText key={`${f.class}:${f.label}`} text={f.term ?? ""} dot={Boolean(primary?.term) || i > 0} onLayout={measure(i)} />)}
           <MetaText text={t("inFlight.more", { n: 9 })} dot onLayout={measure("more")} />
         </View>
       ) : null}
     </View>
   );
 }
-const withWidth = (old: Widths & { key: string }, k: "chip" | "term" | "more" | number, w: number): Widths & { key: string } => {
+const isReportable = (facts: number, measured: boolean, line: number): boolean => facts === 0 || (measured && line > 0);
+const withWidth =(old: Widths & { key: string }, k: "chip" | "term" | "more" | number, w: number): Widths & { key: string } => {
   if (typeof k !== "number") return old[k] === w ? old : { ...old, [k]: w };
   if (old.tags[k] === w) return old;
   const tags = [...old.tags];

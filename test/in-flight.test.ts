@@ -537,11 +537,20 @@ test("#2900 AC-5: fitTags fits the chip plus primary unit and keeps 48 px of the
 test("#2900 AC-4: the expand control shows only when the details add text", () => {
   const fact = (over: Partial<InFlightFact> & Pick<InFlightFact, "class">): InFlightFact => ({ label: "x", term: "x", ...over });
   assert.equal(inFlightHasMore([], 0), false, "no facts, no control");
-  assert.equal(inFlightHasMore([fact({ class: "capacity", label: "2/2", term: "2/2" }), fact({ class: "waitKind", label: "CI fix", term: "CI fix" })], 0), false, "every fact shows in full on the line");
   assert.equal(inFlightHasMore([fact({ class: "reason", label: "the checks are red for 2 jobs", term: "reason" })], 0), true, "a longer full text");
   assert.equal(inFlightHasMore([fact({ class: "capacity", detail: "capacity: 2 of 2 busy", term: "2/2", label: "2/2" })], 0), true, "a detail that differs from its term");
   assert.equal(inFlightHasMore([fact({ class: "clears", label: "clears when x", term: null })], 0), true, "a fact with no term");
-  assert.equal(inFlightHasMore([fact({ class: "capacity", label: "2/2", term: "2/2" })], 2), true, "facts hidden behind +N");
+  assert.equal(inFlightHasMore([fact({ class: "waitKind", label: "CI fix", term: "CI fix" })], 2), true, "facts hidden behind +N");
+  // The real fact builder: these rows show every fact in full, so they have no control.
+  const queued = inFlightFacts("queued", null, NOW, { kind: "ci-fix", position: 2, why: null });
+  assert.deepEqual(queued.map((f) => f.term), ["CI fix", "#2 in queue"]);
+  assert.equal(inFlightHasMore(queued, 0), false, "a Queued row with a kind and a queue place");
+  const moving = inFlightFacts("merging", merge({ step: { n: 3, of: 3, doing: "merging" } }), NOW);
+  assert.equal(inFlightHasMore(moving, 0), false, "a merging row with its step");
+  // A capacity fact has a longer full text than its term (`slots 2/2`), so its row has the control.
+  const capacity = inFlightFacts("queued", null, NOW, { kind: "ci-fix", position: 2, why: "capacity: 2 of 2 implementer slots busy" });
+  assert.equal(inFlightHasMore(capacity, 0), true, "a capacity row");
+  assert.equal(inFlightHasMore(inFlightFacts("conflict", merge({ clears: null }), NOW), 0), true, "a conflict row has a clears fact");
 });
 
 test("#2900 AC-1/AC-2: one bordered chip; the facts are plain meta text", () => {
@@ -553,4 +562,9 @@ test("#2900 AC-1/AC-2: one bordered chip; the facts are plain meta text", () => 
   assert.doesNotMatch(unit, /borderWidth/, "the primary term has no border");
   assert.match(unit, /fontWeight: "600", color: c\.foreground/, "the primary is 12/600 foreground");
   assert.equal(src.match(/borderWidth: 1/g)?.length, 1, "the stage chip is the only bordered element");
+  // The hidden copy of a fact has the same dot rule as the visible line, so a measured width never exceeds the drawn one.
+  assert.match(src, /text=\{f\.term \?\? ""\} dot=\{Boolean\(primary\?\.term\) \|\| i > 0\} onLayout=\{measure\(i\)\}/, "the copy of the first fact has no dot without a primary term");
+  // Row keeps the last measured count while the copies measure again, so the control does not unmount for those frames.
+  assert.match(src, /const isReportable = \(facts: number, measured: boolean, line: number\): boolean => facts === 0 \|\| \(measured && line > 0\);/);
+  assert.match(src, /if \(reportable\) onHidden\?\.\(closedHidden\)/);
 });
