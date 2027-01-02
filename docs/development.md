@@ -308,10 +308,10 @@ npm run screenshots -- --views agents --ref origin/main --out .apm/tmp/before
 A change to `scripts/screenshots/**` cannot use `--ref`, because `--ref` runs the harness of this checkout. For this case, make a checkout of the base in `.apm/tmp/base-tree` and install its dependencies. Then make the Before images with this command:
 
 ```sh
-npm --prefix .apm/tmp/base-tree run screenshots -- --views settings-add --out .apm/tmp/before
+npm --prefix .apm/tmp/base-tree run screenshots -- --views settings-add --out ../before
 ```
 
-The repository permission rule for the implementer allows only this form. The directory must be `.apm/tmp/base-tree`. The script name must be `screenshots`, and `--` must follow it. Any other `npm` command still asks.
+The script of the base checkout resolves `--out` from the base checkout. The value `../before` writes the images to `.apm/tmp/before` of the worktree. The repository permission rule for the implementer allows only this form. The directory must be `.apm/tmp/base-tree`. The script name must be `screenshots`, and `--` must follow it. Any other `npm` command still asks.
 
 Use `--lang <tag>` (a canonical BCP 47 tag such as `zh-CN`) to render the board in another language. The script rejects a non-canonical tag and exits with code 1. The tag sets the board language before the first render in both `harness.tsx` (views, sidebar, frames and `apm.preferences.get`) and `agents-harness.tsx`. Without `--lang`, the shots stay in English.
 
