@@ -10,6 +10,7 @@ import { inFlightMessages } from "../in-flight-messages.ts";
 import { providerModeMessages } from "../provider-mode-messages.ts";
 import { prImageMessages } from "../pr-image-messages.ts";
 import { reviewSummaryMessages } from "../review-summary-messages.ts";
+import { stampMessages } from "../stamp-messages.ts";
 
 export type { Message };
 const clientMessages = {
@@ -21,7 +22,7 @@ const clientMessages = {
   ...decisionNoteMessages,
   ...permissionEntryMessages,
   ...prImageMessages,
-  ...reviewSummaryMessages,
+  ...reviewSummaryMessages, ...stampMessages,
   "i18n.sample.title": "Board",
   "i18n.sample.greeting": "Hello, {name}",
   "i18n.sample.items": { one: "{count} item", other: "{count} items" },
@@ -73,7 +74,8 @@ const clientMessages = {
   },
   "engine.pause.intro.stopIdle": "No live agents are running. The engine will turn off and keep queued jobs.",
   "engine.control.noNew": "No new work",
-  "engine.control.noNewState": "No new work",
+  "engine.control.noNewState": "Not taking work",
+  "engine.control.noNewStateHint": "Running work continues",
   "engine.control.draining": "Draining",
   "engine.control.turnOff": "Turn off engine",
   "engine.control.menuA11y": "Engine on/off menu",

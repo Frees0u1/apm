@@ -79,6 +79,35 @@ test("not-replayed: a failure class or a detector with no replay is rejected, a 
   assert.deepEqual([...INTAKE_DETECTORS], ["doc-links", "eslint-suppressions"]);
 });
 
+test("AC-2 (#2940): counts.notReplayedByClass counts the not-replayed rejections of each class", () => {
+  const ps = [
+    proposal({ detector: "failures", class: "regression", kind: "diagnosis", revision: null }),
+    proposal({ detector: "failures", class: "regression", kind: "diagnosis", revision: null, fingerprint: "f2" }),
+    proposal({ detector: "failures", class: "flaky", kind: "diagnosis", revision: null }),
+    proposal({ detector: "coverage-gaps", class: "complex-uncovered-branch" }),
+    proposal(),
+  ];
+  const out = checkIntake(input({ proposals: proposalsOf(...ps) }));
+  assert.deepEqual(out.counts.notReplayedByClass, { regression: 2, flaky: 1, "complex-uncovered-branch": 1 });
+  assert.deepEqual(checkIntake(input()).counts.notReplayedByClass, {});
+  // A class named "__proto__" is an ID, and stays an own key of the count.
+  const p = proposal({ detector: "failures", class: "__proto__", kind: "diagnosis", revision: null });
+  const counts = checkIntake(input({ proposals: proposalsOf(p) })).counts.notReplayedByClass;
+  assert.equal(Object.keys(counts).length, 1);
+  assert.equal(Object.getOwnPropertyDescriptor(counts, "__proto__").value, 1);
+});
+
+test("AC-5 (#2940): an old replay.json without notReplayableByClass gives the same verdicts", () => {
+  const old = replayOf();
+  assert.equal(old.counts?.notReplayableByClass, undefined);
+  const withField = replayOf({ counts: { ...(old.counts ?? {}), notReplayableByClass: { "detector-not-replayable": { unknown: 1 }, "input-not-replayable": {} } } });
+  const proposals = proposalsOf(proposal());
+  const a = checkIntake(input({ proposals, replay: old }));
+  const b = checkIntake(input({ proposals, replay: withField }));
+  assert.equal(JSON.stringify(a), JSON.stringify(b));
+  assert.equal(a.eligible.length, 1);
+});
+
 test("replay-missing: no replay, another repository or a damaged replay is rejected", () => {
   for (const replay of [null, replayOf({ repository: "acme/other" }), replayOf({ kind: "eva.other" }), replayOf({ at: "soon" }), { ...replayOf(), stopped: undefined }, replayOf({ cases: "x" }), replayOf({ at: at(NOW + HOUR) })]) {
     const out = checkIntake(input({ replay }));
@@ -333,6 +362,6 @@ test("the library does not change its input", () => {
 test("the module imports no engine code, gate, file system or network module, and reads no clock", () => {
   const src = fs.readFileSync(new URL("../scripts/eva/experiments/intake.mjs", import.meta.url), "utf8");
   const imports = [...src.matchAll(/^import .*? from "([^"]+)";$/gm)].map((m) => m[1]).sort();
-  assert.deepEqual(imports, ["../proposals.mjs", "../snapshot.mjs"]);
+  assert.deepEqual(imports, ["../proposals.mjs", "../snapshot.mjs", "./sources.mjs"]);
   assert.doesNotMatch(src, /Date\.now|new Date\(\)|process\.|fetch\(|import\(/);
 });

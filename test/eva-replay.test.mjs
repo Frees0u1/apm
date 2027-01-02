@@ -27,8 +27,8 @@ const grant = () => fs.writeFileSync(settingsPath(env), `profiles: {default: def
 const dir = () => experimentDir({ env, slug: SLUG, capability: "replay" });
 const names = (d) => (fs.existsSync(d) ? fs.readdirSync(d).sort() : []);
 
-function mkCase({ base, ref: r, expected, pair, detector = "doc-links", kind = "eva.sample", split = "train" }) {
-  const rec = { v: "1.0", kind: "eva.case", repository: SLUG, base, expected, pair, group: "g1", split, source: detector, environment: { node: 22, detector: { id: detector, version: "0.1.0" }, input: { kind, v: 1 } }, input: { kind, ref: r, path: "docs/a.md" } };
+function mkCase({ base, ref: r, expected, pair, detector = "doc-links", kind = "eva.sample", split = "train", cls }) {
+  const rec = { v: cls ? "1.1" : "1.0", ...(cls ? { class: cls } : {}), kind: "eva.case", repository: SLUG, base, expected, pair, group: "g1", split, source: detector, environment: { node: 22, detector: { id: detector, version: "0.1.0" }, input: { kind, v: 1 } }, input: { kind, ref: r, path: "docs/a.md" } };
   rec.id = caseId(rec);
   return rec;
 }
@@ -157,6 +157,20 @@ test("AC-5: another detector or another input kind is unreplayable with a reason
   assert.equal(calls.length, 0);
   assert.deepEqual([...new Set(result.cases.map((c) => c.outcome))], ["unreplayable"]);
   assert.deepEqual(new Set(result.cases.map((c) => c.reason)), new Set(["detector-not-replayable", "input-not-replayable"]));
+});
+
+test("AC-4 (#2940): counts.notReplayableByClass uses the stored case class, or unknown for an old case", async () => {
+  const [d1, c1] = pair({ detector: "failures", kind: "eva.failure", cls: "regression" });
+  const [d2, c2] = pair({ detector: "hotspot", ref: "other-ref" });
+  const { result } = await run({ cases: [d1, c1, d2, c2] });
+  assert.deepEqual(result.counts.notReplayableByClass, { "detector-not-replayable": { regression: 2, unknown: 2 }, "input-not-replayable": {} });
+  assert.ok(result.cases.some((c) => c.class === "regression"));
+  const [dp, cp] = pair({ detector: "failures", kind: "eva.failure", cls: "__proto__" });
+  const proto = (await run({ cases: [dp, cp] })).result.counts.notReplayableByClass["detector-not-replayable"];
+  assert.equal(Object.getOwnPropertyDescriptor(proto, "__proto__").value, 2);
+  const [d3, c3] = pair({ kind: "eva.failure" });
+  const second = (await run({ cases: [d3, c3] })).result;
+  assert.deepEqual(second.counts.notReplayableByClass, { "detector-not-replayable": {}, "input-not-replayable": { unknown: 2 } });
 });
 
 test("AC-6: attempts that differ, or a detector error, are unstable and in quarantine", async () => {

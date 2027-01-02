@@ -6,7 +6,7 @@ import { COLLECTOR_ID as FAILURES_ID, FAILURES_VERSION } from "../failures.mjs";
 import { validateSample } from "../sample.mjs";
 import { ID, REPO, SAFE_PATH, SHA } from "../snapshot.mjs";
 
-export const CASE_VERSION = { major: 1, minor: 0 };
+export const CASE_VERSION = { major: 1, minor: 1 };
 export const CASE_KIND = "eva.case";
 export const CASES_KIND = "eva.cases";
 export const EXPECTED = ["detect", "clean"];
@@ -15,7 +15,7 @@ export const EXCLUSION_REASONS = ["duplicate", "invalid", "no-control", "no-revi
 export const DEFAULT_HOLDOUT_PERCENT = 20;
 
 const VERSION = /^(\d{1,4})\.(\d{1,4})$/;
-const KNOWN = ["v", "kind", "id", "repository", "base", "environment", "input", "expected", "pair", "group", "split", "source"];
+const KNOWN = ["v", "kind", "id", "repository", "base", "environment", "input", "expected", "pair", "group", "split", "source", "class"];
 const LINK_EVIDENCE = /^(?:issue|pr)-\d+$/;
 const CASE_V = `${CASE_VERSION.major}.${CASE_VERSION.minor}`;
 
@@ -134,6 +134,8 @@ export function validateCase(rec, options) {
     environment: checkEnvironment(rec.environment, errors),
     input: checkInput(rec.input, errors),
   };
+  // The optional class (minor 1.1). A 1.0 record has none.
+  if (rec.class !== undefined) out.class = c.str(rec.class, ID, "class");
   const extra = checkExtras(rec, Number(m[2]), errors);
   if (!errors.length) {
     if (rec.id !== caseId(out)) errors.push("id: mismatch");
@@ -213,6 +215,7 @@ function sampleItems(valid, environment) {
       environment: { node: environment.node, detector: { id: s.detector.id, version: s.detector.version }, input: { kind: s.input.kind, v: s.input.v } },
       input: { kind: "eva.sample", ref: s.id, path: s.target.path },
       source: s.source,
+      class: s.class,
       control: control?.revision ?? null,
       links: [`id:${s.id}`, `tgt:${s.detector.id}\0${s.class}\0${s.target.path}`, ...linksOf(s.evidence)],
     };
@@ -236,7 +239,7 @@ function failureItems(candidates, evidence, environment, exclude) {
       const control = reverts.filter((r) => r.pr === pr && r.evidence.slice(4) !== base).map((r) => r.evidence.slice(4)).sort(byText)[0] ?? null;
       // The ref holds only the class and the base: a later window that adds an issue to the candidate keeps the same ref.
       const ref = `fc-${hash([c.class, base]).slice(0, 29)}`;
-      items.push({ raw: c, at: "", base, environment: env, input: { kind: "eva.failure", ref }, source: FAILURES_ID, control, links: [`id:${ref}`, ...linksOf(ids)] });
+      items.push({ raw: c, at: "", base, environment: env, input: { kind: "eva.failure", ref }, source: FAILURES_ID, class: c.class, control, links: [`id:${ref}`, ...linksOf(ids)] });
     }
   }
   return items;
@@ -300,7 +303,7 @@ export function freezeCases({ repository, environment, samples = [], failures = 
   const cases = [];
   entries.forEach((e, i) => {
     const split = splitOf(groups[i], { holdoutPercent });
-    const common = { v: CASE_V, kind: CASE_KIND, repository, group: groups[i], split, source: e.it.source, environment: e.it.environment, input: e.it.input };
+    const common = { v: CASE_V, kind: CASE_KIND, repository, group: groups[i], split, source: e.it.source, ...(typeof e.it.class === "string" && ID.test(e.it.class) ? { class: e.it.class } : {}), environment: e.it.environment, input: e.it.input };
     cases.push({ ...common, id: e.detect.id, base: e.detect.base, expected: "detect", pair: e.control.id });
     cases.push({ ...common, id: e.control.id, base: e.control.base, expected: "clean", pair: e.detect.id });
   });

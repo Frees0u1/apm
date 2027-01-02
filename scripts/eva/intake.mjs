@@ -141,10 +141,31 @@ function gather(d, opts, mods, signal) {
 function candidatesOf(input, journal, mods) {
   const open = [...input.openWork, ...mods.journal.journalOpenWork(journal)];
   const lineage = [...input.lineage, ...mods.journal.journalLineage(journal)];
-  const { eligible } = mods.check.checkIntake({ ...input, openWork: open, lineage });
+  const { eligible, rejections } = mods.check.checkIntake({ ...input, openWork: open, lineage });
   const intents = new Set(journal.entries.filter((e) => e.state === "intent").map((e) => e.key));
-  return [...input.proposals.proposals.filter((p) => intents.has(p?.key)), ...eligible];
+  // A key with an intent entry is a candidate, so it is not a rejection. The journal's own entries make it look like open work.
+  return {
+    candidates: [...input.proposals.proposals.filter((p) => intents.has(p?.key)), ...eligible],
+    rejections: rejections.filter((r) => !intents.has(r.key)),
+  };
 }
+
+// A key on one line: a plain one-line string as it is, an empty key as "(no key)", any other value as JSON.
+function keyText(key) {
+  if (key === "") return "(no key)";
+  return typeof key === "string" && !/[\r\n]/.test(key) ? key : JSON.stringify(key);
+}
+
+// One line for each rejected proposal, and after the summary one count line for each reason above 0, in the order of the reasons.
+const writeRejections = (d, rejections) => {
+  for (const r of rejections) d.out.write(`not eligible ${keyText(r.key)}: ${r.reason}\n`);
+};
+const writeRejectionCounts = (d, rejections, reasons) => {
+  for (const reason of reasons) {
+    const n = rejections.filter((r) => r.reason === reason).length;
+    if (n > 0) d.out.write(`rejected ${reason}: ${n}\n`);
+  }
+};
 
 // The publication itself, after the gate, the modules and the limits. `state.lock` is released by the caller.
 async function publishRun(d, opts, mods, limits, { ctl, state }) {
@@ -185,7 +206,8 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
     return 0;
   }
   const journalOf = () => mods.journal.readJournal({ env: d.env, slug: opts.repo, signal, channel });
-  const candidates = candidatesOf(gather(d, run, mods, signal), journalOf(), mods);
+  const { candidates, rejections } = candidatesOf(gather(d, run, mods, signal), journalOf(), mods);
+  writeRejections(d, rejections);
   const inner = live
     ? live.createLivePublisher({ slug: opts.repo, run: d.gh ?? undefined, labels: live.labels })
     : mods.journal.createSimulatedPublisher({ env: d.env, slug: opts.repo });
@@ -249,6 +271,7 @@ async function publishRun(d, opts, mods, limits, { ctl, state }) {
     d.out.write(`${r.reused ? "already published" : "published"} ${r.key} as ${kind} issue ${opts.live ? "#" : ""}${r.issue}\n`);
   }
   d.out.write(`published ${published} ${kind} issue(s) of ${candidates.length} candidate(s); stopped: ${stopped ?? "no"}\n`);
+  writeRejectionCounts(d, rejections, mods.check.REJECTION_REASONS);
   return 0;
 }
 

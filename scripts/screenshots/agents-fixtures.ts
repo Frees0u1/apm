@@ -3,7 +3,7 @@
 import { agentName, type AgentProvider, type AgentRole, type AgentStatus, type CardAgent } from "../../shared/agents.ts";
 import { STATIONS, type Crate, type EngineHead, type LineData, type Stamp, type Station, type StationState, type Tone } from "../../client/agents-line.ts";
 
-export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "brief-stale", "brief-queued", "history", "history-invalid", "lite", "planned", "planned-shut"] as const;
+export const AGENT_STATES = ["live", "engine", "warnings", "backoff", "crowded", "many", "empty", "loading", "error", "stopped", "stale", "brief-crate", "brief-robot", "brief-stale", "brief-queued", "history", "history-invalid", "lite", "planned", "planned-shut", "paused"] as const;
 export type AgentsState = (typeof AGENT_STATES)[number];
 
 // A fixed day, so every screenshot reads the same times.
@@ -88,6 +88,12 @@ const live: LineData = {
 // engine running; `warnings`: Paused, Quota wait, Running, Permission ask and Awaiting approval; `backoff`: Backing off
 // on every plate (the GitHub rate limit); `engine`: the provider out for quota, Next: PR at merge.
 const min = 60_000;
+function pauseFixture(state: AgentsState, now: number, resumes: Date): object[] {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  if (state === "paused") return [{ id: "p2", kind: "pause", at: iso(now - 6 * min), by: "engine", noNew: true, until: resumes.toISOString(), reason: "host: CPU 87% busy (limit 85%)", cause: { kind: "host", cpuPercent: 87, cpuLimit: 85 } }];
+  if (state === "warnings") return [{ id: "p1", kind: "pause", at: iso(now - 20 * min), by: "maintainer", role: "planner", until: iso(now + 40 * min), reason: "planner freeze" }];
+  return [];
+}
 export function engineFeeds(state: AgentsState, now: number = Date.now()): Record<string, unknown> {
   const iso = (ms: number) => new Date(ms).toISOString();
   const quota = state === "engine";
@@ -105,7 +111,8 @@ export function engineFeeds(state: AgentsState, now: number = Date.now()): Recor
       providers: [claude], attention: 1, queue: 0,
       capacity: [{ role: "planner", active: 1, max: 2 }, { role: "implementer", active: 2, max: 3 }, { role: "verifier", active: 1, max: 2 }, { role: "reviewer", active: 2, max: 2 }],
     },
-    pauses: state === "warnings" ? [{ id: "p1", kind: "pause", at: iso(now - 20 * min), by: "maintainer", role: "planner", until: iso(now + 40 * min), reason: "planner freeze" }] : [],
+    // `paused`: the engine's own host load pause (no new work, with its cause), as engine-paused of the board fixtures.
+    pauses: pauseFixture(state, now, resumes),
     overrides: [], openDecisions: 0, counts: { runs: state === "warnings" ? 0 : 4, waits: 1 },
   };
   const entry = (over: object) => ({ pr: 240, issue: 220, title: "Docs: setup guide", head: "a", approvedHead: null, stage: "waiting", why: "", needsYou: false, ...over });
@@ -215,6 +222,11 @@ export function agentsFixture(state: AgentsState): { data: LineData | null; load
         crates: live.crates.map((c) => (c.agents.some((a) => a.provider === "claude") ? { ...c, paused: true, agents: c.agents.map((a) => ({ ...a, status: a.status === "attention" ? a.status : "idle" as const })) } : c)),
         engine: { word: "Paused · quota", tone: "warn", facts: ["claude 5h 92%", "resumes 17:20", "2 holds", "live updates off"], running: false },
         stations: [st("plan", "Paused", "warn", "0 of 2"), st("implement", "Quota wait", "warn", "2 of 3"), st("verify", "Quota wait", "warn", "0 of 2"), st("review", "Backing off 3m", "warn", "1 of 2"), st("merge", "Needs approval", "warn")] },
+      loading: false, error: null,
+    };
+    case "paused": return {
+      data: { ...live, engine: { word: "Not taking work", tone: "warn", facts: ["no new work: finishing in-flight · 4 runs active · Host CPU 87% (limit 85%)", "1 hold"], subtitle: "Host CPU 87% (limit 85%) · Resumes 17:20",
+        chips: [{ key: "active", label: "4 runs active", tone: "muted" }, { key: "holds", label: "1 hold", tone: "warn", icon: "CirclePause" }], running: true } },
       loading: false, error: null,
     };
     case "empty": return { data: { crates: [], stations: STATIONS.map((s) => st(s, "Idle", "muted")), engine: { ...running, facts: ["tick 8 s", "no holds", "live updates on"] }, shipped: 14, shipItems: [], repo: [], supervisor: null }, loading: false, error: null };
