@@ -91,10 +91,20 @@ export function choices(entry: PermissionEntry | null, f: Form) {
 // A change of the form. A repository entry has no expiry, so moving to that scope drops the one chosen.
 export const patchForm = (f: Form, patch: Partial<Form>): Form => ({ ...f, ...patch, ...(patch.scope === "repo" ? { expiry: "none" as const } : {}) });
 
-type FormError = "match" | "repoRole" | "repoExpiry";
-export function formErrors(f: Form): FormError[] {
+// The bare glob of a match that starts with `command `, else null. Mirrors localCommandBare in workflow/lib/config/permission-entries.mjs.
+export function localCommandBare(match: string): string | null {
+  const bare = /^command\s+(.+)$/s.exec(match.trim())?.[1].trim();
+  // `command -v node` is the shell builtin with a flag: a real command line, not the rule form.
+  return bare && !bare.startsWith("-") ? bare : null;
+}
+
+type FormError = "match" | "repoRole" | "repoExpiry" | "localCommandPrefix";
+// A local glob entry matches the command text, so `command <glob>` matches no request. An edit follows the grammar of its
+// entry: a rule (repository, local-rules or profile) keeps the prefix. A new entry is a glob entry when its scope is local.
+export function formErrors(f: Form, entry: PermissionEntry | null = null): FormError[] {
   const out: FormError[] = [];
   if (!f.match.trim()) out.push("match");
+  if ((entry ? entry.grammar === "glob" : f.scope === "local") && localCommandBare(f.match)) out.push("localCommandPrefix");
   if (f.scope === "repo" && f.role === "*") out.push("repoRole");
   if (f.scope === "repo" && f.expiry !== "none" && f.expiry !== "keep") out.push("repoExpiry");
   return out;
@@ -123,7 +133,7 @@ export function editChanges(f: Form, entry: PermissionEntry) {
 }
 
 // The store refuses an edit that changes nothing ("no changes"), so Save waits for a real change.
-export const canSave = (f: Form, entry: PermissionEntry | null) => formErrors(f).length === 0 && (!entry || Object.keys(editChanges(f, entry)).length > 0);
+export const canSave = (f: Form, entry: PermissionEntry | null) => formErrors(f, entry).length === 0 && (!entry || Object.keys(editChanges(f, entry)).length > 0);
 
 // A preview needs a valid candidate; an edit gets none (the entry is already in force).
 export const previewable = (f: Form, editing: boolean) => !editing && formErrors(f).filter((e) => e !== "repoExpiry").length === 0;

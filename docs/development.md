@@ -327,6 +327,30 @@ Three views show parts of For you that the default `reviews` shot does not show.
 
 The `--frames` names and fixed step sequences live in `scripts/screenshots/frames.json`, and `scripts/screenshots/frames.mjs` validates and runs them. `scripts/screenshots/frames.json` is pure data and is not a core contract file, while `scripts/screenshots/*.mjs` stay core contract files. The capture gate still compares `scripts/screenshots/frames.json` with `repo-base` as part of `scripts/screenshots`.
 
+The steps that open each `--views` view live in `scripts/screenshots/views.json`. `scripts/screenshots/views.mjs` validates and runs them. The file has the form `{"v":1,"views":{"<name>":{…}}}`. Each view has these fields:
+
+- `page`: always `board`.
+- `fresh` (optional): reload the page before the steps.
+- `resetAfter` (optional): reload the page after the shot.
+- `builtin` (optional): one name from a closed list. The builtin runs first, in `run.mjs`.
+- `steps` (optional): the data steps. They run after the builtin. A view sets `builtin`, `steps` or both.
+
+The builtins are `apm-config` (the opener chain), `in-flight` and `recently-merged` (section and row checks), `review-sheet-images` and `review-sheet-viewer` (open the sheet, then show the images). The views `agents` and `sidebar` are separate pages and are not in the file. The `--check` options also stay in code.
+
+Views and frames use one closed set of step kinds, from `frames.mjs`. The kinds are `shoot`, `wait`, `press`, `tab`, `clickRole`, `scrollRole`, `clickLabel`, `waitLabel`, `fillLabel`, `clickText`, `scrollLabel`, `holdButton`, `ensureNewRequest`, `harnessNext`, `reload`, `require`, `ifPresent` and `sheetWidth`. Each kind has a closed set of keys and bounded values. These rules apply:
+
+- A label, a name or a text is a matcher: literal `text` or a translated `i18n` key with a fallback. A matcher can use one placeholder (`slots`). A matcher `{"anyOf":[…]}` joins two to four matchers.
+- `require` waits for a control. When the control is missing, it adds a failure that names the view, the size and the theme, and the run goes on. The run then exits with code 1.
+- `ifPresent` runs its `then` steps when the control is present (or visible, with `visible`). Otherwise it runs its `else` steps. It nests at most two levels.
+- `sheetWidth` sets the dialog width of the current size. The data gives no width.
+- A view refuses `shoot` and `holdButton`. `run.mjs` takes the one picture of a view. A frame can use both.
+- The steps of one view or frame are at most 50 in total. The steps in `then` and `else` lists count.
+- An optional click in a view waits up to 3 seconds for a control that shows late, and then skips it. An optional click in a frame skips at once when the control is not there.
+- The step key `whenScenario` limits a step to one `--scenarios` name.
+- No step kind navigates to a URL, runs `evaluate`, or uses a file, the network or a process. An unknown kind or key makes the run exit with code 1 before the browser starts. An unknown `--views` name also exits with code 1 and lists the known names.
+
+A view that needs only these step kinds is a change to `views.json` alone. `scripts/screenshots/views.json` is pure data and is not a core contract file, while `scripts/screenshots/*.mjs` stay core contract files. The capture gate still compares `scripts/screenshots/views.json` with `repo-base` as part of `scripts/screenshots`. A view that needs logic that the step kinds cannot express stays a builtin in `run.mjs`.
+
 `--frames image-viewer` films the viewer: open, Next, Zoom in, 100% and Escape. It also checks that Escape closes only the viewer, that focus returns to the thumbnail, and that the sheet keeps its scroll position. A failed check fails the run.
 
 `--frames in-flight-details` films the expand control of In flight row #63: the details open, then close. Add `--motion reduce` to film the fade without the move.

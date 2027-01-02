@@ -2,6 +2,7 @@
 // closed schema validation, parity with the 19 existing frame names, trust-boundary rejections,
 // and closed-vocabulary step execution without arbitrary host code.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import test from "node:test";
 import { frameOutputBase, loadFrames, runFrameSteps, validateFrames } from "../scripts/screenshots/frames.mjs";
 
@@ -136,6 +137,15 @@ test("frameOutputBase sanitizes suffix arguments and blocks path traversal", () 
   assert.equal(zhBase, "/tmp/shots/view-统计-wide-light");
   const agentsBase = frameOutputBase("/tmp/shots", "agents", frames.agents, { args: {}, size: "phone", theme: "light", reduce: true });
   assert.equal(agentsBase, "/tmp/shots/agents-phone-reduce");
+});
+
+test("a frame step with whenScenario runs only for the scenario that the caller passes (run.mjs passes def.scenario)", async () => {
+  const def = { page: "board", scenario: "follow-ups", steps: [{ op: "wait", ms: 5, whenScenario: "follow-ups" }, { op: "wait", ms: 7, whenScenario: "other" }] };
+  const log = [];
+  const page = { waitForTimeout: async (ms) => log.push(ms) };
+  await runFrameSteps(page, def, { scenario: def.scenario, shoot: async () => {} });
+  assert.deepEqual(log, [5]);
+  assert.match(fs.readFileSync(new URL("../scripts/screenshots/run.mjs", import.meta.url), "utf8"), /scenario: def\.scenario \?\? ""/);
 });
 
 test("runFrameSteps executes every fixed step type without arbitrary host code", async () => {
