@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
+import { writableOwner, runtimeExpiry, appliesToAll, byOwner, addInput, canSave, choices, editChanges, emptyForm, formErrors, formOf, groupRules, limits, patchForm, previewable, kitCount } from "../client/permission-settings.ts";
 import type { PermissionEntry, RuleList } from "../shared/permission-panel.ts";
 
 const entry = (o: Partial<PermissionEntry>): PermissionEntry => ({ id: "perm-1", role: "implementer", match: "npm pack *", grammar: "glob", decision: "ask", scope: "local", source: "entries", ...o });
@@ -132,7 +132,7 @@ test("canSave: an edit with no change, or a form with an error, cannot be saved"
 
 test("choices: a new entry offers every choice; an edit shows the fixed role and scope alone, and a grant shows Allow alone", () => {
   const fresh = choices(null, emptyForm("planner"));
-  assert.deepEqual([fresh.decisions, fresh.scopes, fresh.expiries], [["allow", "ask", "deny"], ["local", "repo"], ["none", "1h", "1d", "7d"]]);
+  assert.deepEqual([fresh.decisions, fresh.scopes, fresh.expiries], [["allow", "ask", "deny"], ["local"], ["none", "1h", "1d", "7d"]]);
   assert.equal(fresh.roles.length, 8);
   const grant = entry({ source: "grants", decision: "allow", until: "2099-01-01T00:00:00Z" });
   const c = choices(grant, formOf(grant));
@@ -144,4 +144,18 @@ test("previewable: a new, valid entry only", () => {
   assert.equal(previewable(f, false), true);
   assert.equal(previewable(f, true), false);
   assert.equal(previewable({ ...f, match: "" }, false), false);
+});
+
+test("writableOwner: only the entries of this machine have write controls; kit, shared and runtime rules have none", () => {
+  assert.equal(writableOwner("local"), true);
+  for (const owner of ["kit", "repo", "runtime", "unknown"] as const) assert.equal(writableOwner(owner), false, owner);
+});
+
+test("A rule of the rules list in permissions.yml (source local-rules) is a local entry with a unique selector", () => {
+  const row = { order: 1, layer: "config", decision: "allow", pattern: "command npm test", source: "local-rules", file: "permissions.yml" } as const;
+  const mine = entry({ id: "rule-local-rules-implementer-abc123", match: row.pattern, grammar: "rule", decision: "allow", source: "local-rules" });
+  const grouped = groupRules({ ...list, entries: [row] }, [mine]);
+  assert.deepEqual(byOwner(grouped.allow).map((g) => [g.owner, g.rows.map((r) => r.entry?.id)]), [["local", [mine.id]]]);
+  // Two equal entries are not a unique selector: the row stays read-only.
+  assert.equal(groupRules({ ...list, entries: [row] }, [mine, { ...mine, id: "other" }]).allow[0].entry, null);
 });

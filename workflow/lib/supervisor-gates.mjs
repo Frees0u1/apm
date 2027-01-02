@@ -425,7 +425,7 @@ const CAPTURE_FLAG = /^--[a-z][a-z0-9-]*$/;
 const safeGlob = (g) => typeof g === "string" && g !== "" && !g.startsWith("/") && !g.includes("\\") && !g.split("/").some((seg, i) => seg === ".." || seg === ".git" || (i === 0 && CAPTURE_SKIP.has(seg)));
 
 // One declared `capture` as { command, sources, flags }, or null for anything that is not a well-formed declaration.
-function declaredCapture(entry) {
+export function declaredCapture(entry) {
   const c = entry?.capture;
   if (entry?.browser !== true || !c || typeof c !== "object") return null;
   const flags = c.flags === undefined ? [] : c.flags;

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { coherence, validateValue } from "../shared/config-schema.mjs";
-import { detectStacks, detectWebUi, formatProposal, proposeBaseline } from "../workflow/lib/stack.mjs";
+import { detectStacks, detectWebUi, formatProposal, NO_STACK, proposeBaseline } from "../workflow/lib/stack.mjs";
 import { PACKAGE_ROOT } from "../workflow/lib/skills.mjs";
 import { useLocalProfile } from "./profile-helper.mjs";
 import { ConfigStore } from "../workflow/lib/config/store.mjs";
@@ -97,7 +97,11 @@ test("stack: no marker file is an empty proposal, not an error", () => {
   const dir = fixture({ "README.md": "x" });
   try {
     const p = proposeBaseline(dir);
-    assert.deepEqual(p, { stacks: [], checks: {}, repoConfig: ".github/apm/config.yml", ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [], permissions: [] });
+    const { repoKeys, ...rest } = p;
+    assert.deepEqual(rest, { stacks: [], checks: {}, repoConfig: ".github/apm/config.yml", ci: { path: ".github/workflows/apm-checks.yml", text: "" }, presets: [], verification: [], permissions: [] });
+    assert.equal(repoKeys.length, 5, "the repository keys are proposed with no stack too");
+    assert.match(formatProposal(p), /docPaths: README\*/, "a file-derived key is printed with no stack");
+    assert.equal(formatProposal({ ...p, repoKeys: p.repoKeys.map((k) => ({ ...k, value: [] })) }), NO_STACK, "no stack, no UI and nothing from files: the plain message");
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -376,5 +380,116 @@ test("init --propose in a repository without a marker prints a plain message", (
     assert.ok(!fs.existsSync(path.join(repo, ".github", "workflows")));
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+const keyOf = (p, key) => p.repoKeys.find((k) => k.key === key);
+
+test("#2843 AC-1: a Go fixture proposes contract, test, doc, self-review and asset-branch keys from its files", () => {
+  const dir = tree({ "go.mod": "module x\n", "api/service.proto": "", "openapi.yaml": "", "pkg/a_test.go": "", "docs/a.md": "", "README.md": "" });
+  try {
+    const p = proposeBaseline(dir);
+    assert.deepEqual(keyOf(p, "coreContracts.paths").value, ["**/*.proto", "openapi.yaml"]);
+    assert.deepEqual(keyOf(p, "coreContracts.tests").value, ["**/*_test.go"]);
+    assert.deepEqual(keyOf(p, "docPaths").value, ["docs/**", "README*"]);
+    assert.deepEqual(keyOf(p, "selfReview").value, { enabled: true, skill: "ponytail-review" });
+    assert.equal(keyOf(p, "assetBranch").value, "pr-assets");
+    assert.ok(p.repoKeys.every((k) => k.set === false));
+    const text = formatProposal(p);
+    assert.match(text, /Proposed repository keys/);
+    assert.match(text, /coreContracts\.paths: \*\*\/\*\.proto, openapi\.yaml/);
+    assert.match(text, /selfReview: enabled: true, skill: ponytail-review/);
+    assert.doesNotMatch(JSON.stringify(p.repoKeys), /workflow\/|client\/|shared\//);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2843 AC-1: a Python fixture with no contract file proposes an empty list with a note", () => {
+  const dir = tree({ "pyproject.toml": "", "tests/test_a.py": "", "src/a.py": "", "node_modules/x/openapi.json": "" });
+  try {
+    const p = proposeBaseline(dir);
+    assert.deepEqual(keyOf(p, "coreContracts.paths").value, []);
+    assert.match(keyOf(p, "coreContracts.paths").note, /protects nothing/);
+    assert.deepEqual(keyOf(p, "coreContracts.tests").value, ["**/test_*.py", "tests/**"]);
+    assert.deepEqual(keyOf(p, "docPaths").value, []);
+    assert.match(formatProposal(p), /coreContracts\.paths: \[\] \(empty\)\n\s+note: no contract file found/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2843 AC-1: a UI-only fixture prints the keys with --propose and --json; a key the repository sets prints as already set", () => {
+  const repo = repoWith({});
+  try {
+    fs.mkdirSync(path.join(repo, "web"));
+    fs.writeFileSync(path.join(repo, "web", "index.html"), "");
+    fs.mkdirSync(path.join(repo, "spec"));
+    fs.writeFileSync(path.join(repo, "spec", "a.md"), "");
+    const file = path.join(repo, ".github", "apm", "config.yml");
+    assert.match(cliIn(repo, "init", "--propose").stdout, /docPaths: already set/, "the template sets the key");
+    fs.writeFileSync(file, "maintainers: [alice]\n");
+    const text = cliIn(repo, "init", "--propose").stdout;
+    assert.match(text, /Proposed repository keys/);
+    assert.match(text, /docPaths: spec\/\*\*/);
+    const j = JSON.parse(cliIn(repo, "init", "--propose", "--json").stdout);
+    assert.deepEqual(j.repoKeys.map((k) => k.key), ["coreContracts.paths", "coreContracts.tests", "docPaths", "selfReview", "assetBranch"]);
+    fs.appendFileSync(file, "\nassetBranch: ci/assets\ncoreContracts:\n  paths: [api/**]\n");
+    const again = cliIn(repo, "init", "--propose").stdout;
+    assert.match(again, /assetBranch: already set in \.github\/apm\/config\.yml/);
+    assert.match(again, /coreContracts\.paths: already set/);
+    assert.match(again, /coreContracts\.tests: /);
+    assert.doesNotMatch(again, /coreContracts\.tests: already set/);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("#2843 AC-2: the proposed verification entry passes the capture gate parse (npm script and ./ script)", async () => {
+  const { declaredCapture, parseCapture } = await import("../workflow/lib/supervisor-gates.mjs");
+  const cases = [
+    tree({ "package.json": JSON.stringify({ scripts: { screenshots: "node scripts/screenshots/run.mjs" }, dependencies: { react: "1" } }), "src/App.tsx": "" }),
+    tree({ "templates/index.html": "" }),
+  ];
+  try {
+    for (const dir of cases) {
+      const [entry] = proposeBaseline(dir).verification;
+      assert.ok(entry, "a UI fixture proposes an entry");
+      const declared = declaredCapture(entry);
+      assert.ok(declared, `well-formed declaration: ${entry.capture.command}`);
+      assert.deepEqual(validateValue({ verification: [entry] }).errors, []);
+      assert.deepEqual(coherence({ verification: [entry] }), []);
+      const captures = [{ ...declared, heads: [declared.command] }];
+      assert.ok(parseCapture(entry.command, captures), entry.command);
+      const out = entry.command.startsWith("npm run ") ? `${entry.command} -- --out .apm/tmp/after` : `${entry.command} --out .apm/tmp/after`;
+      assert.equal(parseCapture(out, captures)?.out, ".apm/tmp/after", out);
+    }
+  } finally {
+    for (const dir of cases) fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2843 review: a repository with only a contract file and a README prints the keys in text", () => {
+  const repo = repoWith({ "openapi.yaml": "", "README.md": "" });
+  try {
+    fs.writeFileSync(path.join(repo, ".github", "apm", "config.yml"), "maintainers: [alice]\n");
+    const text = cliIn(repo, "init", "--propose").stdout;
+    assert.doesNotMatch(text, /No stack detected/);
+    assert.match(text, /coreContracts\.paths: openapi\.yaml/);
+    assert.match(text, /docPaths: README\*/);
+    const j = JSON.parse(cliIn(repo, "init", "--propose", "--json").stdout);
+    assert.equal(j.repoKeys.length, 5);
+    assert.match(cliIn(repo, "init", "--checks").stdout, /No stack detected/, "--checks prints no keys");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("#2843 review: a contract extension keeps its case in the proposed glob", () => {
+  const dir = tree({ "api/Service.PROTO": "" });
+  try {
+    assert.deepEqual(keyOf(proposeBaseline(dir), "coreContracts.paths").value, ["**/*.PROTO"]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
