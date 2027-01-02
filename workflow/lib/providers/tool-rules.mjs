@@ -70,6 +70,15 @@ export function guardedGlobs(entry) {
   throw new Error(`unmapped GUARDED entry: ${JSON.stringify(entry)}`);
 }
 
+// The agent config paths of invariant `agent-config` (AGENT_CONFIG in rules.mjs) as globs relative to a folder.
+// The local settings files are not here: each provider's protectedPaths already denies them.
+const AGENT_CONFIG_GLOBS = [".claude/settings.json", ".codebuddy/settings.json",
+  ...[".claude", ".codebuddy"].flatMap((d) => ["agents", "skills", "commands", "hooks"].map((x) => `${d}/${x}/**`)), ".codex/**", ".mcp.json", "mcp.json"];
+// The provider-side edit denies of agent config (invariant `agent-config`, rules.mjs). A writer's `acceptEdits` mode accepts
+// an edit in its worktree without asking the broker, so only these rules stop it there. The primary checkout's file leaves
+// them out (engine/confine.mjs sharedDeny): the maintainer's own session in that checkout may edit the config.
+export const AGENT_CONFIG_DENY = AGENT_CONFIG_GLOBS.map((g) => `Edit(**/${g})`);
+
 // What no role may do (Tier 0, rules.mjs): the provider's own deny rules say it before the broker is asked. A deny wins
 // over every allow, so no grant or mode lifts them. protectedFiles: the providers' local settings files in a worktree.
 export const tier0ToolDeny = (protectedFiles, guarded = GUARDED) => [
@@ -77,6 +86,7 @@ export const tier0ToolDeny = (protectedFiles, guarded = GUARDED) => [
   ...bash("git push --mirror", "git push --all"),
   ...guarded.flatMap(guardedGlobs).flatMap((g) => [`Read(${g})`, `Edit(${g})`]),
   ...protectedFiles.map((f) => `Edit(**/${f})`),
+  ...AGENT_CONFIG_DENY,
   // Only the engine process merges (merge-engine-only).
   ...bash("gh pr merge", "apm-flow merge", "node bin/apm-flow.mjs merge"),
 ];
