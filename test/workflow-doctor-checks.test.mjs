@@ -209,6 +209,23 @@ test("runDoctor returns its checks in a fixed order (#1476)", () => {
       assert.ok(at(a) >= 0 && at(b) >= 0 && at(a) < at(b), `${a} comes before ${b}`);
     }
     assert.equal(new Set(ids).size, ids.length, "no check id twice");
+    assert.equal(byId(r, "quota.weekly-threshold"), undefined, "default weeklyAskPercent >= pausePercent emits no migration warning");
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("runDoctor warns when weeklyAskPercent is below pausePercent (#2872)", () => {
+  const repo = orderRepo("apm-doctor-weekly-", "", "quota:\n  enabled: true\n  pausePercent: 90\n  providers:\n    claude:\n      weeklyAskPercent: 50\n");
+  try {
+    const r = runDoctor({ cwd: repo, offline: true, probe: orderProbe });
+    const w = byId(r, "quota.weekly-threshold");
+    assert.ok(w, "expected quota.weekly-threshold warning");
+    assert.equal(w.ok, false);
+    assert.equal(w.level, "warn");
+    assert.match(w.detail, /quota\.weeklyAskPercent now pauses the provider/);
+    assert.match(w.detail, /claude \(weekly 50% < session 90%\)/);
+    assert.match(w.fix, /raise quota\.weeklyAskPercent/);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

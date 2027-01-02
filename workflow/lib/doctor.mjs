@@ -19,7 +19,7 @@ import { reviewProviders } from "./review.mjs";
 import { isInstalled, platformKind, unitName } from "./schedule.mjs";
 import { COMMIT, CONTRACT, installed, readableProblem, VERSION } from "./skills.mjs";
 import { selfReviewSkill, skillAllowOverridden } from "./skill-names.mjs";
-import { quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
+import { lowWeeklyThresholdTargets, quotaSettingsFor, readUsage, usageFor } from "./engine/quota.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { identityScopeCheck } from "./doctor-identity-scope.mjs";
 import { findSessionTmp } from "./session-tmp.mjs";
@@ -635,6 +635,11 @@ function quotaChecks(config, { dir, now }) {
         "warn",
       ),
     );
+    const lowWeekly = lowWeeklyThresholdTargets(config, targets);
+    if (lowWeekly.length) {
+      const list = lowWeekly.map((x) => `${x.target} (weekly ${x.weeklyAskPercent}% < session ${x.pausePercent}%)`).join(", ");
+      add(check("quota.weekly-threshold", false, `quota.weeklyAskPercent now pauses the provider until weekly reset: ${list}`, "raise quota.weeklyAskPercent (or quota.providers.<p>.weeklyAskPercent) via `apm-flow quota set` or the Machine page provider card to keep using the provider", "warn"));
+    }
   }
   return results;
 }

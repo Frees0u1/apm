@@ -6,8 +6,9 @@ import test from "node:test";
 import YAML from "yaml";
 import { validateValue } from "../shared/config-schema.mjs";
 import { KIT_ROOT, parseConfig, validateConfig } from "../workflow/lib/config.mjs";
-import { openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
+import { decide, openDecisions, readDecision, requestDecision } from "../workflow/lib/engine/decisions.mjs";
 import { backlogBudget, formatQuota, overQuotaTargets, quotaSettingsFor, quotaThresholdsFor, refreshQuota, syncQuotaPauses, usageAvailable, usageProviderStatus } from "../workflow/lib/engine/quota.mjs";
+import { applyDecision } from "../workflow/lib/engine/stalled.mjs";
 import { attachStore, issue, setup } from "./engine-tick-helper.mjs";
 
 const template = fs.readFileSync(path.join(KIT_ROOT, "templates", "apm.example.yml"), "utf8");
@@ -70,6 +71,7 @@ test("admission and Backlog use the per-provider startWorkPercent, and lift by t
   assert.equal(backlogBudget(backlogOn(noOverride), high, NOW).ok, true);
 });
 
+// Readings match a real codex weekly report (weeklyAskPercent: 50 reached on 2027-01-02) and the top3 profile's 30% setting.
 test("weekly threshold pauses the provider or pool until reset, lifts on reset or raised threshold, and leaves Off pauses untouched (AC-1..AC-4, AC-7)", (t) => {
   const { engine } = setup(t, { issues: [issue(1, ["Ready"])] });
   const store = attachStore(t, engine);
@@ -118,11 +120,14 @@ test("weekly threshold pauses the provider or pool until reset, lifts on reset o
   assert.equal(store.runtime({ kind: "pause" }).length, 1);
 
   // AC-3: raising weeklyAskPercent above current use clears the pause with the same usage report.
+  // Also checks the exact 50% boundary (50% weekly use at weeklyAskPercent: 50 pauses; raising above 50% clears).
   engine.config = { ...engine.config, quota: { enabled: true, pausePercent: 90, weeklyAskPercent: 98, providers: { claude: { weeklyAskPercent: 50 } } } };
   const clearedByRaise = syncQuotaPauses(engine.config, store, weekly(40), now);
   assert.deepEqual(clearedByRaise.map((p) => [p.provider, p.action]), [["claude", "clear"]]);
   assert.equal(store.runtime({ kind: "pause" }).length, 0);
   assert.equal(usageProviderStatus(engine.config, weekly(40), now)("claude").available, true);
+  assert.equal(syncQuotaPauses(engine.config, store, weekly(50), now)[0].action, "pause", "exact threshold 50% >= 50% pauses");
+  assert.equal(syncQuotaPauses({ ...engine.config, quota: { ...engine.config.quota, providers: { claude: { weeklyAskPercent: 60 } } } }, store, weekly(50), now)[0].action, "clear", "raising above 50% clears");
 
   // Re-pause at 60%, then AC-2: clear when usage drops below threshold or after weekly reset.
   assert.equal(syncQuotaPauses(engine.config, store, weekly(60), now)[0].action, "pause");
@@ -225,6 +230,25 @@ test("refreshQuota creates no kind:quota decision and dismisses open legacy quot
   assert.equal(after.status, "dismissed");
   assert.match(after.dismissed.reason, /weekly quota pause/i);
   assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude" && e.by === "engine").length, 1, "engine wrote a weekly quota pause instead");
+
+  // A legacy `continue` answer applies cleanly as no-op and does not suppress the weekly pause; raising weeklyAskPercent clears it.
+  const { decision: cont } = requestDecision(dir, {
+    kind: "quota",
+    key: `quota:claude@${resetsAt}:legacy`,
+    target: "provider-claude",
+    ref: null,
+    maintainerOnly: true,
+    question: "claude is at Weekly 60% of its weekly quota. Pause it until the reset?",
+    options: [
+      { id: "pause", label: "Pause claude", effect: "pauses claude", maintainerOnly: true },
+      { id: "continue", label: "Keep using it", effect: "nothing changes", maintainerOnly: true },
+    ],
+    context: { provider: "claude", until: resetsAt },
+  }, now - 30_000);
+  decide(dir, cont.id, "continue", { by: "alice", maintainers: ["alice"], now });
+  applyDecision(engine, readDecision(dir, cont.id), { authorized: true, now });
+  assert.equal(readDecision(dir, cont.id).answer.applied.what, "continue");
+  assert.equal(store.runtime({ kind: "pause" }).filter((e) => e.provider === "claude" && e.by === "engine").length, 1);
 });
 
 test("the schema and the validator accept the per-provider keys and refuse out-of-range values by name", () => {

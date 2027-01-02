@@ -503,7 +503,8 @@ export function applyDecision(engine, d, { authorized, now = engine.now() }) {
     return clearHostFault(engine, `decision ${d.id} answered retry by ${by}`, now, { force: true });
   }
   // Legacy weekly quota ask: kept so a card answered before the upgrade still applies (`pause` writes a maintainer
-  // pause until the reset; `continue` does nothing). New engines pause directly without opening a `quota` card.
+  // pause until the reset; `continue` takes no action and does not suppress the weekly quota pause — raise
+  // weeklyAskPercent to keep using the provider). New engines pause directly without opening a `quota` card.
   if (d.kind === "quota") {
     if (!authorized) return reject();
     const provider = d.context?.provider;

@@ -55,6 +55,15 @@ export function quotaSettingsFor(config, target) {
   };
 }
 
+// Guarded targets whose weeklyAskPercent is below pausePercent (used by `apm-flow doctor` to warn about the migration
+// from weekly ask to weekly pause).
+export function lowWeeklyThresholdTargets(config, targets) {
+  return targets.flatMap((t) => {
+    const s = quotaSettingsFor(config, t);
+    return s.weeklyAskPercent < s.pausePercent ? [{ target: t, weeklyAskPercent: s.weeklyAskPercent, pausePercent: s.pausePercent }] : [];
+  });
+}
+
 // The two thresholds of the board's provider card for one target, with the layer that gives each value: own (the
 // target key), base (a pool that uses its base key), global (quota.<field>), kit (the default) or override (a runtime
 // override on the key that gives the value). config.v2.quotaSources (loadConfig) names the layer of each quota key.
