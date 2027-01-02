@@ -438,6 +438,10 @@ test("publisher: a handover moves an open PR with no state label when its draft 
   const store = { runtime: () => [{ kind: "hold", pr: 30, by: "maintainer", reason: "hold" }] };
   await makePublisher({ config: base, gh: held, store })(run("awaiting-approval"));
   assert.deepEqual(held.events, ["comment 30", "label 12 PendingReview"]);
+  // Feedback or a job waiting for the issue leaves the PR as it is: the tick check takes it after that work.
+  const waiting = withDraft(false, { 12: ["Working"], 30: [] });
+  await makePublisher({ config: base, gh: waiting })(run("awaiting-approval"), { pending: (issue, pr) => issue === 12 && pr === 30 });
+  assert.deepEqual(waiting.events, ["comment 30", "label 12 PendingReview"]);
   // A failed draft read leaves the PR as it is.
   const failing = handoverGh([], { 12: ["Working"], 30: [] });
   const api = failing.json;

@@ -874,9 +874,10 @@ const handoverPr = (number, issueNo, { draft, marker, labels = ["Working"] }) =>
   ...bare(number, issueNo), isDraft: draft, labels: labels.map((name) => ({ name })),
   comments: marker ? [{ body: `<!-- apm:report -->\n<!-- apm:${marker} -->\nHandover.`, at: "2026-12-06T09:00:00Z", login: "apm-bot[bot]", bot: true }] : [],
 });
-const syncGh = () => {
+const syncGh = (live = []) => {
   const moves = [];
-  return { moves, gh: { json: () => null, setState: (n, _states, to) => moves.push([n, to]) } };
+  const opts = [];
+  return { moves, opts, gh: { json: () => ({ labels: live.map((name) => ({ name })) }), setState: (n, _states, to, o) => { moves.push([n, to]); opts.push(o); } } };
 };
 
 test("tick: a Working PR takes the DesignReview or PendingReview label of its issue when its draft state and phase marker match (#2131)", async (t) => {
@@ -910,6 +911,31 @@ test("tick: a PR with no state label takes the label of its issue, or records a 
   const stalls = readStalls(engine.state).filter((s) => s.kind === "handover-pr-drift");
   assert.deepEqual(stalls.map((s) => [s.issue, s.pr]), [[14, 32]]);
   assert.match(stalls[0].reason, /PR #32 has no state label/);
+});
+
+test("tick: an unlabeled PR is no accepted design, and one that got Manual or a state label since the snapshot stays as it is (#2859)", async (t) => {
+  // Ready for review, marker design-review, no label: a drift, not an accepted design.
+  const drift = setup(t, { issues: [issue(12, ["DesignReview"])], prs: [handoverPr(30, 12, { draft: false, marker: "design-review", labels: [] })] });
+  const first = syncGh();
+  drift.engine.gh = first.gh;
+  await tick(drift.engine);
+  assert.deepEqual(first.moves, []);
+  assert.match(readStalls(drift.engine.state).find((s) => s.kind === "handover-pr-drift").reason, /has no state label/);
+  // The snapshot shows no label, but GitHub has Manual or Blocked now: no write.
+  for (const live of [["Manual"], ["Blocked"]]) {
+    const { engine } = setup(t, { issues: [issue(13, ["PendingReview"])], prs: [handoverPr(31, 13, { draft: false, marker: "awaiting-approval", labels: [] })] });
+    const { moves, gh } = syncGh(live);
+    engine.gh = gh;
+    await tick(engine);
+    assert.deepEqual(moves, [], live.join());
+  }
+  // With no change, setState gets the labels that were read.
+  const { engine } = setup(t, { issues: [issue(13, ["PendingReview"])], prs: [handoverPr(31, 13, { draft: false, marker: "awaiting-approval", labels: [] })] });
+  const { moves, opts, gh } = syncGh(["bug"]);
+  engine.gh = gh;
+  await tick(engine);
+  assert.deepEqual(moves, [[31, "PendingReview"]]);
+  assert.deepEqual(opts[0], { have: ["bug"] });
 });
 
 test("tick: an issue that still carries the old PendingDesign label syncs its Working PR like DesignReview (#2860)", async (t) => {
