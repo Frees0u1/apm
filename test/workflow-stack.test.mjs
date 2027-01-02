@@ -337,6 +337,34 @@ test("init --checks, --propose and --ci use the repository file the checkout has
   }
 });
 
+test("#2834 AC-6: the proposal prints browser: true and a capture block that matches the proposed command", () => {
+  const dir = tree({ "templates/index.html": "" });
+  try {
+    const p = proposeBaseline(dir);
+    assert.deepEqual(p.verification[0].capture, { command: "./scripts/screenshots.sh", sources: ["scripts/screenshots.sh", "templates/**/*.html"], flags: [] });
+    assert.equal(p.verification[0].browser, true);
+    assert.match(formatProposal(p), /browser: true\n\s+capture:\n\s+command: \.\/scripts\/screenshots\.sh\n\s+sources: scripts\/screenshots\.sh, templates\/\*\*\/\*\.html\n\s+flags: \[\]/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#2834 AC-7: the schema accepts capture; validation refuses it without browser: true and refuses a bad glob or flag", async () => {
+  const entry = (over = {}) => ({ name: "screenshots", paths: ["web/**"], artifact: "a", command: "npm run screenshots", browser: true, capture: { command: "npm run screenshots", sources: ["web/**"], flags: ["--views"] }, ...over });
+  assert.deepEqual(validateValue({ verification: [entry()] }).errors, []);
+  assert.deepEqual(validateValue({ verification: [entry({ capture: { command: "npm run screenshots", sources: ["web/**"] } })] }).errors, []);
+  const errorsOf = (over) => coherence({ verification: [entry(over)] });
+  assert.deepEqual(errorsOf({}), []);
+  const refused = errorsOf({ browser: false });
+  assert.ok(refused.some((e) => /verification\[0\]\.capture: only an entry with browser: true/.test(e)), refused.join("\n"));
+  assert.ok(errorsOf({ browser: undefined }).some((e) => /browser: true/.test(e)));
+  assert.ok(errorsOf({ capture: { command: "npm run x; id", sources: ["web/**"] } }).some((e) => /capture\.command/.test(e)));
+  assert.ok(errorsOf({ capture: { command: "npm run x", sources: ["../x"] } }).some((e) => /capture\.sources\[0\]/.test(e)));
+  for (const source of [".apm/tmp", ".apm"]) assert.ok(errorsOf({ capture: { command: "npm run x", sources: [source] } }).some((e) => /capture\.sources\[0\]/.test(e)), source);
+  assert.ok(validateValue({ verification: [entry({ capture: { command: "npm run x", sources: [] } })] }).errors.length > 0);
+  assert.ok(validateValue({ verification: [entry({ capture: { command: "npm run x", sources: ["a"], flags: ["views"] } })] }).errors.length > 0);
+});
+
 test("init --propose in a repository without a marker prints a plain message", () => {
   const repo = repoWith({});
   try {

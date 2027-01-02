@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { homeOf } from "../shared/config-schema.mjs";
-import { configKeyList } from "../workflow/lib/config/commands.mjs";
+import { configExplain, configGet, configKeyList, configSources } from "../workflow/lib/config/commands.mjs";
 import { changePathOf, configKeys, secretNames, secretState } from "../workflow/lib/config/key-levels.mjs";
 import { machineProfilesDir, settingsPath } from "../workflow/lib/config/paths.mjs";
 import { clearResolvedConfig } from "../workflow/lib/config/resolve.mjs";
@@ -45,6 +45,8 @@ test("each level and layer: kit, repo, settings, settings:<repo>, profile and ru
     return { level, layer, file, change };
   };
   // A kit default is changed where its key lives: review.maxReviewers has its home in a profile.
+  assert.equal(homeOf("assetBranch"), "repo");
+  assert.equal(rowOf(r, "assetBranch").change, "pr");
   assert.equal(homeOf("review.maxReviewers"), "profile");
   assert.deepEqual(pick("review.maxReviewers"), { level: "kit", layer: "kit", file: "kit", change: "board" });
   assert.deepEqual(pick("maintainers"), { level: "repo", layer: "repo", file: ".github/apm/config.yml", change: "pr" });
@@ -64,6 +66,8 @@ test("each level and layer: kit, repo, settings, settings:<repo>, profile and ru
   assert.equal(rowOf(r, "identity").value, "app");
   // Every row carries the home of its key, so a page can show where a write goes.
   assert.equal(rowOf(r, "maintainers").home, "repo");
+  assert.equal(rowOf(r, "selfReview.skill").home, "repo");
+  assert.equal(rowOf(r, "selfReview.skill").value, "ponytail-review");
   assert.equal(rowOf(r, "report.language").home, "settings");
   assert.equal(rowOf(r, "dispatch.capacity.implementer").home, "profile");
   assert.equal(r.profile, "top3");
@@ -232,4 +236,37 @@ test("configKeyList returns the text form and the JSON form", () => {
   const m = setup();
   assert.match(configKeyList(m.store).out, /^maintainers /m);
   assert.equal(configKeyList(m.store, { json: true }).json.rows.length > 0, true);
+});
+
+test('maintainers ["@owner"] reads as the owner login in get, --sources, --keys and explain; the file keeps the placeholder', () => {
+  const file = "maintainers: [\"@owner\"]\nlabels: []\nsubmit:\n  language: en\n";
+  const m = setup({ repoFile: file });
+  assert.equal(configGet(m.store, "maintainers").out, "- acme");
+  assert.deepEqual(configGet(m.store, "maintainers", { json: true }).json, ["acme"]);
+  const row = rowOf(m.keys(), "maintainers");
+  assert.deepEqual(row.value, ["acme"]);
+  assert.match(row.note, /@owner/);
+  assert.deepEqual(configSources(m.store, { json: true }).json.config.maintainers, ["acme"]);
+  assert.match(configSources(m.store).out, /^maintainers\s+\["acme"\]/m);
+  const e = configExplain(m.store, "maintainers", { json: true }).json;
+  assert.deepEqual(e.value, ["acme"]);
+  assert.deepEqual(e.chain.at(-1).value, ["@owner"]);
+  assert.equal(fs.readFileSync(path.join(m.root, ".github", "apm", "config.yml"), "utf8"), file);
+});
+
+test("Settings data includes docPaths with effective value, repo home and PR change method (AC-6)", () => {
+  const def = setup();
+  const defRow = rowOf(def.keys(), "docPaths");
+  assert.deepEqual(defRow.value, ["docs/**", "README*", "CONTRIBUTING*"]);
+  assert.equal(defRow.home, "repo");
+  assert.equal(defRow.change, "pr");
+  assert.equal(defRow.level, "kit");
+
+  const custom = setup({ repoFile: `${REPO_FILE}docPaths:\n  - handbook/**\n` });
+  const customRow = rowOf(custom.keys(), "docPaths");
+  assert.deepEqual(customRow.value, ["handbook/**"]);
+  assert.equal(customRow.home, "repo");
+  assert.equal(customRow.change, "pr");
+  assert.equal(customRow.level, "repo");
+  assert.equal(customRow.file, ".github/apm/config.yml");
 });

@@ -181,6 +181,8 @@ test("#2694: a card for an answer line retires once its target settles, also aft
 test("#2693: the capture parser accepts allow-listed options, an empty value and a tail filter only", async () => {
   const { parseCapture } = await import("../workflow/lib/supervisor-gates.mjs");
   const npm = "npm run screenshots --";
+  // The declarations of this repository's config, as the gate reads them from the base commit.
+  const captures = [{ command: "npm run screenshots", heads: ["npm run screenshots", "node scripts/screenshots/run.mjs"], flags: ["--views", "--scenarios", "--themes", "--sizes", "--states"] }];
   const good = [
     "npm run screenshots", npm, "node scripts/screenshots/run.mjs",
     `${npm} --views stats`, `${npm} --scenarios ""`, `${npm} --scenarios ''`, `${npm} --themes light,dark`, `${npm} --sizes wide`,
@@ -188,9 +190,9 @@ test("#2693: the capture parser accepts allow-listed options, an empty value and
     `${npm} --out .apm/tmp/after --views stats --scenarios "" 2>&1 | tail -15`,
     "npm run screenshots 2>&1 | tail -15", "npm run screenshots | tail -n 20", "node scripts/screenshots/run.mjs --views stats | tail -9999",
   ];
-  for (const command of good) assert.ok(parseCapture(command), command);
-  assert.equal(parseCapture(`${npm} --out .apm/tmp/after --views stats`).out, ".apm/tmp/after");
-  assert.equal(parseCapture(`${npm} --views stats`).out, undefined);
+  for (const command of good) assert.ok(parseCapture(command, captures), command);
+  assert.equal(parseCapture(`${npm} --out .apm/tmp/after --views stats`, captures).out, ".apm/tmp/after");
+  assert.equal(parseCapture(`${npm} --views stats`, captures).out, undefined);
   const bad = [
     "npm run screenshots --views stats", `${npm} --views stats | sh`, `${npm} --views stats | tee x`, `${npm} | tail -15 | cat`,
     `${npm} > file`, `${npm} --views stats; id`, `${npm} --views stats && id`, `${npm} --views $(id)`, `${npm} --views \`id\``,
@@ -202,12 +204,22 @@ test("#2693: the capture parser accepts allow-listed options, an empty value and
     "npm run screenshots | tail -99999", "npm run screenshots | tail -15 ", "npm run screenshots 2>&1 | tail -n", "npm run screenshots |tail -15",
     "npm run screenshots\n--views stats", "sh -c 'npm run screenshots'", "node scripts/screenshots/run.mjs.sh", "", null,
   ];
-  for (const command of bad) assert.equal(parseCapture(command), null, String(command));
+  for (const command of bad) assert.equal(parseCapture(command, captures), null, String(command));
+  // No declaration, or another declaration: nothing is accepted that the config does not name.
+  for (const command of good) assert.equal(parseCapture(command), null, `no declaration: ${command}`);
+  const other = [{ command: "./scripts/shots.sh", heads: ["./scripts/shots.sh"], flags: ["--pages"] }];
+  assert.ok(parseCapture("./scripts/shots.sh --pages a,b --out .apm/tmp/x | tail -5", other));
+  for (const command of ["npm run screenshots", "./scripts/shots.sh --views a", "./scripts/shots.sh --pages a --pages b", "./scripts/shots.sh.sh", "./scripts/shots.sh extra"]) assert.equal(parseCapture(command, other), null, command);
 });
 
 test("contract: #2513: the capture gate holds no pinned digest of the capture sources", () => {
   const source = fs.readFileSync(path.join(KIT_ROOT, "lib/supervisor-gates.mjs"), "utf8");
   assert.doesNotMatch(source, /\b[0-9a-f]{64}\b/);
+});
+
+test("contract: #2834: the capture gate fixes no capture folder, command head, option list or package script", () => {
+  const source = fs.readFileSync(path.join(KIT_ROOT, "lib/supervisor-gates.mjs"), "utf8");
+  assert.doesNotMatch(source, /scripts\/screenshots|"client"|"shared"|--views|--scenarios|--themes|--sizes|--states|npm run screenshots|scripts\?\.screenshots/);
 });
 
 test("supervisor: created without an approval when a decision is open, then briefs open decisions once while idle", async (t) => {

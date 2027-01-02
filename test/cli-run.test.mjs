@@ -79,6 +79,10 @@ test("run: exit codes and output", async () => {
   const version = await runCli(["version"], { env, cwd: root });
   assert.equal(version.code, 0);
   assert.match(version.stdout, /^\d+\.\d+\.\d+/);
+  // --root: the kit copy that shipped text cites as <kit>.
+  const kitRoot = await runCli(["version", "--root"], { env, cwd: root });
+  assert.equal(kitRoot.code, 0);
+  assert.ok(fs.existsSync(path.join(kitRoot.stdout.trim(), "workflow", "spec", "report.md")));
   const bare = await runCli([], { env, cwd: root });
   assert.equal(bare.code, 0);
   assert.match(bare.stdout, /apm-flow/);

@@ -20,7 +20,7 @@ Read the logs. Fix the cause. Run the failing tests again on your machine. Push 
 The engine could not merge the approved head. The turn quotes the words of GitHub (a conflict, or a branch that must be up to date).
 
 1. Run `git fetch origin`. Run `git merge origin/<default>`. Never rebase the branch. Never force-push the branch.
-2. Resolve each conflict. Keep the intent of both sides. Keep `CHANGELOG.md` entries and other append-only entries from both sides.
+2. Resolve each conflict. Keep the intent of both sides. Keep the entries of both sides in each append-only file that the repository rules name (for example `CHANGELOG.md`, when the repository keeps one).
 3. Run the checks. Push the result. Complete the merge handover of steps 7 and 8 (the `git show --remerge-diff` result for the merge commit).
 4. Hand back `awaiting-approval`. The engine checks the new head again, and the maintainer approves it again.
 

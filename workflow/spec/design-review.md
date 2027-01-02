@@ -7,7 +7,7 @@
 These rules apply to the **first design review and every revision** of a design draft. The design agent must satisfy them before handing back `design-review` (the engine publisher adds `<!-- apm:design-review -->`). The maintainer verifies them before accepting the draft.
 
 1. **Inline Before and After screenshots.** Embed labeled **Before** (current UI) and **After** (proposal) screenshots in the draft PR description, side by side or stacked. When the repository keeps a UI feature map (in APM: `docs/board-feature-map.md`), caption each image with the map's `View › Name` labels for the views and controls shown. Cover the same views and states (for example, empty, loading, error, populated) at comparable viewport sizes. Name the commit in the description (`Screenshots at <short sha>`). Retake the After screenshots on every revision that changes the UI and update the PR description itself; screenshots posted only in a reply comment do not count.
-2. **Hosted on `pr-assets`, not in the PR diff.** Commit review screenshots to the `pr-assets` branch under `pr-<PR number>/` and embed them by URL (section 2). Never commit review-only screenshots to the PR branch. Prefix each filename with the commit SHA it shows (`<short sha>-after-tasks.png`) so revisions do not overwrite earlier reviews. Maintainer-uploaded GitHub attachments (`https://github.com/user-attachments/…`, or legacy `https://user-images.githubusercontent.com/` and `https://private-user-images.githubusercontent.com/`) are also valid. The PR diff must add no screenshot files solely for review (images shipped by the change itself, such as documentation figures, are exempt). Keep local captures untracked and delete them when the run ends.
+2. **Host screenshots on the asset branch.** Commit review screenshots to `assetBranch` (default `pr-assets`) under `pr-<PR number>/` and embed them by URL (section 2). Never commit review-only screenshots to the PR branch. Prefix each filename with the commit SHA it shows (`<short sha>-after-tasks.png`) so revisions do not overwrite earlier reviews. Maintainer-uploaded GitHub attachments (`https://github.com/user-attachments/…`, or legacy `https://user-images.githubusercontent.com/` and `https://private-user-images.githubusercontent.com/`) are also valid. The PR diff must add no screenshot files solely for review (images shipped by the change itself, such as documentation figures, are exempt). Keep local captures untracked and delete them when the run ends.
 3. **Figma file from the free HTML path.** When the Figma MCP server is configured, build a Figma file from the After UI using the free path in section 3 (`generate_figma_design` when available, otherwise `send_code_to_figma` on the renderer's built page). Place the file or frame link next to the comparison in the PR description and refresh it on every revision. Do not use generative tools or read-metered tools.
 4. **Recorded fallback.** `Capture: none` is allowed only when Figma is not configured, or when the free HTML path was attempted and failed. State the path tried and the failure reason in one line: `Capture: none. <path tried> failed: <reason>` or `Capture: none. Figma not set up (<what is missing>)`. A missing `generate_figma_design` tool is not a valid reason; use the HTML import path instead (a static HTML prototype in the diff is an import source, section 3). Invalid example: `Capture: none. I did not make a Figma link` (no path tried, no failure). `apm-flow artifacts --design <pr|--body-file f>` requires a valid `Capture:` line or `Prototype: <server> <slug>/r<N>`. Only `apm-flow artifacts --design` checks `Prototype:` lines. Ordinary checks, `apm-flow work handback` included, ignore them and check only a supplied `Capture:` line. The draft remains reviewable from the inline screenshots.
 5. **Design skill.** The design agent loads the configured, installed `designSkills.primary` before its first edit and names the skill it used in the `<!-- apm:design-review -->` comment, or the reason there was none ([config.md](config.md)). A configured, installed primary that the runs did not load is a blocking issue for the verifier.
@@ -19,13 +19,15 @@ These rules apply to the **first design review and every revision** of a design 
 
 ### Names for proposed controls
 
+This section applies to a repository that keeps a feature map like the APM repository (`scripts/feature-map/map.mjs`). Other repositories use their own list of control names, or skip this section.
+
 Use the live feature map names for existing controls. For a new control, add its `View › Name` to `PROPOSED` in `scripts/feature-map/map.mjs`, with the design issue and the implementation issue. Regenerate the map. The renderer puts each proposal in its own section, out of the live site counts and checks. When the client adds the control, move its name to the live map and remove it from `PROPOSED`. `test/board-feature-map.test.mjs` fails while a name is both live and proposed.
 
-For example, #2059 proposed Follow-up for #2063, whose controls now live in [board-feature-map.md](../../docs/board-feature-map.md#follow-up). Only the maintainer can accept the design by converting the draft to Ready for review.
+APM-only example: #2059 proposed Follow-up for #2063, whose controls now live in [board-feature-map.md](../../docs/board-feature-map.md#follow-up). Only the maintainer can accept the design by converting the draft to Ready for review.
 
 ## 2. Hosting screenshots
 
-GitHub's attachment upload (`gh pr edit --attach`, `gh pr create --attach`) rejects GitHub App installation tokens with HTTP 404, which `gh` reports as "attaching files requires write access to the repository" regardless of App permissions ([cli/cli issue #14309](https://github.com/cli/cli/issues/14309)). Agents operating under `identity: app` therefore host screenshots on the `pr-assets` branch after opening the draft PR.
+GitHub's attachment upload (`gh pr edit --attach`, `gh pr create --attach`) rejects GitHub App installation tokens with HTTP 404, which `gh` reports as "attaching files requires write access to the repository" regardless of App permissions ([cli/cli issue #14309](https://github.com/cli/cli/issues/14309)). Agents operating under `identity: app` therefore host screenshots on the configured branch after opening the draft PR.
 
 Write screenshots under `<worktree>/.apm/tmp/` (git-excluded, no extra permission required), then push them with:
 
@@ -33,7 +35,7 @@ Write screenshots under `<worktree>/.apm/tmp/` (git-excluded, no extra permissio
 apm-flow pr-assets push <n> .apm/tmp/<short sha>-before-tasks.png .apm/tmp/<short sha>-after-tasks.png
 ```
 
-`apm-flow pr-assets push` (code: `pushPrAssets`, `slugOfUrl` in [`workflow/lib/prassets.mjs`](../lib/prassets.mjs)) uses a temporary clone, copies the files into `pr-<n>/`, commits them as `[<agent>] Screenshots for PR #<n>`, pushes to `pr-assets` (creating the branch on first use, and fetching and retrying on concurrent pushes), and prints the embeddable `?raw=true` URLs. The fetch and the push run in the worktree folder with `--git-dir` of the clone. Thus the gh and git identity wrappers use the identity of this repository ([bot identity](../../docs/bot-identity.md)). A failed fetch or push shows all lines of the git error, so the cause from the wrapper is not lost. Do not write custom `mktemp`/`rm -rf` scripts.
+`apm-flow pr-assets push` (code: `pushPrAssets`, `slugOfUrl` in [`workflow/lib/prassets.mjs`](../lib/prassets.mjs)) uses a temporary clone, copies the files into `pr-<n>/`, commits them as `[<agent>] Screenshots for PR #<n>`, pushes to `assetBranch` (creating the branch on first use, and fetching and retrying on concurrent pushes), and prints the embeddable `?raw=true` URLs. The fetch and the push run in the worktree folder with `--git-dir` of the clone. Thus the gh and git identity wrappers use the identity of this repository ([bot identity](../../docs/bot-identity.md)). A failed fetch or push shows all lines of the git error, so the cause from the wrapper is not lost. Do not write custom `mktemp`/`rm -rf` scripts.
 
 - `pr-assets push` accepts only image files: png, jpg, jpeg, gif, webp and svg. It checks the extension and the leading bytes of each file. It refuses a file whose real path is outside the current worktree (`.apm/tmp/` is inside it). It reads each file once and pushes the bytes it checked. It refuses a file that holds private information, such as a private-key header. An error names the category only, never the path.
 - To compress PNG files, install `oxipng` and put it on the command search path
@@ -47,9 +49,9 @@ apm-flow pr-assets push <n> .apm/tmp/<short sha>-before-tasks.png .apm/tmp/<shor
   15 seconds, or returns an invalid, unsafe, interlaced or larger file. If the tool is
   missing, the command warns once and uploads the original PNG files.
   Check the visible text for private information before upload.
-- `pr-assets` stores screenshots only, shares no history with the default branch, is never merged, and needs no PR. Never force-push `pr-assets`, never modify another PR's folder, and keep folders after merge so closed PRs continue to render.
-- Embed each file as `https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<file>?raw=true`. This URL renders in both public and private repositories (`raw.githubusercontent.com` does not render in private repositories). Update the PR body with `gh pr create --body-file <file>` or `gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@<file>`.
-- If the push fails (for example, missing write access), block with `needs-user` ("push access is needed for the pr-assets branch") instead of committing images to the PR branch.
+- The asset branch stores screenshots only, shares no history with the default branch, is never merged, and needs no PR. Never force-push the asset branch, never modify another PR's folder, and keep folders after merge so closed PRs continue to render.
+- Embed each file as `https://github.com/<owner>/<repo>/blob/<assetBranch>/pr-<n>/<file>?raw=true`. This URL renders in both public and private repositories (`raw.githubusercontent.com` does not render in private repositories). Update the PR body with `gh pr create --body-file <file>` or `gh api -X PATCH repos/<owner>/<repo>/pulls/<n> -F body=@<file>`.
+- If the push fails (for example, missing write access), block with `needs-user` ("push access is needed for the asset branch") instead of committing images to the PR branch.
 
 Example PR description layout:
 
@@ -58,8 +60,8 @@ Example PR description layout:
 
 | View and state | Before | After |
 |---|---|---|
-| Tasks board, populated, 1280x800 | ![Before: tasks board](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-before-tasks.png?raw=true) | ![After: tasks board](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-after-tasks.png?raw=true) |
-| Tasks board, empty, 390x844 | ![Before: empty board, phone](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-before-empty.png?raw=true) | ![After: empty board, phone](https://github.com/<owner>/<repo>/blob/pr-assets/pr-<n>/<short sha>-after-empty.png?raw=true) |
+| Tasks board, populated, 1280x800 | ![Before: tasks board](https://github.com/<owner>/<repo>/blob/<assetBranch>/pr-<n>/<short sha>-before-tasks.png?raw=true) | ![After: tasks board](https://github.com/<owner>/<repo>/blob/<assetBranch>/pr-<n>/<short sha>-after-tasks.png?raw=true) |
+| Tasks board, empty, 390x844 | ![Before: empty board, phone](https://github.com/<owner>/<repo>/blob/<assetBranch>/pr-<n>/<short sha>-before-empty.png?raw=true) | ![After: empty board, phone](https://github.com/<owner>/<repo>/blob/<assetBranch>/pr-<n>/<short sha>-after-empty.png?raw=true) |
 
 Screenshots at <short sha>.
 
@@ -93,7 +95,7 @@ The screenshot hosting and embedding rules in sections 1 and 2 also apply to any
 
 Agents cannot open the host application directly. Each repository names its own screenshot tool in the `verification` entry of `apm-flow config` whose `paths` match the change. Its `command` captures the screenshots. Its `artifact` says what the evidence must show. If no entry matches, use the broker procedure in the implementer skill. The guide of the repository says how to keep a built page and which options its command takes.
 
-- The implementer captures Before and After screenshots, hosts them on `pr-assets` (section 2), and embeds them as **Before** and **After** in the PR body. The verifier fails a UI PR that lacks them.
+- The implementer captures Before and After screenshots, hosts them on `assetBranch` (section 2), and embeds them as **Before** and **After** in the PR body. The verifier fails a UI PR that lacks them.
 - A motion requirement for a UI change comes from the matching `verification` entries of the repository config. The entry applies to a design draft in the same way as to a code PR. `apm-flow artifacts` checks it, and the verifier counts a missing part as blocking.
 - Icons and the Paseo sheet frame are approximations; screenshots judge layout, spacing, color, and states rather than host chrome. Add fixtures in the same PR if a view lacks them.
 - A capture view must show its own page. If the opener of a view does not open that page, the run fails for that size and theme and saves no image. A run never saves another view in its place. APM's `apm-config` view checks the page heading, or the selected APM tab of Settings for a ref that predates the page ([figma-design-review.md](../../docs/figma-design-review.md)).

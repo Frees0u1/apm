@@ -1,8 +1,9 @@
-// `apm-flow pr-assets push <pr> <file...>`: puts screenshots on the repository's `pr-assets` branch under `pr-<pr>/` and
+// `apm-flow pr-assets push <pr> <file...>`: puts screenshots on the configured asset branch under `pr-<pr>/` and
 // prints the URLs that render inline in a PR description (workflow/spec/design-review.md section 2). It works in its own
 // temporary clone, so the agent's worktree is never touched and the agent writes no shell script (no mktemp, `$()` or
-// rm -rf for the permission broker to stop on). pr-assets shares no history with the default branch and is never
+// rm -rf for the permission broker to stop on). The asset branch shares no history with the default branch and is never
 // force-pushed: a rejected push (another agent pushed first) fetches again and retries.
+import { assetBranchErrors, DEFAULT_ASSET_BRANCH } from "../../shared/config-schema.mjs";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -120,10 +121,16 @@ function assetOrigin(cwd) {
   return { url, slug };
 }
 
-// `root` is the worktree top level; it defaults to `git rev-parse --show-toplevel` in `cwd`.
-export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log = () => {}, root, runOptimizer }) {
+function checkPushInputs(branch, pr, files) {
+  const errors = assetBranchErrors(branch);
+  if (errors.length) throw new Error(errors[0]);
   if (!Number.isInteger(pr) || pr < 1) throw new Error("pr-assets push <pr> <file...>: <pr> is a PR number");
   if (!files.length) throw new Error("pr-assets push <pr> <file...>: name at least one file");
+}
+
+// `root` is the worktree top level; it defaults to `git rev-parse --show-toplevel` in `cwd`.
+export function pushPrAssets({ cwd, pr, files, branch = DEFAULT_ASSET_BRANCH, agent = "apm", attempts = 3, log = () => {}, root, runOptimizer }) {
+  checkPushInputs(branch, pr, files);
   const sources = files.map((f) => path.resolve(cwd, f));
   // Errors name the category only, never the path.
   if (!sources.every((f) => IMAGE_EXTENSIONS.has(path.extname(f).toLowerCase()))) throw new Error("pr-assets: an input is not an allowed image type (png, jpg, gif, webp, svg)");
@@ -167,9 +174,9 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
       // no repository config, they would decide the identity for a repository named after that folder.
       const remote = (args) => git(top, ["--git-dir", path.join(clone, ".git"), ...args]);
       // The first push creates the branch: a failed fetch is carried on from an empty history.
-      const fetched = remote(["fetch", "-q", url, "pr-assets"]);
+      const fetched = remote(["fetch", "-q", url, `refs/heads/${branch}`]);
       if (fetched.status === 0) git(clone, ["checkout", "-q", "FETCH_HEAD"]);
-      else if (/couldn't find remote ref/i.test(fetched.stderr)) git(clone, ["checkout", "-q", "--orphan", "pr-assets"]);
+      else if (/couldn't find remote ref/i.test(fetched.stderr)) git(clone, ["checkout", "-q", "--orphan", branch]);
       else {
         last = errorLines(fetched.stderr);
         log(`fetch attempt ${i} of ${attempts} failed: ${last}`);
@@ -180,13 +187,13 @@ export function pushPrAssets({ cwd, pr, files, agent = "apm", attempts = 3, log 
       git(clone, ["add", "-A"]);
       const committed = git(clone, ["-c", "user.name=apm-flow", "-c", "user.email=apm-flow@users.noreply.github.com", "commit", "-qm", `[${agent}] Screenshots for PR #${pr}`]);
       if (committed.status !== 0 && !/nothing to commit/.test(committed.stdout + committed.stderr)) throw new Error(`commit failed: ${(committed.stderr || committed.stdout).trim()}`);
-      const pushed = remote(["push", "-q", url, "HEAD:refs/heads/pr-assets"]);
-      if (pushed.status === 0) return names.map((n) => `https://github.com/${slug}/blob/pr-assets/pr-${pr}/${n}?raw=true`);
+      const pushed = remote(["push", "-q", url, `HEAD:refs/heads/${branch}`]);
+      if (pushed.status === 0) return names.map((n) => `https://github.com/${slug}/blob/${branch}/pr-${pr}/${n}?raw=true`);
       last = errorLines(pushed.stderr || pushed.stdout);
       log(`push attempt ${i} of ${attempts} failed: ${last}`);
       if (!/rejected|non-fast-forward|fetch first/i.test(pushed.stderr)) break;
     }
-    throw new Error(`could not push to pr-assets: ${last}`);
+    throw new Error(`could not push to ${branch}: ${last}`);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

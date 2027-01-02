@@ -9,16 +9,18 @@ import { DISPATCH_ROLES, EFFORT_LEVELS, MODEL_ROLES, PERMISSION_MODES, STATES, V
 import { gitCommonDir, repoRoot as factsRepoRoot } from "./git-facts.mjs";
 import { repoSlug, statePath } from "./state.mjs";
 import { DEFAULT_DOMAINS } from "./review.mjs";
-import { applyRenamedKeys, DEFAULT_CRITICAL_PATHS, guidanceErrors, KNOWN_PROVIDERS, kitDefaults, SCHEMA } from "../../shared/config-schema.mjs";
+import { DEFAULT_ASSET_BRANCH, assetBranchErrors, applyRenamedKeys, DEFAULT_CRITICAL_PATHS, DEFAULT_DOC_PATHS, guidanceErrors, KNOWN_PROVIDERS, kitDefaults, SCHEMA } from "../../shared/config-schema.mjs";
+import { safeRelPath } from "../../shared/safe-rel-path.mjs";
 import { DUPLICATE_TITLE_MODES } from "../../shared/intake.mjs";
 import { staleStateErrors } from "../../shared/state-rename.mjs";
 import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
 import { oldLocation, pickRepoConfig } from "../../shared/repo-config.mjs";
 import { resolveTimeZone } from "../../shared/time-zone.mjs";
-import { baseInvalid, repoLayer, resolveConfig } from "./config/resolve.mjs";
+import { baseInvalid, repoLayer, resolveConfig, resolveMaintainers } from "./config/resolve.mjs";
 import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
+import { selfReviewSkill } from "./skill-names.mjs";
 import { ConfigStore } from "./config/store.mjs";
 import { upgradeProfiles } from "./config/upgrade.mjs";
 
@@ -56,6 +58,7 @@ const DEFAULTS = {
   handoverRulesExperiment: false,
   // Repository guidance for agents (workflow/spec/config.md, "Delivery of `guidance`").
   guidance: "",
+  assetBranch: DEFAULT_ASSET_BRANCH,
   branchPrefix: "agent/issue-",
   worktreeDir: ".worktrees",
   worktreeSeeds: [],
@@ -71,7 +74,8 @@ const DEFAULTS = {
   verification: [],
   designSkills: { primary: "", secondary: [] },
   docSkills: {},
-  selfReview: { enabled: false },
+  docPaths: DEFAULT_DOC_PATHS,
+  selfReview: kitDefaults(SCHEMA.fields.selfReview),
   schedule: { jobs: [], intervalMinutes: 10, reloadStalledPlugin: true },
   review: { providers: [], maxReviewers: 2, domains: DEFAULT_DOMAINS, criticalPaths: DEFAULT_CRITICAL_PATHS },
   approveCommand: "/approve",
@@ -206,6 +210,7 @@ function checkScalars(c, raw, errors) {
   if (typeof c.handoverRulesExperiment !== "boolean") errors.push("handoverRulesExperiment: use true or false");
   if (!["human", "app"].includes(c.identity)) errors.push("identity: use human or app");
   if (c.identity === "app" && (typeof c.appSlug !== "string" || !/^[a-z0-9][a-z0-9-]*$/i.test(c.appSlug))) errors.push("appSlug: the GitHub App's slug (its bot login is <appSlug>[bot]), required with identity: app");
+  errors.push(...assetBranchErrors(c.assetBranch));
   if (typeof c.branchPrefix !== "string" || !c.branchPrefix) errors.push("branchPrefix: required");
   try {
     if (!/\(/.test(c.dependsPattern)) throw new Error();
@@ -382,6 +387,15 @@ function checkSkills(c, raw, errors) {
     }
   if (raw.selfReview !== undefined && !isObj(raw.selfReview)) errors.push("selfReview: a mapping with {enabled: true|false}");
   else if (typeof c.selfReview.enabled !== "boolean") errors.push("selfReview.enabled: use true or false");
+  if (!strList(c.docPaths)) errors.push("docPaths: a list of repository-relative globs");
+  else
+    c.docPaths.forEach((p, i) => {
+      if (!p.trim() || !safeRelPath(p)) errors.push(`docPaths[${i}]: "${p}" must be a non-empty relative glob inside the repository (no absolute paths, .., or .git)`);
+    });
+
+  if (!selfReviewSkill(c)) {
+    errors.push("selfReview.skill: use an exact skill name such as team-review or team:review");
+  }
 }
 
 // The board checks intake with the same rules and messages (server/workflow.ts); a test keeps them aligned.
@@ -560,6 +574,16 @@ export const NO_PROFILE = `no active local profile for this repository: run apm-
 
 const noProfileInSettings = (slug, env) => `no profile is selected for ${slug}: use apm-flow profile use <name> --repo ${slug} or set profiles.default or profiles.repos.${slug} in ${settingsPath(env)}, and put that profile in ${machineProfilesDir(env)}`;
 
+// Read the push destination without loading a machine profile or trusting a linked worktree.
+export function repoAssetBranch(top, stateDir) {
+  const layer = repoLayer(primaryRoot(top), stateDir, { fromBase: true });
+  if (layer.transient) throw new Error("assetBranch: cannot read the recorded default branch");
+  const branch = layer.raw?.assetBranch === undefined ? DEFAULT_ASSET_BRANCH : layer.raw.assetBranch;
+  const errors = assetBranchErrors(branch);
+  if (errors.length) throw new Error(errors[0]);
+  return branch;
+}
+
 // Only the identity setting, read straight from the layers: no schema validation, so a newer or older config (an
 // unknown key or label group) never keeps a token from being minted. null when there is neither a repository config
 // nor an active profile; throws when a file is not valid YAML.
@@ -617,7 +641,6 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   return out;
 }
 
-// "@owner" stands for the repository owner (from the origin remote), handy for personal repositories.
-export const resolveMaintainers = (list, slug) => [...new Set(list.map((m) => (m === "@owner" ? slug.split("/")[0] : m)))];
+export { resolveMaintainers };
 
 export const groupOf = (config, group) => config.labels.filter((l) => l.group === group).map((l) => l.name);
