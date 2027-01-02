@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { homeOf } from "../shared/config-schema.mjs";
-import { configKeyList } from "../workflow/lib/config/commands.mjs";
+import { configExplain, configGet, configKeyList, configSources } from "../workflow/lib/config/commands.mjs";
 import { changePathOf, configKeys, secretNames, secretState } from "../workflow/lib/config/key-levels.mjs";
 import { machineProfilesDir, settingsPath } from "../workflow/lib/config/paths.mjs";
 import { clearResolvedConfig } from "../workflow/lib/config/resolve.mjs";
@@ -236,4 +236,20 @@ test("configKeyList returns the text form and the JSON form", () => {
   const m = setup();
   assert.match(configKeyList(m.store).out, /^maintainers /m);
   assert.equal(configKeyList(m.store, { json: true }).json.rows.length > 0, true);
+});
+
+test('maintainers ["@owner"] reads as the owner login in get, --sources, --keys and explain; the file keeps the placeholder', () => {
+  const file = "maintainers: [\"@owner\"]\nlabels: []\nsubmit:\n  language: en\n";
+  const m = setup({ repoFile: file });
+  assert.equal(configGet(m.store, "maintainers").out, "- acme");
+  assert.deepEqual(configGet(m.store, "maintainers", { json: true }).json, ["acme"]);
+  const row = rowOf(m.keys(), "maintainers");
+  assert.deepEqual(row.value, ["acme"]);
+  assert.match(row.note, /@owner/);
+  assert.deepEqual(configSources(m.store, { json: true }).json.config.maintainers, ["acme"]);
+  assert.match(configSources(m.store).out, /^maintainers\s+\["acme"\]/m);
+  const e = configExplain(m.store, "maintainers", { json: true }).json;
+  assert.deepEqual(e.value, ["acme"]);
+  assert.deepEqual(e.chain.at(-1).value, ["@owner"]);
+  assert.equal(fs.readFileSync(path.join(m.root, ".github", "apm", "config.yml"), "utf8"), file);
 });

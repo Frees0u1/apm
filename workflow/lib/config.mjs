@@ -16,7 +16,7 @@ import { firstLine } from "../../shared/helpers.mjs";
 import { DEFAULT_TRUSTED_DOMAINS } from "../../shared/trusted-domains.mjs";
 import { oldLocation, pickRepoConfig } from "../../shared/repo-config.mjs";
 import { resolveTimeZone } from "../../shared/time-zone.mjs";
-import { baseInvalid, repoLayer, resolveConfig } from "./config/resolve.mjs";
+import { baseInvalid, repoLayer, resolveConfig, resolveMaintainers } from "./config/resolve.mjs";
 import { machineProfilesDir, settingsPath } from "./config/paths.mjs";
 import { readRepoBase } from "./config/repo-base.mjs";
 import { selfReviewSkill } from "./skill-names.mjs";
@@ -634,7 +634,6 @@ export function loadConfig(root = repoRoot(), { fromBase = false, env = process.
   return out;
 }
 
-// "@owner" stands for the repository owner (from the origin remote), handy for personal repositories.
-export const resolveMaintainers = (list, slug) => [...new Set(list.map((m) => (m === "@owner" ? slug.split("/")[0] : m)))];
+export { resolveMaintainers };
 
 export const groupOf = (config, group) => config.labels.filter((l) => l.group === group).map((l) => l.name);
