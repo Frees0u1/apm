@@ -214,7 +214,8 @@ coreContracts:
 # permissions.rules.implementer: Before screenshots from a base checkout. A change that edits scripts/screenshots/**
 # cannot use `--ref`, because `--ref` runs the harness of this tree. The implementer makes a checkout of the base in
 # .apm/tmp/base-tree. The fixed directory and the fixed `run screenshots --` allow no install, no other script and no
-# --prefix outside the worktree. Only the words after `--` vary.
+# --prefix outside the worktree. Only the words after `--` vary. A quoted word that holds spaces cannot copy the fixed
+# words: `matches()` in workflow/lib/rules.mjs compares them word by word (`wordAligned`).
 permissions:
   rules:
     implementer:
